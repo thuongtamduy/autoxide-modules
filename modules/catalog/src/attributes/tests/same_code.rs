@@ -240,8 +240,7 @@ async fn chi_muc_qua_tach_va_gop() {
         sell(&app, at(simple("Áo 2", "A2"), tree.a), json!({"chat-lieu": "lua"})).await;
         let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
         app.users().set("north", boss().in_tenant(north.id()));
-        let dispatcher = app.modules().dispatcher().unwrap();
-        while dispatcher.run_once().await.unwrap() > 0 {}
+        while app.deliver_events().await.unwrap() > 0 {}
         let shown = async |tenant: &str| {
             let get = app.get("/api/v1/catalog/public/product-filters?locale=vi");
             let answer = get.header("autoxide-tenant", tenant).send().await.unwrap();

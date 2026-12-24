@@ -17,17 +17,16 @@
 
 use autoxide_kernel::db::{Cond, Queries as _, Record, TenantKey, TenantRead, TenantTx};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Delivered, EventHandler};
-use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
+use autoxide_kernel::event::{Delivered, Event as _, EventHandler};
+use autoxide_kernel::tenancy::{OrgId, OrgTree, SettingChanged, TenantContext};
 use autoxide_kernel::time::Timestamp;
-use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::addresses::{self, AddressBook, PREFIXED};
 use crate::sites::TENANT_SITES;
 
-/// Event của core: một cài đặt của khách vừa được đặt hay bỏ (chỉ mang tên).
-pub(crate) const SETTING_CHANGED: &str = "kernel.setting_changed";
+/// Event của core: một cài đặt của khách vừa được đặt hay bỏ.
+pub(crate) const SETTING_CHANGED: &str = SettingChanged::NAME;
 
 /// Số tiền tố cũ đọc tối đa mỗi lần tra (mới trước): người quản trị đổi tiền tố vài lần trong đời một website.
 const READ_MAX: u64 = 200;
@@ -148,16 +147,10 @@ pub(crate) async fn all(transaction: &TenantTx) -> Result<Vec<UsedPrefix>, Error
 /// Nghe [`SETTING_CHANGED`]: ghi tiền tố vừa đặt.
 pub(crate) struct PrefixHistory(pub AddressBook);
 
-/// Phần của event mà module cần.
-#[derive(Debug, Deserialize)]
-struct Changed {
-    name: String,
-}
-
 #[autoxide_kernel::async_trait]
 impl EventHandler for PrefixHistory {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        let changed: Changed =
+        let changed: SettingChanged =
             serde_json::from_value(event.payload.clone()).map_err(Error::internal)?;
         let ours = addresses::tenant_settings().iter().any(|own| own.name() == changed.name);
         if !ours && changed.name != TENANT_SITES.name() {

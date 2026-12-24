@@ -10,7 +10,7 @@ use autoxide_kernel::db::{
     Col, Cond, Queries as _, TenantKey, TenantTx, count_distinct, is_unique_violation,
 };
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Actor, Change, Event, Outbox};
+use autoxide_kernel::event::{Change, Event, Outbox};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -388,7 +388,9 @@ impl AttributeService {
         event: &E,
     ) -> Result<(), Error> {
         let subject = Some(format!("catalog.attribute:{id}"));
-        self.outbox.record(transaction, tenant, Actor::from(principal), subject, event).await
+        self.outbox
+            .record(transaction, tenant, modules_common::caller::actor(principal), subject, event)
+            .await
     }
 }
 

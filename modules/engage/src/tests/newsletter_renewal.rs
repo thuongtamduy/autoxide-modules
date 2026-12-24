@@ -147,8 +147,7 @@ async fn rut_o_trang_tai_khoan_thi_ngung_ban_tin() {
                 }
             }
             transaction.commit().await.unwrap();
-            let dispatcher = site.app.modules().dispatcher().unwrap();
-            while dispatcher.run_once().await.unwrap() > 0 {}
+            while site.app.deliver_events().await.unwrap() > 0 {}
             site.work().await;
         };
         let by = |channel: &str, user: Uuid, purpose: &str, granted: bool| {

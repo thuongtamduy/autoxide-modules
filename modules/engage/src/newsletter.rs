@@ -45,7 +45,7 @@ use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
 use autoxide_kernel::job::JobRegistration;
-use autoxide_kernel::mail::DELIVERY_FAILED;
+use autoxide_kernel::mail::{DELIVERY_FAILED, MailRecheck};
 use autoxide_kernel::module::{DormantContext, Manifest, StartContext};
 use autoxide_kernel::privacy::{
     DataCategory, Keep, RetentionPolicy, SensitiveReads, SubjectConsents,
@@ -187,6 +187,7 @@ impl Section {
         // Dữ liệu vừa tới khách này khi tách / gộp: dừng đợt gửi, bỏ dữ liệu cá nhân thừa.
         let arrived = Arc::new(homes::Arrived(service.clone()));
         context.subscribe(Subscription::new(homes::FINISHED, arrived).allowed_while_read_only())?;
+        context.contribute::<dyn MailRecheck>(Arc::new(sending::Wanted(service.clone())))?;
         context.job(sending::RunCampaignJob::registration(service.clone()))?;
         context.job(signup::ProcessSignupJob::registration(service.clone()))?;
         context.job(purpose::WithdrawConsentJob::registration(service))?;

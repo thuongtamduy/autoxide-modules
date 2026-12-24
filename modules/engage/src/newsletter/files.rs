@@ -2,7 +2,7 @@
 //!
 //! - **Xuất:** mỗi đăng ký một dòng, kèm bằng chứng đồng ý (họ đọc chữ nào, ở đâu, lúc nào). Dựng ngay trong request và KHÔNG giữ lại bản nào trên
 //!   máy chủ: file nằm chờ là thêm một chỗ phải xoá khi người đăng ký đòi xoá dữ liệu. Đọc theo lô, nhưng câu trả lời phải nằm đủ trong bộ
-//!   nhớ (core chỉ gửi luồng được ở hạng `unstable`, `docs/CORE-REQUESTS.md`) nên trần để thấp; quá [`ROWS_MAX`] dòng hay [`BYTES_MAX`]
+//!   nhớ (vừa đọc vừa gửi thì lỗi giữa chừng để lại một file thiếu dòng) nên trần để thấp; quá [`ROWS_MAX`] dòng hay [`BYTES_MAX`]
 //!   thì từ chối và nhắc chia theo ngày, thay vì lặng lẽ cắt bớt.
 //! - **Nhập:** đúng đường của `import_subscribers` (bằng chứng đồng ý bắt buộc, bỏ qua người đã từ chối), chỉ khác cách đọc người. Có dòng sai thì
 //!   chưa ghi ai. File lớn ghi từng [`IMPORT_MAX`] người một transaction; đứt giữa chừng thì gửi lại cả file: ai có rồi thì bỏ qua.

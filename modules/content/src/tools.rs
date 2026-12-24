@@ -18,7 +18,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::ai_label::via_tool;
 use crate::http::{EntryResponse, EntrySummary};
 use crate::permissions::{
     CONTENT_DELETE, CONTENT_DELETE_OWN, CONTENT_PUBLISH, CONTENT_PUBLISH_OWN, CONTENT_READ,
@@ -149,7 +148,6 @@ fn status_tool(
         move |tenant: TenantContext, principal: Principal, input: EntryVersion| {
             let service = service.clone();
             // Qua MCP là một AI agent: đăng mục `ai_generated` không tính là người duyệt (`ai_label.rs`).
-            let principal = via_tool(principal);
             async move {
                 // Cùng kiểm phiên bản như `If-Match` của REST, cùng lỗi 412.
                 let expected = expected_version(&input.version)?;
@@ -234,7 +232,6 @@ pub(crate) fn all(service: &Arc<EntryService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: CreateDraftInput| {
                 let service = create.clone();
                 // Mục tạo qua MCP mang nhãn `ai_generated` (`ai_label.rs`).
-                let principal = via_tool(principal);
                 async move {
                     let parent = input.parent_id;
                     let new = NewEntry {
@@ -264,7 +261,6 @@ pub(crate) fn all(service: &Arc<EntryService>) -> Vec<Tool> {
              overwrite a change someone else made (`precondition_failed`). Returns the entry with its new `version`.",
             move |tenant: TenantContext, principal: Principal, input: UpdateEntryInput| {
                 let service = update.clone();
-                let principal = via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let changes = EntryChanges {
@@ -288,7 +284,6 @@ pub(crate) fn all(service: &Arc<EntryService>) -> Vec<Tool> {
              and a published parent. Send the `version` you read. Returns the page with its new `version`.",
             move |tenant: TenantContext, principal: Principal, input: MoveEntryInput| {
                 let service = relocate.clone();
-                let principal = via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let entry = service
@@ -337,7 +332,6 @@ pub(crate) fn all(service: &Arc<EntryService>) -> Vec<Tool> {
              `version` you read, or `*`.",
             move |tenant: TenantContext, principal: Principal, input: EntryVersion| {
                 let service = delete.clone();
-                let principal = via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     service.delete(&tenant, &principal, input.id, expected).await?;

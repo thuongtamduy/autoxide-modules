@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Executor, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Actor, Change};
+use autoxide_kernel::event::Change;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
+use modules_common::caller;
 use uuid::Uuid;
 
 use crate::attributes::facets;
@@ -100,7 +101,8 @@ impl ProductService {
         }
         facets::rebuild(transaction, &full).await?;
         search::sync(transaction, tenant, &mut full).await?;
-        let (subject, actor) = (product_subject(full.product.id), Actor::from(principal));
+        let (subject, actor) =
+            (product_subject(full.product.id), modules_common::caller::actor(principal));
         let ledger =
             Ledger { transaction, tenant, outbox: &self.outbox, actor, now: Timestamp::now() };
         let prices: Vec<_> = full.variants.iter().flat_map(|one| one.prices.clone()).collect();
@@ -109,7 +111,7 @@ impl ProductService {
         self.outbox.record(transaction, tenant, actor, subject.clone(), &event).await?;
         for variant in &full.variants {
             let event = VariantCreated(Change::created(full.variant_snapshot(variant)));
-            let actor = Actor::from(principal);
+            let actor = modules_common::caller::actor(principal);
             self.outbox.record(transaction, tenant, actor, subject.clone(), &event).await?;
         }
         Ok(full)
@@ -175,7 +177,7 @@ pub(crate) async fn prepare<D: Executor>(
         created_at: now,
         updated_at: now,
         created_by: Some(principal.user_id()),
-        creator_kind: principal.actor_kind().as_str().to_owned(),
+        creator_kind: caller::kind(principal).as_str().to_owned(),
         creator_key_id: principal.api_key_id(),
         deleted_at: None,
         deleted_by: None,

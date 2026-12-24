@@ -124,6 +124,18 @@ impl Comments {
         Err(Error::internal("the post kept moving while its comments followed it"))
     }
 
+    /// Chỉnh luồng của bài `entry_id` theo trạng thái hiện tại của bài; không đổi gì thì không ghi.
+    pub(crate) async fn follow(&self, tenant: &TenantContext, entry_id: Uuid) -> Result<(), Error> {
+        let unit = self.content.entry_unit(tenant, entry_id).await?;
+        let read = tenant.db().read_latest();
+        let find = read.find::<Thread>().filter(Thread::ENTRY_ID.eq(entry_id));
+        let thread = find.one().await?;
+        if thread.is_none_or(|thread| Some(thread.org_id) == unit) {
+            return Ok(());
+        }
+        self.sync(tenant, entry_id, false).await
+    }
+
     /// Luồng của các bài trong phạm vi đọc.
     pub(crate) async fn threads(
         &self,

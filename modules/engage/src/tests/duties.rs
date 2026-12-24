@@ -99,6 +99,15 @@ async fn khach_chi_doc_van_go_bao_va_xoa_duoc() {
     .unwrap();
 }
 
+const VERSION_REQUIRED: &str = "kernel.approval_version_required";
+
+/// `ETag` của bản ghi ở `uri`, như `who` đọc được.
+async fn etag(app: &TestApp, who: &str, uri: &str) -> String {
+    let answer = app.get(uri).token(who).send().await.unwrap();
+    assert_eq!(answer.status_code(), StatusCode::OK, "{uri}: {}", answer.text());
+    answer.header("etag").to_owned()
+}
+
 async fn comments_shown(app: &TestApp, entry: &str) -> Vec<Value> {
     let uri = format!("/api/v1/engage/public/entries/{entry}/comments");
     let answer = app.get(&uri).token("hoa").send().await.unwrap();
@@ -120,8 +129,14 @@ async fn agent_xoa_binh_luan_phai_cho_duyet() {
         ready(&app, &app.default_tenant(), "lan", LAN, "Lan").await;
         let comment = write(&app, "lan", &entry, "Chờ duyệt").await;
         let uri = format!("/engage/comments/{comment}");
+        // Người duyệt chỉ duyệt cho đúng phiên bản agent đã đọc.
         let (status, answer) = call(&app, "DELETE", &uri, "agent", None).await;
-        assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+        assert_eq!((status.as_u16(), &answer["code"]), (428, &json!(VERSION_REQUIRED)));
+        let full = format!("/api/v1{uri}");
+        let version = etag(&app, "boss", &full).await;
+        let asked = app.request(Method::DELETE, &full).token("agent").header("if-match", &version);
+        let asked = asked.send().await.unwrap();
+        assert_eq!(asked.status_code(), StatusCode::ACCEPTED, "{}", asked.text());
         let client = app.mcp("agent").await.unwrap();
         let delete = tool("engage.delete_comment", json!({"id": comment, "version": "*"}));
         let answer = client.call_tool(delete).await.unwrap();
@@ -169,8 +184,22 @@ async fn agent_gui_va_xoa_ban_tin_phai_cho_duyet() {
             ("POST", format!("{API}/data/erase"), json!({"email": ADA})),
             ("POST", format!("{API}/lists/{list}/import"), import),
         ] {
-            let request = site.app.request(Method::from_name(method).unwrap(), &uri).token("agent");
-            let answer = request.header("if-match", "*").json(body).send().await.unwrap();
+            let send = async |version: &str| {
+                let request = site.app.request(Method::from_name(method).unwrap(), &uri);
+                let request = request.token("agent").header("if-match", version);
+                request.json(body.clone()).send().await.unwrap()
+            };
+            let mut answer = send("*").await;
+            // Lệnh trên một bản ghi có phiên bản: phải nêu đúng bản đã đọc.
+            if answer.status_code().as_u16() == 428 {
+                assert_eq!(answer.json()["code"], VERSION_REQUIRED);
+                let record = uri.trim_end_matches("/send").trim_end_matches("/schedule");
+                answer = send(&etag(&site.app, "boss", record).await).await;
+            } else {
+                // Tiếp tục một đợt thì không cần: đợt đang dừng không sửa được, nên thư vẫn là bản đã xem.
+                let bound = uri.starts_with(&campaign) && !uri.ends_with("/resume");
+                assert!(!bound, "{uri}: thiếu phiên bản mà vẫn xin duyệt được");
+            }
             assert_eq!(answer.status_code(), StatusCode::ACCEPTED, "{method} {uri}: {}", answer.text());
         }
         site.work().await;

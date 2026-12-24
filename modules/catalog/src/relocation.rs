@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
-use autoxide_kernel::job::Job as _;
+use autoxide_kernel::job::{Job as _, JobQueue};
 use autoxide_kernel::tenancy::{OrgId, OrgTree, Relocation, TenantContext};
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
@@ -16,8 +16,8 @@ use crate::digital::files::DropDigitalFiles;
 use crate::documents::files::ReleaseDocumentFiles;
 use crate::entity::Category;
 use crate::price_plans::job::BookPrices;
-use crate::readiness::job::{CheckSales, SWEEP_KIND};
-use crate::readiness::notice::{AnnounceRest, TellShop};
+use crate::readiness::job::{self, CheckSales, START_DAY};
+use crate::readiness::notice::TellShops;
 use crate::restrictions::clean::CLEAN as CLEAN_RESTRICTIONS;
 use crate::restrictions::entity::{Restriction, TargetKind};
 use crate::search::refresh::RefreshLists;
@@ -95,12 +95,19 @@ pub(crate) fn relocation() -> Relocation {
         // Danh mục được chép thì mỗi bên tự đóng / mở bản ảnh của mình.
         .copy_jobs(SettleCategory::KIND, "category_id", "catalog_category")
         .copy_jobs(SettleGoods::KIND, "category_id", "catalog_category")
-        // Việc của cả khách; khách mới tự xếp job của mình: lịch của core cho lượt kiểm đầu ngày, event tách / gộp cho ba việc kia.
-        .stay_jobs(&[CheckSales::KIND, BookPrices::KIND, RefreshLists::KIND, KeepVersions::KIND])
+        // Việc của cả khách; khách mới tự xếp job của mình: lịch của core cho lượt kiểm đầu ngày, event tách / gộp ([`FixAfter`]…) cho hôm nay
+        // và cho ba việc kia.
+        .stay_jobs(&[
+            START_DAY,
+            CheckSales::KIND,
+            BookPrices::KIND,
+            RefreshLists::KIND,
+            KeepVersions::KIND,
+        ])
         // Lượt báo đã tính hàng lúc còn ở khách cũ. Dòng `catalog_sale_issue` chưa báo thì mang dấu chờ theo, khách mới tự báo.
-        .stay_jobs(&[TellShop::KIND, AnnounceRest::KIND])
+        .stay_jobs(&[TellShops::KIND])
         // Xuất file: xem trên. Còn lại là job của cả database, không của khách nào.
-        .ephemeral_jobs(&[RunExport::KIND, ExpireExport::KIND, SWEEP_KIND, PURGE_TRASH])
+        .ephemeral_jobs(&[RunExport::KIND, ExpireExport::KIND, PURGE_TRASH])
         .ephemeral_jobs(&[CLEAN_RESTRICTIONS, CLEAN_VERSIONS])
 }
 
@@ -118,6 +125,8 @@ impl EventHandler for FixAfter {
         if split {
             lift(&event.tenant).await?;
             versions::keep_arrived(&event.tenant).await?;
+            // Lịch của core bắt đầu với khách mới từ 0 giờ hôm sau: hàng dựa vào giấy tờ ở lại khách cũ thì phải ngừng bán ngay hôm nay.
+            job::plan(&JobQueue::new("catalog"), &event.tenant).await?;
         } else {
             let transaction = event.tenant.db().begin_write().await?;
             versions::end_merged(&transaction).await?;

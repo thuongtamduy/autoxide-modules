@@ -7,24 +7,23 @@ mod notices;
 mod paths;
 mod relocation;
 
-use autoxide_kernel::job::{JobContext, JobHandler as _};
-use autoxide_kernel::module::Module as _;
+use autoxide_kernel::job::JobQueue;
 use serde_json::Value;
 
-use super::job::SWEEP_KIND;
 use crate::rules::tests::World;
 use crate::tests::ok;
 
-/// Chạy lượt quét mà lịch xếp mỗi giờ, rồi mọi job tới giờ.
+/// Việc mà lịch của core xếp lúc đầu ngày cho mỗi khách, rồi mọi job tới giờ. Gọi thẳng, vì khách vừa tạo trong ngày thì lịch bắt đầu từ ngày
+/// sau; lịch thật: `daily::job_chay_dung_dau_ngay`.
 pub(crate) async fn start_of_day(world: &World) {
     let app = &world.app;
-    // Như lịch thật: một lượt trên mỗi database.
-    for (.., database) in app.registry().databases().await.unwrap() {
-        let job = JobContext::for_database(database, SWEEP_KIND, Value::Null, 1)
-            .declared_by(&crate::module().manifest());
-        let jobs = autoxide_kernel::job::JobQueue::new("catalog");
-        let tenants = app.tenant_directory(&crate::module().manifest());
-        super::job::sweep_handler(jobs, tenants).run(&job).await.unwrap();
+    let mut tenants = vec![app.default_tenant()];
+    for slug in ["acme", "acme-a"] {
+        // Khách chưa có, hay đã gộp đi: bỏ qua.
+        tenants.extend(app.tenant(slug).await.ok());
+    }
+    for tenant in tenants {
+        super::job::plan(&JobQueue::new("catalog"), &tenant).await.unwrap();
     }
     world.work().await;
 }

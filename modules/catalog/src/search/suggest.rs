@@ -11,9 +11,9 @@ use autoxide_kernel::http::{Params, Query, Routes, Schema, State, endpoint};
 use autoxide_kernel::pagination::PageQuery;
 use autoxide_kernel::response::{Data, Problem};
 use autoxide_kernel::routes;
+use autoxide_kernel::search::word_key;
 use autoxide_kernel::tenancy::{RequestDomain, TenantContext};
 use autoxide_kernel::time::Timestamp;
-use autoxide_kernel::unstable::search::word_key;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

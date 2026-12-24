@@ -51,7 +51,7 @@ use crate::ai::provider::{Provider, Wire};
 use crate::ai::scan::{self, ScanHandler};
 use crate::ai::settings::KEY_PURPOSE;
 use crate::api::{Advisor, Source};
-use crate::check::{AfterMove, Listener};
+use crate::check::{AfterMove, Listener, Reconcile};
 use crate::notice::NoticeHandler;
 use crate::registry::Registry;
 use crate::rescan::{ContinueRescan, RescanHandler};
@@ -103,6 +103,8 @@ impl Module for ModerationModule {
             "moderation",
             "Moderation: finds products, posts and other records that need a second look, by keywords and with the shop's own AI service.",
         )
+        .optional::<dyn Notifier>()
+        .after_missed_events(check::RECONCILE)
         .migrations(migration::all)
         .relocation(relocation())
         .records([
@@ -155,11 +157,13 @@ impl Module for ModerationModule {
         }
         context.subscribe(Subscription::new(RELOCATED, Arc::new(AfterMove(service.clone()))))?;
         // `notifications` dùng "nếu có": thiếu thì không ai được báo, mọi thứ khác chạy như thường.
-        let notifier = context.require::<dyn Notifier>().ok();
+        let notifier = context.optional::<dyn Notifier>()?;
         if let Some(notifier) = &notifier {
             notifier.declare(notice::WAITING)?;
             notifier.declare(alert::STOPPED)?;
         }
+        let reconcile = Arc::new(Reconcile(service.clone()));
+        context.job(JobRegistration::new(check::RECONCILE, reconcile))?;
         context.job(JobRegistration::new(scan::KIND, Arc::new(ScanHandler(service.clone()))))?;
         let alert = Arc::new(AlertHandler(notifier.clone()));
         context.job(JobRegistration::new(alert::KIND, alert))?;

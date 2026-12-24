@@ -12,7 +12,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::ai_label::via_tool;
 use crate::permissions::CONTENT_MANAGE;
 use crate::redirects::{NewRedirect, RedirectChanges, RedirectService};
 use crate::redirects_http::RedirectResponse;
@@ -136,7 +135,6 @@ pub(crate) fn terms(service: &Arc<TermService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: CreateTermInput| {
                 let service = create.clone();
                 // Chữ viết qua MCP mang nhãn `ai_generated` (`ai_label.rs`).
-                let principal = via_tool(principal);
                 async move {
                     let new = NewTerm {
                         kind: kind_named(&input.kind)?,
@@ -156,7 +154,6 @@ pub(crate) fn terms(service: &Arc<TermService>) -> Vec<Tool> {
              changed slug redirects. Send the `version` you read.",
             move |tenant: TenantContext, principal: Principal, input: UpdateTermInput| {
                 let service = update.clone();
-                let principal = via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let changes = TermChanges {

@@ -160,19 +160,31 @@ async fn anh_dung_o_hai_cho_va_ban_dich() {
     .unwrap();
 }
 
-/// Người viết không xem được ảnh vẫn lưu được bài (như trước), chỉ là chưa giữ được ảnh; người xem được đăng bài thì ảnh
-/// được giữ. Id ảnh bịa không làm hỏng gì.
+/// Người viết không xem được ảnh vẫn lưu được bài. Ảnh đang công khai thì bài giữ được dù là của người khác; ảnh còn riêng tư, id ảnh bịa thì
+/// chưa, và không cản các ảnh đứng sau.
 #[tokio::test]
 async fn khong_xem_duoc_anh_thi_van_luu_duoc() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
+        // Id tăng dần theo lúc tạo và ảnh được gắn theo id: ảnh riêng tư đứng trước.
+        let private = image(&app, "rieng-tu.png").await;
         let file = shown(&app, "cua-ada.png").await;
         let (post, _) = new_post(&app, "cam", "Mượn ảnh").await;
-        set_body(&app, "cam", &post, &[&file, &Uuid::now_v7().to_string()]).await;
-        assert!(held(&app, BODY, &post).await.is_empty());
-        set_body(&app, "cam", &post, &[&file]).await;
-        assert_eq!(publish(&app, "ada", &post).await.0, StatusCode::OK);
-        assert_eq!(held(&app, BODY, &post).await, [file]);
+        set_body(&app, "cam", &post, &[&private, &file, &Uuid::now_v7().to_string()]).await;
+        assert_eq!(held(&app, BODY, &post).await, std::slice::from_ref(&file));
+        // Công khai rồi thì lần đăng giữ nốt.
+        set_body(&app, "cam", &post, &[&private, &file]).await;
+        set_public(&app, "ada", &private, true).await;
+        assert_eq!(publish(&app, "cam", &post).await.0, StatusCode::OK);
+        assert_eq!(held(&app, BODY, &post).await, [private, file]);
+
+        // Người tải lên bị xoá tài khoản: bài của người không có quyền gì trên file vẫn còn ảnh.
+        let images = body_images(&app, "muon-anh").await;
+        delete_account(&app, ADA).await;
+        assert_eq!(body_images(&app, "muon-anh").await, images);
+        for one in images.as_array().unwrap() {
+            assert!(downloads(&app, &one["url"]).await, "{one}");
+        }
     })
     .await
     .unwrap();
@@ -217,9 +229,9 @@ async fn xoa_tai_khoan_tac_gia_thi_anh_cua_ho_mat() {
 async fn dang_theo_lich_giu_anh_va_luu_khong_thu_lai() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
-        let (first, second) = (shown(&app, "mot.png").await, shown(&app, "hai.png").await);
+        let (first, second) = (image(&app, "mot.png").await, image(&app, "hai.png").await);
         let (post, _) = new_post(&app, "eve", "Theo lịch").await;
-        // `eve` không xem được ảnh của `ada` (không phải người tải lên, không có `files.manage`).
+        // `eve` không xem được ảnh còn riêng tư của `ada` (không phải người tải lên, không có `files.manage`).
         let tries = async |images: &[&str]| {
             let (_, statements) = app.statements(set_body(&app, "eve", &post, images)).await;
             // Mỗi lần thử gắn khoá dòng file: đếm câu đọc bảng file.
@@ -230,6 +242,9 @@ async fn dang_theo_lich_giu_anh_va_luu_khong_thu_lai() {
         assert_eq!(tries(&[&first, &second]).await, 1, "chỉ ảnh mới");
         assert!(held(&app, BODY, &post).await.is_empty());
 
+        for file in [&first, &second] {
+            set_public(&app, "ada", file, true).await;
+        }
         let when = json!({"action": "publish", "run_at": crate::schedules_tests::at(30)});
         made(&app, &format!("/entries/{post}/schedules"), "ada", when).await;
         crate::schedules_tests::later(&app, 31).await;
@@ -247,9 +262,9 @@ async fn dang_theo_lich_giu_anh_va_luu_khong_thu_lai() {
     .unwrap();
 }
 
-/// Ảnh chân dung mà người lập hồ sơ không xem được trong `files` (file của người khác) thì không gắn được vào hồ sơ, nên xoá hồ sơ
-/// không đóng được nó: câu trả lời của lệnh xoá — REST lẫn tool — và bản xuất dữ liệu nêu đúng file đó để người xoá tự gỡ. Ảnh không
-/// công khai: `null`. Ảnh gắn được thì xem `closing_tests.rs`.
+/// Ảnh chân dung công khai của người khác thì hồ sơ chỉ mượn, nên biên tập viên xoá hồ sơ không đóng nó: câu trả lời của lệnh xoá — REST lẫn
+/// tool — nêu đúng file đó để người xoá tự gỡ. Người trong hồ sơ đòi xoá dữ liệu thì ảnh bị đóng thật. Ảnh không công khai: `null`. Ảnh hồ sơ giữ
+/// hẳn thì xem `closing_tests.rs`.
 #[tokio::test]
 async fn xoa_tac_gia_thi_bao_anh_con_cong_khai() {
     use autoxide_kernel::privacy::Subject;
@@ -292,14 +307,11 @@ async fn xoa_tac_gia_thi_bao_anh_con_cong_khai() {
         let export = serde_json::to_value(export).unwrap().to_string();
         assert!(export.contains(expected["url"].as_str().unwrap()), "{export}");
         subjects.subjects().erase(&tenant, &person).await.unwrap();
-        assert!(downloads(&app, &expected["url"]).await, "ảnh còn đó: người xoá phải tự gỡ");
+        assert!(!downloads(&app, &expected["url"]).await, "đòi xoá dữ liệu thì ảnh phải đóng");
 
         let fourth = author("bon", &private).await;
         let (_, gone) = call(&app, "DELETE", &format!("/authors/{fourth}"), "eve", None).await;
         assert_eq!(gone["data"]["public_photo"], Value::Null);
-        // Người tải ảnh lên gỡ được bằng đúng id đã báo.
-        set_public(&app, "ada", &photo, false).await;
-        assert!(!downloads(&app, &expected["url"]).await);
     })
     .await
     .unwrap();

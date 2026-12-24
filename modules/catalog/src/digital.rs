@@ -200,6 +200,7 @@ pub(crate) async fn change(
                 return Ok(None);
             }
             end(transaction, full, id, now, true).await?;
+            files::queue_drop(transaction, tenant, vec![id]).await?;
         }
         DigitalEdit::Terms { max_downloads, valid_days, updates } => {
             set_terms(transaction, full, variant_id, max_downloads, valid_days, updates).await?;

@@ -22,8 +22,7 @@ menus = { path = "../modules/menus" }
 moderation = { path = "../modules/moderation" }
 
 [dev-dependencies]
-# `unstable` (chỉ test): chạy bộ phát event thật (`TestApp::modules`), như các module.
-autoxide-testkit = { workspace = true, features = ["unstable"] }
+autoxide-testkit.workspace = true
 autoxide-files.workspace = true
 autoxide-kernel.workspace = true
 moderation = { path = "../modules/moderation", features = ["testing"] }

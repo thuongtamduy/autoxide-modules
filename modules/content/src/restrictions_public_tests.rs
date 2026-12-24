@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::api::Content;
 use crate::org_tests::{ALL, app as org_app, call, entry as entry_at, id, made, publish};
+use crate::support_tests::stored;
 
 const SECRET: &str = "test-only-preview-secret-not-real-0123456789";
 /// Chữ chỉ có trong bài bị ẩn: không được xuất hiện ở bất kỳ câu trả lời công khai nào.
@@ -321,7 +322,7 @@ async fn khong_gi_thay_duoc_451() {
             assert_eq!(status, StatusCode::CONFLICT, "{method} {uri}: {problem}");
             assert_eq!(problem["code"], "content.entry_restricted", "{method} {uri}");
         };
-        // Trang `/blog` có TRƯỚC khi khách đặt tiền tố `/blog`: từ đó về sau không tạo được trang ở đó nữa.
+        // Trang `/blog` và tiền tố `/blog` cùng có từ trước khi module kiểm lúc lưu: từ đó về sau không tạo được trang ở đó nữa.
         let blog = id(&entry_at(&app, "ada", None, "page", "Blog", "blog").await);
         publish(&app, "ada", &blog).await;
         let mut pages = Vec::new();
@@ -329,9 +330,7 @@ async fn khong_gi_thay_duoc_451() {
             let page = json!({"kind": "page", "locale": "vi", "title": "Trang", "slug": slug, "parent_id": blog});
             pages.push(id(&made(&app, "/entries", "ada", page).await));
         }
-        let set = app.put("/api/v1/kernel/settings/content.post_prefix").token("ada");
-        let set = set.json(json!({"value": "/blog"})).send().await.unwrap();
-        assert_eq!(set.status_code(), StatusCode::OK, "{}", set.text());
+        stored(&app, "ada", "content.post_prefix", "/blog").await;
         let post = story(&app).await;
         let here = format!("/blog/{MARKER}");
         // Chuyển hướng tay đặt sẵn, đang bị bài che.

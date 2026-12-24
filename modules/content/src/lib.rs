@@ -75,6 +75,7 @@ mod seo_http;
 mod seo_images;
 mod service;
 mod service_check;
+mod setting_guard;
 mod sheets;
 mod site;
 mod site_http;
@@ -234,6 +235,7 @@ use autoxide_kernel::event::Subscription;
 use autoxide_kernel::job::JobRegistration;
 use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, Keep, PersonalData, RetentionPolicy, SubjectData};
+use autoxide_kernel::tenancy::SettingGuard;
 
 use crate::addresses::AddressBook;
 use crate::addresses_view::AddressViews;
@@ -285,6 +287,7 @@ impl Module for ContentModule {
             // `auth` phát event "tài khoản bị xoá" mà module này nghe. `files` (ảnh SEO, `seo.rs`) dùng "nếu có"
             // (`require().ok()`), nên không khai ở đây; server đăng ký module chính thức của core trước module của repo.
             .depends_on(["auth"])
+            .optional::<dyn autoxide_notifications::api::Notifier>()
             .migrations(migration::all)
             // Bảng đi theo thế nào khi tách / gộp khách.
             .relocation(relocation::relocation())
@@ -420,6 +423,11 @@ impl Module for ContentModule {
             book.clone(),
             site::SiteResolver::new(self.site.clone(), settings.clone()),
         ));
+        context.contribute::<dyn SettingGuard>(Arc::new(setting_guard::Guard {
+            config: self.config.clone(),
+            prefixes: self.prefixes.clone(),
+            neighbours: websites.neighbours().clone(),
+        }))?;
         let views = AddressViews::new(book.clone(), websites.neighbours().clone());
         let views = Arc::new(views);
         context.routes(addresses_http::routes(views.clone()))?;

@@ -59,8 +59,7 @@ async fn tach_khach_thi_moi_ben_tu_kiem_hang_cua_minh() {
         let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
         app.users().set("north", boss().in_tenant(north.id()));
         let settle = async || {
-            let dispatcher = app.modules().dispatcher().unwrap();
-            while dispatcher.run_once().await.unwrap() > 0 {}
+            while app.deliver_events().await.unwrap() > 0 {}
         };
         settle().await;
         start_of_day(&world).await;

@@ -2,15 +2,15 @@
 //! `content/src/prefix_history.rs`. Một dòng đủ cho mọi địa chỉ dưới một tiền tố; `resolve` thử chúng sau cùng nên không che gì, và
 //! không bao giờ xoá.
 //!
-//! Event cài đặt đổi chỉ mang tên, không mang giá trị cũ, nên tiền tố phải được ghi TRƯỚC khi đổi: ghi mỗi khi một trang mới hiện ra
-//! (mở bán, tạo hay sửa danh mục, thương hiệu) và khi một cài đặt vừa đổi.
+//! Tiền tố phải được ghi TRƯỚC khi đổi, vì có chỗ đổi không có event nào (cấu hình của chương trình, trang của `content` chiếm chỗ): ghi mỗi khi
+//! một trang mới hiện ra (mở bán, tạo hay sửa danh mục, thương hiệu) và khi một cài đặt vừa đổi.
 
 use std::sync::{Arc, Weak};
 
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, TenantRead};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, Event as _, EventHandler};
-use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, root_of};
+use autoxide_kernel::tenancy::{OrgId, OrgTree, SettingChanged, TenantContext, root_of};
 use autoxide_kernel::time::Timestamp;
 use content::api::{AddressOwner, Content, OwnedPrefix, PageAt, SiteAddresses, Website};
 use uuid::Uuid;
@@ -23,8 +23,8 @@ use crate::events::{
 };
 use crate::scope;
 
-/// Event của core: một cài đặt của khách vừa được đặt hay bỏ (chỉ mang tên).
-const SETTING_CHANGED: &str = "kernel.setting_changed";
+/// Event của core: một cài đặt của khách vừa được đặt hay bỏ.
+const SETTING_CHANGED: &str = SettingChanged::NAME;
 
 /// Cài đặt của `content` làm đổi tiền tố đang hiệu lực ở đây: tiền tố tạm (`-2`) cũng phải vào sổ.
 const NEIGHBOUR_SETTINGS: [&str; 5] = [
@@ -231,8 +231,9 @@ impl PrefixHistory {
 impl EventHandler for PrefixHistory {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         if event.name == SETTING_CHANGED {
-            let name = event.payload.get("name").and_then(|name| name.as_str()).unwrap_or_default();
-            // `content.sites`: website mới hay nút của nó đổi.
+            let changed: SettingChanged =
+                serde_json::from_value(event.payload.clone()).map_err(Error::internal)?;
+            let name = changed.name.as_str();
             // Của `content`: website mới hay nút của nó đổi, và mọi thứ có thể chiếm chỗ của một tiền tố ở đây.
             let ours = addresses::tenant_settings().iter().any(|own| own.name() == name);
             if !ours && !NEIGHBOUR_SETTINGS.contains(&name) {

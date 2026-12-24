@@ -5,9 +5,8 @@
 //!   chạy xong, nên mỗi khách tối đa một lượt báo mỗi khung. Không cần bảng ghi nhớ nào.
 //! - **Nghe event chứ không xếp job trong transaction ghi:** người gửi form, viết bình luận không phải chờ khoá của job chung.
 //! - **Hỏi lại lúc gửi:** việc đã có người làm xong thì không báo.
-//! - **Ai nhận:** người giữ quyền XỬ LÝ. Một nút có việc thì đúng những người qua được phép kiểm quyền ở nút đó. Nhiều nút cùng có việc thì mỗi nút,
-//!   và mỗi nút trên chúng, một nhóm chỉ tính quyền giao ĐÚNG ở đó: người quản lý cả chuỗi nhận một tin, không phải một tin cho mỗi website
-//!   (giới hạn của cách này: `docs/DECISIONS.md`).
+//! - **Ai nhận:** người giữ quyền XỬ LÝ ở một nút có việc, kể cả quyền từ nút trên; mỗi người một tin dù bao nhiêu website có việc
+//!   (`Recipient::HoldersAcross` của core).
 //! - **Câu báo không nêu tên, chữ hay số lượng:** quyền xem từng thứ chỉ kiểm được khi mở danh sách.
 
 use std::collections::BTreeSet;
@@ -20,12 +19,13 @@ use autoxide_kernel::job::{
     EnqueueOptions, Job, JobContext, JobHandler, JobQueue, JobRegistration,
 };
 use autoxide_kernel::module::StartContext;
-use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, root_of};
+use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration, Timestamp};
 use autoxide_notifications::api::{
-    Category, Channel, HolderGroup, Notification, NotificationKind, NotificationTemplate, Notifier,
-    Recipient,
+    Category, Channel, HolderUnits, MAX_UNITS, Notification, NotificationKind,
+    NotificationTemplate, Notifier, Recipient, UnitShare,
 };
+use modules_common::parts::Parts;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -191,8 +191,7 @@ impl EventHandler for Listener {
 
 /// Khai các loại thông báo, nghe event, đăng ký job. Chạy cả khi khách chỉ đọc: hạn xử lý báo cáo không dừng theo gói dịch vụ.
 pub(crate) fn start(context: &mut StartContext<'_>) -> Result<(), Error> {
-    // "Nếu có", đúng cách `docs/NOTIFICATIONS.md` của core chỉ: `notifications` không khai `Manifest::provides` nên không dùng `optional` được.
-    let notifier = context.require::<dyn Notifier>().ok();
+    let notifier = context.optional::<dyn Notifier>()?;
     if let Some(notifier) = &notifier {
         for kind in [SUBMISSIONS, COMMENTS, CAMPAIGNS] {
             notifier.declare(kind)?;
@@ -224,17 +223,27 @@ impl JobHandler for Teller {
         if units.is_empty() {
             return Ok(());
         }
-        for holders in groups(tenant, queue.permission(), units).await? {
+        let read = tenant.db().read_latest();
+        let units = modules_common::scope::standing(&read, tenant, units).await?;
+        let mut parts = Parts::new(&units, MAX_UNITS);
+        while let Some(part) = parts.next_part() {
+            let people =
+                part.items.iter().fold(HolderUnits::new(queue.permission()), |all, unit| {
+                    all.unit(UnitShare::new(*unit))
+                });
             // Khoá theo khung: job chạy lại sau khi đứt giữa chừng không gửi hai lần.
             let notification = Notification::new(
                 queue.key(),
-                Recipient::Holders(holders),
+                Recipient::HoldersAcross(people),
                 serde_json::json!({}),
-                from.as_unix_seconds().to_string(),
+                format!("{}:{}", from.as_unix_seconds(), part.name),
             );
             let notification = notification.link(queue.page());
             if let Err(error) = notifier.notify(tenant.id(), notification).await {
-                // Server không có module liệt kê được người giữ quyền, hay nhóm quá đông: chạy lại cũng vậy.
+                if error.code() == "notifications.group_too_large" && parts.halve(&part) {
+                    continue;
+                }
+                // Server không có module liệt kê được người giữ quyền, hay riêng một nút đã quá đông: chạy lại cũng vậy.
                 if matches!(
                     error.code(),
                     "notifications.group_unavailable" | "notifications.group_too_large"
@@ -299,21 +308,4 @@ pub(crate) async fn waiting(
         }
     };
     Ok(units.into_iter().map(|(unit,)| unit).collect())
-}
-
-/// Các nhóm người nhận khi `units` có việc.
-async fn groups(
-    tenant: &TenantContext,
-    permission: &str,
-    mut units: BTreeSet<Uuid>,
-) -> Result<Vec<HolderGroup>, Error> {
-    if let (1, Some(only)) = (units.len(), units.first()) {
-        return Ok(vec![HolderGroup::new(permission, *only)]);
-    }
-    let below: Vec<OrgId> = units.iter().copied().map(OrgId::from_uuid).collect();
-    let above = OrgTree::ancestors_of(&tenant.db().read_latest(), tenant.id(), &below).await?;
-    units.extend(above.into_iter().map(|(_, ancestor)| ancestor.as_uuid()));
-    units.insert(root_of(tenant.id()).as_uuid());
-    let group = |unit| HolderGroup::new(permission, unit).not_inherited();
-    Ok(units.into_iter().map(group).collect())
 }

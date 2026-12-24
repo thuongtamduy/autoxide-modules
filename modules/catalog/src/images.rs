@@ -130,7 +130,7 @@ impl ProductImages {
         Ok(())
     }
 
-    /// Gắn file riêng tư `file` vào bản ghi `record` rồi khoá: từ đây không ai công khai hay chia sẻ nó được, tới khi bản ghi thả nó ra.
+    /// Gắn file riêng tư `file` vào bản ghi `record` rồi khoá: từ đây không ai công khai, chia sẻ hay xoá nó được, tới khi bản ghi thả nó ra.
     /// File đang có link chia sẻ thì đóng link và từ chối (gửi lại thì nhận): bên gọi phải thả file ra khi lỗi.
     pub(crate) async fn lock_away(
         &self,
@@ -146,6 +146,14 @@ impl ProductImages {
         let done = closer.hide(tenant, actor_of(principal), record, Which::Only(&only)).await?;
         if !done.still_public.is_empty() || !done.not_attached.is_empty() {
             return Err(Error::internal("a private file could not be locked away"));
+        }
+        // Không ai xoá được nữa, kể cả người tải lên và `files.manage`, tới khi bản ghi thả file ra (`withdraw`, `detach`).
+        let kept = closer.keep(tenant, actor_of(principal), record, Which::Only(&only)).await?;
+        if !kept.in_trash.is_empty() {
+            return Err(Error::validation(vec![missing("file_id")]));
+        }
+        if kept.kept.is_empty() {
+            return Err(Error::internal("a private file could not be kept from deletion"));
         }
         // Đang có link chia sẻ, hay vừa được công khai sau khi bên gọi kiểm: ai cũng có thể đã tải. Link đã đóng nên gửi lại là được.
         if !done.stopped.is_empty() {
@@ -261,7 +269,11 @@ impl EventHandler for ProductImages {
 
 /// Người làm, như nhật ký của `files` ghi.
 fn actor_of(principal: &Principal) -> Actor {
-    if principal.user_id().is_nil() { Actor::system() } else { Actor::from(principal) }
+    if principal.user_id().is_nil() {
+        Actor::system()
+    } else {
+        modules_common::caller::actor(principal)
+    }
 }
 
 /// Event mà [`ProductImages`] nghe.

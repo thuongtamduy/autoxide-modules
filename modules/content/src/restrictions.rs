@@ -18,11 +18,11 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Col, Cond, Queries as _, Record, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::Actor;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
+use modules_common::caller;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -191,7 +191,7 @@ impl EntryService {
             received_at: input.received_at,
             due_at: input.due_at,
             restricted_by: principal.user_id(),
-            restricted_by_kind: principal.actor_kind().as_str().to_owned(),
+            restricted_by_kind: caller::kind(principal).as_str().to_owned(),
             created_at: now,
             kind: entry.kind.clone(),
             locale: entry.locale.clone(),
@@ -234,7 +234,7 @@ impl EntryService {
             .record(
                 &transaction,
                 tenant,
-                Actor::from(principal),
+                modules_common::caller::actor(principal),
                 crate::events::subject(entry_id),
                 &event,
             )
@@ -292,7 +292,10 @@ impl EntryService {
         }
         let (restriction, now, others, body) = lifted?;
         // Còn lý do khác để đóng (lệnh ẩn khác, mục đang lưu trữ) thì ảnh vẫn đóng.
-        self.held().closer().settle_now(tenant, Actor::from(principal), entry_id).await;
+        self.held()
+            .closer()
+            .settle_now(tenant, modules_common::caller::actor(principal), entry_id)
+            .await;
         if let Some(body) = body {
             self.held().hold_body(tenant, principal, entry_id, &body, None).await;
         }
@@ -343,7 +346,7 @@ impl EntryService {
             .update::<Restriction>()
             .set(Restriction::LIFTED_AT, Some(now))
             .set(Restriction::LIFTED_BY, Some(principal.user_id()))
-            .set(Restriction::LIFTED_BY_KIND, Some(principal.actor_kind().as_str().to_owned()))
+            .set(Restriction::LIFTED_BY_KIND, Some(caller::kind(principal).as_str().to_owned()))
             .set(Restriction::LIFT_REASON, Some(why))
             .set(Restriction::LIFT_BASIS, basis)
             .filter(Restriction::ID.eq(id))
@@ -365,7 +368,7 @@ impl EntryService {
             .record(
                 &transaction,
                 tenant,
-                Actor::from(principal),
+                modules_common::caller::actor(principal),
                 crate::events::subject(entry_id),
                 &event,
             )
@@ -432,7 +435,7 @@ impl EntryService {
             .set(Restriction::CONTENT_ERASED_BY, Some(principal.user_id()))
             .set(
                 Restriction::CONTENT_ERASED_BY_KIND,
-                Some(principal.actor_kind().as_str().to_owned()),
+                Some(caller::kind(principal).as_str().to_owned()),
             )
             .set(Restriction::ERASE_REASON, Some(why))
             .filter(Restriction::ID.eq(id))
@@ -450,7 +453,7 @@ impl EntryService {
             .record(
                 &transaction,
                 tenant,
-                Actor::from(principal),
+                modules_common::caller::actor(principal),
                 crate::events::subject(after.entry_id),
                 &event,
             )

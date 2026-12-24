@@ -14,7 +14,6 @@ use uuid::Uuid;
 
 use super::DigitalEdit;
 use super::http::DigitalFileResponse;
-use crate::ai_label;
 use crate::permissions::{CATALOG_DIGITAL_READ, CATALOG_DIGITAL_WRITE};
 use crate::products::ProductService;
 use crate::products_dto::ProductResponse;
@@ -113,7 +112,6 @@ pub(crate) fn all(service: &Arc<ProductService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: AddDigitalFileInput| {
                 let service = add.clone();
                 async move {
-                    let principal = ai_label::via_tool(principal);
                     let expected = expected(&input.version)?;
                     let (id, variant, file) = (input.id, input.variant_id, input.file_id);
                     let item = input.item_id;

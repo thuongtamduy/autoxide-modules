@@ -1,24 +1,24 @@
 //! Báo người có quyền rằng có thứ mới cần xem, qua module `notifications` của core ("nếu có").
 //!
 //! - **Gộp:** mục đầu tiên mở ra thì hẹn một job sau [`DELAY`]; mọi mục mở trong lúc chờ, và trong [`EVERY`] sau lần báo trước, chung một tin.
-//! - **Ai nhận:** người giữ `moderation.read` ở nút có mục mới, hay ở một nút trên nó. Mỗi nút một nhóm, chỉ tính quyền giao ĐÚNG ở nút đó:
-//!   người quản lý cả chuỗi nhận một tin, không nhận một tin cho mỗi cửa hàng.
+//! - **Ai nhận:** người giữ `moderation.read` với tới nút có mục mới, kể cả từ nút trên; mỗi người một tin dù bao nhiêu cửa hàng có mục
+//!   (`Recipient::HoldersAcross` của core).
 //! - **Không sót, không lặp:** `moderation_state.notice_at` nói đã hẹn hay chưa, chỉ đổi khi giữ khoá dòng đó. Bên mở mục và job cùng lấy khoá này,
 //!   nên một mục hoặc được job đang chạy thấy, hoặc tự hẹn được job sau.
 //! - **Không nêu tên hàng, không nêu số lượng:** quyền xem từng thứ chỉ kiểm được khi người đó mở danh sách.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use autoxide_kernel::db::{Cond, Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, JobQueue};
-use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, root_of};
+use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration, Timestamp};
 use autoxide_notifications::api::{
-    Category, Channel, HolderGroup, Notification, NotificationKind, NotificationTemplate, Notifier,
-    Recipient,
+    Category, Channel, HolderUnits, MAX_UNITS, Notification, NotificationKind,
+    NotificationTemplate, Notifier, Recipient, UnitShare,
 };
+use modules_common::parts::Parts;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -97,23 +97,25 @@ impl JobHandler for NoticeHandler {
         if units.is_empty() {
             return self.finish(tenant, state.notified_at).await;
         }
-        let units: Vec<OrgId> = units.into_iter().map(|(id,)| OrgId::from_uuid(id)).collect();
-        let above = OrgTree::ancestors_of(&read, tenant.id(), &units).await?;
-        let mut groups: BTreeSet<Uuid> = units.iter().map(|unit| unit.as_uuid()).collect();
-        groups.extend(above.into_iter().map(|(_, ancestor)| ancestor.as_uuid()));
-        groups.insert(root_of(tenant.id()).as_uuid());
-        for unit in groups {
-            let holders =
-                HolderGroup::new(MODERATION_READ.permission().name(), unit).not_inherited();
+        let units = units.into_iter().map(|(id,)| id);
+        let units = modules_common::scope::standing(&read, tenant, units).await?;
+        let mut parts = Parts::new(&units, MAX_UNITS);
+        while let Some(part) = parts.next_part() {
+            let people = HolderUnits::new(MODERATION_READ.permission().name());
+            let people =
+                part.items.iter().fold(people, |all, unit| all.unit(UnitShare::new(*unit)));
             // Khoá theo job: job chạy lại sau khi đứt giữa chừng không gửi hai lần.
             let notification = Notification::new(
                 WAITING.key(),
-                Recipient::Holders(holders),
+                Recipient::HoldersAcross(people),
                 serde_json::json!({}),
-                job.id.to_string(),
+                format!("{}:{}", job.id, part.name),
             );
             if let Err(error) = notifier.notify(tenant.id(), notification).await {
-                // Server không có module liệt kê được người giữ quyền, hay nhóm quá đông: chạy lại cũng vậy.
+                if error.code() == "notifications.group_too_large" && parts.halve(&part) {
+                    continue;
+                }
+                // Server không có module liệt kê được người giữ quyền, hay riêng một nút đã quá đông: chạy lại cũng vậy.
                 if matches!(
                     error.code(),
                     "notifications.group_unavailable" | "notifications.group_too_large"

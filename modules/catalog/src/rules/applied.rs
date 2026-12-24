@@ -28,21 +28,10 @@ pub(crate) fn day_of(at: Timestamp) -> Date {
     TimeZone::fixed(7 * 3600).map_or_else(|| at.date_utc(), |zone| at.date_in(&zone))
 }
 
-/// Năm cuối mà một ngày ghi xuống được. PostgreSQL nhận 31/12/9999 nhưng core không đọc lại được (`docs/CORE-REQUESTS.md`), và một dòng như
-/// vậy làm hỏng mọi câu đọc bảng đó, cả câu xoá nó. "Mãi mãi" thì bỏ trống.
-const LAST_YEAR: i16 = 2200;
-
-/// Báo khi `day` xa quá mức ghi xuống được, hay trước năm 1900 (gõ nhầm năm).
+/// Báo khi `day` trước năm 1900 (gõ nhầm năm).
 pub(crate) fn check_day(field: &'static str, day: Option<Date>, problems: &mut Vec<FieldError>) {
-    if day.is_some_and(|day| !(1900..=LAST_YEAR).contains(&day.year())) {
-        problems.push(
-            FieldError::new(
-                field,
-                "range",
-                "must be from the year 1900 to {year}; leave it out for no end",
-            )
-            .with_param("year", i64::from(LAST_YEAR)),
-        );
+    if day.is_some_and(|day| day.year() < 1900) {
+        problems.push(FieldError::new(field, "range", "must not be before the year 1900"));
     }
 }
 

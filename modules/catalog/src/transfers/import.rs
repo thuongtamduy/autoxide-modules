@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use autoxide_kernel::db::TenantTx;
 use autoxide_kernel::error::Error;
-use autoxide_kernel::unstable::imports::{ImportContext, ImportHandler, ImportRow, Importer};
+use autoxide_kernel::imports::{ImportContext, ImportHandler, ImportRow, Importer};
 
 use super::columns;
 use super::memory::Memory;

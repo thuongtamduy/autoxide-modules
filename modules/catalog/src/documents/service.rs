@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use autoxide_kernel::access::{Principal, ScopedPermission};
 use autoxide_kernel::db::{AcceptedBy, Col, Cond, Executor, Queries, Tenant, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Actor, Change, Event, Outbox};
+use autoxide_kernel::event::{Change, Event, Outbox};
 use autoxide_kernel::job::JobQueue;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
@@ -240,7 +240,7 @@ impl DocumentService {
         if created.is_err()
             && let Some(file) = new.file_id
         {
-            self.release(tenant, Actor::from(principal), row.id, &[file]).await;
+            self.release(tenant, modules_common::caller::actor(principal), row.id, &[file]).await;
         }
         created
     }
@@ -290,7 +290,7 @@ impl DocumentService {
         let attempt = || self.update_once(tenant, principal, id, &edits, expected);
         let updated = tenant.db().write_with_retry(attempt).await;
         if let Ok((_, Some(old))) = &updated {
-            self.release(tenant, Actor::from(principal), id, &[*old]).await;
+            self.release(tenant, modules_common::caller::actor(principal), id, &[*old]).await;
         }
         if let Some(file) = fresh {
             // Cả khi lệnh hỏng: file mới khi đó không phải của giấy tờ nên được thả ra.
@@ -451,7 +451,7 @@ impl DocumentService {
             queue_release(&transaction, tenant, id, files.clone()).await?;
         }
         transaction.commit().await?;
-        self.release(tenant, Actor::from(principal), id, &files).await;
+        self.release(tenant, modules_common::caller::actor(principal), id, &files).await;
         Ok(())
     }
 
@@ -482,7 +482,8 @@ impl DocumentService {
         id: Uuid,
         event: &E,
     ) -> Result<(), Error> {
-        let (subject, actor) = (Some(format!("catalog.document:{id}")), Actor::from(principal));
+        let (subject, actor) =
+            (Some(format!("catalog.document:{id}")), modules_common::caller::actor(principal));
         self.outbox.record(transaction, tenant, actor, subject, event).await
     }
 }

@@ -2,9 +2,9 @@
 //! về website: không mất theo tài khoản người tải lên, và đi theo menu khi tách / gộp khách.
 //!
 //! - Gắn vào MENU, không vào từng mục: mục bị xoá, thêm lại suốt, còn ảnh của menu là một tập.
-//! - Sau mỗi lần ghi menu ([`Pictures::settle`]), và "cố hết sức": `files` chỉ cho gắn file người gọi xem được, mà menu nhận cả ảnh
-//!   người sửa không xem được. Ảnh chưa gắn được thì được thử lại ở lần ghi sau, bằng quyền của người ghi. Vì vậy menu có từ trước bản
-//!   này tự gắn ảnh ở lần sửa kế tiếp.
+//! - Sau mỗi lần ghi menu ([`Pictures::settle`]), và "cố hết sức": `files` cho gắn file người gọi xem được, và file đang công khai của người
+//!   khác (menu chỉ mượn: người tải lên vẫn bỏ được, xoá tài khoản họ thì ảnh ở lại với menu). Ảnh còn riêng tư của người khác thì thử lại ở
+//!   lần ghi sau; tới lúc đó website cũng chưa hiện nó. Menu có từ trước bản này tự gắn ảnh ở lần sửa kế tiếp.
 //! - Gỡ thì không đòi quyền; event của chính module gỡ lại lần nữa, nên `files` lỗi thoáng qua không để sót liên kết.
 //! - Bỏ ảnh khỏi menu, hay xoá menu, không đóng file: ảnh lấy từ thư viện, nơi khác của website có thể đang dùng mà không gắn.
 
@@ -77,17 +77,12 @@ impl Pictures {
             for file_id in used.iter().filter(|id| !linked.contains(id)) {
                 match attachments.attach(tenant, principal, &record, *file_id).await {
                     Ok(_) => {}
-                    // File không có, hay người gọi không xem được: bỏ qua ảnh này.
-                    Err(error) if error.kind() == ErrorKind::NotFound => {}
-                    // Người gọi không có quyền nào của `files`: mọi ảnh sau cũng vậy.
+                    // File không có, hay còn riêng tư mà người gọi không xem được: bỏ qua ảnh này. Ảnh sau vẫn thử: nó có thể đang công khai.
                     Err(error)
                         if matches!(
                             error.kind(),
-                            ErrorKind::Forbidden | ErrorKind::Unauthenticated
-                        ) =>
-                    {
-                        break;
-                    }
+                            ErrorKind::NotFound | ErrorKind::Forbidden | ErrorKind::Unauthenticated
+                        ) => {}
                     Err(error) => return Err(error),
                 }
             }

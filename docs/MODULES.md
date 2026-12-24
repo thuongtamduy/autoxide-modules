@@ -16,8 +16,8 @@ PostgreSQL ở `ci.yml`, khai `src/moderation.rs` và thêm vào `server/tests/m
 | AI | Có: khai ở `moderation.rs` |
 | Thông báo | Có (`notice.rs`): bài chờ duyệt, lịch đăng / gỡ hỏng; gộp. Trang quản trị phải có hai trang nêu ở `DECISIONS.md` |
 | Nhập / xuất file | Có, CSV: bài, trang, chuyên mục, thẻ; chạy thử, lỗi theo dòng. Chuyển hướng, vị trí, banner, tác giả: chưa làm, vì vài chục dòng và có ảnh hay tài khoản đi kèm; đọc / ghi qua API và MCP |
-| Tìm kiếm chung | Chờ core: `FinderSource` còn hạng `unstable`, module ở repo này không bật (`DECISIONS.md`). Dự kiến: bài, trang, chuyên mục, thẻ |
-| Số liệu tổng quan | Chờ core: chưa có chỗ cắm chung. Dự kiến: bài chờ duyệt, lịch hỏng, bài đang đăng |
+| Tìm kiếm chung | Chưa: core có `FinderSource` ổn định từ 0.6.0, module chưa khai (`CORE-REQUESTS.md`). Dự kiến: bài, trang, chuyên mục, thẻ |
+| Số liệu tổng quan | Chưa: core có `FigureSource` ổn định từ 0.6.0, module chưa khai. Dự kiến: bài chờ duyệt, lịch hỏng, bài đang đăng |
 
 ## `menus`
 
@@ -27,8 +27,8 @@ PostgreSQL ở `ci.yml`, khai `src/moderation.rs` và thêm vào `server/tests/m
 | AI | Có: khai ở `moderation.rs` |
 | Thông báo | Không cần: mọi thay đổi do người làm, không có việc chờ xử lý; mục trỏ tới thứ đã gỡ thì website tự bỏ |
 | Nhập / xuất file | Không cần: tối đa 200 mục, dạng cây, trỏ tới ID riêng của khách nên không thành bảng tính được; đọc / ghi đủ qua API và MCP |
-| Tìm kiếm chung | Chờ core: `FinderSource` còn hạng `unstable`, module ở repo này không bật (`DECISIONS.md`). Dự kiến: tên menu |
-| Số liệu tổng quan | Chờ core: chưa có chỗ cắm chung. Dự kiến không cần: số menu không nói lên điều gì |
+| Tìm kiếm chung | Chưa: core có `FinderSource` ổn định từ 0.6.0, module chưa khai (`CORE-REQUESTS.md`). Dự kiến: tên menu |
+| Số liệu tổng quan | Chưa: core có `FigureSource` ổn định từ 0.6.0, module chưa khai. Dự kiến không cần: số menu không nói lên điều gì |
 
 ## `engage`
 
@@ -38,8 +38,8 @@ PostgreSQL ở `ci.yml`, khai `src/moderation.rs` và thêm vào `server/tests/m
 | AI | Có: khai ở `moderation.rs`; bình luận, form chưa quét |
 | Thông báo | Có (`notice.rs`): bài form mới, bình luận chờ xử lý, đợt gửi tự dừng; gộp theo giờ. Trang quản trị phải có ba trang nêu ở `DECISIONS.md` |
 | Nhập / xuất file | Bài form: xuất CSV (nhập thì không: bài do người ngoài gửi). Người đăng ký: xuất kèm bằng chứng đồng ý, nhập CSV có chạy thử và bắt buộc bằng chứng đồng ý. Bình luận: không nhập, không xuất hàng loạt. Định nghĩa form, đợt gửi: không cần, vài cái một, có cấu trúc lồng nhau, đọc / ghi qua API và MCP |
-| Tìm kiếm chung | Chờ core: `FinderSource` còn hạng `unstable`, module ở repo này không bật (`DECISIONS.md`). Dự kiến: form, danh sách bản tin, đợt gửi; KHÔNG khai bài gửi, người đăng ký, bình luận (dữ liệu cá nhân) |
-| Số liệu tổng quan | Chờ core: chưa có chỗ cắm chung. Dự kiến: bài form chưa đọc, bình luận chờ xử lý, người đang đăng ký |
+| Tìm kiếm chung | Chưa: core có `FinderSource` ổn định từ 0.6.0, module chưa khai (`CORE-REQUESTS.md`). Dự kiến: form, danh sách bản tin, đợt gửi; KHÔNG khai bài gửi, người đăng ký, bình luận (dữ liệu cá nhân) |
+| Số liệu tổng quan | Chưa: core có `FigureSource` ổn định từ 0.6.0, module chưa khai. Dự kiến: bài form chưa đọc, bình luận chờ xử lý, người đang đăng ký |
 
 - **Website phải sửa:** form và ô đăng ký bản tin gửi kèm `form_token` (và `challenge` khi máy chủ bật câu đố) cho người chưa đăng nhập, mỗi lần gửi một token
   mới (400 `engage.form_token_used`); trang huỷ đăng ký xử lý 404. **Khi nâng máy chủ:** đặt `AUTOXIDE_HTTP_PUBLIC_URL` (`https`) thay `APP_ENGAGE_API_URL`, dừng
@@ -61,8 +61,8 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 | AI | Có: khai ở `moderation.rs` |
 | Thông báo | Có (`readiness/notice.rs`): hàng bị hay sắp bị ngừng bán; gộp |
 | Nhập / xuất file | Có, CSV qua khung nhập của core, chạy nền |
-| Tìm kiếm chung | Chờ cách khai chung |
-| Số liệu tổng quan | Chờ core: chưa có chỗ cắm chung |
+| Tìm kiếm chung | Chưa: core có `FinderSource` ổn định từ 0.6.0, module chưa khai (`CORE-REQUESTS.md`). Dự kiến: hàng hoá |
+| Số liệu tổng quan | Chưa: core có `FigureSource` ổn định từ 0.6.0, module chưa khai. Dự kiến: hàng bị ngừng, sắp bị ngừng bán |
 
 ## `moderation`
 
@@ -72,5 +72,5 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 | AI | Khai không quét: từ khoá quét thì từ nào cũng khớp chính nó; cài đặt AI là mã và tên model |
 | Thông báo | `moderation.items_waiting`, gộp; `moderation.ai_stopped` khi AI phải ngừng |
 | Nhập / xuất file | Từ khoá của cửa hàng, CSV: chạy thử, lỗi theo dòng. Mục cần xem lại: không cần, vì là kết quả tính ra và tên hàng không được rời khỏi quyền đọc của nó. Cài đặt AI: không cần, một dòng và có khoá |
-| Tìm kiếm chung | Chờ cách khai chung. Dự kiến không cần: thứ người ta tìm là hàng, bài, đã có ở module gốc |
-| Số liệu tổng quan | Chờ cách khai chung: số mục đang chờ. Hôm nay lấy bằng `GET /moderation/items?count=true`; lượt AI đã dùng, đang chờ: `GET /moderation/ai` |
+| Tìm kiếm chung | Chưa: core có `FinderSource` ổn định từ 0.6.0, module chưa khai (`CORE-REQUESTS.md`). Dự kiến không cần: thứ người ta tìm là hàng, bài, đã có ở module gốc |
+| Số liệu tổng quan | Chưa: core có `FigureSource` ổn định từ 0.6.0, module chưa khai. Dự kiến: số mục đang chờ. Hôm nay lấy bằng `GET /moderation/items?count=true`; lượt AI đã dùng, đang chờ: `GET /moderation/ai` |

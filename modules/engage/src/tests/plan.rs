@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::comments::{LAN, call, ok, published, ready, turn_on, write};
-use super::kit::{Entitlements, Plan};
 use super::newsletter::{ADA, PUBLIC, rows, token_in};
 use super::newsletter_purpose::register::Register;
 use super::newsletter_purpose::signup;
@@ -20,12 +19,12 @@ use crate::newsletter::entity::{Subscriber, Subscription};
 #[tokio::test]
 async fn goi_chi_doc_van_tu_choi_go_va_don_duoc() {
     TestDatabase::run(async |test| {
-        let (plan, register) = (Arc::new(Plan::default()), Arc::new(Register::default()));
+        let (plan, register) = (autoxide_testkit::FakePlans::default(), Arc::new(Register::default()));
         *register.version.lock().unwrap() = 1;
         let mailer = Arc::new(FakeMailer::new());
         let everything = [&super::newsletter::ALL[..], &super::comments::ALL[..]].concat();
         let app = with_mail(test, mailer.clone())
-            .provide::<dyn Entitlements>(plan.clone())
+            .plans(&plan)
             .provide::<dyn SubjectConsents>(register.clone())
             .module(PrivacyStub)
             .tenant("a")
@@ -68,7 +67,7 @@ async fn goi_chi_doc_van_tu_choi_go_va_don_duoc() {
         write(&app, "lan", &entry, "Chào").await;
         ok(&app, "DELETE", &format!("/content/entries/{entry}"), "boss", None).await;
 
-        plan.lock();
+        plan.set_read_only(a.id(), true);
         // Không nhận gì mới.
         let (status, code) = confirm(waiting).await;
         assert_eq!((status, code), (StatusCode::FORBIDDEN, json!("tenant_read_only")));
@@ -94,8 +93,7 @@ async fn goi_chi_doc_van_tu_choi_go_va_don_duoc() {
         let event = Recorded { before: None, after };
         outbox.record(&transaction, &a, Actor::system(), None, &event).await.unwrap();
         transaction.commit().await.unwrap();
-        let dispatcher = app.modules().dispatcher().unwrap();
-        while dispatcher.run_once().await.unwrap() > 0 {}
+        while app.deliver_events().await.unwrap() > 0 {}
         let people: Vec<Subscriber> = rows(&app).await;
         let lan = people.iter().find(|row| row.email == "lan@example.com").unwrap();
         let all: Vec<Subscription> = rows(&app).await;

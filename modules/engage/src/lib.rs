@@ -21,6 +21,7 @@ mod newsletter;
 mod notice;
 mod people;
 mod permissions;
+mod reconcile;
 mod relocation;
 mod row_version;
 mod switches;
@@ -67,6 +68,8 @@ impl Module for EngageModule {
             Manifest::new("engage", "Engage: website forms, email newsletters and comments.")
                 // `auth`: event xoá tài khoản, hỏi tài khoản đã xác thực số điện thoại chưa. `content`: bài được bình luận. `mail`: gửi thư.
                 .depends_on(["auth", "content", "mail"])
+                .optional::<dyn autoxide_notifications::api::Notifier>()
+                .after_missed_events(reconcile::KIND)
                 .migrations(migration::all)
                 .relocation(relocation::relocation())
                 .permissions(permissions::all())

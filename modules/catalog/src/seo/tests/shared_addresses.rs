@@ -1,7 +1,5 @@
 //! Địa chỉ của `catalog` và `content` trên cùng website: ai thắng ở một địa chỉ, tiền tố tạm, trang nháp không bị nói ra.
 
-use std::sync::Arc;
-
 use autoxide_kernel::access::Scope;
 use autoxide_kernel::tenancy::OrgId;
 use autoxide_testkit::http::Method;
@@ -10,32 +8,16 @@ use content::api::{SiteAddresses, prefixes_clash};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use self::kit::{Nodes, OrgNodes};
+use super::stored;
 use crate::addresses::{Layers, OwnPrefixes, Prefixes};
 use crate::tests::{ALL, Tree, ok, on_sale, public, send, simple};
-
-#[cfg(test)]
-mod kit {
-    use autoxide_kernel::error::Error;
-    use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
-    pub(super) use autoxide_kernel::unstable::tenancy::OrgNodes;
-
-    pub(super) struct Nodes;
-
-    #[autoxide_kernel::async_trait]
-    impl OrgNodes for Nodes {
-        async fn has_node(&self, tenant: &TenantContext, org: OrgId) -> Result<bool, Error> {
-            OrgTree::contains(&tenant.db().read_latest(), tenant.id(), org).await
-        }
-    }
-}
 
 /// `ada`: mọi quyền; `shop`: chỉ `catalog.read` cả khách; `north`: chỉ `catalog.read` ở nhánh `a`.
 async fn app(test: &TestDatabase) -> (TestApp, Tree) {
     app_on(test, None).await
 }
 
-/// `domain`: khách nhận theo tên miền, mọi request công khai phải có `Host`.
+/// `domain`: tên miền của nhánh `a`; khách nhận theo tên miền, mọi request công khai phải có `Host`.
 async fn app_on(test: &TestDatabase, domain: Option<&str>) -> (TestApp, Tree) {
     let unit = || OrgId::from_uuid(Uuid::now_v7());
     let (a, b, a1) = (unit(), unit(), unit());
@@ -45,7 +27,6 @@ async fn app_on(test: &TestDatabase, domain: Option<&str>) -> (TestApp, Tree) {
         "content.publish",
         "content.delete",
         "kernel.settings.manage",
-        "kernel.domains.manage",
     ];
     let ada: Vec<&str> = ALL.iter().copied().chain(content).collect();
     let app = TestApp::builder(test)
@@ -56,7 +37,7 @@ async fn app_on(test: &TestDatabase, domain: Option<&str>) -> (TestApp, Tree) {
         .setting("APP_CATALOG_LAW_PACK", "none")
         .module(crate::module());
     let app = match domain {
-        Some(domain) => app.provide::<dyn OrgNodes>(Arc::new(Nodes)).domain("default", domain),
+        Some(domain) => app.domain_on("default", domain, a),
         None => app,
     };
     let app = app.build().await.unwrap();
@@ -66,8 +47,7 @@ async fn app_on(test: &TestDatabase, domain: Option<&str>) -> (TestApp, Tree) {
 }
 
 async fn deliver(app: &TestApp) {
-    let dispatcher = app.modules().dispatcher().unwrap();
-    while dispatcher.run_once().await.unwrap() > 0 {}
+    while app.deliver_events().await.unwrap() > 0 {}
 }
 
 async fn set(app: &TestApp, name: &str, value: &str) {
@@ -190,7 +170,8 @@ async fn het_so_van_khong_hai_thu_mot_cho() {
             let page = draft(&app, "page", &format!("san-pham-{n}"), json!({})).await;
             publish(&app, &page).await;
         }
-        set(&app, "content.post_prefix", "/san-pham").await;
+        stored(&app, "content.post_prefix", Some("/san-pham")).await;
+        deliver(&app).await;
         let post = draft(&app, "post", "ao", json!({})).await;
         publish(&app, &post).await;
         let found = both(&app, "/san-pham/ao").await;
@@ -207,7 +188,8 @@ async fn tien_to_tam_duoc_nho() {
         let (app, _) = app(test).await;
         on_sale(&app, "ada", simple("Áo", "AO")).await;
         deliver(&app).await;
-        set(&app, "content.post_prefix", "/san-pham").await;
+        stored(&app, "content.post_prefix", Some("/san-pham")).await;
+        deliver(&app).await;
         assert_eq!(both(&app, "/san-pham-2/ao").await.1, "product");
         set(&app, "content.post_prefix", "/bai-viet").await;
         assert_eq!(both(&app, "/san-pham/ao").await.1, "product");
@@ -222,20 +204,12 @@ async fn tien_to_tam_duoc_nho() {
 async fn website_theo_ten_mien_duoc_nho() {
     TestDatabase::run(async |test| {
         let (app, tree) = app_on(test, Some("a.test")).await;
-        let list = app.get("/api/v1/kernel/domains").token("ada").send().await.unwrap().json();
-        for row in list["data"].as_array().unwrap() {
-            if row["domain"] == "a.test" {
-                let uri = format!("/api/v1/kernel/domains/{}", row["id"].as_str().unwrap());
-                let body = json!({"org_id": tree.a.as_uuid()});
-                let answer = app.patch(&uri).token("ada").json(body).send().await.unwrap();
-                assert!(answer.status_code().is_success(), "{}", answer.text());
-            }
-        }
         // Trang `/san-pham` của nhánh B có từ trước khi hàng dùng tiền tố đó.
         set(&app, "catalog.product_prefix", "/tam").await;
         let page = draft(&app, "page", "san-pham", json!({"org_id": tree.b.as_uuid()})).await;
         publish(&app, &page).await;
-        unset(&app, "catalog.product_prefix").await;
+        stored(&app, "catalog.product_prefix", None).await;
+        deliver(&app).await;
         on_sale(&app, "ada", simple("Áo", "AO")).await;
         deliver(&app).await;
         let at_a = async |path: &str| {
@@ -257,7 +231,8 @@ async fn website_theo_ten_mien_duoc_nho() {
 async fn check_noi_dung_dieu_se_xay_ra() {
     TestDatabase::run(async |test| {
         let (app, _) = app(test).await;
-        set(&app, "catalog.category_prefix", "/bai-viet").await;
+        stored(&app, "catalog.category_prefix", Some("/bai-viet")).await;
+        deliver(&app).await;
         let wanted = json!({"product_prefix": "/hang"});
         let (status, answer) =
             send(&app, "ada", "POST", "/addresses/check", "*", Some(wanted)).await;

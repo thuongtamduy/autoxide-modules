@@ -6,11 +6,17 @@
 //! đây trả kết quả (`bool`, `Option`, [`languages::ListProblem`]) hoặc nhận sẵn lỗi của bên gọi. Chi tiết: `docs/DECISIONS.md`, mục
 //! "Crate dùng chung".
 
+pub mod caller;
 pub mod csv;
 pub mod languages;
+pub mod parts;
 pub mod scope;
+pub mod settings;
 pub mod slug;
 pub mod text;
+
+// Thư viện chỉ có mặt để bật sẵn tính năng (`Cargo.toml`): nêu tên ở đây để cargo không báo là khai thừa.
+use {same_rand as _, same_reqwest as _, same_tracing_subscriber as _};
 
 #[cfg(test)]
 mod scope_tests;

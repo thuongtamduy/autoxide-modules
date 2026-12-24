@@ -123,10 +123,9 @@ pub(crate) async fn nest(app: &TestApp, tree: &Tree) -> autoxide_kernel::tenancy
 }
 
 pub(crate) async fn settle(app: &TestApp) {
-    let dispatcher = app.modules().dispatcher().unwrap();
     for _ in 0..200 {
         let mut any = 0;
-        any += dispatcher.run_once().await.unwrap();
+        any += app.deliver_events().await.unwrap();
         any += app.run_jobs().await.unwrap();
         if any == 0 {
             return;

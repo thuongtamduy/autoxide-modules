@@ -1,6 +1,6 @@
 //! Bỏ dấu tiếng Việt, trong ứng dụng: SQLite và PostgreSQL cho cùng kết quả tìm.
 
-/// Chữ có dấu tiếng Việt (chữ thường) theo chữ gốc. Tự viết thay vì dùng `autoxide_kernel::unstable::search::fold`
+/// Chữ có dấu tiếng Việt (chữ thường) theo chữ gốc. Tự viết thay vì dùng `autoxide_kernel::search::fold`
 /// của kernel: chỉ dùng API ổn định của core để nâng core không vỡ module (docs/DECISIONS.md).
 const MARKED: [(&str, char); 7] = [
     ("àáạảãâầấậẩẫăằắặẳẵ", 'a'),

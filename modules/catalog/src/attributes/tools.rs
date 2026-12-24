@@ -138,7 +138,7 @@ pub(crate) fn definitions(service: &Arc<AttributeService>) -> Vec<Tool> {
                 let service = create.clone();
                 async move {
                     let full =
-                        service.create(&tenant, &crate::ai_label::via_tool(principal), new_attribute(input)?).await?;
+                        service.create(&tenant, &principal, new_attribute(input)?).await?;
                     Ok::<_, Error>(AttributeResponse::from(full))
                 }
             },

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use autoxide_kernel::access::{ActorKind, Principal, ScopedPermission};
+use autoxide_kernel::access::{Principal, ScopedPermission};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::http::{
     Params, Path, Query, Routes, Schema, State, ValidJson, Validate, endpoint,
@@ -13,7 +13,7 @@ use autoxide_kernel::response::{Data, Problem};
 use autoxide_kernel::routes;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
-use autoxide_kernel::version::{IfMatch, changed};
+use autoxide_kernel::version::IfMatch;
 use content::api::{TakedownRequest, TakedownSource};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -129,41 +129,6 @@ pub(crate) struct LiftCatalogRestrictionRequest {
 pub(crate) struct EraseCatalogEvidenceRequest {
     /// Who asked for it and on what ground, without their personal data, 1 to 1000 characters.
     erase_reason: String,
-}
-
-/// The version of the product or category an approval covers.
-#[derive(Debug, Deserialize, Params)]
-#[into_params(parameter_in = Query)]
-pub(crate) struct TargetVersionQuery {
-    /// The `version` of the product or category you read, the same as in `If-Match`. Required for an AI agent: the approval of a
-    /// person covers this version only, so changing it after the approval stops the call.
-    version: Option<String>,
-}
-
-/// Phiên bản được hiện lại. Yêu cầu duyệt của agent gắn với địa chỉ request (core không gắn `If-Match`), nên phiên bản phải nằm trong địa chỉ:
-/// không thì agent xin duyệt chữ A, sửa thành B rồi dùng lại lần duyệt đó.
-fn version_to_show(
-    principal: &Principal,
-    if_match: IfMatch,
-    query: &TargetVersionQuery,
-) -> Result<Option<Timestamp>, Error> {
-    let expected = if_match.required()?;
-    let Some(version) = &query.version else {
-        if principal.actor_kind() != ActorKind::Agent {
-            return Ok(expected);
-        }
-        return Err(Error::validation(vec![FieldError::new(
-            "version",
-            "required",
-            "must be the version of the product or category to show again",
-        )]));
-    };
-    match IfMatch::from_value(version) {
-        IfMatch::Version(version) if expected.is_none_or(|expected| expected == version) => {
-            Ok(Some(version))
-        }
-        _ => Err(changed()),
-    }
 }
 
 /// The record of one legal restriction of a product or category.
@@ -428,14 +393,14 @@ async fn restrict_category(
 ///
 /// Requires `catalog.restrictions.lift`, `catalog.read` and `If-Match` with the version of the PRODUCT or CATEGORY. With no other
 /// restriction left, buyers see it as it is now: correct it first. Works while the tenant is read-only. An AI agent waits for a
-/// person's approval and must send `version`, or the approved call is refused. Sends `catalog.product_restriction_lifted` or
+/// person's approval, given for that version only. Sends `catalog.product_restriction_lifted` or
 /// `catalog.category_restriction_lifted`.
 #[endpoint(
     post,
     path = "/restrictions/{id}/lift",
     permission = "catalog.restrictions.lift",
     approval = "agent",
-    params(("id" = Uuid, Path, description = "Id of the restriction."), ("If-Match" = String, Header, description = "The `ETag` of the product or category (`*`: whatever the version). Missing: `428`; someone changed it since: `412`."), TargetVersionQuery),
+    params(("id" = Uuid, Path, description = "Id of the restriction."), ("If-Match" = String, Header, description = "The `ETag` of the product or category (`*`: whatever the version). Missing: `428`; someone changed it since: `412`.")),
     request_body = LiftCatalogRestrictionRequest,
     responses(
         (status = 200, description = "The lifted restriction.", body = Data<RestrictedCatalogResponse>),
@@ -451,12 +416,11 @@ async fn lift_catalog_restriction(
     tenant: TenantContext,
     principal: Principal,
     Path(id): Path<Uuid>,
-    Query(version): Query<TargetVersionQuery>,
     if_match: IfMatch,
     ValidJson(input): ValidJson<LiftCatalogRestrictionRequest>,
 ) -> Result<Data<RestrictedCatalogResponse>, Error> {
     may_read_and(&principal, &CATALOG_RESTRICTIONS_LIFT)?;
-    let expected = version_to_show(&principal, if_match, &version)?;
+    let expected = if_match.required()?;
     let (reason, basis) = (&input.lift_reason, input.lift_basis);
     let done = service.lift(&tenant, &principal, id, reason, basis, expected).await?;
     Ok(Data { data: done.into() })

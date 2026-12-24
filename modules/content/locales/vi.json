@@ -137,6 +137,7 @@
   "field:must be a JSON object of at most 20 websites: keys of lower-case letters a-z, digits and `-` (at most 40 characters), values `{\"org_id\": \"<unit id>\"}` with optional `url` (such as `https://example.com`), `name` (plain text, at most 100 characters), `post_prefix`, `category_prefix`, `tag_prefix`, `locales` and `default_locale`": "phải là một đối tượng JSON tối đa 20 website: khoá gồm chữ thường a-z, số và `-` (tối đa 40 ký tự), giá trị `{\"org_id\": \"<id nút>\"}`, có thể thêm `url` (như `https://example.com`), `name` (chữ thường, tối đa 100 ký tự), `post_prefix`, `category_prefix`, `tag_prefix`, `locales` và `default_locale`",
   "field:must be a PNG, JPEG, GIF, WebP or AVIF image": "phải là ảnh PNG, JPEG, GIF, WebP hay AVIF",
   "field:must be a document: an object whose `type` is `doc`": "phải là một tài liệu: object có `type` là `doc`",
+  "field:the default language `{locale}` must be one of the languages: change the other of the settings `content.locales` and `content.default_locale` first": "ngôn ngữ mặc định `{locale}` phải là một trong các ngôn ngữ đang dùng: hãy đổi cài đặt còn lại trong hai cài đặt `content.locales`, `content.default_locale` trước",
   "field:must be a language code such as `vi` or `en-US`": "phải là mã ngôn ngữ như `vi` hay `en-US`",
   "field:must be a list of widths in pixels, or null": "phải là danh sách độ rộng tính bằng pixel, hay null",
   "field:must be a mark type": "phải là loại mark",

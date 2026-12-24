@@ -162,8 +162,7 @@ async fn xoa_han_thi_thoi_giu_anh() {
         ok(&app, "PUT", &format!("/products/{product}/images"), Some(json!({"file_ids": [file]})))
             .await;
         let deliver = async || {
-            let dispatcher = app.modules().dispatcher().unwrap();
-            while dispatcher.run_once().await.unwrap() > 0 {}
+            while app.deliver_events().await.unwrap() > 0 {}
         };
         ok(&app, "DELETE", &format!("/products/{product}"), None).await;
         deliver().await;

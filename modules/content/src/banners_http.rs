@@ -580,7 +580,6 @@ pub(crate) fn tools(service: &Arc<BannerService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: CreateBannerInput| {
                 let service = create.clone();
                 // Qua MCP là một AI agent: event ghi đúng loại bên gọi (`ai_label.rs`).
-                let principal = crate::ai_label::via_tool(principal);
                 async move {
                     let key = input.key.clone();
                     let banner_input = BannerInput {
@@ -609,7 +608,6 @@ pub(crate) fn tools(service: &Arc<BannerService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: UpdateBannerInput| {
                 let service = update.clone();
                 // Qua MCP là một AI agent: event ghi đúng loại bên gọi (`ai_label.rs`).
-                let principal = crate::ai_label::via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let banner_input = BannerInput {
@@ -638,7 +636,6 @@ pub(crate) fn tools(service: &Arc<BannerService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: DeleteBannerInput| {
                 let service = delete.clone();
                 // Qua MCP là một AI agent: event ghi đúng loại bên gọi (`ai_label.rs`).
-                let principal = crate::ai_label::via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     service.delete(&tenant, &principal, input.id, expected).await?;
@@ -656,7 +653,6 @@ pub(crate) fn tools(service: &Arc<BannerService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: ReorderBannersInput| {
                 let service = reorder.clone();
                 // Qua MCP là một AI agent: event ghi đúng loại bên gọi (`ai_label.rs`).
-                let principal = crate::ai_label::via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let ordered = service

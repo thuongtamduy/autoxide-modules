@@ -500,8 +500,7 @@ async fn thu_bi_tra_lai_thi_chan_dia_chi_hong() {
             outbox.record(&transaction, &site.tenant(), by, None, &event).await.unwrap();
         }
         transaction.commit().await.unwrap();
-        let dispatcher = site.app.modules().dispatcher().unwrap();
-        while dispatcher.run_once().await.unwrap() > 0 {}
+        while site.app.deliver_events().await.unwrap() > 0 {}
         assert_eq!(site.state(id).await, state("done", (0, 0, 0, 2)));
         let blocked: Vec<Blocked> = rows(&site.app).await;
         assert_eq!(blocked.len(), 1);
@@ -690,4 +689,40 @@ mod stub {
             Ok(())
         }
     }
+}
+
+/// Thư đã xếp ở `mail` mà chưa ra: ngay trước khi ra, `mail` hỏi lại từng thư. Người đã huỷ, đã từ chối thì thôi (đợt bị huỷ: `newsletter_pace.rs`).
+#[tokio::test]
+async fn thu_da_xep_duoc_hoi_lai_truoc_khi_ra() {
+    TestDatabase::run(async |test| {
+        let site = Site::new(test).await;
+        site.sender().await;
+        let weekly = site.list("weekly").await;
+        let people = ["mot@example.com", "hai@example.com", "ba@example.com"];
+        for email in people {
+            site.join(email, &["weekly"]).await;
+        }
+        site.mailer.clear();
+        let campaign = site.draft(weekly, "Tin tuần").await;
+        site.ok(campaign, "send").await;
+        site.work().await;
+        let wanted = async || {
+            let mails = site.mailer.wanted(&site.app, &site.tenant()).await.unwrap();
+            // Chỉ thư quảng cáo: thư báo "đã huỷ" thì không phải hỏi lại.
+            let ads = mails.into_iter().filter(|mail| mail.recheck_module().unwrap().is_some());
+            let mut to: Vec<String> = ads.map(|mail| mail.to).collect();
+            to.sort();
+            to
+        };
+        assert_eq!(wanted().await, ["ba@example.com", "hai@example.com", "mot@example.com"]);
+        // Huỷ bằng link trong thư; từ chối qua điện thoại do nhân viên ghi hộ.
+        let mail = site.mailer.to(people[0]).pop().unwrap();
+        site.one_click(&super::newsletter::token_in(&mail)).await;
+        assert_eq!(wanted().await, ["ba@example.com", "hai@example.com"]);
+        let refusal = json!({"email": people[1], "channel": "phone"});
+        site.done(&format!("{API}/refusals"), refusal).await;
+        assert_eq!(wanted().await, ["ba@example.com"]);
+    })
+    .await
+    .unwrap();
 }

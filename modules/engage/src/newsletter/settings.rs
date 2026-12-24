@@ -116,25 +116,23 @@ pub(crate) const PURPOSE: TenantSetting = TenantSetting::new(
 )
 .checked(check_purpose);
 
-/// Nhịp trao thư quảng cáo cho module `mail`, mỗi khách. PHẢI thấp hơn mức gửi của `mail` (mặc định 60 thư / phút, 1.000 thư / giờ), đếm trong cửa sổ trượt:
-/// thư vượt mức nằm chờ trong hàng đợi của `mail`, nơi module này không rút lại được — người vừa từ chối vẫn nhận thư hàng giờ sau, còn
-/// tạm dừng và huỷ đợt thì vô tác dụng (NĐ 91/2020/NĐ-CP Điều 13 khoản 4: từ chối thì phải dừng ngay). Phần chừa lại cho thư khác.
+/// Trần riêng của nhịp trao thư quảng cáo cho module `mail`, mỗi khách. Nhịp luôn theo mức gửi mà `mail` đang áp cho khách đó và chừa một phần cho
+/// thư khác (`sending.rs`); hai biến này chỉ để đặt thấp hơn nữa.
 pub(crate) const PER_MINUTE: Setting = Setting::new(
     "APP_ENGAGE_NEWSLETTER_PER_MINUTE",
-    "Newsletters one tenant hands to the mail queue per minute, 0 to 1000000 (`0`: no limit). Keep it below \
-     AUTOXIDE_MAIL_TENANT_PER_MINUTE: a mail that waits in the mail queue still goes out after its reader unsubscribed or the \
-     campaign was paused.",
+    "Most newsletters one tenant hands to the mail queue per minute, 0 to 1000000. `0`: only as many as the sending limit of \
+     the tenant's mail allows, less a fifth kept for other mail. Set it to send newsletters more slowly than that.",
 )
-.with_default("40");
+.with_default("0");
 
 pub(crate) const PER_HOUR: Setting = Setting::new(
     "APP_ENGAGE_NEWSLETTER_PER_HOUR",
-    "Newsletters one tenant hands to the mail queue per hour, 0 to 1000000 (`0`: no limit). Keep it below \
-     AUTOXIDE_MAIL_TENANT_PER_HOUR, for the same reason as APP_ENGAGE_NEWSLETTER_PER_MINUTE.",
+    "Most newsletters one tenant hands to the mail queue per hour, 0 to 1000000. `0`: as for \
+     APP_ENGAGE_NEWSLETTER_PER_MINUTE.",
 )
-.with_default("800");
+.with_default("0");
 
-/// Mức đọc từ [`PER_MINUTE`], [`PER_HOUR`]; `0` là không giới hạn.
+/// Mức đọc từ [`PER_MINUTE`], [`PER_HOUR`]; `0` là không đặt trần riêng.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Pace {
     pub per_minute: u32,

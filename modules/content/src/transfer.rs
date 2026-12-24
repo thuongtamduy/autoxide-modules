@@ -24,7 +24,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Actor, Event, EventInfo};
+use autoxide_kernel::event::{Event, EventInfo};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -139,7 +139,13 @@ impl EntryService {
             };
             let subject = crate::events::subject(member.id);
             self.outbox()
-                .record(&transaction, tenant, Actor::from(principal), subject, &event)
+                .record(
+                    &transaction,
+                    tenant,
+                    modules_common::caller::actor(principal),
+                    subject,
+                    &event,
+                )
                 .await?;
         }
         transaction.commit().await?;

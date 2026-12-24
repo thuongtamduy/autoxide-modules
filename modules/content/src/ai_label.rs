@@ -17,14 +17,16 @@
 //! lần lượt với sửa / đăng / xoá mục và không kẹt nhau. Riêng xoá tài khoản ([`forget_user`]) sửa các dòng này không
 //! khoá mục: nó khoá chúng sau cùng rồi commit ngay, không chờ khoá nào khác, nên cũng không kẹt.
 
-use autoxide_kernel::access::{ActorKind, Principal, ScopedPermission};
+use autoxide_kernel::access::{Principal, ScopedPermission};
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, ErrorKind, FieldError};
-use autoxide_kernel::event::{Actor, Change, Event, EventInfo, Outbox};
+use autoxide_kernel::event::{Change, Event, EventInfo, Outbox};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
+use modules_common::caller;
+pub(crate) use modules_common::caller::is_person;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -164,20 +166,6 @@ impl EntryAi {
 
 const UNKNOWN_CREATOR: &str = "unknown";
 
-/// Bên gọi là một người (đăng nhập hay API key loại `human`; nhân viên hỗ trợ)? Agent, tài khoản dịch vụ, app, SCIM,
-/// job hệ thống thì không — họ không "duyệt" được theo nghĩa của luật.
-pub(crate) fn is_person(principal: &Principal) -> bool {
-    matches!(principal.actor_kind(), ActorKind::Human | ActorKind::Support)
-}
-
-/// Tool MCP: bên gọi qua MCP là một AI agent dù dùng API key loại `human` (client OAuth đã là agent ở core). Tool ghi của
-/// module gọi hàm này trước khi gọi service, nên nội dung tạo / sửa qua MCP mang nhãn AI và không tính là người duyệt.
-// Trả `Principal` mới (by value): `with_actor_kind` tiêu thụ `self`; bên gọi không cần bản cũ nữa.
-pub(crate) fn via_tool(principal: Principal) -> Principal {
-    // Mọi bên "là người" (kể cả nhân viên hỗ trợ) gọi qua MCP đều thành agent.
-    if is_person(&principal) { principal.with_actor_kind(ActorKind::Agent) } else { principal }
-}
-
 /// Dòng nhãn của mục `entry_id` trong `transaction`.
 pub(crate) async fn find(transaction: &TenantTx, entry_id: Uuid) -> Result<Option<EntryAi>, Error> {
     transaction.find::<EntryAi>().filter(EntryAi::ENTRY_ID.eq(entry_id)).one().await
@@ -188,7 +176,7 @@ pub(crate) fn owns(principal: &Principal, entry: &Entry, row: Option<&EntryAi>) 
     entry.created_by == Some(principal.user_id())
         && row.is_some_and(|row| {
             row.creator_key_id == principal.api_key_id()
-                && row.creator_kind == principal.actor_kind().as_str()
+                && row.creator_kind == caller::kind(principal).as_str()
         })
 }
 
@@ -300,7 +288,7 @@ pub(crate) async fn on_create(
     let label = if is_person(principal) { inherited } else { AiLabel::Generated };
     let mut row = EntryAi::blank(tenant, entry_id, org_id, Timestamp::now());
     row.label = label.as_str().to_owned();
-    row.creator_kind = principal.actor_kind().as_str().to_owned();
+    row.creator_kind = caller::kind(principal).as_str().to_owned();
     row.creator_key_id = principal.api_key_id();
     transaction.insert(row).exec().await?;
     Ok(())
@@ -416,7 +404,7 @@ async fn record_change(
         .record(
             transaction,
             tenant,
-            Actor::from(principal),
+            modules_common::caller::actor(principal),
             crate::events::subject(entry.id),
             &event,
         )

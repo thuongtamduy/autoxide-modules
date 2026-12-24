@@ -9,6 +9,8 @@ use super::*;
 #[cfg(test)]
 mod kit {
     use autoxide_kernel::migration::ModuleMigrations;
+    use autoxide_kernel::time::Timestamp;
+    use autoxide_kernel::unstable::db::SqlQueries as _;
     use autoxide_kernel::unstable::migration::Migrator;
     use autoxide_testkit::TestApp;
 
@@ -22,6 +24,27 @@ mod kit {
 
     pub(super) async fn up(app: &TestApp) {
         migrator().up(app.database()).await.unwrap();
+    }
+
+    /// Cài đặt `name` đã là `value` mà không qua bộ kiểm lúc lưu (có từ trước, hay trang được đăng đúng lúc đang lưu); rồi lưu lại một cài đặt khác đúng
+    /// như đang có, để bộ nhớ đệm của core được đọc lại và event được phát.
+    pub(super) async fn stored(app: &TestApp, name: &str, value: &str) {
+        let owner = app.default_tenant().id().as_uuid();
+        let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+        // raw-sql: bảng của kernel không có record công khai.
+        let old = "DELETE FROM kernel_tenant_settings WHERE tenant_id = :owner AND name = :name";
+        write.sql(old).bind("owner", owner).bind("name", name.to_owned()).execute().await.unwrap();
+        let new = "INSERT INTO kernel_tenant_settings (tenant_id, name, value, secret, updated_at) \
+                   VALUES (:owner, :name, :value, :secret, :now)";
+        let new = write
+            .sql(new)
+            .bind("owner", owner)
+            .bind("name", name.to_owned())
+            .bind("value", value.to_owned());
+        new.bind("secret", false).bind("now", Timestamp::now()).execute().await.unwrap();
+        write.commit().await.unwrap();
+        super::set(app, "content.category_prefix", "/chuyen-muc").await;
+        super::deliver(app).await;
     }
 }
 
@@ -68,8 +91,7 @@ async fn set(app: &TestApp, name: &str, value: &str) {
 }
 
 async fn deliver(app: &TestApp) {
-    let dispatcher = app.modules().dispatcher().unwrap();
-    while dispatcher.run_once().await.unwrap() > 0 {}
+    while app.deliver_events().await.unwrap() > 0 {}
 }
 
 fn id(value: &Value) -> String {
@@ -160,15 +182,13 @@ async fn moi_thay_doi_deu_xoa_bo_nho_dem() {
         let page = json!({"kind": "page", "locale": "vi", "title": "p", "slug": "p"});
         let page = id(&ok(&app, "POST", "/content/entries", page).await);
         ok(&app, "POST", &format!("/content/entries/{page}/publish"), json!({})).await;
-        set(&app, "catalog.sites", r#"{"a": {"product_prefix": "/p"}}"#).await;
-        deliver(&app).await;
+        kit::stored(&app, "catalog.sites", r#"{"a": {"product_prefix": "/p"}}"#).await;
         assert_eq!(all().await[2], "/san-pham/chao");
         ok(&app, "POST", &format!("/content/entries/{page}/unpublish"), json!({})).await;
         deliver(&app).await;
         assert_eq!(all().await, expected);
         // `content` lấy tiền tố chung: hàng dời, menu dời theo.
-        set(&app, "content.post_prefix", "/san-pham").await;
-        deliver(&app).await;
+        kit::stored(&app, "content.post_prefix", "/san-pham").await;
         assert_eq!(all().await[0], "/san-pham-2/chao");
         set(&app, "content.post_prefix", "/bai-viet").await;
         deliver(&app).await;

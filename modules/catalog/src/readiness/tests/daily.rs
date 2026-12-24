@@ -161,7 +161,7 @@ async fn khong_sot_hang_nao() {
     .unwrap();
 }
 
-/// Lượt quét xếp sẵn job cho 0 giờ ngày mai (giờ Việt Nam): tới giờ là chạy, không chờ lượt quét sau.
+/// Lịch thật của core: đúng 0 giờ (giờ Việt Nam) thì chạy; máy chủ nghỉ mấy ngày thì chạy bù lúc trở lại.
 #[tokio::test]
 async fn job_chay_dung_dau_ngay() {
     autoxide_testkit::TestDatabase::run(async |test| {
@@ -169,13 +169,25 @@ async fn job_chay_dung_dau_ngay() {
         let other = world.grouped("Khác", &["label-other"]).await;
         world.rule(json!({"kind": "ban", "reason": "x", "effective_from": "2027-02-02"})).await;
         let made = world.selling("Hộp", &[&other]).await;
-        start_of_day(&world).await;
         world.go(autoxide_kernel::time::Timestamp::from_utc(2027, 2, 1, 16, 59, 0).unwrap());
         world.work().await;
         assert_eq!(world.status(&made).await, "active");
         world.go(autoxide_kernel::time::Timestamp::from_utc(2027, 2, 1, 17, 0, 1).unwrap());
         world.work().await;
         assert_eq!(world.status(&made).await, "inactive");
+        // Hàng khác, quy tắc khác, rồi máy chủ nghỉ từ trước ngày của quy tắc tới mấy ngày sau.
+        let books = world.grouped("Sách", &["label-other"]).await;
+        let ban = json!({"kind": "ban", "reason": "y", "category_id": books, "effective_from": "2027-02-06"});
+        let all = ok(&world.app, "GET", "/rules", None).await;
+        ok(&world.app, "DELETE", &format!("/rules/{}", id(&all[0])), None).await;
+        let book = world.selling("Truyện", &[&books]).await;
+        world.rule(ban).await;
+        world.go(morning(3, 2));
+        world.work().await;
+        assert_eq!(world.status(&book).await, "active");
+        world.go(morning(9, 2));
+        world.work().await;
+        assert_eq!(world.status(&book).await, "inactive");
     })
     .await
     .unwrap();

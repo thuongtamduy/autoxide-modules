@@ -11,7 +11,6 @@ use autoxide_kernel::tenancy::TenantContext;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::ai_label::via_tool;
 use crate::permissions::{
     CONTENT_DELETE, CONTENT_READ, CONTENT_RESTRICTIONS_LIFT, CONTENT_RESTRICTIONS_MANAGE,
     CONTENT_WRITE,
@@ -51,7 +50,6 @@ pub(crate) fn revisions(service: &Arc<Revisions>) -> Vec<Tool> {
              entry does not change.",
             move |tenant: TenantContext, principal: Principal, input: EntryId| {
                 let service = save.clone();
-                let principal = via_tool(principal);
                 async move {
                     let revision = service.save_revision(&tenant, &principal, input.id).await?;
                     Ok::<_, Error>(RevisionResponse::from(revision))

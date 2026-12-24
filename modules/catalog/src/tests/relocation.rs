@@ -55,8 +55,7 @@ async fn san_pham_di_theo_nhanh() {
 
         let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
         app.users().set("north", boss().in_tenant(north.id()));
-        let dispatcher = app.modules().dispatcher().unwrap();
-        while dispatcher.run_once().await.unwrap() > 0 {}
+        while app.deliver_events().await.unwrap() > 0 {}
         // Cả khối sang khách mới, nguyên giá, phiên bản.
         let now = ok_as(&app, "north", "GET", &uri, None).await;
         for part in ["variants", "warranty", "translations", "options", "brand_id", "version", "first_active_at", "category_ids"] {
@@ -147,8 +146,7 @@ async fn danh_muc_an_van_an_mat_cha_thi_an() {
         app.users().set("north", boss().in_tenant(north.id()));
         // Trước khi event tới: cây đứt cũng không công khai.
         assert_eq!(page("acme-b", "mo-coi").await, 404);
-        let dispatcher = app.modules().dispatcher().unwrap();
-        while dispatcher.run_once().await.unwrap() > 0 {}
+        while app.deliver_events().await.unwrap() > 0 {}
         let read = async |who: &str, id: &str| {
             let row = ok_as(&app, who, "GET", &format!("/categories/{id}"), None).await;
             (row["parent_id"].clone(), row["visible"].as_bool().unwrap(), row["version"].clone())
@@ -177,7 +175,7 @@ async fn danh_muc_an_van_an_mat_cha_thi_an() {
         assert_eq!(page("acme-b", "con").await, 200);
 
         app.merge_tenant("acme-b", "acme", tree.root).await.unwrap();
-        while dispatcher.run_once().await.unwrap() > 0 {}
+        while app.deliver_events().await.unwrap() > 0 {}
         assert_eq!(read("ada", &orphan).await, before);
         assert_eq!((page("acme", "ho").await, page("acme", "kin").await), (200, 404));
     })

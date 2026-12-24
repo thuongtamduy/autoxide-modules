@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use crate::org_tests::{Tree, app_with};
 use crate::schedules_tests::{at, later, schedule};
-use crate::support_tests::{Entitlements, FakePlan};
 use crate::tests::create;
+use autoxide_testkit::FakePlans;
 
 const SECRET: &str = "Tin nội bộ chưa công bố";
 /// `writer`: ở nút A, viết và đăng bài của mình; không giữ `content.publish`.
@@ -23,7 +23,7 @@ const WRITER: u128 = 0x77;
 
 async fn app(test: &TestDatabase, notifier: &Arc<FakeNotifier>) -> (TestApp, Tree) {
     let notifier = notifier.clone();
-    let (app, tree) = app_with(test, |builder| builder.provide::<dyn Notifier>(notifier)).await;
+    let (app, tree) = app_with(test, |builder, _| builder.provide::<dyn Notifier>(notifier)).await;
     // Đầu một giờ tròn: mọi việc trong test nằm chắc trong một khoảng.
     app.clock().set(Timestamp::from_utc(2031, 5, 1, 8, 0, 0).unwrap());
     later(&app, 0).await;
@@ -46,22 +46,16 @@ async fn review(app: &TestApp, token: &str, id: &str, ask: bool) {
     assert!(answer.status_code().is_success(), "{}", answer.text());
 }
 
-/// Các nút được báo, đã sắp. Một nút: tính cả quyền từ nút trên; nhiều nút: chỉ quyền giao đúng ở từng nút, để người có quyền ở nút trên không nhận một tin cho mỗi nút.
+/// Các nút mà tin DUY NHẤT gửi cho nhóm người nói tới, đã sắp: bao nhiêu nút cũng một tin, nên người có quyền ở nút trên chỉ nhận một.
 fn units(sent: &[Notification], kind: &str, page: &str) -> Vec<Uuid> {
-    let groups = sent.iter().filter(|one| matches!(one.recipient, Recipient::Holders(_))).count();
-    let mut units: Vec<Uuid> = sent
-        .iter()
-        .filter(|one| matches!(one.recipient, Recipient::Holders(_)))
-        .map(|one| {
-            assert_eq!(one.kind, kind);
-            assert_eq!(one.link.as_deref(), Some(page));
-            assert_eq!(one.params, json!({}));
-            let Recipient::Holders(group) = &one.recipient else { panic!("{one:?}") };
-            assert_eq!(group.permission, "content.publish");
-            assert_eq!((group.inherited, group.below), (groups == 1, false));
-            group.unit
-        })
-        .collect();
+    let groups = sent.iter().filter(|one| matches!(one.recipient, Recipient::HoldersAcross(_)));
+    let [one] = &groups.collect::<Vec<_>>()[..] else { panic!("{sent:?}") };
+    assert_eq!((one.kind.as_str(), one.link.as_deref()), (kind, Some(page)));
+    assert_eq!(one.params, json!({}));
+    let Recipient::HoldersAcross(group) = &one.recipient else { panic!("{one:?}") };
+    assert_eq!(group.permission, "content.publish");
+    assert!(group.inherited && !group.below && !group.members);
+    let mut units: Vec<Uuid> = group.units.iter().map(|share| share.unit).collect();
     units.sort_unstable();
     units
 }
@@ -101,7 +95,7 @@ async fn bai_cho_duyet_gop_mot_tin_moi_gio() {
         later(&app, 60).await;
         assert_eq!(reviews(&notifier.sent()), sorted(&[tree.b]));
 
-        // Hai nhánh cùng có bài: thêm mọi nút trên chúng, mỗi nút một nhóm. Bài gửi ở giây cuối của giờ vẫn thuộc giờ đó.
+        // Hai nhánh cùng có bài: vẫn một tin. Bài gửi ở giây cuối của giờ vẫn thuộc giờ đó.
         notifier.clear();
         app.clock().set(Timestamp::from_utc(2031, 5, 1, 12, 59, 59).unwrap());
         for (who, unit) in [("north", tree.a1), ("south", tree.b)] {
@@ -109,10 +103,10 @@ async fn bai_cho_duyet_gop_mot_tin_moi_gio() {
             review(&app, who, &id, true).await;
         }
         later(&app, 2).await;
-        let expected = sorted(&[tree.root, tree.a, tree.a1, tree.b]);
+        let expected = sorted(&[tree.a1, tree.b]);
         assert_eq!(reviews(&notifier.sent()), expected);
         later(&app, 120).await;
-        assert_eq!(notifier.sent().len(), 4, "không báo lại");
+        assert_eq!(notifier.sent().len(), 1, "không báo lại");
 
         // Không có gì mới, hay mọi bài đã rút: không gửi.
         notifier.clear();
@@ -151,7 +145,7 @@ async fn lich_hong_bao_nguoi_dang_va_nguoi_tu_hen() {
         let mine = notifier.clone();
         // `app_with` tự sinh nút, nên người viết giữ quyền cả khách; thứ cần thử là họ KHÔNG có `content.publish`.
         let own = ["content.read", "content.write", "content.publish_own"];
-        let (app, tree) = app_with(test, |builder| {
+        let (app, tree) = app_with(test, |builder, _| {
             builder.user("writer", WRITER, &own).provide::<dyn Notifier>(mine)
         })
         .await;
@@ -173,7 +167,7 @@ async fn lich_hong_bao_nguoi_dang_va_nguoi_tu_hen() {
         let people: Vec<&Recipient> = sent
             .iter()
             .map(|one| &one.recipient)
-            .filter(|to| !matches!(to, Recipient::Holders(_)))
+            .filter(|to| !matches!(to, Recipient::HoldersAcross(_)))
             .collect();
         assert_eq!(people, [&Recipient::User(Uuid::from_u128(WRITER))]);
         assert_eq!(notifier.calls().len(), sent.len());
@@ -203,7 +197,7 @@ async fn lich_chay_dung_gio_khong_bao() {
 #[tokio::test]
 async fn khong_co_module_thong_bao_van_chay() {
     TestDatabase::run(async |test| {
-        let (app, tree) = app_with(test, |builder| builder).await;
+        let (app, tree) = app_with(test, |builder, _| builder).await;
         app.clock().set(Timestamp::from_utc(2031, 5, 1, 8, 0, 0).unwrap());
         later(&app, 0).await;
         let (id, etag) = draft(&app, "north", "Không ai báo", tree.a).await;
@@ -223,10 +217,10 @@ async fn khong_co_module_thong_bao_van_chay() {
 #[tokio::test]
 async fn khach_chi_doc_van_duoc_bao() {
     TestDatabase::run(async |test| {
-        let (notifier, plan) = (Arc::new(FakeNotifier::new()), Arc::new(FakePlan::default()));
+        let (notifier, plan) = (Arc::new(FakeNotifier::new()), FakePlans::default());
         let app = TestApp::builder(test)
             .provide::<dyn Notifier>(notifier.clone())
-            .provide::<dyn Entitlements>(plan.clone())
+            .plans(&plan)
             .tenant("a")
             .domain("a", "a.example.com")
             .user_in("a", "ada", 1, &["content.read", "content.write"])
@@ -246,7 +240,7 @@ async fn khach_chi_doc_van_duoc_bao() {
         assert_eq!(status, StatusCode::CREATED, "{made}");
         let ask = format!("entries/{}/request-review", made["data"]["id"].as_str().unwrap());
         assert_eq!(send(&ask, json!({})).await.0, StatusCode::OK);
-        plan.lock();
+        plan.set_read_only(app.tenant("a").await.unwrap().id(), true);
         assert_eq!(send("entries", new).await.0, StatusCode::FORBIDDEN);
         later(&app, 70).await;
         assert_eq!(notifier.sent().len(), 1);

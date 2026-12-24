@@ -1,19 +1,21 @@
 //! Báo cho người của cửa hàng: hệ thống vừa ngừng bán hàng, hay sắp ngừng.
 //!
 //! - **Gộp.** Lượt kiểm ghi dấu chờ ([`WAITING`]) lên từng dòng `catalog_sale_issue`, cùng transaction với việc ngừng bán. Hết lượt,
-//!   [`Notices::announce`] đóng một mã lượt báo lên các dòng đang chờ bằng một câu, đếm theo nút bằng một câu nữa, rồi xếp mỗi nút một job
-//!   [`TellShop`]: số câu truy vấn không theo số hàng, không ID nào vào bộ nhớ.
+//!   [`Notices::announce`] đóng một mã lượt báo lên các dòng đang chờ bằng một câu, đếm theo nút bằng một câu nữa, rồi xếp job [`TellShops`]: một
+//!   cho mọi nút vừa bị ngừng bán, một cho mỗi ngày sắp ngừng. Số câu truy vấn không theo số hàng, không ID nào vào bộ nhớ.
+//! - **Mỗi người một tin,** cộng đúng các nút họ với tới (`Recipient::HoldersAcross` của core). Ngày ngừng không cộng được và là chuyện của
+//!   từng nút, nên tin sắp ngừng chia theo ngày: người chỉ có một nút không thấy ngày của nút khác.
 //! - **Không trùng, không sót.** Đánh dấu và xếp job trong một transaction: hai máy cùng chạy thì mỗi dòng chỉ thuộc một lượt báo. Job chạy lại thì
 //!   `notifications` nhận ra mã lượt báo. Người bán tự ngừng bán thì dòng mất (`super::settled`), nên không có gì để báo.
-//! - **Đúng người.** `notifications` tự tìm người giữ `catalog.publish` với tới ĐÚNG nút của hàng, kể cả người có quyền từ nút trên. Câu báo chỉ có số
+//! - **Đúng người.** `notifications` tự tìm người giữ `catalog.publish` với tới nút của hàng, kể cả người có quyền từ nút trên. Câu báo chỉ có số
 //!   lượng, ngày và địa chỉ mở danh sách; không tên hàng nào, vì danh sách tự kiểm quyền lúc mở.
 //!
 //! Module `notifications` không có thì vẫn đánh dấu mà không gửi: cài nó về sau không làm bật ra chuyện cũ.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use autoxide_kernel::db::{Cond, Queries as _, count, min};
+use autoxide_kernel::db::{Queries as _, TenantTx, count, min};
 use autoxide_kernel::error::{Error, ErrorKind};
 use autoxide_kernel::job::{
     EnqueueOptions, Job, JobContext, JobHandler, JobQueue, JobRegistration,
@@ -22,9 +24,10 @@ use autoxide_kernel::module::StartContext;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Duration, Timestamp};
 use autoxide_notifications::api::{
-    Category, Channel, HolderGroup, Notification, NotificationKind, NotificationTemplate, Notifier,
-    Recipient,
+    Category, Channel, HolderUnits, MAX_UNITS, Notification, NotificationKind,
+    NotificationTemplate, Notifier, Recipient, UnitShare,
 };
+use modules_common::parts::{Part, Parts};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -37,11 +40,10 @@ use crate::permissions::CATALOG_PUBLISH;
 const PAGE: &str = "/catalog/sale-issues";
 const CHANNELS: &[Channel] = &[Channel::InApp, Channel::Email];
 
-/// Số thông báo (mỗi nút, mỗi loại một cái) của một khách trong một giờ, tính chung mọi lượt kiểm. Người có quyền ở nút trên nhận của mọi nút
-/// dưới, mà core BỎ thông báo thứ 21 trong một giờ của một người. Phần còn lại giữ dấu chờ tới giờ sau, nên số hàng luôn là số lúc gửi, và
-/// tách khách giữa chừng thì khách mới tự báo.
+/// Số thông báo gửi mỗi giờ của một khách, tính chung mọi lượt báo: core BỎ thông báo thứ 21 trong một giờ của một người. Chạm tới khi các chi nhánh
+/// có hơn chừng này ngày ngừng khác nhau, hay khi thôi dùng nhiều giấy tờ rải rác trong một giờ; phần sau hẹn giờ kế.
 const PER_HOUR: usize = 10;
-/// Bao lâu sau thì báo tiếp: hơn một giờ, để các thông báo vừa gửi đã ra khỏi cửa sổ đếm.
+/// Bao lâu sau thì gửi tiếp: hơn một giờ, để các thông báo vừa gửi đã ra khỏi cửa sổ đếm.
 const NEXT: Duration = Duration::from_mins(61);
 
 pub(crate) const PRODUCTS_STOPPED: NotificationKind = NotificationKind::new(
@@ -120,30 +122,60 @@ impl Tally {
     }
 }
 
+/// Một thông báo của lượt: trạng thái, ngày ngừng (hàng đã ngừng thì không có).
+type Send = (String, Option<Date>);
+
+/// Phần của một nút.
+type Share = (Uuid, Tally);
+
 /// Một nhóm của câu đếm: nút, trạng thái, lý do chính, số hàng, ngày ngừng sớm nhất.
 type Group = (Uuid, String, Option<String>, i64, Option<Date>);
 
-/// Báo cho người của nút `org_id` về các hàng của MỘT lượt báo. Mọi con số chốt lúc đánh dấu: job chạy lại không tính lại.
+/// Báo về các hàng của MỘT lượt báo, ở nhiều nút. Mọi con số chốt lúc đánh dấu: job chạy lại không tính lại.
 #[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct TellShop {
+pub(crate) struct TellShops {
     notice_id: Uuid,
-    org_id: Uuid,
+    /// Thứ tự trong lượt, để mỗi thông báo một khoá chống trùng.
+    part: usize,
     state: String,
-    /// Ngày ngừng bán sớm nhất.
-    stop_on: Date,
-    tally: Tally,
+    /// Ngày ngừng bán sớm nhất, chung cho mọi nút ở đây; hàng đã ngừng thì không có.
+    stop_on: Option<Date>,
+    units: Vec<Share>,
 }
 
-impl Job for TellShop {
-    const KIND: &'static str = "catalog.tell_shop";
+impl Job for TellShops {
+    const KIND: &'static str = "catalog.tell_shops";
 }
 
-/// Báo tiếp phần vượt mức của giờ trước.
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct AnnounceRest {}
+/// Mã lượt báo mang giờ `at` ở 48 bit đầu như mọi UUIDv7, lấy theo đồng hồ của ứng dụng, để đếm được lượt của một giờ qua bằng chính mã.
+fn stamped(at: Timestamp, random: Uuid) -> Uuid {
+    let millis = u128::from(at.as_unix_millis().max(0).unsigned_abs()) & 0xffff_ffff_ffff;
+    Uuid::from_u128((millis << 80) | (random.as_u128() & ((1 << 80) - 1)))
+}
 
-impl Job for AnnounceRest {
-    const KIND: &'static str = "catalog.announce_rest";
+/// Số thông báo các lượt khác đã xếp trong một giờ qua: mỗi lượt một cho hàng đã ngừng, một cho mỗi ngày sắp ngừng. Hàng đã xử lý xong thì không
+/// còn dòng, nên con số có thể thiếu một chút: vẫn dưới giới hạn của core.
+async fn sent_within_an_hour(
+    transaction: &TenantTx,
+    now: Timestamp,
+    but: Uuid,
+) -> Result<usize, Error> {
+    let since = now.checked_sub(NEXT).unwrap_or(now);
+    let find = transaction.find::<SaleIssue>().filter(SaleIssue::NOTICE_ID.ne(Some(but)));
+    let find = find.filter(SaleIssue::NOTICE_ID.gt(Some(stamped(since, Uuid::nil()))));
+    let find = find.filter(SaleIssue::NOTICE_ID.lte(Some(stamped(now, Uuid::max()))));
+    let sends = find
+        .select((SaleIssue::NOTICE_ID, SaleIssue::STATE, SaleIssue::STOP_ON))
+        .group_by(SaleIssue::NOTICE_ID)
+        .group_by(SaleIssue::STATE)
+        .group_by(SaleIssue::STOP_ON)
+        .all()
+        .await?;
+    let sends: BTreeSet<(Option<Uuid>, String, Option<Date>)> = sends
+        .into_iter()
+        .map(|(id, state, day)| (id, state.clone(), (state != STOPPED).then_some(day)))
+        .collect();
+    Ok(sends.len())
 }
 
 /// Xếp các lượt báo.
@@ -156,8 +188,7 @@ pub(crate) struct Notices {
 
 /// Khai hai loại thông báo và job gửi.
 pub(super) fn start(context: &mut StartContext<'_>) -> Result<Notices, Error> {
-    // "Nếu có", đúng cách `docs/NOTIFICATIONS.md` của core chỉ: `notifications` không khai `Manifest::provides` nên không dùng `optional` được.
-    let notifier = context.require::<dyn Notifier>().ok();
+    let notifier = context.optional::<dyn Notifier>()?;
     if let Some(notifier) = &notifier {
         notifier.declare(PRODUCTS_STOPPED)?;
         notifier.declare(PRODUCTS_AT_RISK)?;
@@ -165,34 +196,13 @@ pub(super) fn start(context: &mut StartContext<'_>) -> Result<Notices, Error> {
     let notices = Notices { jobs: context.kernel()?, installed: notifier.is_some() };
     // Đăng ký cả khi không có `notifications`: job xếp từ trước khi nó bị gỡ phải có chỗ chạy. Chạy cả khi gói của khách chỉ đọc, như lượt kiểm;
     // `notifications` là module nền nên core không giữ job gửi của nó theo gói.
-    let teller = JobRegistration::new(TellShop::KIND, Arc::new(Teller { notifier }));
+    let teller = JobRegistration::new(TellShops::KIND, Arc::new(Teller { notifier }));
     context.job(teller.allowed_while_read_only())?;
-    let rest = JobRegistration::new(AnnounceRest::KIND, Arc::new(notices.clone()));
-    context.job(rest.allowed_while_read_only())?;
     Ok(notices)
 }
 
-/// Mã nhỏ nhất của một lượt báo lúc `at`: mã là UUIDv7, tự mang giờ.
-fn first_id(at: Timestamp) -> Uuid {
-    uuid::Builder::from_unix_timestamp_millis(
-        u64::try_from(at.as_unix_millis()).unwrap_or_default(),
-        &[0; 10],
-    )
-    .into_uuid()
-}
-
-/// Mã mới mang giờ của `at`, cùng đồng hồ với phép đếm ở [`first_id`].
-fn new_id(at: Timestamp) -> Uuid {
-    let mut random = [0; 10];
-    // Phần sau giờ của một mã v7: bộ đếm và bit ngẫu nhiên, không trùng.
-    random.copy_from_slice(&Uuid::now_v7().as_bytes()[6..]);
-    let millis = u64::try_from(at.as_unix_millis()).unwrap_or_default();
-    uuid::Builder::from_unix_timestamp_millis(millis, &random).into_uuid()
-}
-
 impl Notices {
-    /// Gom các dòng đang chờ của `tenant` thành một lượt báo, tối đa [`PER_HOUR`] nút mỗi giờ; còn nữa thì hẹn lại. Không có dòng nào thì không
-    /// ghi gì.
+    /// Gom mọi dòng đang chờ của `tenant` thành một lượt báo. Không có dòng nào thì không ghi gì.
     pub(crate) async fn announce(&self, tenant: &TenantContext) -> Result<(), Error> {
         let waiting = || SaleIssue::NOTICE_ID.eq(Some(WAITING));
         if !tenant.db().read_latest().find::<SaleIssue>().filter(waiting()).exists().await? {
@@ -201,46 +211,11 @@ impl Notices {
         let attempt = async || {
             let transaction = tenant.db().begin_write().await?;
             let now = Timestamp::now();
-            let notice_id = new_id(now);
-            let mut due = waiting();
-            if self.installed {
-                let last_hour = SaleIssue::NOTICE_ID.gte(Some(first_id(now - NEXT)));
-                let sent = transaction.find::<SaleIssue>().filter(last_hour);
-                let sent = sent.select((SaleIssue::NOTICE_ID, SaleIssue::ORG_ID, SaleIssue::STATE));
-                let sent = sent
-                    .group_by(SaleIssue::NOTICE_ID)
-                    .group_by(SaleIssue::ORG_ID)
-                    .group_by(SaleIssue::STATE);
-                let left = PER_HOUR.saturating_sub(sent.all().await?.len());
-                // Theo chữ cái, "stopped" đứng trước "warned": việc gấp đi trước.
-                let find = transaction.find::<SaleIssue>().filter(waiting());
-                let find = find.select((SaleIssue::STATE, SaleIssue::ORG_ID));
-                let find = find.group_by(SaleIssue::STATE).group_by(SaleIssue::ORG_ID);
-                let find = find.order_asc(SaleIssue::STATE).order_asc(SaleIssue::ORG_ID);
-                let mut units: Vec<(String, Uuid)> = find.limit(PER_HOUR as u64 + 1).all().await?;
-                if units.len() > left {
-                    units.truncate(left);
-                    let at = now + NEXT;
-                    let key = format!("announce:{}", at.as_unix_seconds() / 60);
-                    let options = EnqueueOptions::default().run_at(at).unique_key(key);
-                    self.jobs.enqueue(&transaction, tenant, &AnnounceRest {}, options).await?;
-                }
-                let mut chosen = Cond::any();
-                for (state, org_id) in units {
-                    let unit = Cond::all()
-                        .with(SaleIssue::STATE.eq(state))
-                        .with(SaleIssue::ORG_ID.eq(org_id));
-                    chosen = chosen.with(unit);
-                }
-                if left == 0 {
-                    return transaction.commit().await;
-                }
-                due = Cond::all().with(due).with(chosen);
-            }
+            let notice_id = stamped(now, Uuid::now_v7());
             // Hai lượt cùng lúc: câu thứ hai chờ khoá dòng rồi xét lại điều kiện, dòng đã thuộc lượt kia thì bỏ qua.
             let claim =
                 transaction.update::<SaleIssue>().set(SaleIssue::NOTICE_ID, Some(notice_id));
-            let claimed = claim.filter(due).exec().await?;
+            let claimed = claim.filter(waiting()).exec().await?;
             if self.installed && claimed > 0 {
                 let find = transaction.find::<SaleIssue>();
                 let find = find.filter(SaleIssue::NOTICE_ID.eq(Some(notice_id)));
@@ -258,7 +233,8 @@ impl Notices {
                     .group_by(SaleIssue::REASON)
                     .all()
                     .await?;
-                self.queue(&transaction, tenant, notice_id, rows).await?;
+                let sent = sent_within_an_hour(&transaction, now, notice_id).await?;
+                self.queue(&transaction, tenant, notice_id, sent, rows).await?;
             }
             transaction.commit().await?;
             tracing::info!(%notice_id, claimed, "products stopped, or about to be, are being announced");
@@ -269,36 +245,43 @@ impl Notices {
 
     async fn queue(
         &self,
-        transaction: &autoxide_kernel::db::TenantTx,
+        transaction: &TenantTx,
         tenant: &TenantContext,
         notice_id: Uuid,
+        sent: usize,
         rows: Vec<Group>,
     ) -> Result<(), Error> {
-        let mut notices: BTreeMap<(String, Uuid), TellShop> = BTreeMap::new();
+        let mut shops: BTreeMap<(String, Uuid), (Date, Tally)> = BTreeMap::new();
         for (org_id, state, reason, products, stop_on) in rows {
             let Some(stop_on) = stop_on else { continue };
-            let notice = notices.entry((state.clone(), org_id)).or_insert_with(|| TellShop {
-                notice_id,
-                org_id,
-                state,
-                stop_on,
-                tally: Tally::default(),
-            });
-            notice.stop_on = notice.stop_on.min(stop_on);
-            notice.tally.add(reason.as_deref(), products);
+            let shop = shops.entry((state, org_id)).or_insert((stop_on, Tally::default()));
+            shop.0 = shop.0.min(stop_on);
+            shop.1.add(reason.as_deref(), products);
         }
-        for notice in notices.values() {
-            self.jobs.enqueue(transaction, tenant, notice, EnqueueOptions::default()).await?;
+        // Theo chữ cái, "stopped" đứng trước "warned": việc gấp đi trước; rồi ngày sớm trước.
+        let mut sends: BTreeMap<Send, Vec<Share>> = BTreeMap::new();
+        for ((state, org_id), (stop_on, tally)) in shops {
+            let stop_on = (state != STOPPED).then_some(stop_on);
+            sends.entry((state, stop_on)).or_default().push((org_id, tally));
+        }
+        let parts = sends.iter().flat_map(|((state, stop_on), units)| {
+            units.chunks(MAX_UNITS).map(move |units| (state.clone(), *stop_on, units.to_vec()))
+        });
+        // Gom lại trước: bộ lặp còn mượn `sends` thì không đi qua được `.await` bên dưới.
+        let parts: Vec<_> = parts.collect();
+        let mut at = Timestamp::now();
+        for _ in 0..sent / PER_HOUR {
+            at = at + NEXT;
+        }
+        for (part, (state, stop_on, units)) in parts.into_iter().enumerate() {
+            if part > 0 && (sent + part).is_multiple_of(PER_HOUR) {
+                at = at + NEXT;
+            }
+            let job = TellShops { notice_id, part, state, stop_on, units };
+            let options = EnqueueOptions::default().run_at(at);
+            self.jobs.enqueue(transaction, tenant, &job, options).await?;
         }
         Ok(())
-    }
-}
-
-#[autoxide_kernel::async_trait]
-impl JobHandler for Notices {
-    async fn run(&self, job: &JobContext) -> Result<(), Error> {
-        let tenant = job.tenant.as_ref();
-        self.announce(tenant.ok_or_else(|| Error::internal("a notice needs its tenant"))?).await
     }
 }
 
@@ -318,36 +301,61 @@ struct Teller {
 impl JobHandler for Teller {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(notifier) = &self.notifier else { return Ok(()) };
-        let notice: TellShop =
+        let notice: TellShops =
             serde_json::from_value(job.payload.clone()).map_err(Error::internal)?;
         let tenant = job
             .tenant
             .as_ref()
             .ok_or_else(|| Error::internal("a notice about products needs its tenant"))?;
         let kind = if notice.state == STOPPED { PRODUCTS_STOPPED } else { PRODUCTS_AT_RISK };
-        let Tally { missing, expired, unconfirmed, group, banned } = &notice.tally;
-        let params = json!({
-            "count": notice.tally.total(),
-            "stop_on": notice.stop_on.to_string(),
-            "missing": missing,
-            "expired": expired,
-            "unconfirmed": unconfirmed,
-            "group": group,
-            "banned": banned,
-        });
-        // Người mà lệnh "mở bán" ở đúng nút này cho qua: quyền tại nút, hay từ nút trên. Người của nút khác, nút dưới thì không.
-        let people = Recipient::Holders(HolderGroup::new(CATALOG_PUBLISH.name(), notice.org_id));
-        let link = format!("{PAGE}?state={}&org_id={}", notice.state, notice.org_id);
-        let message =
-            Notification::new(kind.key(), people, params, notice.notice_id.to_string()).link(link);
-        match notifier.notify(tenant.id(), message).await {
-            Ok(_) => Ok(()),
-            // Nút không còn, quá đông người, không có module tra người giữ quyền: gửi lại cũng vậy. Danh sách vẫn còn đủ.
-            Err(error) if matches!(error.kind(), ErrorKind::Validation | ErrorKind::NotFound) => {
-                tracing::error!(org_id = %notice.org_id, code = error.code(), "a notice about products off sale could not be sent");
-                Ok(())
+        let read = tenant.db().read_latest();
+        let units = notice.units.iter().map(|(org_id, _)| *org_id);
+        let here = modules_common::scope::standing(&read, tenant, units).await?;
+        let mut units = notice.units.clone();
+        units.retain(|(org_id, _)| here.contains(org_id));
+        let mut parts = Parts::new(&units, MAX_UNITS);
+        while let Some(part) = parts.next_part() {
+            let message = notice.message(kind, &part);
+            let Err(error) = notifier.notify(tenant.id(), message).await else { continue };
+            if error.code() == "notifications.group_too_large" && parts.halve(&part) {
+                continue;
             }
-            Err(error) => Err(error),
+            // Nút không còn, riêng một nút đã quá đông người, không có module tra người giữ quyền: gửi lại cũng vậy. Danh sách vẫn còn đủ.
+            if !matches!(error.kind(), ErrorKind::Validation | ErrorKind::NotFound) {
+                return Err(error);
+            }
+            tracing::error!(
+                units = part.items.len(),
+                code = error.code(),
+                "a notice about products off sale could not be sent"
+            );
         }
+        Ok(())
+    }
+}
+
+impl TellShops {
+    /// Thông báo về các nút của `part`. Người nhận là người mà lệnh "mở bán" ở nút đó cho qua: quyền tại nút, hay từ nút trên. Người của nút
+    /// khác, nút dưới thì không.
+    fn message(&self, kind: NotificationKind, part: &Part<Share>) -> Notification {
+        let mut people = HolderUnits::new(CATALOG_PUBLISH.name());
+        for (org_id, tally) in &part.items {
+            let share = UnitShare::new(*org_id)
+                .number("count", tally.total())
+                .number("missing", tally.missing)
+                .number("expired", tally.expired)
+                .number("unconfirmed", tally.unconfirmed)
+                .number("group", tally.group)
+                .number("banned", tally.banned)
+                .link(format!("{PAGE}?state={}&org_id={org_id}", self.state));
+            people = people.unit(share);
+        }
+        let params = match self.stop_on {
+            Some(day) => json!({"stop_on": day.to_string()}),
+            None => json!({}),
+        };
+        let key = format!("{}:{}:{}", self.notice_id, self.part, part.name);
+        Notification::new(kind.key(), Recipient::HoldersAcross(people), params, key)
+            .link(format!("{PAGE}?state={}", self.state))
     }
 }

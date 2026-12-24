@@ -16,6 +16,7 @@
   "field:must be 1 to {label_max_length} characters without control or invisible characters, not only spaces": "phải dài 1 đến {label_max_length} ký tự, không có ký tự điều khiển hay ký tự vô hình, không chỉ có khoảng trắng",
   "field:must be 1 to {name_max_length} characters, not only spaces": "phải dài 1 đến {name_max_length} ký tự, không chỉ có khoảng trắng",
   "field:must be 1 to {url_max_length} characters": "phải dài 1 đến {url_max_length} ký tự",
+  "field:the default language `{locale}` must be one of the languages: change the other of the settings `menus.locales` and `menus.default_locale` first": "ngôn ngữ mặc định `{locale}` phải là một trong các ngôn ngữ đang dùng: hãy đổi cài đặt còn lại trong hai cài đặt `menus.locales`, `menus.default_locale` trước",
   "field:must be a language code such as `vi` or `en-US`": "phải là mã ngôn ngữ như `vi` hay `en-US`",
   "field:must be a list of items, each with an `id` and optional `children`": "phải là danh sách mục, mỗi mục có `id` và có thể có `children`",
   "field:must be an `http://`, `https://`, `mailto:` or `tel:` address, or a path on the site starting with a single `/`": "phải là địa chỉ `http://`, `https://`, `mailto:` (một hộp thư, không tham số) hay `tel:` (số điện thoại), hoặc đường dẫn trên website bắt đầu bằng đúng một dấu `/`",

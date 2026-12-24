@@ -15,7 +15,7 @@ use std::sync::Arc;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Actor, Change, Outbox};
+use autoxide_kernel::event::{Change, Outbox};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -243,7 +243,13 @@ impl TermService {
                 .await?;
             let event = TermDeleted(Change::deleted(snapshot(&before)));
             self.outbox
-                .record(&transaction, tenant, Actor::from(principal), term_subject(id), &event)
+                .record(
+                    &transaction,
+                    tenant,
+                    modules_common::caller::actor(principal),
+                    term_subject(id),
+                    &event,
+                )
                 .await?;
             transaction.commit().await
         };

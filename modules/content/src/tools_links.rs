@@ -134,7 +134,6 @@ pub(crate) fn all(terms: &Arc<TermService>, authors: &Arc<AuthorService>) -> Vec
             move |tenant: TenantContext, principal: Principal, input: SetEntryTermsInput| {
                 let service = set_terms.clone();
                 // Qua MCP là một AI agent: event ghi đúng loại bên gọi (`ai_label.rs`).
-                let principal = crate::ai_label::via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let (terms, at) = service
@@ -160,7 +159,6 @@ pub(crate) fn all(terms: &Arc<TermService>, authors: &Arc<AuthorService>) -> Vec
             move |tenant: TenantContext, principal: Principal, input: SetEntryAuthorsInput| {
                 let service = set_authors.clone();
                 // Qua MCP là một AI agent: event ghi đúng loại bên gọi (`ai_label.rs`).
-                let principal = crate::ai_label::via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let (authors, at) = service

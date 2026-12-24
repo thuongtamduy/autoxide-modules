@@ -203,6 +203,19 @@ impl TenantLanguages {
             default.unwrap_or_else(|| server.default.clone()),
         ))
     }
+
+    /// Ngôn ngữ mặc định khách tự đặt mà không nằm trong danh sách đang dùng. Lúc chạy thì nó bị bỏ qua ([`Languages::new`]); lúc lưu cài đặt
+    /// thì module từ chối.
+    pub async fn unlisted_default(
+        &self,
+        settings: &dyn TenantSettings,
+        tenant: &TenantContext,
+        server: &Languages,
+    ) -> Result<Option<String>, Error> {
+        let default = parsed_setting(settings, tenant, &self.default, self.parse_default).await?;
+        let languages = self.of(settings, tenant, server).await?;
+        Ok(default.filter(|locale| !languages.allows(locale)))
+    }
 }
 
 #[cfg(test)]

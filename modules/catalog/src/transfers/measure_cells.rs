@@ -2,7 +2,7 @@
 //! là giữ nguyên, như mọi cột.
 
 use autoxide_kernel::error::FieldError;
-use autoxide_kernel::unstable::imports::ImportRow;
+use autoxide_kernel::imports::ImportRow;
 
 use super::product_line::cell;
 use crate::products::{ProductFull, VariantFull};

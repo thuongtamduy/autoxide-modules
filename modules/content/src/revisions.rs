@@ -21,7 +21,7 @@ use autoxide_kernel::access::{Principal, ScopedPermission};
 use autoxide_kernel::config::{ConfigReader, Invalid, Setting, parse_in_range};
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Actor, Change};
+use autoxide_kernel::event::Change;
 use autoxide_kernel::job::{
     EnqueueOptions, Job, JobContext, JobHandler, JobQueue, JobRegistration,
 };
@@ -454,7 +454,9 @@ impl EntryService {
             created_at: revision.created_at,
         }));
         let subject = events::subject(entry_id);
-        self.outbox().record(&transaction, tenant, Actor::from(principal), subject, &event).await?;
+        self.outbox()
+            .record(&transaction, tenant, modules_common::caller::actor(principal), subject, &event)
+            .await?;
         transaction.commit().await?;
         tracing::info!(
             entry_id = %entry_id, revision_id = %id, user_id = %principal.user_id(),

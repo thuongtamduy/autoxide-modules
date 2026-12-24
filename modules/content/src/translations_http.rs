@@ -209,7 +209,6 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: CreateTranslationInput| {
                 let service = create.clone();
                 // Qua MCP là một AI agent (nhãn AI, không tính là người duyệt; `ai_label.rs`).
-                let principal = crate::ai_label::via_tool(principal);
                 async move {
                     let new = NewTranslation {
                         locale: input.locale,
@@ -248,7 +247,6 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: DetachTranslationInput| {
                 let service = detach.clone();
                 // Qua MCP là một AI agent: event ghi đúng loại bên gọi (`ai_label.rs`).
-                let principal = crate::ai_label::via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let entry =

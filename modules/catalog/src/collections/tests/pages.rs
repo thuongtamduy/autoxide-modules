@@ -14,8 +14,7 @@ async fn at(app: &TestApp, path: &str) -> String {
 }
 
 async fn deliver(app: &TestApp) {
-    let dispatcher = app.modules().dispatcher().unwrap();
-    while dispatcher.run_once().await.unwrap() > 0 {}
+    while app.deliver_events().await.unwrap() > 0 {}
 }
 
 /// Đi hết các trang của `uri`, mỗi trang `limit`; trả tên theo thứ tự và số trang.

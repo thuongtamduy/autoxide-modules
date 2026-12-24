@@ -73,8 +73,8 @@ pub(crate) const TENANT_LOCALES: TenantSetting = TenantSetting::new(
 
 pub(crate) const TENANT_DEFAULT_LOCALE: TenantSetting = TenantSetting::new(
     "catalog.default_locale",
-    "Language used where a text is missing in the language asked for, e.g. `vi`. Should be one of the languages of the \
-     catalog; when it is not, the first of them is used. When unset, the server's value is used.",
+    "Language used where a text is missing in the language asked for, e.g. `vi`. Must be one of the languages of the \
+     catalog (`catalog.locales`). When unset, the server's value is used, or the first of them when that one is not among them.",
 )
 .checked(|raw| locale_value(raw).map(drop));
 
@@ -213,6 +213,22 @@ impl Shops {
         let shop = Shop::new(languages, currency.unwrap_or(self.server.currency));
         let Shop { law, grace_days, notice_days, .. } = self.server;
         Ok(Shop { law, grace_days, notice_days, ..shop })
+    }
+
+    /// Cấu hình chung của chương trình.
+    pub(crate) fn server(&self) -> &Shop {
+        &self.server
+    }
+
+    /// Ngôn ngữ mặc định khách tự đặt mà không nằm trong danh sách.
+    pub(crate) async fn unlisted_default(
+        &self,
+        tenant: &TenantContext,
+    ) -> Result<Option<String>, Error> {
+        let Some(settings) = self.settings.as_deref() else { return Ok(None) };
+        let server =
+            Languages::new(self.server.locales.clone(), self.server.default_locale.clone());
+        TENANT_LANGUAGES.unlisted_default(settings, tenant, &server).await
     }
 
     /// Các tầng tiền tố: cài đặt của website `site` (khoá trong `content.sites`), của khách, của chương trình. Bộ đang hiệu lực:

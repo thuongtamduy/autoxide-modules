@@ -246,7 +246,9 @@ pub(super) async fn log(
 }
 
 pub(super) fn actor_kind(principal: Option<&Principal>) -> String {
-    principal.map_or("system", |principal| principal.actor_kind().as_str()).to_owned()
+    principal
+        .map_or("system", |principal| modules_common::caller::kind(principal).as_str())
+        .to_owned()
 }
 
 pub(super) fn actor(principal: Option<&Principal>) -> Actor {

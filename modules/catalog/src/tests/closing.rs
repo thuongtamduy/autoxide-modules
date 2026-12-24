@@ -32,8 +32,7 @@ pub(crate) async fn open(app: &TestApp, images: &[&(String, String)]) -> Vec<boo
 
 /// Cho mọi event và job đang chờ chạy: kết quả phải y như ngay sau lệnh.
 pub(crate) async fn settle(app: &TestApp) {
-    let dispatcher = app.modules().dispatcher().unwrap();
-    while dispatcher.run_once().await.unwrap() > 0 {}
+    while app.deliver_events().await.unwrap() > 0 {}
     while app.run_jobs().await.unwrap() > 0 {}
 }
 

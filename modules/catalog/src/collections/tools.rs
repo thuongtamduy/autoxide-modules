@@ -15,7 +15,6 @@ use uuid::Uuid;
 use super::http::CollectionResponse;
 use super::rules::RulesInput;
 use super::service::{CollectionChanges, CollectionService, NewCollection, TextInput};
-use crate::ai_label;
 use crate::permissions::{CATALOG_MANAGE, CATALOG_READ};
 use crate::tools::{IdInput, expected, invalid};
 
@@ -187,7 +186,6 @@ pub(crate) fn all(service: &Arc<CollectionService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: CreateCollectionInput| {
                 let service = create.clone();
                 async move {
-                    let principal = ai_label::via_tool(principal);
                     let full = service.create(&tenant, &principal, new_collection(input)).await?;
                     Ok::<_, Error>(CollectionResponse::whole(full))
                 }
@@ -201,7 +199,6 @@ pub(crate) fn all(service: &Arc<CollectionService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: UpdateCollectionInput| {
                 let service = update.clone();
                 async move {
-                    let principal = ai_label::via_tool(principal);
                     let (id, expected) = (input.id, expected(&input.version)?);
                     let changes = changes(input)?;
                     let full = service.update(&tenant, &principal, id, changes, expected).await?;

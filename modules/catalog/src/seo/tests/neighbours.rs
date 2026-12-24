@@ -1,11 +1,11 @@
-//! Địa chỉ của `catalog` và của `content` trên cùng website không đụng nhau: chặn ở cả hai phía, và hai lệnh cùng lúc (hay một cài đặt lưu
-//! thẳng, core không cho module kiểm) thì trang đang đăng thắng, hàng dùng tiền tố khác.
+//! Địa chỉ của `catalog` và của `content` trên cùng website không đụng nhau: chặn ở cả hai phía, và hai lệnh cùng lúc (hay một cài đặt có từ
+//! trước khi module kiểm lúc lưu) thì trang đang đăng thắng, hàng dùng tiền tố khác.
 
 use autoxide_testkit::http::{Method, StatusCode};
 use autoxide_testkit::{TestApp, TestDatabase};
 use serde_json::{Value, json};
 
-use super::{at, at_site, deliver, setting};
+use super::{at, at_site, deliver, setting, stored};
 use crate::tests::{ALL, Tree, ok, on_sale, refused, simple};
 
 async fn app(test: &TestDatabase) -> TestApp {
@@ -123,7 +123,7 @@ async fn thu_tien_to_thi_noi_ro_cho_dung() {
         ] {
             refused(&app, "POST", "/addresses/check", Some(wanted), (status, code)).await;
         }
-        // Lưu thẳng (core không hỏi module): trang nháp không đăng được ở đó nữa, và chỗ sai hiện ở `GET /addresses`.
+        // Lưu thật thì trang nháp không cản: nó không đăng được ở đó nữa, và chỗ sai hiện ở `GET /addresses`.
         assert_eq!(setting(&app, "catalog.product_prefix", "/shop").await, StatusCode::OK);
         assert_eq!(prefix(&app, 0).await, ("/shop".into(), vec!["catalog.prefix_is_page".into()]));
     })
@@ -144,7 +144,8 @@ async fn trang_dang_dang_thang_cai_dat() {
         on_sale(&app, "ada", simple("Áo", "AO")).await;
         let shop = draft(&app, page("shop")).await;
         assert_eq!(publish(&app, &shop).await.0, 200);
-        assert_eq!(setting(&app, "catalog.product_prefix", "/shop").await, StatusCode::OK);
+        assert_eq!(setting(&app, "catalog.product_prefix", "/shop").await, StatusCode::CONFLICT);
+        stored(&app, "catalog.product_prefix", Some("/shop")).await;
         assert_eq!(at(&app, "/san-pham/ao").await, "product");
         assert_eq!(at(&app, "/shop/ao").await, "404");
         assert_eq!(
@@ -153,8 +154,10 @@ async fn trang_dang_dang_thang_cai_dat() {
         );
         // Đăng lại trang đang ở đó vẫn được (nó thắng).
         assert_eq!(publish(&app, &shop).await.0, 200);
-        // `content` lưu thẳng tiền tố của hàng: hàng nhường, kể cả tiền tố của chương trình.
-        assert_eq!(setting(&app, "content.post_prefix", "/san-pham").await, StatusCode::OK);
+        // `content` không lưu được tiền tố của hàng; đã có sẵn thì hàng nhường, kể cả tiền tố của chương trình.
+        let taken = setting(&app, "content.post_prefix", "/san-pham").await;
+        assert_eq!(taken, StatusCode::UNPROCESSABLE_ENTITY);
+        stored(&app, "content.post_prefix", Some("/san-pham")).await;
         assert_eq!(at(&app, "/san-pham-2/ao").await, "product");
         assert_eq!(at(&app, "/san-pham/ao").await, "404");
         deliver(&app).await;
@@ -171,7 +174,8 @@ async fn trang_dang_dang_thang_cai_dat() {
         own["org_id"] = json!(tree.a.as_uuid());
         let own = draft(&app, own).await;
         assert_eq!(publish(&app, &own).await.0, 200);
-        assert_eq!(setting(&app, "catalog.product_prefix", "/moi").await, StatusCode::OK);
+        assert_eq!(setting(&app, "catalog.product_prefix", "/moi").await, StatusCode::CONFLICT);
+        stored(&app, "catalog.product_prefix", Some("/moi")).await;
         assert_eq!(at_site(&app, "/moi/ao", "&site=a").await, "404");
         assert_eq!(at_site(&app, "/san-pham-2/ao", "&site=a").await, "product");
         assert_eq!(at_site(&app, "/moi/ao", "&site=b").await, "product");
@@ -193,14 +197,18 @@ async fn dang_trang_va_doi_tien_to_cung_luc() {
             let wanted = format!("/{slug}");
             let (published, saved) =
                 tokio::join!(publish(&app, &id), setting(&app, "catalog.product_prefix", &wanted));
-            assert_eq!(saved, StatusCode::OK);
             let resolve = format!("/api/v1/content/public/resolve?locale=vi&path={wanted}");
             let page = app.get(&resolve).send().await.unwrap().status_code();
             let product = at(&app, &format!("{wanted}/ao")).await;
             // Đúng một bên ở đó.
             match published.0 {
-                200 => assert_eq!((page, product.as_str()), (StatusCode::OK, "404")),
+                // Trang xong trước thì cài đặt bị từ chối; cùng lúc thì cả hai đã ghi mà trang thắng.
+                200 => {
+                    assert!([StatusCode::OK, StatusCode::CONFLICT].contains(&saved), "{saved}");
+                    assert_eq!((page, product.as_str()), (StatusCode::OK, "404"));
+                }
                 _ => {
+                    assert_eq!(saved, StatusCode::OK);
                     assert_eq!(published, (422, "content.path_in_module".to_owned()));
                     assert_eq!((page, product.as_str()), (StatusCode::NOT_FOUND, "product"));
                 }

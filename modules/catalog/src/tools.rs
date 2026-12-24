@@ -15,7 +15,6 @@ use autoxide_kernel::version::IfMatch;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::ai_label;
 use crate::brands::{BrandService, NewBrand};
 use crate::categories::{self, CategoryFilter, CategoryService, NewCategory};
 use crate::categories_http::{BrandResponse, CategoryResponse};
@@ -326,7 +325,6 @@ where
     Tool::new(name, description, move |tenant: TenantContext, principal: Principal, input: I| {
         let (service, parts) = (service.clone(), parts.clone());
         async move {
-            let principal = ai_label::via_tool(principal);
             let (id, version, edit) = parts(input)?;
             let expected = expected(&version)?;
             let full = service.edit(&tenant, &principal, id, edit, expected).await?;
@@ -387,7 +385,7 @@ pub(crate) fn products(service: &Arc<ProductService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: CreateProductInput| {
                 let service = create.clone();
                 async move {
-                    let full = service.create(&tenant, &ai_label::via_tool(principal), new_product(input)?).await?;
+                    let full = service.create(&tenant, &principal, new_product(input)?).await?;
                     Ok::<_, Error>(ProductResponse::from(full))
                 }
             },
@@ -467,7 +465,7 @@ pub(crate) fn products(service: &Arc<ProductService>) -> Vec<Tool> {
                 let service = delete.clone();
                 async move {
                     let expected = expected(&input.version)?;
-                    service.delete(&tenant, &ai_label::via_tool(principal), input.id, expected).await?;
+                    service.delete(&tenant, &principal, input.id, expected).await?;
                     Ok::<_, Error>(Deleted::new(input.id))
                 }
             },
@@ -533,7 +531,7 @@ pub(crate) fn categories(service: &Arc<CategoryService>) -> Vec<Tool> {
                             ai_label: None,
                         }],
                     };
-                    let full = service.create(&tenant, &ai_label::via_tool(principal), new).await?;
+                    let full = service.create(&tenant, &principal, new).await?;
                     Ok::<_, Error>(CategoryResponse::from(full))
                 }
             },
@@ -568,8 +566,7 @@ pub(crate) fn brands(service: &Arc<BrandService>) -> Vec<Tool> {
                 let service = create.clone();
                 async move {
                     let new = NewBrand { org_id: input.org_id, name: input.name, slug: input.slug };
-                    let brand =
-                        service.create(&tenant, &ai_label::via_tool(principal), new).await?;
+                    let brand = service.create(&tenant, &principal, new).await?;
                     Ok::<_, Error>(BrandResponse::from(brand))
                 }
             },

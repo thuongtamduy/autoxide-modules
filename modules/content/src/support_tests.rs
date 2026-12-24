@@ -6,9 +6,6 @@ pub(crate) use kit::*;
 // Khối `mod … {}` ngay trong file: luật `unstable-feature` của core chỉ bỏ qua mã test viết ở dạng này.
 #[cfg(test)]
 mod kit {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
     use autoxide_kernel::access::{Principal, Recheck};
     use autoxide_kernel::error::Error;
     use autoxide_kernel::event::{Actor, Event, EventInfo, Outbox};
@@ -18,60 +15,33 @@ mod kit {
         HelperTable, ModuleMigrations, drop_helper_tables, helper_tables,
     };
     use autoxide_kernel::module::{Later, Manifest, Module, StartContext};
-    use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, TenantId};
     use autoxide_kernel::unstable::access::{Authenticator, PermissionCatalog, StepUp};
     pub(crate) use autoxide_kernel::unstable::db::SqlQueries;
-    pub(crate) use autoxide_kernel::unstable::entitlement::Entitlements;
-    use autoxide_kernel::unstable::entitlement::{Limit, TenantAccess, TenantEntitlements};
     use autoxide_kernel::unstable::migration::Migrator;
-    pub(crate) use autoxide_kernel::unstable::tenancy::OrgNodes;
     use autoxide_testkit::TestApp;
 
-    /// Đứng thay module `organizations`: nút nào có trong cây thì gắn được tên miền (đã xin core, `docs/CORE-REQUESTS.md`).
-    pub(crate) struct Nodes;
-
-    #[autoxide_kernel::async_trait]
-    impl OrgNodes for Nodes {
-        async fn has_node(&self, tenant: &TenantContext, org: OrgId) -> Result<bool, Error> {
-            OrgTree::contains(&tenant.db().read_latest(), tenant.id(), org).await
-        }
-    }
-
-    /// Gói dịch vụ giả của mọi khách (trừ khách mặc định); khoá thì khách chỉ đọc.
-    #[derive(Default)]
-    pub(crate) struct FakePlan(AtomicBool);
-
-    impl FakePlan {
-        pub(crate) fn lock(&self) {
-            self.0.store(true, Ordering::SeqCst);
-        }
-    }
-
-    #[autoxide_kernel::async_trait]
-    impl Entitlements for FakePlan {
-        async fn snapshot(&self, _: TenantId) -> Result<Arc<TenantEntitlements>, Error> {
-            let mut plan = TenantEntitlements::default().enable_module("content");
-            if self.0.load(Ordering::SeqCst) {
-                plan.access = TenantAccess::ReadOnly;
-            }
-            Ok(Arc::new(plan))
-        }
-
-        async fn reserve(&self, _: TenantId, _: &Limit, _: i64, _: &str) -> Result<(), Error> {
-            Ok(())
-        }
-
-        async fn confirm(&self, _: TenantId, _: &Limit, _: &str) -> Result<(), Error> {
-            Ok(())
-        }
-
-        async fn release(&self, _: TenantId, _: &Limit, _: &str) -> Result<(), Error> {
-            Ok(())
-        }
-
-        async fn record_usage(&self, _: TenantId, _: &Limit, _: i64, _: &str) -> Result<(), Error> {
-            Ok(())
-        }
+    /// Cài đặt `name` của khách mặc định đã là `value` từ trước khi module kiểm lúc lưu (hay từ một khách vừa gộp vào): ghi thẳng, rồi `who` lưu
+    /// một cài đặt vô hại để bộ nhớ đệm cài đặt được đọc lại.
+    pub(crate) async fn stored(app: &TestApp, who: &str, name: &str, value: &str) {
+        let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+        // raw-sql: bảng của kernel không có record công khai.
+        write
+            .sql(
+                "INSERT INTO kernel_tenant_settings (tenant_id, name, value, secret, updated_at) \
+                 VALUES (:owner, :name, :value, :secret, :now)",
+            )
+            .bind("owner", app.default_tenant().id().as_uuid())
+            .bind("name", name.to_owned())
+            .bind("value", value.to_owned())
+            .bind("secret", false)
+            .bind("now", autoxide_kernel::time::Timestamp::now())
+            .execute()
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let put = app.put("/api/v1/kernel/settings/content.feed_size").token(who);
+        let answer = put.json(serde_json::json!({"value": "20"})).send().await.unwrap();
+        assert!(answer.status_code().is_success(), "{}", answer.text());
     }
 
     /// Lùi mọi migration từ `first` trở đi (theo thứ tự ngược) rồi nâng lại, trên database đang có dữ liệu của `app`.
@@ -180,7 +150,6 @@ mod kit {
 
     /// Giao mọi event đang chờ, như bộ phát của máy chủ.
     pub(crate) async fn deliver(app: &TestApp) {
-        let dispatcher = app.modules().dispatcher().unwrap();
-        while dispatcher.run_once().await.unwrap() > 0 {}
+        while app.deliver_events().await.unwrap() > 0 {}
     }
 }

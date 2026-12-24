@@ -398,8 +398,7 @@ mod kit {
 
     /// Giao mọi event đang chờ, như bộ phát của máy chủ.
     pub(crate) async fn deliver(app: &TestApp) {
-        let dispatcher = app.modules().dispatcher().unwrap();
-        while dispatcher.run_once().await.unwrap() > 0 {}
+        while app.deliver_events().await.unwrap() > 0 {}
     }
 
     /// Lùi mọi migration của module (kể cả bước nâng bảng phụ của kernel xen giữa) rồi nâng lại.

@@ -398,7 +398,7 @@ async fn get_category_at(
 /// Requires `catalog.documents.write` and `catalog.documents.read`. For a person who asks for it: their name leaves every published
 /// version, and the evidence of every legal restriction, that showed the document. The versions stay as they are otherwise. While the
 /// document is in use buyers must see the name it states, so only earlier names are erased then; withdraw the document first to erase
-/// that one, from the document too. Again does nothing. Sends `catalog.document_holder_erased`.
+/// that one, from the document too; from then on its file can be deleted in `files`, also when the document names nobody (`erased` is 0). Again does nothing. Sends `catalog.document_holder_erased`.
 #[endpoint(
     post,
     path = "/documents/{id}/erase-holder",

@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, is_unique_violation};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Actor, Change, Event, EventInfo};
+use autoxide_kernel::event::{Change, Event, EventInfo};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
@@ -255,7 +255,7 @@ impl EntryService {
                 .record(
                     &transaction,
                     tenant,
-                    Actor::from(principal),
+                    modules_common::caller::actor(principal),
                     events::subject(entry.id),
                     &event,
                 )
@@ -344,7 +344,13 @@ impl EntryService {
             published: after.status == PUBLISHED,
         };
         self.outbox()
-            .record(&transaction, tenant, Actor::from(principal), events::subject(id), &event)
+            .record(
+                &transaction,
+                tenant,
+                modules_common::caller::actor(principal),
+                events::subject(id),
+                &event,
+            )
             .await?;
         transaction.commit().await?;
         Ok(after)

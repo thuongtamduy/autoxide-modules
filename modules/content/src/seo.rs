@@ -516,7 +516,7 @@ pub(crate) async fn write_draft(
         .record(
             transaction,
             tenant,
-            Actor::from(principal),
+            modules_common::caller::actor(principal),
             crate::events::subject(entry_id),
             &event,
         )

@@ -316,7 +316,6 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: ScheduleEntryInput| {
                 let service = create.clone();
                 // Qua MCP là một AI agent (nhãn AI, không tính là người duyệt; `ai_label.rs`).
-                let principal = crate::ai_label::via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let action = ScheduleAction::parse(&input.action)?;
@@ -335,7 +334,6 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: ScheduleId| {
                 let service = cancel.clone();
                 // Qua MCP là một AI agent: event ghi đúng loại bên gọi (`ai_label.rs`).
-                let principal = crate::ai_label::via_tool(principal);
                 async move {
                     let schedule = service
                         .cancel_schedule(&tenant, &principal, input.id, input.schedule_id)

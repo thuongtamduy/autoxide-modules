@@ -88,7 +88,7 @@ impl DocumentService {
         transaction.commit().await?;
         let locked = self.files.lock_away(tenant, principal, &record(id)?, file).await;
         if locked.is_err() {
-            self.release(tenant, Actor::from(principal), id, &[file]).await;
+            self.release(tenant, modules_common::caller::actor(principal), id, &[file]).await;
         }
         locked
     }
@@ -120,7 +120,14 @@ impl DocumentService {
             let record = record(id)?;
             for _ in 0..ROUNDS {
                 if held(tenant, id).await? != Some(file) {
-                    return release(&self.files, tenant, Actor::from(principal), id, &[file]).await;
+                    return release(
+                        &self.files,
+                        tenant,
+                        modules_common::caller::actor(principal),
+                        id,
+                        &[file],
+                    )
+                    .await;
                 }
                 if images::linked(attachments.as_ref(), tenant, &record).await?.contains(&file) {
                     return Ok(());
@@ -176,10 +183,21 @@ async fn release(
     if !unused.is_empty() {
         closer.withdraw(tenant, actor, &record(id)?, Which::Only(&unused)).await?;
     }
+    if unused.len() < files.len() && holder_erased(tenant, id).await? {
+        closer.unkeep(tenant, actor, &record(id)?, Which::All).await?;
+    }
     Ok(())
 }
 
-/// Thả những file trong `file_ids` mà giấy tờ `document_id` không giữ.
+/// Giấy đã thôi dùng và tên người đứng tên đã xoá theo yêu cầu: bản quét thường cũng mang tên đó, nên người có quyền trên file phải xoá được nó.
+async fn holder_erased(tenant: &TenantContext, id: Uuid) -> Result<bool, Error> {
+    let read = tenant.db().read_latest();
+    let find = read.find::<Document>().filter(Document::ID.eq(id));
+    let find = find.filter(Document::HOLDER.eq(String::new()));
+    find.filter(Document::WITHDRAWN_ON.is_not_null()).exists().await
+}
+
+/// Thả những file trong `file_ids` mà giấy tờ `document_id` không giữ; file nó còn giữ thì cho xoá lại khi tên người đứng tên đã xoá.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct ReleaseDocumentFiles {
     pub document_id: Uuid,
@@ -197,7 +215,26 @@ pub(super) async fn queue_release(
     document_id: Uuid,
     file_ids: Vec<Uuid>,
 ) -> Result<(), Error> {
-    let at = Timestamp::now() + SETTLED;
+    queue(transaction, tenant, document_id, file_ids, Timestamp::now() + SETTLED).await
+}
+
+/// Xếp trong `transaction` vừa xoá tên người đứng tên của giấy đã thôi dùng `document`.
+pub(crate) async fn queue_holder_erased(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+    document: &Document,
+) -> Result<(), Error> {
+    let Some(file) = document.file_id else { return Ok(()) };
+    queue(transaction, tenant, document.id, vec![file], Timestamp::now()).await
+}
+
+async fn queue(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+    document_id: Uuid,
+    file_ids: Vec<Uuid>,
+    at: Timestamp,
+) -> Result<(), Error> {
     let options = EnqueueOptions::default().max_attempts(MAX_ATTEMPTS).run_at(at);
     let job = ReleaseDocumentFiles { document_id, file_ids };
     JobQueue::new("catalog").enqueue(transaction, tenant, &job, options).await?;

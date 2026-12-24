@@ -131,8 +131,7 @@ async fn tach_gop() {
         ok(&app, "PATCH", &uri, put).await;
         let kept = ok(&app, "GET", &list, None).await;
         let work = async || {
-            let dispatcher = app.modules().dispatcher().unwrap();
-            while dispatcher.run_once().await.unwrap() > 0 {}
+            while app.deliver_events().await.unwrap() > 0 {}
             while app.run_jobs().await.unwrap() > 0 {}
         };
         let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();

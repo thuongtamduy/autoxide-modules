@@ -6,7 +6,7 @@ use autoxide_kernel::access::Principal;
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::{Col, Cond, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Actor, Change, Event};
+use autoxide_kernel::event::{Change, Event};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -287,7 +287,9 @@ impl PriceService {
         event: &E,
     ) -> Result<(), Error> {
         let subject = Some(format!("catalog.price_list:{id}"));
-        self.outbox.record(transaction, tenant, Actor::from(principal), subject, event).await
+        self.outbox
+            .record(transaction, tenant, modules_common::caller::actor(principal), subject, event)
+            .await
     }
 }
 

@@ -14,7 +14,6 @@ use uuid::Uuid;
 
 use super::http::DocumentResponse;
 use super::service::{DocumentFilter, DocumentService, NewDocument};
-use crate::ai_label::via_tool;
 use crate::permissions::{CATALOG_DOCUMENTS_READ, CATALOG_DOCUMENTS_WRITE};
 
 /// Which documents to list.
@@ -103,7 +102,7 @@ pub(super) fn all(service: &Arc<DocumentService>) -> Vec<Tool> {
                         file_id: input.file_id,
                         ..NewDocument::default()
                     };
-                    let full = service.create(&tenant, &via_tool(principal), new).await?;
+                    let full = service.create(&tenant, &principal, new).await?;
                     Ok::<_, Error>(DocumentResponse::from(full))
                 }
             },

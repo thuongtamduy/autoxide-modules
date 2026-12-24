@@ -8,6 +8,8 @@
 //!
 //! Danh sách thì gọi `principal.scope(&P, Record::ORG_ID, None)` ngay ở service (luật `mcp-principal` của core đọc chỗ gọi).
 
+use std::collections::HashSet;
+
 use autoxide_kernel::access::{Decision, OrgTarget, Principal, ScopedPermission};
 use autoxide_kernel::db::Executor;
 use autoxide_kernel::error::Error;
@@ -42,6 +44,20 @@ pub async fn chain<D: Executor>(
         }
     }
     Ok(chain)
+}
+
+/// Những nút trong `units` còn ở khách này. Gửi thông báo về nhiều nút mà có một nút vừa bị xoá hay tách đi thì core từ chối cả lần gửi.
+pub async fn standing<D: Executor>(
+    db: &D,
+    tenant: &TenantContext,
+    units: impl IntoIterator<Item = Uuid>,
+) -> Result<Vec<Uuid>, Error> {
+    let units: Vec<OrgId> = units.into_iter().map(OrgId::from_uuid).collect();
+    let known = OrgTree::ancestors_of(db, tenant.id(), &units).await?;
+    let known: HashSet<OrgId> = known.into_iter().map(|(unit, _)| unit).collect();
+    // Khách chưa dựng cây chỉ có nút gốc, và cây không có dòng nào cho nó.
+    let here = |unit: &OrgId| *unit == root_of(tenant.id()) || known.contains(unit);
+    Ok(units.into_iter().filter(here).map(|unit| unit.as_uuid()).collect())
 }
 
 /// Lỗi "không với tới dòng này" của kernel (thiếu permission, hay có mà ngoài phạm vi), khác với nút đang khoá hay đòi xác nhận lại.

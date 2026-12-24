@@ -17,7 +17,6 @@ use super::http::{
     RestrictedCatalogResponse,
 };
 use super::service::{RestrictionFilter, RestrictionService, Target};
-use crate::ai_label::via_tool;
 use crate::permissions::{CATALOG_READ, CATALOG_RESTRICTIONS_LIFT, CATALOG_RESTRICTIONS_MANAGE};
 use crate::tools::expected;
 
@@ -125,7 +124,6 @@ fn restrict(
         description,
         move |tenant: TenantContext, principal: Principal, input: RestrictCatalogInput| {
             let service = service.clone();
-            let principal = via_tool(principal);
             async move {
                 let expected = expected(&input.version)?;
                 let target = target(input.id);
@@ -167,7 +165,6 @@ pub(super) fn all(service: &Arc<RestrictionService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: LiftCatalogRestrictionInput| {
                 let service = lift.clone();
                 let agent = principal.actor_kind() == ActorKind::Agent;
-                let principal = via_tool(principal);
                 async move {
                     let expected = expected(&input.version)?;
                     if agent && expected.is_none() {

@@ -7,15 +7,14 @@ use autoxide_files::api::OpenedFile;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::http::{
-    Params, Path, Query, Routes, Schema, State, ValidJson, Validate, endpoint,
+    Params, Path, Query, RangeRequest, Routes, Schema, State, StreamedDownload, ValidJson,
+    Validate, endpoint,
 };
 use autoxide_kernel::pagination::{Page, PageQuery, PageRequest};
 use autoxide_kernel::response::{Data, Problem};
 use autoxide_kernel::routes;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
-// Thử nghiệm của core, lý do ở `docs/DECISIONS.md`: file bán có thể tới hàng GB, `Download` ổn định đòi cả file trong bộ nhớ.
-use autoxide_kernel::unstable::http::StreamedDownload;
 use autoxide_kernel::version::{IfMatch, Tagged};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -273,8 +272,8 @@ async fn stop_digital_file(
 /// Recall a version of a file.
 ///
 /// Requires `catalog.digital.write` and the `If-Match` header. For a wrong or harmful file: nobody downloads it any more, not
-/// even those who bought it; they get the later versions of the same file instead, whatever the terms. It cannot be undone. An
-/// AI agent's call waits for a person to approve it.
+/// even those who bought it; they get the later versions of the same file instead, whatever the terms. The file can be deleted in
+/// `files` from then on. It cannot be undone. An AI agent's call waits for a person to approve it.
 #[endpoint(
     post,
     path = "/products/{id}/variants/{variant_id}/digital-files/{file_id}/recall",
@@ -304,7 +303,8 @@ async fn recall_digital_file(
 
 /// Download a version of a file, to check it.
 ///
-/// Requires `catalog.digital.read`. Recalled versions too. Buyers download through their order, not here.
+/// Requires `catalog.digital.read`. Recalled versions too. Buyers download through their order, not here. An interrupted download can
+/// resume with `Range` and `If-Range` (the `ETag` of the first answer).
 #[endpoint(
     get,
     path = "/products/{id}/variants/{variant_id}/digital-files/{file_id}/content",
@@ -312,7 +312,9 @@ async fn recall_digital_file(
     params(("id" = Uuid, Path, description = "Id of the product."), ("variant_id" = Uuid, Path, description = "Id of the variant."), ("file_id" = Uuid, Path, description = "Id of the version (`id` in the list).")),
     responses(
         (status = 200, description = "The file.", body = Vec<u8>, content_type = "application/octet-stream"),
-        (status = 404, description = "No product with this id (`catalog.product_not_found`), the variant has no such file (`catalog.digital_file_not_found`), or its content was deleted in `files` or refused by the virus scan (`catalog.digital_file_unavailable`).", body = Problem),
+        (status = 206, description = "The part `Range` asked for.", body = Vec<u8>, content_type = "application/octet-stream"),
+        (status = 416, description = "`Range` starts after the end of the file; code `range_not_satisfiable`.", body = Problem),
+        (status = 404, description = "No product with this id (`catalog.product_not_found`), the variant has no such file (`catalog.digital_file_not_found`), or its content was refused by the virus scan or is gone from `files` (`catalog.digital_file_unavailable`).", body = Problem),
         (status = 409, description = "It is still being checked for viruses; code `catalog.digital_file_checking`.", body = Problem),
         (status = 503, description = "The file service is not running; code `catalog.files_unavailable`.", body = Problem),
     )
@@ -322,13 +324,15 @@ async fn download_digital_file(
     tenant: TenantContext,
     principal: Principal,
     Path((id, variant_id, file_id)): Path<(Uuid, Uuid, Uuid)>,
+    range: RangeRequest,
 ) -> Result<StreamedDownload, Error> {
     principal.may_attempt(&CATALOG_DIGITAL_READ)?;
     let opened = service.open_for_staff(&tenant, &principal, (id, variant_id), file_id).await?;
     let OpenedFile { info, content, .. } = opened;
     Ok(StreamedDownload::new(content, info.content_type, info.name)
-        .length(info.size)
-        .cache_control("no-store"))
+        .etag(format!("\"{}\"", info.sha256))
+        .cache_control("no-store")
+        .resumable(range, info.size))
 }
 
 /// Set the terms for downloading a digital variant.

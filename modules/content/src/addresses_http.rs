@@ -173,7 +173,7 @@ async fn get_addresses(
 ///
 /// Requires `content.read` at the unit of the website. Changes nothing. Answers what the website's addresses would be, the
 /// prefixes that would redirect included, or what is wrong. Then set them with `PUT /api/v1/kernel/settings/{name}`, which
-/// cannot see the other settings or the pages of the website.
+/// refuses the same mistakes one setting at a time, but does not mention a page that is still a draft.
 #[endpoint(
     post,
     path = "/addresses/check",

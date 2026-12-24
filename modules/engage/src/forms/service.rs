@@ -470,7 +470,7 @@ async fn allow_shorter_retention(
     org: Uuid,
 ) -> Result<(), Error> {
     principal.require_write_at(transaction, &FORMS_DELETE, scope::target(org)).await?;
-    if principal.actor_kind() == ActorKind::Agent {
+    if modules_common::caller::kind(principal) == ActorKind::Agent {
         return Err(Error::forbidden(
             "engage.form_retention_needs_person",
             "Keeping submissions for a shorter time deletes the older ones for good, so a person must do it.",

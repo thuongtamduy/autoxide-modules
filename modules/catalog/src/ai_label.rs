@@ -9,9 +9,11 @@
 //! - `catalog.write_own` / `catalog.delete_own`: chỉ sản phẩm do CHÍNH bên gọi tạo (cùng tài khoản, cùng khoá API, cùng loại bên gọi) và
 //!   CHƯA TỪNG mở bán: sửa hàng đã bán là hiện ngay cho người mua, việc đó cần `catalog.write`.
 
-use autoxide_kernel::access::{ActorKind, Decision, Principal, ScopedPermission};
+use autoxide_kernel::access::{Decision, Principal, ScopedPermission};
 use autoxide_kernel::db::{Executor, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
+use modules_common::caller;
+pub(crate) use modules_common::caller::is_person;
 use uuid::Uuid;
 
 use crate::attributes::definitions::Kind;
@@ -67,17 +69,6 @@ impl AiLabel {
         }
         label
     }
-}
-
-/// Bên gọi là một người (đăng nhập, API key loại người, nhân viên hỗ trợ)?
-pub(crate) fn is_person(principal: &Principal) -> bool {
-    matches!(principal.actor_kind(), ActorKind::Human | ActorKind::Support)
-}
-
-/// Bên gọi qua tool MCP là một AI agent dù dùng API key loại người. Mọi tool GHI gọi hàm này trước khi gọi service.
-// Trả `Principal` mới: `with_actor_kind` lấy luôn `self`.
-pub(crate) fn via_tool(principal: Principal) -> Principal {
-    if is_person(&principal) { principal.with_actor_kind(ActorKind::Agent) } else { principal }
 }
 
 // ---- nhãn --------------------------------------------------------------------------------------------------------------
@@ -274,7 +265,7 @@ fn said_elsewhere(full: &ProductFull, locale: &str, default: &str) -> Vec<(Strin
 pub(crate) fn owns(principal: &Principal, product: &Product) -> bool {
     product.created_by == Some(principal.user_id())
         && product.creator_key_id == principal.api_key_id()
-        && product.creator_kind == principal.actor_kind().as_str()
+        && product.creator_kind == caller::kind(principal).as_str()
 }
 
 /// Chốt sớm của handler: có một trong hai permission ở đâu đó; service kiểm nút và người tạo.

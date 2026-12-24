@@ -47,6 +47,7 @@ use autoxide_kernel::tenancy::TenantSettings;
 
 use crate::mail::SharedMailer;
 use crate::people::PersonPart;
+use crate::reconcile::{self, Reconcile};
 
 /// Phần `comments` của module.
 #[derive(Default)]
@@ -94,6 +95,8 @@ impl Section {
             context.subscribe(watched.allowed_while_read_only())?;
         }
         context.job(JobRegistration::new(privacy::CLEANUP, Arc::new(privacy::Cleanup)))?;
+        let reconcile = Reconcile { comments: comments.clone(), jobs: context.kernel()? };
+        context.job(JobRegistration::new(reconcile::KIND, Arc::new(reconcile)))?;
         context.routes(http_public::routes(comments.clone()))?;
         context.routes(http_admin::routes(comments.clone()))?;
         context.tools(tools::all(&comments))

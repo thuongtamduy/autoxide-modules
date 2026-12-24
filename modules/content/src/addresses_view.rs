@@ -1,9 +1,8 @@
 //! Xem quy ước địa chỉ của các website và thử trước khi đổi (`GET /addresses`, `POST /addresses/check`, tool MCP).
 //!
-//! Vì sao cần: tiền tố là cài đặt của khách, mà core chỉ cho kiểm TỪNG giá trị lúc lưu. Trùng nhau giữa hai cài đặt, trùng ngôn
-//! ngữ, trùng một trang đã có thì lúc lưu không thấy được — tiền tố trùng nhau hay trùng ngôn ngữ bị bỏ qua lúc chạy, trang có
-//! sẵn thì thắng bài viết ở cùng địa chỉ. Ở đây nói rõ chỗ nào sai; giao diện gọi `check` trước khi lưu. Core cho module kiểm
-//! cài đặt với dữ liệu của khách thì bỏ được bước này (đã ghi `docs/CORE-REQUESTS.md`).
+//! Lúc lưu cài đặt, `setting_guard.rs` đã từ chối bộ tiền tố sai. `check` để giao diện xem trước cả bộ (ba tiền tố một lúc, địa chỉ cũ nào sẽ
+//! chuyển hướng). `GET /addresses` nói ra chỗ sai không đi qua lệnh lưu: cấu hình của chương trình đổi, khách được tách / gộp, trang đăng sau
+//! khi đã đặt tiền tố. Lúc chạy thì tiền tố trùng nhau hay trùng ngôn ngữ bị bỏ qua, trang có sẵn thắng bài viết ở cùng địa chỉ.
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::Queries as _;
@@ -255,7 +254,7 @@ async fn on_site(
     Ok(here)
 }
 
-fn all_of(prefixes: &Prefixes) -> Vec<String> {
+pub(crate) fn all_of(prefixes: &Prefixes) -> Vec<String> {
     PREFIXED.into_iter().map(|scope| prefixes.of(scope).to_owned()).collect()
 }
 
@@ -316,7 +315,7 @@ pub(crate) fn field_of(scope: &str) -> &'static str {
     }
 }
 
-fn problem_error(problem: &PrefixProblem) -> Error {
+pub(crate) fn problem_error(problem: &PrefixProblem) -> Error {
     match problem {
         PrefixProblem::Duplicate { prefix } => Error::new(
             ErrorKind::Validation,
@@ -336,7 +335,7 @@ fn problem_error(problem: &PrefixProblem) -> Error {
 }
 
 /// Website khai một ngôn ngữ khách chưa bật: ngôn ngữ đó không được phục vụ.
-fn not_enabled(own: &OwnLocales, tenant: &Locales) -> Option<Error> {
+pub(crate) fn not_enabled(own: &OwnLocales, tenant: &Locales) -> Option<Error> {
     let mut asked = own.list.iter().flatten().chain(&own.default);
     let locale = asked.find(|locale| !tenant.allows(locale))?;
     Some(
@@ -350,7 +349,7 @@ fn not_enabled(own: &OwnLocales, tenant: &Locales) -> Option<Error> {
     )
 }
 
-fn page_there(path: &str, id: Option<Uuid>) -> Error {
+pub(crate) fn page_there(path: &str, id: Option<Uuid>) -> Error {
     let Some(id) = id else {
         return Error::conflict(
             "content.prefix_is_other_page",

@@ -20,8 +20,7 @@ content = { path = "../content" }
 autoxide-files.workspace = true
 # `api::Notifier` của module `notifications` (core): báo hàng bị ngừng bán. Dùng "nếu có".
 autoxide-notifications.workspace = true
-# `unstable`: chỉ `imports` (khung nhập hàng loạt của core), lý do ở `docs/DECISIONS.md`.
-autoxide-kernel = { workspace = true, features = ["unstable"] }
+autoxide-kernel.workspace = true
 modules-common.workspace = true
 # Đọc `ByteStream` của `files` (file của giấy tờ): core trao luồng byte mà không kèm hàm đọc.
 futures-util.workspace = true
@@ -33,7 +32,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 moderation = { path = "../moderation", features = ["testing"] }
-# `unstable` (chỉ test): giao event tay (`TestApp::modules`), như `content`.
+# `unstable` (chỉ test): lùi / nâng migration, cấu hình giả, `PermissionHolders` giả (`docs/DECISIONS.md`).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true
 # `FakeNotifier`.

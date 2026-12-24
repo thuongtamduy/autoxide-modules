@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use autoxide_kernel::db::{Queries as _, TenantKey};
+use autoxide_kernel::tenancy::{OrgId, OrgTree};
 use autoxide_kernel::time::{Date, Duration};
 use autoxide_notifications::api::testing::FakeNotifier;
 use autoxide_notifications::api::{Notification, Notifier, Recipient};
@@ -11,7 +12,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::*;
-use crate::readiness::entity::{STOPPED, SaleIssue, WAITING};
+use crate::readiness::entity::{STOPPED, SaleIssue, WAITING, WARNED};
 use crate::readiness::notice::{Notices, PRODUCTS_AT_RISK, PRODUCTS_STOPPED};
 use crate::rules::tests::morning;
 use crate::tests::{id, ok_as, simple};
@@ -35,21 +36,34 @@ async fn selling_at(world: &World, org: Uuid, name: &str, category: &str) -> Val
     world.open(&made).await
 }
 
-fn unit(notice: &Notification) -> Uuid {
-    let Recipient::Holders(group) = &notice.recipient else { panic!("{notice:?}") };
-    assert_eq!(group.permission, "catalog.publish");
-    assert!(group.inherited && !group.below && !group.members, "đúng người được mở bán ở nút đó");
-    group.unit
+/// Các nút một thông báo nói tới.
+fn units(notice: &Notification) -> Vec<Uuid> {
+    let Recipient::HoldersAcross(to) = &notice.recipient else { panic!("{notice:?}") };
+    assert_eq!(to.permission, "catalog.publish");
+    assert!(to.inherited && !to.below && !to.members, "đúng người được mở bán ở nút đó");
+    to.units.iter().map(|share| share.unit).collect()
 }
 
-/// (loại, nút, số hàng) đã gửi, theo thứ tự.
+/// Tham số và link trong tin của người với tới đúng các nút `reached`.
+fn seen(notice: &Notification, reached: &[Uuid]) -> (Value, String) {
+    let (params, link) = FakeNotifier::content_for(notice, reached).unwrap();
+    (params, link.unwrap())
+}
+
+/// (loại, nút, số hàng của nút đó) đã gửi, theo thứ tự.
 fn told(notifier: &FakeNotifier) -> Vec<(String, Uuid, i64)> {
-    let sent = notifier.sent();
-    let sent = sent.iter();
-    sent.map(|one| (one.kind.clone(), unit(one), one.params["count"].as_i64().unwrap())).collect()
+    let mut told = Vec::new();
+    for one in notifier.sent() {
+        for unit in units(&one) {
+            let count = seen(&one, &[unit]).0["count"].as_i64().unwrap();
+            told.push((one.kind.clone(), unit, count));
+        }
+    }
+    told
 }
 
-/// Cấm bán làm ngừng hàng của hai nút: mỗi nút một thông báo có tổng số, không tên hàng; chạy lại, ngày sau không báo lại.
+/// Cấm bán làm ngừng hàng của hai nút: MỘT thông báo, mỗi người thấy tổng của đúng các nút họ với tới, không tên hàng; chạy lại, ngày sau không
+/// báo lại.
 #[tokio::test]
 async fn gop_theo_nut_va_khong_bao_lai() {
     TestDatabase::run(async |test| {
@@ -69,12 +83,18 @@ async fn gop_theo_nut_va_khong_bao_lai() {
         let mut wanted = vec![(stopped.clone(), a, 5), (stopped, b, 1)];
         wanted.sort();
         assert_eq!(found, wanted);
-        for notice in notifier.sent() {
-            assert!(!notice.params.to_string().contains("BiMat"), "{notice:?}");
-            assert_eq!(notice.params["banned"], notice.params["count"], "lý do");
-            let link = format!("/catalog/sale-issues?state=stopped&org_id={}", unit(&notice));
-            assert_eq!(notice.link, Some(link));
+        let sent = notifier.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(!format!("{sent:?}").contains("BiMat"), "{sent:?}");
+        for (reached, count) in [(vec![a], 5), (vec![b], 1), (vec![a, b], 6)] {
+            let (params, link) = seen(&sent[0], &reached);
+            assert_eq!((&params["count"], &params["banned"]), (&json!(count), &json!(count)));
+            let of_one = |unit: &Uuid| format!("/catalog/sale-issues?state=stopped&org_id={unit}");
+            let all = "/catalog/sale-issues?state=stopped".to_owned();
+            assert_eq!(link, if let [only] = &reached[..] { of_one(only) } else { all });
         }
+        // Phần chung của thông báo ai cũng nhận: không nói gì về một nút nào.
+        assert_eq!(sent[0].params, json!({}));
         // Chỗ xem danh sách: lọc theo nút, và không mở rộng phạm vi của người hỏi.
         let count = async |who: &str, org: Uuid| {
             let uri = format!("/sale-issues?state=stopped&org_id={org}");
@@ -87,7 +107,7 @@ async fn gop_theo_nut_va_khong_bao_lai() {
             start_of_day(&world).await;
             start_of_day(&world).await;
         }
-        assert_eq!(notifier.calls().len(), 2, "không gọi lại lần nào");
+        assert_eq!(notifier.calls().len(), 1, "không gọi lại lần nào");
     })
     .await
     .unwrap();
@@ -116,8 +136,8 @@ async fn sap_ngung_bao_mot_lan_moi_moc() {
         let root = world.tree.root.as_uuid();
         let risk = (PRODUCTS_AT_RISK.key().to_owned(), root, 1);
         assert_eq!(told(&notifier), std::slice::from_ref(&risk));
-        let first = &notifier.sent()[0];
-        assert_eq!((&first.params["stop_on"], &first.params["expired"]), (&json!("2027-04-11"), &json!(1)));
+        let (first, _) = seen(&notifier.sent()[0], &[root]);
+        assert_eq!((&first["stop_on"], &first["expired"]), (&json!("2027-04-11"), &json!(1)));
         // Thêm một thứ thiếu cùng ngày ngừng: cùng một mốc.
         let same_day = json!({"kind": "attribute", "attribute": "bao-hanh", "reason": "x", "effective_from": "2027-04-11"});
         world.rule(same_day).await;
@@ -131,7 +151,7 @@ async fn sap_ngung_bao_mot_lan_moi_moc() {
         start_of_day(&world).await;
         start_of_day(&world).await;
         assert_eq!(told(&notifier), [risk.clone(), risk.clone()]);
-        assert_eq!(notifier.sent()[1].params["banned"], 1);
+        assert_eq!(seen(&notifier.sent()[1], &[root]).0["banned"], 1);
         world.go(morning(1, 4));
         start_of_day(&world).await;
         start_of_day(&world).await;
@@ -206,6 +226,10 @@ async fn tu_ngung_ban_thi_khong_bao() {
 
 /// `each` dòng đang chờ báo ở mỗi nút của `units`, ghi thẳng.
 async fn waiting(world: &World, units: &[Uuid], each: usize) {
+    waiting_until(world, units, each, STOPPED, "2027-02-01").await;
+}
+
+async fn waiting_until(world: &World, units: &[Uuid], each: usize, state: &str, stop_on: &str) {
     let tenant = world.app.default_tenant();
     let transaction = tenant.db().begin_write().await.unwrap();
     let now = world.app.clock().now();
@@ -216,8 +240,8 @@ async fn waiting(world: &World, units: &[Uuid], each: usize) {
                 tenant_id: TenantKey::new(tenant.id()),
                 org_id: *org,
                 product_id: Uuid::now_v7(),
-                state: STOPPED.to_owned(),
-                stop_on: "2027-02-01".parse::<Date>().unwrap(),
+                state: state.to_owned(),
+                stop_on: stop_on.parse::<Date>().unwrap(),
                 problems: "[]".to_owned(),
                 reason: Some("expired".to_owned()),
                 notice_id: Some(WAITING),
@@ -239,7 +263,6 @@ async fn nhieu_may_cung_bao() {
         let tenant = world.app.default_tenant();
         let notices = Notices::installed();
         for round in 0..5 {
-            // Ra khỏi mức của giờ trước.
             world.go(morning(1, 2) + Duration::from_hours(2 * round));
             notifier.clear();
             waiting(&world, &units, 20).await;
@@ -303,23 +326,74 @@ async fn hai_luot_kiem_cung_luc() {
     .unwrap();
 }
 
-/// Người ở trụ sở nhận của mọi nút: mỗi giờ tối đa 10 lượt, để giới hạn 20 thông báo mỗi giờ của core không bỏ mất cái nào.
+/// Bao nhiêu nút cũng một thông báo. Sắp ngừng thì mỗi ngày ngừng một thông báo, vì ngày của nút này không được nói cho người của nút khác; hơn 10
+/// ngày thì phần sau hẹn giờ kế, để giới hạn 20 thông báo mỗi giờ của core không bỏ mất cái nào.
 #[tokio::test]
-async fn nhieu_nut_thi_gian_ra() {
+async fn nhieu_nut_mot_thong_bao_nhieu_ngay_thi_gian_ra() {
     TestDatabase::run(async |test| {
         let (world, notifier) = world(test).await;
-        let units: Vec<Uuid> = (0..23).map(|_| Uuid::now_v7()).collect();
-        waiting(&world, &units, 1).await;
+        let shops: Vec<Uuid> = (0..23).map(|_| Uuid::now_v7()).collect();
+        let write =
+            autoxide_testkit::all_tenants(world.app.database()).begin_write().await.unwrap();
+        for shop in &shops {
+            let (tenant, shop) = (world.app.default_tenant().id(), OrgId::from_uuid(*shop));
+            OrgTree::insert(&write, tenant, shop, world.tree.root, 8).await.unwrap();
+        }
+        write.commit().await.unwrap();
+        // Nút đã bị xoá: phần của nó bị bỏ, không kéo hỏng cả lần gửi.
+        waiting(&world, &[Uuid::now_v7()], 1).await;
+        waiting(&world, &shops, 2).await;
         let (notices, tenant) = (Notices::installed(), world.app.default_tenant());
         notices.announce(&tenant).await.unwrap();
-        // Lượt kiểm khác trong cùng giờ không có mức riêng.
-        waiting(&world, &units[..5], 1).await;
+        world.work().await;
+        let sent = notifier.sent();
+        assert_eq!((sent.len(), units(&sent[0]).len()), (1, 23));
+        assert_eq!(seen(&sent[0], &shops).0["count"], 46);
+
+        notifier.clear();
+        for (at, shop) in shops.iter().enumerate() {
+            // Nút 0 và 1 cùng ngày; nút đầu còn một ngày muộn hơn, chỉ ngày sớm nhất được nói tới.
+            let day = |at: usize| format!("2027-02-{:02}", at.max(1) + 1);
+            waiting_until(&world, &[*shop], 1, WARNED, &day(at)).await;
+        }
+        waiting_until(&world, &shops[..1], 1, WARNED, "2027-02-27").await;
         notices.announce(&tenant).await.unwrap();
-        // 5 nút đầu nằm trong 10 nút đã báo ở giờ đầu, nên lượt thứ hai là 5 thông báo nữa.
-        for (hour, wanted) in [(0, 10), (1, 20), (2, 28), (3, 28)] {
+        // Giờ đầu còn chín suất: thông báo "đã ngừng" ở trên đã dùng một.
+        for (hour, wanted) in [(0, 9), (1, 19), (2, 22), (3, 22)] {
             world.go(morning(1, 2) + Duration::from_mins(62 * hour));
             world.work().await;
-            assert_eq!(told(&notifier).len(), wanted, "giờ {hour}");
+            assert_eq!(notifier.sent().len(), wanted, "giờ {hour}");
+        }
+        let sent = notifier.sent();
+        let mut two = units(&sent[0]);
+        two.sort_unstable();
+        assert_eq!(two, shops[..2]);
+        assert_eq!(seen(&sent[0], &shops[..1]).0["count"], 2);
+        assert_eq!(seen(&sent[0], &shops[..2]).0["stop_on"], "2027-02-02");
+        assert_eq!(units(&sent[21]), shops[22..]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Nhiều lượt báo rải trong một giờ (thôi dùng từng giấy tờ một): tính chung, quá mức thì hẹn giờ kế, không cái nào bị core bỏ.
+#[tokio::test]
+async fn nhieu_luot_trong_mot_gio_dung_chung_muc() {
+    TestDatabase::run(async |test| {
+        let (world, notifier) = world(test).await;
+        let shop = [world.tree.a.as_uuid()];
+        let (notices, tenant) = (Notices::installed(), world.app.default_tenant());
+        for minute in 0..24 {
+            world.go(morning(1, 2) + Duration::from_mins(minute));
+            waiting(&world, &shop, 1).await;
+            notices.announce(&tenant).await.unwrap();
+            world.work().await;
+        }
+        assert_eq!(notifier.sent().len(), 10);
+        for (minutes, wanted) in [(90, 20), (150, 24)] {
+            world.go(morning(1, 2) + Duration::from_mins(minutes));
+            world.work().await;
+            assert_eq!(notifier.sent().len(), wanted, "phút {minutes}");
         }
     })
     .await
@@ -377,14 +451,16 @@ mod kit {
     }
 }
 
-/// Qua module `notifications` thật: người của A có trong hộp thư, bằng tiếng của họ; người của B không có gì; ai tắt loại này thì thôi nhận.
+/// Qua module `notifications` thật: người của A thấy số của A, người giữ cả hai nút thấy MỘT tin có tổng, không ai thấy số của nút mình không với
+/// tới; ai tắt loại này thì thôi nhận.
 #[tokio::test]
 async fn gui_that_dung_chi_nhanh_va_tat_duoc() {
     TestDatabase::run(async |test| {
         let holders = kit::Holders::default();
         let world = World::extended(test, |builder| holders.extend(builder)).await;
         let a = world.tree.a.as_uuid();
-        for (org, user) in [(a, 1), (a, 0xada), (world.tree.b.as_uuid(), 2)] {
+        let b = world.tree.b.as_uuid();
+        for (org, user) in [(a, 1), (a, 0xada), (b, 0xada), (b, 2), (a, 0xb0b)] {
             holders.publisher(&world, org, user);
         }
         let app = &world.app;
@@ -400,11 +476,12 @@ async fn gui_that_dung_chi_nhanh_va_tat_duoc() {
             answer.json()["data"].clone()
         };
         let off = json!({"items": [{"target": "kind:catalog.products_stopped", "channel": "in_app", "enabled": false}]});
-        call("PUT", "/preferences", "ada", "vi", Some(off)).await;
+        call("PUT", "/preferences", "bob", "vi", Some(off)).await;
         let other = world.grouped("Khác", &["label-other"]).await;
         for name in ["BiMat1", "BiMat2"] {
             selling_at(&world, a, name, &other).await;
         }
+        selling_at(&world, b, "BiMat3", &other).await;
         world.rule(json!({"kind": "ban", "reason": "x"})).await;
         world.go(morning(1, 2) + Duration::from_mins(5));
         world.work().await;
@@ -413,9 +490,39 @@ async fn gui_that_dung_chi_nhanh_va_tat_duoc() {
         assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
         assert_eq!(found[0]["kind"], "catalog.products_stopped");
         assert!(!found.to_string().contains("BiMat"), "{found}");
-        assert_eq!(found[0]["title"], "Products taken off sale: 2");
-        for who in ["south", "ada"] {
-            assert_eq!(inbox(who, "vi").await, json!([]), "{who}");
+        for (who, count) in [("north", 2), ("south", 1), ("ada", 3)] {
+            let found = inbox(who, "vi").await;
+            assert_eq!(found.as_array().unwrap().len(), 1, "{who}: {found}");
+            assert_eq!(found[0]["title"], format!("Products taken off sale: {count}"), "{who}");
+        }
+        assert_eq!(inbox("bob", "vi").await, json!([]));
+    })
+    .await
+    .unwrap();
+}
+
+/// Core nhận có hạn số người mỗi lần gửi, tính chung mọi nút: đông hơn thì chia nhỏ, ai cũng nhận được phần của mình.
+#[tokio::test]
+async fn dong_nguoi_thi_chia_nho() {
+    TestDatabase::run(async |test| {
+        let holders = kit::Holders::default();
+        let world = World::extended(test, |builder| {
+            holders.extend(builder).setting("AUTOXIDE_NOTIFICATIONS_GROUP_MAX_RECIPIENTS", "1")
+        })
+        .await;
+        let (a, b) = (world.tree.a.as_uuid(), world.tree.b.as_uuid());
+        holders.publisher(&world, a, 1);
+        holders.publisher(&world, b, 2);
+        let other = world.grouped("Khác", &["label-other"]).await;
+        selling_at(&world, a, "Hàng A", &other).await;
+        selling_at(&world, b, "Hàng B", &other).await;
+        world.rule(json!({"kind": "ban", "reason": "x"})).await;
+        world.go(morning(1, 2) + Duration::from_mins(5));
+        world.work().await;
+        for who in ["north", "south"] {
+            let inbox = world.app.get("/api/v1/notifications/me/inbox").token(who);
+            let found = inbox.send().await.unwrap().json();
+            assert_eq!(found["data"].as_array().unwrap().len(), 1, "{who}: {found}");
         }
     })
     .await
