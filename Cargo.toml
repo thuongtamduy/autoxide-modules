@@ -1,0 +1,98 @@
+# Workspace các module nghiệp vụ xây trên core Autoxide, và chương trình chạy (server) ghép core + module.
+# Mỗi module một crate trong `modules/<tên>`; code dùng chung (không phải module) ở `modules-common/`; server ở `server/`. Luật: CLAUDE.md.
+[workspace]
+resolver = "3"
+members = ["modules/*", "modules-common", "server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# The Rust version of the Autoxide release you build on (its `rust-toolchain.toml`), or newer.
+rust-version = "1.100"
+# PolyForm Shield 1.0.0: LICENSE.md. SPDX không có mã riêng cho nó.
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+publish = false
+
+[workspace.dependencies]
+# Core Autoxide: năm crate luôn cùng MỘT mốc — đây là chỗ ghim DUY NHẤT (CI và scripts đọc từ đây). Ghim theo tag phát
+# hành của core (hiện `v0.5.0`). Đổi mốc: `scripts/upgrade-core.sh <tag | commit>`, rồi làm
+# tiếp theo docs/UPGRADING-CORE.md.
+autoxide = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.5.0" }
+autoxide-kernel = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.5.0" }
+autoxide-testkit = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.5.0" }
+# Module `files` của core: `content` dùng `autoxide_files::api::{Files, Attachments}` (ảnh SEO / ảnh đại diện là file
+# của core). Cùng mốc với ba dòng trên.
+autoxide-files = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.5.0" }
+# Code dùng chung của các module: gì được vào, gì không ở docs/DECISIONS.md, mục "Crate dùng chung".
+modules-common = { path = "modules-common" }
+# Module `notifications` của core: `catalog` (báo hàng bị ngừng bán) và `moderation` (báo có thứ cần xem lại) dùng `autoxide_notifications::api`. Cùng mốc.
+autoxide-notifications = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.5.0" }
+
+# A module reaches the database, HTTP, OpenAPI and input checks only through `autoxide-kernel`
+# (`autoxide_kernel::db`, `autoxide_kernel::http`…), never through the libraries underneath: the
+# core can then upgrade them without breaking your module. What is left here are plain libraries
+# whose types appear in the module contract: keep the same major version as the core (table
+# "Stability of the module contract" in docs/MODULE_GUIDE.md), or the compiler reports two copies
+# of the same type. The core turns on the features it needs; a module only adds what its own code
+# uses.
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v7"] }
+# Ký token xem trước bản nháp của `content` (HMAC-SHA256): core chưa có hàm ký / kiểm ổn định cho module. Cùng bản
+# core dùng, nên không thêm crate nào vào bản dựng.
+hmac = "0.13"
+sha2 = "0.11"
+# Chuẩn hoá NFC địa chỉ của `content` (chuyển hướng, `resolve`). Cùng bản kernel của core dùng.
+unicode-normalization = "0.1"
+# Đọc luồng byte (`autoxide_kernel::stream::ByteStream`) của `files`. Cùng bản core dùng, nên không thêm crate nào vào bản dựng.
+futures-util = { version = "0.3", default-features = false }
+# Gọi nhà cung cấp AI của cửa hàng (`moderation`): HTTPS bằng rustls, cùng bản và cùng feature với core. `base64`: ảnh gửi kèm trong JSON.
+# Cả hai đã có sẵn trong bản dựng.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+base64 = "0.23"
+# Lọc HTML của thư bản tin (`engage`) theo danh sách thẻ cho phép: dựng lại cây như trình duyệt nên không lọt mẹo viết HTML
+# hỏng, điều mà bộ lọc tự viết hay sót. MIT / Apache-2.0.
+ammonia = "4.1"
+
+# The lints of the core: no `unsafe`, and outside tests errors are returned, never `unwrap`ped.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+
+# Smaller debug information: a test program links the whole core.
+[profile.dev]
+debug = "line-tables-only"
+
+# Every library, the Autoxide core included, is built unoptimized and without debug information. The
+# first build of a workspace compiles the whole core; optimizing it (`opt-level = 1`) made that build
+# almost twice as long (measured: 419 s against 222 s on 4 cores), while the tests of a module only
+# ran about one second faster. Your own crates rebuild just as fast either way.
+[profile.dev.package."*"]
+opt-level = 0
+debug = false
+
+# Password hashing is slow on purpose; unoptimized it makes every sign-in in a test take seconds.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+# The release build, as the core builds its own binary. `overflow-checks`: Rust checks integer overflow only in debug
+# builds by default, so a release build would silently wrap an `i64` (a large positive balance becomes negative);
+# with it, overflow is a logged panic instead of wrong data. The other three trade a longer build for a smaller,
+# faster binary (the core measured 377 MB -> 198 MB, and 1-21% faster hot paths). The Dockerfile builds with it.
+[profile.release]
+overflow-checks = true
+strip = "symbols"
+lto = "thin"
+codegen-units = 1

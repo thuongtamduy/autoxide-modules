@@ -1,0 +1,169 @@
+# CI: `check.sh` — định dạng, luật của core (`cargo autoxide check`), clippy, build, test trên SQLite và PostgreSQL.
+# Ba phần chạy song song, mỗi phần gọi `check.sh` với `CHECK_STEPS` / `CHECK_EXCLUDE` riêng (lệnh chỉ ghi ở `check.sh`);
+# một phần đỏ thì hai phần kia bị huỷ. Job `ci-ok` gom kết quả: tên cố định, dùng làm check bắt buộc.
+# Đỡ chờ: cache build giữa các lần chạy, huỷ lần chạy cũ khi có commit mới, commit chỉ sửa tài
+# liệu thì không dựng và không test. Số đo ở docs/DECISIONS.md, mục Cách làm.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Chỉ sửa tài liệu (`docs/**`, `*.md` ở gốc repo) thì bỏ phần dựng và test. `*.md` trong `modules/` KHÔNG tính: đó là
+  # một phần của module (`ERRORS.md`). Không chắc bất cứ điều gì thì chạy đủ.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          code=true
+          base=""
+          if [ "$EVENT" = pull_request ]; then
+            # Đang đứng ở merge commit của PR: cha thứ nhất là nhánh đích, diff ra mọi thay đổi của cả PR.
+            base=$(git rev-parse -q --verify 'HEAD^1' || true)
+          else
+            # So với lần XANH gần nhất của nhánh, không phải commit ngay trước: commit trước có thể đang đỏ, hay lần
+            # chạy của nó bị huỷ vì commit này — khi đó code của nó chưa được kiểm.
+            base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$BRANCH&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty') || base=""
+          fi
+          if [ -n "$base" ] && git merge-base --is-ancestor "$base" HEAD; then
+            # `--no-renames`: chuyển một file code vào `docs/` vẫn hiện dòng xoá ở chỗ cũ.
+            changed=$(git diff --name-only --no-renames "$base" HEAD)
+            if [ -n "$changed" ] && ! grep -qvE '^(docs/|[^/]+\.md$)' <<<"$changed"; then code=false; fi
+          fi
+          echo "base=${base:-none} code=$code"
+          echo "code=$code" >>"$GITHUB_OUTPUT"
+
+  check:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
+    name: check (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    # Lần chạy đầu sau khi nâng core dựng lại mọi thư viện có tối ưu, không có cache: lâu gấp vài lần bình thường.
+    timeout-minutes: 100
+    strategy:
+      # Một phần đỏ thì huỷ các phần còn lại, khỏi tốn phút.
+      fail-fast: true
+      matrix:
+        include:
+          # Mọi thứ trừ PostgreSQL; lint chạy trước nên lỗi lint vẫn báo sớm.
+          - part: lint-sqlite
+            steps: format rules lint build sqlite
+            cache: full-o1
+            save: true
+          # Test PostgreSQL là phần chậm nhất, chia đôi: `catalog` một mình, mọi thứ khác một bên. Hai dòng `exclude` KHÔNG
+          # được có tên chung: nhờ vậy gộp lại là đủ mọi crate. Module mới mà chưa xếp thì chạy ở CẢ HAI (thừa thời gian, không
+          # sót): thêm tên nó vào `exclude` của `postgres-catalog` ngay khi tạo module.
+          - part: postgres-catalog
+            steps: postgres
+            exclude: content engage menus moderation
+            cache: test-o1
+            save: true
+          # Dựng đúng những thứ phần `postgres-catalog` dựng: dùng chung cache, chỉ một bên ghi.
+          - part: postgres-rest
+            steps: postgres
+            exclude: catalog
+            cache: test-o1
+            save: false
+    services:
+      # `image` rỗng thì GitHub không khởi động service: chỉ các phần `postgres-*` có database.
+      postgres:
+        image: ${{ startsWith(matrix.part, 'postgres') && 'postgres:16-alpine' || '' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      CHECK_STEPS: ${{ matrix.steps }}
+      CHECK_EXCLUDE: ${{ matrix.exclude }}
+      # `check.sh` báo lỗi thay vì bỏ qua khi thiếu `cargo autoxide`.
+      REQUIRE_AUTOXIDE_CHECK: "1"
+      # Database chỉ sống trong job này: mật khẩu không bảo vệ gì.
+      POSTGRES_URL: ${{ startsWith(matrix.part, 'postgres') && 'postgres://postgres:postgres@127.0.0.1:5432/postgres' || '' }}
+    steps:
+      # Image của runner còn 12–16 GB trống, lần chạy đầu sau khi nâng core cần gần hết chỗ đó (hết đĩa thì linker chết
+      # giữa chừng). Xoá bộ công cụ không dùng để thêm ~22 GB; xoá mất 1–2 phút nên chạy nền, các bước sau làm tiếp.
+      - name: Free disk space
+        run: |
+          df -h /
+          nohup sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Cài toolchain ghi trong rust-toolchain.toml.
+      - run: rustup toolchain install
+      # CI dựng thư viện (cả core) có tối ưu nhẹ: test chạy nhanh gấp đôi, và thư viện nằm trong cache nên chỉ trả giá dựng lâu khi
+      # nâng core. Máy của phiên chỉ bật khi tải được gói dựng sẵn (`scripts/core-libs.sh`). Đo ở docs/DECISIONS.md.
+      - name: Optimize the libraries
+        run: printf '[profile.dev.package."*"]\nopt-level = 1\n' >>"${CARGO_HOME:-$HOME/.cargo}/config.toml"
+      # Cache `target/` và `~/.cargo` (cả binary `cargo-autoxide`). Chỉ nhánh `main` ghi cache; PR đọc cache của `main`.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ matrix.cache }}
+          save-if: ${{ matrix.save && github.ref == 'refs/heads/main' }}
+      # Luật của core, đúng mốc core đang ghim (đọc từ Cargo.toml qua scripts/core-ref.sh — ghim một chỗ). Đã có
+      # trong cache thì cargo bỏ qua.
+      - if: matrix.part == 'lint-sqlite'
+        run: cargo install --locked --git https://github.com/thuongtamduy/autoxide $(scripts/core-ref.sh) autoxide-cli
+      # Database của CI bỏ đi sau job: không cần bền khi mất điện (bỏ chờ ghi đĩa; không đổi cách chạy câu lệnh hay giữ
+      # ràng buộc). `max_connections` mặc định 100 quá sát: 4 test chạy cùng lúc đã dùng 95–99 kết nối, và đổi nó thì
+      # phải khởi động lại database.
+      - if: startsWith(matrix.part, 'postgres')
+        name: Tune the throwaway PostgreSQL
+        run: |
+          psql "$POSTGRES_URL" -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "ALTER SYSTEM SET max_connections = 300"
+          docker restart ${{ job.services.postgres.id }}
+          timeout 60 sh -c 'until psql "$POSTGRES_URL" -qc "SELECT 1" >/dev/null 2>&1; do sleep 1; done'
+          psql "$POSTGRES_URL" -Atc "SHOW max_connections" -c "SHOW fsync"
+      - run: ./check.sh
+      - run: df -h /
+        if: always()
+
+  # Một tên cố định để đặt làm check bắt buộc. `always()`: job bị bỏ qua được GitHub tính là đạt, nên nó phải chạy cả
+  # khi phần trước đỏ hay bị huỷ.
+  ci-ok:
+    needs: [plan, check]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          PLAN: ${{ needs.plan.result }}
+          CODE: ${{ needs.plan.outputs.code }}
+          CHECK: ${{ needs.check.result }}
+        run: |
+          echo "plan=$PLAN code=$CODE check=$CHECK"
+          [ "$PLAN" = success ] || exit 1
+          if [ "$CODE" = false ]; then [ "$CHECK" = skipped ]; else [ "$CHECK" = success ]; fi

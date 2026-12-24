@@ -1,0 +1,43 @@
+[package]
+name = "catalog"
+description = "Module catalog: sản phẩm, biến thể, giá niêm yết, danh mục, thương hiệu."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The module this crate holds: `#[derive(Record)]` checks that every table is named `catalog_…`.
+[package.metadata.autoxide]
+module = "catalog"
+
+[dependencies]
+# Chỉ dùng `moderation::api` (trait `Source`): khai trường nhập nào được quét. Server không có module đó thì vẫn chạy như thường.
+moderation = { path = "../moderation" }
+# Chỉ dùng `content::api` (trait `Content`): website theo `site` / tên miền, khai một chỗ ở `content.sites`.
+content = { path = "../content" }
+# `api::{Files, Attachments}` của module `files` (core): ảnh sản phẩm.
+autoxide-files.workspace = true
+# `api::Notifier` của module `notifications` (core): báo hàng bị ngừng bán. Dùng "nếu có".
+autoxide-notifications.workspace = true
+# `unstable`: chỉ `imports` (khung nhập hàng loạt của core), lý do ở `docs/DECISIONS.md`.
+autoxide-kernel = { workspace = true, features = ["unstable"] }
+modules-common.workspace = true
+# Đọc `ByteStream` của `files` (file của giấy tờ): core trao luồng byte mà không kèm hàm đọc.
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+moderation = { path = "../moderation", features = ["testing"] }
+# `unstable` (chỉ test): giao event tay (`TestApp::modules`), như `content`.
+autoxide-testkit = { workspace = true, features = ["unstable"] }
+tokio.workspace = true
+# `FakeNotifier`.
+autoxide-notifications = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

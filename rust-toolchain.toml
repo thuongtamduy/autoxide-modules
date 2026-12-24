@@ -1,0 +1,4 @@
+# The toolchain of the Autoxide release this example builds on.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

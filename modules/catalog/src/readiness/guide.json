@@ -1,0 +1,90 @@
+{
+  "variants:required": {
+    "problem": {"vi": "Chưa có biến thể nào đang bật.", "en": "No variant is active."},
+    "fix": {"vi": "Thêm một biến thể, hoặc bật một biến thể có sẵn.", "en": "Add a variant, or turn on one it has."}
+  },
+  "variants.price:required": {
+    "problem": {"vi": "Có biến thể đang bật chưa có giá ở tiền tệ đang bán.", "en": "An active variant has no price in the currency you sell in."},
+    "fix": {"vi": "Đặt giá niêm yết cho biến thể đó, hoặc tắt nó.", "en": "Set its list price, or turn it off."}
+  },
+  "variants.price.tax_included:required": {
+    "problem": {"vi": "Có giá VND chưa gồm thuế: giá hiện cho người mua phải là giá đã gồm thuế.", "en": "A price in VND does not include tax: the price buyers see must."},
+    "fix": {"vi": "Đặt lại giá đã gồm thuế.", "en": "Set the price again, tax included."}
+  },
+  "variants.components:required": {
+    "problem": {"vi": "Có biến thể của combo chưa khai thành phần.", "en": "A variant of the bundle has no components."},
+    "fix": {"vi": "Chọn các món của combo.", "en": "Choose what is in the bundle."}
+  },
+  "variants.components:not_on_sale": {
+    "problem": {"vi": "Có món trong combo không còn bán.", "en": "Something in the bundle is not on sale."},
+    "fix": {"vi": "Mở bán món đó, hoặc thay món khác.", "en": "Put it on sale, or choose something else."}
+  },
+  "variants.digital_files:required": {
+    "problem": {"vi": "Có biến thể đang bật của hàng số chưa có file để tải.", "en": "An active variant of the digital product has no file to download."},
+    "fix": {"vi": "Thêm file cho biến thể đó (`POST /catalog/products/{id}/variants/{variant_id}/digital-files`), hoặc tắt nó.", "en": "Add a file to it (`POST /catalog/products/{id}/variants/{variant_id}/digital-files`), or turn it off."}
+  },
+  "translations:ai_review": {
+    "problem": {"vi": "Có chữ do AI viết mà chưa người nào duyệt.", "en": "Texts written by AI have not been reviewed by a person."},
+    "fix": {"vi": "Một người có quyền `catalog.publish` đọc lại rồi tự mở bán.", "en": "A person with `catalog.publish` reads them and puts the product on sale."}
+  },
+  "attributes:required": {
+    "problem": {"vi": "Thiếu một nội dung bắt buộc phải cho người mua biết.", "en": "Something buyers must be told is missing."},
+    "fix": {"vi": "Điền thuộc tính này ở sản phẩm, bằng tiếng Việt. Khác nhau giữa các biến thể thì điền ở từng biến thể. Chưa có thuộc tính thì tạo bằng `POST /catalog/rules/attributes`.", "en": "Fill in this attribute of the product, in Vietnamese; on each variant when they differ. If the attribute does not exist yet, create it with `POST /catalog/rules/attributes`."}
+  },
+  "attributes.dinh-luong:required": {
+    "problem": {"vi": "Có biến thể đang bật chưa khai lượng tịnh (định lượng).", "en": "An active variant does not state its net content."},
+    "fix": {"vi": "Đặt `net_content` của biến thể (vd 500 g, 6 gói 330 ml). Không viết được bằng số thì điền thuộc tính `dinh-luong`.", "en": "Set `net_content` of the variant (500 g, 6 packs of 330 ml). When a number cannot say it, fill in the attribute `dinh-luong`."}
+  },
+  "attributes.khoi-luong:required": {
+    "problem": {"vi": "Có biến thể đang bật chưa khai khối lượng.", "en": "An active variant does not state its weight."},
+    "fix": {"vi": "Đặt `net_content` của biến thể bằng mg, g hay kg.", "en": "Set `net_content` of the variant in mg, g or kg."}
+  },
+  "attributes.han-dung:required": {
+    "problem": {"vi": "Có biến thể đang bật chưa khai hạn dùng.", "en": "An active variant does not state its shelf life."},
+    "fix": {"vi": "Đặt `shelf_life` của biến thể: bao lâu kể từ ngày sản xuất.", "en": "Set `shelf_life` of the variant: how long from the date of manufacture."}
+  },
+  "attributes.co-so-bao-hanh:required": {
+    "problem": {"vi": "Chưa khai nơi bảo hành bằng tiếng Việt.", "en": "The place of the warranty is not stated in Vietnamese."},
+    "fix": {"vi": "Đặt bảo hành của sản phẩm (`PUT /catalog/products/{id}/warranty`), có `place` ở tiếng Việt.", "en": "Set the warranty of the product (`PUT /catalog/products/{id}/warranty`) with a `place` in Vietnamese."}
+  },
+  "attributes.ma-so-ma-vach:required": {
+    "problem": {"vi": "Có biến thể đang bật chưa có mã vạch.", "en": "An active variant has no barcode."},
+    "fix": {"vi": "Đặt `barcode` của biến thể là mã GTIN trên bao bì.", "en": "Set `barcode` of the variant to the GTIN on the package."}
+  },
+  "images:required": {
+    "problem": {"vi": "Luật buộc trang bán phải có hình ảnh thực tế của sản phẩm.", "en": "The law wants a real picture of the product on its page."},
+    "fix": {"vi": "Thêm ít nhất một ảnh chụp sản phẩm (`PUT /catalog/products/{id}/images`) và để ảnh công khai.", "en": "Add at least one picture of the product (`PUT /catalog/products/{id}/images`) and make it public."}
+  },
+  "documents:required": {
+    "problem": {"vi": "Chưa có giấy tờ bắt buộc.", "en": "A required document is missing."},
+    "fix": {"vi": "Thêm giấy tờ loại này và gắn vào sản phẩm (`POST /catalog/documents`).", "en": "Add a document of this kind and link it to the product (`POST /catalog/documents`)."}
+  },
+  "documents:expired": {
+    "problem": {"vi": "Giấy tờ bắt buộc đã hết hạn hoặc đã thôi dùng.", "en": "The required document has expired or was withdrawn."},
+    "fix": {"vi": "Thêm giấy tờ mới còn hạn, gắn vào sản phẩm, rồi mở bán lại nếu đã bị ngừng.", "en": "Add a new document that is still valid and link it to the product, then put the product on sale again if it was stopped."}
+  },
+  "documents:unconfirmed": {
+    "problem": {"vi": "Giấy tờ đã nhập nhưng chưa người nào xác nhận.", "en": "The document is there but no person has confirmed it."},
+    "fix": {"vi": "Một người có quyền `catalog.documents.write` đối chiếu với bản gốc rồi xác nhận.", "en": "A person with `catalog.documents.write` checks it against the original and confirms it."}
+  },
+  "category_ids:label_group": {
+    "problem": {"vi": "Danh mục của sản phẩm chưa thuộc nhóm nhãn nào, nên chưa biết nhãn phải có gì.", "en": "The category of the product is in no label group, so what its label must say is not known."},
+    "fix": {"vi": "Một người có quyền `catalog.manage` xếp danh mục vào nhóm đúng công dụng chính của hàng (`PUT /catalog/categories/{id}/rule-groups`). Hàng luật miễn ghi nhãn thì khai lý do miễn ở sản phẩm.", "en": "A person with `catalog.manage` puts the category in the group that fits the main use of the goods (`PUT /catalog/categories/{id}/rule-groups`). For goods the law exempts from labels, state the reason on the product."}
+  },
+  "category_ids:subgroup": {
+    "problem": {"vi": "Nhóm hàng này còn chia nhỏ, và mỗi loại theo luật khác nhau.", "en": "This group of goods has kinds with different rules."},
+    "fix": {"vi": "Một người có quyền `catalog.manage` xếp danh mục thêm vào một trong các nhóm được nêu.", "en": "A person with `catalog.manage` also puts the category in one of the groups named."}
+  },
+  "sale:prohibited": {
+    "problem": {"vi": "Pháp luật hoặc quy tắc của cửa hàng cấm bán hàng này.", "en": "The law or a rule of the shop prohibits selling this."},
+    "fix": {"vi": "Không bán được. Nếu danh mục bị xếp nhầm nhóm thì một người sửa lại nhóm của danh mục.", "en": "It cannot be sold. If the category is in the wrong group, a person corrects that."}
+  },
+  "sale:prohibited_online": {
+    "problem": {"vi": "Hàng này không được bán trên mạng.", "en": "This may not be sold online."},
+    "fix": {"vi": "Không bán được ở đây. Nếu danh mục bị xếp nhầm nhóm thì một người sửa lại nhóm của danh mục.", "en": "It cannot be sold here. If the category is in the wrong group, a person corrects that."}
+  },
+  "other": {
+    "problem": {"vi": "Còn thiếu một điều kiện để bán.", "en": "A condition for the sale is not met."},
+    "fix": {"vi": "Xem phần `what` và `basis`.", "en": "See `what` and `basis`."}
+  }
+}

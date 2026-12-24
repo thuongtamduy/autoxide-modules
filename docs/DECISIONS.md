@@ -1,0 +1,2239 @@
+# Quyết định
+
+Chỉ điều đang áp dụng, theo chủ đề; đổi thì sửa tại chỗ (git giữ lịch sử). Mục ghi "(chủ dự án, …)" agent không tự
+đổi — muốn đổi thì hỏi.
+
+## Giấy phép
+
+- PolyForm Shield 1.0.0 (chủ dự án, 24/12/2026): ai cũng dùng và sửa được, kể cả để kinh doanh; không được dùng để làm sản phẩm cạnh tranh; bản chép phải kèm
+  `LICENSE.md` và dòng "Required Notice" ở `NOTICE`. Core Autoxide vẫn là `MIT OR Apache-2.0`. SPDX không có mã cho giấy phép này nên `Cargo.toml` ghi `LicenseRef-…`.
+  Luật `license` của core không áp cho module ở repo ngoài.
+
+## Phạm vi và core
+
+- Core Autoxide đã đủ làm nền. Module nghiệp vụ làm ở repo này, không sửa core. (chủ dự án, 21/12/2026)
+- Màn quản trị core đã có (tổ chức, người dùng & quyền, đăng nhập, hộp việc / thông báo, media / file, API key,
+  webhook, nền tảng, dữ liệu cá nhân) không làm module mới — giao diện gọi thẳng API core. (chủ dự án, 21/12/2026)
+- Khả năng dùng chung đủ cả ba điều kiện (không chứa khái niệm của một ngành; từ hai module trở lên sẽ cần hoặc rõ ràng
+  chung; hợp hướng core — cắm module dễ, chạy SQLite + Postgres) thì không viết trong module: ghi
+  `docs/CORE-REQUESTS.md`, báo phiên điều phối, làm tiếp phần khác. Thiếu một điều thì viết trong module.
+  (chủ dự án, 21/12/2026)
+
+## Chia module
+
+- Chia theo phân hệ nghiệp vụ, không theo giao diện. Web / mobile web và trang quản trị là giao diện (repo riêng) gọi
+  chung một API; mỗi module phục vụ cả endpoint quản trị lẫn endpoint công khai. (chủ dự án, 21/12/2026)
+- Phải ghi chung một transaction thì cùng module; chỉ tham chiếu bằng ID thì tách module. (chủ dự án, 21/12/2026)
+
+## Sáu thứ phủ đủ
+
+Mọi module phải phủ sáu thứ dưới, hay ghi lý do "không cần" ở mục của module trong `MODULES.md`. Thiếu mà không có lý do thì module chưa xong. (chủ dự án, 24/12/2026)
+
+| Thứ | Module phải có | Áp dụng |
+| --- | --- | --- |
+| MCP | Việc làm được qua REST có tool cùng permission, cùng service | đang áp dụng |
+| AI | Mọi trường người dùng nhập được khai cách quét (`modules/<module>/src/moderation.rs`; cách khai ở mục Module `moderation`) | đang áp dụng |
+| Thông báo | Việc quan trọng tự xảy ra hay cần người xử lý thì báo đúng người có quyền, qua module `notifications` của core; "nếu có", không bắt cài | ngay với module mới; làm bù cho module đã xong |
+| Nhập / xuất file | Dữ liệu chính nhập được bằng file (chạy thử, lỗi theo dòng) và xuất ra được, đúng quyền | ngay với module mới; làm bù cho module đã xong |
+| Tìm kiếm chung | Khai thứ tìm được: tên, địa chỉ mở, quyền xem | từ khi có cách khai chung |
+| Số liệu tổng quan | Khai vài con số chính, đúng quyền và chi nhánh | từ khi có cách khai chung |
+
+Đây là luật chung của core (`docs/DECISIONS.md` của core, "Sáu thứ mỗi module phủ đủ"); bảng này là cách áp dụng ở repo này. Riêng AI: làm module là phải phủ; cửa hàng không bật
+thì phần AI nằm yên và module vẫn chạy đủ; bật và gắn khoá là dùng được ngay, cả với dữ liệu đã có, không phải viết thêm code. Có test cho cả hai trạng thái. (chủ dự án, 24/12/2026)
+
+Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. Bảng có / không cần / chờ core của từng module ở `MODULES.md`. Tìm kiếm chung: core đã có `FinderSource` nhưng còn hạng thử nghiệm (`unstable`), nên `content`, `menus`, `engage` chờ core đưa thành ổn định chứ không bật
+`unstable`. Tổng quan chưa có chỗ cắm chung: cần đổi core thì hỏi chủ dự án trước.
+
+**Nhập file có hai cách, chọn theo cỡ:** `catalog` dùng khung nhập của core (chạy nền, tới 100.000 dòng, đang là ngoại lệ dùng `unstable`); `moderation`, `content`, `engage` nhận CSV ngay trong request (`modules_common::csv`): vài nghìn dòng, trả kết quả và lỗi `lines.<dòng>.<cột>` ngay,
+không cần `unstable`. Nhập không đi qua khung của core vì khung còn thử nghiệm. Điều kiện để chuyển sang: `autoxide_kernel::imports` vào `xtask/stable-surface.txt` ở bản core đang ghim, và có module cần file quá trần hiện nay. (điều phối quyết, 24/12/2026)
+
+## Bộ quét nội dung
+
+- **Bộ quét nội dung** (chủ dự án, 24/12/2026): một module riêng quét chữ, ảnh người dùng nhập và CẢNH BÁO; mọi module, kể cả module sau, khai được
+  trường của mình.
+  - Chỉ cảnh báo, không tự khoá hay ẩn: máy có lúc nhầm. Người quản trị xếp lại nhóm (khi đó luật tự ngừng bán, ẩn trang) hay đánh dấu "không sao" để
+    khỏi báo lại.
+  - Chạy nền sau khi lưu. Bộ quét tắt, lỗi hay hết tiền thì việc nhập và bán vẫn chạy như thường.
+  - Không quét "mọi ô": trường không khai thì không quét. Mật khẩu, mã OTP, khoá bí mật, thẻ, giấy tờ tuỳ thân không bao giờ khai được. Hồ sơ khách, địa
+    chỉ, đơn hàng không gửi cho AI bên ngoài.
+  - Lời gọi AI nằm ở module này. Core vẫn không gọi nhà cung cấp AI.
+  - **Phủ đủ như MCP** (chủ dự án, 24/12/2026): module làm tới đâu thì MCP và AI phủ tới đó; thiếu một trong hai là module chưa xong. Mỗi trường người dùng
+    nhập được phải khai một trong ba: AI quét, chỉ quét từ khoá, hay không quét kèm lý do (dữ liệu cá nhân, secret, không phải chữ hay ảnh). "Phủ đủ" là
+    trường nào cũng đã được xét, không phải trường nào cũng gửi cho AI. Có kiểm tự động: trường mới chưa khai thì CI đỏ.
+  - Mỗi cửa hàng tự gắn khoá AI của mình và trả tiền thẳng cho nhà cung cấp; hệ thống không trả hộ, không tính lại tiền AI. (chủ dự án, 24/12/2026)
+
+## Cách làm
+
+- Phát triển nhanh: ghim core một mốc cố định, không đụng core; CI chỉ build + test module của repo, giữ cache build;
+  trên máy mỗi phiên chỉ chạy test phần vừa sửa trên cả SQLite và Postgres; việc nhỏ 1–3 mục mỗi phiên, 3–5 phiên song
+  song khi không chung file. (chủ dự án, 21/12/2026)
+- Core nâng cấp thì module phải nâng theo được: chỉ dùng API ổn định của core (`xtask/stable-surface.txt`,
+  `docs/COMPATIBILITY.md` của core); ghim core một chỗ (các dòng `autoxide*` trong `[workspace.dependencies]`, cùng một tag); mỗi bản
+  core mới là một việc riêng theo `docs/UPGRADING-CORE.md`; có kiểm migration lùi / nâng từ bản trước.
+  (chủ dự án, 21/12/2026)
+- Đường lùi (`down`) của mọi migration `content` có test trên dữ liệu thật ở mọi bảng, từng bước lùi – nâng – lùi, trên cả hai database
+  (`migration_tests.rs`): schema phải đúng y bước trước, dòng và giá trị còn nguyên trừ thứ migration cố ý đổi. Bảng mới mà chưa có dữ liệu
+  mẫu ở `fill` thì test đỏ. Lùi m0003 đưa mọi mục về nháp: bản trước không có bản đã đăng, để `published` thì nâng lại quản trị thấy
+  "đang đăng" mà website 404 (chỉ sửa `down`, `up` và schema không đổi).
+- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ `catalog`: crate duy nhất khai feature `unstable` của kernel, cho file bán
+  lớn, bộ tìm (cả lúc tạo index trong migration) và khung nhập CSV (ba ngoại lệ ghi ở mục "Module `catalog`", đã xin core đưa thành ổn định).
+  Ngoài ra chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::config::ConfigSource` (đọc cấu hình giả),
+  `unstable::access::StepUp` (người phải xác nhận lại đăng nhập), `unstable::migration::Migrator` (lùi /
+  nâng tay), `unstable::tenancy::OrgNodes` (đứng thay module `organizations` để gắn tên miền với nút),
+  `unstable::entitlement::Entitlements` (gói dịch vụ chỉ đọc), và feature `unstable` của
+  `autoxide-testkit` ở `engage`, `content` (giao event tay, liệt kê sổ dữ liệu cá nhân); ba thứ sau đã ghi `docs/CORE-REQUESTS.md`. Chúng nằm trong
+  khối `#[cfg(test)] mod … {}` (`content/src/support_tests.rs`…), dạng duy nhất luật `unstable-feature` của core nhận là mã test. Bỏ dấu tiếng Việt cho slug và tìm kiếm tự viết
+  (`modules-common/src/text.rs`, bảng chữ có dấu) thay vì `unstable::search::fold` của kernel: vài chục dòng, không
+  phải thêm thư viện.
+- Ghim core theo tag phát hành (hiện `v0.5.0`); năm crate `autoxide`, `autoxide-kernel`, `autoxide-testkit`,
+  `autoxide-files`, `autoxide-notifications` cùng mốc; CI cài `cargo-autoxide` theo mốc đọc từ `Cargo.toml` (`scripts/core-ref.sh`).
+- Thread chạy test có stack 8 MiB (`RUST_MIN_STACK` trong `.cargo/config.toml`, như core): bản debug của một request qua
+  khoảng 20 lớp middleware dùng quá 2 MiB mặc định nên test dài tràn stack. Chương trình chạy thật không cần: core tự đặt
+  cỡ stack cho runtime của nó.
+- **Nhánh** (chủ dự án, 22/12/2026): không có `develop`. Mỗi module mới (hay đợt việc lớn của một module) một nhánh
+  `claude/<module>` tách từ `main`; nhiều phiên cùng làm chỉ push vào nhánh đó (mỗi phiên gộp nhánh module mới nhất
+  trước khi push). Xong hết module thì một phiên tích hợp chạy đủ `./check.sh` trên SQLite và Postgres,
+  `scripts/upgrade-check.sh` từ `main`, kiểm độc lập cả module, rồi merge vào `main` **một lần**. Hotfix: nhánh riêng
+  `claude/hotfix-<tên>` từ `main`, xong merge vào `main`. Không mở PR. Vì: CI chỉ chạy khi push `main` hay mở PR, mỗi
+  lần chạy trọn bộ test trên hai database; push nhánh không chạy CI nên giữa chừng mỗi phiên tự chạy test phần mình
+  trên cả hai database.
+- Tên chương trình tạm `axm` cho tới khi chủ dự án đặt; đặt ở một chỗ (`server/Cargo.toml`, `[[bin]] name`).
+- Cấu hình của module dùng tiền tố `APP_<MODULE>_` (vd `APP_CONTENT_LOCALES`): không trùng `AUTOXIDE_` của core, và
+  không phụ thuộc tên chương trình nên đổi tên không phải đổi cấu hình.
+- Crate module đặt tên đúng tên module (`content`, `menus`…), không tiền tố: không phát hành lên
+  crates.io.
+- **CI chia ba phần chạy song song** (chủ dự án duyệt; `.github/workflows/ci.yml`):
+  `lint-sqlite` (định dạng, luật core, clippy, build, test SQLite), `postgres-catalog`, `postgres-rest` (test PostgreSQL
+  chia đôi bằng `--exclude`). Job `ci-ok` là tên cố định để đặt làm check bắt buộc; một phần đỏ thì matrix `fail-fast`
+  huỷ phần còn lại. Lệnh vẫn chỉ ghi ở `check.sh`: CI chọn phần bằng `CHECK_STEPS` / `CHECK_EXCLUDE`, trên máy không
+  đặt gì thì chạy trọn bộ như cũ.
+  - Hai dòng `exclude` không được có tên crate chung (gộp lại mới đủ). Module mới tự chạy ở cả hai nửa tới khi được
+    xếp vào một bên. Dùng `--exclude` chứ không `-p`: `server` còn trong phạm vi thì tính năng thư viện như cả workspace.
+  - Database PostgreSQL của CI tắt `fsync`, `synchronous_commit`, `full_page_writes` và đặt `max_connections = 300`.
+    Giữ 4 luồng test: đo trên máy 4 nhân, 4 luồng đã dùng 95–99 trên 100 kết nối và có test đỏ vì hết kết nối; 8 luồng
+    không nhanh hơn. Chạy tay trên máy gặp "too many clients" / "Connection pool timed out" thì nâng `max_connections`.
+  - Commit chỉ đổi `docs/**` hay `*.md` ở gốc repo thì bỏ dựng và test (`*.md` trong `modules/` vẫn chạy đủ). So với
+    lần xanh gần nhất của nhánh, không phải commit ngay trước, để code của lần chạy đỏ hay bị huỷ không lọt.
+  - Cache: `full` (phần `lint-sqlite`, khoảng 0,9 GB) và `test` (hai phần PostgreSQL dùng chung, khoảng 0,6 GB, chỉ
+    `postgres-catalog` ghi); trước là một cache 2,3 GB.
+  - **Chia lại 24/12/2026:** `catalog` lớn nhất (26 phút test trên Postgres) mà chưa được xếp nên chạy ở cả hai nửa; nay `postgres-catalog` là
+    `catalog`, `postgres-rest` là phần còn lại. Tạo module mới thì xếp nó vào một nửa trong cùng nhánh.
+  - **CI dựng thư viện với `opt-level = 1`**; máy của phiên chỉ khi có gói dựng sẵn (dưới), không thì giữ 0. Đo trên máy 4 nhân, 38 test của `catalog`: SQLite 39 → 19 giây, Postgres
+    75 → 39 giây; đổi lại lần dựng đầu khoảng 18 → 27 phút và mỗi lần sửa dựng lại 19 → 24 giây. Chỉ tối ưu thư viện ngoài core: 23 và 46 giây. Chỉ tối ưu
+    khoảng mười thư viện JSON hay dùng: không nhanh hơn (37 và 76 giây).
+  - **`-p <module>` và `--workspace` dùng chung thư viện đã dựng** (24/12/2026): bốn dòng `same-…` ở `modules-common/Cargo.toml` bật sẵn tính năng
+    mà `server` bật ở `hashbrown`, `rand`, `reqwest`, `tracing-subscriber`; kiểm bằng `scripts/same-features.py`. Trước đó đổi giữa hai kiểu
+    lệnh là dựng lại khoảng 40 crate, cả core (đo: 22 phút, máy 4 nhân, thư viện `opt-level = 1`).
+  - **Phiên mới tải thư viện dựng sẵn** (chủ dự án duyệt, 24/12/2026): `.github/workflows/core-libs.yml` dựng core và thư viện ngoài khi chúng đổi, cất một
+    gói (~700 MB) ở release `core-libs` của repo này (chỗ chứa, không phải bản phát hành); hook SessionStart gọi `scripts/core-libs.sh fetch`.
+    Không có gói hay tải hỏng thì cargo dựng như thường. Khi có gói, `~/.cargo/config.toml` của phiên cũng bật `opt-level = 1` cho thư viện, vì gói dựng
+    như vậy. Đo trên máy 4 nhân: `cargo check -p menus --all-targets` lần đầu 12 → 3 phút. Không đặt trong setup script của môi trường: nó chỉ
+    được lưu khi xong trong khoảng 5 phút.
+  - **Số đo** (runner 2 nhân; máy này với máy kia lệch nhau tới khoảng 1,4 lần):
+
+    | | Thời gian chờ | Phút tính tiền |
+    |---|---|---|
+    | Một job, cache trúng hẳn (run 51337922590) | 24 phút | 25 |
+    | Một job, cache trúng một phần (run 51306613100) | 36 phút | 37 |
+    | Chia ba, cache trúng hẳn (run 51374881972) | 13,4 phút | 35 |
+
+    Lần đo chia ba dùng cách chia `engage` / còn lại (13,1 và 6,4 phút); sau đó đổi sang `content` / còn lại cho cân,
+    ước khoảng 12 phút, chưa đo. (Số trong bảng đo khi chưa có `catalog`.) Một job trước đây: khoảng 4 phút chuẩn bị (xoá đĩa 1,5–2, cache 2), luật core 0,5,
+    clippy 1, build 1,2, dựng test 2,6, chạy test SQLite 4,3, PostgreSQL 10. Lần chạy không có cache (sau khi nâng
+    core) tốn nhiều phút hơn trước vì mỗi phần tự dựng core: phần chậm nhất tới 34 phút, tổng khoảng 74 phút.
+- **Nhịp làm** (chủ dự án, 23/12/2026): gom nhiều việc rồi mới phát hành core một lần (phát hành thưa hơn). Kiểm độc
+  lập chỉ cho phần chạm quyền, tiền / thuế / chứng từ, dữ liệu cá nhân, cách ly khách, migration xoá dữ liệu (thay
+  danh sách ở mục Gate của `CLAUDE.md`). Các việc không chung file chạy song song.
+  - Phiên điều phối giữ thêm trong danh sách (23/12/2026, không phải lời chủ dự án): lọc HTML và link của nội dung người dùng đưa
+    vào, cùng thay đổi bảo mật khác, vì lỗi ở đó cho người lạ chạy mã trên website. `CLAUDE.md` ghi danh sách đủ.
+
+## Tách / gộp khách
+
+Core tách một nhánh thành khách riêng, hay gộp hai khách (`docs/OPERATIONS.md` của core, mục "Splitting a branch…"). Core chép dòng, chuyển
+job đang chờ, ảnh và tìm khách của link trong thư cũ; mỗi module chỉ khai từng bảng, từng loại job đi theo thế nào (`relocation.rs`). Thêm bảng hay
+loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách và gộp thật ở `relocation_tests.rs` / `tests/relocation.rs` của từng module.
+
+**Cái gì đi, cái gì ở lại khi TÁCH** (khi gộp thì mọi thứ sang; khoá, ID, thời gian luôn giữ nguyên):
+
+| Dữ liệu | Khi tách |
+| --- | --- |
+| Mọi thứ của website trong nhánh: bài, trang, bản nháp, phiên bản, lịch hẹn, chuyển hướng, vị trí và banner, sổ lệnh ẩn, menu, form và bài gửi, bản tin, bình luận | Đi. Lịch hẹn chạy đúng một lần, ở khách mới, bằng quyền người hẹn đang có ở đó |
+| Chuyên mục, thẻ, tác giả ở nút TRÊN nhánh | Thứ bài của nhánh đang gắn (và các chuyên mục trên nó) được chép sang, từ đó mỗi bên sửa bản của mình. Còn lại ở lại |
+| Lệnh chặn người bình luận, địa chỉ không gửi bản tin ở nút trên | Chép sang hết: tách không gỡ lệnh chặn nào. Bản chép của địa chỉ không gửi chỉ giữ HMAC (nhận ra địa chỉ khi gặp lại, không đọc ra được) |
+| Ảnh | Theo bài, tác giả, banner, chuyên mục, menu giữ nó. Hai bên cùng dùng thì mỗi bên một bản. Địa chỉ đã phát ra vẫn mở được; ảnh đang bị đóng vẫn đóng |
+| Hàng hoá của nhánh (`catalog`): sản phẩm, biến thể, giá niêm yết, giá đặt riêng, sổ giá, combo, gợi ý, bộ sưu tập, giấy tờ, địa chỉ cũ | Đi. Bảng giá theo giờ và khoá tìm tính lại ở khách mới |
+| Danh mục, thương hiệu, thuộc tính ở nút TRÊN | Thứ hàng của nhánh đang dùng (danh mục kèm mọi danh mục trên nó) được chép sang, từ đó mỗi bên sửa bản của mình. Còn lại ở lại |
+| Nhóm hàng theo luật, quy tắc bán ở nút trên; từ đồng nghĩa | Chép sang hết: tách không nới điều kiện bán nào |
+| Sản phẩm, bộ sưu tập, bảng giá, giấy tờ ở nút TRÊN | Ở lại. Combo của nhánh có món ở nút trên thì hết mua được tới khi thay món hay gộp về. Giấy của cơ sở cũ không dùng cho khách mới |
+| Menu, vị trí, trang, bài, chuyển hướng, tiền tố địa chỉ ở nút TRÊN | Ở lại, dù website của nhánh đang hiện nhờ |
+| Tên hiển thị của người bình luận, sổ đồng ý của `privacy`, mọi cài đặt | Ở lại |
+| Mục cần xem lại, kể cả mục đã nói không sao (`moderation`) | Đi theo bản ghi của nó. Bản ghi ở nút gốc được chép sang (danh mục dùng chung…) thì khách mới tự mở mục, không mang theo quyết định "không sao". Từ khoá của cửa hàng, từ mặc định đã tắt: chép sang. Bên nhận tự quét lại một lượt. Điều AI đã báo đi theo bản ghi; khoá và cài đặt AI ở lại (gộp cũng không sang) |
+| Đợt bản tin đang gửi hay đã hẹn | Đi, nhưng dừng chờ người xem: người nhận đồng ý với người gửi cũ |
+
+### TÁCH: trước
+
+1. Chạy thử (`--dry-run`), sửa hết xung đột và đọc cảnh báo. `taken`: nhánh khác của cùng khách đã tách vào database đó và hai bên dùng chung một ảnh
+   hay tài khoản; chọn database khác.
+2. Gói dịch vụ mặc định của khách mới phải có `content`, `menus`, `engage`, `catalog`, `moderation`. Thiếu thì dữ liệu vẫn đi đúng nhưng việc đến giờ không chạy.
+3. Ghi lại những thứ ở nút trên mà website của nhánh đang hiện nhờ: menu, vị trí và banner, trang chung, chuyển hướng (dòng "ở lại" trong bảng).
+4. Ghi lại tiền tố địa chỉ website của nhánh đang dùng (`GET /content/addresses?site=…`).
+5. Bài, hồ sơ tác giả, menu lưu từ trước bản này: ảnh chỉ đi theo khi đã GẮN vào bản ghi. Người có `files.manage` đăng lại bài có ảnh của người khác,
+   lưu lại hồ sơ tác giả có ảnh, và sửa một mục bất kỳ của menu có ảnh.
+6. Khách có nối bản tin với một mục đích của `privacy`: người đăng ký từ TRƯỚC khi nối mà đã rút đồng ý ở `privacy` thì ghi lời từ chối vào bản tin
+   (`POST /engage/newsletter/refusals`), vì sổ kia không sang.
+7. `catalog`: ghi lại tiền tố địa chỉ (`GET /catalog/addresses`), món ở nút trên trong combo của nhánh (`GET /catalog/bundles?product_id=…`), và giấy tờ ở nút
+   trên mà hàng của nhánh đang dựa vào (`GET /catalog/documents`). Chạy thử báo `unique` ở `catalog_attribute`: nút trên và nhánh có hai thuộc tính CÙNG MÃ mà hàng của
+   nhánh dùng cả hai; bỏ giá trị của một trong hai khỏi các sản phẩm của nhánh rồi chạy lại.
+8. Một nút đã tách rồi gộp về thì không tách lại đúng nút đó được (core từ chối vì khách cũ của nó còn trong sổ): tách một nút khác ở trên hay dưới nó.
+
+### TÁCH: sau
+
+1. Tạo người quản trị của khách mới.
+2. Đặt `content.*` ở khách mới: địa chỉ website, ngôn ngữ, và ĐÚNG tiền tố đã ghi ở bước 4 trước đó. Muốn đổi tiền tố thì đổi sau: địa chỉ cũ mới
+   chuyển hướng. Bỏ website của nhánh khỏi `content.sites` ở khách cũ.
+3. Đặt `engage.*`: bật bình luận, người gửi bản tin, trang xác nhận và trang lựa chọn.
+4. Tạo lại menu, vị trí, trang chung đã ghi ở bước 3.
+5. Xem các đợt bản tin đã dừng (`engage.newsletter_tenant_changed`) rồi gửi tiếp hoặc huỷ.
+6. Địa chỉ chặn tay (`manual`) hay hỏng (`hard_bounce`) ghi ở nhánh đã đi: khách cũ còn muốn chặn thì ghi lại ở đó (`POST /engage/newsletter/blocked`).
+   Lời từ chối của chính người nhận thì khách cũ vẫn nhớ, không phải làm gì.
+7. Người đăng ký qua mục đích của `privacy` chưa nhận thư ở khách mới (`no_consent`) tới khi họ xác nhận lại. Muốn dùng mục đích thì lập mục đích, công bố
+   thông báo và xin đồng ý từ đầu.
+8. `catalog`: đặt lại `catalog.*` (tiền tệ bán, tiền tố đã ghi, website), nộp giấy tờ của cơ sở mới (hàng đang bán mà thiếu giấy thì ngừng bán ở lượt kiểm đầu, trong vòng một giờ, trừ khi máy chủ đặt `APP_CATALOG_RULES_GRACE_DAYS`; xem
+   `GET /catalog/sale-issues`), thay món ở nút trên trong combo. Danh mục mà cha ở một nhánh KHÁC (nút của nó từng dời chỗ) thì lên cấp một và bị ĐỂ ẨN, vì khách mới không biết cha nó
+   có đang ẩn không: xem lại rồi đặt `visible: true`.
+
+### GỘP: trước
+
+1. Gộp nhiều nhánh từng tách ra khỏi nhau: gộp nhánh trên trước nhánh dưới, không thì dòng chặn của nhánh trên bị thay bằng bản chép (mất email, ghi chú).
+   Chạy thử. Slug, địa chỉ chuyển hướng, khoá form, khoá danh sách bản tin, hồ sơ tác giả của cùng một tài khoản mà hai bên cùng có thì báo `unique` và lượt
+   không chạy, không ghi đè gì: đổi ở một bên. Báo ở `engage_newsletter_blocked` thì xoá dòng đó ở khách SẮP GỘP (tìm theo email ở
+   `GET /engage/newsletter/blocked`): dòng của khách nhận chặn cả khách nên không lời từ chối nào mất. Báo ở `content_term_text` hay
+   `content_term_seo` (chuyên mục có từ trước bản này, dùng chung, một bên đã bỏ một ngôn ngữ rồi thêm lại): bên kia cũng bỏ ngôn ngữ đó rồi thêm lại.
+2. Website của khách NHẬN: khai trong `content.sites` của khách nhận và cho website gửi `site`, hay gắn tên miền với nút. Phải làm TRƯỚC, vì website không
+   nêu `site` hiện nội dung của CẢ khách, tức cả bài đã đăng vừa gộp vào. Bản nháp không hiện ở đâu.
+3. Ghi lại cài đặt `content.*`, `engage.*`, `catalog.*` của khách SẮP GỘP: chúng không sang. Slug sản phẩm, danh mục, thương hiệu, SKU, mã vạch hai bên cùng có thì cũng báo `unique`.
+4. Như bước 6 của "TÁCH: trước", cho khách sắp gộp.
+
+### GỘP: sau
+
+1. Website của khách VỪA GỘP: khai trong `content.sites` của khách nhận, với nút mà khách đó trở thành và tiền tố đã ghi. Chỉ làm được SAU khi gộp, vì
+   trước đó nút chưa có.
+2. Xem các đợt bản tin của khách vừa gộp, đã dừng như khi tách; đợt của khách nhận chạy tiếp.
+3. Danh sách không gửi có hiệu lực trong cả khách, nên nay chặn thư của cả hai bên, kể cả địa chỉ khách nhận đã bỏ chặn trong lúc tách mà khách vừa
+   gộp còn chặn. Cố ý: thà thiếu một thư. Muốn gửi lại thì bỏ chặn lần nữa.
+4. Chuyên mục, tác giả, danh mục, thương hiệu, thuộc tính, quy tắc hai bên cùng có (chép từ một lần tách trước) thì giữ bản của khách nhận. Giá trị thuộc tính của sản phẩm thì theo
+   sản phẩm.
+
+### Link trong thư cũ
+
+- Huỷ một chạm, trang lựa chọn, link xác nhận gửi trước khi tách hay gộp vẫn chạy, ở tên miền website lẫn địa chỉ chung của máy chủ, tới đúng khách
+  đang giữ dữ liệu. Khách đó đang bảo trì thì trả 503 để hộp thư gọi lại, không trả "link sai".
+- "Từ chối mọi bản tin" từ một lá thư gửi trước khi tách là với NGƯỜI GỬI lá thư đó (NĐ 91/2020/NĐ-CP Điều 20): ghi ở cả khách cũ và khách mới.
+
+### Vì sao, và giới hạn còn lại
+
+- **Menu, vị trí ở nút trên không chép:** không dòng nào của nhánh trỏ tới chúng nên không biết cái nào cần; chép hết (`binding_below`) thì trùng khoá
+  với menu `header` riêng của nhánh và chặn cả lượt tách. Tiền tố địa chỉ cũng vậy, và người vận hành không có lệnh xoá dòng trùng.
+- **Lùi migration sau lượt tách đầu tiên:** lùi `m0006` của `engage` là mất sổ khách cũ, HMAC của người đã từ chối rồi xoá dữ liệu không còn khớp: đừng lùi. Lùi
+  `m0007` của `engage`, `m0031` của `content` báo lỗi khi hai khách trong một database cùng giữ một dòng chép.
+- `created_by`, người viết bình luận, tài khoản liên kết của tác giả… giữ ID tài khoản của khách cũ; tài khoản đó xoá ở khách cũ thì khách mới (một bên kiểm soát
+  dữ liệu khác) không biết, phải tự xử lý yêu cầu gửi tới mình.
+- Menu của nhánh trỏ tới một chuyên mục ở nút trên mà không bài nào của nhánh gắn: chuyên mục đó ở lại, website bỏ qua mục menu. Mục trỏ tới hàng hoá (`catalog`) cũng vậy: hàng của
+  nhánh đi cùng và giữ ID nên mục vẫn đúng; danh mục, thương hiệu ở nút trên mà hàng của nhánh đang dùng được chép sang với ID cũ nên mục cũng đúng; sản phẩm, bộ sưu tập ở nút trên ở lại
+  thì mục khuất, gộp về thì hiện lại. Mục không bị xoá, người sửa menu của khách mới tự bỏ.
+- Bản chép của lệnh chặn bình luận mang nguyên lý do đã ghi sang khách mới: người quản lý ở đó cần biết vì sao đang chặn.
+- **Chữ và SEO của chuyên mục / thẻ, chữ của danh mục sản phẩm có ID suy ra từ (bảng, chuyên mục, ngôn ngữ)**, không sinh ngẫu nhiên (`twin_id.rs`, ngoại lệ của luật UUIDv7): sau khi tách hai
+  bên có thể cùng thêm một ngôn ngữ cho chuyên mục dùng chung, và chỉ cùng ID thì lúc gộp mới là "cùng một dòng" chứ không phải xung đột. Sửa chữ thì giữ ID cũ.
+- Người vừa báo vi phạm một bình luận trước khi tách có thể báo lại một lần nữa.
+
+## Crate dùng chung `modules-common`
+
+Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ước website của repo này.
+
+- **Chỗ đặt:** `modules-common/` ở gốc repo, ngoài `modules/`: `cargo autoxide check modules` tìm module trong thư mục đó, còn crate này không có
+  `Manifest`. Vì lệnh không đọc nó nên luật của core không tự chạy ở đây; clippy, test và người xem lại giữ các luật dưới.
+- **Được vào:** thứ từ hai module trở lên cần với CÙNG luật, chỉ dựa trên phần ổn định của kernel. Hai đoạn giống nhau mà luật khác thì để nguyên.
+- **Không được vào:** bảng, route, permission, event, migration; phụ thuộc vào một module; khái niệm của một ngành; mã lỗi và câu gửi cho client.
+  Lý do của điều cuối: bản dịch nằm trong `locales/vi.json` của module, luật `i18n` của core chỉ đọc mã nguồn module (câu dời sang đây thì
+  thiếu bản dịch mà không ai báo, còn bản dịch cũ bị báo thừa), và hai module đăng ký cùng mã với chữ khác nhau thì server không khởi động. Hàm ở
+  đây trả kết quả, hoặc nhận sẵn lỗi của bên gọi.
+- **Đang có:** `slug` (ký tự, làm từ tiêu đề, đuôi `-2`), `csv` (đọc file CSV gửi trong request, ghi file có chặn công thức; câu lỗi ở module), `text` (bỏ dấu), `languages` (mã ngôn ngữ, đọc biến môi trường và cài đặt theo khách), `scope`
+  (nút nhìn thấy được, 404 / 403 / nút khoá). `scope::Unit` gắn sẵn quyền ĐỌC của loại dữ liệu để chỗ gọi không truyền nhầm nó với quyền
+  đang đòi. Module mới khai một hằng `Unit` rồi gọi thẳng; bốn module cũ giữ `scope.rs` mỏng để không phải sửa hơn một trăm chỗ gọi.
+- **Để nguyên vì khác luật, dù trông giống:**
+
+  | Thứ | Khác ở đâu |
+  | --- | --- |
+  | Cách đọc mã ngôn ngữ trong cấu hình | `content` giữ nguyên cách viết (`EN` là sai, `en-us` khác `en-US`); `menus`, `catalog` đưa về dạng chuẩn. Chọn bằng `ListRule` |
+  | Số ngôn ngữ tối đa | `content`, `menus` 50; `catalog` 20. Sitemap của `catalog` xếp cố định 2000 mục mỗi tệp, mỗi mục một link cho mỗi ngôn ngữ, thẻ dài tới 640 byte: thương hiệu có trang ở mọi ngôn ngữ nên 20 thì dưới 27 MB, 50 thì khoảng 65 MB, quá trần 50 MB của chuẩn. Tên tuỳ chọn, bản dịch mỗi bản ghi cũng tối đa 20. Muốn nâng thì chia tệp theo số ngôn ngữ như `content` trước |
+  | Ngôn ngữ của form (`engage`) | Theo `i18n::canonical_locale` của kernel: nhận cả `en_us`, chặt hơn về phần sau ngôn ngữ. Bản tin chỉ có `vi`, `en` |
+  | Ngôn ngữ của một website | `content` thu hẹp theo `content.sites`; `menus` thu hẹp theo câu trả lời của `content` và có thứ tự rơi về |
+  | Ô tìm `q` | Cùng trần 100 ký tự, khác chỗ chặn chữ thô quá dài (`content` 400 ký tự, `catalog` 1600 byte) |
+  | Cột tìm kiếm | `content` luôn hai dòng (tiêu đề, tóm tắt); `catalog` bỏ đoạn trống |
+  | Khoá bản tin, vị trí menu, khoá form | Không phải slug: độ dài khác, có loại nhận `_` |
+  | Ký tự ẩn bị cấm | Mỗi module một danh sách khác nhau |
+  | Đọc form khi không có quyền đọc ở đâu cả | `engage.forms` trả 404, chỗ khác 403. Dùng `Unit::require_at` thay cho `scope::read` |
+  | Đọc giấy tờ của `catalog` | Cũng 404 cả hai trường hợp, nhưng không hỏi quyền lần hai |
+  | File CSV | `catalog` đọc bằng khung nhập của core, chỉ giữ phần chữ trong ô (`transfers/cells.rs`, cùng luật chặn công thức); phần xuất của form `engage` có bản ghi riêng từ trước, gom vào `csv` khi có dịp sửa file đó |
+  | Quyền `_own` | Điều kiện "của mình" của `content` và `catalog` khác nhau |
+
+- **Để nguyên vì chỉ một module có:** bộ nhớ đệm trong tiến trình (`menus/src/public_cache.rs`; `catalog/src/transfers/memory.rs` giữ kết quả của một lần nhập, không có
+  hạn, không theo khách). Module thứ hai cần thì mới dời.
+
+## Module `content`
+
+- **Địa chỉ chuẩn hoá Unicode NFC** (`redirects_check::normalize_path`, dùng cho nguồn / đích trong site của chuyển
+  hướng và cho `/public/resolve`): "é" gõ liền hay gõ rời là một địa chỉ. Slug của bài, trang, chuyên mục, tác giả chỉ
+  nhận `a-z0-9-` nên vốn đã một dạng. Không có migration dữ liệu (chưa phát hành). Thư viện `unicode-normalization` là
+  bản kernel của core đã dùng.
+- **Quy ước địa chỉ công khai (chủ dự án, 23/12/2026; `addresses.rs`):** bài viết `/bai-viet/<slug>`, chuyên mục `/chuyen-muc/<slug>`, thẻ
+  `/the/<slug>`, trang `/<slug>` (trang con theo cây). Ngôn ngữ mặc định không có tiền tố, ngôn ngữ khác thêm `/<mã>` đứng trước.
+  Thay mặc định cũ `/blog` (chưa phát hành). Slug chuyên mục phẳng, không ghép chuyên mục cha.
+  - **Ba tầng cho mỗi tiền tố:** website (`post_prefix`, `category_prefix`, `tag_prefix` trong `content.sites`) → khách (`content.post_prefix`,
+    `content.category_prefix`, `content.tag_prefix`) → chương trình (`APP_CONTENT_POST_PREFIX`, `APP_CONTENT_CATEGORY_PREFIX`,
+    `APP_CONTENT_TAG_PREFIX`). Chỉ bài viết được không có tiền tố (`/`): `/<slug>` của chuyên mục sẽ lẫn với địa chỉ của trang.
+  - **`path` và `href`:** mọi response công khai trả cả hai cho bài, bản dịch, chuyên mục, thẻ, chuyển hướng (`location` / `href`). `path` không
+    có tiền tố ngôn ngữ (như trước), `href` có: đặt thẳng vào link. Menu trả `href` như vậy. Link người quản trị GÕ TAY (mục menu, banner,
+    canonical) giữ nguyên như gõ; đích `/…` của chuyển hướng tay là địa chỉ trong ngôn ngữ của nó nên `href` thêm tiền tố, trừ khi đã gõ sẵn.
+  - **`resolve`** nhận cả chuyên mục và thẻ (`result: term`; chưa có bài đang đăng thì 404, cùng số câu truy vấn với slug không có). `locale` bỏ
+    trống thì `path` là đúng địa chỉ người đọc gõ, ngôn ngữ lấy từ tiền tố của nó.
+  - **Đổi tiền tố thì địa chỉ cũ TỰ chuyển hướng (301)**, không thì website mất thứ hạng tìm kiếm. Không viết lại dòng nào: bài, chuyên mục và
+    chuyển hướng của chúng ghi địa chỉ sau tiền tố; bảng `content_prefix` (m0030) nhớ mỗi tiền tố từng dùng của mỗi nút, và `resolve` thử
+    các tiền tố cũ SAU CÙNG (một câu, chỉ khi địa chỉ không khớp gì). Địa chỉ cũ của bài đã đổi slug, 410, 451 dưới tiền tố cũ cũng đúng. Ghi sổ ở
+    hai chỗ: mỗi lần đăng (cùng transaction) và khi core báo cài đặt đổi (`kernel.setting_changed`; event chỉ mang tên nên không biết giá trị
+    cũ, vì vậy phải ghi trước). Không ghi: tiền tố đặt rồi đổi tiếp trong vài giây; đổi biến môi trường, hay cài đặt có từ trước m0030, mà khách
+    chưa đăng gì từ khi có sổ này; nút không còn trong cây (nhánh đã tách, còn khai ở `content.sites`): dòng đó sẽ chặn việc gộp về. Vì vậy khai website của khách sắp gộp SAU khi gộp.
+    Tiền tố cũ của website nào chỉ website đó (và website ở nút dưới) nhận.
+  - **Đổi slug chuyên mục / thẻ thì địa chỉ cũ chuyển hướng như bài** (`terms_moved.rs`): cùng luật và cùng bảng chuyển hướng tự động, phạm vi mới
+    `category` / `tag`, cột `term_id`. Xoá, hay bỏ một ngôn ngữ, khi trang đang hiện → 410. Chuyên mục chưa có bài không lộ: chuyển hướng của nó chỉ có
+    tác dụng khi trang đích đang hiện, xoá nó không để lại 410. Tạo chuyên mục ở địa chỉ cũ của chuyên mục khác, hay đổi slug vào rồi ra khỏi đó: chưa
+    có bài thì địa chỉ đó vẫn dẫn tới chuyên mục cũ. Có bài rồi mới đổi slug thì địa chỉ đi theo nó; riêng địa chỉ cũ của một chuyên mục còn
+    hiện ở nút khác thì 409 `content.old_path_reserved` (mỗi địa chỉ chỉ một chuyển hướng, người đọc ở đó đang dùng): người quản lý cả khách xoá dòng đó trước.
+  - **Tiền tố trùng:** ba tiền tố của một website phải khác nhau, đoạn đầu không là mã ngôn ngữ của khách; sai thì cả bộ của tầng đó bị bỏ, dùng tầng
+    trên (website không hỏng vì cài đặt). Core chỉ kiểm TỪNG giá trị lúc lưu, nên trùng giữa hai cài đặt hay trùng trang có sẵn không chặn được ở đó:
+    giao diện phải gọi `POST /content/addresses/check` trước khi lưu (422 `content.prefix_duplicate`, `content.prefix_is_locale`; 409
+    `content.prefix_is_page`), và `GET /content/addresses` liệt kê quy ước, tiền tố cũ, chỗ sai của từng website (tool MCP cùng tên). Đã xin core cho module
+    kiểm cài đặt với dữ liệu của khách. Trong một mục của `content.sites` thì bị từ chối ngay lúc lưu.
+  - **Trang không được ở địa chỉ của một tiền tố hay dưới nó** (422 `content.path_is_prefix`: tạo, đổi slug, chuyển, dịch; cả trang con đi theo), xét tiền
+    tố của mọi website trong khách. Trang có sẵn từ trước vẫn thắng bài viết ở cùng địa chỉ. Trang danh sách ở đúng `/bai-viet` là việc của giao diện.
+  - **Địa chỉ của module khác trên cùng website (K13, `neighbours.rs`):** module có trang riêng (`catalog`) đăng ký với `content` lúc khởi động (`Content::keep_addresses`, trait `AddressOwner`), nên `content` hỏi được
+    "ai đang dùng tiền tố nào" mà không phụ thuộc nó. Trang không vào được đó (422 `content.path_in_module`: như `path_is_prefix`, và cả lúc ĐĂNG một bản nháp có từ trước), `POST /content/addresses/check` từ chối tiền tố trùng, nằm trên hay
+    nằm dưới tiền tố kia (422 `content.prefix_in_module`). Slug tự sinh thì tránh ra. Phía `catalog` và hai lệnh cùng lúc: mục "Địa chỉ và ảnh" của `catalog`.
+  - Kiểm vòng chuyển hướng và giữ địa chỉ của bài đang bị ẩn xét mọi bộ tiền tố trong khách cùng lúc (địa chỉ là chung cả khách). Kiểm vòng không
+    tính tiền tố CŨ: chỉ khép được vòng khi người quản trị sửa tay một chuyển hướng tự động của bài rồi đặt chuyển hướng tay từ đích của nó về địa
+    chỉ dưới tiền tố cũ. Trình duyệt tự dừng; sửa một trong hai chuyển hướng là hết.
+- **Ngôn ngữ theo từng website (chủ dự án, 23/12/2026):** mỗi website trong `content.sites` khai được `locales` và `default_locale`, là một phần của
+  ngôn ngữ khách bật; không khai thì theo khách. Áp cho mọi endpoint công khai, sitemap, feed, hreflang, banner, tiền tố ngôn ngữ (mặc định của
+  WEBSITE không có tiền tố), menu (rơi về ngôn ngữ mặc định của website) và bình luận.
+  - Ngôn ngữ khách có mà website không phục vụ: 404 `content.public_locale_not_found` (cache ngắn như mọi 404), không phải 400 của ngôn ngữ khách chưa
+    bật. Danh sách và feed cũng 404 chứ không rỗng: rỗng thì website tưởng ngôn ngữ đó có mà chưa có bài.
+  - Website khai ngôn ngữ khách chưa bật: core không kiểm được lúc lưu (chỉ thấy một giá trị) nên ngôn ngữ đó bị bỏ qua, báo ở `GET /addresses` và
+    `POST /addresses/check` (422 `content.site_locale_not_enabled`). Mọi ngôn ngữ đều bị bỏ thì theo khách, để website không mất trắng khi khách tắt một ngôn ngữ.
+    Sai dạng, hay mặc định ngoài danh sách: từ chối ngay lúc lưu.
+  - Quản trị (tạo bài, dịch, chuyên mục) vẫn theo ngôn ngữ của KHÁCH: bài ở nút trên hiện ở nhiều website. Slug ở cấp đầu và tiền tố cũng xét mọi
+    ngôn ngữ của khách.
+  - Đổi ngôn ngữ mặc định (của khách hay website) dời địa chỉ của hai ngôn ngữ và KHÔNG tự chuyển hướng: hai ngôn ngữ có thể trùng slug nên địa chỉ cũ không nói
+    được là của ngôn ngữ nào. Chọn trước khi mở website.
+- **Slug ở cấp đầu không trùng mã ngôn ngữ** (`slug::TopLevel`): trang gốc, và bài viết khi khách không có tiền tố bài
+  viết, không được lấy mã ngôn ngữ đang bật của khách (không phân biệt hoa thường) — website ghép tiền tố ngôn ngữ vào
+  đầu địa chỉ. Kiểm khi tạo, đổi slug, tạo bản dịch, chuyển trang lên gốc: 422 `content.slug_is_locale`; slug tự sinh thì
+  thêm hậu tố (`vi-2`). Không kiểm lại dữ liệu có sẵn khi khách bật thêm ngôn ngữ hay bỏ tiền tố bài viết.
+- **Sitemap bỏ mục có `canonical_url` trỏ nơi khác** (cả trong hreflang). "Chính nó": trống; URL cùng scheme, host, đường dẫn
+  với URL trong sitemap, hay đường dẫn `/…` bằng đường dẫn của URL đó (tính từ gốc tên miền như `href`, gồm tiền tố ngôn
+  ngữ). Có query là nơi khác. Lọc trong ứng dụng nên một tệp con của sitemap index có thể rỗng khi cả khối trỏ nơi khác.
+- **`canonical_url` trỏ chính mục đi theo địa chỉ của mục** (`canonical.rs`): địa chỉ nháp / đã đăng đổi (đổi slug, chuyển trang,
+  đổi slug trang cha) thì canonical khớp đúng địa chỉ CŨ được viết lại cùng transaction, giữ dạng (đường dẫn hay URL đầy đủ).
+  Bản nháp theo địa chỉ nháp, bản đã đăng theo địa chỉ đã đăng. Lưu SEO hay khôi phục phiên bản với canonical là địa chỉ cũ
+  của chính mục (còn chuyển hướng tự động về nó) thì lưu địa chỉ hiện tại. Không chuẩn về rỗng lúc lưu: mục hiện trên nhiều
+  website thì "địa chỉ ở website A" khác "chính nó" ở website B. Chỉ xét `content.site_url` và website trong `content.sites` thấy
+  được mục; cùng đường dẫn ở tên miền khác là trỏ nơi khác, không đổi. Không event SEO riêng, không đổi thêm phiên bản. Giới hạn:
+  website chỉ nhận diện theo tên miền (không khai `url` trong `content.sites`) thì canonical tuyệt đối tới nó không theo; đổi
+  tiền tố, `site_url` hay ngôn ngữ mặc định cũng không viết lại canonical (địa chỉ cũ chuyển hướng, nhưng sitemap coi là trỏ nơi khác).
+- **404 / 410 công khai** mang `Cache-Control`, `Vary` như 200 và ETag yếu từ mã lỗi + câu lỗi; theo RFC 9110 lỗi không
+  bao giờ thành 304.
+- **Nhiều website theo nút tổ chức (C16, m0013, `scope.rs`, `sites.rs`):**
+  - Cột `org_id` (nút của cây tổ chức trong core) trên `content_entry` (mục), `content_term` (chuyên mục / thẻ),
+    `content_author` (tác giả), `content_redirect` (chuyển hướng), `content_placement` (vị trí; banner thuộc website
+    của vị trí nên không có cột riêng). Đó là những thứ một website (một nhánh tổ chức) tự biên tập: mỗi website có bài,
+    chuyên mục, tác giả, chuyển hướng, banner riêng. `content_published`, `content_schedule`, `content_entry_ai` CHÉP
+    nút của mục (chỉ lệnh chuyển nút đổi, cùng transaction) để danh sách công khai / lịch / chờ duyệt lọc theo nút bằng index, không
+    phải đọc lại bảng mục. Bảng con của mục (phiên bản, SEO, bảng nối chuyên mục / tác giả, nhóm bản dịch) đi theo mục,
+    không có cột riêng.
+  - Dữ liệu của cả khách mang nút GỐC (`org_id = tenant_id`, `root_of`), không `NULL` như đề nghị ban đầu: luật của core
+    ("tenant-level data carries `org_id = tenant_id`") và điều kiện lọc theo phạm vi của kernel (`Principal::scope`)
+    không khớp dòng `NULL` — người có quyền "cả nhánh từ gốc" sẽ không thấy dữ liệu chung. Ý nghĩa giữ nguyên: gốc =
+    toàn khách, mọi website thấy. Dữ liệu cũ được gán nút gốc trong m0013 (cột NOT NULL, mặc định UUID 0 chỉ để thêm
+    cột, rồi `UPDATE … SET org_id = tenant_id`).
+  - Quyền: mọi permission `content.*` thành `ScopedPermission` (cơ chế của kernel): grant ở nút X với tới dữ liệu của X
+    và nút dưới (độ sâu `unit` / `subtree` / `tenant`; `own` như `unit` vì quyền theo người tạo của module là
+    `content.write_own`). Handler chỉ chốt sớm `may_attempt`; service kiểm nút của dòng — đọc `require_at`, ghi
+    `require_write_at` trong transaction (nút đang khoá → `org_frozen`), danh sách `principal.scope(…)` — nên REST và
+    tool MCP cùng luật (gate `mcp-principal`). Dòng ngoài phạm vi đọc báo như không có (404), đọc được mà không ghi
+    được thì 403. Dòng mới vào nút người gọi nêu (`org_id`), bỏ trống thì nút duy nhất họ được ghi (gốc khi có quyền cả
+    khách; nhiều nút thì 422 `org_required`). Danh sách có index `(tenant_id, org_id, id)` (chờ duyệt:
+    `(tenant_id, org_id, review_pending, entry_id)`; chuyên mục gốc `root=true`: index một phần `content_term_root_idx`
+    `(tenant_id, kind, id) WHERE parent_id IS NULL`, m0022 — không đặt `parent_id` giữa khoá index vì PostgreSQL
+    không dùng được thứ tự sau một cột `IS NULL`, phải sắp lại cho mỗi trang). Danh sách mục có thêm bộ lọc `org_id` (đúng một nút).
+  - Người có quyền ở nút X KHÔNG thấy chuyên mục / tác giả của nút trên trong danh sách quản trị (đúng cơ chế của core:
+    chỉ X và nút dưới), nhưng gắn được chúng vào mục của mình nếu biết id: luật gắn chỉ xét "thấy được từ nút của mục".
+    Danh sách tác giả của bài (đọc lẫn đặt, REST lẫn tool) khi đó trả hồ sơ với `user_id: null`: website cũng hiện tên, giới
+    thiệu, ảnh của tác giả, còn tài khoản đứng sau hồ sơ thì chỉ người đọc được hồ sơ mới thấy. `org_id`, ngày tạo / sửa vẫn trả
+    (không phải dữ liệu về người, trường bắt buộc).
+  - Luật gắn: mục ở nút X chỉ gắn chuyên mục / thẻ, tác giả của X hay nút trên nó (website của mục thấy được); chuyên
+    mục cha phải ở nút của chuyên mục con hay nút trên; trang cha cùng nút với trang con (cây trang và địa chỉ thuộc một
+    website); bản dịch luôn cùng nút với mục gốc; chuyển hướng tự động mang nút của mục. Thứ của nhánh khác báo như
+    không có (không lộ là có). Chuyển hướng tay không thay được chuyển hướng tự động của nút người gọi không quản lý
+    (409 `content.redirect_exists`).
+  - Slug / địa chỉ / nguồn chuyển hướng vẫn duy nhất theo (khách, ngôn ngữ, loại) như trước, không theo website: không
+    phá dữ liệu cũ, mỗi địa chỉ chỉ trỏ một mục nên tra công khai không mơ hồ. Hệ quả: hai website của cùng khách không
+    dùng chung được một slug (vd cùng `/gioi-thieu`) — đặt slug khác hay dùng tiền tố; đổi sang duy nhất theo website
+    là một việc riêng nếu chủ dự án cần.
+  - Vì địa chỉ chung cả khách: đăng vào địa chỉ còn chuyển hướng (tự động hay tay) của nút người đăng không với tới
+    (website khác) bị chặn 409 `content.path_reserved` — không xoá ngầm chuyển hướng của website khác, không lộ chi
+    tiết chuyển hướng người đăng không xem được; chuyển hướng tay xem được thì vẫn 409 `content.path_has_redirect` như
+    trước. Gỡ chặn: chọn slug khác hay nhờ người quản lý cả khách. Chiều ngược lại: mục đổi địa chỉ (đăng lại với slug mới,
+    chuyển trang) mà ở địa chỉ CŨ có chuyển hướng tay của website khác thì 409 `content.old_path_reserved` — không ghi được 301 ở
+    đó, nên người đọc của mục sẽ gặp 404; thà từ chối có lý do hơn mất người đọc lặng lẽ (gặp ngay ở quy trình chuyển website dưới
+    đây). Gỡ / lưu trữ / xoá thì không chặn (404 thay cho 410). Khách có nhiều nút mà website không gửi `site` cũng bị chặn như vậy
+    (module không biết website nào sẽ hỏi). Bỏ hẳn được chặn này khi nguồn chuyển hướng duy nhất theo website. Kiểm vòng / chuỗi chuyển hướng (`redirects_chain.rs`) cũng
+    xét chuyển hướng của mọi website (cùng một không gian địa chỉ), nên chuyển hướng của nhánh khác có thể làm lệnh
+    tạo chuyển hướng báo vòng / chuỗi dài. Xoá chuyên mục: còn chuyên mục con (kể cả của nút dưới mà người xoá không
+    thấy) thì 409; xoá thì gỡ khỏi mọi bài, kể cả bài của nút dưới — chuyên mục là của nút người xoá quản lý.
+  - Khoá vị trí hiển thị duy nhất theo (khách, nút, khoá): mỗi website có `home.hero` riêng. Endpoint quản trị gọi vị
+    trí theo khoá kèm `?org_id=` (bỏ trống: vị trí của nút gốc — dùng chung, như trước C16; tool MCP có trường
+    `org_id`).
+  - Website nhận diện bằng tham số `site=<khoá>` trên mọi endpoint công khai (`resolve`, `entries`, `terms`, `authors`,
+    `sitemap.xml`, `feed.xml`, `placements/{key}`), khoá tra trong cài đặt theo khách `content.sites` (JSON
+    `{"<khoá>": {"org_id", "url"?, "name"?}}`, tối đa 20 website, khoá `a-z0-9-`). Chọn khoá trong cài đặt thay vì nhận
+    thẳng id nút vì sitemap / feed cần địa chỉ tuyệt đối riêng của từng website (mỗi website một tên miền); thiếu `url`
+    / `name` thì dùng `content.site_url` / `content.site_name`. Website thấy nội dung của nút mình, các nút trên và
+    gốc (`scope::chain`, một truy vấn bảng closure của core), không thấy nhánh khác: bản đăng, chuyển hướng, chuyên mục /
+    tác giả kèm bài, trang chuyên mục / tác giả, bản dịch (hreflang), sitemap (cả link tệp con mang `site`), feed. Vị
+    trí: của nút website, không có thì của nút trên gần nhất (gốc cuối cùng), không bao giờ của nhánh khác. Khoá lạ hay
+    nút đã mất: 404 `content.site_not_found`; khoá sai dạng: 400 `content.site_invalid` (không cache, không phản chiếu
+    giá trị vào bản 404 được CDN giữ). Không gửi `site`: theo TÊN MIỀN của request (dưới đây), không thì cả khách như trước (website một-site
+    không đổi gì; vị trí là của nút gốc).
+  - Không gửi `site` mà request tới qua tên miền riêng gắn một nút (`RequestDomain` của core, gắn ở `PATCH /kernel/domains/{id}`): website là
+    nút đó. Thứ tự: `site` gửi rõ → nút của tên miền → cả khách. Tên miền không gắn nút, hay gắn nút gốc: cả khách. Khách có khai nút này trong
+    `content.sites` thì dùng địa chỉ và tên đã khai; chưa khai thì địa chỉ là `https://<tên miền>`. Nhiều website khai cùng nút: chọn cái có
+    host của `url` khớp tên miền (rồi tới chỉ khác `www.`; không tính cổng, đường dẫn); không cái nào hay hơn một cái khớp thì địa chỉ là tên
+    miền, không mượn tên của website khác. Giữ `site` vì website chạy ở máy chủ khác
+    gọi API qua địa chỉ chung. Hệ quả khi nâng: tên miền ĐÃ gắn nút từ trước mà website không gửi `site` thì nay chỉ thấy nội dung của nút đó.
+    Module khác hỏi qua `Content::site(&tenant, SiteChoice)`; `menus`, bình luận của `engage` theo cùng luật.
+  - Cache: `site` nằm trong URL nên CDN / trình duyệt khoá cache theo website; ETag tính từ thân (khác nhau giữa
+    website). Module không có bộ nhớ đệm công khai trong tiến trình.
+  - Index công khai: m0013 thay index danh sách / sitemap của m0016 / m0017 bằng bản có `org_id` ở CUỐI (`… published_at,
+    entry_id, org_id`): keyset vẫn đi trong index, `org_id IN (vài nút)` lọc ngay trên index.
+  - **Chuyển mục sang nút khác** (`transfer.rs`, `POST /entries/{id}/transfer`, tool `transfer_entry`; không migration):
+    - Đi cùng nhau trong một transaction: mục, mọi bản dịch, và (trang) mọi trang con kèm bản dịch của chúng, vì nhóm bản
+      dịch và cây trang luôn thuộc một website. Không chọn "chặn khi còn bản dịch": gỡ khỏi nhóm rồi thì chưa có lệnh nối
+      lại. Tối đa 200 mục một lần (409 `content.transfer_too_large`) để transaction ngắn. Trang còn trang cha ở lại: 409
+      `content.transfer_has_parent`, người dùng đưa lên gốc trước — nhờ vậy chuyển nút KHÔNG BAO GIỜ đổi địa chỉ.
+    - Quyền: `content.write` ở cả nút cũ và nút mới; có mục đang đăng thì thêm `content.publish` ở cả hai (nội dung rời một
+      website và hiện ngay ở website kia). Nút không có, nút ngoài phạm vi, nút của khách khác: cùng một 403
+      `org_out_of_scope`. `content.write_own` không đủ, như chuyển trang. Bản đang đăng mang nhãn `ai_generated` thì chỉ
+      một người chuyển được (409 `content.ai_review_required`), vì đó là đưa nó lên một website mới. `If-Match` bắt buộc,
+      là phiên bản của mục được gọi; các mục đi cùng cũng đổi phiên bản.
+    - Chuyên mục / thẻ, tác giả: nút mới thấy được hết thì giữ nguyên; còn cái không thấy thì 409
+      `content.transfer_links_not_visible` nêu id, người dùng gỡ trước. Không gỡ ngầm (mất phân loại mà không ai biết).
+    - Lịch đăng / gỡ đang chờ: 409 `content.transfer_has_schedule`. Lịch chạy bằng quyền và phiên bản lúc hẹn nên chuyển
+      xong sẽ hỏng; tự huỷ thì bài hẹn gỡ ở lại mãi. Lịch đã xong và yêu cầu duyệt đang chờ đi theo mục.
+    - Địa chỉ: vẫn duy nhất trong cả khách nên không trùng mục khác ở website đích. Đụng chuyển hướng TAY mà website thấy
+      mục sau khi chuyển đang dùng thì 409 `content.path_has_redirect` (không xem được: `content.path_reserved`), như khi
+      đăng. Chuyển hướng tự động (địa chỉ cũ của mục) sang nút mới cùng mục, không thì người đăng ở nút mới không đăng lại
+      được địa chỉ đó; không có event riêng cho từng chuyển hướng.
+    - Website cũ (không thấy nút mới): địa chỉ thành 404, sitemap / feed / danh sách bỏ mục. Không tự ghi chuyển hướng
+      sang website mới (module không biết chắc địa chỉ tuyệt đối của nó); biên tập viên đặt chuyển hướng tay ở website cũ
+      được, cả trước khi chuyển — nó có tác dụng ngay khi mục rời đi. Hệ quả của luật "địa chỉ chung cả khách" ở trên:
+      chuyển hướng tay đó còn thì TRANG (không phải bài viết) bị gỡ ở website mới không đăng lại được ở địa chỉ cũ (409
+      `content.path_reserved`), cũng không đổi được địa chỉ (409 `content.old_path_reserved`) — nhờ người quản lý cả khách bỏ chuyển hướng, hay đổi slug. Bản CDN đang giữ hết hạn như mọi lần đổi nội dung;
+      event `content.entry_transferred` (mỗi mục một event: nút cũ, nút mới, địa chỉ đã đăng) để xoá cache cả hai website.
+      Menu của website cũ trỏ tới mục thì tự ẩn mục đó (M9).
+    - `canonical_url` tuyệt đối ghi địa chỉ website cũ đi theo mục, không tự đổi (có thể là cố ý); sitemap của website mới
+      coi là "trỏ nơi khác" nên bỏ mục tới khi biên tập viên sửa. Token xem trước đã phát vẫn mở được bản nháp tới khi hết
+      hạn (mặc định 10 phút).
+    - Khoá: luôn lấy khoá cây trang của khách trước, kể cả với bài viết — hai lệnh chuyển chạy lần lượt nên khoá nhiều
+      dòng mục không kẹt nhau; thành viên của nhóm được đọc lại sau khi khoá, nên bản dịch đang tạo dở không bị bỏ lại.
+  - Core đã gắn được tên miền riêng vào nút (`kernel_tenant_domains.org_id`) nhưng chưa cho module biết request tới qua
+    tên miền nào: đã ghi `docs/CORE-REQUESTS.md`; khi có, website không phải gửi `site`.
+- **Event nêu nút tổ chức:** mọi event của module mang `org_id` (nút của mục / chuyên mục / tác giả / chuyển hướng / vị trí) và khai
+  `EventInfo::about_unit` — webhook, nhật ký và luật tự động giới hạn theo nhánh của core CHỈ nhận event qua trường này; thiếu thì
+  webhook của nhánh im lặng, nhật ký ghi hết vào nút gốc. `content.entry_transferred` thuộc nút MỚI (`previous_org_id`: nút cũ);
+  webhook của nhánh cũ không nhận nó — xoá cache ở cả hai website thì dùng webhook của cả khách.
+- **Địa chỉ cho module khác:** `Content::site` trả kèm `SiteAddresses` của website được hỏi (hay của cả khách); `SiteAddresses::entry` / `term` ghép
+  `href` của bài, trang, chuyên mục, thẻ theo tiền tố và ngôn ngữ của website đó, đúng địa chỉ `/public/resolve` nhận; `menus` dùng nó.
+  `published_entries` không đọc thân bài (khách vãng lai gọi được qua menu, đếm bình luận).
+- **Tách / gộp khách** (`relocation.rs`; việc người vận hành và cái gì đi ở mục "Tách / gộp khách"): mục, chuyển hướng, vị trí, tiền tố từng dùng, sổ
+  lệnh ẩn đi theo nút; phần của mục (kể cả hai bảng nối) theo mục; chữ, SEO của chuyên mục theo chuyên mục; ba dòng khoá ở lại, khách mới tự tạo.
+  - Sổ lệnh ẩn theo nút chứ không theo mục: nó phải còn đủ hạn luật định cả khi mục đã xoá. Bài đang bị ẩn vẫn 451 ở khách mới.
+  - Khoá chính (khách, id) ở chuyên mục, chữ, SEO của nó và tác giả (m0031): bản chép giữ nguyên `id`, nên hai nhánh dùng chung một chuyên mục tách được vào cùng một
+    database.
+  - Job lịch do core chuyển. Bản chụp quyền của người hẹn đổi sang khách mới lúc lịch CHẠY (`asked_here`), không chờ event báo tách xong: job có thể chạy
+    trước event. Quyền vẫn cắt theo quyền họ có ở khách đó lúc ấy; không có tài khoản hay quyền thì lịch `failed` kèm mã, bài không lên.
+- **Trang chuyên mục cha gồm cả cây con (chủ dự án, 23/12/2026):** `GET /public/terms/category/{slug}`, `GET /public/entries?term=`
+  và feed lọc theo chuyên mục trả bài đang đăng của chính chuyên mục và mọi chuyên mục dưới nó, mỗi bài một lần, keyset theo ngày
+  đăng như trước. Trang tồn tại khi cây con có ít nhất một bài website thấy được (đúng ngôn ngữ, đúng nút, không bị ẩn); không có
+  thì 404. Thẻ không có cây; danh sách quản trị không đổi.
+  - Một luật cho cả menu và trang (`terms_read.rs`: `live_posts`, `carries_live_post`, cây theo `parent_id` tối đa 5 cấp): chuyên
+    mục con menu tự liệt kê ⇔ trang của nó 200. Chuyên mục con thiếu tên ở ngôn ngữ đang hỏi vẫn góp bài cho cha. Mục menu trỏ
+    THẲNG một chuyên mục trống vẫn hiện (người sửa menu tự chọn), trang 404 như cũ.
+  - Số truy vấn cố định: đi cây mỗi cấp một câu (4 câu, kể cả cấp rỗng hay slug không có, để chuyên mục chỉ có nháp không khác
+    slug không có). Cây con tối đa 10.000 chuyên mục (gần gốc trước, quá thì ghi log cảnh báo).
+  - Câu danh sách: một term thì `EXISTS` như trước; cả cây con thì `entry_id IN (SELECT …)` — với `EXISTS`, SQLite dò từng
+    chuyên mục cho từng bài duyệt qua (đo: 50.000 bài, 500 chuyên mục con, bài hiếm: 6,6 giây; `IN`: vài chục ms). PostgreSQL
+    cùng dữ liệu khoảng 100 ms ở trường hợp xấu nhất (duyệt hết index ngày đăng). Đi theo index có sẵn, không migration.
+    Đánh đổi: mỗi trang của chuyên mục có con đọc mọi dòng nối của cây một lần (tăng tuyến tính theo số bài trong cây).
+- **Module khác chỉ nhận thứ website hiện được** (`content::api::Content`, chốt 22/12/2026): `published_entries`, `terms` và chuyên mục con
+  chỉ trả ngôn ngữ khách đang bật, như endpoint công khai — tắt một ngôn ngữ là menu (sau thời gian nhớ đệm) và bình luận không còn bài của nó. Chuyên mục con: xem
+  "Đọc chuyên mục con cho module khác".
+- **Ngôn ngữ của chuyên mục / thẻ:** thêm chữ ở ngôn ngữ khách chưa bật thì 400 `content.locale_not_allowed`, như bài viết. Ngôn ngữ
+  term đã có thì vẫn nhận sau khi bị tắt (sửa, gửi lại nguyên văn, bỏ), như bài viết đã có: giao diện gửi lại cả danh sách không bị hỏng.
+- Vị trí hiển thị và banner (`placements`, `banners`, việc C19) thuộc module `content`, không tách module riêng (chủ dự án, 21/12/2026): giữ một nơi cho mọi nội dung biên tập của website ngay từ đầu.
+- Vị trí hiển thị (`content_placement`, m0014, `placements.rs`, `placements_http.rs`): khoá ổn định theo khách và nút
+  tổ chức từ C16 (`home.hero`: chữ thường ASCII, số, nối bằng một `.` / `-` / `_`, tối đa 64), không đổi sau khi tạo (website đã gọi
+  theo nó); tên chỉ cho người quản trị. Vị trí dùng chung mọi ngôn ngữ (bố cục website không đổi theo ngôn ngữ), ngôn
+  ngữ nằm ở banner. Chỉ giữ khoá + tên (đặc tả cũ còn kiểu hiển thị, tỉ lệ ảnh, thiết bị, loại trang, bộ vị trí chuẩn:
+  để sau khi website cần). Permission riêng `content.placements.manage` cho mọi lần ghi vị trí / banner (người làm
+  marketing đổi banner mà không sửa được bài); đọc phía quản trị cần `content.read` như chuyển hướng. Xoá vị trí còn
+  banner: 409 `content.placement_in_use`. Sửa / xoá bắt buộc `If-Match`.
+- Banner (`content_banner`, `banners.rs`, `banners_http.rs`): tiêu đề (bắt buộc, cũng là chữ thay ảnh), chữ phụ,
+  link, ảnh, ngôn ngữ, thứ tự, `starts_at` / `ends_at` (UTC, lưu tới giây; `ends_at` không tính, phải sau
+  `starts_at`), bật / tắt. Chữ chặn ký tự điều khiển / vô hình như SEO; link dùng đúng
+  `redirects_check::check_target`; ảnh kiểm và gắn như ảnh SEO (khoá liên kết riêng `content.banner:<id>`, đối chiếu
+  gỡ ảnh không dùng ngay sau mỗi lần sửa / xoá, và chạy lại khi nhận event `content.banner_updated` / `_deleted` của
+  chính module — event được gửi lại khi handler lỗi, nên `files` lỗi thoáng qua không để liên kết thừa ở lại). Khe hẹp
+  như SEO: lần đối chiếu của lệnh trước đọc dòng banner đúng trước khi lệnh sau (dù `If-Match` đúng) ghi ảnh mới, rồi
+  gỡ đúng sau lần gắn lại của lệnh sau — ảnh vẫn hiện, chỉ mất "được banner giữ" khi người tải lên bị xoá tài khoản. Sửa banner là `PUT` thay cả nội dung (không cần phân biệt "bỏ trống"
+  với "xoá" từng trường). Tối đa 100 banner mỗi vị trí (mọi ngôn ngữ, `content.placement_full`): giữ endpoint công
+  khai và lần sắp lại nhỏ. Không giữ ID người tạo (không thêm dữ liệu cá nhân; event có `Actor`).
+- Ảnh màn nhỏ của banner (m0027, `mobile_image_file_id`): tuỳ chọn, chỉ đi kèm ảnh chính (gửi một mình: 422 `needs_image`); kiểm, gắn, gỡ,
+  nhãn AI như ảnh chính, cùng khoá liên kết. Endpoint công khai trả `mobile_image_url` đã rơi về ảnh chính khi không có ảnh riêng hay ảnh
+  riêng chưa công khai, nên website dùng thẳng nó cho màn nhỏ; `mobile_image_file_id` vẫn cho biết có ảnh riêng không. Không thêm truy vấn.
+- Thứ tự banner: `position` trong (vị trí, ngôn ngữ); banner mới / đổi ngôn ngữ xếp cuối. Sắp lại cả một ngôn ngữ một
+  lần (`PUT …/placements/{key}/order`, đủ danh sách, sai lệch 409 `content.banner_order_mismatch`) với `If-Match` của
+  VỊ TRÍ: sắp lại đổi phiên bản vị trí (không đổi phiên bản banner), nên hai người sắp lại cùng lúc thì người sau 412
+  (cả khi sắp hai ngôn ngữ khác nhau, hay một người đổi tên vị trí: một phiên bản cho cả vị trí, đơn giản hơn phiên bản
+  theo ngôn ngữ; người nhận 412 đọc lại rồi gửi lại). Tối đa 100 id mỗi lần (422).
+  Banner mang nhãn AI (`content_banner.ai_label`, m0023) theo đúng luật của hồ sơ tác giả / chuyên mục (hiện ngay, không có bản
+  nháp; căn cứ ở mục nhãn AI): agent hay lệnh qua MCP đổi chữ, link, ảnh, ngôn ngữ thì `ai_generated`; chỉ đổi khung giờ, bật /
+  tắt, thứ tự thì không; hạ cần một người có `content.publish`. Endpoint công khai trả `ai` cho từng banner. Banner cũ: `none`.
+  Mọi lần ghi banner khoá dòng vị trí trước rồi mới tới dòng banner (một thứ tự khoá, không kẹt trên PostgreSQL); nhờ
+  vậy đếm giới hạn, tính thứ tự cuối và xoá vị trí không tranh nhau.
+- Endpoint công khai `GET /public/placements/{key}?locale=` (`banners_public.rs`): khách như C12a; ngôn ngữ đúng dạng
+  và đang bật như C12a; chỉ banner đã bật, trong khung giờ lúc gọi, đúng ngôn ngữ (không rơi về ngôn ngữ khác), theo
+  thứ tự; chỉ id, tiêu đề, chữ phụ, link, ID và địa chỉ ảnh (C13b). Vị trí không có (hay khoá sai dạng):
+  404 `content.public_placement_not_found`, cache ngắn như C12a; vị trí không có banner nào đang hiện: 200 danh sách
+  rỗng. Hai câu SQL dù bao nhiêu banner (test đo).
+- Cache theo khung giờ: tính mốc đổi kế tiếp (banner chưa tới giờ bắt đầu, banner đang hiện sắp hết giờ). Không có mốc
+  thì `PublicCache::revalidate` như C12a; có mốc thì `PublicCache::revalidate_for` với số giây nguyên tới mốc làm tròn
+  XUỐNG rồi trừ một giây (CDN đếm từ lúc nhận câu trả lời). Core lấy số nhỏ hơn giữa nó và
+  `AUTOXIDE_HTTP_PUBLIC_CACHE_SECONDS`, không cho `stale-while-revalidate` qua mốc, trình duyệt luôn hỏi lại, và 0 vẫn là
+  tắt. Đổi bật / tắt hay sửa banner (không theo giờ) hiện sau tối đa một thời hạn cache như C12a.
+- Một mục (`content_entry`) là một bài viết (`post`) hay trang (`page`) trong một ngôn ngữ; slug duy nhất theo (khách,
+  loại, ngôn ngữ), làm từ tiêu đề bỏ dấu khi không gửi; slug tự sinh trùng thì thêm `-2`, `-3`… (thử từng lô 20 ứng viên,
+  tranh nhau thì thử lại), slug do người dùng đặt trùng thì 409 `content.slug_taken`.
+- Ngôn ngữ cho phép và mặc định: biến `APP_CONTENT_LOCALES` (mặc định `vi,en`) và `APP_CONTENT_DEFAULT_LOCALE` (`vi`)
+  là giá trị chung; mỗi khách đặt riêng bằng cài đặt theo khách của core `content.locales`, `content.default_locale`
+  (khách không đặt thì dùng giá trị chung; mặc định không nằm trong danh sách thì lấy ngôn ngữ đầu danh sách).
+- Sửa và xoá bắt buộc `If-Match` (thiếu: 428): hai biên tập viên hay agent không ghi đè nhau.
+- Xoá tài khoản: bài viết thuộc website nên ở lại, chỉ bỏ dấu người tạo (`created_by` thành `NULL`) — giữ đúng nghĩa
+  xoá dữ liệu cá nhân mà không mất nội dung của website.
+- Xem trước bản nháp (`preview.rs`): token không lưu bảng, ký HMAC-SHA256 bằng `APP_CONTENT_PREVIEW_SECRET` (secret
+  riêng của tính năng, ít nhất 32 ký tự; không đặt thì tắt, 503 `content.preview_disabled`; đổi secret là thu hồi mọi
+  link) chứ không bằng `SecretKey` của core: người vận hành tắt / thu hồi riêng được tính năng này, và core chưa có hàm
+  ký / kiểm ổn định cho module nên dùng thẳng `hmac` + `sha2` (cùng bản core dùng, không thêm crate vào bản dựng). Phần
+  được ký: nhãn mục đích, ID khách, ID mục, hạn (mặc định 600 giây, `APP_CONTENT_PREVIEW_TTL_SECONDS` 60–86400). Xin
+  token cần `content.write` (như đặc tả cũ: quyền sửa bài). Token chỉ mở được ở khách của request (tên miền / header);
+  khác đặc tả cũ, không mở khách ghi trong token khi request không nêu khách — tránh đọc chéo khách. Token sai, hết
+  hạn, khách khác, bài đã xoá: cùng 404 `content.preview_token_invalid`. Hai route `no_store` và
+  `no_index` (`X-Robots-Tag: noindex`), kể cả trên lỗi; riêng lỗi query sai dạng (thiếu `token`) core đang làm rơi hai header
+  này (`docs/CORE-REQUESTS.md`), thân lỗi đó không chứa gì của bản nháp. Đọc mục bằng `read_latest` để xoá bài là thu hồi ngay.
+  Token nằm ở query (theo đặc tả): core không log query, nhưng proxy / CDN phía trước nên bỏ query của
+  `/api/v1/content/public/preview` khỏi log; mỗi môi trường (staging, production) một secret khác nhau.
+- Nhãn nội dung do AI tạo, quyền `_own`, gửi duyệt (C15; `ai_label.rs`, `review.rs`) — căn cứ (do AI rà 21/12/2026):
+  - **Luật Trí tuệ nhân tạo số 134/2025/QH15** (Quốc hội thông qua 10/12/2025, hiệu lực 01/3/2026). Điều 3 khoản 4–6:
+    "nhà cung cấp" đưa hệ thống AI ra thị trường; "bên triển khai" dùng hệ thống AI trong hoạt động nghề nghiệp,
+    thương mại, dịch vụ (người vận hành website dùng agent viết bài là bên triển khai). Điều 11 khoản 3: bên triển khai
+    thông báo rõ khi đưa ra công cộng văn bản, âm thanh, hình ảnh, video do AI tạo / chỉnh sửa nếu có khả năng gây nhầm
+    lẫn về tính xác thực của sự kiện, nhân vật; khoản 4: âm thanh, hình ảnh, video mô phỏng ngoại hình, giọng nói người
+    thật hay tái hiện sự kiện thực tế phải gắn nhãn dễ nhận biết; khoản 5: duy trì thông tin minh bạch suốt thời gian
+    cung cấp nội dung; khoản 2: đánh dấu máy đọc là nghĩa vụ của nhà cung cấp hệ thống AI. Điều 33 bãi bỏ Chương IV
+    Luật Công nghiệp công nghệ số 71/2025/QH15 (Điều 44–45 "dấu hiệu nhận dạng" sản phẩm AI, hiệu lực 01/01/2026 — chỉ
+    áp dụng tới 28/02/2026). Điều 35: hệ thống AI đã chạy trước 01/3/2026 có 12 tháng (18 tháng với y tế, giáo dục,
+    tài chính) để tuân thủ.
+  - **Nghị định 142/2026/NĐ-CP** (ký 30/4/2026, hiệu lực 01/5/2026; Công báo số 278 ngày 18/5/2026). Điều 17: đánh
+    dấu kỹ thuật máy đọc chỉ bắt buộc với âm thanh, hình ảnh, video, không bắt buộc với văn bản; là việc của nhà cung
+    cấp hệ thống AI. Điều 18: khoản 1 thông báo như Luật Điều 11 khoản 3 (thêm "nguồn gốc nội dung"); khoản 2 nhãn với
+    âm thanh / hình ảnh / video mô phỏng người thật hay tái hiện sự kiện; khoản 3 thông báo phải rõ ràng, có trước hoặc
+    tại lúc người đọc tiếp cận, không che giấu, hợp loại nội dung, không cản trở đáng kể việc xem; khoản 4 miễn nhãn cho
+    văn bản chỉ được sửa chính tả, ngữ pháp, tóm tắt, diễn giải, dịch mà không sai lệch nội dung gốc, nội dung nội bộ,
+    nội dung thử nghiệm không công khai; khoản 5 hình thức tuỳ chọn: trên nội dung, ở tiêu đề / mô tả / chú thích, trên
+    giao diện nền tảng; khoản 7 Bộ Khoa học và Công nghệ công bố hướng dẫn kỹ thuật tham chiếu (chưa thấy bản nào lúc rà).
+  - Nguồn đã đọc: toàn văn Nghị định 142/2026/NĐ-CP trong Công báo số 278 (congbaocdn.chinhphu.vn, bản PDF có chữ ký
+    số); toàn văn Luật 134/2025/QH15 (bản Word trên luatvietnam.vn, đối chiếu bản trên hethongphapluat.com — chưa lấy
+    được bản Công báo); tin luatvietnam.vn / lsvn.vn về Điều 44 Luật 71/2025/QH15. Không thấy văn bản sửa đổi Nghị
+    định 142 hay hướng dẫn của Bộ Khoa học và Công nghệ tới ngày rà.
+  - Cách làm và chỗ chọn an toàn hơn: (1) Nhãn của mục: `none`, `ai_assisted` (AI hỗ trợ — thường thuộc trường hợp miễn
+    của Điều 18 khoản 4 điểm b), `ai_generated` (AI tạo phần lớn). Luật chỉ bắt thông báo khi nội dung "có khả năng
+    gây nhầm lẫn"; module không tự đánh giá được, nên MỌI mục `ai_generated` đều báo website phải thông báo
+    (`ai.notice_required`). Luật chọn nhãn nào phải thông báo là dữ liệu có ngày hiệu lực (`NOTICE_RULES` trong
+    `ai_label.rs`): luật đổi thì thêm dòng mới. (2) Bên gọi không phải người (`ActorKind` khác `Human` / `Support`:
+    agent qua API key hay OAuth, tài khoản dịch vụ, app) hay gọi qua tool MCP (client MCP là AI dù dùng API key loại
+    người): mục tạo mang `ai_generated`; sửa tiêu đề / slug / tóm tắt / thân bài / SEO nâng nhãn lên `ai_generated`;
+    bản dịch giữ ít nhất nhãn của mục gốc. (3) Nhãn chỉ một NGƯỜI có `content.publish` hạ được (agent không bao giờ),
+    mỗi lần đổi có event `content.entry_ai_label_changed` (lưu vết cho kiểm tra, Nghị định 142 Điều 16 khoản 2 điểm c).
+    (4) Luật không bắt người duyệt trước khi đăng, nhưng việc đánh giá "có gây nhầm lẫn" và nhãn ảnh / video mô phỏng
+    người thật là trách nhiệm của bên triển khai, cần người chịu trách nhiệm: mục `ai_generated` chỉ một người đăng
+    được (agent có `content.publish` cũng nhận 409 `content.ai_review_required`), agent gửi duyệt
+    (`request-review`); người đăng là người duyệt, bản đã đăng mang `ai_reviewed`. Mục `ai_assisted` agent có
+    `content.publish` đăng được. (5) Nhãn đi cùng bản đã đăng (`content_published`) và chỉ đổi khi đăng lại, nên được
+    duy trì suốt thời gian đăng (Luật Điều 11 khoản 5).
+  - `content.write_own` / `content.delete_own` cho agent: chỉ mục do CHÍNH bên gọi tạo — cùng tài khoản, cùng khoá API
+    (hay cùng không có), cùng loại bên gọi; mục tạo trước m0012 không ai "sở hữu" theo nghĩa này. Các client OAuth và
+    phiên MCP đăng nhập của cùng một tài khoản đều không có khoá nên "sở hữu" mục của nhau (vẫn trong một tài khoản).
+    `write_own`: tạo nháp (không đặt dưới trang cha — cần `content.write`), sửa tiêu đề / slug / tóm tắt / thân bài,
+    đặt (nâng) nhãn, gửi / rút duyệt; việc khác (SEO, chuyên mục, tác giả, bản dịch, phiên bản, chuyển trang) vẫn cần
+    `content.write`. Chỉ một NGƯỜI có `content.publish` từ chối được yêu cầu duyệt, và chỉ người đăng mới làm yêu cầu
+    xong. `delete_own`: chỉ mục không đang đăng (gỡ bài khỏi website
+    cần `content.publish`); không đánh dấu `Destructive` vì chỉ xoá nháp của chính mình và API key không xác nhận lại được.
+    Kiểm ở service (REST và MCP cùng đường); sai: 403 `permission_denied`.
+  - `content.publish_own` (`publish_own.rs`): người viết tự đăng, gỡ, lưu trữ, khôi phục và đặt / huỷ lịch cho mục do chính
+    mình tạo, không cần `content.publish`. Mọi rào khác của việc đăng giữ nguyên (phạm vi website, `If-Match`, ẩn vì pháp lý,
+    ảnh công khai, kiểm lại quyền lúc lịch chạy).
+    - **Ai là người tạo:** cùng nghĩa với hai quyền `_own` trên, ghi lúc tạo dòng mục và không bao giờ đổi. Bản dịch thuộc
+      người TẠO bản dịch, không thuộc người viết bản gốc. Chuyển mục sang website khác không đổi người tạo, nhưng họ cần
+      quyền ở website mới. Module không có lệnh nhân bản: chép tay thành bài mới thì người tạo bài mới là chủ; khôi phục phiên
+      bản cũ, hay người khác sửa hộ, không đổi chủ. Không có lệnh chuyển tay cho người khác: cần thì người có
+      `content.publish` đăng thay. Mục tạo qua khoá API hay MCP không thuộc người đó khi họ đăng nhập, và ngược lại. Tài
+      khoản bị xoá, mục tạo trước m0012: không còn ai là chủ.
+    - **Nhãn AI:** mục `ai_generated` vẫn cần một NGƯỜI có `content.publish` (người viết không tự duyệt bài mình: đăng thì
+      409 `content.ai_review_required`, hẹn lịch đăng bị từ chối ngay). Mục `ai_assisted` tự đăng được nhưng `reviewed` là
+      `false`, yêu cầu duyệt đang chờ vẫn chờ.
+    - **Không động tới bài của người khác:** đăng lại trang với slug mới mà trang con đang đăng phải đổi địa chỉ thì 403
+      `content.publish_own_moves_subpages`. Đăng trang vào địa chỉ của một bài viết đang đăng (website đặt bài ở gốc, trang thắng) thì 403
+      `content.publish_own_hides_post`, xét bài của mọi website trong khách. Đăng vào địa chỉ CŨ của bài người khác (chỉ còn chuyển hướng tự động ở đó)
+      thì được, và chuyển hướng ở địa chỉ đó mất: link cũ của bài kia mở ra bài mới. Đổi chuyên mục / thẻ / tác giả của bài đang đăng, chuyển trang hay website của bài
+      đang đăng, gỡ ẩn kèm đăng, hạ nhãn AI vẫn cần `content.publish`.
+    - Biên tập viên gỡ bài thì tác giả có quyền này đăng lại được: muốn chặn thì rút quyền, hay ẩn bài nếu là lý do pháp lý.
+      Tác giả cũng huỷ được lịch người khác hẹn trên bài của mình.
+  - Nghĩa vụ của người vận hành website (chủ dự án cần biết, ghi vào hướng dẫn cho khách): website phải hiện thông báo
+    "nội dung do AI tạo" khi `ai.notice_required` là `true` — rõ ràng, trước hoặc tại chỗ người đọc thấy nội dung (trên
+    bài, ở tiêu đề / mô tả / chú thích, hay trên giao diện trang), cả trong danh sách bài; ảnh / video do AI tạo mô phỏng
+    người thật hay tái hiện sự kiện thật phải có nhãn riêng — module mới gắn nhãn theo mục, chưa theo từng ảnh: biên
+    tập viên đặt nhãn `ai_generated` cho mục và ghi chú thích ảnh. Hệ thống AI đã chạy trước 01/3/2026 phải tuân thủ
+    trước 01/3/2027.
+  - Còn hở (ghi để làm sau): lịch đăng do agent hẹn cho mục `ai_generated` được nhận rồi mới hỏng lúc chạy
+    (`content.ai_review_required` trong `error_code`); lệnh agent được người duyệt qua lớp duyệt của core vẫn tính là
+    agent (core chưa có hàm ổn định cho biết lệnh đã được duyệt); tài khoản dịch vụ, app, SCIM cũng bị coi như agent
+    (gắn nhãn `ai_generated`) — chọn thừa hơn thiếu; một người có `content.manage` xoá thứ mang nhãn (hồ sơ, một ngôn
+    ngữ của chuyên mục, bài) rồi tạo lại bằng đúng chữ đó thì chữ mới không có nhãn: module không biết nguồn gốc chữ một
+    người gửi lên.
+  - **Hồ sơ tác giả và chữ của chuyên mục / thẻ cũng mang nhãn AI** (m0021, `ai_label::live_label`; do AI áp dụng
+    22/12/2026 theo đúng căn cứ đã rà ở trên: Luật 134/2025/QH15 Điều 11 khoản 3 và 5, Nghị định 142/2026/NĐ-CP Điều 18
+    khoản 1, 3, 5 — không rà thêm văn bản mới). Hai thứ này hiện NGAY trên website, không có bản nháp, nên:
+    - Nhãn nằm trên chính dòng: `content_author.ai_label`; với chuyên mục / thẻ là `content_term_text.ai_label`, mỗi ngôn
+      ngữ một nhãn (như bài viết mỗi ngôn ngữ một mục) — agent dịch thêm tiếng Anh không làm bản tiếng Việt của người viết
+      bị gắn nhãn. Dòng có trước m0021: `none`.
+    - Cùng luật với bài: bên gọi không phải người, hay gọi qua MCP, mà ghi nội dung người đọc thấy (tên, slug, giới thiệu,
+      ảnh; tên / slug / mô tả của ngôn ngữ gửi lên) thì nhãn thành `ai_generated`; chỉ đổi tài khoản liên kết hay vị trí
+      trong cây thì không. Nâng: ai sửa được là được. Hạ: một NGƯỜI có `content.publish` ở nút của dòng, không thì 403
+      `content.ai_label_locked`. Người sửa chữ mà không nêu nhãn thì nhãn giữ nguyên.
+    - Đặt nhãn bằng trường `ai_label` của lệnh tạo / sửa sẵn có (không thêm endpoint riêng như bài): chữ và nhãn đổi cùng
+      một lần, cùng `If-Match`. Tool MCP không có trường này (ghi qua MCP luôn là `ai_generated`). Event
+      `content.author_*`, `content.term_*` mang nhãn trước / sau, để lưu vết việc hạ nhãn.
+    - Endpoint công khai trả `ai` cùng dạng với bài ở mọi chỗ có hồ sơ tác giả (kèm bài, danh sách, trang tác giả) và ở
+      trang chuyên mục / thẻ; `reviewed` luôn `false` vì không có bước duyệt. KHÔNG chặn agent có `content.manage` ghi
+      thẳng: luật đòi thông báo chứ không đòi duyệt, và thông báo đi cùng ngay. Nghĩa vụ của website như với bài: hiện
+      thông báo ở nơi hiện giới thiệu, ảnh tác giả hay mô tả chuyên mục khi `ai.notice_required` là `true`.
+    - Tên chuyên mục / thẻ đứng một mình (nhãn trên bài, menu, feed) và tên tác giả trong feed không kèm nhãn: vài chữ phân
+      loại, không có khả năng gây nhầm lẫn về sự kiện hay nhân vật (điều kiện của Điều 11 khoản 3).
+    - Bản xuất dữ liệu cá nhân của tác giả có thêm nhãn.
+  - Nhãn AI ngoài endpoint JSON (do AI rà 21/12/2026, cùng căn cứ trên): xem trước bản nháp (`/public/preview`) trả
+    `ai` cùng dạng endpoint công khai (`reviewed` luôn `false`: người duyệt bằng cách đăng), để trang xem trước hiện đúng
+    thông báo sẽ có. Feed Atom (`feed.rs`) được trình đọc feed hiển thị NGOÀI website, nên module tự đặt thông báo vào
+    feed theo ba lớp: (1) `<category scheme="urn:autoxide:content:ai-label" term="<nhãn>" label="<chữ thông báo>">` —
+    phần tử chuẩn RFC 4287 mục 4.2.2, trình đọc nào cũng giữ, nhiều trình đọc hiện `label`; `scheme` riêng để không lẫn
+    với chuyên mục / thẻ; (2) phần tử mở rộng `<ai:disclosure label reviewed notice_required>` ở namespace riêng
+    `urn:autoxide:content:ai` (RFC 4287 mục 6.4 "structured extension": trình đọc không hiểu thì bỏ qua, không làm hỏng
+    feed) cho máy đọc, cùng ý nghĩa với `ai` của endpoint công khai; (3) khi phải thông báo, `<summary>` mở đầu bằng chữ
+    thông báo (có `<summary>` cả khi bài không có tóm tắt) — trình đọc nào cũng hiện tóm tắt, đáp ứng "rõ ràng, trước
+    hoặc tại lúc tiếp cận" và "ở tiêu đề / mô tả / chú thích" của Nghị định 142/2026 Điều 18 khoản 3, 5. Không sửa
+    tiêu đề (giữ tiêu đề người viết đặt, tránh lặp chữ khi website đã tự hiện nhãn). Chữ thông báo cố định trong code
+    (`ai_label::notice_text`: tiếng Việt khi ngôn ngữ chính `vi`, còn lại tiếng Anh), không lấy từ dữ liệu người dùng;
+    vẫn đi qua bộ thoát XML như mọi chữ.
+- Tìm kiếm bài (C18, `search.rs`, m0019): `q` trên `GET /entries`, `GET /public/entries` và tool `list_entries`; khớp
+  "chứa" trên tiêu đề + tóm tắt, không phân biệt hoa thường và dấu tiếng Việt (cả `đ` → `d`, dấu gõ rời NFD).
+  - Chạy y hệt trên SQLite và Postgres: cột `search_folded` (tiêu đề và tóm tắt đã bỏ dấu / viết thường / gộp khoảng
+    trắng, ngăn bằng xuống dòng để không khớp vắt qua hai trường) tính trong ứng dụng, ghi cùng câu `INSERT` / `UPDATE`
+    mỗi lần ghi tiêu đề / tóm tắt (tạo, sửa, khôi phục phiên bản — đi qua sửa —, bản dịch); bản đã đăng
+    (`content_published`) chép cột lúc đăng, nên tìm công khai chỉ thấy chữ ĐÃ ĐĂNG. Lọc bằng `Col::contains_verbatim`
+    của kernel (`LIKE '%…%' ESCAPE '\'`, `%` `_` `\` trong `q` là chữ thường). Không dùng `LOWER` của database (SQLite
+    chỉ hạ ASCII), `unaccent`, FTS5, `tsvector`. Bước dữ liệu m0019 điền cột cho dữ liệu cũ theo lô 500 dòng.
+  - `q` tối đa 100 ký tự (422 trường `q`); trống / chỉ khoảng trắng / chỉ dấu rời: không lọc. Giữ keyset và mọi bộ lọc
+    hiện có; không thêm câu SQL (lọc nằm trong câu trang).
+  - Không tìm thân bài: thân tới 512 KiB mỗi mục, `LIKE '%…%'` không dùng được index nên phải đọc cả cột của mọi dòng
+    index danh sách duyệt — nặng gấp trăm lần tiêu đề + tóm tắt, và cột thân bài chép thêm sẽ nhân đôi dung lượng. Tiêu
+    đề + tóm tắt đủ cho ô tìm của trang quản trị và website lúc này.
+  - Không index cho `q`: tìm "chứa" không dùng được B-tree; câu đi theo index keyset của danh sách và lọc thêm từng
+    dòng. Ổn với vài nghìn mục mỗi khách. Cần tìm kiếm toàn văn thật (đề xuất core đưa `unstable::search::TextSearch`
+    — chỉ mục từ, xếp hạng, keyset, chạy cả hai database — thành API ổn định) khi một trong các điều: khách có trên
+    khoảng 20 nghìn mục hay đo thấy trang tìm chậm (trên 200 ms); cần tìm trong thân bài; cần xếp theo độ khớp thay vì
+    ngày; cần tìm theo đầu từ / nhiều từ không liền nhau. Hiện chưa cần; danh sách ứng viên ở `docs/CORE-REQUESTS.md`
+    giữ "tìm kiếm toàn văn".
+- **Ẩn vì lý do pháp lý — 451** (m0024, `restrictions.rs`, `api/takedown_law.rs`, `restrictions_http.rs`; do phiên điều phối giao, 22/12/2026):
+  - **Lớp phủ, không phải trạng thái đăng mới.** Bản đã đăng nằm nguyên với cờ `restricted` (chép trên `content_entry`, `content_published`), sổ
+    ở `content_restriction`. Vì vậy địa chỉ vẫn giữ chỗ, trang con của trang bị ẩn vẫn chạy (gỡ thường thì bị luật "cha đã đăng" chặn), và gỡ
+    ẩn là hiện lại đúng bản cũ. Một mục mang được nhiều lệnh ẩn: gỡ hết mới hiện. Mọi truy vấn công khai trên bản đã đăng phải thêm
+    `restrictions::shown()`; cờ nằm cuối index `content_published_shown_idx` để sitemap, trang chuyên mục / thẻ, trang tác giả vẫn chỉ đi trong index.
+  - **Người đọc:** 451 `content.public_restricted` ở địa chỉ hiện tại, ở địa chỉ cũ có chuyển hướng tự động (kể cả khi mục được gỡ trong lúc ẩn) và ở
+    link xem trước đã phát; câu trả lời không nói lý do, cơ quan, tiêu đề. Vắng mặt ở danh sách, tìm kiếm, trang chuyên mục / tác giả, sitemap, feed,
+    hreflang, `published_entries` (menu, bình luận). Website không thấy nút của mục: vẫn 404. Chuyển hướng TAY trỏ tới bài bị ẩn vẫn trả đích,
+    và địa chỉ đích trả 451. Module không có bộ nhớ đệm bài. CDN được phép phát bản cũ tối đa 60 giây (`AUTOXIDE_HTTP_PUBLIC_CACHE_SECONDS`) rồi thêm 300 giây trong lúc hỏi lại
+    (`stale-while-revalidate` của core); menu giữ thêm tối đa `APP_MENUS_PUBLIC_CACHE_SECONDS`. Muốn mất ngay thì website xoá cache khi nhận event
+    `content.entry_restricted` (mang địa chỉ đã đăng). RFC 7725 khuyên nêu chi tiết yêu cầu và header `Link: rel="blocked-by"`: cố ý không theo, để
+    không lộ yêu cầu của cơ quan hay người khiếu nại.
+  - **Đang ẩn thì không** đăng, xoá, chuyển nút, dịch, phát link xem trước (409 `content.entry_restricted`). Sửa nháp, gỡ, lưu trữ, chuyển trang
+    được: không đưa nội dung trở lại. Lịch đăng đang chờ bị huỷ, lịch gỡ giữ nguyên. Địa chỉ đang đăng và các địa chỉ cũ của mục đang ẩn
+    bị giữ (`restrictions_hold.rs`, so theo địa chỉ đầy đủ, qua cả trang, bài viết và hai phạm vi chuyển hướng): không đăng mục khác, không đặt / sửa / xoá chuyển
+    hướng ở đó được, và chính mục đó không rời đi nếu làm lộ một chuyển hướng tay đang bị nó che. Chuyển hướng tay đặt ở địa chỉ cũ từ TRƯỚC lúc ẩn vẫn thắng. Không chặn được việc chép chữ sang một bài mới ở địa chỉ khác.
+  - **Khắc phục:** `lift-and-publish` gỡ ẩn và đăng bản nháp đã sửa trong một transaction, nên bản vi phạm không hiện lại. Tách endpoint với `lift` vì
+    đăng là biên tập thường, không được chạy khi khách chỉ đọc.
+  - **Quyền:** `content.restrictions.manage` (ẩn) tách khỏi `content.publish`; `content.restrictions.lift` (gỡ ẩn, xoá bản gốc) là quyền riêng, mức rủi ro cao. Đọc sổ:
+    một trong hai. Mọi việc cần thêm `content.read`, vì sổ mang nguyên văn bài. Agent gỡ ẩn hay xoá bản gốc phải có người duyệt (REST `approval = "agent"`, tool
+    MCP từ chối và chỉ sang REST), và phải nêu phiên bản mục ở `?version=` vì lần duyệt của core không gắn `If-Match`. Còn hở như mọi module: client MCP dùng API
+    key loại `human` được core coi là người. Ẩn và gỡ ẩn chạy khi khách chỉ đọc hay nút đang khoá.
+  - **Gỡ ẩn** phải có lý do; lệnh theo yêu cầu của cơ quan phải thêm căn cứ được hiện lại (`lift_basis`).
+  - **Sổ** giữ nguồn, căn cứ, cơ quan, kênh nhận, số văn bản, giờ nhận, hạn, ai ẩn / gỡ và lúc nào, nguyên văn bản đang đăng lúc ẩn. Sống lâu hơn mục, giữ
+    24 tháng sau khi gỡ ẩn rồi job `content.clean_restrictions` xoá; ID người làm ở lại cả khi tài khoản bị xoá, tới hết hạn đó. Event mang ID, nguồn, loại, hạn và địa chỉ
+    đã đăng (để xoá cache); căn cứ, cơ quan, lý do, ghi chú không ra webhook / nhật ký. `POST /restrictions/{id}/erase-content` xoá hẳn bản gốc trước hạn cho người có quyền
+    đòi huỷ bỏ: chỉ sau khi đã gỡ ẩn (trước đó là chứng cứ), phải nêu lý do, sổ ghi ai xoá. Địa chỉ trong event đã phát thì không thu lại được.
+  - **Lùi m0024** gỡ hẳn các mục đang ẩn khỏi website (bản cũ không biết cờ nên sẽ hiện lại chúng) và mất sổ: xuất sổ ra trước. Trang con đang đăng của một trang
+    bị gỡ như vậy vẫn đọc được, nhưng phải đăng lại trang cha trước khi đăng lại trang con.
+  - **Ảnh của bài bị ẩn** thôi mở được bằng địa chỉ riêng (mục "Đóng ảnh theo bản ghi"); câu trả lời của lệnh ẩn nêu ảnh nào vẫn mở (`visible_images`) để người
+    xử lý ẩn nốt bài kia hay đổi file thành riêng tư. Bài bị ẩn hay lưu trữ từ TRƯỚC bản này: ảnh vẫn mở, đóng tay như trước (`DELETE /files/{id}/public`, sổ liệt kê
+    `image_ids`).
+  - **Chưa làm / việc của người vận hành:** sổ chỉ giữ ID ảnh, bài bỏ ảnh rồi thì file có thể bị xoá theo người tải lên, cần làm chứng cứ thì tải về; bản dịch là mục riêng, phải ẩn từng bản
+    (câu trả lời của lệnh ẩn nêu bản dịch còn hiện, `visible_translations`); chưa có hàng việc "yêu cầu chưa xử lý" (ẩn là ghi luôn), báo kết quả
+    cho cơ quan và báo người khiếu nại làm ngoài hệ thống. Banner, chuyên mục, hồ sơ tác giả vi phạm: sửa hay tắt trực tiếp, không có 451.
+  - **Căn cứ (do AI rà 22/12/2026).** Đọc nguyên văn ở bản Công báo hoặc bản ký số trên datafiles.chinhphu.vn, trừ chỗ ghi "suy luận". NĐ 147/2024, 333/2026,
+    330/2026, 356/2025, Luật 116/2025, 91/2025: link ở mục `engage`.
+
+    | Văn bản, điều (hiệu lực) | Nội dung | Module phải làm |
+    | --- | --- | --- |
+    | NĐ 147/2024 Điều 20, Điều 24 khoản 4 (25/12/2024) | MỌI trang thông tin điện tử (cả trang nội bộ của doanh nghiệp) phải ngăn chặn, gỡ bỏ chậm nhất 24 giờ từ khi cơ quan có thẩm quyền yêu cầu "bằng điện thoại, văn bản hoặc qua phương tiện điện tử". Biện pháp ngăn chặn chỉ được gỡ sau khi vi phạm đã được xử lý theo yêu cầu của cơ quan (câu này nói về biện pháp kỹ thuật của cơ quan; lấy làm chuẩn cho việc hiện lại) | Căn cứ chính. Gỡ ẩn phải có `lift_basis`. Ghi cơ quan (bắt buộc), kênh nhận, số văn bản (không bắt buộc vì có thể gọi điện), giờ nhận, hạn tính sẵn |
+    | Luật 116/2025/QH15 Điều 14 khoản 1, 4 (01/7/2026); NĐ 333/2026 Điều 11 khoản 2 điểm b (19/8/2026) | Người soạn thảo, đăng tải và chủ quản hệ thống thông tin phải gỡ khi lực lượng chuyên trách yêu cầu; không nêu số giờ | Dùng hạn 24 giờ ở trên |
+    | Luật 116/2025 Điều 25 khoản 2 điểm b; NĐ 333/2026 Điều 16 khoản 4 điểm b | Doanh nghiệp cung cấp dịch vụ trên mạng: 24 giờ, 06 giờ khi khẩn cấp đe doạ an ninh quốc gia. Website tự đăng bài có thuộc nhóm này không thì luật không nói rõ | Cờ `urgent` = 6 giờ, áp cho mọi website |
+    | NĐ 147/2024 Điều 34 khoản 4 (trang tổng hợp), Điều 35 khoản 5, 8 (mạng xã hội) | Tự phát hiện: 24 giờ (cả hai loại trang). Khiếu nại của người dùng: 48 giờ (chỉ mạng xã hội). Không buộc trang nội bộ | Lấy làm hạn NỘI BỘ cho mọi website |
+    | [Bộ luật Dân sự](https://congbao.chinhphu.vn/van-ban/luat-so-91-2015-qh13-18397.htm) Điều 34 khoản 3, 5 (01/01/2017) | Thông tin xâm phạm danh dự phải được gỡ, cải chính ở chính nơi đăng; bản cất giữ phải được huỷ bỏ; không nêu thời hạn | Loại `defamation`; có lệnh xoá hẳn bản gốc |
+    | [Luật SHTT hợp nhất](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/10/160-vbhn-vpqh.signed.pdf) Điều 198b (01/4/2026); [NĐ 17/2023 hợp nhất](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/9/6154-vbhn-bvhttdl.signed.pdf) Điều 110–114 | Quy trình gỡ 72 giờ, phản đối, khôi phục cho bên lưu trữ nội dung DO NGƯỜI DÙNG đưa lên | Suy luận: không buộc website tự đăng bài, nên không tự khôi phục; loại `intellectual_property`, hạn 48 giờ như mọi khiếu nại |
+    | Luật 91/2025/QH15 Điều 14, 16; NĐ 356/2025 Điều 5 khoản 4 (01/01/2026) | Đăng trên website là công khai dữ liệu cá nhân; yêu cầu xoá: phản hồi 02 ngày làm việc, xong trong 20 ngày | Loại `privacy`: ẩn trước, sửa hay xoá sau; sổ yêu cầu ở `privacy` của core |
+    | [Luật TMĐT 122/2025/QH15](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/27/122signed-17694826033991158478619.pdf) Điều 15, 16 và [NĐ 248/2026](https://congbaocdn.chinhphu.vn/180507251028987904/2026/7/18/469983-1784195076_v1_1784336573_signed.pdf) (01/7/2026); [NĐ 342/2025](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/22/342cpsigned-1769065009231106015785.pdf) Điều 18 khoản 2 (15/02/2026) | Thông tin hàng hoá vi phạm, quảng cáo vi phạm: gỡ trong 24 giờ khi cơ quan yêu cầu | Cùng hạn 24 giờ |
+    | NĐ 333/2026 Điều 16 khoản 6, Điều 20 khoản 3 | Giữ nhật ký xử lý thông tin được đăng tải ít nhất 12 tháng | Giữ sổ 24 tháng (chọn cho khớp `engage`); không cho xoá mục đang bị ẩn |
+    | NĐ 330/2026 Điều 12, 29, 32 (19/8/2026; mức cá nhân, tổ chức gấp đôi) | Trang không gỡ khi cơ quan yêu cầu: 20–30 triệu, có thể đình chỉ 01–03 tháng; chủ quản hệ thống không xoá: 25–50; doanh nghiệp dịch vụ mạng quá hạn: 50–70 | Hạn nằm trong sổ (`due_at`) |
+
+    [Luật Báo chí 126/2025/QH15](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/26/l126signed-17694142428611017432254.pdf) Điều 34–36 chỉ buộc cơ quan báo chí. Không tìm
+    thấy quy định bắt báo lý do cho người đọc, hay cấm nói có yêu cầu gỡ: chọn không nói. Không thấy văn bản 11–12/2026 nào sửa các văn bản trên (Công báo tới số 438, danh
+    sách của Chính phủ tới 447); NĐ 444/2026 là bản quét nên chưa đọc được, tên các số 408, 446 chưa thấy, vbpl.vn không vào được từ môi trường này.
+
+- **Thông báo** (`notice.rs`, 24/12/2026; qua `notifications` "nếu có", hộp thư ứng dụng và email): `content.reviews_waiting` (bài chờ duyệt) và `content.schedules_failed` (lịch đăng / gỡ không chạy được). Không nêu tiêu đề, không nêu số lượng.
+  - **Gộp không cần bảng:** việc đầu tiên trong một khung (1 giờ với bài chờ duyệt, 10 phút với lịch hỏng) xếp một job chạy một phút sau khi hết khung; khoá của job là khung đó nên tối đa một lượt báo mỗi khung mỗi loại. Nhịp một giờ: (chủ dự án, 24/12/2026)
+  - **Người nhận:** người giữ `content.publish`; một nút hay nhiều nút có việc, và giới hạn khi nhiều nút: như `engage`. Ai lúc hẹn không giữ `content.publish` (chỉ có `publish_own`) thì nhận tin riêng khi lịch của mình hỏng.
+  - Vẫn báo khi gói của khách chỉ đọc. Tách khách: lượt báo đang chờ ở lại khách cũ.
+  - **Trang quản trị phải có** `/content/reviews` và `/content/schedules?status=failed`.
+- **Nhập / xuất CSV** (`sheets.rs`, 24/12/2026): `GET /entries/export`, `POST /entries/import`, `GET /terms/export`, `POST /terms/import`, và bốn tool MCP.
+  - Không dùng khung nhập của core (lý do và điều kiện chuyển sang: mục "Sáu thứ phủ đủ"). **Một transaction cho cả file,** tối đa 500 dòng và 10 MiB; có dòng sai thì không ghi gì, lỗi `lines.<dòng>.<cột>`, tối đa 100 lỗi. Chạy thử là ghi thật rồi bỏ.
+  - **Khớp dòng:** bài và trang theo (loại, ngôn ngữ, slug); chuyên mục và thẻ theo khoá, mỗi ngôn ngữ một dòng. Khoá là slug ở ngôn ngữ mặc định; thứ chưa có tên ở ngôn ngữ đó thì `en:<slug>`, vì slug chỉ duy nhất trong một ngôn ngữ. Ô trống giữ nguyên, nên file không xoá được giá trị nào. Nhập lại cùng file không đổi gì, không có event.
+  - File không đăng, không gỡ, không đổi slug đã có, không dời trang, không chuyển nút; mục mới luôn là nháp, cột `status` bị bỏ qua khi nhập. Dời chuyên mục bằng cột `parent` thì được. Chữ của chuyên mục, thẻ và việc gắn chúng vào bài đang đăng có hiệu lực ngay, đúng quyền như REST.
+  - Cột `version` như `If-Match`: chỉ dòng thật sự đổi gì mới bị từ chối (`stale`). Có chữ `v` đứng trước để bảng tính không lưu thành `1.79E+15`. Sang khách khác thì xoá cột `org_id` và `version`. File chuyên mục không có cột này nên ghi đè.
+  - Mục của nhánh khác bị từ chối trước mọi so sánh, cùng một câu, để không đoán được nội dung; chuyên mục, thẻ, trang cha của nhánh khác báo y như không có.
+  - `body` là JSON như REST, hay chữ thường (mỗi dòng một đoạn); cả hai qua đúng bộ kiểm thân bài. Ô chắc chắn quá trần, dòng quá số cột: từ chối trước khi dựng gì, vì dữ liệu dựng ra tốn bộ nhớ gấp nhiều lần chữ trong file. Bảng tính cắt ô ở 32.767 ký tự: ô JSON bị cắt thì dòng báo lỗi, ô chữ thường bị cắt thì không phát hiện được.
+  - Nội dung do agent nhập mang nhãn `ai_generated`. Mỗi mục nhập phát đúng các event mà bộ quét nội dung nghe.
+  - **Xuất:** đọc từng lô 50 mục, tối đa 5.000 dòng và 8 MiB (tool MCP: 200 KiB), quá thì 409 `content.export_too_large`. File xuất quá 500 dòng thì chia nhỏ trước khi nhập lại. SEO, ảnh, tác giả, nhóm bản dịch không vào file.
+
+## Module `menus`
+
+- **Tách / gộp khách:** menu theo nút của nó, mục theo menu, ảnh ô nổi bật theo menu. Mục trỏ tới bài hay chuyên mục ở lại khách cũ thì website bỏ qua, như
+  khi bài bị gỡ.
+- **Mục trỏ tới hàng hoá (K13, m0006, `catalog_pages.rs`):** `catalog: {kind, id}` với `kind` là `product`, `category`, `brand`, `collection`; lưu `catalog_kind` + `catalog_id`, chỉ ID. Nhãn để trống thì
+  lấy tên hiện tại.
+  - `catalog` là module "nếu có" (`Manifest::optional`, core 0.5.0): không cài thì mọi thứ khác chạy như thường, tạo mục như vậy trả `unsupported`, mục có sẵn khuất trên website. Chiều phụ thuộc: `menus` → `catalog` → `content`,
+    `menus` → `content`; không module nào gọi ngược.
+  - **Công khai:** một lần hỏi `Catalog::public_pages` cho cả menu, theo website đang hỏi. Luật "đang hiện" là đúng các điều kiện của trang công khai trong `catalog`, không chép lại ở đây: ẩn, ẩn vì lý do pháp lý, danh mục cha ẩn, nháp, ngừng bán, thùng rác,
+    ngoài khung giờ, thiếu chữ ở ngôn ngữ của menu, của nhánh khác thì mục mất kèm mục con, và câu trả lời không để lại tên hay ID. Sản phẩm phải ĐANG BÁN như ở danh sách: hàng ngừng bán còn trang riêng nhưng menu không mời mua nó.
+  - **Lúc chọn** (`Catalog::linkable_pages`): của nút menu hay nút trên nó, VÀ người sửa có `catalog.read` ở nút của thứ đó, hoặc website của nút menu đang hiện nó (ai cũng xem được rồi: chi nhánh chọn được danh mục chung). Mọi trường hợp khác
+    báo cùng một câu `not_found`, để không dò được hàng của nhánh khác hay hàng chưa mở bán.
+  - Khoá bộ nhớ đệm có thêm khoá website: hai website cùng nút có thể khác tiền tố của `catalog`. Hạn cache chỉ tính trên mục đang hiện, để không lộ giờ badge của mục đang bị giấu.
+  - Danh mục hàng chưa có "tự liệt kê danh mục con" như `auto_children` của chuyên mục: chưa ai cần, thêm khi có yêu cầu.
+- **Xoá bộ nhớ đệm theo event** (`forget.rs`): bài, trang, chuyên mục, hàng hoá, cài đặt đổi thì menu của khách được dựng lại; giao lại event chỉ xoá lần nữa. Event tới MỘT tiến trình, nên các tiến trình khác vẫn chờ hết
+  `APP_MENUS_PUBLIC_CACHE_SECONDS`. Bộ sưu tập hết giờ thì bản đang giữ hết hạn đúng lúc đó, cả ở CDN; bộ sắp mở thì hiện sau tối đa một thời hạn (không đưa giờ mở vào hạn cache: đó là thứ chưa công khai).
+- **Giữ ảnh ô nổi bật** (`pictures.rs`): file gắn vào `menus.menu:<id>` sau mỗi lần ghi menu, bằng quyền người ghi; không gắn được thì menu vẫn lưu và lần
+  ghi sau thử lại. Nhờ vậy ảnh không mất theo tài khoản người tải lên và đi theo menu khi tách khách. Bỏ ảnh hay xoá menu chỉ gỡ liên kết, không đóng
+  file: ảnh lấy từ thư viện, nơi khác có thể đang dùng mà không gắn.
+- **Nhiều website theo nút tổ chức (M9, m0005, `scope.rs`, đi cùng `content` C16):**
+  - `menus_menu.org_id` (gốc = cả khách, như `content`; menu cũ về gốc trong m0005); mục đi theo menu. Menu duy nhất
+    theo (khách, nút, vị trí, ngôn ngữ): mỗi website một `header`. Index `(tenant_id, org_id, id)` cho danh sách.
+  - Permission `menus.*` thành `ScopedPermission`: handler chốt sớm `may_attempt`, service kiểm nút của menu (đọc
+    `require_at`, ghi đọc menu TRONG transaction rồi `require_write_at` trước khi khoá / kiểm phiên bản), danh sách
+    `principal.scope`; REST và MCP cùng service. Ngoài phạm vi đọc: 404 `menus.menu_not_found`; đọc được mà không ghi
+    được: 403. Tạo menu: `org_id` hay nút duy nhất người gọi được ghi.
+  - Mục chỉ trỏ tới bài / chuyên mục của nút menu hay nút trên nó (website của menu thấy được), hỏi `content` qua
+    `Content::entry_unit` và `TermInfo.org_id`; của nhánh khác báo như không có.
+  - Công khai: `?site=<khoá>` (cùng cài đặt `content.sites`, tra qua `Content::site`) → menu của nút website, không có
+    thì của nút trên gần nhất (gốc cuối cùng); trong một nút, ngôn ngữ hỏi trước ngôn ngữ mặc định (một câu SQL cho mọi
+    ứng viên). Mục trỏ tới bài / chuyên mục (cả chuyên mục con tự liệt kê) website không thấy bị bỏ. Chuyên mục con
+    lọc theo nút của website, và chỉ lấy chuyên mục có bài đang đăng website thấy được trong cây con của nó, NGAY trong `content`
+    (`Content::children_of_categories_in`), trước giới hạn `auto_children`: con của website khác hay chuyên mục trống không chiếm chỗ.
+    Mục trỏ THẲNG một chuyên mục trống vẫn hiện: người sửa menu tự chọn. Không gửi `site`: theo nút của tên miền (luật ở `content` C16), không thì menu của nút gốc như trước. Khoá lạ / sai dạng: 404 `menus.site_not_found`.
+  - Bộ nhớ đệm M7 khoá theo (khách, chuỗi nút ĐÃ TRA của website và cách nó ghép địa chỉ, vị trí, ngôn ngữ ứng viên): website được tra trước bộ
+    nhớ đệm (cài đặt có cache của core, tra cây một câu theo index), nên đổi `content.sites` hay đổi cây tổ chức có hiệu
+    lực ngay, hai website không dùng chung bản; không `site` có khoá riêng. Ghi menu vẫn xoá mọi khoá của khách. Lỗi
+    (website lạ / sai dạng) không cất; số khoá vẫn có trần. Khoá sai dạng (cả rỗng): 400 `menus.site_invalid`, không
+    phản chiếu giá trị.
+  - Không gửi `site`: mục của menu gốc không lọc theo nhánh (như `content`: không `site` là cả khách) — mục tạo trước
+    M9 có thể trỏ tới bài của một nhánh vẫn hiện; gửi `site` thì luôn lọc. Đích của mục được kiểm ngoài transaction
+    ghi (hỏi module khác, không chung transaction được); chiều công khai có `site` lọc lại nên không lộ.
+
+- Một menu (`menus_menu`) duy nhất theo (khách, nút tổ chức, `location`, `locale`; nút từ M9); mục (`menus_item`) lưu cây bằng `parent_id` +
+  `position`, tối đa 4 cấp và 200 mục. Mọi giới hạn kiểm trong bộ nhớ (`tree.rs`) trên cây vừa đọc, sau khi khoá menu.
+- Phiên bản (`ETag`) là của cả menu: sửa menu hay bất kỳ mục nào đều đổi `menus_menu.updated_at`, và mọi lệnh sửa mục
+  mở đầu bằng `UPDATE … SET updated_at` (kèm `If-Match`) — vừa kiểm phiên bản, vừa giữ khoá dòng trên PostgreSQL để
+  các lệnh cùng menu chạy nối tiếp (SQLite: transaction ghi đã khoá cả database). Nhờ vậy giới hạn số mục / cấp và
+  số thứ tự không bao giờ tính trên dữ liệu cũ. Sửa mục cũng bắt buộc `If-Match` (thiếu: 428).
+- Link của mục chỉ nhận danh sách cho phép: `http://` / `https://` kèm host ASCII (không `user@`), hay đường dẫn một
+  `/`. Mọi scheme khác (`javascript:`, `data:`, `vbscript:`, `mailto:`…), `//host`, `\`, khoảng trắng, ký tự điều
+  khiển, `<>"` bị chặn, ở cả tạo lẫn sửa (`link.rs`). `mailto:` nhận đúng một hộp thư ASCII `a@b.tld` (không `?`, `&`, `%`, `,`, chuỗi trích dẫn: tham số / `%0d%0a` có thể soạn sẵn người nhận khác hay chèn dòng); `tel:` nhận `+` tuỳ chọn rồi 3–20 chữ số ngăn bằng `-` / `.`. Nhãn là văn bản thường, không
+  HTML: giao diện phải escape khi in.
+- Mục nhóm (tiêu đề) là mục không có cả `url` lẫn `entry_id` (không cột riêng; tạo bằng cách không gửi đích, đổi bằng `heading: true`). Endpoint công khai bỏ nhóm không còn con sau khi đã lọc con (tính đệ quy). `icon` / `highlight` / `badge.tone` lấy từ danh sách cố định (`appearance.rs`), chuỗi rỗng khi sửa là xoá. Badge: chữ 1–40 ký tự, `from` (gồm) / `until` (không gồm) là UTC, tính ở endpoint công khai lúc đọc; quản trị luôn thấy cả badge hết hạn. CDN và bộ nhớ đệm trong tiến trình không giữ menu qua lúc badge bật / tắt kế tiếp (`PublicMenu::changes_at`), nên badge đổi đúng giờ.
+- Chữ hiển thị (nhãn mục, chữ badge, tiêu đề / tóm tắt của ô nổi bật) từ chối ký tự điều khiển và ký tự định dạng / vô hình của Unicode (đổi chiều chữ `U+202A–202E`, `U+2066–2069`, rộng bằng 0 `U+200B–200F`, `U+2060–206F`, `U+FEFF`, `U+00AD`, ký tự thẻ…), bằng MỘT hàm chung `rules::is_forbidden_text_char`; endpoint công khai kiểm lại khi đọc ra (nhãn xấu: bỏ mục; badge / ô xấu: bỏ phần đó). Emoji (`U+FE0F`) vẫn nhận; ZWJ cũng bị chặn nên emoji ghép bằng ZWJ không dùng được trong menu. Tên menu (chỉ trang quản trị thấy) chưa áp.
+- Ô nổi bật (`feature`, m0003): bốn cột `feature_*` trong `menus_item` (tiêu đề 1–100, tóm tắt ≤300, link, ảnh = ID file của core). Tiêu đề bắt buộc, còn lại tuỳ chọn; link kiểm bằng đúng `link::check` của mục. Sửa mục gửi `feature` là thay cả ô, `remove_feature` là xoá. Module chỉ giữ ID ảnh, không kiểm file khi ghi; endpoint công khai trả thêm `image_url` (`Files::public_urls`, một lần hỏi cho cả menu), `null` khi file không có hay không công khai — ô vẫn hiện, chỉ thiếu ảnh. Địa chỉ nằm trong bộ nhớ đệm menu nên sau khi file thôi công khai còn tối đa một TTL (địa chỉ đó đã trả 404).
+- Ngôn ngữ đã gỡ khỏi danh sách cho phép (`menus.locales`) thì endpoint công khai không phát menu của nó nữa: hỏi tới nó rơi về ngôn ngữ mặc định như khi thiếu menu (không 404 riêng: cùng một đường với thiếu menu của M2 / M9); menu cũ vẫn còn trong database (quản trị xem được). Bộ nhớ đệm M7 khoá theo ngôn ngữ đang hiệu lực nên không trả bản của ngôn ngữ đã gỡ.
+- Mục trỏ tới bài viết / trang giữ `entry_id`; nhãn được để trống (lưu chuỗi rỗng, chỉ với mục bài — mục link / nhóm vẫn bắt buộc nhãn). Endpoint công khai gọi `content::api::Content::published_entries` MỘT lần cho cả menu (không đọc bảng của `content`) và chỉ giữ mục có bài ĐANG ĐĂNG: nháp / lưu trữ / đã xoá bị bỏ kèm mục con, nên `entry_id` bài chưa đăng không lộ. Nhãn trống thì lấy tiêu đề bài đã đăng; `href` do `content` ghép theo quy ước của website đang hỏi (`SiteAddresses`: cây trang cha con, tiền tố từng loại, tiền tố ngôn ngữ). Bài khác ngôn ngữ với menu thì BỎ (so sau khi chuẩn hoá hoa / thường): menu `vi` không trỏ ra trang `en`. Kiểm tồn tại khi tạo / sửa mục vẫn qua `Content::entry_exists` (nháp được phép trỏ tới: soạn menu trước khi đăng bài).
+- Endpoint công khai không cần đăng nhập, chỉ trả nhãn, địa chỉ, `entry_id` (không id menu, thời gian, người tạo), không
+  rơi về ngôn ngữ khác (M6). Dùng `http::PublicCache::revalidate` (`Cache-Control: public, no-cache`) để lớp cache của
+  kernel đổi thành chính sách CDN và thêm ETag; menu có badge sắp bật / tắt thì `revalidate_for` tới đúng lúc đó.
+- Bộ nhớ đệm menu công khai (M7, `public_cache.rs`): trong tiến trình, khoá (khách, `location`, các ngôn ngữ ứng viên: ngôn ngữ hỏi còn được phép rồi ngôn ngữ mặc định; kèm website ở M9), sống `APP_MENUS_PUBLIC_CACHE_SECONDS` giây (0–3600, mặc định 30: đủ hạ tải khi website đông người mà bài gỡ / đổi slug bên `content` chỉ trễ nửa phút; 0 = tắt), tối đa 1000 khoá (đầy thì bỏ khoá hết hạn rồi cũ nhất). Mọi lần ghi menu / mục của khách (tạo, sửa, xoá, chuyển, sắp lại) xoá HẾT khoá của khách đó sau commit — thô hơn "đúng khoá" nhưng đúng khi menu ngôn ngữ A mới tạo phải thay bản đang rơi về ngôn ngữ mặc định; một bộ đếm lần ghi theo khách chặn kết quả dựng dở trước lần ghi bị cất sau nó. Thay đổi bên `content` hay `catalog` thì event xoá (K13, `forget.rs`); đổi cài đặt ngôn ngữ của khách có hiệu lực ngay (đổi khoá). Lớp cache CDN của core vẫn giữ bản cũ tối đa một thời hạn của nó. Chạy nhiều tiến trình song song: ghi ở tiến trình này không xoá cache tiến trình kia — chỉ TTL đảm bảo. Bản đã cất mà một badge vừa tới lúc bật / tắt thì dựng lại, không chờ hết TTL.
+- `menus` cần `content` chạy: `AUTOXIDE_MODULES` tắt `content` thì phải tắt cả `menus`.
+- Tool MCP từng mục (`add_menu_item`, `update_menu_item`, `delete_menu_item`, `tools_items.rs`): một lần gọi đúng hàm service của REST, `menus.write`, bắt buộc `version` (như `If-Match`); `badge` / `feature` nhận đối tượng JSON cùng tên trường như thân REST (tool không lồng schema), sai dạng là lỗi kiểm dữ liệu. `delete_menu_item` đánh dấu `destructive` (xoá cả mục con). Chuyển chỗ một mục dùng `replace_menu_items`; đổi tên, vị trí menu dùng `update_menu`.
+- **Không gửi thông báo:** mọi thay đổi do người làm và thấy ngay, không có hàng việc chờ; mục trỏ tới bài hay hàng đã gỡ thì website tự bỏ.
+- **Không nhập / xuất file:** một menu tối đa 200 mục, dạng cây, trỏ tới ID riêng của khách nên không thành bảng tính được và mang sang khách khác thì hỏng link; đọc / ghi đủ qua API và tool MCP. (chủ dự án, 24/12/2026)
+- Không có dữ liệu cá nhân trong `menus`; không có căn cứ pháp lý riêng cần ghi (không thuế / hoá đơn / thanh toán).
+  Nội dung do người quản trị nhập và hiển thị cho khách truy cập nên đã có kiểm link ở trên.
+
+
+- Thân bài (`body`) là JSON ProseMirror / Tiptap, lưu dạng chữ trong cột `text` (không `jsonb`: một kiểu cho cả SQLite
+  và PostgreSQL; module không truy vấn vào trong thân bài). Không lưu HTML: website dựng từ JSON và coi mọi chuỗi là
+  chữ thường. Máy chủ từ chối mặc định — chỉ nhận node, mark, thuộc tính trong danh sách (`modules/content/src/body.rs`);
+  link chỉ đường dẫn trong site, neo, hay scheme `http`, `https`, `mailto`, `tel`; ảnh chỉ giữ id file của core; nhúng
+  chỉ dạng nhúng được (`/embed/<id>` của YouTube, `player.vimeo.com/video/<id>`), không trang thường hay trang chuyển
+  hướng của các host đó. Nhận thêm `target` (`_blank`), `rel`, `class` (null) của link vì Tiptap gửi
+  mặc định — chỉ ở dạng vô hại.
+- Giới hạn thân bài (512 KiB, 32 cấp, 20000 node), tốc độ đọc 238 chữ / phút và danh sách host nhúng là hằng số trong
+  `body.rs`, chưa là cấu hình: chưa có nhu cầu đổi theo site. Khi cần thì khai `Setting` (`APP_CONTENT_…`) cùng chỗ
+  cấu hình của module.
+- Danh sách mục không đọc và không trả `body` (có thể tới 512 KiB mỗi mục; đọc qua record `EntryListing` thiếu cột
+  `body`), chỉ `word_count` / `reading_time_minutes`; xem một mục thì có. Event không giữ thân bài, chỉ `word_count`
+  và `body_fingerprint` (FNV-1a 64 bit) để người nhận biết thân bài có đổi.
+- Ảnh trong thân bài mới kiểm id đúng dạng UUID chuẩn (chữ thường, có gạch nối); kiểm file có thật và công khai làm khi
+  đăng bài (C13).
+- **Giữ ảnh khi tài khoản người tải lên bị xoá** (`held_files.rs`): `files` xoá hẳn mọi file của người đó, kể cả đang công khai,
+  trừ file gắn vào bản ghi của module khác. Nên ảnh trong thân bài được gắn vào `content.entry_body:<id mục>` (theo nháp và bản
+  đã đăng; phiên bản cũ không giữ ảnh, như SEO), ảnh tác giả vào `content.author:<id hồ sơ>`. Gắn sau khi ghi xong và cố hết
+  sức: `files` chỉ cho gắn file người gọi xem được, mà bài được phép nhắc tới ảnh người viết không xem được — khi đó lệnh ghi
+  vẫn xong, ảnh chưa được giữ, lần đăng (tay hay theo lịch) thử lại bằng quyền của người đăng. Còn hở: người viết và
+  người đăng đều không xem được ảnh (không có `files.manage`, không phải người tải lên) thì ảnh không được giữ — đã ghi
+  `docs/CORE-REQUESTS.md`. Hệ quả có thể tới muộn: ảnh của người đã xoá còn nhờ MỘT bài khác giữ, bài đó bỏ ảnh đi thì ảnh vào
+  thùng rác và bài chưa giữ được nó mất ảnh theo. Tối đa 200 ảnh gắn mỗi lệnh. Khe hẹp khi bỏ rồi thêm lại ảnh đúng lúc đối chiếu:
+  như SEO, lần đăng sau giữ lại. Gỡ theo event của module. Bài có trước bản này: ảnh được giữ từ lần sửa
+  thân bài hay đăng lại kế tiếp (chưa phát hành nên không có bước gắn bù).
+- Thân bài cần mảng tới 20000 phần tử, nên request tạo / sửa mục nâng giới hạn mảng của core (mặc định 1000) lên 20000
+  (`#[validate(max_items)]`).
+- **Dữ liệu về người** (`people.rs`, một kiểu cho cả khi module bật và khi tắt): bản xuất của một tài khoản gồm hồ sơ tác giả liên
+  kết, mục họ tạo, lịch họ hẹn, yêu cầu duyệt họ gửi. Xoá tài khoản bỏ dấu họ ở mọi bảng, kể cả khoá API đã tạo mục
+  (`content_entry_ai.creator_key_id`: nối được các mục của một người). Tác giả khách mời không có tài khoản là
+  `Subject::Contact(<id hồ sơ>)` của kernel (`SubjectData`): nhân sự xuất / xoá được theo yêu cầu của người đó; module không
+  giữ email hay số điện thoại nào. Hồ sơ bị xoá theo cả hai đường đều phát `content.author_deleted` (khi module bật) để nơi giữ
+  bản sao bỏ đi, và thôi giữ ảnh: ảnh do chính người đó tải lên mất theo tài khoản; ảnh do người khác tải lên thì
+  thôi công khai cùng hồ sơ (mục "Đóng ảnh theo bản ghi"). Còn mở được là ảnh bản ghi khác đang dùng, hay ảnh chưa từng gắn được vào hồ sơ (người lập
+  hồ sơ không xem được file): `DELETE /authors/{id}` và tool `delete_author` nêu nó ở `public_photo` (id, địa chỉ; nên trả 200 có thân, không phải 204),
+  bản xuất dữ liệu có `photo_public_url` để nhân sự kiểm lại sau khi xoá, và hai đường xoá theo yêu cầu / theo tài khoản ghi log cảnh báo kèm id file. Không đưa id ảnh vào event: nhật
+  ký audit không giữ thêm mối nối tới ảnh của người đã xoá.
+- Tác giả (`content_author`): hồ sơ công khai nên không che theo quyền; khai `retention` (`content.authors`, giữ tới khi
+  xoá), bản xuất dữ liệu theo người dùng và xoá hẳn khi tài khoản liên kết bị xoá. Event không mang tên, slug hay giới
+  thiệu (chỉ ID). `user_id` và `photo_file_id` chỉ giữ ID, chưa kiểm còn tồn tại (chưa có trait chung ở `auth` / `files`
+  cho việc này trong mốc đang ghim): tài khoản đã xoá mà ai đó gắn lại `user_id` thì hồ sơ ở lại tới khi biên tập viên
+  xoá.
+- Chuyên mục và thẻ (`content_term`, `content_term_text`, `content_entry_term`): tên / slug / mô tả theo ngôn ngữ ở
+  bảng riêng, slug duy nhất theo (khách, loại, ngôn ngữ); chuyên mục có cha, tối đa 5 cấp, chặn vòng, đổi cây chạy
+  lần lượt qua một dòng khoá mỗi khách. Quản lý cần `content.manage`; gắn vào bài cần `content.write` (bài đang đăng
+  cần thêm `content.publish`, xem mục đăng bài). Sửa term bắt buộc `If-Match`; xoá term không cần (không ghi đè gì). Xoá
+  term đang gắn thì gỡ khỏi bài (bài không mất gì); chuyên mục còn chuyên mục con thì không xoá (`content.term_has_children`)
+  để không mất cả nhánh do nhầm.
+- Chuyển hướng (`content_redirect`): theo (khách, ngôn ngữ), nguồn duy nhất sau khi chuẩn hoá (bỏ query / mảnh, gộp
+  `//`, bỏ `/` cuối, giải `%XX` khi an toàn, phân biệt hoa thường như URL); đích là đường dẫn trong site hay URL
+  `http(s)` — scheme khác, `//host`, `\`, `user@`, ký tự điều khiển / khoảng trắng / vô hình bị từ chối, và đích lưu chỉ
+  gồm ASCII nhìn thấy được (`%XX` cho phần còn lại) để đặt thẳng vào `Location`. Tối đa 5 chuyển hướng liên tiếp, không
+  vòng; ghi chuyển hướng chạy lần lượt qua một dòng khoá mỗi khách. Đọc cần `content.read` (như term), ghi cần
+  `content.manage`; sửa và xoá bắt buộc `If-Match`. Đích luôn là địa chỉ cụ thể, không trỏ theo id mục (xem mục
+  chuyển hướng tự động: máy chủ tự viết lại đích khi địa chỉ của mục đổi). Đích là URL
+  tuyệt đối trỏ về chính site (tên miền của khách) chưa được xét khi tìm vòng: module chưa biết tên miền của khách.
+  Ghi chú cho C12: đích đã chặn dạng thực thể HTML (`&#47;`, `&sol;`) nhưng khi đưa vào HTML vẫn phải thoát HTML; vòng
+  chỉ xét trong một ngôn ngữ, nên nếu website lấy ngôn ngữ từ tiền tố đường dẫn (`/en/…`) thì phải xét lại vòng xuyên
+  ngôn ngữ; nguồn chưa chuẩn hoá Unicode NFC (dạng tổ hợp NFD là khoá khác) — tra cứu nên chuẩn hoá NFC trước khi cần.
+- Chuyển hướng tự động (`redirects_auto.rs`, m0015): ghi trong CÙNG transaction với việc đổi địa chỉ (gọi từ
+  `tree::record_path_changes` và từ đăng / gỡ / lưu trữ / xoá), không qua event bất đồng bộ — người đọc không gặp
+  địa chỉ cũ chưa có chuyển hướng, lỗi thì cả việc đổi không xảy ra. Cột `source` (`manual` / `auto`) và `entry_id`
+  (mục của chuyển hướng tự động). Luật một câu: mọi chuyển hướng tự động của mục X trỏ THẲNG địa chỉ hiện tại của X —
+  X đang đăng ở P thì 301 → P, X không đăng thì 410. Địa chỉ đã đăng cũ của X (đổi slug rồi đăng lại, chuyển trang,
+  đổi slug trang cha — cả cây con — hay thôi đăng) nhận một chuyển hướng tự động; mỗi lần địa chỉ đổi, mọi chuyển
+  hướng tự động của X được viết lại, nên chuỗi tự gộp (A → B rồi B → C thành A → C, B → C) và chuyển hướng tự động
+  không nối nhau. Gỡ, lưu trữ, xoá đều là "thôi đăng" → 410 (một luật cho cả ba; gỡ cũng 410 vì địa chỉ không còn gì,
+  và 410 gắn với mục nên đăng lại dưới slug mới biến nó thành 301). Khôi phục khỏi lưu trữ chỉ về nháp, địa chỉ vẫn
+  không có gì đăng nên 410 GIỮ tới khi đăng lại (đăng lại cùng địa chỉ thì bỏ 410 ở đó; địa chỉ khác thì 410 thành
+  301). Mục chưa từng đăng không có chuyển hướng.
+- Tay thắng tự động: địa chỉ cũ đang có chuyển hướng tay thì máy chủ không ghi / không đè; đăng hay chuyển mục (kể cả
+  trang con) vào địa chỉ có chuyển hướng tay thì 409 `content.path_has_redirect` (người quản trị xoá / sửa nó trước —
+  bản đã đăng sẽ che chuyển hướng); địa chỉ có chuyển hướng TỰ ĐỘNG (của mục này hay mục khác) được dùng lại thì
+  chuyển hướng đó bị xoá. Người quản trị xem / sửa / xoá chuyển hướng tự động như tay; sửa thì nó thành `manual`
+  (bỏ `entry_id`, máy chủ không viết lại nữa); tạo chuyển hướng tay ở nguồn đang có chuyển hướng tự động thì thay nó.
+  Chuyển hướng tự động chỉ trỏ tới địa chỉ đang đăng, nơi không có chuyển hướng tự động nào; chuyển hướng tay vẫn
+  đặt được ở địa chỉ đang đăng (như trước, bản đã đăng che nó) nhưng khâu kiểm vòng thấy cả chuyển hướng tự động nên
+  chặn vòng — và mục đó thôi đăng rồi đăng lại đúng địa chỉ cũ thì gặp 409 `content.path_has_redirect`. Chuỗi đi qua
+  chuyển hướng tự động dài hơn chuỗi tay trỏ vào nó đúng một bước (không kiểm lại độ dài: có thể tới 6 bước).
+  Mỗi chuyển hướng tự động tạo / đổi / xoá có event `content.redirect_*` như tay (người gọi là người đổi mục).
+- Phạm vi chuyển hướng (`scope`): bài viết có địa chỉ `/<slug>` mà website đặt dưới tiền tố riêng (`/bai-viet`…), nên bài
+  viết `/a` và trang `/a` là hai địa chỉ. Chuyển hướng tự động của bài viết ở phạm vi `post`, của trang ở phạm vi
+  `site` (chung với chuyển hướng tay, luôn `site`); nguồn duy nhất theo (khách, ngôn ngữ, phạm vi);
+  `RedirectService::lookup` và tool `find_redirect` nhận phạm vi. Đích dạng `/…` của chuyển hướng phạm vi
+  `post` là địa chỉ bài viết (website ghép tiền tố như với nguồn); phạm vi không sửa được, chuyển hướng tay tạo mới luôn
+  là `site` (chuyển hướng tay cho bài viết đặt bằng địa chỉ đầy đủ `/bai-viet/…`). Ghi chú cho C12 — thứ tự tra một địa
+  chỉ: bản đang đăng trước; rồi chuyển hướng `site` ở đúng địa chỉ đầy đủ (chuyển hướng tay của người quản trị thắng);
+  rồi, nếu địa chỉ nằm dưới tiền tố bài viết, chuyển hướng `post` của phần sau tiền tố (đích `/…` ghép lại tiền tố). Riêng 410 TỰ
+  ĐỘNG ở phạm vi `site` (một trang cũ đã gỡ) xét sau cùng: bài viết dùng lại địa chỉ đó rồi đổi slug thì 301 của bài viết thắng.
+  Migration lùi (`down`) bỏ các chuyển hướng phạm vi `post`.
+- Kiểm vòng / chuỗi dài đi theo ĐỊA CHỈ ĐẦY ĐỦ qua cả hai phạm vi (`redirects_chain.rs`; chuyển hướng `post` tính kèm tiền tố bài
+  viết của khách). Địa chỉ có cả hai chuyển hướng thì xét cả hai, dù `resolve` chỉ dùng một: website khác nhánh có thể chỉ thấy
+  cái `post`, và xoá cái `site` không phải kiểm lại; đổi lại, vòng qua một chuyển hướng đang bị che cũng bị từ chối. Chuyển hướng tự động
+  không cần kiểm: nó trỏ tới địa chỉ đang đăng (thắng mọi chuyển hướng) hoặc là 410. Giới hạn: đổi tiền tố sau đó
+  không kiểm lại, và không thêm chặn lúc tra — vòng khi ấy cần một chuyển hướng `post` đã sửa tay cộng một chuyển hướng `site` ghi theo tiền
+  tố mới; trình duyệt tự dừng. Đích là URL đầy đủ của chính website vẫn coi là ngoài site.
+- Đăng bài: bản nháp (`content_entry`, luôn có) tách khỏi bản đã đăng (`content_published`, một dòng mỗi mục, chỉ có
+  khi đang đăng); sửa nháp không đổi bản người đọc thấy, `has_unpublished_changes` bật cho tới khi đăng lại. `status`
+  `draft` / `published` / `archived`: đăng (từ mọi trạng thái, kể cả lưu trữ), gỡ (chỉ từ `published`, về nháp), lưu
+  trữ (từ nháp hay đã đăng, bỏ bản đã đăng), khôi phục khỏi lưu trữ (về nháp, không tự đăng). Bốn việc cần
+  `content.publish` và `If-Match` (thiếu: 428), mỗi việc một event `content.entry_published` / `_unpublished` /
+  `_archived` / `_unarchived` mang bản đã đăng trước và sau (slug cũ để website xoá cache). `published_at` là lần đăng
+  đầu, giữ qua gỡ / đăng lại; không đặt tay (lịch đăng cũng không đặt nó: xem mục lịch đăng). Slug duy nhất riêng trong các bản đã đăng: nháp đổi
+  slug chưa đăng lại thì slug cũ vẫn giữ chỗ (409 `content.slug_taken` khi mục khác đăng vào). Xoá mục đang đăng thì bỏ
+  bản đã đăng cùng transaction, chỉ cần `content.delete`.
+- Chuyên mục / thẻ và tác giả của bài không có bản nháp riêng: đổi là hiện ngay trên bản đã đăng. Chọn cách đơn giản
+  nhất: PUT `…/entries/{id}/terms` và `…/authors` trên bài đang đăng cần thêm `content.publish` (bài nháp / lưu trữ chỉ
+  cần `content.write`), kiểm trong transaction sau khi khoá dòng mục nên lệnh đăng đồng thời không lách được. Hai PUT
+  này bắt buộc `If-Match` theo phiên bản (`ETag`) của mục và đổi phiên bản của mục (danh sách là một phần của mục):
+  hai người cùng đặt danh sách không ghi đè nhau lặng lẽ; response trả `ETag` mới.
+- Xoá mục đang đăng ghi thêm `content.entry_unpublished` (`after` rỗng) trước `content.entry_deleted`: bản đã đăng
+  có thể mang slug khác bản nháp.
+- Hồ sơ tác giả: tạo / sửa / xoá cần `content.manage` (như chuyên mục, đúng đặc tả), không phải `content.write` /
+  `content.delete`: tên, ảnh của hồ sơ hiện ngay trên mọi bài đã đăng của tác giả, nên người chỉ viết bài không được
+  đổi. Đặt tác giả cho một bài vẫn là `content.write` (bài đang đăng cần thêm `content.publish`). Không đòi
+  `content.publish` theo việc tác giả có gắn bài đã đăng hay không: một quyền cố định dễ hiểu hơn và không phải khoá
+  các bài khi sửa hồ sơ.
+- Lọc chuyên mục gốc: `root=true` ở `GET /terms` và tool `list_terms` (không dùng `parent_id=null`: tham số query không
+  có `null`). Chỉ chuyên mục, không gồm thẻ (thẻ cũng không có cha nhưng không nằm trong cây); đi cùng `parent_id` hay
+  `kind=tag` là 422 thay vì danh sách rỗng khó hiểu. Theo phạm vi `content.read` như mọi danh sách: chuyên mục nằm dưới
+  chuyên mục của nút trên (người gọi không xem được cha) không phải chuyên mục gốc; muốn đủ thì lấy `kind=category`.
+  Chưa có index riêng: thẻ cũng có `parent_id` rỗng nên database lướt qua thẻ của khách (SQLite, 100.000 thẻ: khoảng
+  40 ms). Khách có quá nhiều thẻ thì thêm index `(tenant_id, kind, parent_id, id)` bằng một migration.
+- Đặt chuyên mục / thẻ của bài trả danh sách đọc trong chính transaction ghi, không đọc lại sau commit: người có
+  `content.write` mà thiếu `content.read` không còn gặp lỗi sau khi đã ghi, và danh sách khớp `ETag` trả kèm.
+- Tool MCP của `content` (`tools.rs`, `tools_links.rs`, `tools_authors.rs`): đọc (`list_entries`, `get_entry`,
+  `get_entry_terms`, `get_entry_authors`, `list_authors`, `get_author`, cùng tool đọc chuyên mục / chuyển hướng) và ghi
+  (`create_draft`, `update_entry`, `publish`, `unpublish`, `archive`, `unarchive`, `delete_entry`, `set_entry_terms`,
+  `set_entry_authors`; hồ sơ tác giả: `create_author`, `update_author`, `delete_author`, cần `content.manage`). Mỗi tool một lần gọi
+  service như REST, cùng permission (khai `.requires`, tool không hiện với người thiếu quyền), truyền `principal` vào
+  service nên luật "bài đang đăng đổi chuyên mục / tác giả cần thêm `content.publish`" áp y như REST. Tool ghi bắt buộc
+  `version` (như `If-Match`; `*` bỏ qua kiểm; thiếu hay rỗng là lỗi đầu vào); phiên bản cũ: `precondition_failed`. Hai
+  tool đặt danh sách thay CẢ danh sách (mô tả tool dặn agent đọc trước bằng `get_entry_terms` / `get_entry_authors`)
+  và trả kèm `version` mới của mục (REST trả trong `ETag`). Chưa có tool ghi chuyên mục, chuyển hướng: làm qua REST
+  (`content.manage`).
+- Số migration của `content` được chia trước theo lộ trình (m0003…m0014) nên không tăng theo thứ tự ghép: thứ tự chạy
+  là thứ tự trong `migration::all()` (m0003 sau m0005, m0006, m0007 đã phát hành; m0004 sau m0003); việc sau thêm dòng
+  ở cuối, không chèn giữa.
+- Trang cha con (m0004, `tree.rs`): chỉ trang (`page`) có `parent_id`; cha là trang cùng khách, cùng ngôn ngữ; tối đa
+  5 cấp; không vòng (`content.tree_cycle`). Tạo trang nhận `parent_id`; `POST …/entries/{id}/move` (`content.write`,
+  `If-Match` bắt buộc; trang đang đăng cần thêm `content.publish`) đổi cha ngay cho cả bản nháp lẫn bản đã đăng — vị
+  trí trong cây không có bản nháp. Danh sách lọc `parent_id` (index `(tenant_id, parent_id, id)`).
+- Địa chỉ tính sẵn, hai bản, nhất quán với việc tách bản đã đăng: `content_entry.path` từ slug NHÁP các cấp (biên tập
+  viên xem trước), `content_published.path` từ slug ĐÃ ĐĂNG các cấp — địa chỉ công khai, chỉ đổi khi đăng lại hay khi
+  chuyển trang. Bài viết cũng có `path` = `/<slug>`; tiền tố cho bài viết (`/bai-viet`…) là cài đặt (mục "Quy ước địa chỉ công khai").
+  Response chỉ trả `path` nháp; địa chỉ đã đăng có trong event (`published.path`) và bảng `content_published` (unique
+  `(tenant_id, kind, locale, path)` cho `resolve` của C12); module khác đọc qua `content::api::PublishedEntry::path`.
+- Slug vẫn duy nhất theo (khách, loại, ngôn ngữ) như trước, KHÔNG theo cha (đặc tả cũ cho trùng slug dưới hai cha
+  khác nhau): đơn giản hơn, địa chỉ tự duy nhất nên chuyển trang / đổi slug không bao giờ đụng địa chỉ khác. Cần
+  `/a/doi-ngu` và `/b/doi-ngu` cùng lúc thì việc sau đổi unique của slug sang unique của `path` (cần số migration mới).
+- Trang đã đăng luôn có cha đã đăng: đăng trang con trước cha hay chuyển trang đang đăng vào dưới trang chưa đăng là
+  409 `content.parent_not_published`; gỡ / lưu trữ trang còn trang con đang đăng là 409
+  `content.page_has_published_children`; xoá trang còn trang con (mọi trạng thái) là 409 `content.page_has_children`
+  (như chuyên mục) — không có xoá cả nhánh hay tự đưa con lên gốc.
+- Đổi slug hay chuyển cha thì địa chỉ cả cây con tính lại trong cùng transaction; mục có địa chỉ nháp đổi thì đổi cả
+  phiên bản (`ETag`) vì `path` là một phần của mục. Mọi việc đổi cây trang (tạo dưới cha, chuyển, đổi slug, đăng / gỡ
+  / lưu trữ / xoá trang) chạy lần lượt qua một dòng khoá mỗi khách (`content_page_lock`), lấy trước khoá dòng mục.
+- **Một lệnh đổi địa chỉ của tối đa 1000 trang con** (`tree::SUBTREE_MAX`) và viết lại tối đa 4000 chuyển hướng cũ của chúng
+  (`redirects_auto::REWRITTEN_MAX`); hơn thì 409 `content.subtree_too_large`. Chỉ tính trang thật sự đổi địa chỉ: đổi slug nháp và
+  chuyển trang tính mọi trang con, đăng lại chỉ tính trang con đang đăng, và chỉ khi địa chỉ đổi. Đọc không quá trần + 1 trang rồi
+  từ chối trước khi ghi trang con nào. Mục không có trang con đổi theo thì không bị trần chuyển hướng. Lịch đăng gặp lỗi này thành `failed` kèm mã. Lý do: cả việc là một
+  transaction giữ khoá cây (SQLite: kết nối ghi duy nhất). Đo (bản dựng debug, máy 4 nhân đang bận): trước đây 2000 trang con
+  từng đổi địa chỉ vài lần mất 20 giây trên SQLite, quá 30 giây (503) trên PostgreSQL. Nay câu đọc gộp cả cây, 1000 trang con lần đầu:
+  0,6 / 1,0 giây (đăng lại, SQLite / PostgreSQL), 1,5 / 2,5 giây (chuyển trang); gần trần chuyển hướng: 2,2 / 4,5 giây.
+- Địa chỉ đã đăng đổi (đăng lại với slug mới — cả bài viết, hay chuyển trang) thì ghi event
+  `content.published_paths_changed` (mỗi mục: địa chỉ cũ → mới, kể cả trang con) cùng transaction; chuyển trang ghi
+  thêm `content.entry_moved`. Chuyển hướng tự động (C6) chạy trong `tree::record_path_changes` (xem mục chuyển
+  hướng tự động).
+- Phiên bản (`content_revision`, m0008, `revisions.rs`): chép tiêu đề, slug, tóm tắt, thân bài (không chép cha, chuyên
+  mục / thẻ, tác giả, trạng thái — chúng không có bản nháp). Lưu cùng transaction với thay đổi khi tạo, đăng, gỡ, lưu
+  trữ (không khi khôi phục khỏi lưu trữ: nội dung không đổi), khôi phục, khi hỏi (`POST …/revisions`, `content.write`,
+  không cần `If-Match` vì không đổi mục), và khi sửa nếu bản gần nhất đã cũ từ 10 phút. Bản tự động chép trạng thái
+  TRƯỚC lần sửa (trạng thái sau là bản nháp, luôn xem được; trạng thái trước sắp mất — một lần sửa hỏng vẫn hoàn tác
+  được), trạng thái đã có bản thì không lưu trùng; tối đa một bản tự động mỗi 10 phút. Khôi phục (`content.write` +
+  `If-Match`, không cần `content.publish`) đi đúng đường sửa mục: kiểm lại thân bài theo luật hiện tại, slug trùng 409,
+  địa chỉ trang con đi theo; chỉ vào bản nháp, không tự đăng; lưu bản nháp đang bị ghi đè (nếu chưa có bản) rồi bản
+  `restored` có `restored_from`. Xoá một bản: `DELETE …/revisions/{revision_id}` (`content.delete`), cho nội dung đã gỡ
+  khỏi bài không được nằm lại trong lịch sử (kể cả bản đăng gần nhất); ghi event `content.revision_deleted` cùng
+  transaction (hai lệnh xoá cùng lúc: một event), CHỈ có id, lý do và giờ lưu của bản — không tiêu đề, slug hay chữ nào,
+  vì bản thường bị xoá do nội dung đó không được giữ, mà event thì `audit` giữ lại. Job dọn bản cũ và xoá cả bài không
+  ghi event này (dọn: tự động theo cài đặt; xoá bài: đã có `content.entry_deleted`). Mỗi trường mới của bản nháp phải
+  thêm cột vào `content_revision` trong migration của việc đó nếu muốn khôi phục được.
+- Phiên bản giữ cả SEO nháp (`content_revision.seo`, m0018): JSON các trường SEO nháp lúc lưu, đọc cùng transaction
+  với lệnh lưu (mục chưa đặt SEO thì SEO rỗng, không phải NULL). REST và MCP trả SEO của bản (`seo`, `null` với
+  bản cũ); danh sách bản không trả. Bản lưu trước m0018 có `seo` NULL: khôi phục bản đó giữ nguyên SEO hiện tại (không biết SEO lúc đó).
+  Dedupe "bản đã có đúng nội dung" so cả SEO; bản cũ NULL không tính là khớp (lưu thêm một bản có SEO). Sửa SEO riêng
+  vẫn không tự lưu phiên bản (chỉ lưu khi có lệnh lưu / sửa / đăng như cũ).
+- Khôi phục phiên bản là NGUYÊN KHỐI: chữ, SEO nháp, nhãn AI, các bản lưu và event ghi trong MỘT transaction
+  (`EntryService::update_saving` với `Save::Restored`), mục đổi phiên bản đúng một lần; hỏng ở đâu thì mục còn nguyên.
+  Kiểm và gắn ảnh chạy TRƯỚC transaction (`SeoService::prepare`; `files` ghi bằng transaction của nó, không gọi module
+  khác khi đang giữ khoá), gỡ ảnh không dùng chạy SAU, kể cả khi hỏng (`SeoService::settle`); `PUT …/seo` dùng đúng ba
+  phần này nên chỉ có một logic SEO. SEO bị lệnh khác đổi giữa lúc chuẩn bị và lúc ghi: 412. Hệ quả chấp nhận: bản trỏ
+  tới ảnh đã bị xoá, hay ảnh mà người khôi phục không được xem (và ảnh đó không còn là ảnh hiện tại của bài), thì 422 và
+  không khôi phục phần nào — như bản có thân bài không còn qua bộ kiểm; không tự bỏ ảnh để người dùng không mất ảnh mà
+  không biết. Cần chữ của bản đó thì đọc bản (`GET`) rồi sửa bài. Khe còn lại (cả `PUT …/seo`): client ngắt kết nối
+  đúng lúc sau khi gắn ảnh thì `settle` có thể không chạy — bài còn nguyên, dư một liên kết ảnh tới lần đối chiếu sau
+  (sửa SEO, đăng, gỡ, lưu trữ, xoá).
+- Phiên bản giữ nhãn AI của bản nháp (`content_revision.ai_label`, m0020; cùng căn cứ và luật của C15). Bản tự động
+  trước một lần sửa mang nhãn TRƯỚC lần sửa. Khôi phục đưa nhãn về nhãn của bản, theo luật nhãn: nâng thì ai khôi phục
+  được cũng nâng (bản AI viết lại thành `ai_generated`, phải có người đăng); hạ chỉ khi là một NGƯỜI có
+  `content.publish` ở nút của mục — người khác vẫn khôi phục được nội dung nhưng nhãn cao hơn ở lại (thà thừa nhãn hơn
+  chặn việc khôi phục); bên gọi không phải người (và mọi lệnh qua MCP) thì `ai_generated`. Đổi nhãn có event
+  `content.entry_ai_label_changed`. Bản lưu trước m0020 có `ai_label` NULL: không biết nhãn lúc đó, giữ nhãn hiện tại
+  (người khôi phục tự đặt lại nếu cần); không đoán nhãn cho bản cũ.
+- Đọc chuyên mục con cho module khác (`content::api::Content::children_of_categories`; chốt 22/12/2026): chỉ trả chuyên mục con mà CÂY
+  CON của nó (chính nó và mọi cấp dưới) có ít nhất một bài viết đang đăng website thấy được, ở ngôn ngữ đó. Chuyên mục làm sẵn cho bài
+  nháp không lộ tên qua menu; chuyên mục cha chỉ có bài ở cấp dưới vẫn hiện, và trang công khai của nó liệt kê các bài đó (mục "Trang chuyên
+  mục cha gồm cả cây con"). Đọc ngược từ các chuyên mục có bài lên cha (`terms_read.rs`): một truy vấn cho chuyên mục có bài (tối đa 10.000, theo index
+  có sẵn), mỗi cấp cha một truy vấn (cây tối đa 5 cấp), một cho tên — tối đa 6, không tăng theo số cha hay số chuyên mục. Giới hạn mỗi
+  cha (1–50) tính sau khi lọc.
+- Dọn phiên bản: giữ `APP_CONTENT_REVISIONS_KEEP` (10–1000, mặc định 50) bản mới nhất mỗi bài, cài đặt theo khách
+  `content.revisions_keep` thắng, cộng bản `published` mới nhất. Không quét xuyên khách: số bản của một bài chạm mỗi
+  bội số của 10 (từ 20) thì xếp job `content.prune_revisions` của chính khách đó, cùng transaction (một job chờ mỗi
+  bài, khoá `prune_revisions:<id>`; bài có thể vượt mức giữ tối đa 10 bản trước khi được dọn), nên job đọc được cài đặt của khách mà không cần mở khách khác (`TenantDirectory` chưa ổn
+  định). Job xoá theo lô 200, chạy lại vô hại. Hạ cài đặt thì bài được dọn ở lần lưu kế tiếp của nó. `JobQueue` dựng
+  bằng `JobQueue::new("content")` (cùng kết quả `StartContext::kernel`) để khỏi đổi hàm dựng `EntryService`. Lịch đăng
+  (C10) không trỏ tới phiên bản nào (xem mục lịch đăng) nên `prune_entry` không cần luật giữ thêm.
+- Lịch đăng / gỡ (`content_schedule`, m0009, `schedules.rs`, `schedules_http.rs`): hẹn `publish` hay `unpublish` một
+  mục lúc `run_at` (UTC; từ một giờ trước — nghĩa là "chạy ngay khi có thể", đồng hồ máy người dùng lệch — tới một
+  năm sau). Tạo / huỷ cần `content.publish` (tạo cần `If-Match` như đăng tay; huỷ không cần vì không ghi đè gì, lịch đã
+  chạy / huỷ thì 409 `content.schedule_not_pending`); xem cần `content.read` như phiên bản. Mỗi mục tối đa một lịch
+  đăng và một lịch gỡ đang chờ (`content.schedule_exists`); lịch gỡ cần mục đang đăng hay một lịch đăng chạy trước
+  nó. Tool MCP `list_schedules`, `schedule_entry`, `cancel_schedule` gọi cùng service. Event `content.schedule_created`
+  / `_canceled` / `_failed`; lịch chạy xong thì event là của chính việc đăng / gỡ.
+- Đến giờ: job `content.run_schedule` của CHÍNH khách đó, xếp cùng transaction với việc tạo lịch (`run_at` = giờ hẹn,
+  khoá `schedule:<id>`, tối đa 5 lượt), gọi đúng `EntryService::change_status_in` của đăng tay (cùng event, chuyển hướng
+  tự động, phiên bản) — không có logic đăng thứ hai. Job chạy MỌI lịch đến hạn của mục theo thứ tự giờ hẹn (lịch đăng và
+  gỡ cùng trễ vẫn đăng rồi gỡ, job nào tới trước cũng vậy); trong một transaction ghi: khoá (cây trang →) dòng mục →
+  dòng lịch, kiểm lịch còn `pending`, chạy, đánh `done`. Chạy hai lần / lịch đã huỷ / mục đã xoá: bỏ qua. Thứ tự khoá
+  mục → lịch dùng chung cho mọi đường ghi lịch (tạo, huỷ, job, đăng tay, xoá tài khoản) nên không kẹt nhau trên
+  PostgreSQL.
+- Lịch đăng GHIM phiên bản của mục lúc hẹn (`entry_version` = `updated_at`, kể cả khi `If-Match: *`): người có
+  `content.publish` duyệt đúng bản nháp đó. Mục đổi sau khi hẹn (sửa nháp, đổi chuyên mục / tác giả, chuyển trang…)
+  thì đến giờ KHÔNG đăng, lịch `failed` với `content.schedule_entry_changed` — người chỉ có `content.write` không đưa
+  được nội dung chưa duyệt lên website bằng cách sửa bài đã hẹn. Ghim phiên bản của MỤC, không trỏ tới phiên bản đã lưu
+  (`content_revision`): bản được đăng là bản nháp đang nằm trong `content_entry`, mà nó đổi là lịch hỏng, nên job dọn
+  phiên bản không ảnh hưởng gì. Lịch gỡ không ghim (gỡ không đưa nội dung nào lên). Lịch GỠ chạy xong đổi phiên bản mà không đổi
+  nội dung, nên lịch đăng còn chờ đang ghim đúng phiên bản trước đó được ghim sang phiên bản mới: hẹn "gỡ rồi đăng lại" chạy được.
+  Lưu mà không trường nào đổi thì không ghi gì (không phiên bản mới, không event), nên cũng không làm hỏng lịch.
+- Job chạy như người hẹn, với quyền họ CÒN giữ lúc chạy (`schedules_run.rs`): lịch giữ `PrincipalSnapshot` của họ ở cột
+  `requested_by` (xoá khi lịch thôi chờ); trước transaction, job gọi `PrincipalSnapshot::recheck` với
+  `Rights::Standing`, hỏi còn `content.publish` hay `content.publish_own` không, rồi trong transaction kiểm đúng nút tổ chức của mục như lệnh tay. Không đạt thì
+  không đăng / gỡ, lịch `failed`, `error_code` là mã của core: `permission_revoked` (mất quyền đăng, kể cả chỉ mất ở
+  nút của mục), `actor_revoked` (tài khoản bị khoá / xoá), `credential_revoked` (API key / OAuth bị thu hồi); có lại quyền
+  cũng phải hẹn lại. `Standing` chứ không `Acting`: người hẹn đăng xuất, đổi mật khẩu, hay lịch chạy ngoài khung giờ làm
+  việc của họ thì bài vẫn lên — hẹn giờ là để không phải ngồi đó; nghi tài khoản bị chiếm thì khoá tài khoản hay huỷ lịch
+  (`GET /schedules?status=pending`), chỉ đăng xuất là chưa đủ. Quyền bị rút đúng khoảnh khắc giữa lần kiểm và lúc ghi
+  (vài mili giây) thì lịch vẫn chạy, như một lệnh tay đang chạy dở. Lối vào tạm (hỗ trợ, uỷ quyền, nhân sự nền tảng, "xem
+  như") không hẹn được (403 `content.schedule_not_allowed`); xoá tài khoản thì lịch còn chờ của họ bị huỷ ngay
+  (`content.schedule_owner_deleted`) và mọi lịch bỏ `created_by` (không phát event `content.schedule_canceled` cho việc
+  này: đường xoá tài khoản chạy cả khi module ngủ, không có outbox). Hẹn tối đa một năm: xa hơn nhiều khả năng là gõ nhầm.
+- `published_at`: đăng theo lịch y như đăng tay — lần đăng đầu thì là giờ chạy THẬT (không phải giờ hẹn; job có thể trễ
+  vài chục giây hay lâu hơn khi máy chủ dừng), đã từng đăng thì giữ ngày đăng đầu. Không có đặt `published_at` tay.
+- Việc tay thắng lịch, cùng transaction của việc tay: đăng tay huỷ lịch đăng còn chờ (đã đăng sớm hơn; lịch gỡ ở lại),
+  gỡ / lưu trữ tay huỷ mọi lịch còn chờ (`error_code` `content.schedule_superseded`), xoá mục xoá lịch. Khôi phục khỏi
+  lưu trữ không đụng lịch.
+- Lỗi lúc chạy: lỗi 4xx (trừ 429) của đường đăng / gỡ (`content.path_has_redirect`, `content.slug_taken`,
+  `content.parent_not_published`, `content.not_published`, `content.page_has_published_children`…) ghi `code` vào
+  `error_code` của lịch (`failed`), không thử lại; lỗi khác (database) để job thử lại, lượt thứ 5 vẫn hỏng thì lịch
+  `failed` với `content.schedule_run_failed` (job vào dead-letter cho người vận hành). Mã lưu trong lịch có ở
+  `ERRORS.md` và `locales/vi.json`. Ngoại lệ do thứ tự giữa hai mục: gặp `content.parent_not_published` mà trang cha
+  còn lịch đăng đến hạn, hay `content.page_has_published_children` mà trang con còn lịch gỡ đến hạn, thì job thử lại
+  (trang cha / con hẹn cùng giờ không hỏng vì job nào tới trước; hỏi khi còn giữ khoá cây, để lịch kia không vừa xong giữa lúc lỗi
+  và lúc hỏi). Đổi slug / chuyển trang cha đổi phiên bản của trang
+  con (địa chỉ nháp đổi theo), nên lịch đăng của trang con cũng thành `content.schedule_entry_changed`. Lượt cuối bị cắt (quá giờ,
+  worker chết) cũng vậy: core gọi `JobHandler::gave_up`, nơi lịch được đánh `failed`. Lịch hẹn từ trước khi có C13b mà
+  bài có ảnh chưa công khai thì đến giờ thành `failed` với `content.image_not_public`.
+- **Lịch không kẹt `pending`:** core gọi `gave_up` tối đa một lần, và không gọi nếu tiến trình chết đúng lúc đó hay database hỏng.
+  Nên mỗi lịch xếp sẵn hai job cùng transaction: job đúng giờ, và job dự phòng một giờ sau (khoá `schedule:<id>:again`, cũng 5 lượt)
+  chạy đúng việc của job đầu nếu lịch còn `pending`, không thì thôi. Hai job, hai máy cùng chạy vô hại (khoá mục → lịch). Chọn cách
+  này thay vì quét định kỳ: job quét là của cả database, không có `TenantContext` nên không chạy được lịch, không ghi được event cho
+  khách bằng API ổn định của core; và không cần index mới. Còn lại: cả hai job cùng chết đúng khe đó, hay người vận hành xoá job khỏi
+  hàng đợi — người dùng huỷ lịch rồi hẹn lại. Lịch tạo trước bản này không có job dự phòng.
+- **Lịch đăng trễ quá 24 giờ thì không đăng** (`failed`, `content.schedule_missed`, event như mọi lịch hỏng), dù vì máy chủ dừng, gói của khách
+  đang chỉ đọc hay module bị tắt: bài bỗng lên website nhiều ngày sau giờ hẹn là điều không ai còn chờ; trong ngày thì vẫn đăng để sự cố
+  ban đêm không làm mất bài. Lịch GỠ thì trễ mấy cũng chạy: để nội dung hết hạn nằm lại còn tệ hơn.
+  Hẹn "gỡ rồi đăng lại" mà vế gỡ cũng trễ qua giờ đăng: vế đăng vẫn chạy dù quá 24 giờ, vì lúc đó bài đang trên website và người hẹn muốn nó còn.
+- Hạ m0009 (`down`) bỏ bảng lịch; job `content.run_schedule` còn chờ trong `content_jobs` sẽ hỏng rồi vào dead-letter
+  (không có gì để đăng): chấp nhận được, người vận hành xoá nếu cần.
+- Không gửi lên core: "lịch đăng bài" là khái niệm của CMS (đăng / gỡ bài), phần chung (chạy việc đúng giờ) core đã có
+  (`EnqueueOptions::run_at`). Test "đến giờ" vặn đồng hồ của test (`TestClock::advance`) rồi chạy hàng đợi thật; không dùng
+  `TestClock::set` ở test có sửa bài: đồng hồ đứng yên thì hai lần sửa cho cùng một phiên bản (`updated_at`).
+- Xoá bài xoá mọi phiên bản cùng transaction; xoá tài khoản bỏ `created_by` của phiên bản (như mục), kể cả khi module
+  tắt. Phiên bản chỉ giữ ID người lưu, không thêm dữ liệu cá nhân, nên không có bản xuất riêng; khai retention
+  `content.revisions`.
+- `content::api::Content::published_entries(tenant, ids)`: cho module khác (menus) lấy tiêu đề / slug / locale / loại
+  của BẢN ĐÃ ĐĂNG theo danh sách id, hai truy vấn mỗi 500 id; nháp, lưu trữ, đã xoá, khách khác bị bỏ.
+- Bản dịch (m0010, `translations.rs`): mỗi bản dịch là một mục riêng (slug, trạng thái, đăng riêng), nối bằng
+  `content_entry.translation_group_id`; mỗi nhóm tối đa một mục mỗi ngôn ngữ — unique `(tenant_id,
+  translation_group_id, locale)` quyết khi hai request cùng lúc (409 `content.translation_exists`, kể cả ngôn ngữ của
+  chính mục gốc). Mục mới có nhóm riêng (UUIDv7 mới); mục có trước m0010 lấy nhóm = id của nó. Nhóm chỉ là giá trị
+  chung, không có bảng nhóm: xoá một bản hay gỡ một bản khỏi nhóm không đụng các bản còn lại.
+- `POST …/entries/{id}/translations` (`content.write`) tạo bản NHÁP ở ngôn ngữ đã bật (`content.locale_not_allowed`),
+  chép tiêu đề / tóm tắt / thân bài (gửi kèm thì thay), slug theo luật tạo mục (không gửi: từ tiêu đề, trùng thêm
+  `-2`…; gửi mà trùng: 409). Tạo bản dịch không đổi mục gốc nên không cần `content.publish` hay `If-Match`. `GET
+  …/translations` (`content.read`) liệt kê cả nhóm (gồm chính mục, mọi trạng thái), keyset theo id. `POST
+  …/translations/detach` (`content.write`, `If-Match` bắt buộc; mục đang đăng cần thêm `content.publish` như đổi
+  chuyên mục / tác giả, vì liên kết ngôn ngữ trên website đổi ngay) đưa mục sang nhóm mới của riêng nó, đổi phiên bản,
+  event `content.translation_detached`; mục vốn đứng một mình thì trả nguyên. Chưa có lệnh nối hai mục có sẵn vào một
+  nhóm: dịch từ mục gốc. Tool MCP `create_translation`, `list_translations`, `detach_translation` cùng permission.
+- Trang con: bản dịch nằm dưới bản dịch cùng ngôn ngữ của trang cha (tự đặt cha, như đặc tả cũ); cha chưa có bản dịch
+  ở ngôn ngữ đó thì 409 `content.parent_not_translated` — dịch từ trên xuống. Sau khi tạo, cây mỗi ngôn ngữ độc lập
+  (chuyển / gỡ khỏi nhóm không kéo bản khác theo). Đăng theo luật cây trang: bản dịch của cha chưa đăng thì
+  `content.parent_not_published`. Tạo bản dịch khoá cây (trang) rồi dòng mục gốc, nên luôn vào đúng nhóm hiện tại của
+  mục gốc khi chạy cùng lúc với lệnh gỡ.
+- Không rơi về ngôn ngữ khác (bài và trang): đọc một ngôn ngữ mà nhóm không có bản ĐÃ ĐĂNG thì là không có — C12 trả
+  404 cho địa chỉ đó, không hiện bản ngôn ngữ khác; `hreflang` / nút đổi ngôn ngữ chỉ liệt kê bản đã đăng của nhóm.
+  `content::api::PublishedEntry` có thêm `translation_group_id` (đọc từ bản nháp: nhóm không có bản nháp riêng). Event
+  mục (`EntrySnapshot`) mang `translation_group_id`.
+- SEO và ảnh đại diện (m0011, `seo.rs`, `seo_http.rs`): bảng riêng `content_seo`, tối đa hai dòng mỗi mục — bản nháp
+  và bản đã đăng (chép từ nháp lúc đăng trong transaction của lệnh đăng; gỡ / lưu trữ / xoá bỏ bản đã đăng). Bảng
+  riêng thay vì thêm cột: SEO đọc / ghi qua `GET` / `PUT …/entries/{id}/seo` riêng, không đụng các bảng mà việc song
+  song đang sửa. `PUT` thay CẢ SEO nháp, cần `content.write` + `If-Match` của mục, đổi phiên bản của mục, mục đang đăng
+  bật `has_unpublished_changes` (không cần `content.publish`: chỉ sửa nháp). Tool MCP `get_entry_seo` /
+  `set_entry_seo`, cùng service và permission.
+- Giới hạn: `meta_title` ≤ 300 ký tự, `meta_description` ≤ 1000 (như đặc tả cũ), bỏ khoảng trắng đầu cuối, chặn ký tự
+  điều khiển (cả xuống dòng, U+2028 / U+2029) và ký tự vô hình (cùng danh sách với đích chuyển hướng). `canonical_url` dùng đúng
+  `redirects_check::check_target` (một bộ kiểm cho mọi URL người dùng đưa vào rồi hiển thị); rỗng là địa chỉ của chính
+  mục.
+- Ảnh (`og_file_id`, `featured_file_id`) là ID file của module `files` (core), dùng `autoxide_files::api::{Files,
+  Attachments}` (crate `autoxide-files` ghim cùng mốc với các dòng `autoxide*` khác). `api` này là API ổn định của core từ v0.2.0. Đặt ảnh MỚI thì kiểm bằng `Files::find` với chính người gọi (có,
+  cùng khách, được xem theo luật `files`), chỉ nhận PNG / JPEG / GIF / WebP / AVIF (không SVG); người thiếu mọi quyền
+  `files` nhận 403 của `files`. Ảnh đang có trong bản nháp không kiểm lại (người viết khác vẫn sửa chữ).
+- Liên kết file: khoá riêng `content.entry_seo:<id mục>` (đối chiếu gỡ MỌI file gắn vào khoá này mà SEO không dùng;
+  tính năng khác gắn file vào bài dùng loại khác). Gắn TRƯỚC khi ghi và gắn lại sau khi ghi xong; gỡ file bản nháp lẫn
+  bản đã đăng không còn dùng — ngay sau lệnh sửa và khi nhận event đăng / gỡ / lưu trữ / xoá / sửa SEO của chính module
+  (người gỡ ghi theo `Actor` của event, không quyền; event hệ thống ghi id rỗng). Đối chiếu đọc liên kết trước, dòng SEO
+  sau, gỡ từng file. Còn khe hẹp: lần đối chiếu đọc dòng SEO đúng trước khi một lệnh sửa khác ghi, rồi gỡ đúng sau lần
+  gắn lại của lệnh đó — ảnh vẫn hiện, chỉ mất "được bài giữ" khi người tải lên bị xoá tài khoản. Handler hỏng quá số lần
+  gửi lại thì liên kết thừa ở lại (chạy lại tay); file trong thùng rác không hiện trong `list` nên không được gỡ.
+- SEO của chuyên mục / thẻ (m0026, `terms_seo.rs`, `terms_seo_http.rs`): bảng riêng `content_term_seo`, tối đa một dòng mỗi (term, ngôn
+  ngữ), không nằm trong `content_term_text` vì lệnh sửa chữ ghi lại cả các dòng đó. `GET /terms/{id}/seo` trả mọi ngôn ngữ term có;
+  `PUT /terms/{id}/seo/{locale}` thay cả SEO của MỘT ngôn ngữ mà term có tên. Khác SEO của bài:
+  - Không có bản nháp (chuyên mục / thẻ hiện ngay): cần `content.manage` + `If-Match` của term, đổi phiên bản của term; ảnh chưa công
+    khai vẫn đặt được, địa chỉ là `null` tới khi công khai (như banner). Agent sửa SEO thì chữ của ngôn ngữ đó thành `ai_generated`
+    (một nhãn cho cả tên, mô tả và SEO của ngôn ngữ).
+  - Không có ảnh đại diện (chỉ ảnh chia sẻ). `canonical_url` trỏ chính trang của nó đi theo khi slug đổi, như của bài
+    (`canonical::follow_term`). Sitemap chưa có trang chuyên mục / thẻ; khi thêm thì phải bỏ term có `noindex` ở ngôn ngữ đó.
+  - Bỏ ngôn ngữ hay xoá term thì bỏ SEO cùng transaction; ảnh gắn vào khoá `content.term_seo:<id term>` (chung mọi ngôn ngữ), gỡ sau
+    lệnh sửa và khi nhận event của term. Kiểm / gắn / gỡ ảnh dùng chung với banner ở `record_images.rs`.
+- Endpoint công khai (C12a, `public.rs`, `public_load.rs`, `public_http.rs`, dưới `/api/v1/content/public/…`, không
+  cần đăng nhập; khách xác định như mọi route công khai của core — tên miền đã xác minh hay header `Autoxide-Tenant`).
+  Địa chỉ trả ra theo mục "Quy ước địa chỉ công khai".
+- `GET /public/resolve?locale=&path=`: chỉ đọc bản đã đăng, không rơi về ngôn ngữ khác. Địa chỉ chuẩn hoá như nguồn
+  chuyển hướng (`normalize_path`; sai dạng hay quá 2048 byte: 400 `content.public_path_invalid`); ngôn ngữ sai dạng
+  400 `content.public_locale_invalid`, chưa bật 400 `content.locale_not_allowed`. Thứ tự tra: trang ở đúng địa chỉ,
+  rồi bài viết ở phần sau tiền tố (trùng địa chỉ — không tiền tố, hay trang có từ trước khi đặt tiền tố — thì TRANG thắng,
+  như chuyển hướng `site` thắng `post`), rồi chuyên mục, thẻ, rồi chuyển hướng `site`, rồi chuyển hướng của phần sau tiền tố (đích `/…` ghép tiền tố), rồi tiền tố cũ.
+  Chuyển hướng trả 200 JSON (`result: redirect`, mã + đích ASCII), không trả 3xx thật: website gọi API bằng `fetch`,
+  3xx sẽ bị tự đi theo; chỉ một bước (website tra tiếp đích). Chuyển hướng 410 hay không có gì: lỗi 410
+  `content.public_gone` / 404 `content.public_not_found`. Đích và mọi chữ là văn bản thường: website phải thoát HTML
+  khi đưa vào trang (OpenAPI ghi rõ). Chưa chuẩn hoá Unicode NFC (chưa có thư viện; địa chỉ của bài là slug ASCII).
+- Bản đã đăng trả: tiêu đề, slug, địa chỉ, tóm tắt, thân, số chữ, `published_at`, `updated_at`, chuyên mục / thẻ (tên
+  ở ngôn ngữ của bài; term không có tên ở đó bị bỏ), tác giả (id, tên, slug, giới thiệu, ID ảnh — không `user_id`),
+  SEO bản đã đăng (ID ảnh, chưa có URL ảnh), bản dịch ĐÃ ĐĂNG khác cùng nhóm ở ngôn ngữ còn bật (ngôn ngữ + địa chỉ,
+  không gồm chính nó). Không trả người tạo, trạng thái, phiên bản, nháp.
+- `GET /public/entries`: `locale` bắt buộc, `kind` mặc định `post` (một index đủ cho lọc + sắp), lọc `term` / `author`
+  theo ID (cùng lúc là AND); keyset theo (`published_at`, id), mới đăng trước; index m0016 `content_published_list_idx`
+  `(tenant_id, locale, kind, published_at, entry_id)`; lọc term / tác giả là `EXISTS` tương quan (không `IN`:
+  SQLite dựng cả kết quả câu con mỗi trang) trên unique `(tenant_id, entry_id, …)` của bảng nối; riêng chuyên mục
+  có con thì `IN` (mục "Trang chuyên mục cha gồm cả cây con").
+  Không thân bài. Phần kèm (term, tên term, tác giả, hồ sơ, ảnh đại diện) nạp theo lô: 6 câu SQL mỗi trang dù 2 hay 20
+  bài (test đo). Trang chuyên mục / thẻ `GET /public/terms/{kind}/{slug}` (chuyên mục: bài của cả cây
+  con) và trang tác giả `GET /public/authors/{slug}` chỉ hiện khi có bài viết ĐANG ĐĂNG ở ngôn ngữ đó mang term /
+  của tác giả — term làm sẵn cho bài nháp, hồ sơ người chỉ có nháp không lộ; slug không có và "chưa có bài đăng" trả
+  404 như nhau với cùng số câu SQL (không đếm truy vấn mà đoán được); trả thông tin công khai + một trang bài cùng
+  keyset.
+- Cache: thành công `PublicCache::revalidate` (như `menus`): CDN giữ theo `AUTOXIDE_HTTP_PUBLIC_CACHE_SECONDS`, trình
+  duyệt hỏi lại, ETag yếu từ thân (304). 404 / 410 cũng `revalidate` (CDN giữ ngắn cùng chính sách, có `Vary:
+  Accept-Language` vì thông báo lỗi theo ngôn ngữ; không ETag); 400 / 422 / 500 không cache. Bài mới đăng hay vừa gỡ
+  hiện đúng sau tối đa một thời hạn cache CDN cộng `stale-while-revalidate` (300 giây, của core: CDN còn trả bản cũ
+  cho request đầu tiên sau hạn trong lúc hỏi lại).
+- Ngôn ngữ ở endpoint công khai phải đúng dạng của `content` (`vi`, `en-US`; `VI` là 400), khác `menus` (nhận mọi kiểu hoa thường).
+- Sitemap và feed (C12b, `site.rs`, `sitemap.rs`, `feed.rs`, `site_http.rs`, `xml.rs`): `GET /public/sitemap.xml`
+  và `GET /public/feed.xml`, công khai như C12a. Chuẩn sitemap và Atom đòi URL TUYỆT ĐỐI, nên thêm cài đặt theo khách
+  `content.site_url` (`APP_CONTENT_SITE_URL` là giá trị chung, không mặc định; `http(s)://`, host chữ thường, cổng /
+  đường dẫn tuỳ chọn, không query, tối đa 200 ký tự; chưa đặt thì hai endpoint trả 404
+  `content.public_site_url_missing`). URL = `site_url` + `href` theo
+  mục "Quy ước địa chỉ công khai" (`site::UrlBuilder`). Website chuyển `/sitemap.xml`, `/feed.xml` của nó (kèm nguyên query) tới hai endpoint: link tệp
+  con của sitemap index và link `self` / `id` của feed là `site_url` + `/sitemap.xml?…` / `/feed.xml?…`.
+- Sitemap: mọi trang + bài viết đang đăng ở các ngôn ngữ còn bật (`?locale=` để lấy một ngôn ngữ), BỎ mục có SEO
+  `noindex` (bản đã đăng) — cả ở `loc` lẫn hreflang. Mỗi mục `loc`, `lastmod` (`updated_at` của bản đã đăng, UTC tới
+  giây), và khi nhóm bản dịch có từ hai bản đã đăng: `xhtml:link rel="alternate" hreflang` cho mọi bản (gồm chính nó,
+  như Google yêu cầu; ngôn ngữ đã tắt bị bỏ). URL dài quá 2047 byte bị bỏ (chuẩn: dưới 2048). Chia tệp: mỗi tệp tối đa
+  `min(10 000, 50 MB / ((số ngôn ngữ + 1) × 2167 byte))` mục (2 ngôn ngữ: 7 691; 50 ngôn ngữ: 452) — dưới trần 50 000
+  URL và 50 MB cả khi mọi URL dài tối đa và có bản dịch ở mọi ngôn ngữ. Gốc (không `after` / `to`; lọc `kind` /
+  `locale` nếu có) vừa một tệp thì trả thẳng `urlset` (đọc tới `per_file + 1` dòng, không `ORDER BY` để `LIMIT` dừng
+  sớm, sắp trong bộ nhớ); nhiều hơn thì `sitemapindex`: mỗi (ngôn ngữ, loại) chia thành các khoảng keyset theo id mục
+  `(after, to]` (`?locale=&kind=&after=&to=`; khối đầu mang `after` = UUID rỗng để link nào cũng là tệp con, không
+  bao giờ lồng index), tệp cuối không có `to`. Index chia khối ở NỬA `per_file`, tệp con đọc tới đủ `per_file`: index
+  (qua CDN) và tệp con được tải ở hai lúc khác nhau, nửa còn lại chừa chỗ cho bài đăng trong lúc đó — bài mới (id lớn
+  nhất, vào tệp cuối) và nháp cũ được đăng (`entry_id` là id bản nháp, rơi vào khoảng của một tệp giữa). Chỉ khi hơn
+  nửa tệp bài được đăng vào cùng một khoảng trước khi index dựng lại (tối đa một thời hạn cache CDN) thì phần vượt mới
+  vắng mặt tới lần dựng sau. Index không có `lastmod` (tuỳ chọn trong chuẩn) để đọc biên chỉ đi trong index m0017
+  `content_published_sitemap_idx (tenant_id, locale, kind, entry_id)`; số câu = 1 + tổng số lần đọc khối của mọi
+  (ngôn ngữ, loại) (≈ số tệp, ít nhất 2 × số ngôn ngữ) — theo số TỆP, không theo số mục (test đo). Một tệp: 3 câu
+  (mục, nhóm bản dịch, bản dịch đã đăng; `noindex` là `NOT EXISTS` tương quan trên unique `(tenant_id, entry_id,
+  stage)` của `content_seo`, và index `(tenant_id, stage, noindex, entry_id)` m0025: thiếu nó PostgreSQL duyệt mọi dòng SEO cho
+  mỗi khối, 200 000 mục mất 3,5 giây thay vì 0,1). Tham số query lạ là 422 (không cho `?x=…` né cache CDN để bắt server dựng lại index).
+- Sitemap có cả trang chuyên mục / thẻ (`sitemap_terms.rs`, `kind=category|tag`): đúng những trang website mở được (có tên và
+  có bài viết đang đăng ở ngôn ngữ đó, chuyên mục tính cả cây con, theo nút của website). Bỏ trang có `noindex` hay canonical
+  trỏ nơi khác, theo TỪNG ngôn ngữ. Không có `lastmod`: trang đổi khi có bài mới mà `updated_at` của term thì không, ngày sai
+  tệ hơn không có. Vừa một tệp thì nằm chung với bài; quá thì mỗi (ngôn ngữ, loại) là tệp con riêng theo khoảng id. Số câu
+  theo số ngôn ngữ và độ sâu cây, không theo số chuyên mục / thẻ.
+- Giới hạn đã biết của quy ước URL: ngôn ngữ mặc định không có tiền tố, nên trang `vi` cấp một có slug trùng mã một
+  ngôn ngữ đang bật (`/en/…`) cho cùng URL với nội dung ngôn ngữ đó — chưa chặn, người quản trị tránh slug như vậy.
+  `content.site_url` chỉ bỏ MỘT `/` cuối (`https://example.com//` bị từ chối). Endpoint công khai (C12a lẫn C12b)
+  không có `Vary: Autoxide-Tenant`: nhiều khách chung một tên miền API sau CDN mà phân biệt bằng header thì CDN có thể
+  trả nhầm — dùng tên miền riêng cho mỗi khách (cách xác định khách khuyên dùng).
+- Feed: Atom (RFC 4287), không RSS 2.0 — Atom ghi rõ `type="text"` (chữ thuần, trình đọc không hiểu thành HTML), còn
+  `<description>` của RSS 2.0 theo thói quen là HTML đã thoát nên tiêu đề có `<script>` thành thẻ thật ở nhiều trình
+  đọc; Atom bắt buộc `id` / `updated` ổn định. N bài viết đã đăng mới nhất ở một ngôn ngữ (`locale` bắt buộc), qua
+  đúng `PublicService::list` của `/public/entries` (cùng luật, 6 câu SQL); lọc `term` / `author` theo ID. N = cài đặt
+  `content.feed_size` (`APP_CONTENT_FEED_SIZE`, 1–100, mặc định 20). Tên feed và tác giả mức feed = `content.site_name`
+  (`APP_CONTENT_SITE_NAME`, chữ thuần 1–100 ký tự; không đặt: host của `site_url`) — Atom đòi tác giả ở feed khi bài
+  không có. Mỗi `entry`: `id` = `urn:uuid:<id bài>` (không đổi khi đổi slug), tiêu đề, link, `published` (lần đăng
+  đầu), `updated`, tác giả, chuyên mục / thẻ (`term` = slug, `label` = tên), `summary` = tóm tắt (bỏ khi rỗng); KHÔNG
+  có thân bài. Feed giữ cả bài `noindex` (`noindex` là cho máy tìm kiếm). Feed rỗng có `updated` 1970 (cố định để ETag
+  không đổi).
+- An toàn XML: mọi chữ (tiêu đề, tóm tắt, tên tác giả / chuyên mục / website, URL) qua MỘT bộ thoát tự viết
+  (`xml::push_escaped`, vài chục dòng, không thêm thư viện): `& < > " '` thành thực thể (dùng được cả trong thuộc
+  tính), tab / xuống dòng / về đầu dòng thành `&#9;` / `&#10;` / `&#13;`, BỎ ký tự không hợp lệ trong XML 1.0
+  (U+0000–U+001F trừ ba ký tự trên, U+FFFE, U+FFFF); không dùng CDATA. Test dữ liệu độc: `]]>`, `<script>`, `&amp;`,
+  nháy, U+0001, U+FFFE qua API; U+0000 chỉ ở test đơn vị (PostgreSQL không lưu được U+0000 trong `text`).
+- Cache: như C12a (`PublicCache::revalidate`, 404 cache ngắn, 400 / 422 không cache); ETag yếu SHA-256 của thân tự
+  tính ở handler vì lớp cache của core chỉ tự tính cho thân tới 4 MiB. Kiểu nội dung `application/xml; charset=utf-8`
+  và `application/atom+xml; charset=utf-8`, trả bằng `http::Download` (ổn định) ở chế độ `inline`.
+- Ảnh công khai (C13b, `images.rs`): module chỉ giữ ID file, không lưu địa chỉ và không tự làm đường phục vụ file.
+  - Endpoint công khai trả địa chỉ cạnh ID (`og_image_url`, `featured_image_url`, `body_images` cho ảnh trong thân bài,
+    `photo_url` của tác giả, `image_url` của banner), hỏi `Files::public_files` mỗi lần đọc, tối đa hai câu cho cả trang (mỗi lần
+    tối đa 200 ID). File thôi công khai / vào thùng rác / bị cách ly thì địa chỉ thành `null` ngay (CDN: tối đa một thời hạn
+    cache), ID vẫn trả. Địa chỉ tuyệt đối khi máy chủ có `AUTOXIDE_HTTP_PUBLIC_URL`, không thì tương đối với API.
+  - ĐĂNG (tay, MCP, theo lịch; cả đăng lại) đòi mọi ảnh của bản nháp — thân bài, chia sẻ, đại diện — đang công khai, không
+    thì 409 `content.image_not_public` nêu ID các ảnh. Chọn chặn thay vì tự công khai file: công khai một file là chia sẻ
+    không hạn, quyền riêng của `files` (`files.share_permanent`) mà người đăng bài có thể không có. Người đăng KHÔNG cần
+    quyền trên file. Hỏi `files` trước transaction, so lại trong transaction (ảnh vừa đổi: 412), và chỉ báo lỗi ảnh sau khi
+    đã kiểm quyền trên mục. `public_files` đọc có thể trễ một chút (bản sao đọc): vừa công khai xong mà đăng bị 409 thì gửi
+    lại.
+  - **Ảnh nhiều cỡ:** cạnh mỗi địa chỉ có một đối tượng `PublicImage` (`og_image`, `featured_image`, `photo`, `image`, `mobile_image`, và ngay trong
+    `body_images`; `menus`: `feature.image`): địa chỉ, rộng, cao, `sizes` từ hẹp tới rộng, đủ dựng `srcset`. Giữ các trường `…_url` cũ: chỉ cần `src` thì
+    dùng chúng. Không lưu gì: ảnh thu nhỏ dựng xong sau lúc tải lên thì tự có thêm. Rộng / cao là `null` với ảnh tải lên trước core 0.5.0.
+  - Bản nháp, banner, hồ sơ tác giả vẫn nhận ảnh chưa công khai (soạn trước, công khai sau); endpoint công khai trả `null`
+    cho tới khi công khai. Bài đã đăng từ trước bản này không bị gỡ, chỉ thiếu địa chỉ ảnh. Xem trước bản nháp chỉ trả ID.
+- **Đóng ảnh theo bản ghi** (`closing.rs`, `RecordFiles` của core, 23/12/2026): bỏ bài khỏi website mà ảnh vẫn mở bằng địa chỉ riêng thì coi như chưa bỏ.
+  - Mục lưu trữ hay bị ẩn vì lý do pháp lý: đóng tạm, mở lại khi không còn lý do nào — chỉ ảnh bài còn dùng: ảnh đã bỏ khỏi bài trong lúc đóng thì đóng hẳn. Mục, tác giả, banner, chuyên mục / thẻ bị xoá: đóng hẳn. Module không có
+    thùng rác; "lưu trữ" giữ vai đó. File bản ghi khác còn để hiện thì không đóng (luật của core).
+  - **Gỡ về nháp thì KHÔNG đóng.** Gỡ thường để sửa rồi đăng lại, và file đang bị đóng thì `files` không cho ai công khai: ảnh mới thêm vào bản nháp sẽ không
+    bao giờ đăng được. Bản nháp chưa đăng lần nào cũng để ảnh công khai như vậy. Muốn ảnh thôi mở thì lưu trữ.
+  - Banner tắt hay hết giờ cũng không đóng ảnh, cùng lý do. Ảnh chân dung bị thay hay bỏ khỏi hồ sơ thì đóng (dữ liệu cá nhân); ảnh bỏ khỏi bài, banner thì là một
+    lần sửa, file vẫn của thư viện.
+  - Lệnh đổi trạng thái xếp job `content.settle_entry_files` cùng transaction và gọi core ngay sau commit. Job đọc mục như lúc nó chạy, nên tới muộn không mở lại
+    ảnh vừa phải đóng. Xoá tác giả, banner, chuyên mục thì event của lệnh đó làm lại. Đều chạy khi khách chỉ đọc.
+  - Đăng thẳng từ lưu trữ, và gỡ ẩn kèm đăng bản đã sửa: mở đúng ảnh của bản nháp ngay trước transaction đăng (đã kiểm quyền), không đăng được thì đóng lại; một
+    job xếp TRƯỚC khi mở, chạy sau 5 phút, đóng lại nếu tiến trình chết giữa chừng. Đóng lại là đóng cả mục, trừ ảnh chưa ai công khai (bị giữ thì không ai công khai được nữa để đăng) và ảnh bài khác đang hiện. Nên một lần
+    đăng hỏng cũng đóng ảnh thư viện vừa thêm vào bản nháp của mục lưu trữ, nếu không bản ghi nào khác gắn nó. Đánh đổi: vài mili giây ảnh của bản đã sửa mở trước bài. Ảnh đã bỏ khỏi bài không bao giờ mở.
+  - Lệnh tạo hay sửa hỏng thì gỡ liên kết vừa gắn chứ không đóng: ảnh thư viện vẫn công khai như trước lệnh đó.
+  - Chỉ đóng được ảnh đã GẮN vào bản ghi. Ngược lại, bài đang hiện một ảnh mà chưa gắn được (ảnh của người khác) sẽ mất ảnh đó khi bài khác có gắn nó bị lưu trữ,
+    ẩn hay xoá: đăng lại bằng tài khoản có `files.manage` thì hết. Lệnh ẩn thử gắn nốt bằng quyền người ẩn; vẫn không được thì nêu ở `visible_images`.
+- Module `files` và ảnh:
+  - Module `files` vắng mặt (chương trình rút gọn): đặt ảnh trả 503 `content.files_unavailable`, đăng bài không kiểm ảnh,
+    không có địa chỉ ảnh, phần chữ vẫn chạy — nên `files` dùng "nếu có", không khai trong `depends_on`.
+
+## Module `engage`
+
+- Một module ba phần — form (`forms`), bản tin (`newsletter`), bình luận (`comments`) — do chủ dự án mở. Ba phần không gọi
+  nhau; mỗi phần một file gốc (`forms.rs`…) có `Section` tự khai manifest, cấu hình, route, tool, job, event; file con
+  trong thư mục cùng tên. Làm hết trên nhánh `claude/engage` rồi mới đưa lên `main` một lần. (chủ dự án, 22/12/2026)
+- Migration `m0001_base` giữ phần chung (outbox, hàng đợi job, bộ đếm số lần gửi); `m0002` form, `m0003` bản tin, `m0004`
+  bình luận, chia sẵn từ E0; đã lên `main` nên không sửa nữa. `m0005` chuyển sang hợp đồng ổn định của core 0.3 (bỏ bảng đếm riêng, thôi dùng cờ xác thực số,
+  trạng thái "đang giữ suất"; thêm bảng số điện thoại của bài gửi). Hai cột cờ còn giữ để lùi được, bỏ ở một migration sau. **Khi nâng: dừng hết máy
+  chủ bản cũ rồi mới `migrate up`** — bản cũ không chạy được với schema mới (form, đăng ký, báo vi phạm lỗi), và bài gửi nó ghi thiếu số điện thoại.
+- **Tách / gộp khách** (`relocation.rs`, `newsletter/homes.rs`, `newsletter/links.rs`, `m0006`, `m0007`; việc người vận hành và cái gì đi ở mục "Tách / gộp
+  khách"): mọi dòng đều ghi nút nên đi theo nút, kể cả bằng chứng đồng ý và sổ duyệt mà thứ nó nói tới đã xoá.
+  - Lệnh chặn ở nút trên khai `binding_below`. Khoá duy nhất của danh sách không gửi tính theo `set_at_org_id` (nút lúc ghi, không đổi khi chép; lúc gộp về thì dòng chép trở lại nút gốc hay thành dòng của nút đang giữ): lời từ chối có
+    một dòng ở nhánh và một dòng ở gốc, tính theo `org_id` thì bản chép trùng dòng của nhánh và mọi lượt tách bị chặn. Bản chép bị bỏ email,
+    ghi chú, người ghi: người ở đó có thể chưa từng nhận gì của nhánh.
+  - `engage_comment_account` (tên hiển thị, của cả khách) ở lại khi tách: chép là đưa tên người chưa từng tới website đó sang khách khác. Tên đã in
+    dưới bình luận đi theo bình luận. Khoá chính là (khách, tài khoản), nên người có ở cả hai khách không làm vướng lượt gộp.
+  - `engage_newsletter_home` nhớ các khách mà dữ liệu từng ở (chỉ ID khách), và vẫn cần: HMAC địa chỉ tính bằng khoá của từng khách, mà người đã xoá dữ liệu
+    thì chỉ còn HMAC — phải tra bằng khoá của mọi khách cũ, không thì người đã từ chối lại nhận thư. Core không cho module biết dữ liệu từng ở đâu. Link trong
+    thư thì không dùng bảng này nữa: `TenantDirectory::link_tenants`.
+  - Trang lựa chọn trong thư cũ nằm ở website của khách ĐÃ GỬI. Core chỉ cho trang trên một tên miền chạm khách của nó, nên khi khách của trang đúng là khách
+    ghi trong token thì hỏi lại không kèm trang; trang của khách thứ ba vẫn không mở được gì.
+  - Job của đợt gửi CỐ Ý không đi theo đợt: không thư nào đi trước khi có người xem, kể cả khi job tới trước event báo tách xong.
+- **Công tắc theo khách** (`switches.rs`): cài đặt `engage.forms_enabled`, `engage.newsletter_enabled` (mặc định bật),
+  `engage.comments_enabled` (mặc định TẮT, lý do ở mục bình luận dưới đây); website hỏi `GET /public/features`. Tắt chỉ
+  chặn gửi mới: xác nhận, huỷ đăng ký, xoá / xuất dữ liệu, báo vi phạm, duyệt và gỡ bình luận luôn chạy. Không dùng cờ tính năng của kernel (`Manifest::flags`):
+  còn `unstable`, và đây là lựa chọn của khách chứ không phải mở dần tính năng.
+- **Gửi thư qua `Mailer::send_in`** (`mail.rs`): thư xếp hàng CÙNG transaction với dòng dữ liệu sinh ra nó, nên không có job trung gian, không có
+  trạng thái "đã giữ suất mà chưa gửi": hoặc có cả hai, hoặc không có gì. Mã chạy thật không dùng `autoxide_kernel::unstable`; chỉ test bật
+  `unstable` của testkit (giao event tay, liệt kê sổ dữ liệu cá nhân) và `OrgNodes` (gắn tên miền với nút) — đã xin (`CORE-REQUESTS.md`).
+  `mail` khai trong `depends_on`: thiếu nó thì `engage` không chạy.
+- **Chống spam dùng `antispam` và `throttle` của core** (`limits.rs`, hai bảng do `HelperTable` dựng ở `m0005`; core tự dọn):
+  - Người gửi form / đăng ký bản tin mà CHƯA đăng nhập phải kèm `form_token` (lấy ở `GET /api/v1/antispam/token?scope=engage:form` hay
+    `engage:newsletter`) và `challenge` (câu đố ALTCHA) khi máy chủ bật. Website cũ chưa gửi token thì bị từ chối: đổi API có chủ ý.
+  - Phán quyết "cách ly" của core đưa bài form vào `spam` kèm lý do; bản tin vẫn nhận vì thư xác nhận hai bước đã là lần kiểm.
+  - `claim` (đánh dấu token đã dùng) nằm trong transaction ghi bài: ghi hỏng thì token còn dùng được, gửi đồng thời chỉ một bài vào. Gửi lại đúng
+    bài đó thì trả lời như lần đầu; gửi thứ KHÁC bằng token đã dùng thì 400 `engage.form_token_used` (im lặng thì người vừa sửa email gõ sai tưởng
+    đã gửi). Website lấy token mới cho mỗi lần gửi. Bài không được ghi thì trả lại lượt đếm theo email và theo form.
+  - Hai route nhận bài không đánh dấu `no_store`: core không giữ câu trả lời như vậy cho `Idempotency-Key`, bên gọi có danh tính gửi lại sẽ nhận lỗi.
+  - GIỮ ô bẫy, trần theo email và trần theo địa chỉ mạng của mình thay vì giao cho core: core BỎ HẲN bài dính bẫy hay quá trần email, còn `engage`
+    giữ ở `spam` để người phụ trách lấy lại được; trần theo mạng chỉ áp cho người chưa đăng nhập. Khoá đếm là HMAC, không lưu IP hay email.
+  - Khung giờ cố định: quanh lúc đổi khung lọt tối đa hai lần trần. Lớp giới hạn chung theo địa chỉ của core vẫn chạy phía trước.
+- **Dữ liệu cá nhân của người không có tài khoản** (`people.rs`, `SubjectData`, đăng ký ở `start` VÀ `dormant` nên module tắt vẫn chạy): khi module
+  `privacy` xử lý yêu cầu của một email hay số điện thoại, mỗi phần tự xuất / xoá phần của mình; không nghe `privacy.subject_erased`. Email và số
+  điện thoại lưu dạng `Subject::…normalized()` có index; số gõ kiểu trong nước (`09…`, `84…`, bỏ số 0, thừa số 0) đổi sang `+84…` trước khi so. Ô số điện thoại từ chối số không đổi được
+  (đầu số tổng đài, số nước ngoài thiếu `+`): lưu lại thì không tìm ra khi chủ số đòi xoá.
+  - Lệnh xuất / xoá theo email của từng phần (`engage.<phần>.export` / `.delete`) GIỮ LẠI bên cạnh: chúng theo nhánh của người gọi, còn `privacy`
+    xử lý cả khách.
+  - Xoá theo email cũng gỡ địa chỉ đó khỏi `notify_emails` của các form.
+  - Bài form cũ (trước `m0005`) có một dòng trống trong bảng tra; yêu cầu đầu tiên theo số điện thoại của khách đọc mọi số trong các bài đó.
+  - Tìm theo câu trả lời, không biết ai là người gửi: bài do người khác gửi mà nhắc đúng email / số của một người (form giới thiệu bạn bè) cũng nằm
+    trong bản xuất và cũng bị xoá. Bản xuất nêu `matched_fields` (ô nào khớp): người xử lý yêu cầu phải che phần của người gửi trước khi trả.
+  - Phần luật bắt giữ lại (nhật ký đồng ý đã bỏ email) thì người xử lý yêu cầu ở `privacy` báo cho người đó; chỉ lệnh xoá theo email của `engage`
+    tự gửi thư báo. Thư đã xếp ở hàng đợi `mail` (cả bản tin) và nhật ký thư giữ tới hết hạn của module `mail`.
+- **Khách của link trong thư** (token xác nhận, lựa chọn, huỷ một chạm): token mang khách (`link_token`), route nhận bằng `OptionalTenant` rồi
+  `link_tenants` (đi theo dữ liệu qua tách / gộp khách); manifest khai `cross_tenant` kèm lý do. Token của khách khác, khách không còn hay token sai trả cùng một
+  lỗi 404. Khách trong token đang bảo trì hay bị ngừng thì trả đúng lỗi đó (503, 403), KỂ CẢ huỷ một chạm: trả "xong" hay "link sai" thì hộp thư không gọi lại và
+  lời từ chối mất.
+  Link kiểm lại tên miền của khách lúc GỬI (`SiteLinks`), không chỉ lúc đặt cài đặt. Header huỷ một chạm dùng `AUTOXIDE_HTTP_PUBLIC_URL` của
+  core (phải `https`) cho mọi khách; hai cài đặt cũ `APP_ENGAGE_API_URL` và `engage.link.newsletter_api` đã bỏ.
+- **Bản tin và sổ đồng ý của `privacy`** (`purpose.rs`): khách đặt `engage.newsletter_purpose` (mã một mục đích dựa trên sự đồng ý, đã công bố thông
+  báo) thì đăng ký phải kèm `notice_version`, xác nhận mới ghi đồng ý vào `privacy`, và mỗi thư chỉ gửi khi đồng ý còn hiệu lực. Để trống thì chỉ có
+  bằng chứng trong `engage` như trước. Đã đặt mà mục đích không dùng được thì KHÔNG nhận đăng ký, KHÔNG gửi (409), không âm thầm bỏ qua. Không
+  nhập danh sách khi đã đặt: người nhập không đồng ý thay người đọc được. Người đang nhận mà đồng ý ở sổ chung không có hay hết hiệu lực (đăng ký trước
+  khi nối, thông báo mới phải xin lại, đã rút) thì đăng ký lại là được hỏi lại qua thư. Rút đồng ý hay phản đối ở trang TÀI KHOẢN, `privacy` ghi cho tài
+  khoản chứ không cho địa chỉ: `engage` nghe hai event của nó và coi là từ chối mọi bản tin. Thư không kèm `withdrawal_token` của `privacy`: link từ chối của `engage`
+  đã rút cả hai nơi (từ chối mọi bản tin rút luôn ở `privacy`, qua job), thêm link thứ hai chỉ gây nhầm.
+- **Thông báo** (`notice.rs`, 24/12/2026): ba loại, qua `notifications` của core "nếu có", người nhận tắt được từng loại, từng kênh:
+
+  | Loại | Khi nào | Người nhận | Kênh |
+  | --- | --- | --- | --- |
+  | `engage.submissions_waiting` | có bài form mới chưa ai đọc | `engage.forms.review` | hộp thư ứng dụng (form đã có thư riêng cho từng bài ở `notify_emails`) |
+  | `engage.comments_waiting` | bình luận chờ duyệt, hay có báo vi phạm / yêu cầu gỡ | `engage.comments.moderate` | ứng dụng, email |
+  | `engage.campaigns_stopped` | HỆ THỐNG dừng hay không gửi được một đợt bản tin (`error_code` có giá trị); người bấm tạm dừng thì không báo | `engage.newsletter.send` | ứng dụng, email |
+
+  - **Gộp theo khung giờ, không cần bảng:** event đầu tiên của khung xếp một job chạy khi hết khung (một giờ; đợt gửi: 10 phút), khoá của job còn giữ sau khi chạy nên tối đa một lượt mỗi khung mỗi loại. Job hỏi lại
+    lúc gửi: việc đã xong thì thôi. Một giờ chứ không 24 giờ như `moderation`: báo cáo bình luận có hạn 48 giờ. Tối đa một tin mỗi giờ mỗi loại: (chủ dự án, 24/12/2026)
+  - **Ai nhận:** một nút có việc (thường gặp) thì đúng những người có quyền tới nút đó, mỗi người một tin. Nhiều nút cùng có việc trong một khung thì mỗi nút, mọi nút trên chúng và gốc là một nhóm chỉ tính quyền giao đúng ở đó (cách của `moderation`), để người quản
+    lý cả chuỗi vẫn nhận một tin. **Giới hạn của trường hợp nhiều nút:** người chỉ có quyền ở riêng nút trên (độ sâu `unit`) nhận tin rồi thấy danh sách trống; người được giao ở một nhánh khác với độ sâu cả khách thì không được báo; người được giao riêng ở
+    nhiều nút nhận mỗi nút một tin. `HoldersAcross` của bản core sau giải quyết cả ba: khi ghim bản đó thì chuyển sang. `moderation` có cùng giới hạn.
+  - Không nêu tên, chữ, số lượng. Nghe event nên không thêm việc vào transaction của người gửi. Chạy cả khi khách chỉ đọc. Tách khách: lượt báo đang chờ ở lại khách cũ; gộp khách: lượt đang chờ mất. Cả hai trường hợp, khách nhận được báo từ việc mới đầu tiên; danh sách việc vẫn đủ.
+  - **Trang quản trị phải có** (link trong thông báo): `/engage/form-submissions?status=new`, `/engage/comments/queue`, `/engage/newsletter/campaigns`. Trang `queue` phải hiện CẢ bình luận chờ duyệt (`GET /engage/comments?status=pending`) lẫn báo vi phạm chưa xử lý (`GET /engage/comment-reports`): bình luận
+    bị báo vẫn đang hiện, không nằm trong danh sách chờ duyệt.
+- **File CSV của bản tin** (`newsletter/files.rs`, 24/12/2026):
+  - **Xuất** `GET /newsletter/lists/{id}/subscribers/export` (`engage.newsletter.export`): mỗi đăng ký một dòng, kèm bằng chứng đồng ý (chữ, nguồn, lúc đồng ý). Dựng ngay trong request, KHÔNG lưu file trên máy chủ như `catalog`:
+    file nằm chờ là thêm một bản sao phải xoá khi có người đòi xoá dữ liệu. Đọc database từng 500 dòng, nhưng cả câu trả lời nằm trong bộ nhớ: cách gửi luồng của core (`StreamedDownload`) còn `unstable`. Vì vậy trần thấp, 20.000 dòng hay 8 MiB, quá thì 409 và chia theo ngày; core đưa nó thành ổn định thì chuyển sang gửi luồng và nâng trần. Ghi nhật ký `kernel.sensitive_data_read` TRƯỚC khi đọc.
+  - **Nhập** `POST /newsletter/lists/{id}/import-file` (`engage.newsletter.manage`): đúng đường của `import`, nên bằng chứng đồng ý bắt buộc, bỏ qua người đã từ chối / đã đòi xoá, không nhập được khi khách nối mục đích của `privacy`, agent chờ người duyệt. Cột
+    `email`, `name`, `locale`, tối đa 5.000 người. Cột bằng chứng của file xuất bị TỪ CHỐI chứ không lờ đi: người nhập phải khai bằng chứng cho lần nhập này. Có dòng sai thì không ghi ai (`lines.<dòng>.<cột>`); ghi từng 1.000 người, đứt giữa chừng thì gửi lại cả file.
+  - Không dùng khung `imports` của core: nó còn `unstable`, và nó giữ tạm cả file (có email) trong database tới khi chạy xong.
+- **Tool MCP cố ý không có:** nhập người đăng ký (người nhập chịu trách nhiệm về bằng chứng đồng ý); tải file CSV (tool danh sách trả cùng dữ liệu theo trang); tìm / xuất / xoá theo email ở form và bản tin (email nằm trong lời gọi tool sẽ ở lại
+  lịch sử của agent, đúng thứ người ta vừa đòi xoá; xoá một người đăng ký thì theo ID). Mọi việc quản trị khác của REST có tool cùng quyền, cùng dấu chờ duyệt.
+- **Bình luận không nhập, không xuất hàng loạt:** nhập là đưa lời của người khác lên website mà bỏ qua bước xác thực tài khoản và kiểm duyệt; chỉ xuất theo từng người khi họ yêu cầu, đã có ở phần dữ liệu cá nhân. (chủ dự án, 24/12/2026)
+- **Form** (E1):
+  - Khoá form duy nhất trong cả khách (website hỏi form chỉ bằng khoá, không cần `site`); không đổi được sau khi tạo.
+  - Mỗi lần đổi trường, ngôn ngữ gốc hay hạn lưu (thứ người gửi được báo) sinh `fields_version` mới, giữ mọi phiên bản: bài cũ hiện đúng nhãn lúc gửi. Website
+    phải gửi lại `fields_version` và `locale` đã hiện; khác phiên bản đang dùng thì 409 `engage.form_changed` — không nhận
+    bài điền theo chữ đồng ý cũ, vì bằng chứng lưu lại sẽ sai.
+  - Ô đồng ý có mục đích (`processing` / `marketing` / `other`). Form có trường nào ngoài kiểu chọn (kể cả số, ngày, trường ẩn)
+    thì phải có đúng một ô `processing` và ô đó bắt buộc; ô `marketing`, `other` không được bắt buộc; chữ đồng ý phải có ở mọi
+    ngôn ngữ của form; không có chỗ khai đánh dấu sẵn. Bằng chứng (nguyên văn chữ, ngôn ngữ, phiên bản, giờ) lưu cùng bài gửi.
+  - Bài đáng ngờ (ô bẫy có chữ, quá 10 bài / email / giờ, quá 3 link, trùng nội dung trong 24 giờ) vào `spam`, không bỏ hẳn: đoán
+    nhầm thì người phụ trách còn lấy lại được. Quá 20 bài / địa chỉ mạng / giờ thì 429.
+  - Hạn lưu: 365 ngày (form tự đặt 1–3.650, không có "giữ mãi"), spam 30 ngày. Kéo dài hạn không áp cho bài cũ (người gửi đã
+    được báo hạn cũ, cột `kept_until`). Rút ngắn thì áp cả cho bài cũ, tức là xoá hẳn: cần thêm `engage.forms.delete` và phải do
+    người làm, agent bị từ chối. Agent xoá form, bài gửi, dữ liệu theo email thì chờ người duyệt. Job hằng giờ xoá hẳn, cả khi
+    module tắt; riêng việc rút hạn bài cũ là job một lần, module tắt trước khi nó chạy thì bài giữ hạn đã báo tới khi bật lại.
+    Job rút hạn đổi `expires_at` mà không đổi `ETag` của bài gửi, để không làm hỏng lần sửa đang dở của người khác.
+  - Không lưu địa chỉ IP trong bài gửi (nhật ký của core có); địa chỉ trang gửi bỏ phần sau `?` và `#`. Bài gửi lúc đang đăng nhập
+    gắn với tài khoản chỉ để xuất / xoá theo tài khoản, và chỉ khi form có ô `processing`; không trả qua API.
+  - Nút (website) đang khoá: form của nút trả `open: false` và không nhận bài (`org_frozen`), như bình luận và đăng ký bản tin.
+  - Mọi lần đọc câu trả lời ghi nhật ký `kernel.sensitive_data_read`. Tìm / xoá theo email dùng `POST` với email trong thân
+    request: địa chỉ URL bị ghi vào log. Chỉ thấy email là CẢ câu trả lời của một trường, không thấy email nhắc trong đoạn văn.
+  - CSV tối đa 5.000 bài hay 32 MiB mỗi file, quá thì 409 và lọc theo ngày. Dấu `'` chặn công thức thêm cả bên trong ô, sau `;`,
+    tab, xuống dòng (bảng tính dùng dấu phân cách khác sẽ cắt ô ở đó).
+  - Trần 64 KiB áp cho câu trả lời đã kiểm; thân request của route gửi tối đa 128 KiB (`Routes::body_limit`), của bản tin 32 KiB.
+  - **Bản sao ngoài tầm lệnh xoá:** thư báo mang câu trả lời — hàng đợi của module `mail` giữ thêm khoảng 7 ngày, hộp thư người nhận
+    giữ tới khi họ xoá. Trả lời yêu cầu xoá dữ liệu phải nói tới phần này. Nhân viên nghỉ việc thì gỡ địa chỉ của họ khỏi
+    `notify_emails` bằng tay: xoá TÀI KHOẢN không gỡ hộ (form chỉ giữ địa chỉ, không biết là của tài khoản nào); xoá theo EMAIL ở `privacy` thì có.
+- Câu trả lời của endpoint gửi công khai giống hệt nhau dù bài được nhận, bị giữ hay bị bỏ, kể cả quá trần theo email; chỉ khác
+  khi token form thiếu, sai, đã dùng (400), quá trần theo địa chỉ mạng / tài khoản (429 `engage.too_many_submissions`) và khi phần đó
+  đang tắt (409); đăng ký bản tin không cho biết
+  email đã có trong danh sách hay chưa.
+- **Gọi hộ bằng API key** (máy chủ website gọi thay khách), agent, app, nhân viên nền tảng vào hộ: dữ liệu KHÔNG gắn vào chủ key — một chỗ
+  quyết (`people::own_session`) cho cả bài gửi form, xác nhận bản tin, báo vi phạm và viết bình luận. Gắn nhầm thì bản xuất của chủ key lộ
+  dữ liệu khách, và xoá tài khoản chủ key xoá sạch người đăng ký.
+- **AI agent:** xoá hẳn và gửi thư hàng loạt chờ người duyệt, ở CẢ tool và route REST (core dặn agent bị tool từ chối thì gọi REST). Gồm
+  gửi / hẹn / tiếp tục đợt gửi, xoá đợt / danh sách / người đăng ký / dữ liệu theo email, nhập danh sách, xoá bình luận, xoá form và bài gửi.
+  Agent gửi / hẹn phải nêu phiên bản ở địa chỉ (`?version=`): core gắn lần duyệt với địa chỉ và thân request chứ không với `If-Match`, thiếu nó
+  thì sửa thư sau khi được duyệt vẫn gửi được. **Bản sao ngoài tầm lệnh xoá:** yêu cầu duyệt của core giữ nguyên thân request (email) tới
+  khoảng 31 ngày — agent nên xoá người đăng ký theo ID; đã xin core.
+- **Khách ở chế độ chỉ đọc** vẫn làm được việc luật đặt hạn hay là quyền của người có dữ liệu: duyệt, gỡ, ghi yêu cầu gỡ, chặn, báo vi phạm,
+  tự xoá bình luận, tìm / xoá bài gửi theo email, từ chối, xuất và xoá của bản tin, tạm dừng và huỷ đợt đang gửi. Dấu `allowed_while_read_only` đặt ở route, job, đăng ký event
+  và tool MCP tương ứng, có tác dụng cả khi gói dịch vụ của khách ở mức chỉ đọc. Xác nhận đăng ký, thêm danh sách nhận ở trang lựa chọn thì KHÔNG
+  (403 `tenant_read_only`): đó là đồng ý mới, core cũng không nhận; link còn hạn 7 ngày nên bấm lại sau được.
+- **Quyền:** đọc dữ liệu cá nhân (`engage.<phần>.read`, `.export`) là `SensitiveData`; xoá hẳn tách thành `.delete`
+  (`Destructive`, phải xác nhận lại), gồm cả xoá theo email; việc đảo ngược được (`.manage`, `.review`, `.moderate`) là ghi
+  thường. `.delete` KHÔNG xoá nhật ký đồng ý / từ chối và nhật ký duyệt; bình luận đã gỡ vì vi phạm thì từ chối xoá (409)
+  tới hết hạn giữ — luật bắt lưu (bảng dưới).
+
+- **Bản tin — danh sách và đồng ý:** mỗi danh sách một ngôn ngữ, một mục đích, một câu đồng ý do MÁY CHỦ giữ (có số phiên bản);
+  website hiện đúng câu đó và gửi lại số phiên bản, nên nhật ký luôn có nguyên văn điều người đăng ký đã đọc. Đổi câu thì form cũ bị từ
+  chối, bằng chứng cũ giữ câu cũ.
+- **Bản tin — đăng ký công khai chỉ ghi một dòng chờ;** job mới tra địa chỉ rồi gửi thư, nên nội dung lẫn thời gian trả lời đều không
+  cho biết ai đang đăng ký. Hàng đợi job và event chỉ mang ID. Xoá dòng chờ và xếp thư nằm trong một
+  transaction nên job chạy lại không gửi hai thư. Token trong link là HMAC của ID lá thư bằng khoá máy chủ (không đoán được), database chỉ giữ băm.
+- **Bản tin — từ chối:** huỷ một chạm rời đúng danh sách của lá thư (một người có thể nhận nhiều danh sách); "từ chối mọi bản tin" (trang
+  lựa chọn, email, điện thoại) rời mọi danh sách ở mọi nút — kể cả nút người ghi hộ không có quyền — và đưa địa chỉ vào danh sách không
+  gửi của cả khách, chỉ tự gỡ khi chính họ đăng ký lại và xác nhận. Danh sách không gửi giữ mỗi lý do một dòng. Mỗi lần từ chối đúng một thư báo. Nhập danh sách bỏ qua người đã từ chối, đã yêu cầu xoá, hay bị chặn.
+- **Bản tin — xoá dữ liệu:** xoá hẳn người đăng ký; nhật ký và dòng "không gửi" bỏ email, còn HMAC theo khách (khoá cũ ở
+  `AUTOXIDE_SECRET_KEY_PREVIOUS` vẫn tra được: bỏ khoá cũ đi thì không nhận ra địa chỉ đã xoá từ trước nữa). Thư báo xoá gửi thẳng, không
+  qua job, và là thư riêng tư của core (`private_recipient`) để email không nằm lại trong hàng đợi. Người xoá chỉ có quyền ở một nhánh mà
+  nhánh khác còn giữ địa chỉ thì trả `elsewhere: true` và CHƯA viết thư, vì thư sẽ nói sai. Xoá theo tài khoản (`USER_DELETED`) không gửi thư
+  báo của bản tin: core đã xử lý yêu cầu xoá tài khoản.
+- **Bản tin — xoá danh sách ghi thêm một dòng nhật ký cho từng người đang nhận:** hạn giữ bằng chứng tính từ lúc xoá, không phải từ lúc họ
+  đồng ý.
+- **Bản tin — địa chỉ nối vào tài khoản chỉ khi người đó xác nhận lúc đang đăng nhập:** gõ email của người khác vào form không cho xem hay
+  xoá được đăng ký của họ. Đã nối ở một website thì xuất / xoá theo tài khoản gồm cả đăng ký cùng địa chỉ ở website khác của khách: họ đã
+  chứng minh hộp thư là của mình. Hai tài khoản cùng xác nhận một hộp thư thì xoá một tài khoản cũng xoá đăng ký chung.
+- **Bản tin — ngoại lệ về nhánh:** "không gửi" áp cho cả khách, nên người nhập danh sách biết được số địa chỉ bị bỏ qua (`refused`) dù lời từ
+  chối ở nhánh khác. Không nói địa chỉ nào hay vì sao.
+- **Bình luận** (`comments/`, E3; mọi con số luật đặt nằm ở `comments/law.rs`):
+  - Bài hỏi qua `content::api` ở mỗi request: chỉ bài ĐANG đăng (đúng `site` nếu gửi) mới đọc / viết được, nên gỡ hay lưu trữ
+    bài là bình luận ẩn ngay, không cần nghe event đó. Chỉ nghe `content.entry_transferred` (mọi dòng của luồng đổi nút) và
+    `content.entry_deleted` (đóng luồng, xoá sau 30 ngày); không tin nội dung event mà hỏi lại `content` rồi chỉnh, ghi xong
+    hỏi lại lần nữa, nên event trễ, trùng, sai thứ tự đều vô hại.
+  - Chỉ phiên đăng nhập của chính người đó viết được: API key, agent, app, nhân viên nền tảng vào hộ khách bị từ chối; không có
+    tool MCP viết bình luận. Xác thực, chặn, đóng luồng kiểm trong transaction ghi.
+  - Tên hiển thị chép vào từng bình luận lúc gửi: người duyệt duyệt cả tên, đổi tên sau không đổi bình luận cũ và tên mới phải
+    chờ duyệt lại. Bị đánh dấu spam hay gỡ vì vi phạm thì các bình luận sau chờ duyệt lại từ đầu.
+  - Chữ thuần (NFC, tối đa 3000 ký tự); HTML dựng khi đọc, chỉ có `<br>` và `<a>`; link chỉ `http(s)` tới tên máy ASCII, không
+    `user@`. Từ nghi ngờ (`engage.comments_held_words`) so nguyên từ, GIỮ dấu: bỏ dấu thì từ xấu trùng với từ thường.
+  - Gửi xong trả 202 giống nhau dù hiện ngay, chờ hay bị coi là spam; người viết xem `GET …/comments/mine`, ở đó spam cũng ghi
+    "đang xem xét".
+  - Một lệnh `POST …/moderate` cho cả bốn quyết định (cho hiện, từ chối, spam, gỡ); quyết định nào cũng đóng các báo cáo đang mở
+    của bình luận đó. Báo cáo mới tới thì phiên bản đổi: người duyệt đang mở bản cũ nhận 412, không đóng nhầm việc chưa thấy.
+    Còn yêu cầu gỡ đang mở (cơ quan, tự phát hiện) thì chỉ được gỡ, hay cho hiện kèm lý do; từ chối / spam bị 409, vì sẽ
+    đóng yêu cầu mà không giữ bản gốc, không tính vi phạm. Bình luận vốn đã bị từ chối / spam thì giữ nguyên được kèm lý do,
+    ghi là bác yêu cầu: không phải cho quảng cáo hiện ra để đóng việc.
+  - Tự ẩn cần báo cáo từ 3 MẠNG khác nhau (IPv6 gom /48), không phải 3 tài khoản: một người báo lúc đăng nhập rồi lúc đăng
+    xuất vẫn tính một (người có sẵn ba mạng riêng, vd nhà IPv4, nhà IPv6, 4G, vẫn lách được). Báo cáo cùng mạng vẫn vào hàng việc với hạn 48 giờ.
+  - Người duyệt đã bác báo cáo thì báo thêm chỉ vào hàng việc, không tự ẩn lại (tới khi người viết sửa chữ): một nhóm người
+    không thay nhau báo để ẩn mãi một bình luận được.
+  - Từng bị gỡ vì vi phạm thì bản gốc giữ đủ 24 tháng kể cả khi được khôi phục, bị từ chối, người viết xoá hay tài khoản bị xoá
+    (`kept_until`). Khôi phục khi người viết đã xoá tài khoản: thôi tính vi phạm, không đưa tên và chữ trở lại website.
+    Người viết xoá lúc đang bị báo: ẩn ngay, chữ ở lại tới khi có quyết định, vẫn tính vi phạm được.
+  - Số lần vi phạm đếm từ chính các bình luận đã gỡ (không bộ đếm riêng; khôi phục là bớt một lần), theo tài khoản trên MỌI
+    website của khách vì luật đếm theo tài khoản: người duyệt một nhánh thấy con số chung, không thấy bình luận nhánh khác. Máy
+    chỉ đề nghị chặn (đề nghị vô thời hạn xét cả lệnh chặn theo yêu cầu cơ quan ở nhánh khác); lệnh chặn có hiệu lực ở nút đặt và các nút dưới.
+  - Nút (website) đang khoá: không nhận bình luận mới, nhưng duyệt, ghi yêu cầu gỡ và chặn vẫn chạy (`scope::duty`, chỉ kiểm
+    quyền và phạm vi) — hạn 6 / 24 giờ không dừng theo việc khoá nút. Các việc này đòi cả `engage.comments.read`.
+  - Hạn khác (không có luật bắt giữ): từ chối / spam 90 ngày. Nhật ký duyệt, báo cáo đã xử lý, lệnh chặn đã hết: 24 tháng, chỉ
+    giữ ID tài khoản, không giữ chữ của bình luận.
+  - Xem bình luận, báo cáo, tài khoản bình luận ở trang quản trị ghi nhật ký `kernel.sensitive_data_read`, như form và bản tin.
+  - `mine` không trả chữ của bình luận đã gỡ, chỉ trạng thái và căn cứ; chữ gốc vẫn có trong bản xuất dữ liệu cá nhân của người viết. CDN giữ bản cũ tối đa 60 giây.
+  - Người báo và mạng của họ nhận ra bằng HMAC theo từng bình luận, xoá khi việc xong.
+  - Tài khoản đã xác thực số chưa thì hỏi `AccountVerification` của core lúc viết, không giữ cờ riêng: gỡ số là hết quyền viết ngay. Chỉ nhận số do
+    chính chủ tài khoản xác thực, không nhận số quản trị viên đặt hộ.
+  - Tài khoản bị xoá để lại một dòng rỗng (ID, giờ xoá) 30 ngày: request của phiên cũ tới trễ không viết được nữa.
+  - **Giới hạn đã biết — module bị tắt rồi bật lại:** kernel không giao event cho module đang tắt (trừ xoá tài khoản). Bài
+    bị xoá hay chuyển nút trong lúc đó thì bình luận chưa được hẹn xoá / đổi nút
+    (bài đã xoá vẫn ẩn; đổi nút tự khớp khi có bình luận mới). Đã ghi `CORE-REQUESTS.md`. Vì vậy muốn ngừng nhận bình luận thì
+    tắt công tắc `engage.comments_enabled`, không tắt module.
+
+- **Bản tin — đợt gửi:** nháp → hẹn / gửi → đang gửi → xong; tạm dừng, tiếp tục, huỷ. Gửi và hẹn cần `If-Match` nên thứ được gửi là đúng bản
+  người gửi đã đọc; sửa đợt đã hẹn thì về nháp. Tới giờ hẹn kiểm lại quyền người hẹn (`Rights::Standing`). Đợt đã gửi không xoá được: là
+  bằng chứng gửi gì, cho ai, lúc nào. Thư thử chỉ tới địa chỉ người gửi hay cài đặt `engage.newsletter_test_emails`: với người khác, thư thử là
+  quảng cáo họ chưa đồng ý nhận.
+- **Bản tin — mỗi thư một transaction:** khoá người nhận, kiểm lại đăng ký, đồng ý và danh sách không gửi, đếm trần 24 giờ (khoá theo địa chỉ), xếp thư
+  vào hàng đợi `mail` (`dedupe_key` là ID dòng giao thư) và ghi "đã gửi" — tất cả cùng commit. Quá trần thì hoãn.
+- **Bản tin — nhịp trao thấp hơn mức gửi của `mail`:** mỗi khách 40 thư / phút, 800 thư / giờ, đếm cửa sổ trượt từ bảng giao thư vì khung của
+  `mail` không theo giờ tròn (`APP_ENGAGE_NEWSLETTER_PER_MINUTE`,
+  `…_PER_HOUR`), dưới mức mặc định 60 và 1.000 của `mail`. Trao nhanh hơn thì hàng nghìn thư nằm chờ hàng giờ trong hàng đợi của `mail`, nơi
+  module không rút lại được: người đã từ chối vẫn nhận thư, tạm dừng và huỷ đợt vô tác dụng, trần 24 giờ lệch giờ thư ra. **Nâng mức của `mail`
+  thì nâng hai số này theo, luôn để thấp hơn; hạ mức của `mail` (cả theo gói hay cài đặt riêng của khách) thì phải hạ theo** — module không đọc
+  được mức đó. Khe còn lại, vì thư đã xếp hàng không gọi lại được (đã xin core): thư đã trao mà chưa
+  ra (bình thường dưới một phút; lâu hơn khi máy chủ thư hỏng) thì vẫn đi dù người nhận vừa từ chối.
+- **Bản tin — nhãn, chân thư, header do máy chủ dựng lúc gửi;** thiếu cài đặt nào thì 409 nêu tên (xem trước ở `GET /newsletter/readiness`).
+  Thân HTML lọc bằng thư viện `ammonia` theo danh sách thẻ trình bày, không `style` / `class`, nên không che được chân thư; chân thư có
+  `clear:both` nên bảng căn trái / phải không kéo nó lên cạnh nội dung. Trước khi lọc,
+  viết lại thẻ định dạng (`b`, `i`, `font`…, cả `html`, `body`: không thuộc tính; `a` chỉ còn `href`, `title`) và chặn quá 5.000 thẻ: luật HTML mở lại thẻ chưa
+  đóng ở mỗi đoạn, kèm thuộc tính, nên một thân vài chục KB dựng khéo có thể ăn hết bộ nhớ máy chủ.
+- **Bản tin — thân thư tối đa 80 KiB HTML, 20.000 ký tự chữ;** ảnh, ô bảng cao quá 2.000 (cộng lại quá
+  10.000) và quá ba dòng trống liền nhau (kể cả dòng chỉ có thẻ rỗng, ký tự vô hình) thì cắt; đây là chặn lỡ tay và mẹo thường gặp, không chặn được
+  người cố ý kéo dài thư bằng chữ thật: Gmail cắt thư
+  dài hơn khoảng 102 KB và giấu phần sau, tức giấu thông tin người gửi và các cách từ chối mà luật bắt phải có.
+- **Bản tin — thư bị trả lại:** event của module `mail` không mang địa chỉ, nên tra người nhận từ dòng giao thư trong `dedupe_key`. Chỉ `hard`
+  mới đưa địa chỉ vào danh sách không gửi. Số "đã gửi" là số thư đã trao cho module `mail`; thư ra sao xem ở nhật ký của module đó.
+
+### Căn cứ pháp lý (do AI rà 22/12/2026)
+
+Nguồn đã đọc (chữ gốc của các điều dẫn trong bảng), đều là bản Công báo:
+[Luật 91/2025/QH15](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578.htm),
+[Luật 116/2025/QH15](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/23/116signed-1769163678477753319408.pdf),
+[NĐ 330/2026](https://congbaocdn.chinhphu.vn/180507251028987904/2026/9/4/470339-1787824085_v1_1788483945_signed.pdf),
+[NĐ 333/2026](https://congbaocdn.chinhphu.vn/180507251028987904/2026/9/4/470335-1787890927_v1_1788486330_signed.pdf),
+[NĐ 91/2020](https://congbaocdn.chinhphu.vn/CongBaoCP/VanBan/2020/8/31908/32282-1-2020837-83891-2020-nd-cp.pdf),
+[NĐ 356/2025](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/17/356signed-1768638052103952849513.pdf), NĐ 147/2024
+([phần 1](https://congbaocdn.chinhphu.vn/CongBaoCP/VanBan/2024/11/43155/52693-1-20241261-1262147-2024-nd-cp.pdf),
+[phần 2](https://congbaocdn.chinhphu.vn/CongBaoCP/VanBan/2024/11/43155/52696-1-20241263-1264147-2024-nd-cp.pdf)), Luật Quảng cáo
+([bản hợp nhất 2025](https://congbaocdn.chinhphu.vn/CongBaoCP/VanBan/2025/8/45976/58538-1-20251243-124488-vbhn-vpqh.pdf) và
+[Luật 75/2025/QH15](https://congbaocdn.chinhphu.vn/CongBaoCP/VanBan/2025/6/45566/57708-1-2025967-96875-2025-qh15.pdf)). NĐ 91/2020,
+NĐ 356/2025, NĐ 147/2024, Luật Quảng cáo lúc đầu đọc từ bản đăng lại; đã đối chiếu lại với Công báo: các điều dẫn dưới đây khớp.
+
+[NĐ 116/2026](https://congbaocdn.chinhphu.vn/180507251028987904/2026/4/20/469315-1776647256_v1_1776647889_signed.pdf) (hiệu lực
+08/4/2026) đã sửa NĐ 147/2024 nhưng không chạm các điều dẫn dưới đây. [NĐ 174/2026](https://congbaocdn.chinhphu.vn/180507251028987904/2026/6/5/469616-1780456267_v1_1780620736_signed.pdf) Điều 94 (01/7/2026) cũng
+phạt mạng xã hội không gỡ theo yêu cầu 30–50 triệu (mức tổ chức). **Mức phạt ghi trong bảng là mức
+cho cá nhân; tổ chức chịu gấp đôi** (NĐ 330/2026 Điều 7 khoản 1, áp cho Điều 29 và 37).
+
+**Đang chờ thay đổi (rà lại 22/12/2026, lúc đưa `engage` lên `main`): cả hai dự thảo CHƯA thấy ban hành, code không phải đổi.** Đã dò tên
+mọi nghị định trên Công báo (tới số 438/2026) và trang văn bản của Chính phủ (tới số 447/2026, ký 18/12/2026); riêng tên các
+số 408, 444, 446 chưa thấy ở hai nơi này. Rà lại khi có tin ban hành:
+
+- [Dự thảo thay NĐ 91/2020](https://bocongan.gov.vn/media/bca-media/library-20260909084715-c3d4dec4-0f78-459d-96de-3293d10b69b5-4-ban-so-sanh-du-thao.docx)
+  (Bộ Công an lấy ý kiến 9/2026, bản so sánh): với thư quảng cáo vẫn giữ trần 3 thư / 24 giờ, đồng ý trước, dừng ngay khi bị từ chối
+  (Điều 27). Thay đổi chính nằm ở tin nhắn, cuộc gọi, tên định danh, ứng dụng nhắn tin: module không làm các kênh đó.
+- [Dự thảo sửa NĐ 147/2024](https://static3.luatvietnam.vn/uploaded/others/2026/07/25/1-du-thao-nghi-dinh_2507075232.pdf) (Bộ VHTTDL lấy ý
+  kiến 7/2026): mạng xã hội phải bảo đảm người dưới 16 tuổi KHÔNG đăng, bình luận, chia sẻ, bày tỏ cảm xúc. Ban hành như vậy thì
+  phần bình luận phải hỏi tuổi của tài khoản (core `privacy` giữ) và từ chối người dưới 16 tuổi: cần core cho hỏi bằng API ổn định.
+
+Vì vậy nhãn quảng cáo, trần số thư, thời hạn lưu, hạn gỡ là hằng số có ngày hiệu lực đặt ở MỘT chỗ trong từng phần, không rải
+trong code.
+
+**1. Dữ liệu cá nhân** (form, người đăng ký, người bình luận)
+
+| Văn bản, điều (hiệu lực) | Nội dung | Module phải làm |
+| --- | --- | --- |
+| Luật 91/2025/QH15 Điều 9, 11 (01/01/2026); NĐ 356/2025 Điều 6 (01/01/2026) | Đồng ý trước khi thu thập, tự nguyện, biết rõ loại dữ liệu, mục đích, bên kiểm soát, quyền; từng mục đích một; im lặng không phải đồng ý; không đặt sẵn mặc định đồng ý; phải lưu và chứng minh được ai, lúc nào, nội dung gì | Form thu dữ liệu cá nhân phải có ô đồng ý (`consent`), API không nhận giá trị mặc định; mỗi mục đích một ô, ô nhận bản tin tách khỏi ô xử lý yêu cầu và không bắt buộc; lưu nguyên văn chữ đồng ý (hay phiên bản của nó), thời điểm, nguồn cùng bài gửi / đăng ký |
+| Luật 91/2025 Điều 3 khoản 2, 3; Điều 14 khoản 1 | Đúng mục đích; chỉ lưu trong thời gian phù hợp; hết mục đích thì xoá | Hạn lưu theo form (mặc định 365 ngày, bài spam 30 ngày), đăng ký chưa xác nhận 30 ngày; job xoá hẳn; khai `RetentionPolicy`; event / log / webhook chỉ mang ID, không mang câu trả lời, email |
+| Luật 91/2025 Điều 4, 10, 14; NĐ 356/2025 Điều 5 | Quyền xem, sửa, xoá, rút đồng ý; phản hồi trong 02 ngày làm việc; thực hiện: rút 15 ngày, xem / sửa / cung cấp 10 ngày, xoá 20 ngày (phải nhờ bên xử lý, bên thứ ba: 20 / 15 / 30), gia hạn được một lần | Form và bản tin có lệnh xuất (`.export`) và xoá (`.delete`) theo email; mọi phần nối `PersonalData` + `USER_DELETED` cho người có tài khoản, cả khi module tắt. Sổ yêu cầu và đếm hạn dùng module `privacy` của core |
+| Luật 91/2025 Điều 24; NĐ 330/2026 Điều 60 (19/8/2026) | Người đại diện thực hiện quyền thay trẻ (Luật); nghị định phạt khi không xác minh tuổi, khi trẻ dưới 7 tuổi không có người đại diện đồng ý, từ đủ 7 tuổi không có cả trẻ và người đại diện đồng ý | Form không có kiểu trường ngày sinh / giấy tờ trẻ em làm sẵn; tài liệu nhắc khách không lập form nhắm tới trẻ em. Tuổi của tài khoản do core `privacy` giữ |
+
+[NĐ 392/2026](https://congbaocdn.chinhphu.vn/180507251028987904/2026/10/30/470847-1793260356_v1_1793322377_signed.pdf) (hiệu lực
+15/11/2026) sửa NĐ 356/2025 nhưng không chạm Điều 5, 6 (đã đọc bản Công báo: chỉ sửa Điều 17–20, 25, 26).
+
+**2. Bản tin và thư quảng cáo**
+
+Mọi đợt gửi được coi là THƯ QUẢNG CÁO: NĐ 91/2020 định nghĩa cả thư giới thiệu sản phẩm, dịch vụ không sinh lợi và giới
+thiệu tổ chức kinh doanh (Điều 3), chỉ trừ tin thời sự, chính sách xã hội… mà máy không tự nhận ra được. Không có công tắc "đây không phải quảng cáo". Thư xác nhận đăng ký và thư xác nhận huỷ không phải
+quảng cáo nên KHÔNG được chứa nội dung quảng bá.
+
+| Văn bản, điều (hiệu lực) | Nội dung | Module phải làm |
+| --- | --- | --- |
+| Luật Quảng cáo 16/2012/QH13 Điều 24 khoản 1 (01/01/2013; Luật 75/2025/QH15 không sửa điều này); NĐ 91/2020 Điều 11 khoản 2, 4 (01/10/2020) | Chỉ gửi khi người nhận đồng ý trước, rõ ràng (khai và xác nhận vào mẫu đăng ký) | Xác nhận hai bước, không tắt được với đăng ký công khai; chưa bấm xác nhận thì không nhận gì. Nhập danh sách bắt buộc ghi nguồn đồng ý. Kiểm lại trạng thái ngay trước từng thư |
+| NĐ 91/2020 Điều 17, 18 | Chủ đề đúng nội dung; nhãn `[QC]` hoặc `[AD]` ở vị trí đầu tiên của chủ đề | Tự thêm `[QC]` (thư tiếng Việt) / `[AD]` khi gửi, người soạn không bỏ được |
+| NĐ 91/2020 Điều 19 | Tên, điện thoại, email, địa chỉ, website, mạng xã hội (nếu có) của người quảng cáo, đặt liền trước phần từ chối | Cài đặt theo khách cho các mục này; thiếu thì không cho gửi / hẹn giờ; chân thư do máy chủ dựng |
+| NĐ 91/2020 Điều 20 khoản 1, 2 | Cuối thư nêu rõ quyền từ chối mọi quảng cáo; từ chối được qua website, email VÀ điện thoại | Chân thư có link huỷ một chạm, email và số điện thoại nhận từ chối; header `List-Unsubscribe` + `List-Unsubscribe-Post`; người quản trị huỷ hộ được khi nhận qua email / điện thoại |
+| NĐ 91/2020 Điều 13 khoản 4; Điều 20 khoản 3, 4 | Dừng gửi ngay; gửi xác nhận đã nhận yêu cầu (giờ nhận, giờ ngừng), đúng một lần, không kèm quảng cáo | Huỷ có hiệu lực ngay trong transaction, kể cả với đợt đang gửi; một thư xác nhận huỷ (`dedupe_key`) |
+| NĐ 91/2020 Điều 13 khoản 5 | Tối đa 03 thư quảng cáo tới một địa chỉ trong 24 giờ | Đếm theo địa chỉ, mọi danh sách, trong 24 giờ TRƯỢT tính từ `engage_newsletter_delivery` (không dùng `limits.rs`: khung cố định có thể lọt gấp đôi); quá thì hoãn thư đó; có test gửi đồng thời |
+| NĐ 91/2020 Điều 11 khoản 3, 7 | Lưu thông tin đăng ký, từ chối, xác nhận từ chối ít nhất 01 năm, tra cứu được | Nhật ký đồng ý chỉ thêm, giữ 24 tháng sau lần đổi cuối. Người yêu cầu xoá dữ liệu: xoá email, tên (lần sửa duy nhất được phép trên nhật ký), giữ HMAC của email và các mốc giờ tới hết hạn, và BÁO cho họ biết phần giữ lại cùng thời hạn (Luật 91/2025 Điều 14 khoản 5) |
+| NĐ 330/2026 Điều 37 | Phạt: gửi khi chưa đồng ý, nhãn sai 10–20 triệu; không nhãn, không lưu bằng chứng 20–30; quá 3 thư / 24 giờ, không xác nhận từ chối, không có cách kiểm sự đồng ý trước 30–50; thiếu hình thức từ chối 70–80; không có hệ thống nhận từ chối 80–90 | Các mục trên là điều kiện chặn gửi, không phải cảnh báo |
+
+Khung 07–22 giờ của Điều 13 khoản 6 chỉ áp cho tin nhắn, không áp cho email.
+
+**3. Bình luận công khai**
+
+| Văn bản, điều (hiệu lực) | Nội dung | Module phải làm |
+| --- | --- | --- |
+| Luật 116/2025/QH15 Điều 25 khoản 2 điểm a (01/7/2026); NĐ 333/2026 Điều 16 khoản 2 điểm b, d (19/8/2026) — áp cho mọi doanh nghiệp cung cấp dịch vụ trên mạng; NĐ 147/2024 Điều 27 khoản 3 điểm b (25/12/2024) — mạng xã hội trong nước | Xác thực tài khoản bằng số di động Việt Nam (không có thì số định danh cá nhân hay định danh điện tử hợp pháp); chỉ tài khoản đã xác thực được đăng tải, chia sẻ, dùng tính năng tương tác, bình luận | Chỉ tài khoản đăng nhập và đã tự xác thực số di động Việt Nam (`+84`) được bình luận, trả lời; người không có số Việt Nam tạm thời chưa bình luận được. Phạt không xác thực: 30–50 triệu (NĐ 330/2026 Điều 29 khoản 1). KHÔNG có bình luận của khách không tài khoản (khác bản vẽ). Ai cũng báo vi phạm được |
+| NĐ 147/2024 Điều 3 khoản 21, 25; Điều 24 khoản 2; Điều 25 khoản 4 | Trang nội bộ của doanh nghiệp không phải xin phép; nhưng nếu cung cấp dịch vụ mạng xã hội (hệ thống cho người dùng trao đổi, chia sẻ thông tin với nhau) thì phải đủ điều kiện, có giấy phép / xác nhận thông báo | Website có bình luận dưới bài có phải "mạng xã hội" không thì nghị định không nói rõ; module làm theo hướng chặt về kỹ thuật. Thủ tục giấy phép là việc của khách: phần bình luận tắt sẵn, mô tả công tắc nêu trách nhiệm |
+| Luật 116/2025 Điều 25 khoản 2 điểm b; NĐ 333/2026 Điều 16 khoản 4 điểm b; NĐ 147/2024 Điều 24 khoản 4, Điều 35 khoản 5, 6, 8; NĐ 330/2026 Điều 29 | Gỡ chậm nhất 24 giờ từ khi cơ quan có thẩm quyền yêu cầu, 06 giờ khi khẩn cấp đe doạ an ninh quốc gia; riêng mạng xã hội: 24 giờ từ khi tự phát hiện, 48 giờ từ khi người dùng khiếu nại (module áp cho mọi website). Phạt 50–70 triệu | Báo vi phạm và yêu cầu gỡ có nguồn (cơ quan, người dùng, tự phát hiện), giờ nhận, hạn tính sẵn; hàng việc xếp theo hạn; gỡ có hiệu lực ngay ở endpoint công khai (không chờ cache quá một thời hạn CDN); lưu ai gỡ, lúc nào, căn cứ |
+| NĐ 333/2026 Điều 16 khoản 4 điểm d, đ, e (19/8/2026; mới và chặt hơn NĐ 147/2024 Điều 35 khoản 7) | Đăng vi phạm từ 03 lần / 30 ngày: hạn chế hiển thị hay khoá tạm tối đa 60 ngày; từ 10 lần / 90 ngày: tối đa 180 ngày; khoá vô thời hạn khi xâm phạm an ninh quốc gia, đã khoá tạm từ 03 lần theo yêu cầu cơ quan mà còn vi phạm, hay có căn cứ tài khoản tiếp tục làm công cụ vi phạm; mạng xã hội phải khoá trong 24 giờ từ khi có yêu cầu hoặc tự phát hiện, khoá tạm ít nhất 07 ngày (NĐ 147/2024); được xem xét khôi phục | Đếm số lần bị gỡ vì vi phạm pháp luật theo tài khoản; tới ngưỡng thì đề nghị chặn kèm thời hạn trần, người duyệt quyết; chặn có hạn hay vô thời hạn, bỏ chặn được, ghi lý do. Chặn chỉ trong phạm vi bình luận, khoá cả tài khoản là việc của `auth` |
+| Luật 116/2025 Điều 25 khoản 2 điểm a; NĐ 333/2026 Điều 16 khoản 3 | Cung cấp thông tin người dùng cho lực lượng chuyên trách trong 24 giờ, 03 giờ khi khẩn cấp | Người có quyền tra được mọi bình luận của một tài khoản, kể cả đã gỡ; thông tin tài khoản và nhật ký IP lấy từ `auth`, `audit` của core |
+| Luật 116/2025 Điều 25 khoản 2 điểm b, d; NĐ 333/2026 Điều 16 khoản 6, Điều 20 khoản 3 (19/8/2026); NĐ 147/2024 Điều 27 khoản 2 điểm b | Lưu nhật ký (tài khoản, giờ, IP, xử lý thông tin được đăng) ít nhất 12 tháng; mạng xã hội 02 năm | Bản gốc bình luận đã gỡ và nhật ký duyệt giữ 24 tháng rồi xoá, chỉ người có quyền xem. IP và cổng nguồn đi theo event sang nhật ký `audit` của core, module không lưu IP thô. `audit` mặc định giữ 12 tháng: máy chủ có khách bật bình luận phải đặt `AUTOXIDE_AUDIT_RETENTION_MONTHS=24` trở lên |
+
+- **Biết tài khoản đã xác thực số điện thoại bằng cách nào:** hỏi `AccountVerification` của core lúc viết, không giữ cờ hay số. Chỉ tính khi chủ
+  tài khoản tự nhập mã (không tính quản trị viên đặt hộ) và số là di động Việt Nam (`+84`). Máy chủ phải nối nhà cung cấp SMS thì bình luận mới dùng
+  được.
+
+## Module `catalog`
+
+Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt mở module.
+
+### Ranh giới
+
+| Thuộc `catalog` | Thuộc module khác |
+| --- | --- |
+| Sản phẩm, biến thể, SKU, mã vạch, danh mục, thương hiệu, thuộc tính, bộ sưu tập, giá niêm yết, giá so sánh, giá riêng của cửa hàng, nhãn nhóm thuế | Số tồn, giữ hàng, giá vốn, lô / serial cụ thể: `inventory`. Mã giảm giá, flash sale, giá sau giảm: `promotions`. Giỏ, đơn, bản chụp giá lúc mua, đánh giá: `orders`. Người bán, duyệt gian hàng, phí: `marketplace`. Tính thuế: `finance` |
+
+- **Chiều gọi một chiều:** module trên hỏi `catalog`, `catalog` không hỏi ngược. Website cần tồn hay giá giảm của một trang sản phẩm thì hỏi
+  module đó theo lô ID biến thể. Danh sách phải LỌC hay SẮP theo tồn / giá giảm thì khi mở module đó mới làm: nó phát event, `catalog` giữ
+  cột dẫn xuất; không gọi module khác trong lúc trả danh sách công khai.
+- **`catalog::api::Catalog`** nhận tối đa 500 ID mỗi lần, số câu truy vấn không theo số ID: `variants` (biến thể kèm sản phẩm, mọi trạng thái, cờ
+  `sellable`), `variants_by_code` (SKU hay mã vạch, cho quầy; trả hai khi SKU của hàng này là mã vạch của hàng kia, quầy hỏi lại), `list_prices` (giá người mua trả cho biến thể tại một nút, lúc hỏi), `products` (danh mục kèm mọi
+  danh mục cha, thương hiệu: cho điều kiện khuyến mại), `bundle_components` (món trong combo, cho kho), `public_pages` và `linkable_pages` (link tới trang của hàng hoá, cho menu; hàm sau là hàm duy nhất xét quyền của người gọi). `list_prices` nhận nút bán và bảng giá của người mua. Dữ liệu trả ra dẫn tới ghi (đặt hàng) nên đọc bản mới nhất.
+- `orders` phải CHÉP tên, SKU, giá, nhãn thuế vào đơn: sản phẩm đã bán không xoá được nhưng tên, giá, SKU của nó vẫn đổi được.
+- `catalog` cần `content` chạy (như `menus`, `engage`): website theo `site` / tên miền tra qua `content::api::Content::site`, khách khai website một chỗ.
+
+### Dữ liệu
+
+- **Sản phẩm là một khối, một phiên bản:** bản dịch, tuỳ chọn, biến thể, giá, danh mục, ảnh đi cùng `updated_at` của sản phẩm. Hai người sửa hai biến thể của
+  cùng sản phẩm cùng lúc thì người sau nhận 412. Đổi lại: không có trạng thái nửa chừng, và điều kiện bán kiểm được trong đúng transaction làm hỏng nó.
+- **Không có bản nháp của sản phẩm đang bán:** sửa là hiện ngay (khác `content`). Giá, tồn thay đổi hằng giờ, hai bản lệch nhau nguy hiểm hơn. Mở / ngừng bán là
+  quyền riêng `catalog.publish`; sửa cần `catalog.write`; đặt giá cần `catalog.prices.write`.
+- **Trạng thái:** `draft` → `active` ⇄ `inactive`. Mở bán đòi đủ điều kiện, thiếu gì báo hết một lần (409 `catalog.not_ready`). Sản phẩm đang bán không sửa được thành
+  không đủ điều kiện (cùng mã lỗi): ngừng bán trước. Đang bán mà đã thiếu từ trước (khách đổi tiền tệ bán, luật mới có hiệu lực) thì sửa dần được, chỉ từ chối lệnh làm
+  thiếu thêm; mở bán lại thì đòi đủ. Điều kiện theo luật (mục dưới) nằm ở đúng chỗ này.
+- **Xoá:** chỉ xoá được sản phẩm CHƯA TỪNG mở bán, và biến thể của nó (409 `catalog.was_on_sale`): luật bắt giữ thông tin hàng đã đăng (dưới đây). Đã từng bán thì ngừng bán, tắt biến thể;
+  cần lấy lại SKU thì đổi SKU của nó. Xoá sản phẩm là vào thùng rác của core (30 ngày), nhả SKU, mã vạch, slug; khôi phục mà đã bị lấy thì 409.
+  Biến thể, danh mục, thương hiệu xoá là xoá hẳn: còn danh mục con, thương hiệu còn sản phẩm thì 409.
+- **Loại:** `physical`, `digital`, `service`, `bundle` (combo, mục dưới).
+- **Tuỳ chọn** (màu, cỡ…) khai ở sản phẩm: tối đa 3, mỗi tuỳ chọn 100 giá trị, mã ổn định + tên theo ngôn ngữ; lưu JSON (tối đa 32 KB, ngôn ngữ phải đang bật) vì luôn đọc / ghi nguyên khối. Mỗi biến thể một giá trị cho
+  mỗi tuỳ chọn, hai biến thể không trùng tổ hợp (index duy nhất). Thêm tuỳ chọn: biến thể có sẵn nhận giá trị đầu. Tối đa 100 biến thể.
+- **SKU** duy nhất trong cả khách (không theo nút), không phân biệt hoa thường; bỏ trống thì tự sinh. Lên sàn nhiều người bán thì xét lại: hai người bán có thể trùng SKU.
+  **Mã vạch** tuỳ chọn, duy nhất trong khách; toàn số dài 8, 12, 13, 14 thì phải đúng số kiểm tra GTIN.
+- **Gộp khách nối được cây sâu hơn 5 cấp:** đọc vẫn đủ (trang, lọc, quy tắc bán), chỉ không thêm hay dời xuống sâu hơn được nữa.
+- **Danh mục** có tên theo ngôn ngữ, sâu tối đa 5 cấp, có thứ tự và cờ hiện / ẩn: danh mục ẩn thì mọi thứ dưới nó cũng không có trang. Khác `content` (ẩn chuyên mục chưa có bài): danh mục
+  trống vẫn hiện, vì cửa hàng dựng cây trước.
+- **Cửa hàng không đọc được hàng NHÁP của nút trên bằng đường nào**, kể cả hỏi giá, đặt giá riêng, nêu nó ở gợi ý hay bộ sưu tập của nút mình (báo như không có): chỉ từ lần mở bán đầu.
+- **Phạm vi:** danh mục, thương hiệu, sản phẩm mang `org_id`, cùng luật `content`: sản phẩm ở nút X dùng danh mục / thương hiệu của X hay nút trên; website thấy nút mình và nút trên; ngoài phạm vi 404.
+  Nút xét cả lúc ĐỌC: dời một nhánh trong cây thì sản phẩm của nó còn trỏ tới thương hiệu, danh mục, thuộc tính của nhánh cũ, nhưng website thôi hiện chúng (sản phẩm vẫn bán); dời về thì hiện lại.
+- Dữ liệu về người: người tạo sản phẩm (`created_by`, từ K10, cho quyền `_own`) và `deleted_by` của thùng rác; tài khoản bị xoá thì bỏ dấu. Danh mục, thương hiệu không giữ người tạo.
+- **Ngôn ngữ:** `APP_CATALOG_LOCALES`, `APP_CATALOG_DEFAULT_LOCALE`, cài đặt khách `catalog.locales`, `catalog.default_locale` (như `menus`), rồi bỏ ngôn ngữ website không phục vụ.
+
+### Thuộc tính và bộ lọc
+
+- **Mã và kiểu không đổi được.** Giá trị của sản phẩm, địa chỉ lọc của website, tuỳ chọn cùng mã, và quy tắc theo luật (K2) đều dựa vào mã. Sai thì xoá đi tạo lại khi chưa sản phẩm nào dùng.
+  Lựa chọn cũng nêu bằng mã; đổi tên lựa chọn không đụng sản phẩm. Còn sản phẩm dùng (kể cả bản nháp) thì không xoá được thuộc tính, không bỏ được lựa chọn; sản phẩm trong thùng rác không tính.
+- **Kiểu:** `text` (theo ngôn ngữ, 2.000 ký tự), `number` (dưới 1 tỉ, 6 chữ số lẻ, đơn vị theo ngôn ngữ), `boolean`, `date`, `choice`, `choices`. Lọc được: mọi kiểu trừ `text`, `date`, và phải `visible`
+  (lọc được là đoán ra giá trị). Tối đa 500 lựa chọn, 64 KB; mỗi sản phẩm hay biến thể 100 thuộc tính, cả sản phẩm 256 KB và 10.000 dòng chỉ mục lọc.
+- **Mã duy nhất trong một nút, không phải cả khách:** tạo mới mà nút trên đã có thì 409, nhưng gộp hai khách cùng khai `xuat-xu` vẫn được (mã không đổi được nên không "đổi ở một bên trước" như slug). Khi đó mã
+  chỉ thuộc tính của nút gần nhất; cái kia nêu bằng ID. Hai nhánh anh em cũng khai trùng mã được. Website gộp các định nghĩa công khai cùng mã, cùng kiểu, cùng đơn vị mà nó thấy thành một bộ lọc (tên lựa chọn đọc từ 10 định nghĩa gần nhất);
+  khác kiểu thì chỉ theo cái gần nhất. Chọn ở MỘT hàm (`attributes::filter::offered`) cho cả danh sách lẫn bộ đếm.
+- **Giá trị là một phần của khối sản phẩm:** một nhánh `Edit::Attributes`, cùng phiên bản. Giá trị riêng của biến thể THAY giá trị của sản phẩm cho biến thể đó. Sửa định nghĩa thì không đổi phiên bản sản
+  phẩm, như đổi tên danh mục.
+- **Lọc theo tuỳ chọn màu / cỡ bằng cách khai thuộc tính CÙNG MÃ:** website chỉ hiện bộ lọc mà người bán khai, tên và thứ tự lấy từ thuộc tính. Tuỳ chọn không khai thì không tự thành bộ lọc: mỗi sản phẩm tự
+  đặt tên tuỳ chọn, tự hiện là ra rác. Giá trị tuỳ chọn không có trong danh sách lựa chọn thì không hiện để chọn.
+- **Chỉ mục lọc `catalog_facet`:** một dòng cho mỗi giá trị của mỗi biến thể, ghi cùng transaction khi tạo, sửa (`ProductService::save`), khôi phục. Theo biến thể vì "đỏ, cỡ M" phải là một biến thể vừa đỏ vừa M.
+  Mỗi dòng ghi NGUỒN (`source_id`: định nghĩa nào, hay tuỳ chọn), và bộ lọc chỉ đọc dòng của các định nghĩa công khai: cùng mã chưa phải là cùng một thứ. Tuỳ chọn cùng mã thay giá trị chung của sản phẩm (biến thể đỏ
+  thì chỉ đỏ), nhưng giá trị riêng của biến thể thì cộng thêm (tuỳ chọn "đỏ đô" gắn thêm màu lọc "đỏ"). Ghi mọi thuộc tính và tuỳ chọn, kể cả thứ chưa cho lọc: bật / tắt lọc không phải tính lại sản phẩm nào. Đường ghi mới chạm biến thể hay thuộc tính mà không qua `ProductService` thì phải gọi `facets::sync`.
+  Số lưu ở dạng 16 chữ số so được theo chữ, nên một cột đủ cho mọi kiểu. K3 (bộ sưu tập theo điều kiện) dùng lại `attributes::filter::matching`.
+- **Đếm:** giá trị của một thuộc tính đếm với mọi điều kiện TRỪ điều kiện của chính nó (chọn thêm màu thứ hai là thêm hàng). Trần: 5.000 sản phẩm mới nhất của danh mục / thương hiệu / ô tìm đang xem (`capped`),
+  30 thuộc tính, 100 giá trị, 8 thuộc tính lọc cùng lúc, 3 giây cho cả lượt đếm (quá thì trả bộ lọc không kèm số: `total` và `count` là `null`). Danh sách không cho `count=true` cùng `attributes`: tổng có ở
+  `/public/product-filters`.
+- **Số đo:** các yêu cầu thường ở mục "Sắp, lọc giá và tìm" dưới đây. Ca nặng nhất (đo 23/12/2026, trước khi có sắp theo giá, chưa đo lại; 30.000 sản phẩm): danh sách tám điều kiện, mỗi cái bốn giá trị, mất 1.141 ms trên PostgreSQL, 823 ms trên SQLite;
+  bộ đếm với bốn điều kiện như vậy mất 1.529 ms trên PostgreSQL và quá 3 giây trên SQLite; với tám điều kiện thì quá 3 giây ở cả hai, trả bộ lọc không kèm số.
+  Bộ đếm đi từ tập sản phẩm qua `catalog_facet_variant_unique` ở cả hai database, nên chi phí theo trần chứ không theo cỡ cửa hàng; giá trị hiếm đi từ `catalog_facet_value_idx`. PostgreSQL nhiều câu hơn vì mỗi câu
+  có trần thời gian kèm một câu tra tiến trình.
+- **PostgreSQL chưa từng `ANALYZE`** (database mới tinh vừa nạp nghìn sản phẩm, trước khi autovacuum chạy, khoảng một phút): điều kiện "đang bán" của danh sách công khai chọn kế hoạch nối lồng, rất chậm. Từ K6
+  danh sách không lọc không còn bị; danh sách đang lọc và bộ đếm dừng ở 3 giây (danh sách: 503 `db.query_timeout`). Database chung đã có dữ liệu thì khách mới nhập 5.000 sản phẩm vẫn 17 ms mỗi câu. Nạp dữ liệu lớn lần đầu thì chạy `ANALYZE` ngay sau đó.
+- **Giá trị giữ bản chép mã và kiểu** của thuộc tính (chúng không đổi được): tách khách thì thuộc tính ở nút trên mà hàng của nhánh dùng được chép sang; định nghĩa của một nhánh KHÁC (nút từng dời chỗ) thì ở lại, chỉ mục lọc vẫn dựng đúng, gộp về là dùng lại được. Giá trị như vậy (`known = false`) không hiện ở đâu.
+- **Dữ liệu có từ trước m0011:** migration không dựng chỉ mục lọc cho tuỳ chọn của biến thể có sẵn (module chưa phát hành); database dùng thử nhánh này thì sửa sản phẩm một lần là có.
+- **Quy tắc theo luật (K2)** nối với thuộc tính bằng mã: `ProductFull::attributes` (mã, kiểu, giá trị, của sản phẩm hay của biến thể nào) có sẵn trong `missing_for_sale`; chỉ `assemble_one` đọc, đọc theo lô thì để trống. Giá trị `known = false` không tính là có.
+
+### Giá
+
+- Số nguyên đơn vị nhỏ nhất + mã tiền tệ ISO 4217. Một dòng một biến thể một tiền tệ: giá niêm yết, đã gồm thuế hay chưa.
+  Tiền tệ bán của khách: `catalog.currency` (`APP_CATALOG_CURRENCY`, mặc định `VND`). Trần 999.999.999.999.999: JSON giữ đúng số nguyên tới 2^53.
+- **`tax_category` chỉ là nhãn** (`vat.standard`…), không kiểm nó có thật, không suy ra thuế suất.
+- **KHÔNG làm ở đây, chờ thư viện tiền dùng chung:** tính thuế, đổi giá gồm thuế ↔ chưa thuế, làm tròn, giảm theo phần trăm, quy đổi tiền tệ, chia tiền, giá mỗi kg / lít. Việc nào chạm tới
+  thì dừng ở đó và báo: đổi giá theo phần trăm, làm tròn, giá sỉ chưa thuế (sau K5), K12 (giá theo đơn vị). Module chỉ SO SÁNH và CỘNG số nguyên cùng tiền tệ, có kiểm tràn.
+- **Quyền giá giữ con số, không giữ món hàng:** người chỉ có `catalog.write` không đặt được giá mới, nhưng đổi được tên, SKU, cỡ của biến thể đang mang giá đó (hoán cỡ hai biến thể là hoán giá
+  người mua thấy). Chặn riêng việc đổi cỡ không kín, vì đổi tên giá trị cũng ra kết quả ấy. Người có quyền ghi thấy được cả sản phẩm họ sửa, kể cả giá. Chờ chủ dự án nếu muốn chặt hơn.
+- Giá VND mở bán được chỉ khi đã gồm thuế (mục pháp lý). Website và `list_prices` cũng bỏ giá VND chưa gồm thuế: khách đổi tiền tệ bán thì không hiện ra giá sai luật. Giá chưa thuế vẫn lưu được làm giá niêm yết.
+- Giá mỗi biến thể có thể tới từ nhiều nguồn; người mua trả giá nào là hàm thuần của các giá đang có và LÚC HỎI (`price_plans/priority.rs`, một hàm, có test bảng).
+
+#### Thứ tự ưu tiên
+
+1. **Bảng giá của nhóm khách** chỉ thắng khi thấp hơn giá mọi người đang mua tại nút đó (và cùng cách gồm thuế, khác thì không so được nên bỏ). Người trong nhóm không bao giờ trả cao hơn
+   người ngoài, và không ai trả cao hơn giá niêm yết đang hiện (Luật Giá Điều 29, bảng dưới).
+2. **Nút gần nút bán hơn thắng:** cửa hàng, rồi chi nhánh, rồi cả khách. Kể cả khi cao hơn, và kể cả khi nút trên đang có đợt giảm: cửa hàng đã đặt giá riêng thì tự quyết giá của mình, nút trên muốn
+   đè thì dừng giá đó (người có quyền ở nút trên dừng được giá của nút dưới).
+3. Cùng nút: **giá tạm thời (có giờ kết thúc) thắng giá lâu dài**.
+4. Cùng loại: **bắt đầu sau thắng**. Giá niêm yết là giá lâu dài ở nút của sản phẩm, tính từ lần đặt cuối (`applies_from`): sửa tay sau một giá hẹn giờ thì giá sửa tay thắng.
+
+- **Giá niêm yết là điều kiện bán:** thiếu nó (hay nó là giá VND chưa gồm thuế) thì không bán, dù có giá riêng. Nhờ vậy điều kiện mở bán và danh sách công khai không phải biết các loại giá khác.
+- **Website và `list_prices` cùng gọi `price_plans::resolve::prices_at`.** Website của một nút hỏi giá tại nút đó. Website của cả khách bán mỗi sản phẩm theo giá của nút sản phẩm đó, nên `orders` hỏi `list_prices`
+  bằng `VariantInfo::org_id` trong trường hợp này. CDN giữ trang công khai không quá lúc giá đổi (`revalidate_for`), trừ trang đã nằm ở CDN từ trước khi giá được đặt: trễ tối đa
+  `AUTOXIDE_HTTP_PUBLIC_CACHE_SECONDS` (mặc định 60). Website đọc bản sao của database nếu có, nên cũng có thể trễ bằng độ trễ của bản sao. `orders` luôn hỏi lại `list_prices` lúc đặt hàng.
+- **Đúng giờ không nhờ job.** Giờ bắt đầu thì tính, giờ kết thúc thì không. Job `catalog.book_prices` chỉ ghi sổ, phát event, chốt giá gạch, và chép giá hẹn giờ của nút sản phẩm vào giá niêm yết; việc chép
+  không đổi giá người mua trả. Mọi lệnh sửa sản phẩm, đổi giá cũng ghi sổ phần đã tới giờ trước khi làm việc của nó, nên job trễ không làm sai thứ tự sổ.
+  Mỗi lệnh dùng MỘT giờ, đọc sau khi khoá sản phẩm; dừng hay đặt giá ngay sát một mốc thì có thể trễ bằng thời gian ghi (thường dưới một giây). Người cầm phiên bản đọc trước khi giá lên theo lịch nhận 412. Giá hẹn cho nút sản phẩm mà tới giờ không còn giá niêm yết thì bị huỷ.
+- **Giá đặt riêng (`catalog_price_plan`) không thuộc khối sản phẩm:** cửa hàng đổi giá của mình không đổi phiên bản của sản phẩm chung. Giá niêm yết đổi (kể cả theo lịch) thì phiên bản đổi. Không sửa giá đã đặt:
+  dừng rồi đặt giá khác. Hai giá tạm thời cùng chỗ không chồng giờ (409); mỗi chỗ tối đa 20 giá chưa kết thúc; hẹn xa nhất 5 năm.
+- **Quyền:** `catalog.prices.write` ở nút giá ÁP DỤNG. Cửa hàng đặt giá của mình cho hàng chung mà không cần quyền gì trên sản phẩm; không đặt, không dừng được giá của nơi khác. Giá đã hẹn vẫn lên khi người hẹn mất
+  quyền sau đó: người còn quyền dừng nó.
+- **Đổi hàng loạt** (`POST /price-changes`, tối đa 500 biến thể, được hết hoặc không gì cả): số tiền mới, hay số tiền cộng / trừ vào giá LÂU DÀI đang áp dụng ở chỗ đó (đợt tạm thời đang chạy không tính, để không giảm chồng), và giữ cách gồm thuế của giá đó.
+  Đợt hẹn trước cũng cộng vào giá lúc ĐẶT, không phải giá lúc bắt đầu.
+  `expected_minor`: giá đã đổi từ lúc đọc thì không ghi gì.
+- **Sổ lịch sử (`catalog_price_history`) chỉ thêm:** một chỗ ghi (`ledger.rs`), không chỗ nào sửa hay xoá, cả khi xoá hẳn hàng chưa từng bán. Mỗi dòng: từ lúc nào, giá loại nào, ở nút nào, là bao nhiêu. Người đổi giá xem ở nhật ký
+  của core, sổ không giữ dữ liệu về người. Giá đặt trước m0017 không có dòng mở đầu (chưa có bản phát hành nào).
+- **Giá gạch** quyết ở một file (`price_plans/compare_at.rs`, hằng `TYPED`): không nhận số gõ tay; là giá người mua đã trả thật tại nút đó ngay trước khi đợt tạm thời bắt đầu. Lúc đó hàng chưa bán, biến thể tắt, hay giá không giảm thì
+  không gạch. Hai đợt nối nhau thì giá trước của đợt sau là giá đợt đầu. Đổi giá niêm yết giữa đợt không đổi giá gạch. Với bảng giá, giá gạch là giá mọi người đang trả. Hạ giá niêm yết lâu dài thì không gạch. Đợt giảm bắt đầu lúc hàng chưa mua được (nháp, bị ẩn, combo thiếu món) thì không gạch, kể cả khi hàng trở lại trước lúc job ghi sổ. Chờ chủ dự án
+  xác nhận; muốn cho gõ lại thì đổi hằng đó.
+  Giá trả ngay trước đợt mà cao hơn giá lâu dài lúc đó thì không gạch (nâng giá tạm một phút rồi "giảm"), và không gạch ở nơi bán mà lúc đợt bắt đầu đang có giá riêng.
+  - Còn hở: chưa đòi giá lâu dài phải áp dụng ít nhất bao lâu trước đợt. Chờ chủ dự án.
+  - Giới hạn: cửa hàng được dời sang chi nhánh đang có đợt giảm thì tới hết đợt đó, website của nó gạch giá cũ của chi nhánh mới (người mua ở cửa hàng ấy chưa từng trả). Core không cho biết một nút dời chỗ lúc nào; tránh bằng cách dời ngoài đợt giảm, hay đặt giá riêng cho cửa hàng.
+- **Bảng giá** (`catalog_price_list`): `catalog` giữ bảng và giá; ai được dùng bảng nào là việc của `customers`, bên gọi đưa `price_list_id` vào `list_prices` và tự chịu trách nhiệm người mua thuộc nhóm đó. Website công khai không bao giờ lộ
+  giá của bảng. Bảng đã có giá thì không xoá được, chỉ tắt. Mỗi lần hỏi một bảng.
+- **Giá sỉ chưa gồm thuế (VND):** chưa làm. Giá đặt riêng bằng VND phải gồm thuế, vì so với giá niêm yết cần tính thuế: chờ thư viện tiền.
+- **Tách / gộp khách:** giá riêng đi theo hàng, sổ và bảng giá đi theo nút. Nhánh tách ra thì giá nó đặt cho hàng chung ở lại cùng hàng đó. Job ghi sổ là việc của cả khách, ở lại khi tách, nên khách nhận xếp lại một job, job đó ghi bù rồi tự xếp lần sau.
+
+### Combo và gợi ý mua kèm
+
+- **Thành phần khai ở từng BIẾN THỂ của combo** (combo hai cỡ có hai bộ món), mỗi thứ là một biến thể của sản phẩm khác và số lượng (tối đa 20 món, mỗi món 1–1.000).
+  Là một phần của khối sản phẩm combo: `Edit::Components`, cùng phiên bản. Món phải ở nút của combo hay nút trên nó, như danh mục; người đặt không cần đọc được nút trên.
+- **Gộp hai khách có thể ra combo chứa combo** (khách kia đã đổi loại hàng ở nút trên): món là combo thì tính như không bán được, combo ngoài không mua được tới khi thay món.
+- **Combo không chứa combo:** kho chỉ phải trừ một tầng. Đặt món giữ khoá chia sẻ trên sản phẩm của món, đổi loại giữ khoá ghi, nên hai lệnh cùng lúc không lách được (có test đồng thời).
+  Loại `bundle` không đổi được (vào hay ra) từ lần mở bán đầu: đơn và kho đã tính theo nó. Món đang nằm trong một combo, kể cả combo ở thùng rác, không thành combo được.
+- **Món ngừng bán thì combo tự hết mua được, bán lại thì tự mở lại.** Còn mua được hay không TÍNH lúc đọc, không ghi sang combo, không có job. Trạng thái combo vẫn là `active`; nó rời danh sách, tìm kiếm, bộ đếm,
+  sitemap, `VariantInfo::sellable` là `false`, trang của nó còn mở và ghi `sale_status: unavailable`. Không chặn lệnh ngừng bán món (nút trên phải ngừng được hàng chung dù combo của nhánh đang dùng), không tự ngừng
+  bán combo (một lệnh sẽ phải sửa mọi combo của mọi nhánh, và không ai biết lúc nào mở lại). Trang quản trị xem trước ở `GET /catalog/bundles?product_id=…` và xem combo đang vướng ở `?unavailable=true`.
+  Combo nhiều biến thể thì chỉ biến thể thiếu món không bán.
+- **Mở bán đòi** mỗi biến thể đang bật có món và mọi món đang bán (`variants.components` trong 409 `catalog.not_ready`). Combo đang bán mà món đã ngừng từ trước thì vẫn sửa được phần khác.
+- **Món đã mất (xoá hẳn, ở lại khách cũ sau lượt tách) thì giữ chỗ trống**, combo không bán được cho tới khi thay món. Bỏ dòng đi thì combo lặng lẽ thành combo ít món mà giá như cũ.
+- **Hàng chưa từng mở bán không vào được combo từng mở bán** (422 `never_on_sale`), vì trang của combo đó công khai cả khi đang ngừng hay đang thiếu món. Trang đó cũng bỏ qua món là
+  biến thể đang tắt, như trang của chính sản phẩm ấy.
+- **Dời một nhánh trong cây tổ chức:** món không còn ở nút của combo hay nút trên thì tính như đã mất. Website của cả khách không xét nút trong danh sách, nên chỉ sau khi dời nhánh, combo đó còn nằm trong danh sách ấy với trang ghi
+  `unavailable`; `VariantInfo::sellable` vẫn từ chối.
+- Người đặt món của nút trên thấy lại SKU và tình trạng bán của món, dù không đọc được sản phẩm đó: họ phải biết sẵn ID của nó, và cần biết món nào đang làm combo không bán được.
+- **Giá combo là giá niêm yết của chính nó.** Không cộng, không so với tổng giá các món, không hiện "tiết kiệm", không chia tiền về từng món: hoá đơn combo gồm món khác thuế suất và trả lại một món chờ thư viện tiền.
+- **`Catalog::bundle_components`** trả món theo lô ID biến thể (combo chưa có món thì danh sách rỗng, để kho không coi nó là hàng thường). Kho trừ theo món, combo không có tồn riêng. `orders` chép danh sách món vào đơn như
+  chép tên, giá. Event `catalog.bundle_components_changed`.
+- **Gợi ý mua kèm** (`Edit::Related`): hai danh sách chọn tay có thứ tự, `goes_with` (mua cùng) và `similar` (thay thế), tối đa 30 mỗi danh sách, một chiều. `GET /catalog/public/products/{slug}/related` chỉ trả hàng website đó
+  đang bán ở ngôn ngữ đang xem; hàng ngừng bán ở lại danh sách và tự hiện lại. Tự gợi ý theo đơn hàng thì chờ `orders`.
+- **Tách / gộp khách:** món và gợi ý đi theo sản phẩm mang chúng; cái trỏ tới hàng ở lại thì nằm yên và dùng lại được khi gộp về.
+- File CSV: cột `kind` nhận `bundle`; món và gợi ý không có trong file.
+
+### Hàng số (K9, m0022)
+
+- **File bán không bao giờ công khai.** Mỗi phiên bản file là một bản ghi riêng `catalog.digital_file:<id dòng>` của module `files`: gắn xong là khoá (`RecordFiles::hide`) TRƯỚC khi ghi dòng nào trỏ tới nó. Từ đó core đóng địa chỉ công khai và link chia sẻ có từ trước,
+  và từ chối mọi lệnh công khai hay chia sẻ (409 `files.file_withheld`), kể cả của người tải lên. File đang công khai thì từ chối nhận (422), không lặng lẽ đóng: người bán phải biết là ai cũng có thể đã tải. File đang có link chia sẻ thì lần gửi đầu đóng link và từ chối (`was_shared`), gửi lại thì nhận.
+  Trước khi giữ file có xếp sẵn một job trễ một giờ: lệnh chết giữa chừng thì job trả file lại cho người tải lên.
+- **Tên, ID, nội dung file chỉ ra ở endpoint và tool cần `catalog.digital.read`** (quyền riêng, tách khỏi `catalog.read`; ghi thì `catalog.digital.write`). Sản phẩm, danh sách, trang công khai chỉ có số file, tổng dung lượng, điều kiện tải; event có thêm ID và số phiên bản, không tên, không ID file;
+  file CSV không có gì. Người có `catalog.write` mà không có quyền này không thêm, không xem được file bán. Bản chụp nào của sản phẩm (vd "bản đã đăng" của K11) cũng không được mang `ProductFull::digital`.
+- **Thay file là thêm phiên bản**, bản cũ còn nguyên. Người mua được bản nào do `updates` của biến thể: `newer_versions` (mặc định: bản đã mua và mọi bản sau của cùng file) hay `bought_version` (chỉ bản đã mua). MỘT hàm quyết: `digital::allowed`. Đơn giữ điều kiện LÚC MUA, đổi sau không ảnh hưởng người đã mua.
+- **Thôi bán** một file: người mua sau không có, người đã mua vẫn tải. **Thu hồi** một phiên bản (đưa nhầm, có mã độc): không ai tải được nữa, người đã mua nó được các bản sau của file đó dù điều kiện thế nào; không hoàn tác; agent phải chờ người duyệt. Chưa từng mở bán thì bỏ file là bỏ hẳn, file trả về người tải lên.
+- **Số lượt (1–1.000) và hạn tải (1–3.650 ngày từ lúc trả tiền)** khai ở biến thể, bỏ trống là không giới hạn; trang công khai nói trước khi mua. `catalog` KHÔNG đếm và không biết ai đã mua: đó là việc của `orders`.
+- **Cho `orders`** (`catalog::api`): lúc đơn đã trả tiền, chép `digital_goods` (điều kiện và ID các phiên bản) vào đơn; `digital_downloads` cho biết người mua tải được gì; `open_digital_file` mở luồng byte. Trước khi gọi, `orders` phải kiểm: đơn của người đó, đã trả tiền, chưa hoàn, còn hạn; và trừ lượt trong
+  transaction của mình. `DigitalPurchase` lấy từ đơn đã lưu, không bao giờ từ request.
+- **Mở bán đòi** mỗi biến thể đang bật có ít nhất một file (`variants.digital_files`). Hàng số không vào kho, không có lượng tịnh, không đòi nhãn. Sản phẩm từng bán file thì không đổi loại được nữa (409 `catalog.has_digital_files`).
+- **Ai khác còn thấy file (do cách `files` hoạt động, module không chặn được):** người tải lên và người có `files.manage` vẫn xem, tải ở `/files`; bản xuất dữ liệu cá nhân của người tải lên có tên file; event `files.*` nêu tên hay ID file; ai tự gắn cùng file vào giấy tờ thì người có `catalog.documents.read` tải được.
+  Cửa hàng nên giao việc tải file bán lên cho người được xem file đó, và không gửi event `files.*` ra ngoài.
+- **Xoá bản nháp** (biến thể, sản phẩm chưa từng mở bán) có file thì chỉ cần quyền xoá như thường, không cần `catalog.digital.write`: người xoá không xem được gì, file trả về người tải lên, vẫn riêng tư.
+- **Thu hồi file duy nhất của hàng đang bán** thì phải thêm bản đúng trước, hay ngừng bán (`catalog.publish`).
+- **Giới hạn:** 20 file mỗi biến thể, 200 phiên bản mỗi file, 500 phiên bản mỗi biến thể kể cả đã thôi bán. File nằm ở module `files`: người tải lên hay người có `files.manage` xoá nó ở đó thì người mua không tải được nữa (404 `catalog.digital_file_unavailable`, ghi log lỗi; file bị máy quét virus từ chối cũng vậy) tới khi khôi phục; đã xin core chặn (`CORE-REQUESTS.md`).
+- **Ngoại lệ dùng API thử nghiệm:** `unstable::http::StreamedDownload`, một chỗ (`digital/http.rs`). File bán có thể tới hàng GB, còn `Download` ổn định đòi cả file trong bộ nhớ. Đã xin (`CORE-REQUESTS.md`).
+- **Tách / gộp khách:** dòng đi theo sản phẩm, core mang file theo bản ghi, vẫn khoá. Đơn hàng của khách cũ giữ ID dòng: đơn phải đi cùng nhánh thì người mua mới tải tiếp được (việc của `orders`).
+- **Chưa làm:** đóng dấu người mua vào file, khoá bản quyền, tải tiếp từng phần (`Range`), khai file hàng loạt bằng CSV.
+
+### Bộ sưu tập
+
+- **Một bộ là chọn tay HOẶC theo điều kiện** (`rules` có hay không). Chọn tay: tối đa 500 sản phẩm, có thứ tự. Đổi sang điều kiện rồi đổi về thì danh sách chọn tay còn nguyên. Cần `catalog.manage`, như danh mục. Mỗi bộ một phiên
+  bản, có chữ, slug, SEO và nhãn AI theo ngôn ngữ. Không có bản nháp: `visible = false`, hay hẹn giờ hiện.
+- **Điều kiện:** danh mục (kể cả con, kể cả danh mục đang ẩn), thương hiệu, giá, hàng mới (mở bán LẦN ĐẦU trong N ngày, tối đa 365), thuộc tính (viết như tham số `attributes` của danh sách). Trong một loại là HOẶC, giữa các loại là VÀ.
+  Giá và thuộc tính phải đúng ở CÙNG một biến thể ("đỏ, dưới 200.000" không khớp áo có cỡ đỏ giá 900.000 và cỡ xanh giá 100.000).
+- **Điều kiện hỏng thì không khớp gì, không tự rộng ra:** danh mục / thương hiệu bị xoá, thuộc tính thôi cho lọc, khách đổi tiền tệ bán (khoảng giá giữ tiền tệ lúc đặt).
+- **Sản phẩm của một bộ đọc bằng chính danh sách công khai** (`PublicService::page_in`), một cách làm duy nhất: giá là giá người mua trả tại website đó lúc hỏi (`catalog_price_span`), không có trần số sản phẩm phải xét. Bộ có điều kiện
+  giá hay thuộc tính thì `price_from` là giá của biến thể rẻ nhất đạt điều kiện, như danh sách đang lọc.
+- **Khung giờ và mọi điều kiện tính lúc hỏi**, không có job. CDN không giữ câu trả lời quá lúc một bộ tới giờ hiện / thôi hiện hay một giá trong trang đổi.
+- **Thứ tự hiển thị:** chọn tay theo thứ tự người bán xếp, theo điều kiện thì mới mở bán trước; `sort=newest|price` dùng được ở cả hai loại. Cả hai đi với `order=desc` mặc định của `PageQuery`, nên bảng lưu `priority` lớn trước. Không cho `count=true`. Con trỏ trang mang số thứ tự trong cả danh sách chọn tay, nên ai
+  giải mã nó biết có mấy mục đang không hiện; không biết là hàng nào. Chấp nhận.
+- **Phạm vi:** như danh mục. Bộ ở nút X nêu sản phẩm, danh mục, thương hiệu, thuộc tính của X hay nút trên; của nhánh khác báo như không có. Website thấy bộ của nút mình và nút trên, trong bộ chỉ có hàng website đang bán.
+- **Địa chỉ `/bo-suu-tap/<slug>`**, tiền tố ba tầng như ba loại kia (`catalog.collection_prefix`, `APP_CATALOG_COLLECTION_PREFIX`); đổi slug, đổi tiền tố thì chuyển hướng; có trong `resolve` và sitemap. Bộ chưa tới giờ hiện thì
+  không địa chỉ nào nói ra nó; hết giờ thì 404 (có thể mở lại), xoá bộ đã từng hiện thì 410.
+- **Tách / gộp khách:** bộ đi theo nút của nó. Hàng của nút trên ở lại thì giữ chỗ trong danh sách, hiện lại khi gộp về.
+- Chưa có: ảnh của bộ (banner dùng `content`), ghim vài sản phẩm lên đầu bộ theo điều kiện.
+
+### Sắp, lọc giá và tìm ở danh sách công khai
+
+- **Một con số cho cả thứ tự, bộ lọc và giá hiện ra:** giá của biến thể RẺ NHẤT đạt mọi điều kiện đang lọc (thuộc tính, khoảng giá), ở website đó, lúc hỏi. Lọc "cỡ L, 100–200 nghìn" thì mọi `price_from` nằm trong khoảng và trang sắp đúng theo
+  nó; cỡ S giá 50 nghìn của cùng sản phẩm không làm nó hiện "từ 50". Thuộc tính và giá phải đúng ở cùng một biến thể, như bộ sưu tập. Không lọc gì thì là giá thấp nhất của sản phẩm.
+- **Giữ đúng khi tới giờ mà không có lệnh ghi:** mọi giá đã hẹn đều biết trước, nên `catalog_price_span` ghi sẵn cả tương lai, mỗi dòng một giá trong một khoảng `[starts_at, ends_at)`; câu hỏi lấy dòng chứa lúc hỏi. Dòng tính bằng chính hàm tính giá của
+  website và ghi cùng transaction với lệnh đổi giá, trạng thái bán, biến thể (`price_spans::sync`). Job ghi sổ trễ không làm sai thứ tự. Test đòi từng dòng của bảng bằng hàm tính giá, ở mọi nút, mọi mốc, sau mọi loại lệnh ghi
+  (`price_spans/tests/every_write.rs`), và trên lịch giá ngẫu nhiên qua API.
+  Đã loại: cột "giá hiện tại" do job cập nhật (sai trong lúc job chưa chạy), tính giá lúc hỏi rồi sắp (phải đọc cả cửa hàng).
+- **Theo nút:** sản phẩm có dòng ở nút của nó và ở mỗi nút dưới đang có giá riêng; website lấy dòng ở nút gần nhất. Hàng chục cửa hàng cùng đặt giá riêng cho hàng nhiều cỡ thì số dòng nhân lên theo số cửa hàng, và mỗi lần đổi giá đọc hết dòng của sản phẩm đó.
+- **Giá đổi giữa hai trang:** trang sau tính theo giá MỚI. Sản phẩm vừa đổi giá có thể gặp hai lần hoặc không gặp; sản phẩm không đổi giá không bao giờ lặp hay sót. Con trỏ giữ giá và ID, không giữ giờ: giữ giờ thì con số hiện ra sẽ là giá cũ.
+- **Trang có thể ngắn hơn `limit` mà vẫn còn trang sau** (khi lọc hàng nhiều biến thể khác giá): mỗi trang đọc tối đa 6 lượt.
+- **Mới nhất** là lần ĐẦU mở bán, không phải lúc tạo; ngừng rồi bán lại không thành hàng mới. Bán chạy, điểm đánh giá: chờ `orders`.
+- **Tìm:** bộ tìm của core (`unstable::search`, ngoại lệ có chủ ý của luật "chỉ dùng API ổn định", đã xin thành ổn định). Mỗi từ gõ phải là ĐẦU một từ trong tên, tóm tắt, thương hiệu, SKU, mã vạch hay từ đồng nghĩa; trước đây là chứa chuỗi bất kỳ trong tên và
+  tóm tắt. SKU tìm được cả khi viết liền. Chỉ mã của biến thể đang bật. Có chữ tìm thì mặc định sắp theo mức khớp.
+- **Từ đồng nghĩa** (`/catalog/synonyms`, tối đa 500 nhóm, mỗi nhóm 2–20 từ) là vốn từ chung của cả khách, cần `catalog.manage` ở nút gốc; tách khách thì chép theo. Ghép vào khoá tìm lúc ghi, nên câu tìm không chậm đi; sửa nhóm thì job tính lại các sản phẩm liên quan.
+- **Job `catalog.refresh_lists`** tính lại khi đổi tên thương hiệu, từ đồng nghĩa, dời nút, tách / gộp. Chạy hai lượt: ngay, và sau 10 phút. Trên PostgreSQL, lệnh ghi sản phẩm đang dở lúc
+  đổi từ đồng nghĩa còn dùng nhóm cũ mà lượt đầu chưa thấy sản phẩm đó (đã dựng lại được bằng test); lượt sau sửa. Đã loại: khoá ở đường ghi sản phẩm (mọi lệnh ghi của khách xếp hàng). Tới khi nó xong thì ô tìm, thứ tự và bộ lọc giá chưa theo kịp; giá của từng sản phẩm vẫn đúng.
+- **Gợi ý khi gõ:** từ 2 chữ, tối đa 8 sản phẩm và 4 thương hiệu đang có hàng bán, trần 1 giây. Chưa gợi ý danh mục.
+- **Cache:** danh sách sắp hay lọc theo giá và bộ đếm không được CDN giữ quá lần đổi giá tới ở website đó.
+- **Chấp nhận:** gõ đúng SKU của một cỡ combo đang thiếu món, hay cỡ chưa có giá ở tiền tệ bán mới, vẫn ra sản phẩm (cỡ đó không hiện). Lựa chọn của thuộc tính lọc được là công khai: khi đếm quá giờ, bộ lọc trả cả lựa chọn chưa hàng nào đang bán dùng.
+- **Dữ liệu có từ trước m0019:** migration ghi đủ, gồm giá đặt riêng đang chạy và đã hẹn, bằng chính hàm của `sync`; có test lùi về trước m0019 rồi nâng lại.
+
+- **Số đo** (24/12/2026, core 0.5.0, bản debug, máy 4 nhân, 30.000 sản phẩm, 120.000 biến thể, một phần mười hàng có giá đặt riêng; ms cả request, số giữa của 3 lần, chênh nhau tới 2 lần giữa các lượt đo; PostgreSQL đã `ANALYZE`, SQLite chưa):
+
+  | Request | PostgreSQL 16 | SQLite |
+  | --- | --- | --- |
+  | Mới nhất | 39 | 33 |
+  | Giá tăng / giảm | 39 / 38 | 34 / 32 |
+  | Giá tăng, website cửa hàng | 54 | 45 |
+  | Khoảng giá, mới nhất / giá tăng | 43 / 62 | 36 / 48 |
+  | Một màu, mới nhất / giá tăng | 179 / 199 | 50 / 81 |
+  | Thuộc tính mọi hàng đều có, giá tăng | 71 | 254 |
+  | Ba thuộc tính mà không hàng nào đạt, mới nhất / giá tăng | 44 / 36 | 221 / 253 |
+  | Tìm từ phổ biến, theo mức khớp / giá tăng | 33 / 36 | 96 / 37 |
+  | Tìm một SKU, theo mức khớp / giá tăng | 37 / 26 | 29 / 213 |
+  | Gợi ý khi gõ, từ phổ biến / SKU | 33 / 44 | 101 / 29 |
+  | Bộ đếm, không lọc / khoảng giá / ba thuộc tính | 569 / 527 / 462 | 829 / 805 / 1.067 |
+  | Bộ sưu tập chọn tay (500 hàng), mặc định / giá tăng | 35 / 47 | 31 / 66 |
+  | Bộ sưu tập theo màu và giá, mặc định / giá tăng | 136 / 157 | 54 / 78 |
+  | Trang sản phẩm | 28 | 19 |
+
+- **Vì sao viết truy vấn như vậy (đã xem `EXPLAIN`):** (1) "có biến thể bán được" hỏi một bảng (`price_spans::on_offer`) thay vì nối biến thể, giá, combo: PostgreSQL chưa có thống kê thì nối ba bảng theo từng cặp dòng. (2) Điều kiện combo ở dòng của biến thể không viết
+  dạng HOẶC: PostgreSQL ước sai rồi đọc hết (580 ms so với 25 ms). (3) `catalog_price_span` KHÔNG có index theo giờ: SQLite chọn nhầm nó cho mọi câu (quá 3 giây so với 3–13 ms). (4) Câu dò theo sản phẩm viết `at_home <> false` để SQLite không lấy index sắp theo giá.
+- **PostgreSQL chưa `ANALYZE`:** danh sách không lọc nay chạy được; danh sách đang lọc, tìm và bộ đếm vẫn quá giờ cho tới khi autovacuum chạy (khoảng một phút). Vẫn nên chạy `ANALYZE` ngay sau khi nạp dữ liệu lớn lần đầu.
+
+### Nhập / xuất file CSV
+
+- **Nhập dùng khung nhập của core** (`POST /api/v1/kernel/imports`, BOM, `,` hay `;`, cả `.xlsx`), không viết bộ đọc file hay hàng đợi riêng. Khung này
+  là hạng THỬ NGHIỆM (`autoxide_kernel::unstable::imports`): ngoại lệ có chủ ý của luật "chỉ dùng API ổn định", đã xin đưa thành ổn định
+  (`CORE-REQUESTS.md`); nâng core thì xem lại. Trần dòng và dung lượng là của core (`AUTOXIDE_IMPORT_MAX_ROWS` 100.000, `…_MAX_BYTES` 20 MiB).
+- **Ba importer:** `catalog.brands`, `catalog.categories` (cần `catalog.manage`), `catalog.products` (cần `catalog.write`; đổi hay đặt giá cần thêm
+  `catalog.prices.write`). Nhập theo thứ tự đó. Người chỉ có quyền giá mà không có `catalog.write` không nhập được (chưa có importer riêng cho giá).
+- **Mọi dòng ghi qua service của REST** trong transaction của lượt nhập: quyền ở nút, phạm vi, điều kiện bán, event như nhau; quyền xét lại lúc job
+  chạy. Dòng chạm thứ của nhánh khác bị từ chối TRƯỚC mọi so sánh, kể cả khi không đổi gì (không thì đoán được giá).
+- **Khớp:** sản phẩm theo SKU (khoá danh mục trùng giữa hai danh mục thì báo lỗi, không chọn bừa); SKU mới thì vào sản phẩm có cùng `slug` ở ngôn ngữ của dòng, không có thì tạo mới. Danh mục theo slug ở ngôn ngữ mặc
+  định (cột `category`), thương hiệu theo slug. Đổi slug danh mục mặc định hay slug thương hiệu không làm được bằng file (đó là khoá).
+- **Ô trống là giữ nguyên**, nên file không xoá được giá trị nào. Giá so sánh (`compare_at_price`) chỉ có trong file xuất, khi nhập bị BỎ QUA (người bán không tự gõ giá
+  gạch); đổi giá bằng file thì file không giữ hộ giá gạch cũ. File không mở /
+  ngừng bán, không đặt ảnh, không xoá biến thể, **không đổi địa chỉ (`slug`) đã có, lựa chọn của biến thể đã có, tên tuỳ chọn / giá trị đã có** (chúng lặp trên
+  nhiều dòng; đổi được thì dòng sau đè dòng vừa sửa; thêm tên ở ngôn ngữ còn thiếu thì được): dòng đòi đổi bị báo lỗi. Giá trị tuỳ chọn mới đi cùng SKU mới; tuỳ chọn mới thì không
+  (trừ sản phẩm mới).
+- **Mỗi giá trị chỉ ghi ở một dòng của file xuất** (tên, mô tả theo ngôn ngữ; thương hiệu, danh mục, nhãn thuế của sản phẩm; mã vạch, cân, cỡ của
+  biến thể; giá theo tiền tệ; cha, thứ tự, ẩn / hiện của danh mục): sửa một ô là đổi đúng thứ đó. File tự viết có hai dòng nói khác nhau về cùng một
+  thứ thì dòng dưới thắng.
+- **`If-Match`:** file sản phẩm có cột `version`. Dòng làm đổi một sản phẩm đã bị người khác sửa sau lúc xuất (kể cả sau lúc gửi file, trước khi job
+  chạy) bị từ chối (`stale`); bỏ trống cột là ghi đè. Job chạy lại sau sự cố có thể báo `stale` thừa cho dòng sau của sản phẩm nó đã ghi: xuất lại
+  rồi nhập phần còn lỗi. Danh mục, thương hiệu không có cột phiên bản: file ghi đè.
+- **Chạy thử** ghi thật từng dòng rồi bỏ, trên dữ liệu đang có: không thấy dòng khác của file (hai dòng trùng SKU / mã vạch / tổ hợp tuỳ chọn chỉ
+  lộ khi ghi thật). Sản phẩm mới: `name` ở dòng đầu, các dòng sau cùng `slug` và ngôn ngữ; dòng tạo một SKU bị lỗi thì các dòng sau
+  của SKU đó không tạo gì (không sinh sản phẩm thiếu dữ liệu).
+- **Xuất** chạy nền, module tự giữ file (m0020): `POST /api/v1/catalog/exports`, cần `catalog.read`, chỉ thứ trong phạm vi đọc lúc job chạy. Chỉ
+  người tạo tải được, và lúc tải phải còn quyền đọc ở mọi nút có trong file. Giữ 24 giờ, mỗi người 5 lượt; tách / gộp khách không mang theo. Trần
+  100.000 dòng, 20 MiB. Sản phẩm chưa có biến thể nào không vào file.
+- **File xuất nhập lại được không đổi gì.** Sang khách khác: xoá cột `org_id`; giá trị tuỳ chọn không biến thể nào dùng, ảnh, trạng thái bán, giá so sánh không sang.
+- **Chặn công thức:** ô, và đoạn sau `;`, tab, xuống dòng trong ô, bắt đầu bằng `=`, `+`, `-`, `@` (cả dạng toàn chiều rộng) hay ô mở đầu bằng tab
+  được thêm `'`; nhập thì gỡ đúng dấu đó. Mã mà bảng tính đã đổi thành `4.00638E+12` bị từ chối.
+- **Thuộc tính:** hai cột `attributes` (của sản phẩm) và `variant_attributes` (của biến thể), mỗi ô một đối tượng JSON `{mã: giá trị}` như REST (cột
+  nhập của core khai cố định nên không có một cột mỗi thuộc tính). Mã không nêu thì giữ, `null` là bỏ. Thuộc tính, lựa chọn không có thì dòng lỗi,
+  file không tự tạo và không mang định nghĩa: sang khách khác phải tạo định nghĩa cùng mã trước.
+- **SEO:** bốn cột `meta_title`, `meta_description`, `canonical_url`, `noindex` theo ngôn ngữ, ở file sản phẩm và danh mục; canonical trỏ chính trang
+  được lưu như REST (đi theo slug). Chữ mô tả ảnh, ảnh danh mục, logo thương hiệu không vào file.
+- **Tool MCP xuất:** `catalog.create_export`, `catalog.get_export` (kèm nội dung khi file tới 200 KiB), cùng quyền với REST.
+- Giá nâng cao (K5: giá hẹn giờ, giá cửa hàng, bảng giá) chưa có trong file: việc sau.
+- **Chưa làm, chờ sau:** importer chỉ cho giá (người có `catalog.prices.write` mà không có `catalog.write`); mở / ngừng bán qua file thì KHÔNG
+  làm, việc đó ở màn quản trị.
+
+### Nhãn AI và quyền `_own` (K10, do AI rà 23/12/2026)
+
+Căn cứ và luật như mục nhãn AI của `content` (Luật 134/2025/QH15 Điều 11, NĐ 142/2026/NĐ-CP Điều 18). Bảng luật theo ngày chỉ có MỘT: `content::api::ai_notice_required`.
+
+- **Nhãn theo từng ngôn ngữ** của sản phẩm và danh mục: `none`, `ai_assisted`, `ai_generated`. Bên gọi không phải người, hay lệnh qua tool MCP (dù khoá của người), ghi thứ người đọc thấy ở ngôn ngữ đó (tên,
+  slug, mô tả, đơn vị, SEO, chữ mô tả ảnh, tên tuỳ chọn, thuộc tính kiểu chữ) thì nhãn thành `ai_generated`. Đổi mã thuế, giá, trạng thái, thứ tự không tính là viết; đảo hai chữ có sẵn cho nhau thì có. Dòng nhãn hàng mượn tiếng Việt, nên sửa chữ tiếng Việt thì trang thiếu tiếng đó cũng mang nhãn. Người sửa tiếp thì nhãn GIỮ, họ tự hạ nếu đúng.
+  Trang thiếu tên tuỳ chọn / thuộc tính ở ngôn ngữ của nó thì mượn ngôn ngữ khác: chữ mượn cũng tính, và bản dịch thêm sau nhận nhãn cao nhất đang có nếu trang của nó hiện chữ có sẵn.
+- **Hạ nhãn:** một NGƯỜI có `catalog.publish` ở nút đó (danh mục cũng vậy), không thì 403 `catalog.ai_label_locked`. Nâng thì ai sửa được cũng nâng được. Dữ liệu có trước m0023 nhãn `none`, người tạo để trống.
+- **Mở bán** sản phẩm có chữ `ai_generated` phải do một người (409 `catalog.ai_review_required`), họ là người duyệt (`ai_reviewed`). Bên không phải người viết tiếp thì phải duyệt lại; khi sản phẩm ĐANG bán thì chữ
+  hiện ngay kèm nhãn và `reviewed: false`, như chuyên mục của `content`: luật đòi thông báo, không đòi duyệt trước.
+- **Trang công khai** trả `ai: {label, reviewed, notice_required}` ở sản phẩm (cả danh sách) và danh mục; website phải hiện thông báo khi `notice_required`. Thương hiệu chưa có chữ ngoài tên nên chưa có nhãn.
+- **`catalog.write_own`:** tạo bản nháp, và sửa sản phẩm do CHÍNH bên gọi tạo (cùng tài khoản, cùng khoá API, cùng loại bên gọi) khi nó CHƯA TỪNG mở bán. **`catalog.delete_own`:** đưa nó vào thùng rác. Đặt giá vẫn cần
+  `catalog.prices.write`, mở bán `catalog.publish`; khôi phục và xoá hẳn vẫn cần `catalog.delete`. Không có `publish_own`: agent không tự duyệt chữ của mình.
+- **Chưa phủ:** người sửa được có thể bỏ một ngôn ngữ rồi thêm lại, nhãn của ngôn ngữ đó mất (như `content`; nhật ký event còn giữ); nhập CSV bằng khoá loại người do một agent cầm thì tính là người viết (khung nhập của core không cho biết lệnh tới từ MCP); tên thuộc tính, tên lựa chọn (K1) và tên thương hiệu không mang nhãn: là từ ngắn dùng chung, không gắn trang nào.
+
+### Điều kiện bán theo luật (K2, do AI rà 23/12/2026)
+
+- **Gói luật là dữ liệu đi kèm chương trình** (`rules/pack/vn-labels.json`: 69 nhóm nhãn chép nguyên văn; `vn.json`: nguồn, quy tắc, loại giấy tờ, lý do miễn nhãn), không nằm trong database: người vận hành và khách không
+  có đường nào sửa hay nới, và sửa luật là một bản phát hành có xem lại. Mỗi quy tắc có mã, văn bản, điều, ngày bắt đầu, ngày hết. Khách chỉ làm hai việc: xếp danh mục vào nhóm của gói (`PUT /categories/{id}/rule-groups`),
+  và thêm quy tắc riêng (`POST /rules`, có ngày hiệu lực, áp cho cả cửa hàng hay một danh mục).
+- **Quy tắc chỉ cộng dồn:** của danh mục, danh mục cha, nút tổ chức và các nút trên đều áp. Tuổi lấy số lớn nhất, số lượng mua lấy số nhỏ nhất. Nên thêm nhóm hay thêm quy tắc không bao giờ nới. Rút danh mục khỏi nhóm thì bớt quy tắc:
+  việc của một người có `catalog.manage`, ghi event. Lệnh trên danh mục không đi qua điều kiện bán của từng sản phẩm nên tự kiểm (`rules/leaving.rs`, 409 `catalog.category_on_sale`): không xoá được danh mục còn hàng đang bán theo quy tắc của danh mục trên nó; dời hay rút nhóm thì
+  không được làm hàng đang bán mất nhóm nhãn cuối cùng, tính theo nút của từng sản phẩm. Chuyển sang nhóm nhãn KHÁC thì một người làm được (vd từ rượu sang hàng thường, giới hạn tuổi mất theo): đó là lời khai của họ, như khi đổi danh mục của chính sản phẩm.
+- **Chưa xếp nhóm thì chưa bán được:** hàng `physical` phải có danh mục thuộc ít nhất một nhóm nhãn (`label_group`); không thuộc nhóm nào của Phụ lục I thì người xếp chọn `label-other`. Thuốc còn phải nói rõ loại
+  (`subgroup`), vì chỉ thuốc không kê đơn bán lẻ trên mạng được. Máy không đoán nhóm: đoán sai là khẳng định sai trước pháp luật.
+- **Một điều kiện:** `missing_for_sale` (giá, biến thể…) và `readiness::evaluate::problems` (luật) xét cùng chỗ, trong transaction đã khoá sản phẩm, cho mọi lệnh mở bán hay sửa hàng đang bán: REST, MCP, CSV, thùng rác. Combo kế
+  thừa điều kiện của mọi thành phần. Thuộc tính chỉ tính giá trị đọc được (`known = true`), kiểu chữ phải có tiếng Việt.
+- **Người, không phải agent:** xếp nhóm, thêm / xoá quy tắc, xác nhận / thôi dùng giấy tờ, sửa giấy đã xác nhận, miễn ghi nhãn (403 `catalog.person_required`). API key LOẠI NGƯỜI cũng bị từ chối ở các việc này (chặt hơn nhãn AI): đó là một
+  chương trình chạy thay họ, còn đây là lời cam đoan. Còn hở: một người đăng nhập rồi gọi tool nhập file `kernel.create_import` của core qua MCP thì `catalog` thấy đó là chính họ, vì core không đánh dấu lệnh đi qua tool (`CORE-REQUESTS.md`). Agent cũng không đưa được sản phẩm ra khỏi quy tắc bằng cách đổi danh mục
+  hay loại, dời hay xoá danh mục (trừ bản nháp chưa từng bán do chính nó tạo). Agent được: nhập nháp giấy tờ, hỏi còn thiếu gì, tạo thuộc tính của gói.
+- **Miễn ghi nhãn không miễn xếp nhóm:** chưa xếp thì không biết hàng có bị cấm bán hay giới hạn tuổi không (rượu cũ vẫn là rượu).
+- **Miễn ghi nhãn** (`label_exemption`) là một lý do trong gói (hàng đã qua sử dụng, thực phẩm tươi không bao bì, vật liệu không bao bì: NĐ 37/2026 Điều 35 khoản 2), cần `catalog.publish`. Nó chỉ bỏ nghĩa vụ về nhãn, không bỏ cấm bán,
+  tuổi hay giấy tờ.
+- **Giấy tờ** (`catalog_document`): quyền riêng `catalog.documents.read` / `.write`. File (PDF, PNG, JPEG, WebP, tối đa 20 MiB) phải đang riêng tư; gắn xong là khoá như file bán (không ai công khai hay chia sẻ được nữa, đang có link chia sẻ thì đóng link và từ chối lần đầu), chỉ tải qua endpoint kiểm quyền giấy tờ, trả về dạng tải xuống, không lưu cache. Chỉ tờ một người đã xác nhận mới
+  tính; đã xác nhận thì không xoá, chỉ thôi dùng. Trang công khai chỉ có số, nơi cấp, người đứng tên, ngày, và chỉ của loại giấy mà LUẬT buộc công khai (thuốc: NĐ 163/2025 Điều 41); quy tắc của cửa hàng không công khai được giấy nào, vì người đặt quy tắc có khi không được xem giấy. Người chỉ có `catalog.read`
+  biết được loại giấy nào còn thiếu, chờ xác nhận hay hết hạn ngày nào (để sửa hàng), không biết số, file, ghi chú. Giấy của cơ sở (đăng ký dược…) đặt `whole_unit`
+  một lần cho cả nút và các nút dưới.
+  File bị khoá trước khi dòng được ghi, nên mỗi lệnh khoá hay bỏ file xếp sẵn job `catalog.release_document_files` (chạy sau 1 giờ): máy chủ chết giữa chừng thì file vẫn trở lại với người tải lên.
+- **Thuốc không kê đơn** (NĐ 163/2025 Điều 41 khoản 1): hai giấy của cơ sở phải có ngày cấp (`needs_issue_date`), và sản phẩm phải có ảnh (quy tắc `picture`; máy không biết ảnh có phải ảnh thật, có đang công khai không). Địa chỉ cơ sở ghi chung vào ô người đứng tên (`holder`), không có ô riêng.
+- **Thuốc lá: chặn bán và trưng bày trên mạng từ 24/12/2026 (chủ dự án, 24/12/2026).** Đây là mức CHẶT HƠN luật do chủ dự án chọn: Luật 55/2026 (Điều 9 khoản 4 mới) cấm từ 01/7/2027, trừ trường hợp Chính phủ cho phép. Tên và điều khoản của quy tắc
+  `tobacco-online` nói cả hai ngày, nên người bán không bị báo sai là luật đã có hiệu lực. Chọn ngày quyết định chứ không chọn ngày cũ hơn: `shown-at` của ngày trước 24/12/2026 không nói là bị ẩn, vì lúc đó trang vẫn mở. Máy chủ nào cài bản có quy tắc này muộn hơn ngày đó thì
+  `shown-at` của mấy ngày ở giữa nói là bị ẩn dù trang còn mở (hệ thống không ghi ngày cài); `catalog` lên `main` đúng ngày 24/12/2026 nên khoảng này chỉ có ở máy chủ cài `catalog` giữa hai bản.
+- **Thuốc lá điện tử, thuốc lá nung nóng: ẩn cả trang và ảnh từ 24/12/2026 (chủ dự án, 24/12/2026).** Bán thì đã bị cấm từ 01/3/2026 (Luật Đầu tư, quy tắc `banned-e-cigarettes-ban`, không đổi); quy tắc riêng `e-cigarettes-online` thêm phần trưng bày, để `shown-at` của ngày trước 24/12/2026
+  không nói là bị ẩn. Căn cứ: Luật 55/2026 xếp hai loại này vào "thuốc lá" (Điều 2 khoản 1 điểm b), nên lệnh cấm trưng bày trên môi trường điện tử (Điều 9 khoản 4) áp cho chúng từ 01/7/2027. Trước ngày đó: Luật Quảng cáo 16/2012 Điều 7 khoản 1, 2 đã cấm QUẢNG CÁO chúng, nhưng không rõ một trang sản phẩm có
+  phải là quảng cáo không, nên coi là chặt hơn luật do chủ dự án chọn. Hàng thuộc nhóm này có hai điều "không được bán" trong câu trả lời, vì là hai quy tắc.
+- **Túi ngậm nicotine, shisha: chặn bán và trưng bày trên mạng từ 24/12/2026 (chủ dự án, 24/12/2026).** Cũng chặt hơn luật: Luật 55/2026 xếp chúng vào "thuốc lá" (Điều 2 khoản 1 điểm a), cấm kinh doanh và trưng bày từ 01/7/2027 (Điều 9 khoản 1, 4). Hai quy tắc nối nhau, không trùng ngày nào:
+  `nicotine-pouch-shisha-online` tới hết 30/6/2027, rồi `nicotine-pouch-shisha-ban` là chính lệnh cấm của luật. Trong 30 ngày cuối trước 01/7/2027, "vì sao chưa bán được" báo trước cả quy tắc sau.
+- **Ba nhóm khác mà Luật 55/2026 cấm KINH DOANH từ 01/7/2027 (chủ dự án, 24/12/2026):**
+  - `e-cigarette-parts` (thiết bị, bộ phận rời của thuốc lá điện tử, nung nóng: Điều 9 khoản 1 điểm đ) và `tobacco-materials` (nguyên liệu thuốc lá cho điện tử, nung nóng, túi ngậm, shisha: điểm g): hệ thống chặn bán và ẩn trang từ 24/12/2026, sớm hơn luật. Điểm đ có ngoại lệ "trừ trường hợp được pháp luật cho phép":
+    hệ thống không biết trường hợp nào, nên chặn hết.
+  - `tobacco-imitations` (đồ mô phỏng bao thuốc, điếu thuốc; sản phẩm có cấu tạo, chức năng, được dùng như thuốc lá điện tử, nung nóng: điểm d): bán được tới hết 30/6/2027, ngừng đúng ngày luật.
+  - **Trưng bày:** Điều 9 khoản 4 chỉ cấm trưng bày "thuốc lá" và bao bì, hình ảnh, nhãn của nó; ba nhóm này không nằm trong định nghĩa thuốc lá (Điều 2 khoản 1), nên luật KHÔNG nói riêng về việc trưng bày chúng. Hai nhóm đầu vẫn ẩn sau 01/7/2027, để trang đã đóng không tự mở lại đúng ngày lệnh cấm có hiệu lực (do AI chọn; tên quy tắc nói rõ).
+    Nhóm mô phỏng thì chỉ cấm bán: trang của hàng từng bán còn mở như mọi hàng ngừng bán.
+- **Chưa làm, chờ nghị định:** "sản phẩm thuốc lá khác" do Chính phủ quy định (Điều 2 khoản 1 điểm c, Điều 9 khoản 1 điểm e): chưa biết là gì nên chưa có nhóm.
+- **Cách cấm trưng bày** (`no_display`, `rules/display.rs`): từ 0 giờ ngày của quy tắc, hàng của nhóm này, danh mục
+  được xếp vào nhóm và combo có nó trả 451 ở trang, `resolve`, địa chỉ cũ, và vắng ở danh sách, tìm, bộ đếm, bộ sưu tập, gợi ý, menu, sitemap, dù hàng ngừng bán khác vẫn giữ trang. Tính lúc hỏi từ ngày trong gói luật (`from` của
+  các quy tắc có `no_display` trong `rules/pack/vn.json`). Trước ngày đó không tốn câu truy vấn nào; sau đó cửa hàng không có nhóm này tốn một câu mỗi yêu cầu công khai, cửa hàng có nhóm này thêm vài câu theo số cấp danh mục, không theo số hàng (hàng bị cấm là một điều kiện của câu truy vấn, không nạp ID). Đo với 30.000 hàng bị cấm, đúng 0 giờ, job chưa chạy (ms, PostgreSQL / SQLite): danh sách 48 / 62, trang hàng bị cấm 25 / 23, bộ đếm 858 / 241 tới khi job ngừng bán xong.
+  Ảnh đóng ở lượt kiểm đầu ngày, chỉ đụng hàng còn ảnh công khai, 200 hàng mỗi job (`catalog.settle_goods_files`); rút danh mục khỏi nhóm thì ảnh mở lại trong vài phút. Đổi danh mục của riêng một sản
+  phẩm sau ngày cấm thì trang mở lại ngay nhưng ảnh phải đặt lại. Bản đã đăng còn trong quản trị. Trước 01/7/2027 phải xem nghị định hướng dẫn có cho phép trưng bày trường hợp nào không.
+- **"Vì sao chưa bán được"** (`GET /products/{id}/sale-readiness`, tool `check_product_sale`): mọi thứ thiếu hôm nay, thứ sắp thiếu trong khoảng báo trước, căn cứ (văn bản, điều, link), cách sửa bằng tiếng Việt và tiếng Anh, việc nào cần
+  người. Nội dung nhãn chỉ bắt buộc "khi có" (vd thành phần của hàng không có thành phần) là lời nhắc, không chặn: máy không biết hàng có hay không.
+- **Kiểm đầu ngày:** lịch chạy mỗi giờ trên mỗi database, xếp cho mỗi khách từng có hàng bán một job cho hôm nay và một job cho 0 giờ ngày mai giờ Việt Nam (khoá duy nhất theo ngày và phiên bản gói luật, nên cài gói mới giữa ngày thì trong vòng một giờ là xét lại). Máy chủ nghỉ qua nửa đêm thì lượt quét đầu tiên xếp bù.
+  Job xét 50 hàng một lô, tối đa 40 lô rồi xếp job nối tiếp; hàng nào lỗi thì bỏ qua, báo lỗi để chạy lại. Đổi quy tắc, nhóm, giấy tờ, dời hay xoá danh mục thì xét lại trong một, hai phút; dời một nút trong cây tổ chức thì chờ đầu ngày sau (nghe event của `organizations` là bắt mọi máy chủ phải cài module đó). Trang sản phẩm và `Catalog::sale_conditions` không chờ job mà tính lại lúc hỏi, nên hàng bị cấm từ
+  0 giờ thì 0 giờ hai chỗ đó đã báo không bán; danh sách, tìm kiếm và `VariantInfo::sellable` chỉ xem trạng thái, còn hiện hàng đó tới khi job chạy xong (vài phút). `orders` phải hỏi `sale_conditions`.
+- **Xử lý hàng đang bán khi gói luật bật (hay có quy tắc mới):** bị cấm bán, giấy hết hạn hay thôi dùng: ngừng đúng ngày. Thiếu thông tin chưa từng có: MẶC ĐỊNH ngừng ngay ở lượt kiểm thấy nó thiếu (chủ dự án, 24/12/2026: đúng chữ của luật). Loại thiếu ngừng ngay: nội dung nhãn, danh mục chưa xếp nhóm nhãn hay chưa nói rõ loại (thuốc), giấy tờ chưa có hay chưa ai xác nhận, ảnh bắt buộc của thuốc; theo gói luật
+  hay theo quy tắc của cửa hàng. Thiếu giá, biến thể thì không: lượt kiểm chỉ xét quy tắc. Máy chủ đặt `APP_CATALOG_RULES_GRACE_DAYS` (0 tới 90) thì hàng được bán tiếp chừng ấy ngày tính từ hôm phát hiện, có cảnh báo, quá hạn thì ngừng; đó là lựa chọn của máy chủ, KHÔNG phải luật cho phép bán tiếp. Hạn chỉ cho một lần: quy tắc bị rút ra rồi đặt lại (đổi nhóm, đổi danh mục, ngừng bán rồi mở lại) thì hạn chạy tiếp phần còn lại (`entity::PAUSED`); được bổ sung trong lúc đang bị đòi thì mới tính lại từ đầu. Quy tắc vắng mặt quá 90 ngày thì quên, lần đòi sau báo trước và cho đủ hạn như mới (do AI chọn: nhớ mãi thì người làm đúng bị ngừng bán bất ngờ). Quy tắc có ngày bắt đầu ở phía trước, giấy sắp hết hạn: vẫn báo trước `APP_CATALOG_RULES_NOTICE_DAYS` ngày.
+- **Báo cho người của cửa hàng** (chủ dự án duyệt 24/12/2026; `readiness/notice.rs`, m0026): hai loại thông báo, `catalog.products_stopped` (vừa bị hệ thống ngừng bán) và `catalog.products_at_risk` (sắp bị ngừng trong khoảng báo trước), vào hộp thư và email. Mỗi người tắt
+  được từng loại, từng kênh ở tuỳ chọn thông báo của core. Ngôn ngữ theo tài khoản người nhận; chưa đặt thì tiếng Anh (luật của core).
+  - **Gửi ai:** người giữ `catalog.publish` với tới đúng nút của hàng, kể cả có quyền từ nút trên: họ là người mở bán lại được. `notifications` tự tìm (`Recipient::Holders`); người của nhánh khác không nhận. Chỉ gửi cho MỘT quyền: gửi thêm cho `catalog.write` thì người giữ cả hai nhận hai lần.
+  - **Câu báo không có tên hàng nào,** chỉ số lượng theo lý do chính, ngày ngừng sớm nhất và địa chỉ mở danh sách. Danh sách tự kiểm quyền lúc mở, nên người vừa mất quyền không đọc được gì từ thông báo cũ.
+  - **Gộp:** mỗi lượt kiểm, mỗi nút, mỗi loại một thông báo. Cột `notice_id` của `catalog_sale_issue` mang dấu "chờ báo", ghi cùng transaction với việc ngừng bán; hết lượt, một câu `UPDATE` nhận mọi dòng đang chờ, một câu đếm theo nút, rồi xếp job `catalog.tell_shop` trong cùng transaction. Vì vậy hai máy
+    cùng chạy hay job chạy lại không báo trùng, và số câu truy vấn không theo số hàng.
+  - **Sắp ngừng:** mỗi ngày ngừng báo một lần; còn thiếu thứ khác mà ngày không đổi thì không báo lại.
+  - **Người có quyền ở nhiều nút nhận một thông báo cho mỗi nút,** không phải một cho tất cả: core chưa có cách ổn định để gộp theo người (đã xin, `CORE-REQUESTS.md`). Core bỏ thông báo thứ 21 trong một giờ của một người, nên mỗi khách gửi tối đa 10 thông báo (nút × loại) mỗi giờ, tính chung mọi lượt kiểm; phần còn lại giữ dấu chờ, gửi giờ sau, "đã ngừng" đi trước.
+    Khách có 100 nút cùng có hàng bị ngừng thì nút cuối chậm khoảng 10 giờ. Tách khách giữa chừng thì dấu chờ đi theo hàng, khách mới tự báo.
+  - **Giới hạn đã biết:** hơn 1.000 người giữ quyền ở một nút (`AUTOXIDE_NOTIFICATIONS_GROUP_MAX_RECIPIENTS`) thì core từ chối, chỉ còn log lỗi. Người bán ngừng bán rồi mở
+    lại hàng đang được cảnh báo, hay quy tắc bị rút rồi đặt lại, thì được báo lại dù ngày ngừng như cũ: đó là lần mở bán mới, hay quy tắc mới.
+  - **Lúc nâng cấp:** hàng đã ngừng từ trước không báo lại; hàng đang được cảnh báo thì báo một lần, và event `catalog.product_sale_at_risk` của nó ghi thêm một lần.
+  - **Không có `notifications`** thì vẫn ngừng bán và đánh dấu, chỉ không gửi; cài sau thì không bật ra chuyện cũ. `notifications` không khai `Manifest::provides` nên dùng `require(…).ok()` như tài liệu của core. `autoxide_notifications::api` không thuộc phần Rust ổn định của core (chỉ `files` thuộc): nâng core thì xem lại file này.
+  - **Trang quản trị phải có** `/catalog/sale-issues?state=stopped|warned&org_id=<nút>`: link trong thông báo mở trang đó; trang gọi `GET /catalog/sale-issues` với cùng tham số (`org_id` mới thêm, cả ở tool `list_sale_issues`).
+- **`APP_CATALOG_LAW_PACK`** (`vn` mặc định, `none`) là cài đặt của máy chủ, không phải của khách: khách không tự tắt được luật. `none` chỉ cho máy chủ không bán gì ở Việt Nam. Test không thử luật thì đặt `none`.
+- **Ngoại lệ dùng API thử nghiệm:** `TenantDirectory::open_other_tenant`, một chỗ (`readiness/job.rs`). `Schedule` của core chỉ chạy theo cả database, còn xếp job cho một khách cần `TenantContext` của khách đó; không có cách ổn định nào khác để mỗi
+  khách có lượt kiểm hằng ngày mà không phụ thuộc việc ai đó dùng hệ thống trong ngày. Đã xin (`CORE-REQUESTS.md`).
+- **Cho `orders`:** `Catalog::sale_conditions(ids, …)`, tối đa 500 ID biến thể: `allowed`, tuổi tối thiểu, số lượng tối đa mỗi đơn, câu cảnh báo, xuất xứ, bên chịu trách nhiệm. Combo mang tuổi, số lượng, câu cảnh báo, lệnh cấm chặt nhất của các món; xuất xứ và bên chịu trách nhiệm thì hỏi từng món. `orders` phải tự kiểm tuổi, số lượng và từ chối khi `allowed = false`; rượu, bia thì
+  không nhận tiền mặt (Luật 44/2019 Điều 16 khoản 4).
+- **Cấm bán trên mạng** hiện chặn cả việc mở bán trong `catalog`, vì mọi hàng đang bán đều lên website. Khi có `pos` thì xét tách "bán tại quầy".
+- **Kích cỡ lô khi test:** `readiness/job.rs` dùng lô 2, 2 lượt khi `cfg!(test)`, để phần job nối tiếp chạy thật mà không phải tạo hàng nghìn sản phẩm.
+- **Ngày của quy tắc và giấy tờ** nhận từ năm 1900 tới 2200 (`check_day`): core không đọc lại được 31/12/9999 trên PostgreSQL. Không có hạn thì bỏ trống.
+- **Một hàng có dữ liệu hỏng** không giữ các hàng khác lại: lượt kiểm đầu ngày và lượt giữ bản đã đăng xét lại từng hàng một, báo lỗi cho hàng đó.
+- **Tách / gộp khách:** nhóm và quy tắc ở nút trên chép sang khách mới, để việc tách không nới điều kiện nào. Giấy tờ đi theo nút đã đặt chúng, kèm file; giấy ở nút trên thì ở lại vì nó đứng tên cơ sở cũ: khách mới nộp giấy của mình (trong
+  lúc đó hàng đang bán mà thiếu giấy thì ngừng bán như trên). Cảnh báo đi theo sản phẩm.
+- **Chưa làm:** điều kiện riêng cho thiết bị y tế loại B, C, D; giấy chứng nhận hợp quy của đồ chơi; truy xuất nguồn gốc (TT 31/2026/TT-BCT); nguyên liệu làm thuốc (chưa có loại phù hợp nên không mở bán được); xác minh tuổi thật của người mua (việc của website và `orders`).
+
+**Hướng dẫn vận hành: bật gói luật trên cửa hàng đang bán**
+
+1. Trước khi nâng cấp: mặc định hàng đang bán mà thiếu thông tin bắt buộc bị ngừng ngay ở lượt kiểm đầu tiên, trong vòng một giờ sau khi khởi động; danh mục chưa xếp nhóm thì mọi hàng hữu hình trong đó ngừng. Cần thời gian làm bước 2 tới 4 thì đặt
+   `APP_CATALOG_RULES_GRACE_DAYS` (1 tới 90) TRƯỚC khi bật, xong việc thì bỏ. Không đặt `APP_CATALOG_LAW_PACK=none` để tránh việc này. Thuốc lá, hàng cấm, giấy hết hạn không bao giờ có thời gian chờ.
+2. Ngay sau khi nâng cấp: `POST /catalog/rules/attributes` tạo sẵn các thuộc tính của nhãn (xuất xứ, bên chịu trách nhiệm…); xem gói ở `GET /catalog/rules/law`.
+3. Xếp từng danh mục cấp cao nhất vào nhóm (`PUT /catalog/categories/{id}/rule-groups`); danh mục con hưởng theo. Hàng bán lẻ thường thuộc một nhóm nhãn; thuốc, mỹ phẩm, thực phẩm chức năng, sữa trẻ em, rượu bia, thuốc lá thì xếp thêm nhóm riêng.
+4. Nhập giấy tờ, một người đối chiếu bản gốc rồi bấm xác nhận.
+5. Theo dõi `GET /catalog/sale-issues` (hàng nào, thiếu gì, ngày nào bị ngừng) và event `catalog.product_sale_at_risk`, `catalog.product_stopped_by_rules`. Điền thuộc tính hàng loạt bằng file CSV.
+6. Hàng đã bị ngừng: bổ sung rồi mở bán lại; hệ thống không tự mở lại.
+7. Trước khi tách một nhánh thành khách riêng: đặt giấy tờ ở chính nhánh đó; để sau khi tách mới nộp thì hàng dựa vào giấy của nút trên đã bị ngừng bán, phải mở lại. Nhóm, quy tắc tự sang.
+
+### Ẩn vì lý do pháp lý (K11, do AI rà 23/12/2026)
+
+Căn cứ, nguồn, thời hạn 6 / 24 / 48 giờ, luật nhập liệu và hạn giữ sổ 24 tháng: như mục "Ẩn vì lý do pháp lý — 451" của `content`. Luật chỉ có MỘT chỗ, `content::api::TakedownRequest` (kèm `check_lift`,
+`ensure_lift_basis`, `check_erase_reason`, `restrictions_kept_since`); `catalog` chỉ giữ sổ của nó (`catalog_restriction`, m0024) và biết thứ gì bị ẩn. Khác `content` ở các điểm sau.
+
+- **Lớp phủ theo sản phẩm hay danh mục, theo nơi.** Trạng thái bán và cờ hiện không đổi; gỡ ẩn là hiện lại như cũ (hàng đang ngừng bán thì vẫn ngừng). Một thứ mang được nhiều lệnh, gỡ hết mới hiện.
+  `org_id` là nút của chính nó thì ẩn ở mọi website (`everywhere`); là một nút bên dưới thì chỉ ẩn ở website, giá của nút đó và các nút dưới nó. Người chỉ có quyền ở một chi nhánh ẩn được hàng chung khỏi website
+  của mình, nhưng chỉ với hàng người mua đã từng thấy: không dò được hàng nháp của nút trên. Website không gắn nút (cả khách) chỉ theo lệnh "mọi website".
+- **Người mua:** 451 `catalog.public_restricted` ở trang, địa chỉ cũ, `resolve`, gợi ý mua kèm, danh sách lọc theo danh mục bị ẩn; không nói vì sao, không nói tên. Vắng ở danh sách, bộ lọc và số đếm, tìm, gợi ý,
+  bộ sưu tập, hàng tương tự, sitemap. Danh mục của nhánh khác, hay chưa cho hiện, thì vẫn 404. Combo có món bị ẩn còn trang nhưng không mua được và không nêu món đó. Mọi đường công khai hỏi cùng một chỗ, `restrictions::Hidden`, đọc một lần mỗi yêu cầu.
+- **Danh mục bị ẩn:** trang của nó 451, danh mục bên dưới 404, hàng bên trong VẪN bán: hàng nào vi phạm thì ẩn từng hàng.
+- **Module khác:** `catalog::api` trả `sellable: false`, `restricted: true`, không trả giá, `sale_conditions` trả `allowed: false`. `orders` phải hỏi lại lúc đặt hàng.
+  Lệnh ở một chi nhánh chỉ thấy được qua giá: `list_prices` ở nút đó không trả giá, kể cả của combo có món bị ẩn ở đó. Không có giá thì không bán.
+- **Hàng số đã bán:** người ĐÃ MUA cũng không tải được trong lúc ẩn (`digital_downloads` bỏ file đó, `open_digital_file` trả 451, đừng trừ lượt), vì phát tiếp thứ bị yêu cầu gỡ vẫn là vi phạm; quyền tải còn nguyên, gỡ ẩn là tải tiếp. Chọn cách an toàn cho mọi
+  căn cứ, không tách theo lý do. Lệnh ở một chi nhánh chỉ chặn người mua ở đó khi `orders` nói nơi bán (`DigitalPurchase::sold_at`); không nói thì lệnh ở đâu cũng chặn. Hạn tải tính theo ngày vẫn chạy trong lúc ẩn: `orders` quyết gia hạn hay hoàn tiền. `digital_goods` không đổi, để đơn đã trả tiền vẫn chép được.
+- **Đang ẩn thì không** mở bán (lệnh "mọi website"; hàng nháp cũng ẩn được để chặn trước), không xoá (lệnh nào cũng vậy). Sửa được. Địa chỉ cũ của nó được giữ: hàng khác không mở bán hay hiện ở địa chỉ đó
+  (409 `catalog.address_reserved`), không thì địa chỉ vi phạm trở lại với nội dung khác. Khe hẹp còn lại: danh mục
+  nằm dưới cha chưa hiện đã nhận slug đó từ TRƯỚC lệnh ẩn thì vẫn hiện ở đó khi cha được cho hiện (nội dung là của nó, không phải của thứ bị ẩn).
+- **Quyền:** `catalog.restrictions.manage` (ẩn), `catalog.restrictions.lift` (gỡ, xoá chứng cứ), luôn kèm `catalog.read`; agent gỡ hay xoá chứng cứ phải có người duyệt. Ẩn, gỡ chạy cả khi khách chỉ đọc hay nút bị khoá.
+- **Sổ** giữ nguyên văn thứ người mua đang thấy lúc ẩn (cùng dạng với bản đã đăng, không giá), còn cả khi danh mục đã bị xoá. Event `catalog.product_restricted`, `catalog.category_restricted` mang địa chỉ để xoá cache,
+  không mang căn cứ, cơ quan, ghi chú. Không tự gỡ khi hết hạn nào: `due_at` là hạn phải ẩn xong.
+- **Ảnh** đóng như khi vào thùng rác (`closing.rs`), danh mục thì cả ảnh của nhánh dưới; ẩn ở một chi nhánh thì ảnh còn mở vì website khác còn hiện. `visible_images` nêu ảnh còn mở được.
+- **Tách / gộp khách:** lệnh đi theo thứ bị ẩn, danh mục chép sang thì lệnh chép theo; khách mới tự gỡ được bản của mình. Lệnh chỉ dành cho nhánh khác thì không theo sang. Bản chép
+  nhận ID mới, nên khi gộp về, lệnh mà bên này chưa gỡ còn hiệu lực ở nhánh đó dù bên kia đã gỡ. Nhánh đã tách đi thì lệnh của nó trên thứ ở lại nằm yên trong sổ, mang một nút không
+  còn trong cây: KHÔNG gắn chúng vào nút khác khi dọn nút lạc (`autoxide tenant stray-units`), không thì thứ đó bị ẩn ở nơi không ai ra lệnh. Lượt tách phải xử lý xong event
+  trước khi gộp lại (core đợi; event hỏng hẳn thì sửa trước). `origin_id` nối các bản của một lệnh nên tách rồi gộp nhiều lần không nhân đôi sổ.
+- **Dữ liệu cá nhân trong sổ:** căn cứ, số văn bản, ghi chú không xoá sớm được, nên không ghi thông tin của người khiếu nại vào đó (mô tả trường trong API nói rõ).
+- **Lùi m0024** (mất sổ): sản phẩm đang bị ẩn về lại bản nháp, danh mục đang bị ẩn thành không hiện, để bản cũ không cho chúng hiện lại; xuất sổ ra trước.
+
+### Bản đã đăng (K11, do AI rà 23/12/2026)
+
+- **Ghi gì:** mỗi lần thứ người mua thấy đổi, bản cũ ở lại (`catalog_version`, `versions.rs`): dữ liệu nhãn (tên, dòng nhãn, câu cảnh báo, tuổi, giới hạn mua, giấy tờ phải công khai) và phần còn lại (chữ, SEO, nhãn AI, ảnh,
+  tuỳ chọn, thuộc tính, biến thể kèm lượng tịnh và hạn dùng, bảo hành, trạng thái bán). Hàng số chỉ chép số file, dung lượng, điều kiện tải như trang công khai, không bao giờ tên hay ID file bán. Chữ chép nguyên văn vì thương hiệu, thuộc tính, quy tắc nằm ở bảng khác. Hàng chưa từng mở bán, danh mục chưa từng hiện thì không ghi. Thêm trường nào vào trang công khai thì
+  thêm vào `versions/snapshot.rs` kèm `#[serde(default)]`.
+- **Giá không chép:** `GET /products/{id}/shown-at?at=…&org_id=…` ghép bản lúc đó với giá dựng lại từ sổ lịch sử giá (K5) tại nút đó. `restricted`: lúc đó đang có lệnh ẩn, hay gói luật không cho trưng bày ngày đó (theo nhóm mà danh mục đang mang hôm nay, sổ không giữ nhóm của ngày cũ).
+- **Lúc ghi:** cùng transaction với lệnh sửa sản phẩm, danh mục. Thứ nằm ngoài sản phẩm đổi (thương hiệu, định nghĩa thuộc tính, quy tắc, giấy tờ, gói luật và ngày hiệu lực của nó, nút dời chỗ, tách / gộp; món trong một combo) thì job
+  `catalog.keep_versions` ghi trong một, hai phút, lấy đúng giờ đổi. Đổi hai lần trước khi job kịp chạy thì chỉ bản sau được ghi. Một dòng CSV sửa nhiều phần thì
+  để lại vài bản cách nhau dưới một giây; chỉ bản cuối từng công khai.
+- **Giữ bao lâu** (`versions/law.rs`, có ngày hiệu lực): tính từ lúc bản đó THÔI công khai, phần nội dung 12 tháng (Luật TMĐT 122/2025/QH15 Điều 16 khoản 1 điểm d), dữ liệu nhãn 60 tháng (NĐ 37/2026/NĐ-CP Điều 41 khoản 6
+  điểm c, luật viết cho chủ nền tảng, ta áp cho mọi cửa hàng). Luật tính từ lúc đăng; ta tính từ lúc thay, nên không ngắn hơn. Job `catalog.clean_versions` dọn mỗi ngày; bản đang công khai không bao giờ bị dọn.
+- **Ai xem:** người có `catalog.read` ở nút của sản phẩm; số giấy, nơi cấp, người đứng tên cần thêm `catalog.documents.read`. Không endpoint công khai. Không endpoint, tool nào sửa hay xoá một bản.
+- **Dữ liệu cá nhân:** bản không ghi ai sửa. Tên người đứng tên giấy tờ để ở bảng riêng (`catalog_document_holder`), bản chỉ trỏ tới, nên `POST /documents/{id}/erase-holder` xoá khỏi mọi bản cũ và chứng cứ mà không sửa
+  bản nào; tên không còn bản hay chứng cứ nào trỏ tới thì tự mất; tên giấy đang phải hiện thì phải thôi dùng giấy hay đổi tên trước. Tên người gõ thẳng vào mô tả, dòng nhãn thì không tách ra được: mất khi hết hạn giữ (suy luận: luật buộc lưu là căn cứ giữ lại dù có yêu cầu xoá).
+- **Giới hạn:** ảnh chỉ giữ ID file, file bị xoá thì bản cũ không còn hình (yêu cầu "giữ file làm chứng cứ" ở `CORE-REQUESTS.md`). Hàng đã mở bán từ trước m0024: bản đầu được ghi ở lần sửa đầu tiên, giờ bắt đầu
+  là lần sửa trước đó, dòng nhãn là dòng lúc ghi. Tách khách: tên trên giấy tờ của nút trên ở lại khách cũ, bản cũ bên khách mới chỉ còn số giấy, và ở khác database thì
+  tên đó chỉ mất khi có yêu cầu xoá hay quá 60 tháng (job dọn quét cả tên không còn bản nào nhắc). Bản danh mục ghi cờ hiện của chính nó, không ghi cha nó có ẩn không. Danh mục được chép khi tách thì bản cũ của nó ở lại khách cũ, khách mới có bản đầu, giờ bắt đầu là lần sửa cuối trước khi tách;
+  gộp về thì bản đang công khai của bên vừa gộp được đóng lại, chỉ bản của khách nhận còn công khai.
+
+### Số đo, hạn dùng, bảo hành, cách kho theo dõi (K12, m0025, do AI rà 23/12/2026)
+
+- **Lượng tịnh ở biến thể:** `count` gói × `value` đơn vị (`6 × 330 ml`), số nguyên, không số lẻ (1,5 lít là 1500 ml). Mười hai đơn vị trong code (`variants_facts::UNITS`: mg, g, kg, ml, l, m3, mm, cm, m, cm2, m2, piece);
+  mỗi đơn vị quy về đơn vị gốc bằng một phép nhân nguyên, trả kèm `base_total` / `base_unit` để so hai cỡ. Trần 1.000.000 × 1.000 gói, nên tổng luôn dưới 2^53.
+  **Giá theo đơn vị (đồng/kg) KHÔNG tính ở đây** vì phải chia và làm tròn tiền: chờ thư viện tiền; lúc đó đủ số từ `base_total` và giá.
+- **Khối lượng và kích thước giao hàng** là bốn cột có từ K0 (`weight_grams`, `length_mm`…): cỡ gói hàng, cho `shipping`, không phải lượng tịnh.
+- **Hạn dùng ở biến thể** là khoảng thời gian kể từ ngày sản xuất (12 tháng). Ngày hết hạn của từng lô là việc của `inventory`.
+- **Kho theo dõi gì** (`track_lots`, `track_serials`, `track_expiry`): chỉ là cờ, trả theo lô ID ở `catalog::api::VariantInfo` và trong event của biến thể. Theo hạn thì phải theo lô hay serial (ngày hết hạn là của một lô hay một chiếc).
+  Đổi được cả khi đang bán: `catalog` không biết còn tồn hay không, kho giữ thứ nó đã ghi. Trang công khai không trả cờ này.
+- **Chỉ hàng `physical`** có lượng tịnh, hạn dùng, cờ kho (409 `catalog.physical_only`, cả khi đổi loại); combo thì hỏi từng món.
+- **Bảo hành ở SẢN PHẨM**, không theo biến thể: thời hạn, tính từ lúc nào (mua, giao, kích hoạt), và theo ngôn ngữ: nơi bảo hành, nội dung và cách làm, trường hợp loại trừ. Đủ các mục mà Luật 19/2023/QH15 Điều 30 khoản 2 điểm a buộc công bố;
+  hiện trên trang sản phẩm vì Điều 37 khoản 1 điểm h đòi cho biết bảo hành trước giao dịch từ xa [G, văn bản hợp nhất 180/VBHN-VPQH trên datafiles.chinhphu.vn]. Khai rõ "không bảo hành" (`covered: false`) khác với chưa khai (`null`). Không chặn mở bán khi chưa khai:
+  Điều 30 khoản 1 để bảo hành theo thoả thuận hoặc theo luật riêng của từng mặt hàng. Chữ bảo hành tính vào nhãn AI của ngôn ngữ đó.
+- **Một nguồn với nhãn (K2):** năm nội dung nhãn đọc từ cột khi cột có giá trị (`variants_label.rs`): `dinh-luong` (lượng tịnh), `khoi-luong` (lượng tịnh, khi đo bằng khối lượng), `han-dung` (hạn dùng), `co-so-bao-hanh` (nơi bảo hành bằng tiếng Việt), `ma-so-ma-vach`
+  (mã vạch, khi là GTIN). Khai cột là đủ điều kiện bán, không phải điền thuộc tính. Đã điền cả hai thì **cột thắng ở mọi chỗ người mua thấy**, thuộc tính cùng mã không hiện nữa, cũng không vào bộ lọc hay điều kiện của bộ sưu tập (không xoá: bỏ cột thì nó hiện lại). Chưa có cột thì thuộc tính vẫn tính, cho thứ không viết được bằng số ("1 máy, 1 bộ sạc").
+- **File CSV:** bảy cột `net_content` (`6x330 ml`), `shelf_life` (`12 month`), `tracking` (`lots|expiry`, `none`), `warranty` (`24 month|purchase`, `none`), `warranty_place`, `warranty_conditions`, `warranty_exclusions` (theo ngôn ngữ của dòng). Chữ bảo hành ở ngôn ngữ mà sản phẩm
+  không có bản dịch thì không vào file. Tool MCP `set_variant_measures`, `set_warranty`.
+- **Chưa đối chiếu:** cách ghi đơn vị trên nhãn theo Phụ lục II NĐ 37/2026/NĐ-CP (khi nào phải dùng kg thay g…): module hiện đúng đơn vị người bán chọn.
+
+### Địa chỉ và ảnh
+
+- Sản phẩm `/san-pham/<slug>`, danh mục `/danh-muc/<slug>`, thương hiệu `/thuong-hieu/<slug>`, bộ sưu tập `/bo-suu-tap/<slug>`; ngôn ngữ mặc định của website không có tiền tố. Dựng ở một chỗ (`addresses.rs`), cùng quy ước và cùng cách báo
+  chỗ sai với `content`.
+- **Ba tầng tiền tố:** website (`catalog.sites`, theo khoá của `content.sites`) → khách (`catalog.product_prefix`, `.category_prefix`, `.brand_prefix`, `.collection_prefix`) → chương trình (`APP_CATALOG_PRODUCT_PREFIX`…). Bắt buộc
+  có tiền tố. Trùng nhau, trùng mã ngôn ngữ, hay đụng `content` trên cùng website (tiền tố trùng, trên hay dưới tiền tố của nó; một trang đang đăng ở đúng đó) thì bỏ cả tầng đó. Cài đặt riêng thay vì thêm trường vào `content.sites`: `content` không phải biết khái niệm của module khác.
+  Website chỉ nhận diện theo tên miền, không khai trong `content.sites`, thì không có khoá nên theo tiền tố của khách.
+- **Không đụng trang của `content` (K13).** Tiền tố là cài đặt do core lưu: module không từ chối được lệnh lưu, cũng không khoá chung được với nó. Nên có hai lớp:
+  1. Chặn trước khi ghi, ở cả hai phía: `POST /catalog/addresses/check` (409 `catalog.prefix_is_page`, tính cả trang nháp mà người gọi đọc được; trang nháp khác thì không nói ra, và nó không đăng vào đó được nữa; 422 `catalog.prefix_in_content`), và phía `content` như trên. Giao diện PHẢI gọi `check` trước khi lưu.
+  2. Tính lại lúc đọc (`Layers::settle`): bộ tiền tố đang hiệu lực là hàm thuần của cài đặt và các trang ĐANG ĐĂNG, `content` luôn thắng. Hai lệnh cùng lúc theo thứ tự nào, hay cài đặt lưu thẳng không qua `check`, cũng không bao giờ có hai
+     thứ cùng hiện ở một địa chỉ: tiền tố đụng thì dùng của tầng trên, tầng của chương trình cũng đụng thì thêm `-2` tới `-5`, hết nữa thì `/_product`… (`content` không nhận `_` nên không bao giờ đụng). `GET /catalog/addresses` nói rõ chỗ đụng. Trang đi khỏi đó thì tiền tố tự có hiệu lực, địa chỉ tạm chuyển hướng.
+  Giá phải trả: thêm một câu truy vấn theo index cho mỗi request công khai của `catalog`. Đã cân nhắc bảng "giữ chỗ" trong `content`: phải chờ event mới giữ được, và cài đặt lưu rồi vẫn phải xét "giữ được chưa" ở mỗi lần đọc.
+  Chỉ xét trang mà website đó thấy; request cho cả khách (không `site`, tên miền không gắn nút) thấy trang của mọi chi nhánh nên xét hết. Vì vậy khách nhận gộp phải khai `content.sites` TRƯỚC (mục "GỘP: trước"): không thì
+  trang `/san-pham` của khách vừa gộp dời địa chỉ hàng của cả cửa hàng. Đoạn đầu của tiền tố cũng không được là ngôn ngữ của `content`, và trang không được ở mã ngôn ngữ của `catalog`; bật thêm ngôn ngữ sau thì trang có sẵn không kiểm lại. Khách có sẵn trang `/san-pham` trước khi dùng `catalog`: hàng ở `/san-pham-2` cho tới
+  khi đổi slug trang hay đặt tiền tố khác.
+- **Đổi slug, địa chỉ cũ chuyển hướng 301** (`seo/former.rs`): luật như chuyên mục của `content`, khác cách ghi. Dòng trỏ tới ID chứ không tới một địa chỉ, nên luôn một bước, không vòng, không phải viết lại chuỗi. Khoá của
+  dòng có nút tổ chức: website này dùng lại một slug không phá địa chỉ cũ của website khác, nên không cần các lỗi 409 `…path_reserved` của `content`. Đích không hiện trên website đang hỏi thì 404, không nói tên nó.
+  Bỏ ngôn ngữ, xoá danh mục / thương hiệu lúc đang hiện: 410. Sản phẩm chưa từng mở bán không để lại gì. Slug TỰ SINH tránh địa chỉ cũ của sản phẩm khác; slug tự đặt thì dùng lại được, và địa chỉ thuộc hàng mới khi nó mở bán.
+  Không phát event riêng cho chuyển hướng: `catalog.product_updated`, `category_updated`, `brand_updated` đã có slug trước / sau. Chưa có chuyển hướng đặt tay trong `catalog` (đặt ở `content`).
+- **Đổi tiền tố:** sổ `catalog_prefix`, như `content_prefix`. Ghi khi một trang mới hiện ra hay một cài đặt đổi, qua event (chậm vài giây): đổi tiền tố hai lần liền trong vài giây thì tiền tố ở giữa có thể không được nhớ.
+- **`resolve` riêng của module** (`GET /catalog/public/resolve`): website hỏi `catalog` TRƯỚC, `content` khi 404. Không đảo lại: trang viết tay từng ở
+  `/san-pham/ao` để lại chuyển hướng hay 410 trong `content`, và sẽ che sản phẩm nay ở đó. Chiều kia thì an toàn: tiền tố CŨ của `catalog` nhường mọi trang và tiền tố đang dùng của `content`. `content` không gọi ngược `catalog`.
+- **Hàng ngừng bán** (chờ chủ dự án, đang làm theo khuyến nghị): giữ trang, `sale_status: discontinued`, bỏ khỏi danh sách, tìm kiếm, sitemap. Vì: thông tin hàng đã đăng phải truy cập được ít nhất 1 năm (bảng dưới), và link từ nơi khác
+  không hỏng. Trang còn trả giá lần cuối. Sửa hàng đã ngừng bán thì trang hiện ngay, kể cả giá mới chưa mở bán. Đổi ý: hằng `KEEP_STOPPED_PAGES` trong `seo.rs`, một chỗ. Muốn gỡ hẳn trang vì lý do pháp lý thì dùng lệnh ẩn (mục "Ẩn vì lý do pháp lý"), không dùng "ngừng bán".
+- **SEO** nằm trên dòng chữ của từng ngôn ngữ (sản phẩm, danh mục), theo phiên bản của bản ghi; sản phẩm đang bán thì hiện ngay. Không có ảnh chia sẻ riêng: dùng ảnh đầu của sản phẩm, ảnh danh mục. Thương hiệu chưa có SEO riêng.
+  Canonical trỏ chính trang được lưu với chỗ trống cho slug nên tự theo khi đổi slug; đổi tiền tố thì không theo (như `content`). Chỉ nhận ASCII nhìn thấy được, chặt hơn `content` (nó tự mã hoá chữ có dấu).
+- **Sitemap riêng** (`GET /catalog/public/sitemap.xml`), website đặt ở `/catalog-sitemap.xml` và nêu trong `robots.txt` cạnh `/sitemap.xml` của `content`. Có sản phẩm đang bán, danh mục đang hiện, thương hiệu; 2000 mục mỗi tệp; cả tệp phải xong trong 8 giây, quá thì 503.
+- **Dữ liệu có cấu trúc `Product`** do website dựng từ trang sản phẩm: tên, mô tả, ảnh kèm chữ, thương hiệu và logo, danh mục, SKU, `gtin` (mã vạch đúng dạng GTIN), cân nặng, kích thước, giá, tiền tệ, `sale_status`, `updated_at`. Còn hàng hay
+  không: hỏi `inventory`; điểm đánh giá: `orders`.
+- `content::api` thêm `Content::websites` và hai trường `key`, `url` của `SiteUnits`: khoá, nút, địa chỉ của các website mà khách khai ở `content.sites`. Chỉ thêm, có thân mặc định, nên module khác không phải sửa.
+- **Ảnh** lấy qua MỘT hàm (`ProductImages::public`), mỗi lần đọc, không lưu gì: trả `width`, `height`, `sizes` cho `srcset`. **Đóng ảnh theo bản ghi** (`closing.rs`), cùng luật với `content`: sản phẩm vào thùng rác, danh mục bị ẩn (cả nhánh dưới nó) thì
+  ảnh thôi mở được bằng địa chỉ riêng, khôi phục hay hiện lại thì mở; xoá hẳn thì đóng hẳn. Hàng khác còn dùng ảnh đó thì ảnh ở lại. Ngừng bán thì KHÔNG đóng, vì trang còn mở. Bỏ một ảnh khỏi hàng còn đó chỉ là sửa: file vẫn như người tải lên để. Danh mục
+  đang ẩn mà ảnh còn riêng tư thì ảnh không bị giữ, để công khai trước lúc hiện; công khai ảnh SAU khi đã gắn vào danh mục ẩn thì ảnh mở ngay (lệnh của người tải lên, `files` không báo cho `catalog`).
+
+### Code giống `content`
+
+- Slug, bỏ dấu, cách khai ngôn ngữ, phạm vi theo nút: ở crate `modules-common` (mục "Crate dùng chung").
+
+### Căn cứ pháp lý (do AI rà 23/12/2026)
+
+Không phải ý kiến pháp lý. [G]: đã đọc bản Công báo, bản ký hay cổng Chính phủ, bộ; [C]: bản chép toàn văn (hethongphapluat.com), chưa đối chiếu bản gốc; "suy luận": luật không viết nguyên câu.
+NĐ 52/2013, NĐ 85/2021 (thương mại điện tử) hết hiệu lực 01/7/2026; NĐ 43/2017, NĐ 111/2021 (nhãn hàng hoá) hết hiệu lực 23/01/2026.
+
+| Văn bản, điều (hiệu lực) | Nội dung | Module phải làm |
+| --- | --- | --- |
+| Luật TMĐT 122/2025/QH15 Điều 16 khoản 1 điểm b, c (01/7/2026) [G] | Công khai chất lượng, nội dung bắt buộc của nhãn (trừ ngày sản xuất, hạn dùng, số lô, số khung, số máy) và giấy tờ của ngành có điều kiện | K2: chặn mở bán khi thiếu; trang công khai trả đủ |
+| Luật TMĐT Điều 16 khoản 1 điểm d [G]; NĐ 37/2026/NĐ-CP Điều 41 khoản 6 điểm c (23/01/2026) [C] | Thông tin hàng đã đăng truy cập được ít nhất 01 năm từ lúc đăng; chủ nền tảng giữ dữ liệu nhãn ít nhất 05 năm | K0: sản phẩm từng mở bán không xoá được. K4: trang của hàng ngừng bán vẫn mở được. K11: giữ bản đã đăng, 12 và 60 tháng từ lúc bị thay |
+| NĐ 147/2024/NĐ-CP, NĐ 333/2026/NĐ-CP, Luật TMĐT: gỡ thông tin vi phạm (điều khoản, nguồn: mục ẩn vì lý do pháp lý của `content`) | Gỡ trong 24 giờ khi cơ quan yêu cầu (06 giờ khi khẩn cấp), giữ thông tin xử lý; khiếu nại: hạn nội bộ 48 giờ | K11: 451, sổ, hạn tính từ lúc nhận |
+| NĐ 248/2026/NĐ-CP Điều 8 khoản 1, Điều 9 (01/7/2026) [G] | Nói rõ giá đã gồm hay chưa gồm thuế, phí giao, chi phí khác; công khai giới hạn thời gian, khu vực, tuổi, số lượng | K0: mọi giá công khai có `tax_included`; website ghi "chưa gồm phí giao hàng". K2: giới hạn mua, tuổi |
+| Luật Giá 16/2023/QH15 Điều 29 [G, văn bản hợp nhất 25/VBHN-VPQH] | Giá niêm yết đã gồm thuế, phí, lệ phí, bằng Đồng Việt Nam (trừ pháp luật ngoại hối), áp cả trên trang điện tử; không bán cao hơn giá niêm yết | K0: giá VND chưa gồm thuế thì không mở bán được; tiền tệ mặc định VND. Khách ở Việt Nam đổi `catalog.currency` sang ngoại tệ là việc người vận hành phải chặn (chưa kiểm nguyên văn TT 32/2013/TT-NHNN Điều 3, 4 và Pháp lệnh ngoại hối). `orders`: không thu cao hơn giá niêm yết |
+| NĐ 37/2026/NĐ-CP Điều 32–49, 97, 98, Phụ lục I (23/01/2026) [G] | Nhãn tiếng Việt: tên, bên chịu trách nhiệm (tên, địa chỉ, vai trò), xuất xứ, nội dung theo 69 nhóm hàng; bán trực tuyến phải công khai toàn bộ. Hàng đã qua sử dụng, thực phẩm tươi không bao bì… được miễn (Điều 35 khoản 2) | K2: đủ 69 nhóm, chép nguyên văn; miễn ghi nhãn kèm lý do |
+| Luật Đầu tư 143/2025/QH15 Điều 6 (01/3/2026) [G]; Luật 24/2026/QH16 thêm điểm m (01/01/2027) [G] | Hàng cấm kinh doanh, gồm thuốc lá điện tử, thuốc lá nung nóng; từ 01/01/2027 cả khí N2O để hít | K2: các nhóm `banned-…`, không mở bán được |
+| Luật 55/2026/QH16 Điều 1 khoản 1, 3 [G]; Luật Quảng cáo 16/2012/QH13 Điều 7 khoản 1, 2 [C, bản 2012; chưa đối chiếu bản sửa 75/2025/QH15] (đọc 24/12/2026) | Thuốc lá điện tử, nung nóng là "thuốc lá": cấm trưng bày trên mạng từ 01/7/2027; quảng cáo hàng cấm kinh doanh và thuốc lá đã bị cấm. Luật Thương mại 36/2005 Điều 120–123 (trưng bày hàng hoá): chưa đọc được nguyên văn | K2: `e-cigarettes-online` ẩn trang từ 24/12/2026; túi ngậm nicotine, shisha chặn bán và ẩn trang cùng ngày; đều sớm hơn luật (chủ dự án) |
+| Luật 55/2026/QH16 [G]; Luật 09/2012/QH13 Điều 9 khoản 6 [G] | Cấm bán thuốc lá trên môi trường điện tử từ 01/7/2027 (trước ngày đó không tìm thấy câu cấm rõ ràng); không bán cho người chưa đủ 18 tuổi | K2: tuổi 18; hệ thống chặn bán và trưng bày sớm hơn luật, từ 24/12/2026 (chủ dự án) |
+| Luật 44/2019/QH14 Điều 5, 16 (01/01/2020), NĐ 24/2020 [G]; NĐ 17/2020 Điều 17 khoản 2 [G] | Bán rượu, bia trực tuyến: ngăn người dưới 18 tuổi xem và mua, không nhận tiền mặt. Câu cấm bán rượu từ 15 độ qua mạng (NĐ 105/2017 Điều 7) đã bị bãi bỏ | K2: tuổi 18; `orders`: không COD |
+| Luật Dược (hợp nhất 76/VBHN-VPQH) Điều 6 khoản 5, 17, Điều 42; NĐ 163/2025/NĐ-CP Điều 41 (01/7/2025) [G] | Cấm bán lẻ trực tuyến thuốc kê đơn, thuốc kiểm soát đặc biệt, thuốc hạn chế bán lẻ, vắc xin; thuốc khác phải hiện giấy đủ điều kiện kinh doanh, chứng chỉ hành nghề, thông tin thuốc | K2: phải chọn loại thuốc; giấy tờ hiện công khai |
+| NĐ 37/2026 Phụ lục I [G]; NĐ 15/2018 Điều 6 (02/02/2018) [G] | Thực phẩm bảo vệ sức khoẻ phải có câu cảnh báo cố định và bản công bố đã đăng ký. NĐ 46/2026, NQ 66.13/2026 đang tạm ngưng theo NQ 15/2026/NQ-CP nên NĐ 15/2018 áp dụng | K2: câu bắt buộc theo nhóm, giấy tờ |
+| NĐ 100/2014/NĐ-CP Điều 8, 10 (01/3/2015) [G]; TT 06/2011/TT-BYT Điều 3, 10 (01/4/2011) [G] | Sản phẩm thay thế sữa mẹ, bình bú, ty ngậm: câu bắt buộc, độ tuổi của trẻ; mỹ phẩm: số tiếp nhận phiếu công bố, có giá trị 5 năm (cách ghi số sau TT 34/2025 chưa đọc) | K2: câu cảnh báo, giấy tờ có hạn |
+| Luật 19/2023/QH15 Điều 37 khoản 1 [G], Điều 38 khoản 3 [C] | Trước giao dịch từ xa phải cho biết giá, thuế, phí giao, xuất xứ, thời hạn sử dụng, bảo hành; thiếu thì khách được huỷ trong 30 ngày | K1, K2, K12 (hạn dùng, bảo hành). Suy luận: "12 tháng từ ngày sản xuất" là đủ, không cần ngày của từng lô |
+| Luật Thương mại 36/2005/QH11 Điều 97, 100; Luật Quảng cáo Điều 8 khoản 9 [C] | Mức giảm so với giá bán bình thường ngay trước khuyến mại; cấm gây nhầm lẫn về giá | K5: giá gạch lấy từ giá đã áp dụng thật, không gõ tay; trả giờ bắt đầu, kết thúc của giá tạm thời. `promotions` theo cùng luật. Suy luận: giá gạch phải là giá đã áp dụng thật |
+
+- **Mốc phải tra lại:** 28/02/2027 (hết hạn NQ 66.18/2026: giấy phép bán rượu, thuốc lá có thể áp lại); 01/3/2027 (bán thuốc qua phát trực tiếp, Luật 54/2026); 01/01/2027 (truy xuất nguồn gốc bắt buộc với hàng rủi ro cao: TT 31/2026/TT-BCT, NĐ 372/2026/NĐ-CP [G]; N2O để hít bị cấm); trước 01/3/2027 (điều kiện
+  giấy phép rượu, thuốc lá đang tạm bỏ theo NQ 66.18/2026/NQ-CP); 01/7/2027 (thuốc lá; luật sửa bốn luật gồm bảo vệ người tiêu dùng, chưa đọc). Trần giảm giá 50% nay ở TT 39/2025/TT-BCT Điều 4: việc của `promotions`.
+- **Chưa xác minh, không có trong gói:** danh mục thuốc hạn chế bán lẻ (người bán tự chọn nhóm); thiết bị y tế loại B, C, D (NĐ 98/2021, chỉ đọc bản nhận dạng chữ); quy chuẩn đồ chơi trẻ em; hạn sử dụng: NĐ 37/2026 cho để ở từng sản phẩm còn Luật 19/2023 Điều 37 khoản 1
+  điểm c kể vào thông tin trước giao dịch, nên K2 chỉ bắt buộc `han-dung` với thuốc.
+- **Nguồn của gói luật** (13 văn bản, link Công báo hay cổng Chính phủ, đọc bản gốc): mục `sources` của `modules/catalog/src/rules/pack/vn.json`. NĐ 37/2026 đọc đủ các điều nêu trên từ PDF ký số của Công báo; các văn bản khác đọc những điều được dẫn.
+- **Chưa kiểm:** trang sản phẩm của sữa thay thế sữa mẹ có bị coi là quảng cáo không (sữa này bị cấm quảng cáo, và cấm khuyến mại theo NĐ 239/2026); nghĩa vụ hiện số công bố mỹ phẩm trên trang bán; giới hạn tuổi khi xem trang rượu.
+- **Nguồn đã đọc:** congbao.chinhphu.vn/van-ban/ `luat-so-122-2025-qh15-468683.htm`, `nghi-dinh-so-248-2026-nd-cp-469983.htm`, `nghi-dinh-so-37-2026-nd-cp-468865.htm`, `luat-so-78-2025-qh15-45570.htm`,
+  `nghi-dinh-so-372-2026-nd-cp-470605.htm`, `thong-tu-so-31-2026-tt-bct-469756.htm`, `nghi-dinh-so-239-2026-nd-cp-469871.htm`, `nghi-quyet-so-6618-2026-nq-cp-469585.htm`; datafiles.chinhphu.vn/cpp/files/vbpq/2026/ `3/25-vbhn-vpqh.pdf`,
+  `12/luatso55luatsdbsluatpcthtl_final.signed.pdf`; moit.gov.vn (TT 39/2025); hethongphapluat.com cho các bản [C].
+
+## Module `moderation`
+
+Bộ quét nội dung: từ khoá (luôn chạy) và AI bằng khoá của cửa hàng (tắt sẵn), chung một danh sách "cần xem lại". Do AI làm 24/12/2026 trong phạm vi chủ dự án đã duyệt (mục Lộ trình).
+
+### Ranh giới, ai phụ thuộc ai
+
+- `catalog`, `content`, `menus`, `engage` phụ thuộc `moderation::api` (trait `Source`), không ngược lại: `moderation` không biết module nào. Mỗi module ĐÓNG GÓP phần
+  khai của mình (`StartContext::contribute`, ổn định); `moderation` đọc các phần đã đóng góp trước nó, nên phải đăng ký CUỐI trong `server/src/main.rs`. Không cài nó thì
+  phần đóng góp không ai đọc và bốn module chạy như cũ.
+- Vì sao không để `moderation` công bố một trait cho module khác gọi: khi đó mỗi module phải tự nghe event và tự gọi, lỗi của bộ quét thành lỗi giao event của module đó.
+- CHỈ cảnh báo: không đường nào từ `moderation` ghi được vào module khác.
+
+### Cách khai một trường
+
+Trong `modules/<module>/src/moderation.rs`:
+
+- `FIELDS`: từng trường đầu vào, gọi tên như OpenAPI (`ProductTextRequest.name`), một trong ba: `Field::ai` (quét từ khoá, và AI khi cửa hàng bật),
+  `Field::keywords` (chỉ từ khoá, không bao giờ ra khỏi máy chủ), `Field::skip` kèm lý do.
+- `KINDS`: loại bản ghi, quyền đọc, địa chỉ API, tìm gì (`Topic`), event nào làm nó đổi hay mất.
+- `load`: nạp chữ (đã bỏ định dạng) và ảnh theo lô; `ids_after`: đi hết dữ liệu đã có. Ảnh phải là file đang GẮN vào bản ghi (`Attachments` của `files`), không thì bộ quét không
+  mở được. Khoá gắn là `<loại>:<id>`; module gắn dưới khoá khác thì dùng `Record::picture_held_by` (`content`: ảnh SEO, ảnh trong bài). `server/tests/moderation.rs` kiểm với `files` thật. Bản nháp và bản đang đăng của `content` cùng được nạp khi chúng khác nhau.
+- **Kiểm tự động:** `khai_du_moi_truong_nhap` ở mỗi module và `server/tests/moderation.rs` so phần khai với OpenAPI thật. Trường mới chưa khai, khai trường không còn, trường
+  khai quét mà `load` không nạp: đỏ, câu báo nêu tên trường và file phải sửa. Module MỚI chưa khai gì cũng đỏ (test của `server` đọc OpenAPI của chính `axm`).
+- Phải khai: chuỗi chữ tự do, ID file, và chỗ OpenAPI không nói bên trong có gì. Không phải khai: số, đúng / sai, ngày, ID bản ghi khác, danh sách giá trị cố định trong OpenAPI, trường
+  `writeOnly`. Tham số địa chỉ không được lưu nên không tính.
+- **Không khai quét được** (server không khởi động): trường có tên kiểu mật khẩu, OTP, PIN, secret, token, thẻ, CVV, CCCD, CMND, hộ chiếu, danh tính. Trường email, số điện thoại,
+  ngày sinh, người nhận thì không khai cho AI được. Kiểm theo TÊN trường: trường đặt tên khác đi thì người viết và người xem lại phải tự thấy.
+
+### So từ khoá
+
+- Theo từ, không theo khúc chữ; không phân biệt hoa thường; chữ gõ không dấu khớp từ có dấu. Từ khoá đặt `match_accents` thì trong đoạn CÓ dấu phải đúng dấu (`súng` không khớp
+  "quả sung"), đoạn gõ hoàn toàn không dấu vẫn so không dấu.
+- Từ loại trừ: chỗ khớp nằm trong cụm loại trừ thì bỏ. Chỗ khớp nằm trong chỗ khớp dài hơn thì chỉ báo cái dài.
+- Không nhận biểu thức chính quy. Trần: 500 từ của cửa hàng, mỗi từ 80 ký tự và 8 tiếng, 20 cụm loại trừ. Chi phí so không theo số từ khoá.
+  Mỗi đoạn chữ xét tới 20.000 chỗ, mỗi bản ghi kể tới 500 chỗ khớp; đoạn cố tình lặp quá số đó thì phần sau không được xét (mục đã mở vì phần trước,
+  trừ khi phần trước toàn chỗ được loại trừ).
+- Không quét địa chỉ (slug): không dấu nên `qua-sung` không phân biệt được với `súng`, mà tên bên cạnh đã được quét.
+- **Bộ mặc định** (`pack/vn.json`): chỉ thứ bị cấm hay sắp bị cấm bán theo gói luật của `catalog`, và thuốc kê đơn. Căn cứ từng nhóm ở mục Module `catalog`, "Căn cứ pháp lý"; bộ
+  này không khẳng định luật, chỉ gợi ý chỗ cần xem. Hàng được bán có điều kiện (bia, sữa trẻ em, bình bú) KHÔNG có trong bộ: hàng xếp đúng nhóm rồi cũng bị báo thì không ai còn đọc
+  danh sách. Cửa hàng tắt từng từ hay cả nhóm; khai lại cùng từ thì bản của cửa hàng thay bản mặc định.
+
+### Mục cần xem lại
+
+- Một bản ghi một mục, mang mọi chỗ khớp của nó. Đóng khi không còn chỗ khớp.
+- **Không sao:** nhớ dấu băm từng chỗ khớp, gồm (trường, ngôn ngữ, từ khoá, cả DÒNG chữ). Báo lại khi có chỗ khớp chưa từng xem: dòng đó đổi, thêm dòng khác có từ khoá, hay từ khoá
+  mới khớp. Sửa đoạn khác, bỏ vào thùng rác rồi lấy ra, tắt rồi bật từ khoá thì không báo lại (trừ khi có một lượt quét lại trong lúc bản ghi nằm ở thùng rác: lượt đó
+  bỏ mọi mục của bản ghi không nạp ra được, để dấu băm không sống lâu hơn bản ghi). Người bấm gửi phiên bản đã đọc mà từ lúc đó có chỗ khớp mới thì bị 412.
+- **Không lưu chữ nào của bản ghi:** bảng chỉ có ID, nút, dấu băm. Tên, đoạn trích tính lại từ dữ liệu gốc mỗi lần đọc, nên gốc bị xoá hay người xem hết quyền là mất ngay, và bản sao
+  lưu, nhật ký, event không có gì để lộ. Giá phải trả: đọc danh sách phải nạp bản ghi (theo lô), và một trang có thể ít mục hơn `limit`.
+- **Quyền:** `moderation.read` VÀ quyền đọc của loại bản ghi (`Kind::read`), cùng ở nút của nó; kiểm lại trên nút hiện tại của bản ghi, vì nó có thể vừa chuyển nút. Từ khoá, quét lại
+  toàn bộ: `moderation.manage` ở nút gốc.
+- ID của mục suy ra từ (loại, bản ghi), không sinh ngẫu nhiên: danh mục dùng chung được chép khi tách khách giữ nguyên ID, nên hai bên cùng mở mục cho nó; khác ID thì lượt
+  gộp lại bị chặn vì trùng. Dấu băm là SHA-256 không khoá (khoá theo khách thì tách khách là mất mọi quyết định): ai đọc được database có thể thử đoán một dòng ngắn.
+- Module không giữ dữ liệu cá nhân: ai đã đánh dấu thì có trong nhật ký (event `moderation.item_reviewed`), không có trong bảng.
+
+### Khi nào quét
+
+- Sau khi lưu, qua event có sẵn của module gốc, trong lúc phát event. Không thêm việc nào vào transaction lưu. Bản ghi không khớp gì (đa số) thì chỉ đọc, không ghi.
+- Không giữ khoá trong lúc quét: bên nào ghi thì ghi xong đọc lại bản ghi và số phiên bản từ khoá, khác thì làm lại.
+- Quét lại tất cả tự chạy khi: khách có việc đầu tiên sau khi cài module (dữ liệu có sẵn), chương trình có bộ mặc định mới, từ khoá đổi (chờ 30 giây để gộp), dữ liệu vừa sang từ khách
+  khác. Người có `moderation.manage` bấm được bất cứ lúc nào. Lô 100, ghi chỗ dở sau mỗi lô. API không trả
+  số bản ghi đã quét: đó là tổng số của cả khách, kể cả nhánh mà người hỏi không đọc được; số này nằm trong nhật ký máy chủ.
+- **Giới hạn:** module bị tắt thì lỡ event; bật lại phải bấm quét lại (core chưa có cách giao bù, `CORE-REQUESTS.md`). Khách không có ai lưu gì sau khi nâng bộ mặc định thì
+  chưa quét lại cho tới lần lưu đầu tiên, vì lịch của core không chạy theo từng khách.
+
+### Thông báo
+
+- Qua `notifications` của core, "nếu có", loại `moderation.items_waiting`, người nhận tắt được. Gộp: chờ 10 phút sau mục đầu, rồi tối đa một tin mỗi nút mỗi 24 giờ. Mục mở ra trong đúng
+  một phút trước giờ gửi có thể được nhắc lại ở lượt sau: thà thừa một lần còn hơn sót.
+- `moderation.ai_stopped` (AI phải ngừng): một tin cho người giữ `moderation.ai` ở nút gốc, mỗi lần ngừng một lần.
+- Người nhận của `items_waiting`: ai giữ `moderation.read` giao đúng ở nút có mục mới, hay ở nút trên nó. Không nêu tên hàng, không nêu số lượng: quyền xem từng thứ chỉ kiểm được khi mở danh sách. Người
+  giữ `moderation.read` mà không đọc được loại dữ liệu đó, hay chỉ có quyền ở đúng nút trên chứ không ở nhánh dưới, có thể nhận tin rồi thấy danh sách trống.
+
+### Quét bằng AI
+
+Chủ dự án chốt 24/12/2026: mỗi cửa hàng tự gắn khoá, trả tiền thẳng cho nhà cung cấp; tắt mặc định; bật là dùng được ngay, cả với dữ liệu đã có; chỉ cảnh báo; AI hỏng thì
+việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
+
+- **Nhà cung cấp** (`ai/provider.rs`): OpenAI, Google Gemini, FPT AI Marketplace. Ba nơi nhận cùng một dạng yêu cầu ("chat completions") nên chỉ có một bộ nối; đều nhận ảnh và trả
+  JSON theo khuôn. Anthropic có cổng cùng dạng nhưng tài liệu của họ ghi là để thử, không phải để chạy lâu dài: thêm sau bằng bộ nối riêng. Đã đọc tài liệu của từng nơi 24/12/2026.
+- **Không cho nhập địa chỉ máy chủ AI:** địa chỉ nằm trong chương trình, nên không ai bắt máy chủ gọi vào mạng nội bộ được. Chỉ HTTPS, không theo chuyển hướng, mỗi lượt 30 giây, câu trả
+  lời tối đa 256 KB. Tên model là chữ cửa hàng nhập, không có danh sách trong code.
+- **Khoá:** mã hoá bằng `Sealer`, gắn với khách và dòng của nó; chỉ đi vào, chỉ mở ngay trước lúc gọi. API chỉ nói có khoá hay chưa, và bốn ký tự cuối cho người có `moderation.ai`. Câu
+  báo lỗi của nhà cung cấp chỉ đọc để xếp loại rồi bỏ, vì nó có thể nhắc lại khoá. Đổi nhà cung cấp thì phải nhập khoá mới.
+- **Quyền `moderation.ai`**, chỉ ở nút gốc, tách khỏi `moderation.manage`: người này tiêu tiền và quyết định gửi dữ liệu ra ngoài. Đặt và bật chỉ NGƯỜI làm được, chỉ qua REST: khoá đi qua một cuộc trò
+  chuyện với AI là đã lộ. MCP xem, thử, tắt được.
+- **Gửi gì:** chỉ trường khai `Field::ai`, của bản ghi đang CÔNG KHAI (`Record::public`): hàng nháp, bài chưa đăng, phần sửa
+  chưa đăng của bài đang đăng (`Text::public`), hàng hay danh mục đang có lệnh ẩn không ra khỏi máy chủ. Che email và dãy từ 9 chữ số: chỉ GIẢM rủi ro,
+  tên người, địa chỉ, ảnh có người trong chữ và ảnh công khai vẫn đi; không được coi là đã hết dữ liệu cá nhân. Tối đa 24.000 ký tự, 400
+  dòng, 3 ảnh đầu, mỗi ảnh 4 MB (PNG, JPEG, WebP, GIF); phần quá trần AI không xem. Không gửi ID, giá, tên cửa hàng.
+- **Gợi ý lúc nhập** (`POST /catalog/products/group-suggestions`, tool `catalog.suggest_product_groups`; quyền sửa hàng): đặt ở `catalog` vì quyền là của `catalog`; phần tìm ở
+  `moderation`, qua trait `Advisor` mà `catalog` hỏi "nếu có". Từ khoá luôn trả lời; AI thêm vào khi cửa hàng bật phần chữ, hạn 8 giây, 10 lần mỗi phút mỗi người, tính vào trần của ngày. AI tắt, chậm,
+  hỏng, hết lượt thì câu trả lời nói rõ (`ai`), không phải lỗi. Không lưu gì. Đây là chỗ duy nhất chữ CHƯA công khai được gửi, và chỉ khi có người bấm.
+- **Khi nào:** sau khi lưu 30 giây, bằng job riêng; chỉ phần chữ hay phần ảnh nào đổi so với lần AI xem trước (so dấu băm). Bật lên thì lượt quét lại xếp mọi dữ liệu đã có vào hàng chờ. Mỗi
+  lượt gọi một bản ghi: chữ của món này không đổi được kết quả của món khác. Đổi model thì không tự hỏi lại thứ đã xem.
+- **Trần mỗi ngày** do cửa hàng đặt, mặc định 500 lượt, tối đa 20.000, ngày theo giờ Việt Nam; tính cả lượt thử và lượt hỏng. Hết thì chạy tiếp hôm sau, việc mới lưu trước việc cũ.
+- **Lỗi:** khoá sai, hết tiền, sai model, bị từ chối: ngừng ngay, báo người có `moderation.ai` một lần (`moderation.ai_stopped`), không tự thử lại; sửa cài đặt hay bấm thử thành công thì chạy tiếp. Bận: cả
+  khách chờ, lâu gấp đôi mỗi lần, nhiều nhất một giờ. Một bản ghi cứ làm hỏng câu trả lời: ba lần thì thôi cho tới khi nó đổi; mười lần hỏng liền nhau thì ngừng hẳn; đổi khoá hay model
+  thì các bản ghi đã thôi thử được thử lại.
+- **Câu lệnh lừa trong chữ của cửa hàng:** AI chỉ được trả mã dòng và mã nhóm trong danh sách vừa gửi, mã lạ thì bỏ, và nó không có công cụ nào. Lý do của AI chỉ xin ở gợi ý lúc nhập, cắt còn một dòng 200 ký tự, có dấu hiệu thẻ HTML hay link thì bỏ, trả thẳng cho người đang gõ, không lưu. Vì vậy câu
+  lệnh lừa nhiều nhất là che được chính món chứa nó; từ khoá vẫn quét món đó.
+- **Kết quả** lưu dạng (mã nhóm, dấu băm của đúng dòng hay ảnh đó), không có chữ. Hiện ở `ai_matches` của mục, cạnh `matches` của từ khoá. Dòng đổi thì kết luận cũ hết hiệu lực ngay, mục đóng nếu không còn
+  gì. "Không sao", quyền xem, tắt nhóm: cùng luật với từ khoá. Dòng mà từ khoá cùng nhóm đã báo thì không báo lần nữa.
+- **Tắt** thì ngừng gửi ngay (lượt đang chuẩn bị cũng bỏ; lượt đã gửi đi rồi thì không rút lại được), giữ khoá và kết quả; bật lại phải xác nhận lưu ý lần nữa. **Xoá** (`DELETE /moderation/ai`) bỏ cả khoá lẫn kết quả, trở lại như chưa từng bật.
+- **Tách, gộp khách:** khoá và cài đặt không bao giờ sang khách khác, kể cả khi gộp vào một khách chưa đặt gì: bên đó chưa ai đồng ý gửi dữ liệu đi. Kết quả đi theo bản ghi.
+- **Giới hạn:** AI nhầm cả hai chiều. File đang chờ quét virus thì ảnh chờ tới khi quét xong. Ảnh không đọc được thì thử ba lần rồi bỏ qua ảnh,
+  phần chữ vẫn được xem. Chưa thử với nhà cung cấp thật (test dùng bên giả và máy chủ HTTP giả).
+
+### Căn cứ pháp lý của phần AI (do AI rà 24/12/2026)
+
+Đã đọc bản Công báo: [Luật 91/2025/QH15](https://congbaocdn.chinhphu.vn/CongBaoCP/VanBan/2025/6/45578/57730-1-2025971-97291-2025-qh15.pdf) (01/01/2026),
+[NĐ 356/2025](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/17/356signed-1768638052103952849513.pdf) (01/01/2026),
+[NĐ 392/2026](https://congbaocdn.chinhphu.vn/180507251028987904/2026/10/30/470847-1793260356_v1_1793322377_signed.pdf) (15/11/2026, sửa NĐ 356 Điều 17–20, 25, 26),
+[NĐ 330/2026](https://congbaocdn.chinhphu.vn/180507251028987904/2026/9/4/470339-1787824085_v1_1788483945_signed.pdf) (19/8/2026),
+[NĐ 142/2026](https://congbaocdn.chinhphu.vn/180507251028987904/2026/5/18/469480-1778814202_v1_1779067280_signed.pdf) (01/5/2026). Luật 134/2025/QH15 (01/3/2026) CHƯA mở được bản Công báo: đọc
+[bản đăng lại](https://ketoananpha.vn/luat-tri-tue-nhan-tao). Chưa thấy Danh mục hệ thống AI rủi ro cao của Thủ tướng: phải tra lại khi có.
+
+| Câu hỏi | Trả lời | Căn cứ | Thành tính năng |
+| --- | --- | --- | --- |
+| Ai là bên kiểm soát, ai xử lý | Cửa hàng quyết định mục đích và phương tiện (bật, chọn nơi gửi, dùng hợp đồng của mình): bên kiểm soát. Người vận hành hệ thống và nhà cung cấp AI làm theo yêu cầu của cửa hàng: bên xử lý, phải có thoả thuận | Luật 91 Điều 2 khoản 7, 8; Điều 37 | Tắt sẵn; mỗi cửa hàng tự bật bằng khoá của mình; lưu ý nói rõ ai chịu trách nhiệm |
+| Chữ, ảnh hàng hoá có là dữ liệu cá nhân không | Hàng hoá thì không. Ảnh có người, tên người thì có, là dữ liệu cơ bản. Khi đó cần sự đồng ý (từng mục đích, im lặng không phải đồng ý) hay một trường hợp miễn của Điều 19 | Luật 91 Điều 2 khoản 1, Điều 9, 19; NĐ 356 Điều 3 khoản 1, 6 | Ảnh bật riêng; che email, số dài (chỉ giảm rủi ro); chỉ gửi thứ công khai; hồ sơ khách, đơn, bình luận, form không gửi |
+| Xử lý bằng AI | Đúng mục đích, trong phạm vi cần thiết, có biện pháp bảo mật và phân quyền | Luật 91 Điều 30; NĐ 356 Điều 10 | Quyền riêng, khoá mã hoá, không gửi lại thứ không đổi |
+| Gửi ra nước ngoài cần gì, ai làm | CỬA HÀNG (bên chuyển) lập hồ sơ đánh giá tác động chuyển dữ liệu xuyên biên giới (Mẫu 09, kèm hợp đồng với bên nhận), nộp cơ quan chuyên trách thuộc Bộ Công an trong 60 ngày từ lần chuyển đầu. Điều 38 cho hộ kinh doanh, doanh nghiệp siêu nhỏ, nhỏ khỏi làm Điều 21, 22, KHÔNG phải Điều 20 | Luật 91 Điều 20, 38; NĐ 356 Điều 17, 18 sửa bởi NĐ 392 Điều 42, 43. Phạt 30–50 triệu nếu không lập hay nộp, 50–100 triệu nếu thiếu hợp đồng, thiếu đồng ý: NĐ 330 Điều 56 | Khai bên xử lý (`DataProcessors`) để `privacy` của core ghi sổ và nhắc; lưu ý nêu rõ hạn 60 ngày |
+| Miễn vì dữ liệu "đã được công khai theo quy định của pháp luật" | KHÔNG dựa vào: chưa rõ website bán hàng có thuộc không | NĐ 356 Điều 17 khoản 3 điểm b | Không nhắc tới như một đường miễn |
+| Minh bạch khi dùng AI | Gắn nhãn là cho nội dung do AI TẠO đưa ra công chúng; ở đây AI chỉ phân loại, kết quả chỉ nhân viên xem, có người quyết định. Xếp rủi ro thấp: không tương tác, không đưa nội dung ra công chúng | Luật 134 Điều 9, 10, 11, 15; NĐ 142 Điều 6, 9 khoản 3 điểm c, đ | `ai_matches` tách khỏi `matches`; tài liệu nói AI có thể sai; không tự ẩn, khoá |
+
+- **Bật** đòi xác nhận đúng phiên bản lưu ý đang có hiệu lực (`ai/notice.json`, tiếng Việt và Anh). Phiên bản, giờ xác nhận nằm ở cài đặt; người xác nhận nằm ở nhật ký, theo event
+  `moderation.ai_changed`. Luật đổi thì sửa file đó và đổi `version`.
+- FPT là công ty Việt Nam nhưng chưa thấy văn bản nào nói cổng này chạy ở Việt Nam hay Nhật: khai "chưa biết nước" nên core vẫn nhắc như chuyển ra nước ngoài, cửa hàng phải hỏi họ.
+- **Rủi ro của người vận hành, chưa kết luận:** NĐ 356 Điều 21 khoản 8 kể "dịch vụ xử lý dữ liệu cá nhân tự động dựa trên … trí tuệ nhân tạo" là dịch vụ phải có giấy chứng nhận (Điều 22). AI hiểu là không
+  thuộc, vì mục đích là soát hàng hoá, dữ liệu cá nhân chỉ lẫn vào. CẦN LUẬT SƯ XEM trước khi bán rộng.

@@ -1,0 +1,43 @@
+[package]
+name = "content"
+description = "Module content: bài viết, trang, chuyên mục của website."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The module this crate holds. `#[derive(Record)]` reads it to check that every table is named
+# `content_…`; an official crate takes it from its name (`autoxide-<module>`), a crate of your own
+# declares it here.
+[package.metadata.autoxide]
+module = "content"
+
+[dependencies]
+# Chỉ dùng `moderation::api` (trait `Source`): khai trường nhập nào được quét. Server không có module đó thì vẫn chạy như thường.
+moderation = { path = "../moderation" }
+# `api::{Files, Attachments}` của module `files` (core): kiểm ảnh SEO / ảnh đại diện và gắn file vào bài.
+autoxide-files.workspace = true
+# `api::Notifier` của module `notifications` (core): báo bài chờ duyệt, lịch hỏng. Dùng "nếu có".
+autoxide-notifications.workspace = true
+autoxide-kernel.workspace = true
+modules-common.workspace = true
+hmac.workspace = true
+serde.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+unicode-normalization.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+moderation = { path = "../moderation", features = ["testing"] }
+# `unstable` (chỉ test): `TestApp::modules`, để chạy bộ phát event thật và hỏi đúng sổ dữ liệu cá nhân mà core hỏi (như
+# `engage`). Mã chạy thật không dùng gì ở tầng này.
+autoxide-testkit = { workspace = true, features = ["unstable"] }
+tokio.workspace = true
+# `FakeNotifier`.
+autoxide-notifications = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

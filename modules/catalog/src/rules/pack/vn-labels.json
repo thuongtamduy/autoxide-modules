@@ -1,0 +1,869 @@
+{
+  "source": "nd-37-2026",
+  "annex": "Phụ lục I",
+  "from": "2026-01-23",
+  "fields": [
+    {"code": "xuat-xu", "names": {"vi": "Xuất xứ hàng hoá", "en": "Origin"}},
+    {"code": "don-vi-chiu-trach-nhiem", "names": {"vi": "Tổ chức, cá nhân chịu trách nhiệm về hàng hoá", "en": "Organization or person responsible for the goods"}},
+    {"code": "dia-chi-chiu-trach-nhiem", "names": {"vi": "Địa chỉ của tổ chức, cá nhân chịu trách nhiệm", "en": "Address of the organization or person responsible"}},
+    {"code": "nha-san-xuat", "names": {"vi": "Tên, địa chỉ nhà sản xuất", "en": "Name and address of the manufacturer"}},
+    {"code": "nha-nhap-khau", "names": {"vi": "Tên, địa chỉ nhà nhập khẩu", "en": "Name and address of the importer"}},
+    {"code": "dinh-luong", "names": {"vi": "Định lượng", "en": "Quantity"}},
+    {"code": "thanh-phan", "names": {"vi": "Thành phần, thành phần định lượng", "en": "Ingredients or materials, with their quantities"}},
+    {"code": "thong-so-ky-thuat", "names": {"vi": "Thông số kỹ thuật", "en": "Technical specifications"}},
+    {"code": "canh-bao", "names": {"vi": "Thông tin cảnh báo", "en": "Warnings"}},
+    {"code": "huong-dan-su-dung", "names": {"vi": "Hướng dẫn sử dụng", "en": "Instructions for use"}},
+    {"code": "bao-quan", "names": {"vi": "Hướng dẫn, điều kiện bảo quản", "en": "Storage instructions"}},
+    {"code": "thai-bo", "names": {"vi": "Hướng dẫn thải bỏ", "en": "Disposal instructions"}},
+    {"code": "van-chuyen", "names": {"vi": "Hướng dẫn vận chuyển", "en": "Transport instructions"}},
+    {"code": "cong-dung", "names": {"vi": "Công dụng", "en": "Claimed effect"}},
+    {"code": "doi-tuong-su-dung", "names": {"vi": "Đối tượng sử dụng", "en": "Who may use it"}},
+    {"code": "ham-luong", "names": {"vi": "Hàm lượng", "en": "Content or fineness"}},
+    {"code": "ham-luong-etanol", "names": {"vi": "Hàm lượng etanol", "en": "Alcohol content"}},
+    {"code": "khoi-luong", "names": {"vi": "Khối lượng", "en": "Weight"}},
+    {"code": "khoi-luong-ban-than", "names": {"vi": "Khối lượng bản thân", "en": "Kerb weight"}},
+    {"code": "khoi-luong-toan-bo", "names": {"vi": "Khối lượng toàn bộ thiết kế", "en": "Design gross weight"}},
+    {"code": "so-nguoi-cho-phep-cho", "names": {"vi": "Số người cho phép chở", "en": "Number of people it may carry"}},
+    {"code": "dung-tich-xi-lanh", "names": {"vi": "Dung tích xi lanh", "en": "Engine displacement"}},
+    {"code": "ten-nha-san-xuat", "names": {"vi": "Tên nhà sản xuất", "en": "Name of the manufacturer"}},
+    {"code": "nhan-hieu", "names": {"vi": "Nhãn hiệu, tên thương mại", "en": "Make and commercial name"}},
+    {"code": "ma-kieu-loai", "names": {"vi": "Mã kiểu loại (model)", "en": "Model code"}},
+    {"code": "ma-phu-tung", "names": {"vi": "Mã phụ tùng", "en": "Part number"}},
+    {"code": "ma-ky-hieu-san-pham", "names": {"vi": "Mã ký hiệu sản phẩm", "en": "Product mark"}},
+    {"code": "ma-so-ma-vach", "names": {"vi": "Mã số, mã vạch", "en": "Barcode number"}},
+    {"code": "co-mu", "names": {"vi": "Cỡ mũ", "en": "Helmet size"}},
+    {"code": "dang-bao-che", "names": {"vi": "Dạng bào chế", "en": "Dosage form"}},
+    {"code": "quy-cach-dong-goi", "names": {"vi": "Quy cách đóng gói", "en": "Packaging"}},
+    {"code": "so-dang-ky-luu-hanh", "names": {"vi": "Số đăng ký lưu hành hoặc số giấy phép nhập khẩu", "en": "Marketing registration or import licence number"}},
+    {"code": "don-vi-dang-ky-luu-hanh", "names": {"vi": "Tên, địa chỉ, điện thoại đơn vị đứng tên đăng ký lưu hành", "en": "Name, address and telephone of the holder of the registration"}},
+    {"code": "co-so-bao-hanh", "names": {"vi": "Cơ sở bảo hành", "en": "Warranty service"}},
+    {"code": "hinh-do-canh-bao", "names": {"vi": "Hình đồ cảnh báo (GHS)", "en": "Hazard pictograms (GHS)"}},
+    {"code": "loai-phan-bon", "names": {"vi": "Loại phân bón", "en": "Type of fertilizer"}},
+    {"code": "ma-so-phan-bon", "names": {"vi": "Mã số phân bón", "en": "Fertilizer code"}},
+    {"code": "phuong-thuc-su-dung", "names": {"vi": "Phương thức sử dụng", "en": "Way of application"}},
+    {"code": "cap-giong", "names": {"vi": "Cấp giống", "en": "Seed class"}},
+    {"code": "dac-tinh-giong", "names": {"vi": "Đặc tính của giống", "en": "Characteristics of the variety"}},
+    {"code": "chi-tieu-chat-luong", "names": {"vi": "Chỉ tiêu chất lượng theo tiêu chuẩn công bố", "en": "Quality criteria of the published standard"}},
+    {"code": "nha-xuat-ban", "names": {"vi": "Nhà xuất bản (nhà sản xuất), nhà in", "en": "Publisher and printer"}},
+    {"code": "tac-gia", "names": {"vi": "Tác giả, dịch giả", "en": "Author, translator"}},
+    {"code": "giay-phep-xuat-ban", "names": {"vi": "Giấy phép xuất bản", "en": "Publishing licence"}}
+  ],
+  "groups": [
+    {
+      "code": "label-01", "number": 1,
+      "names": {"vi": "Lương thực", "en": "Staple food"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-02", "number": 2,
+      "names": {"vi": "Thực phẩm", "en": "Food"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng/Sử dụng tốt nhất trước ngày …(Best before …)", "when": "per_item"},
+        {"point": "d", "text": "Thành phần hoặc thành phần định lượng; thành phần dinh dưỡng, giá trị dinh dưỡng (nếu có); Nội dung, cách ghi thành phần dinh dưỡng, giá trị dinh dưỡng và lộ trình thực hiện theo hướng dẫn của Bộ trưởng Bộ Y tế", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "e", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]}
+      ]
+    },
+    {
+      "code": "label-03", "number": 3,
+      "names": {"vi": "Thực phẩm bảo vệ sức khỏe", "en": "Health protection food (supplement)"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần, thành phần định lượng (không áp dụng ghi thành phần định lượng đối với phụ gia thực phẩm và phụ liệu) hoặc giá trị dinh dưỡng", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản: Công dụng, đối tượng sử dụng, cách dùng", "fields": ["huong-dan-su-dung", "bao-quan", "cong-dung", "doi-tuong-su-dung"]},
+        {"point": "e", "text": "Công bố khuyến cáo về nguy cơ (nếu có)", "when": "if_any"},
+        {"point": "g", "text": "Ghi cụm từ: “Thực phẩm bảo vệ sức khỏe”", "statement": "Thực phẩm bảo vệ sức khỏe"},
+        {"point": "h", "text": "Ghi cụm từ: “Thực phẩm này không phải là thuốc, không có tác dụng thay thế thuốc chữa bệnh”", "statement": "Thực phẩm này không phải là thuốc, không có tác dụng thay thế thuốc chữa bệnh"}
+      ]
+    },
+    {
+      "code": "label-04", "number": 4,
+      "names": {"vi": "Thực phẩm đã qua chiếu xạ", "en": "Irradiated food"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần hoặc thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "e", "text": "Ghi cụm từ: “Thực phẩm đã qua chiếu xạ”", "statement": "Thực phẩm đã qua chiếu xạ"}
+      ]
+    },
+    {
+      "code": "label-05", "number": 5,
+      "names": {"vi": "Thực phẩm biến đổi gen", "en": "Genetically modified food"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần hoặc thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "e", "text": "Ghi cụm từ: “Thực phẩm biến đổi gen” hoặc “biến đổi gen” bên cạnh tên của thành phần nguyên liệu biến đổi gen kèm theo hàm lượng (áp dụng trong trường hợp thực phẩm có chứa sinh vật biến đổi gen, sản phẩm của sinh vật biến đổi gen có ít nhất một thành phần nguyên liệu biến đổi gen lớn hơn năm phần trăm (5%) tổng nguyên liệu được sử dụng để sản xuất thực phẩm)", "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-06", "number": 6,
+      "names": {"vi": "Đồ uống (trừ rượu)", "en": "Beverages (alcohol excepted)"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần hoặc thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "e", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]}
+      ]
+    },
+    {
+      "code": "label-07", "number": 7,
+      "names": {"vi": "Rượu", "en": "Alcohol"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Hàm lượng etanol", "fields": ["ham-luong-etanol"]},
+        {"point": "c", "text": "Hạn sử dụng (nếu có)", "when": "per_item"},
+        {"point": "d", "text": "Hướng dẫn bảo quản (đối với rượu vang)", "fields": ["bao-quan"], "when": "if_any"},
+        {"point": "đ", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"},
+        {"point": "e", "text": "Mã nhận diện lô (nếu có)", "when": "per_item"}
+      ]
+    },
+    {
+      "code": "label-08", "number": 8,
+      "names": {"vi": "Thuốc lá", "en": "Tobacco"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "d", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "đ", "text": "Mã số, mã vạch", "fields": ["ma-so-ma-vach"]}
+      ]
+    },
+    {
+      "code": "label-09", "number": 9,
+      "names": {"vi": "Phụ gia thực phẩm, chất hỗ trợ chế biến thực phẩm", "en": "Food additives and processing aids"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "e", "text": "Ghi cụm từ: “Phụ gia thực phẩm” đối với nhóm phụ gia thực phẩm", "when": "if_any"},
+        {"point": "g", "text": "Ghi cụm từ: “Chất hỗ trợ chế biến thực phẩm” đối với nhóm chất hỗ trợ chế biến thực phẩm", "when": "if_any"},
+        {"point": "h", "text": "Thông tin, cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-10", "number": 10,
+      "names": {"vi": "Vi chất dinh dưỡng", "en": "Micronutrients"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "d", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "đ", "text": "Ghi cụm từ: “Dùng cho thực phẩm”", "statement": "Dùng cho thực phẩm"}
+      ]
+    },
+    {
+      "code": "label-11", "number": 11,
+      "names": {"vi": "Nguyên liệu thực phẩm", "en": "Food ingredients"},
+      "items": [
+        {"point": "a", "text": "Tên nguyên liệu", "when": "name"},
+        {"point": "b", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "c", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "d", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "đ", "text": "Hướng dẫn sử dụng và bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]}
+      ]
+    },
+    {
+      "code": "label-12", "number": 12,
+      "names": {"vi": "Thuốc, nguyên liệu làm thuốc dùng cho người", "en": "Medicines and medicinal materials for human use"},
+      "items": [
+        {"point": "a", "text": "Tên thuốc, nguyên liệu làm thuốc", "when": "name"},
+        {"point": "b", "text": "Dạng bào chế, trừ nguyên liệu làm thuốc", "fields": ["dang-bao-che"]},
+        {"point": "c", "text": "Thành phần, hàm lượng, nồng độ hoặc khối lượng dược chất, dược liệu của thuốc, nguyên liệu làm thuốc; nhãn của thuốc cổ truyền thuộc Danh mục bí mật của Nhà nước và của thuốc gia truyền được phép không thể hiện một số thành phần dược liệu, hàm lượng, khối lượng dược liệu và phải có dòng chữ “Công thức sản xuất thuốc là bí mật nhà nước” hoặc “Công thức sản xuất thuốc là bí mật gia truyền”", "fields": ["thanh-phan"]},
+        {"point": "d", "text": "Quy cách đóng gói", "fields": ["quy-cach-dong-goi"]},
+        {"point": "đ", "text": "Tên, địa chỉ của cơ sở sản xuất", "fields": ["nha-san-xuat"]},
+        {"point": "e", "text": "Tên, địa chỉ của cơ sở nhập khẩu đối với thuốc, nguyên liệu làm thuốc nhập khẩu", "fields": ["nha-nhap-khau"], "when": "if_any"},
+        {"point": "g", "text": "Số giấy đăng ký lưu hành hoặc số giấy phép nhập khẩu; số lô sản xuất; ngày, tháng, năm sản xuất", "fields": ["so-dang-ky-luu-hanh"]},
+        {"point": "h", "text": "Hạn dùng của thuốc, nguyên liệu làm thuốc", "when": "per_item"},
+        {"point": "i", "text": "Điều kiện bảo quản và thông tin cần thiết khác theo quy định", "fields": ["bao-quan"]}
+      ]
+    },
+    {
+      "code": "label-13", "number": 13,
+      "names": {"vi": "Trang thiết bị y tế", "en": "Medical devices"},
+      "items": [
+        {"point": "a", "text": "Số lưu hành hoặc số giấy phép nhập khẩu trang thiết bị y tế", "fields": ["so-dang-ky-luu-hanh"]},
+        {"point": "b", "text": "Số lô hoặc số sê ri của trang thiết bị y tế", "when": "per_item"},
+        {"point": "c", "text": "Ngày, tháng, năm sản xuất; hạn sử dụng: Trang thiết bị y tế tiệt trùng, sử dụng một lần, thuốc thử, chất hiệu chuẩn, vật liệu kiểm soát, hóa chất phải ghi hạn sử dụng. Các trường hợp khác ghi ngày sản xuất hoặc hạn sử dụng; đối với trang thiết bị y tế là máy móc, thiết bị ghi năm sản xuất hoặc tháng, năm sản xuất", "when": "per_item"},
+        {"point": "d", "text": "Thông tin cảnh báo, hướng dẫn sử dụng, hướng dẫn bảo quản, cơ sở bảo hành: Có thể được thể hiện trực tiếp trên nhãn trang thiết bị y tế hoặc ghi rõ hướng dẫn tra cứu các thông tin này trên nhãn trang thiết bị y tế", "fields": ["canh-bao", "huong-dan-su-dung", "bao-quan", "co-so-bao-hanh"]}
+      ]
+    },
+    {
+      "code": "label-14", "number": 14,
+      "names": {"vi": "Mỹ phẩm", "en": "Cosmetics"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Thành phần hoặc thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "c", "text": "Số lô sản xuất", "when": "per_item"},
+        {"point": "d", "text": "Ngày, tháng, năm sản xuất hoặc hạn sử dụng/hạn dùng", "when": "per_item"},
+        {"point": "đ", "text": "Với những sản phẩm có độ ổn định dưới 30 tháng, bắt buộc phải ghi ngày hết hạn", "when": "per_item"},
+        {"point": "e", "text": "Hướng dẫn sử dụng trừ khi dạng trình bày đã thể hiện rõ cách sử dụng của sản phẩm", "fields": ["huong-dan-su-dung"], "when": "if_any"},
+        {"point": "g", "text": "Thông tin, cảnh báo", "fields": ["canh-bao"]}
+      ]
+    },
+    {
+      "code": "label-15", "number": 15,
+      "names": {"vi": "Hóa chất gia dụng", "en": "Household chemicals"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần hoặc hàm lượng hoạt chất", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Số lô sản xuất", "when": "per_item"},
+        {"point": "e", "text": "Số đăng ký lưu hành tại Việt Nam (áp dụng đối với những hàng hóa là hóa chất gia dụng phải thực hiện thủ tục đăng ký lưu hành theo quy định của pháp luật chuyên ngành)", "fields": ["so-dang-ky-luu-hanh"], "when": "if_any"},
+        {"point": "g", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "h", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]}
+      ]
+    },
+    {
+      "code": "label-16", "number": 16,
+      "names": {"vi": "Thức ăn chăn nuôi", "en": "Animal feed"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "e", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-17", "number": 17,
+      "names": {"vi": "Thuốc thú y, vắcxin, chế phẩm sinh học dùng trong thú y", "en": "Veterinary medicines, vaccines and biological products"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Hướng dẫn sử dụng, bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "e", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]}
+      ]
+    },
+    {
+      "code": "label-18", "number": 18,
+      "names": {"vi": "Thức ăn thủy sản", "en": "Aquaculture feed"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Hướng dẫn sử dụng, bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "e", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"},
+        {"point": "g", "text": "Số điện thoại (nếu có)", "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-19", "number": 19,
+      "names": {"vi": "Chế phẩm sinh học, vi sinh vật, hóa chất, chất xử lý cải tạo môi trường trong nuôi trồng thủy sản", "en": "Biological products, microorganisms and chemicals for aquaculture water"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Hướng dẫn sử dụng, bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "e", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"},
+        {"point": "g", "text": "Số điện thoại (nếu có)", "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-20", "number": 20,
+      "names": {"vi": "Thuốc bảo vệ thực vật", "en": "Pesticides"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần hàm lượng", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "e", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]}
+      ]
+    },
+    {
+      "code": "label-21", "number": 21,
+      "names": {"vi": "Giống cây trồng", "en": "Plant varieties (seeds)"},
+      "items": [
+        {"point": "a", "text": "Tên giống cây trồng", "when": "name"},
+        {"point": "b", "text": "Cấp giống theo quy định tại quy chuẩn kỹ thuật quốc gia; tiêu chuẩn quốc gia; tiêu chuẩn cơ sở", "fields": ["cap-giong"]},
+        {"point": "c", "text": "Đặng tính của giống", "fields": ["dac-tinh-giong"]},
+        {"point": "d", "text": "Hướng dẫn bảo quản và hướng dẫn sử dụng", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "đ", "text": "Thông tin cảnh báo an toàn", "fields": ["canh-bao"]},
+        {"point": "e", "text": "Định lượng của giống cây trồng", "fields": ["dinh-luong"]},
+        {"point": "g", "text": "Ngày, tháng, năm sản xuất; ngày hết hạn sử dụng", "when": "per_item"},
+        {"point": "h", "text": "Tên và địa chỉ của tổ chức sản xuất, nhập khẩu giống cây trồng", "fields": ["nha-san-xuat"]},
+        {"point": "i", "text": "Mã số lưu hành giống cây trồng (nếu có)", "when": "if_any"},
+        {"point": "k", "text": "Xuất xứ giống cây trồng", "fields": ["xuat-xu"]},
+        {"point": "l", "text": "Mã hiệu lô giống", "when": "per_item"},
+        {"point": "m", "text": "Thông tin về giống cây trồng biến đổi gen (nếu có)", "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-22", "number": 22,
+      "names": {"vi": "Giống vật nuôi", "en": "Livestock breeds"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "d", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-23", "number": 23,
+      "names": {"vi": "Giống thủy sản", "en": "Aquatic breeds"},
+      "items": [
+        {"point": "a", "text": "Tên giống thủy sản (bao gồm tên thương mại và tên khoa học)", "when": "name"},
+        {"point": "b", "text": "Tên và địa chỉ của cơ sở sản xuất, ương dưỡng", "fields": ["nha-san-xuat"]},
+        {"point": "c", "text": "Số lượng giống thủy sản", "fields": ["dinh-luong"]},
+        {"point": "d", "text": "Chỉ tiêu chất lượng theo Tiêu chuẩn công bố áp dụng", "fields": ["chi-tieu-chat-luong"]},
+        {"point": "đ", "text": "Ngày xuất bán", "when": "per_item"},
+        {"point": "e", "text": "Thời hạn sử dụng (nếu có)", "when": "per_item"},
+        {"point": "g", "text": "Hướng dẫn vận chuyển, bảo quản và sử dụng", "fields": ["van-chuyen", "bao-quan", "huong-dan-su-dung"]},
+        {"point": "h", "text": "Số điện thoại (nếu có)", "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-24", "number": 24,
+      "names": {"vi": "Đồ chơi trẻ em", "en": "Toys"},
+      "items": [
+        {"point": "a", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "d", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]},
+        {"point": "d", "text": "Năm sản xuất", "when": "per_item"}
+      ]
+    },
+    {
+      "code": "label-25", "number": 25,
+      "names": {"vi": "Sản phẩm dệt, may, da, giầy", "en": "Textiles, garments, leather, footwear"},
+      "items": [
+        {"point": "a", "text": "Thành phần hoặc thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "d", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "đ", "text": "Năm sản xuất", "when": "per_item"}
+      ]
+    },
+    {
+      "code": "label-26", "number": 26,
+      "names": {"vi": "Sản phẩm nhựa, cao su", "en": "Plastic and rubber products"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "d", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "đ", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]}
+      ]
+    },
+    {
+      "code": "label-27", "number": 27,
+      "names": {"vi": "Giấy, bìa, cacton", "en": "Paper, cardboard, carton"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "d", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]}
+      ]
+    },
+    {
+      "code": "label-28", "number": 28,
+      "names": {"vi": "Đồ dùng giảng dạy, đồ dùng học tập, văn phòng phẩm", "en": "Teaching aids, school supplies, stationery"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]}
+      ]
+    },
+    {
+      "code": "label-29", "number": 29,
+      "names": {"vi": "Ấn phẩm chính trị, kinh tế, văn hóa, khoa học, giáo dục, văn học, nghệ thuật, tôn giáo", "en": "Publications"},
+      "items": [
+        {"point": "a", "text": "Nhà xuất bản (Nhà sản xuất), nhà in", "fields": ["nha-xuat-ban"]},
+        {"point": "b", "text": "Tên tác giả, dịch giả", "fields": ["tac-gia"]},
+        {"point": "c", "text": "Giấy phép xuất bản", "fields": ["giay-phep-xuat-ban"]},
+        {"point": "d", "text": "Thông số kỹ thuật (khổ, kích thước, số trang)", "fields": ["thong-so-ky-thuat"]},
+        {"point": "đ", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-30", "number": 30,
+      "names": {"vi": "Nhạc cụ", "en": "Musical instruments"},
+      "items": [
+        {"point": "a", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "b", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-31", "number": 31,
+      "names": {"vi": "Dụng cụ thể dục thể thao, máy tập thể dục thể thao", "en": "Sports equipment and fitness machines"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "d", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "đ", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]},
+        {"point": "e", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-32", "number": 32,
+      "names": {"vi": "Đồ gỗ", "en": "Wooden goods"},
+      "items": [
+        {"point": "a", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "d", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-33", "number": 33,
+      "names": {"vi": "Sản phẩm sành, sứ, thủy tinh", "en": "Porcelain, pottery, glass"},
+      "items": [
+        {"point": "a", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "d", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-34", "number": 34,
+      "names": {"vi": "Hàng thủ công mỹ nghệ", "en": "Handicrafts"},
+      "items": [
+        {"point": "a", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "d", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-35", "number": 35,
+      "names": {"vi": "Đồ gia dụng, thiết bị gia dụng (không dùng điện)", "en": "Household goods and appliances (not electric)"},
+      "items": [
+        {"point": "a", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "d", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-36", "number": 36,
+      "names": {"vi": "Bạc", "en": "Silver"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "c", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-37", "number": 37,
+      "names": {"vi": "Đá quý", "en": "Gemstones"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-38", "number": 38,
+      "names": {"vi": "Vàng trang sức, mỹ nghệ", "en": "Gold jewellery"},
+      "items": [
+        {"point": "a", "text": "Hàm lượng", "fields": ["ham-luong"]},
+        {"point": "b", "text": "Khối lượng", "fields": ["khoi-luong"]},
+        {"point": "c", "text": "Khối lượng vật gắn (nếu có)", "when": "if_any"},
+        {"point": "d", "text": "Mã ký hiệu sản phẩm", "fields": ["ma-ky-hieu-san-pham"]},
+        {"point": "đ", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-39", "number": 39,
+      "names": {"vi": "Trang thiết bị bảo hộ lao động, phòng cháy chữa cháy", "en": "Protective and fire-fighting equipment"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "e", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "g", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]}
+      ]
+    },
+    {
+      "code": "label-40", "number": 40,
+      "names": {"vi": "Thiết bị bưu chính, viễn thông, công nghệ thông tin, an toàn thông tin mạng, điện, điện tử, sản phẩm công nghệ thông tin được tân trang, làm mới", "en": "Telecom, information technology, electrical and electronic equipment, refurbished IT products included"},
+      "items": [
+        {"point": "a", "text": "Năm sản xuất", "when": "per_item"},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "d", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "đ", "text": "Với sản phẩm công nghệ thông tin được tân trang làm mới phải ghi rõ bằng tiếng Việt là “sản phẩm tân trang làm mới” hoặc bằng tiếng Anh có ý nghĩa tương đương", "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-41", "number": 41,
+      "names": {"vi": "Máy móc, trang thiết bị cơ khí", "en": "Machinery"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "d", "text": "Thông tin cảnh báo an toàn", "fields": ["canh-bao"]},
+        {"point": "đ", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]}
+      ]
+    },
+    {
+      "code": "label-42", "number": 42,
+      "names": {"vi": "Máy móc, trang thiết bị đo lường, thử nghiệm", "en": "Measuring and testing equipment"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "d", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "đ", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]}
+      ]
+    },
+    {
+      "code": "label-43", "number": 43,
+      "names": {"vi": "Sản phẩm luyện kim", "en": "Metallurgical products"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "c", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]}
+      ]
+    },
+    {
+      "code": "label-44", "number": 44,
+      "names": {"vi": "Dụng cụ đánh bắt thủy sản", "en": "Fishing gear"},
+      "items": [
+        {"point": "a", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"},
+        {"point": "d", "text": "Số điện thoại (nếu có)", "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-45", "number": 45,
+      "names": {"vi": "Ô tô", "en": "Cars"},
+      "items": [
+        {"point": "a", "text": "Tên nhà sản xuất", "fields": ["ten-nha-san-xuat"]},
+        {"point": "b", "text": "Nhãn hiệu, tên thương mại (Commercial name), mã kiểu loại (Model code)", "fields": ["nhan-hieu", "ma-kieu-loai"]},
+        {"point": "c", "text": "Số khung hoặc số VIN", "when": "per_item"},
+        {"point": "d", "text": "Khối lượng bản thân", "fields": ["khoi-luong-ban-than"]},
+        {"point": "đ", "text": "Số người cho phép chở (đối với xe chở người)", "fields": ["so-nguoi-cho-phep-cho"], "when": "if_any"},
+        {"point": "e", "text": "Khối lượng toàn bộ thiết kế", "fields": ["khoi-luong-toan-bo"]},
+        {"point": "g", "text": "Số chứng nhận phê duyệt kiểu (Type Approved) - đối với xe sản xuất lắp ráp trong nước", "when": "if_any"},
+        {"point": "h", "text": "Năm sản xuất", "when": "per_item"},
+        {"point": "i", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-46", "number": 46,
+      "names": {"vi": "Rơmooc, sơmi rơmooc", "en": "Trailers and semi-trailers"},
+      "items": [
+        {"point": "a", "text": "Tên nhà sản xuất", "fields": ["ten-nha-san-xuat"]},
+        {"point": "b", "text": "Nhãn hiệu, tên thương mại (Commercial name), mã kiểu loại (model code)", "fields": ["nhan-hieu", "ma-kieu-loai"]},
+        {"point": "c", "text": "Số khung hoặc số VIN", "when": "per_item"},
+        {"point": "d", "text": "Khối lượng bản thân", "fields": ["khoi-luong-ban-than"]},
+        {"point": "đ", "text": "Khối lượng toàn bộ thiết kế", "fields": ["khoi-luong-toan-bo"]},
+        {"point": "e", "text": "Số chứng nhận phê duyệt kiểu (Type Approved) - đối với xe sản xuất lắp ráp trong nước", "when": "if_any"},
+        {"point": "g", "text": "Năm sản xuất", "when": "per_item"},
+        {"point": "h", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-47", "number": 47,
+      "names": {"vi": "Mô tô, xe máy", "en": "Motorcycles and mopeds"},
+      "items": [
+        {"point": "a", "text": "Tên nhà sản xuất", "fields": ["ten-nha-san-xuat"]},
+        {"point": "b", "text": "Nhãn hiệu, tên thương mại (Commercial name), mã kiểu loại (Model code)", "fields": ["nhan-hieu", "ma-kieu-loai"]},
+        {"point": "c", "text": "Số khung", "when": "per_item"},
+        {"point": "d", "text": "Khối lượng bản thân", "fields": ["khoi-luong-ban-than"]},
+        {"point": "đ", "text": "Dung tích xi lanh", "fields": ["dung-tich-xi-lanh"]},
+        {"point": "e", "text": "Số chứng nhận phê duyệt kiểu (Type Approved) - đối với xe sản xuất lắp ráp trong nước", "when": "if_any"},
+        {"point": "g", "text": "Năm sản xuất", "when": "per_item"},
+        {"point": "h", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-48", "number": 48,
+      "names": {"vi": "Xe máy chuyên dùng", "en": "Special-purpose vehicles"},
+      "items": [
+        {"point": "a", "text": "Tên nhà sản xuất", "fields": ["ten-nha-san-xuat"]},
+        {"point": "b", "text": "Nhãn hiệu, tên thương mại (Commercial name), mã kiểu loại (Model code)", "fields": ["nhan-hieu", "ma-kieu-loai"]},
+        {"point": "c", "text": "Số khung", "when": "per_item"},
+        {"point": "d", "text": "Thông số kỹ thuật đặc trưng", "fields": ["thong-so-ky-thuat"]},
+        {"point": "đ", "text": "Năm sản xuất", "when": "per_item"},
+        {"point": "e", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-49", "number": 49,
+      "names": {"vi": "Xe chở người bốn bánh có gắn động cơ", "en": "Four-wheeled motor passenger vehicles"},
+      "items": [
+        {"point": "a", "text": "Tên nhà sản xuất", "fields": ["ten-nha-san-xuat"]},
+        {"point": "b", "text": "Nhãn hiệu, tên thương mại (Commercial name), mã kiểu loại (Model code)", "fields": ["nhan-hieu", "ma-kieu-loai"]},
+        {"point": "c", "text": "Khối lượng bản thân", "fields": ["khoi-luong-ban-than"]},
+        {"point": "d", "text": "Số người cho phép chở", "fields": ["so-nguoi-cho-phep-cho"]},
+        {"point": "đ", "text": "Khối lượng toàn bộ thiết kế", "fields": ["khoi-luong-toan-bo"]},
+        {"point": "e", "text": "Số khung hoặc số VIN", "when": "per_item"},
+        {"point": "g", "text": "Số chứng nhận phê duyệt kiểu (Type Approved) - đối với xe sản xuất lắp ráp trong nước", "when": "if_any"},
+        {"point": "h", "text": "Năm sản xuất", "when": "per_item"},
+        {"point": "i", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-50", "number": 50,
+      "names": {"vi": "Xe đạp", "en": "Bicycles"},
+      "items": [
+        {"point": "a", "text": "Tên nhà sản xuất", "fields": ["ten-nha-san-xuat"]},
+        {"point": "b", "text": "Năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Thông số kỹ thuật cơ bản", "fields": ["thong-so-ky-thuat"]},
+        {"point": "d", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-51", "number": 51,
+      "names": {"vi": "Phụ tùng của phương tiện giao thông", "en": "Vehicle parts"},
+      "items": [
+        {"point": "a", "text": "Nhãn hiệu, tên thương mại (Commercial name), mã kiểu loại (Model code) (nếu có)", "fields": ["nhan-hieu", "ma-kieu-loai"], "when": "if_any"},
+        {"point": "b", "text": "Mã phụ tùng (part number)", "fields": ["ma-phu-tung"]},
+        {"point": "c", "text": "Năm sản xuất (nếu có)", "when": "per_item"},
+        {"point": "d", "text": "Thông số kỹ thuật (nếu có)", "fields": ["thong-so-ky-thuat"], "when": "if_any"},
+        {"point": "đ", "text": "Thông tin, cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-52", "number": 52,
+      "names": {"vi": "Vật liệu xây dựng và trang trí nội thất", "en": "Building and interior decoration materials"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Tháng, năm sản xuất", "when": "per_item"},
+        {"point": "d", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "đ", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-53", "number": 53,
+      "names": {"vi": "Các sản phẩm từ dầu mỏ", "en": "Petroleum products"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "c", "text": "Thông tin, cảnh báo", "fields": ["canh-bao"]},
+        {"point": "d", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "đ", "text": "Số lô sản phẩm", "when": "per_item"}
+      ]
+    },
+    {
+      "code": "label-54", "number": 54,
+      "names": {"vi": "Sản phẩm tẩy rửa, xả vải, khử mùi, làm thơm gia dụng", "en": "Household cleaners, softeners, deodorizers, fragrances"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Thành phần hoặc thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "d", "text": "Thông tin, cảnh báo", "fields": ["canh-bao"]},
+        {"point": "đ", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]}
+      ]
+    },
+    {
+      "code": "label-55", "number": 55,
+      "names": {"vi": "Hóa chất", "en": "Chemicals"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng (nếu có)", "when": "per_item"},
+        {"point": "d", "text": "Thành phần hoặc thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Mã nhận dạng hóa chất (nếu có)", "when": "if_any"},
+        {"point": "e", "text": "Hình đồ cảnh báo, từ cảnh báo, cảnh báo nguy cơ (nếu có)", "fields": ["hinh-do-canh-bao"], "when": "if_any"},
+        {"point": "g", "text": "Biện pháp phòng ngừa (nếu có)", "when": "if_any"},
+        {"point": "h", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]}
+      ]
+    },
+    {
+      "code": "label-56", "number": 56,
+      "names": {"vi": "Phân bón", "en": "Fertilizers"},
+      "items": [
+        {"point": "a", "text": "Loại phân bón", "fields": ["loai-phan-bon"]},
+        {"point": "b", "text": "Mã số phân bón", "fields": ["ma-so-phan-bon"]},
+        {"point": "c", "text": "Phương thức sử dụng", "fields": ["phuong-thuc-su-dung"]},
+        {"point": "d", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "đ", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "e", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "g", "text": "Thành phần hoặc thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "h", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "i", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]},
+        {"point": "k", "text": "Đối với phân bón lá phải ghi rõ cụm từ “Phân bón lá”", "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-57", "number": 57,
+      "names": {"vi": "Vật liệu nổ công nghiệp", "en": "Industrial explosives"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần hoặc thành phần định lượng", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "e", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản", "fields": ["huong-dan-su-dung", "bao-quan"]}
+      ]
+    },
+    {
+      "code": "label-58", "number": 58,
+      "names": {"vi": "Kính mắt", "en": "Eyewear"},
+      "items": [
+        {"point": "a", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"},
+        {"point": "d", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]}
+      ]
+    },
+    {
+      "code": "label-59", "number": 59,
+      "names": {"vi": "Đồng hồ", "en": "Watches and clocks"},
+      "items": [
+        {"point": "a", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"},
+        {"point": "d", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]}
+      ]
+    },
+    {
+      "code": "label-60", "number": 60,
+      "names": {"vi": "Bỉm, băng vệ sinh, khẩu trang, bông tẩy trang, bông vệ sinh tai, giấy vệ sinh", "en": "Diapers, sanitary pads, masks, cotton pads and buds, toilet paper"},
+      "items": [
+        {"point": "a", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]},
+        {"point": "d", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"},
+        {"point": "đ", "text": "Tháng, năm sản xuất", "when": "per_item"},
+        {"point": "e", "text": "Hạn sử dụng", "when": "per_item"}
+      ]
+    },
+    {
+      "code": "label-61", "number": 61,
+      "names": {"vi": "Bàn chải đánh răng", "en": "Toothbrushes"},
+      "items": [
+        {"point": "a", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]},
+        {"point": "d", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"},
+        {"point": "đ", "text": "Tháng, năm sản xuất", "when": "per_item"}
+      ]
+    },
+    {
+      "code": "label-62", "number": 62,
+      "names": {"vi": "Khăn ướt", "en": "Wet wipes"},
+      "items": [
+        {"point": "a", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]},
+        {"point": "d", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"},
+        {"point": "đ", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "e", "text": "Hạn sử dụng", "when": "per_item"}
+      ]
+    },
+    {
+      "code": "label-63", "number": 63,
+      "names": {"vi": "Máy móc, dụng cụ làm đẹp", "en": "Beauty machines and tools"},
+      "items": [
+        {"point": "a", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "b", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]},
+        {"point": "c", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"},
+        {"point": "d", "text": "Năm sản xuất", "when": "per_item"}
+      ]
+    },
+    {
+      "code": "label-64", "number": 64,
+      "names": {"vi": "Dụng cụ, vật liệu bao gói chứa đựng thực phẩm", "en": "Food packaging and containers"},
+      "items": [
+        {"point": "a", "text": "Thành phần", "fields": ["thanh-phan"]},
+        {"point": "b", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "c", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]},
+        {"point": "d", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-65", "number": 65,
+      "names": {"vi": "Mũ bảo hiểm dùng cho người đi mô tô, xe gắn máy, xe đạp điện, xe máy điện, xe đạp máy (gọi tắt là mũ bảo hiểm)", "en": "Helmets for motorcycles, mopeds and electric bicycles"},
+      "items": [
+        {"point": "a", "text": "Cỡ mũ", "fields": ["co-mu"]},
+        {"point": "b", "text": "Tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Kiểu mũ (Model)", "fields": ["ma-kieu-loai"]},
+        {"point": "d", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "đ", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]},
+        {"point": "e", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-66", "number": 66,
+      "names": {"vi": "Xe đạp điện, xe máy điện, xe đạp máy", "en": "Electric bicycles, electric motorcycles, motorized bicycles"},
+      "items": [
+        {"point": "a", "text": "Nhãn hiệu", "fields": ["nhan-hieu"]},
+        {"point": "b", "text": "Loại Model", "fields": ["ma-kieu-loai"]},
+        {"point": "c", "text": "Tự trọng (Khối lượng bản thân)", "fields": ["khoi-luong-ban-than"]},
+        {"point": "d", "text": "Thông số kỹ thuật", "fields": ["thong-so-ky-thuat"]},
+        {"point": "đ", "text": "Năm sản xuất", "when": "per_item"},
+        {"point": "e", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]},
+        {"point": "g", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-67", "number": 67,
+      "names": {"vi": "Thực phẩm bổ sung, thực phẩm dinh dưỡng y học, thực phẩm dùng cho chế độ ăn đặc biệt", "en": "Supplemented food, medical nutrition food, food for special diets"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần, thành phần định lượng các chất được bổ sung (hoặc giá trị dinh dưỡng)", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"},
+        {"point": "e", "text": "Hướng dẫn sử dụng, hướng dẫn bảo quản (nếu có)", "fields": ["huong-dan-su-dung", "bao-quan"], "when": "if_any"},
+        {"point": "g", "text": "Công bố khuyến cáo về sức khỏe (nếu có)", "when": "if_any"},
+        {"point": "h", "text": "Thực phẩm bổ sung phải ghi cụm từ: “Thực phẩm bổ sung”", "when": "if_any"},
+        {"point": "i", "text": "Thực phẩm dinh dưỡng y học phải ghi cụm từ “Thực phẩm dinh dưỡng y học\" và “sử dụng cho người bệnh với sự giám sát của nhân viên y tế”", "when": "if_any"},
+        {"point": "k", "text": "Thực phẩm dùng cho chế độ ăn đặc biệt phải ghi cụm từ “Sản phẩm dinh dưỡng (cho đối tượng cụ thể).”", "when": "if_any"}
+      ]
+    },
+    {
+      "code": "label-68", "number": 68,
+      "names": {"vi": "Chế phẩm diệt côn trùng, diệt khuẩn dùng trong lĩnh vực gia dụng và y tế", "en": "Household and medical insecticides and disinfectants"},
+      "items": [
+        {"point": "a", "text": "Định lượng", "fields": ["dinh-luong"]},
+        {"point": "b", "text": "Ngày, tháng, năm sản xuất", "when": "per_item"},
+        {"point": "c", "text": "Hạn sử dụng", "when": "per_item"},
+        {"point": "d", "text": "Thành phần, hàm lượng hoạt chất", "fields": ["thanh-phan"]},
+        {"point": "đ", "text": "Số lô sản xuất", "when": "per_item"},
+        {"point": "e", "text": "Số đăng ký lưu hành tại Việt Nam", "fields": ["so-dang-ky-luu-hanh"]},
+        {"point": "g", "text": "Thông tin cảnh báo", "fields": ["canh-bao"]},
+        {"point": "h", "text": "Hướng dẫn sử dụng", "fields": ["huong-dan-su-dung"]},
+        {"point": "i", "text": "Hướng dẫn bảo quản", "fields": ["bao-quan"]},
+        {"point": "k", "text": "Hướng dẫn thải bỏ", "fields": ["thai-bo"]},
+        {"point": "l", "text": "Hình đồ cảnh báo theo GHS", "fields": ["hinh-do-canh-bao"]},
+        {"point": "m", "text": "Tên, địa chỉ nơi sản xuất của đơn vị sản xuất", "fields": ["nha-san-xuat"]},
+        {"point": "n", "text": "Tên, địa chỉ, điện thoại đơn vị đứng tên đăng ký lưu hành", "fields": ["don-vi-dang-ky-luu-hanh"]}
+      ]
+    },
+    {
+      "code": "label-69", "number": 69,
+      "names": {"vi": "Vàng miếng", "en": "Gold bars"},
+      "items": [
+        {"point": "a", "text": "Hàm lượng", "fields": ["ham-luong"]},
+        {"point": "b", "text": "Khối lượng", "fields": ["khoi-luong"]},
+        {"point": "c", "text": "Mã ký hiệu sản phẩm", "fields": ["ma-ky-hieu-san-pham"]},
+        {"point": "d", "text": "Thông tin cảnh báo (nếu có)", "fields": ["canh-bao"], "when": "if_any"}
+      ]
+    }
+  ]
+}

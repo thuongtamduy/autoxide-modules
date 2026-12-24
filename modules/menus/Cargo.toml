@@ -1,0 +1,38 @@
+[package]
+name = "menus"
+description = "Module menus: menu của website (header, footer…), mục dạng cây trỏ tới địa chỉ hay bài viết / trang."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The module this crate holds. `#[derive(Record)]` reads it to check that every table is named
+# `menus_…`; a crate of your own declares it here.
+[package.metadata.autoxide]
+module = "menus"
+
+[dependencies]
+# Chỉ dùng `moderation::api` (trait `Source`): khai trường nhập nào được quét. Server không có module đó thì vẫn chạy như thường.
+moderation = { path = "../moderation" }
+# Chỉ dùng `content::api` (trait `Content`): mục menu trỏ tới bài viết / trang bằng ID, không đọc bảng của `content`.
+content = { path = "../content" }
+# Chỉ dùng `catalog::api` (trait `Catalog`), "nếu có": mục menu trỏ tới sản phẩm, danh mục, thương hiệu, bộ sưu tập.
+catalog = { path = "../catalog" }
+# `api::Files` của module `files` (core): địa chỉ công khai của ảnh ô nổi bật.
+autoxide-files.workspace = true
+autoxide-kernel.workspace = true
+modules-common.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+moderation = { path = "../moderation", features = ["testing"] }
+# `unstable` (chỉ test): giao event tay (`TestApp::modules`), như `content`.
+autoxide-testkit = { workspace = true, features = ["unstable"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,33 @@
+{
+  "version": "2026-12-24",
+  "title": {
+    "vi": "Đọc trước khi bật quét bằng AI",
+    "en": "Read before turning on checks by an AI service"
+  },
+  "points": [
+    {
+      "vi": "Gửi gì, cho ai: chữ và ảnh của hàng hoá, bài viết, trang, menu, thư bản tin đang công khai, và chữ người nhập hàng bấm xin gợi ý, được gửi cho nhà cung cấp AI bạn chọn, bằng khoá của bạn. Hệ thống cố bỏ email và dãy số dài trước khi gửi, nhưng việc đó chỉ giảm rủi ro: tên người, địa chỉ hay thông tin cá nhân khác nằm trong chữ và ảnh vẫn được gửi đi. Hồ sơ khách, sổ địa chỉ, đơn hàng, bình luận, bài gửi qua form không được gửi.",
+      "en": "What is sent, to whom: the texts and pictures of goods, posts, pages, menus and newsletters that are public, and the texts for which someone asks for a suggestion while typing them, go to the AI service you choose, with your key. Emails and long numbers are taken out first as far as they can be found, which only lowers the risk: names, addresses and other personal details within those texts and pictures are still sent. Customer profiles, address books, orders, comments and answers to forms are never sent."
+    },
+    {
+      "vi": "Bạn chịu trách nhiệm: cửa hàng quyết định mục đích và chọn nhà cung cấp nên là bên kiểm soát dữ liệu cá nhân (Luật 91/2025/QH15 Điều 2, Điều 37). Bạn cần có thoả thuận về xử lý dữ liệu với nhà cung cấp AI; thường là điều khoản dịch vụ và phụ lục xử lý dữ liệu của họ.",
+      "en": "You are responsible: the shop decides the purpose and chooses the service, so it is the controller of the personal data (Law 91/2025/QH15, Articles 2 and 37). You need an agreement on the processing of data with the AI service, usually its terms and its data processing addendum."
+    },
+    {
+      "vi": "Ảnh có người, tên người trong bài là dữ liệu cá nhân (Nghị định 356/2025/NĐ-CP Điều 3). Chỉ bật khi người trong ảnh, trong bài đã đồng ý cho việc này, hay bạn có căn cứ khác theo luật; không có thì tắt phần ảnh, hoặc bỏ ảnh và tên đó đi.",
+      "en": "Pictures of people and names of people in a text are personal data (Decree 356/2025/ND-CP, Article 3). Turn this on only when those people agreed to it or the law gives you another ground; otherwise leave pictures off, or take those pictures and names out."
+    },
+    {
+      "vi": "Chuyển ra nước ngoài: nếu nhà cung cấp ở nước ngoài, hay máy chủ của họ ở nước ngoài, mà dữ liệu gửi đi có dữ liệu cá nhân, thì cửa hàng phải lập hồ sơ đánh giá tác động chuyển dữ liệu cá nhân xuyên biên giới và nộp cho cơ quan chuyên trách của Bộ Công an trong 60 ngày kể từ lần gửi đầu tiên (Luật 91/2025/QH15 Điều 20; Nghị định 356/2025/NĐ-CP Điều 17, 18, sửa bởi Nghị định 392/2026/NĐ-CP). Phần miễn cho hộ kinh doanh và doanh nghiệp nhỏ ở Điều 38 không gồm nghĩa vụ này.",
+      "en": "Transfer abroad: when the service or its servers are in another country and what is sent holds personal data, the shop must make an impact assessment of the cross-border transfer and file it with the competent unit of the Ministry of Public Security within 60 days of the first transfer (Law 91/2025/QH15, Article 20; Decree 356/2025/ND-CP, Articles 17 and 18, amended by Decree 392/2026/ND-CP). The exemptions of Article 38 for household and small businesses do not cover this duty."
+    },
+    {
+      "vi": "AI có thể nhầm, cả báo thừa lẫn bỏ sót. Kết quả chỉ là cảnh báo cho người xem lại: hệ thống không tự ẩn, khoá hay sửa gì, và bạn không nên chỉ dựa vào nó để quyết định.",
+      "en": "AI makes mistakes, both ways. What it finds is only a warning for a person to look at: nothing is hidden, stopped or changed, and you should not decide on it alone."
+    },
+    {
+      "vi": "Tiền: mỗi lượt gọi được nhà cung cấp tính vào tài khoản của bạn. Trần số lượt mỗi ngày do bạn đặt; nên đặt thêm hạn mức chi trong tài khoản ở nhà cung cấp.",
+      "en": "Money: the service bills every call to your account. You set the limit of calls per day; set a spending limit in your account there too."
+    }
+  ]
+}

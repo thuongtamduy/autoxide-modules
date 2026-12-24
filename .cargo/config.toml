@@ -1,0 +1,13 @@
+# Build the bundled SQLite with the query planner stability guarantee (QPSG). Without it SQLite
+# re-compiles statements such as `col = ?` and `LIMIT ?` on every run, which roughly doubles the CPU
+# each request costs on SQLite. Results are the same either way. Autoxide's own repository sets the
+# same flag; keep this file when you copy the example. `autoxide doctor` warns when it is missing.
+[env]
+LIBSQLITE3_FLAGS = "-DSQLITE_ENABLE_QPSG"
+# Build AWS-LC (the TLS crypto library) from the source shipped with `aws-lc-sys`, never from a copy installed on the
+# build machine, so the binary is the same on every machine.
+AWS_LC_SYS_USE_SYSTEM = "0"
+# Stack 8 MiB cho thread do `std` tạo, gồm thread chạy từng test (`#[tokio::test]` chạy cả request trên chính thread đó):
+# bản debug đi qua khoảng 20 lớp middleware của core, tốn quá 2 MiB mặc định nên test dài tràn stack ("has overflowed
+# its stack"). Chép từ `.cargo/config.toml` của core; chương trình chạy thật tự đặt cùng cỡ này cho runtime của nó.
+RUST_MIN_STACK = "8388608"

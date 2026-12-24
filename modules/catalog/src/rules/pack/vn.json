@@ -1,0 +1,778 @@
+{
+  "version": "2026-12-24.4",
+  "reviewed": "Do AI rà ngày 23/12/2026 từ các văn bản nêu ở `sources`. Không phải ý kiến pháp lý. Riêng các quy tắc bắt đầu 24/12/2026 (`tobacco-online`, `e-cigarettes-online`, `nicotine-pouch-shisha-online`, `e-cigarette-parts-online`, `tobacco-materials-online`) chặn sớm hơn luật, theo quyết định của chủ dự án ngày 24/12/2026.",
+  "sources": [
+    {"code": "nd-37-2026", "title": "Nghị định 37/2026/NĐ-CP", "url": "https://congbao.chinhphu.vn/van-ban/nghi-dinh-so-37-2026-nd-cp-468865.htm", "read": "original"},
+    {
+      "code": "luat-122-2025",
+      "title": "Luật Thương mại điện tử 122/2025/QH15",
+      "url": "https://congbao.chinhphu.vn/van-ban/luat-so-122-2025-qh15-468683.htm",
+      "read": "original"
+    },
+    {
+      "code": "luat-19-2023",
+      "title": "Luật Bảo vệ quyền lợi người tiêu dùng 19/2023/QH15",
+      "url": "https://congbao.chinhphu.vn/van-ban/luat-so-19-2023-qh15-39843.htm",
+      "read": "original"
+    },
+    {"code": "luat-143-2025", "title": "Luật Đầu tư 143/2025/QH15", "url": "https://congbao.chinhphu.vn/van-ban/luat-so-143-2025-qh15-468703.htm", "read": "original"},
+    {
+      "code": "luat-24-2026",
+      "title": "Luật 24/2026/QH16 (sửa Luật Đầu tư)",
+      "url": "https://congbao.chinhphu.vn/van-ban/luat-so-24-2026-qh16-470458.htm",
+      "read": "original"
+    },
+    {
+      "code": "luat-44-2019",
+      "title": "Luật Phòng, chống tác hại của rượu, bia 44/2019/QH14",
+      "url": "https://congbao.chinhphu.vn/van-ban/luat-so-44-2019-qh14-29251.htm",
+      "read": "original"
+    },
+    {
+      "code": "luat-09-2012",
+      "title": "Luật Phòng, chống tác hại của thuốc lá 09/2012/QH13",
+      "url": "https://congbao.chinhphu.vn/van-ban/luat-so-09-2012-qh13-1875.htm",
+      "read": "original"
+    },
+    {
+      "code": "luat-55-2026",
+      "title": "Luật 55/2026/QH16 (sửa Luật Phòng, chống tác hại của thuốc lá)",
+      "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/luatso55luatsdbsluatpcthtl_final.signed.pdf",
+      "read": "original"
+    },
+    {
+      "code": "luat-duoc",
+      "title": "Luật Dược 105/2016/QH13, văn bản hợp nhất 76/VBHN-VPQH",
+      "url": "https://congbao.chinhphu.vn/van-ban/van-ban-hop-nhat-so-76-vbhn-vpqh-469206.htm",
+      "read": "original"
+    },
+    {"code": "nd-163-2025", "title": "Nghị định 163/2025/NĐ-CP", "url": "https://congbao.chinhphu.vn/van-ban/nghi-dinh-so-163-2025-nd-cp-45343.htm", "read": "original"},
+    {"code": "nd-15-2018", "title": "Nghị định 15/2018/NĐ-CP", "url": "https://congbao.chinhphu.vn/van-ban/nghi-dinh-so-15-2018-nd-cp-25858.htm", "read": "original"},
+    {"code": "nd-100-2014", "title": "Nghị định 100/2014/NĐ-CP", "url": "https://congbao.chinhphu.vn/van-ban/nghi-dinh-so-100-2014-nd-cp-12978.htm", "read": "original"},
+    {"code": "tt-06-2011", "title": "Thông tư 06/2011/TT-BYT", "url": "https://congbao.chinhphu.vn/van-ban/thong-tu-so-06-2011-tt-byt-7816.htm", "read": "original"}
+  ],
+  "fields": [
+    {"code": "han-dung", "names": {"vi": "Hạn dùng", "en": "Shelf life"}},
+    {"code": "chi-dinh", "names": {"vi": "Chỉ định", "en": "Indications"}},
+    {"code": "chong-chi-dinh", "names": {"vi": "Chống chỉ định", "en": "Contraindications"}},
+    {"code": "lieu-dung", "names": {"vi": "Liều dùng, cách dùng", "en": "Dose and way of taking it"}}
+  ],
+  "document_kinds": [
+    {
+      "code": "gcn-kinh-doanh-duoc",
+      "names": {"vi": "Giấy chứng nhận đủ điều kiện kinh doanh dược", "en": "Certificate of eligibility for pharmacy business"},
+      "of_business": true,
+      "needs_holder": true,
+      "needs_issue_date": true
+    },
+    {
+      "code": "chung-chi-hanh-nghe-duoc",
+      "names": {"vi": "Chứng chỉ hành nghề dược của người chịu trách nhiệm chuyên môn", "en": "Practice certificate of the responsible pharmacist"},
+      "of_business": true,
+      "needs_holder": true,
+      "needs_issue_date": true
+    },
+    {
+      "code": "dang-ky-ban-cong-bo",
+      "names": {"vi": "Giấy tiếp nhận đăng ký bản công bố sản phẩm (thực phẩm)", "en": "Receipt of the registered product declaration (food)"}
+    },
+    {"code": "cong-bo-my-pham", "names": {"vi": "Số tiếp nhận Phiếu công bố sản phẩm mỹ phẩm", "en": "Receipt number of the cosmetic product notification"}}
+  ],
+  "exemptions": [
+    {"code": "used-goods", "names": {"vi": "Hàng hoá đã qua sử dụng", "en": "Used goods"}, "source": "nd-37-2026", "article": "Điều 35 khoản 2 điểm h"},
+    {
+      "code": "fresh-food-unpackaged",
+      "names": {
+        "vi": "Thực phẩm tươi, sống, thực phẩm chế biến không có bao bì, bán trực tiếp cho người tiêu dùng",
+        "en": "Fresh food, or prepared food without packaging, sold directly to consumers"
+      },
+      "source": "nd-37-2026",
+      "article": "Điều 35 khoản 2 điểm e"
+    },
+    {
+      "code": "materials-unpackaged",
+      "names": {
+        "vi": "Nhiên liệu, nguyên liệu (nông sản, thuỷ sản, khoáng sản), phế liệu, vật liệu xây dựng không có bao bì, bán trực tiếp cho người tiêu dùng",
+        "en": "Fuel, raw materials (farm, aquatic, mineral), scrap and building materials without packaging, sold directly to consumers"
+      },
+      "source": "nd-37-2026",
+      "article": "Điều 35 khoản 2 điểm g"
+    }
+  ],
+  "goods": [
+    {
+      "code": "goods-origin",
+      "source": "nd-37-2026",
+      "article": "Điều 41 khoản 5 điểm a, Điều 42 khoản 1 điểm c, Điều 47",
+      "names": {"vi": "Xuất xứ hàng hoá", "en": "Origin of the goods"},
+      "from": "2026-01-23",
+      "label": true,
+      "require": {"type": "attribute", "fields": ["xuat-xu"]}
+    },
+    {
+      "code": "goods-origin-consumer",
+      "source": "luat-19-2023",
+      "article": "Điều 37 khoản 1 điểm c",
+      "names": {
+        "vi": "Nguồn gốc, xuất xứ phải cho người tiêu dùng biết khi bán từ xa, kể cả hàng không phải ghi nhãn",
+        "en": "Origin consumers must be told in a distance sale, goods without labels included"
+      },
+      "from": "2024-07-01",
+      "require": {"type": "attribute", "fields": ["xuat-xu"]}
+    },
+    {
+      "code": "goods-responsible",
+      "source": "nd-37-2026",
+      "article": "Điều 41 khoản 5 điểm a, Điều 42 khoản 1 điểm b, Điều 44",
+      "names": {"vi": "Tên của tổ chức, cá nhân chịu trách nhiệm về hàng hoá", "en": "Name of the organization or person responsible for the goods"},
+      "from": "2026-01-23",
+      "label": true,
+      "require": {"type": "attribute", "fields": ["don-vi-chiu-trach-nhiem"]}
+    },
+    {
+      "code": "goods-responsible-address",
+      "source": "nd-37-2026",
+      "article": "Điều 41 khoản 5 điểm a, Điều 42 khoản 1 điểm b, Điều 44",
+      "names": {"vi": "Địa chỉ của tổ chức, cá nhân chịu trách nhiệm về hàng hoá", "en": "Address of the organization or person responsible for the goods"},
+      "from": "2026-01-23",
+      "label": true,
+      "require": {"type": "attribute", "fields": ["dia-chi-chiu-trach-nhiem"]}
+    }
+  ],
+  "classification": {
+    "code": "goods-group",
+    "source": "nd-37-2026",
+    "article": "Điều 42 khoản 1 điểm d",
+    "names": {"vi": "Nhóm hàng hoá, để biết nội dung bắt buộc khác của nhãn", "en": "Group of the goods, which says what else the label must have"},
+    "from": "2026-01-23",
+    "require": {"type": "one_of", "groups": []}
+  },
+  "label_extras": {
+    "label-03": [
+      {
+        "code": "supplement-declaration",
+        "source": "nd-15-2018",
+        "article": "Điều 6",
+        "names": {"vi": "Đăng ký bản công bố sản phẩm", "en": "Registered product declaration"},
+        "from": "2018-02-02",
+        "require": {"type": "document", "kind": "dang-ky-ban-cong-bo", "public": false}
+      }
+    ],
+    "label-07": [
+      {
+        "code": "alcohol-age",
+        "source": "luat-44-2019",
+        "article": "Điều 5 khoản 3, Điều 16 khoản 3",
+        "names": {
+          "vi": "Không bán rượu, bia cho người chưa đủ 18 tuổi; bán trên mạng phải ngăn họ xem và mua",
+          "en": "No alcohol for people under 18; an online shop must keep them from seeing and buying it"
+        },
+        "from": "2020-01-01",
+        "require": {"type": "min_age", "years": 18}
+      }
+    ],
+    "label-08": [
+      {
+        "code": "tobacco-age",
+        "source": "luat-09-2012",
+        "article": "Điều 9 khoản 6",
+        "names": {"vi": "Không bán, cung cấp thuốc lá cho người chưa đủ 18 tuổi", "en": "No tobacco for people under 18"},
+        "from": "2013-05-01",
+        "require": {"type": "min_age", "years": 18}
+      },
+      {
+        "code": "tobacco-online",
+        "source": "luat-55-2026",
+        "article": "Điều 9 khoản 4, khoản 10 (sửa đổi, có hiệu lực từ 01/7/2027)",
+        "names": {
+          "vi": "Không bán, không trưng bày thuốc lá trên mạng: luật cấm từ 01/7/2027, hệ thống chặn sớm hơn, từ 24/12/2026",
+          "en": "No selling or displaying of tobacco online: the law prohibits it from 1 July 2027, this system blocks it earlier, from 24 December 2026"
+        },
+        "from": "2026-12-24",
+        "require": {"type": "ban", "online_only": true, "no_display": true}
+      }
+    ],
+    "label-12": [
+      {
+        "code": "medicine-kind",
+        "source": "luat-duoc",
+        "article": "Điều 6 khoản 17, Điều 42 khoản 4 điểm e",
+        "names": {
+          "vi": "Loại thuốc, vì chỉ thuốc không kê đơn được bán lẻ trên mạng",
+          "en": "Kind of medicine, because only non-prescription medicines may be sold online to consumers"
+        },
+        "from": "2025-07-01",
+        "require": {"type": "one_of", "groups": ["medicine-otc", "medicine-prescription", "medicine-controlled", "medicine-restricted", "vaccine"]}
+      }
+    ],
+    "label-14": [
+      {
+        "code": "cosmetic-notification",
+        "source": "tt-06-2011",
+        "article": "Điều 3 khoản 1, Điều 10",
+        "names": {"vi": "Số tiếp nhận Phiếu công bố mỹ phẩm, có giá trị 5 năm", "en": "Receipt number of the cosmetic notification, valid for 5 years"},
+        "from": "2011-04-01",
+        "require": {"type": "document", "kind": "cong-bo-my-pham", "public": false}
+      }
+    ]
+  },
+  "groups": [
+    {"code": "label-other", "names": {"vi": "Hàng hoá không thuộc nhóm nào của Phụ lục I", "en": "Goods in none of the groups of the annex"}, "classifies": true},
+    {
+      "code": "beer",
+      "names": {"vi": "Bia", "en": "Beer"},
+      "classifies": true,
+      "includes": ["label-06"],
+      "rules": [
+        {
+          "code": "beer-age",
+          "source": "luat-44-2019",
+          "article": "Điều 5 khoản 3, Điều 16 khoản 3",
+          "names": {
+            "vi": "Không bán rượu, bia cho người chưa đủ 18 tuổi; bán trên mạng phải ngăn họ xem và mua",
+            "en": "No alcohol for people under 18; an online shop must keep them from seeing and buying it"
+          },
+          "from": "2020-01-01",
+          "require": {"type": "min_age", "years": 18}
+        }
+      ]
+    },
+    {
+      "code": "registered-food",
+      "names": {
+        "vi": "Thực phẩm dinh dưỡng y học, thực phẩm dùng cho chế độ ăn đặc biệt, sản phẩm dinh dưỡng cho trẻ đến 36 tháng tuổi",
+        "en": "Medical nutrition food, food for special diets, nutrition products for children up to 36 months"
+      },
+      "classifies": true,
+      "includes": ["label-67"],
+      "rules": [
+        {
+          "code": "registered-food-declaration",
+          "source": "nd-15-2018",
+          "article": "Điều 6",
+          "names": {"vi": "Đăng ký bản công bố sản phẩm", "en": "Registered product declaration"},
+          "from": "2018-02-02",
+          "require": {"type": "document", "kind": "dang-ky-ban-cong-bo", "public": false}
+        }
+      ]
+    },
+    {
+      "code": "breast-milk-substitute",
+      "names": {"vi": "Sữa thay thế sữa mẹ dùng cho trẻ nhỏ", "en": "Breast-milk substitutes for infants"},
+      "classifies": true,
+      "includes": ["label-67"],
+      "rules": [
+        {
+          "code": "breast-milk-notice",
+          "source": "nd-100-2014",
+          "article": "Điều 8 khoản 1 điểm a",
+          "names": {"vi": "Lời chú ý về sữa mẹ", "en": "Notice about breast milk"},
+          "from": "2015-03-01",
+          "require": {
+            "type": "statement",
+            "texts": {"vi": "CHÚ Ý: Sữa mẹ là thức ăn tốt nhất cho sức khỏe và sự phát triển toàn diện của trẻ nhỏ. Các yếu tố chống nhiễm khuẩn, đặc biệt là kháng thể chỉ có trong sữa mẹ có tác dụng giúp trẻ phòng, chống bệnh tiêu chảy, nhiễm khuẩn đường hô hấp và một số bệnh nhiễm khuẩn khác"}
+          }
+        },
+        {
+          "code": "breast-milk-doctor",
+          "source": "nd-100-2014",
+          "article": "Điều 8 khoản 1 điểm b",
+          "names": {"vi": "Lời dặn dùng theo chỉ dẫn của bác sĩ", "en": "Notice to use it as a doctor directs"},
+          "from": "2015-03-01",
+          "require": {"type": "statement", "texts": {"vi": "Chỉ sử dụng sản phẩm này theo chỉ dẫn của bác sĩ. Pha chế theo đúng hướng dẫn. Cho trẻ ăn bằng cốc, thìa hợp vệ sinh"}}
+        },
+        {
+          "code": "breast-milk-age",
+          "source": "nd-100-2014",
+          "article": "Điều 8 khoản 1 điểm c",
+          "names": {"vi": "Độ tuổi phù hợp của trẻ", "en": "Age of the child it is for"},
+          "from": "2015-03-01",
+          "require": {"type": "attribute", "fields": ["doi-tuong-su-dung"]}
+        },
+        {
+          "code": "breast-milk-declaration",
+          "source": "nd-15-2018",
+          "article": "Điều 6",
+          "names": {"vi": "Đăng ký bản công bố sản phẩm", "en": "Registered product declaration"},
+          "from": "2018-02-02",
+          "require": {"type": "document", "kind": "dang-ky-ban-cong-bo", "public": false}
+        }
+      ]
+    },
+    {
+      "code": "complementary-food",
+      "names": {"vi": "Thức ăn bổ sung dùng cho trẻ nhỏ (từ 6 đến dưới 24 tháng tuổi)", "en": "Complementary food for young children (6 to under 24 months)"},
+      "classifies": true,
+      "includes": ["label-67"],
+      "rules": [
+        {
+          "code": "complementary-food-notice",
+          "source": "nd-100-2014",
+          "article": "Điều 9 khoản 1 điểm a",
+          "names": {"vi": "Lời ghi: ăn thêm cùng với sữa mẹ", "en": "Notice that it is eaten along with breast milk"},
+          "from": "2015-03-01",
+          "require": {"type": "statement", "texts": {"vi": "Sản phẩm này là thức ăn bổ sung và được ăn thêm cùng với sữa mẹ dùng cho trẻ trên 06 tháng tuổi"}}
+        },
+        {
+          "code": "complementary-food-milk",
+          "source": "nd-100-2014",
+          "article": "Điều 9 khoản 1 điểm b",
+          "names": {"vi": "Lời chú ý về sữa mẹ", "en": "Notice about breast milk"},
+          "from": "2015-03-01",
+          "require": {"type": "statement", "texts": {"vi": "CHÚ Ý: Sữa mẹ là thức ăn tốt nhất cho sức khỏe và sự phát triển toàn diện của trẻ nhỏ"}}
+        },
+        {
+          "code": "complementary-food-age",
+          "source": "nd-100-2014",
+          "article": "Điều 9 khoản 1 điểm c",
+          "names": {"vi": "Độ tuổi phù hợp của trẻ", "en": "Age of the child it is for"},
+          "from": "2015-03-01",
+          "require": {"type": "attribute", "fields": ["doi-tuong-su-dung"]}
+        },
+        {
+          "code": "complementary-food-declaration",
+          "source": "nd-15-2018",
+          "article": "Điều 6",
+          "names": {"vi": "Đăng ký bản công bố sản phẩm", "en": "Registered product declaration"},
+          "from": "2018-02-02",
+          "require": {"type": "document", "kind": "dang-ky-ban-cong-bo", "public": false}
+        }
+      ]
+    },
+    {
+      "code": "feeding-bottle",
+      "names": {"vi": "Bình bú", "en": "Feeding bottles"},
+      "rules": [
+        {
+          "code": "feeding-bottle-notice",
+          "source": "nd-100-2014",
+          "article": "Điều 10 khoản 1 điểm a",
+          "names": {"vi": "Lời cảnh báo về bình bú", "en": "Warning about feeding bottles"},
+          "from": "2015-03-01",
+          "require": {
+            "type": "statement",
+            "texts": {"vi": "Thực hiện đúng hướng dẫn vệ sinh, tiệt khuẩn. Việc sử dụng bình bú có thể làm cho trẻ bỏ bú mẹ và có nguy cơ bị tiêu chảy"}
+          }
+        }
+      ]
+    },
+    {
+      "code": "pacifier",
+      "names": {"vi": "Vú ngậm nhân tạo", "en": "Pacifiers"},
+      "rules": [
+        {
+          "code": "pacifier-notice",
+          "source": "nd-100-2014",
+          "article": "Điều 10 khoản 2",
+          "names": {"vi": "Lời cảnh báo về vú ngậm nhân tạo", "en": "Warning about pacifiers"},
+          "from": "2015-03-01",
+          "require": {"type": "statement", "texts": {"vi": "Sử dụng vú ngậm nhân tạo ảnh hưởng không tốt tới việc nuôi trẻ bằng sữa mẹ"}}
+        }
+      ]
+    },
+    {
+      "code": "medicine-otc",
+      "names": {
+        "vi": "Thuốc không kê đơn, không phải kiểm soát đặc biệt, không thuộc danh mục hạn chế bán lẻ",
+        "en": "Non-prescription medicines, neither specially controlled nor on the restricted retail list"
+      },
+      "classifies": true,
+      "includes": ["label-12"],
+      "rules": [
+        {
+          "code": "medicine-licence",
+          "source": "nd-163-2025",
+          "article": "Điều 41 khoản 1 điểm a",
+          "names": {"vi": "Giấy chứng nhận đủ điều kiện kinh doanh dược, đăng công khai; phần đứng tên ghi cả tên và địa chỉ cơ sở", "en": "Certificate of eligibility for pharmacy business, published; its holder is the name AND address of the business"},
+          "from": "2025-07-01",
+          "require": {"type": "document", "kind": "gcn-kinh-doanh-duoc", "public": true}
+        },
+        {
+          "code": "medicine-pharmacist",
+          "source": "nd-163-2025",
+          "article": "Điều 41 khoản 1 điểm b",
+          "names": {"vi": "Chứng chỉ hành nghề dược của người chịu trách nhiệm chuyên môn, đăng công khai", "en": "Practice certificate of the responsible pharmacist, published"},
+          "from": "2025-07-01",
+          "require": {"type": "document", "kind": "chung-chi-hanh-nghe-duoc", "public": true}
+        },
+        {
+          "code": "medicine-expiry",
+          "source": "nd-163-2025",
+          "article": "Điều 41 khoản 1 điểm c",
+          "names": {"vi": "Hạn dùng của thuốc", "en": "Shelf life of the medicine"},
+          "from": "2025-07-01",
+          "require": {"type": "attribute", "fields": ["han-dung"]}
+        },
+        {
+          "code": "medicine-effect",
+          "source": "nd-163-2025",
+          "article": "Điều 41 khoản 1 điểm c",
+          "names": {"vi": "Công dụng hoặc tác dụng", "en": "Uses or effects"},
+          "from": "2025-07-01",
+          "require": {"type": "attribute", "fields": ["cong-dung"]}
+        },
+        {
+          "code": "medicine-indications",
+          "source": "nd-163-2025",
+          "article": "Điều 41 khoản 1 điểm c",
+          "names": {"vi": "Chỉ định", "en": "Indications"},
+          "from": "2025-07-01",
+          "require": {"type": "attribute", "fields": ["chi-dinh"]}
+        },
+        {
+          "code": "medicine-contraindications",
+          "source": "nd-163-2025",
+          "article": "Điều 41 khoản 1 điểm c",
+          "names": {"vi": "Chống chỉ định", "en": "Contraindications"},
+          "from": "2025-07-01",
+          "require": {"type": "attribute", "fields": ["chong-chi-dinh"]}
+        },
+        {
+          "code": "medicine-dose",
+          "source": "nd-163-2025",
+          "article": "Điều 41 khoản 1 điểm c",
+          "names": {"vi": "Liều dùng, cách dùng", "en": "Dose and way of taking it"},
+          "from": "2025-07-01",
+          "require": {"type": "attribute", "fields": ["lieu-dung"]}
+        },
+        {
+          "code": "medicine-cautions",
+          "source": "nd-163-2025",
+          "article": "Điều 41 khoản 1 điểm c",
+          "names": {"vi": "Những vấn đề cần lưu ý trong quá trình sử dụng", "en": "What to watch for while taking it"},
+          "from": "2025-07-01",
+          "require": {"type": "attribute", "fields": ["canh-bao"]}
+        },
+        {
+          "code": "medicine-picture",
+          "source": "nd-163-2025",
+          "article": "Điều 41 khoản 1 điểm c",
+          "names": {"vi": "Hình ảnh thực tế của sản phẩm", "en": "A real picture of the product"},
+          "from": "2025-07-01",
+          "require": {"type": "picture"}
+        }
+      ]
+    },
+    {
+      "code": "medicine-prescription",
+      "names": {"vi": "Thuốc kê đơn", "en": "Prescription medicines"},
+      "classifies": true,
+      "includes": ["label-12"],
+      "rules": [
+        {
+          "code": "medicine-prescription-ban",
+          "source": "luat-duoc",
+          "article": "Điều 6 khoản 17 điểm a",
+          "names": {"vi": "Cấm bán lẻ trên mạng: thuốc kê đơn", "en": "May not be sold online to consumers: prescription medicines"},
+          "from": "2025-07-01",
+          "require": {"type": "ban", "online_only": true}
+        }
+      ]
+    },
+    {
+      "code": "medicine-controlled",
+      "names": {"vi": "Thuốc phải kiểm soát đặc biệt", "en": "Specially controlled medicines"},
+      "classifies": true,
+      "includes": ["label-12"],
+      "rules": [
+        {
+          "code": "medicine-controlled-ban",
+          "source": "luat-duoc",
+          "article": "Điều 6 khoản 17 điểm b",
+          "names": {"vi": "Cấm bán lẻ trên mạng: thuốc phải kiểm soát đặc biệt", "en": "May not be sold online to consumers: specially controlled medicines"},
+          "from": "2025-07-01",
+          "require": {"type": "ban", "online_only": true}
+        }
+      ]
+    },
+    {
+      "code": "medicine-restricted",
+      "names": {"vi": "Thuốc thuộc Danh mục thuốc hạn chế bán lẻ", "en": "Medicines on the restricted retail list"},
+      "classifies": true,
+      "includes": ["label-12"],
+      "rules": [
+        {
+          "code": "medicine-restricted-ban",
+          "source": "luat-duoc",
+          "article": "Điều 6 khoản 17 điểm c",
+          "names": {"vi": "Cấm bán lẻ trên mạng: thuốc thuộc Danh mục thuốc hạn chế bán lẻ", "en": "May not be sold online to consumers: medicines on the restricted retail list"},
+          "from": "2025-07-01",
+          "require": {"type": "ban", "online_only": true}
+        }
+      ]
+    },
+    {
+      "code": "vaccine",
+      "names": {"vi": "Vắc xin dùng cho người", "en": "Vaccines for human use"},
+      "classifies": true,
+      "includes": ["label-12"],
+      "rules": [
+        {
+          "code": "vaccine-ban",
+          "source": "luat-duoc",
+          "article": "Điều 6 khoản 5 điểm h",
+          "names": {"vi": "Cấm bán lẻ vắc xin", "en": "Vaccines may not be sold to consumers"},
+          "from": "2025-07-01",
+          "require": {"type": "ban", "online_only": false}
+        }
+      ]
+    },
+    {
+      "code": "nicotine-pouch-shisha",
+      "names": {"vi": "Túi ngậm nicotine, shisha", "en": "Nicotine pouches, shisha"},
+      "classifies": true,
+      "rules": [
+        {
+          "code": "nicotine-pouch-shisha-online",
+          "source": "luat-55-2026",
+          "article": "Điều 2 khoản 1 điểm a, Điều 9 khoản 1, 4, 10 (sửa đổi, có hiệu lực từ 01/7/2027)",
+          "names": {
+            "vi": "Không bán, không trưng bày túi ngậm nicotine, shisha trên mạng: luật cấm từ 01/7/2027, hệ thống chặn sớm hơn, từ 24/12/2026",
+            "en": "No selling or displaying of nicotine pouches and shisha online: the law prohibits it from 1 July 2027, this system blocks it earlier, from 24 December 2026"
+          },
+          "from": "2026-12-24",
+          "to": "2027-06-30",
+          "require": {"type": "ban", "online_only": true, "no_display": true}
+        },
+        {
+          "code": "nicotine-pouch-shisha-ban",
+          "source": "luat-55-2026",
+          "article": "Điều 9 khoản 1, khoản 4 (sửa đổi)",
+          "names": {"vi": "Cấm kinh doanh, cấm trưng bày túi ngậm nicotine, shisha", "en": "Business in and display of nicotine pouches and shisha are prohibited"},
+          "from": "2027-07-01",
+          "require": {"type": "ban", "online_only": false, "no_display": true}
+        }
+      ]
+    },
+    {
+      "code": "e-cigarette-parts",
+      "names": {
+        "vi": "Thiết bị điện tử, bộ phận chứa nguyên liệu, bán rời, dùng cho thuốc lá điện tử, thuốc lá nung nóng (vd thân máy, đầu chứa tinh dầu, máy làm nóng điếu)",
+        "en": "Electronic devices and containers of tobacco material sold separately, for e-cigarettes and heated tobacco (e.g. vape devices, pods and tanks, tobacco heaters)"
+      },
+      "classifies": true,
+      "rules": [
+        {
+          "code": "e-cigarette-parts-online",
+          "source": "luat-55-2026",
+          "article": "Điều 9 khoản 1 điểm đ (sửa đổi, có hiệu lực từ 01/7/2027)",
+          "names": {
+            "vi": "Không bán, không trưng bày thiết bị, bộ phận rời của thuốc lá điện tử, nung nóng trên mạng: luật cấm kinh doanh từ 01/7/2027, hệ thống chặn sớm hơn, từ 24/12/2026",
+            "en": "No selling or displaying of devices and parts for e-cigarettes and heated tobacco online: the law prohibits business in them from 1 July 2027, this system blocks it earlier, from 24 December 2026"
+          },
+          "from": "2026-12-24",
+          "to": "2027-06-30",
+          "require": {"type": "ban", "online_only": true, "no_display": true}
+        },
+        {
+          "code": "e-cigarette-parts-ban",
+          "source": "luat-55-2026",
+          "article": "Điều 9 khoản 1 điểm đ (sửa đổi)",
+          "names": {
+            "vi": "Cấm kinh doanh thiết bị, bộ phận rời của thuốc lá điện tử, nung nóng; hệ thống cũng không trưng bày trên mạng, dù luật không nói riêng về trưng bày loại này",
+            "en": "Business in devices and parts for e-cigarettes and heated tobacco is prohibited; this system does not display them online either, although the law has no separate rule on displaying them"
+          },
+          "from": "2027-07-01",
+          "require": {"type": "ban", "online_only": false, "no_display": true}
+        }
+      ]
+    },
+    {
+      "code": "tobacco-materials",
+      "names": {
+        "vi": "Nguyên liệu thuốc lá dùng cho thuốc lá điện tử, thuốc lá nung nóng, túi ngậm nicotine, shisha (vd tinh dầu có nicotine, sợi thuốc lá cho shisha)",
+        "en": "Tobacco material for e-cigarettes, heated tobacco, nicotine pouches and shisha (e.g. e-liquid with nicotine, shisha tobacco)"
+      },
+      "classifies": true,
+      "rules": [
+        {
+          "code": "tobacco-materials-online",
+          "source": "luat-55-2026",
+          "article": "Điều 9 khoản 1 điểm g (sửa đổi, có hiệu lực từ 01/7/2027)",
+          "names": {
+            "vi": "Không bán, không trưng bày nguyên liệu thuốc lá dùng cho thuốc lá điện tử, nung nóng, túi ngậm nicotine, shisha trên mạng: luật cấm kinh doanh từ 01/7/2027, hệ thống chặn sớm hơn, từ 24/12/2026",
+            "en": "No selling or displaying of tobacco material for e-cigarettes, heated tobacco, nicotine pouches and shisha online: the law prohibits business in them from 1 July 2027, this system blocks it earlier, from 24 December 2026"
+          },
+          "from": "2026-12-24",
+          "to": "2027-06-30",
+          "require": {"type": "ban", "online_only": true, "no_display": true}
+        },
+        {
+          "code": "tobacco-materials-ban",
+          "source": "luat-55-2026",
+          "article": "Điều 9 khoản 1 điểm g (sửa đổi)",
+          "names": {
+            "vi": "Cấm kinh doanh nguyên liệu thuốc lá dùng cho thuốc lá điện tử, nung nóng, túi ngậm nicotine, shisha; hệ thống cũng không trưng bày trên mạng, dù luật không nói riêng về trưng bày loại này",
+            "en": "Business in tobacco material for e-cigarettes, heated tobacco, nicotine pouches and shisha is prohibited; this system does not display them online either, although the law has no separate rule on displaying them"
+          },
+          "from": "2027-07-01",
+          "require": {"type": "ban", "online_only": false, "no_display": true}
+        }
+      ]
+    },
+    {
+      "code": "tobacco-imitations",
+      "names": {
+        "vi": "Đồ mô phỏng bao thuốc, gói thuốc, điếu thuốc lá (vd bật lửa hình bao thuốc, kẹo hay đồ chơi hình điếu thuốc, hộp quà làm giống gói thuốc); sản phẩm có cấu tạo, chức năng và được dùng như thuốc lá điện tử, thuốc lá nung nóng (vd bút hút tạo khói hương trái cây). Đồ chơi, đồ lưu niệm không mang hình thuốc lá thì không thuộc nhóm này",
+        "en": "Goods made to look like cigarette packs or cigarettes (e.g. a lighter shaped like a pack, sweets or toys shaped like a cigarette, a gift box made like a pack); products built, working and used like e-cigarettes or heated tobacco (e.g. fruit-flavoured vapour pens). Toys and souvenirs that do not look like tobacco are not in this group"
+      },
+      "classifies": true,
+      "rules": [
+        {
+          "code": "tobacco-imitations-ban",
+          "source": "luat-55-2026",
+          "article": "Điều 9 khoản 1 điểm d (sửa đổi)",
+          "names": {
+            "vi": "Cấm kinh doanh đồ mô phỏng bao thuốc, gói thuốc, điếu thuốc lá, và sản phẩm có cấu tạo, chức năng, được dùng như thuốc lá điện tử, nung nóng",
+            "en": "Business in goods imitating cigarette packs or cigarettes, and in products built, working and used like e-cigarettes or heated tobacco, is prohibited"
+          },
+          "from": "2027-07-01",
+          "require": {"type": "ban", "online_only": false}
+        }
+      ]
+    },
+    {
+      "code": "banned-narcotics",
+      "names": {"vi": "Chất ma tuý thuộc Phụ lục I của Luật Đầu tư", "en": "Narcotics of annex I of the Law on Investment"},
+      "classifies": true,
+      "rules": [
+        {
+          "code": "banned-narcotics-ban",
+          "source": "luat-143-2025",
+          "article": "Điều 6 khoản 1 điểm a",
+          "names": {"vi": "Cấm kinh doanh: chất ma tuý thuộc Phụ lục I của Luật Đầu tư", "en": "Business prohibited: narcotics of annex I of the Law on Investment"},
+          "from": "2026-03-01",
+          "require": {"type": "ban", "online_only": false}
+        }
+      ]
+    },
+    {
+      "code": "banned-chemicals",
+      "names": {"vi": "Hoá chất, khoáng vật thuộc Phụ lục II của Luật Đầu tư", "en": "Chemicals and minerals of annex II of the Law on Investment"},
+      "classifies": true,
+      "rules": [
+        {
+          "code": "banned-chemicals-ban",
+          "source": "luat-143-2025",
+          "article": "Điều 6 khoản 1 điểm b",
+          "names": {
+            "vi": "Cấm kinh doanh: hoá chất, khoáng vật thuộc Phụ lục II của Luật Đầu tư",
+            "en": "Business prohibited: chemicals and minerals of annex II of the Law on Investment"
+          },
+          "from": "2026-03-01",
+          "require": {"type": "ban", "online_only": false}
+        }
+      ]
+    },
+    {
+      "code": "banned-wildlife",
+      "names": {"vi": "Mẫu vật loài hoang dã nguy cấp có nguồn gốc khai thác từ tự nhiên", "en": "Specimens of endangered wildlife taken from nature"},
+      "classifies": true,
+      "rules": [
+        {
+          "code": "banned-wildlife-ban",
+          "source": "luat-143-2025",
+          "article": "Điều 6 khoản 1 điểm c",
+          "names": {
+            "vi": "Cấm kinh doanh: mẫu vật loài hoang dã nguy cấp có nguồn gốc khai thác từ tự nhiên",
+            "en": "Business prohibited: specimens of endangered wildlife taken from nature"
+          },
+          "from": "2026-03-01",
+          "require": {"type": "ban", "online_only": false}
+        }
+      ]
+    },
+    {
+      "code": "banned-human-parts",
+      "names": {"vi": "Mô, xác, bộ phận cơ thể người, bào thai người", "en": "Human tissue, bodies, organs, foetuses"},
+      "classifies": true,
+      "rules": [
+        {
+          "code": "banned-human-parts-ban",
+          "source": "luat-143-2025",
+          "article": "Điều 6 khoản 1 điểm đ",
+          "names": {"vi": "Cấm kinh doanh: mô, xác, bộ phận cơ thể người, bào thai người", "en": "Business prohibited: human tissue, bodies, organs, foetuses"},
+          "from": "2026-03-01",
+          "require": {"type": "ban", "online_only": false}
+        }
+      ]
+    },
+    {
+      "code": "banned-firecrackers",
+      "names": {"vi": "Pháo nổ", "en": "Firecrackers"},
+      "classifies": true,
+      "rules": [
+        {
+          "code": "banned-firecrackers-ban",
+          "source": "luat-143-2025",
+          "article": "Điều 6 khoản 1 điểm g",
+          "names": {"vi": "Cấm kinh doanh: pháo nổ", "en": "Business prohibited: firecrackers"},
+          "from": "2026-03-01",
+          "require": {"type": "ban", "online_only": false}
+        }
+      ]
+    },
+    {
+      "code": "banned-national-treasures",
+      "names": {"vi": "Bảo vật quốc gia", "en": "National treasures"},
+      "classifies": true,
+      "rules": [
+        {
+          "code": "banned-national-treasures-ban",
+          "source": "luat-143-2025",
+          "article": "Điều 6 khoản 1 điểm i",
+          "names": {"vi": "Cấm kinh doanh: bảo vật quốc gia", "en": "Business prohibited: national treasures"},
+          "from": "2026-03-01",
+          "require": {"type": "ban", "online_only": false}
+        }
+      ]
+    },
+    {
+      "code": "banned-e-cigarettes",
+      "names": {"vi": "Thuốc lá điện tử, thuốc lá nung nóng", "en": "E-cigarettes, heated tobacco"},
+      "classifies": true,
+      "rules": [
+        {
+          "code": "banned-e-cigarettes-ban",
+          "source": "luat-143-2025",
+          "article": "Điều 6 khoản 1 điểm l",
+          "names": {"vi": "Cấm kinh doanh: thuốc lá điện tử, thuốc lá nung nóng", "en": "Business prohibited: e-cigarettes, heated tobacco"},
+          "from": "2026-03-01",
+          "require": {"type": "ban", "online_only": false}
+        },
+        {
+          "code": "e-cigarettes-online",
+          "source": "luat-55-2026",
+          "article": "Điều 2 khoản 1 điểm b, Điều 9 khoản 4 (sửa đổi, có hiệu lực từ 01/7/2027)",
+          "names": {
+            "vi": "Không bán, không trưng bày thuốc lá điện tử, thuốc lá nung nóng trên mạng: luật cấm trưng bày từ 01/7/2027, hệ thống chặn sớm hơn, từ 24/12/2026",
+            "en": "No selling or displaying of e-cigarettes and heated tobacco online: the law prohibits displaying them from 1 July 2027, this system blocks it earlier, from 24 December 2026"
+          },
+          "from": "2026-12-24",
+          "require": {"type": "ban", "online_only": true, "no_display": true}
+        }
+      ]
+    },
+    {
+      "code": "banned-n2o",
+      "names": {
+        "vi": "Khí N2O để sử dụng cho con người qua đường hô hấp (trừ mục đích y tế, công nghệ thực phẩm, kiểm nghiệm, nghiên cứu khoa học và mục đích khác theo quy định của Chính phủ)",
+        "en": "N2O gas for people to inhale (medical, food technology, testing, research and other uses the Government allows excepted)"
+      },
+      "classifies": true,
+      "rules": [
+        {
+          "code": "banned-n2o-ban",
+          "source": "luat-24-2026",
+          "article": "Điều 6 khoản 1 điểm m",
+          "names": {
+            "vi": "Cấm kinh doanh: khí N2O để sử dụng cho con người qua đường hô hấp (trừ mục đích y tế, công nghệ thực phẩm, kiểm nghiệm, nghiên cứu khoa học và mục đích khác theo quy định của Chính phủ)",
+            "en": "Business prohibited: n2O gas for people to inhale (medical, food technology, testing, research and other uses the Government allows excepted)"
+          },
+          "from": "2027-01-01",
+          "require": {"type": "ban", "online_only": false}
+        }
+      ]
+    }
+  ]
+}

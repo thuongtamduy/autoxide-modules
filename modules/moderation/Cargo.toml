@@ -1,0 +1,44 @@
+[package]
+name = "moderation"
+description = "Module moderation: quét chữ, ảnh người dùng nhập theo từ khoá và bằng AI của cửa hàng, đưa thứ có vẻ sai hay vi phạm vào danh sách cần xem lại. Chỉ cảnh báo."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The module this crate holds. `#[derive(Record)]` reads it to check that every table is named
+# `moderation_…`; a crate of your own declares it here.
+[package.metadata.autoxide]
+module = "moderation"
+
+[features]
+# `api::testing` cho test của module khai trường. Chỉ bật ở `[dev-dependencies]`.
+testing = []
+
+[dependencies]
+# Chỉ dùng `api::Notifier` của module `notifications` (core), "nếu có": báo có thứ mới cần xem lại. Chưa thuộc phần ổn định của
+# core (docs/CORE-REQUESTS.md).
+autoxide-notifications.workspace = true
+# Chỉ dùng `api::Attachments` của module `files` (core), "nếu có": đọc ảnh của bản ghi để gửi cho AI.
+autoxide-files.workspace = true
+autoxide-kernel.workspace = true
+base64.workspace = true
+futures-util.workspace = true
+modules-common.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+unicode-normalization.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+autoxide-notifications = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["net", "io-util", "time"] }
+# `unstable` (chỉ test): lùi / nâng migration, giao event tay.
+autoxide-testkit = { workspace = true, features = ["unstable"] }
+
+[lints]
+workspace = true

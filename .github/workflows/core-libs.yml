@@ -1,0 +1,67 @@
+# Dựng sẵn thư viện (core và thư viện ngoài) khi chúng đổi, để phiên làm việc mới tải về (`scripts/core-libs.sh`). Gói cũ bị thay.
+# Release `core-libs` chỉ là chỗ chứa, không phải bản phát hành.
+name: core-libs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - rust-toolchain.toml
+      - .cargo/config.toml
+      - scripts/core-libs.sh
+      - .github/workflows/core-libs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-libs
+
+jobs:
+  pack:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      # Ghi file vào release. Chỉ bước đăng cầm token; bước dựng (chạy build script của thư viện) thì không.
+      contents: write
+    env:
+      CARGO_TERM_COLOR: always
+      # Đúng chỗ của máy phiên: vài build script ghi lại đường dẫn của mã nguồn thư viện, khác chỗ thì cargo dựng lại.
+      CARGO_HOME: /root/.cargo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo mkdir -p "$CARGO_HOME"
+          sudo chmod o+x /root
+          sudo chown "$USER" "$CARGO_HOME"
+          rustup toolchain install
+      - id: name
+        run: echo "name=$(scripts/core-libs.sh name)" >>"$GITHUB_OUTPUT"
+      - id: have
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.name.outputs.name }}
+        run: |
+          have=$(gh release view core-libs --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' || true)
+          if grep -qxF "$NAME" <<<"$have"; then echo "have=true" >>"$GITHUB_OUTPUT"; fi
+      - if: steps.have.outputs.have != 'true'
+        run: scripts/core-libs.sh pack "$RUNNER_TEMP/${{ steps.name.outputs.name }}"
+      - if: steps.have.outputs.have != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NAME: ${{ steps.name.outputs.name }}
+        run: |
+          gh release view core-libs >/dev/null 2>&1 || gh release create core-libs --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "core-libs (not a release)" --notes "Prebuilt libraries for development sessions. See scripts/core-libs.sh."
+          gh release upload core-libs "$RUNNER_TEMP/$NAME" --clobber
+          # Gói mới đã lên rồi mới xoá gói cũ.
+          gh release view core-libs --json assets --jq '.assets[].name' | grep -vxF "$NAME" | while read -r old; do
+            gh release delete-asset core-libs "$old" --yes
+          done

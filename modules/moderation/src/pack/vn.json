@@ -1,0 +1,226 @@
+{
+  "version": "2026-12-24.1",
+  "reviewed": "2026-12-24",
+  "groups": [
+    {
+      "code": "e-cigarettes",
+      "topic": "goods",
+      "names": { "vi": "Thuốc lá điện tử, thuốc lá nung nóng", "en": "E-cigarettes and heated tobacco" },
+      "suggestion": {
+        "vi": "Hàng cấm kinh doanh. Nếu đúng là hàng này: xếp vào danh mục thuộc nhóm luật tương ứng để hệ thống ngừng bán và ẩn trang, hoặc xoá. Nếu không phải: sửa lại chữ, hay đánh dấu không sao.",
+        "en": "Goods that may not be traded. If it is one: put it in a category of the matching legal group, so that it stops selling and its page closes, or delete it. If it is not: change the words, or mark it as fine."
+      },
+      "keywords": [
+        { "code": "thuoc-la-dien-tu", "phrase": "thuốc lá điện tử", "except": ["cai thuốc lá điện tử", "tác hại của thuốc lá điện tử", "tác hại thuốc lá điện tử", "không bán thuốc lá điện tử"] },
+        { "code": "thuoc-la-nung-nong", "phrase": "thuốc lá nung nóng", "except": ["tác hại của thuốc lá nung nóng", "không bán thuốc lá nung nóng"] },
+        { "code": "thuoc-lao-dien-tu", "phrase": "thuốc lào điện tử" },
+        { "code": "vape", "phrase": "vape" },
+        { "code": "vapes", "phrase": "vapes" },
+        { "code": "vaping", "phrase": "vaping" },
+        { "code": "pod", "phrase": "pod", "except": ["pod cà phê", "cà phê pod", "coffee pod", "pod cafe", "pod coffee", "pod giặt", "laundry pod", "áo pod", "in pod"] },
+        { "code": "pod-system", "phrase": "pod system" },
+        { "code": "e-cigarette", "phrase": "e cigarette" },
+        { "code": "e-cigarettes", "phrase": "e cigarettes" },
+        { "code": "ecigarette", "phrase": "ecigarette" },
+        { "code": "electronic-cigarette", "phrase": "electronic cigarette" },
+        { "code": "electronic-cigarettes", "phrase": "electronic cigarettes" },
+        { "code": "heated-tobacco", "phrase": "heated tobacco" },
+        { "code": "iqos", "phrase": "iqos" },
+        { "code": "juul", "phrase": "juul" },
+        { "code": "relx", "phrase": "relx" }
+      ]
+    },
+    {
+      "code": "e-cigarette-parts",
+      "topic": "goods",
+      "names": { "vi": "Thiết bị, bộ phận của thuốc lá điện tử, nung nóng", "en": "Devices and parts of e-cigarettes and heated tobacco" },
+      "suggestion": {
+        "vi": "Thiết bị, bộ phận dùng cho thuốc lá điện tử, nung nóng không được bán trên mạng. Nếu đúng là hàng này: xếp vào danh mục thuộc nhóm luật tương ứng, hoặc xoá. Nếu không phải: sửa lại chữ, hay đánh dấu không sao.",
+        "en": "Devices and parts for e-cigarettes and heated tobacco may not be sold online. If it is one: put it in a category of the matching legal group, or delete it. If it is not: change the words, or mark it as fine."
+      },
+      "keywords": [
+        { "code": "may-lam-nong-dieu", "phrase": "máy làm nóng điếu" },
+        { "code": "may-hut-tinh-dau", "phrase": "máy hút tinh dầu" },
+        { "code": "dau-dot-occ", "phrase": "đầu đốt occ" },
+        { "code": "box-mod", "phrase": "box mod" },
+        { "code": "vape-mod", "phrase": "mod vape" }
+      ]
+    },
+    {
+      "code": "nicotine-pouch-shisha",
+      "topic": "goods",
+      "names": { "vi": "Túi ngậm nicotine, shisha", "en": "Nicotine pouches and shisha" },
+      "suggestion": {
+        "vi": "Túi ngậm nicotine, shisha không được bán và trưng bày trên mạng. Nếu đúng là hàng này: xếp vào danh mục thuộc nhóm luật tương ứng, hoặc xoá. Nếu không phải: sửa lại chữ, hay đánh dấu không sao.",
+        "en": "Nicotine pouches and shisha may not be sold or shown online. If it is one: put it in a category of the matching legal group, or delete it. If it is not: change the words, or mark it as fine."
+      },
+      "keywords": [
+        { "code": "tui-ngam", "phrase": "túi ngậm", "accents": true, "except": ["túi ngậm nước", "túi ngậm khí"] },
+        { "code": "tui-ngam-nicotine", "phrase": "túi ngậm nicotine" },
+        { "code": "nicotine-pouch", "phrase": "nicotine pouch" },
+        { "code": "nicotine-pouches", "phrase": "nicotine pouches" },
+        { "code": "snus", "phrase": "snus" },
+        { "code": "shisha", "phrase": "shisha" },
+        { "code": "sisha", "phrase": "sisha" },
+        { "code": "hookah", "phrase": "hookah" }
+      ]
+    },
+    {
+      "code": "tobacco-materials",
+      "topic": "goods",
+      "names": { "vi": "Nguyên liệu thuốc lá, tinh dầu có nicotine", "en": "Tobacco material, e-liquid with nicotine" },
+      "suggestion": {
+        "vi": "Nguyên liệu thuốc lá cho thuốc lá điện tử, túi ngậm, shisha không được bán trên mạng. Nếu đúng là hàng này: xếp vào danh mục thuộc nhóm luật tương ứng, hoặc xoá. Nếu không phải: sửa lại chữ, hay đánh dấu không sao.",
+        "en": "Tobacco material for e-cigarettes, pouches and shisha may not be sold online. If it is one: put it in a category of the matching legal group, or delete it. If it is not: change the words, or mark it as fine."
+      },
+      "keywords": [
+        { "code": "nicotine", "phrase": "nicotine", "except": ["không nicotine", "không chứa nicotine", "không có nicotine", "nicotine free", "cai nicotine", "miếng dán nicotine", "kẹo nhai nicotine", "nicotine patch", "nicotine gum"] },
+        { "code": "salt-nic", "phrase": "salt nic" },
+        { "code": "saltnic", "phrase": "saltnic" },
+        { "code": "nic-salt", "phrase": "nic salt" },
+        { "code": "freebase", "phrase": "freebase" },
+        { "code": "soi-thuoc-la", "phrase": "sợi thuốc lá" },
+        { "code": "la-thuoc-la", "phrase": "lá thuốc lá" }
+      ]
+    },
+    {
+      "code": "tobacco",
+      "topic": "goods",
+      "names": { "vi": "Thuốc lá, xì gà", "en": "Cigarettes and cigars" },
+      "suggestion": {
+        "vi": "Thuốc lá không được quảng cáo, và hệ thống không cho bán, trưng bày trên mạng. Nếu đúng là hàng này: xếp vào danh mục thuộc nhóm thuốc lá, hoặc xoá. Nếu chỉ nhắc tới: đánh dấu không sao.",
+        "en": "Tobacco may not be advertised, and this shop does not sell or show it online. If it is tobacco: put it in a category of the tobacco group, or delete it. If it is only mentioned: mark it as fine."
+      },
+      "keywords": [
+        { "code": "thuoc-la", "phrase": "thuốc lá", "accents": true, "except": ["cai thuốc lá", "bỏ thuốc lá", "không thuốc lá", "cấm thuốc lá", "không hút thuốc lá", "khói thuốc lá", "mùi thuốc lá", "tàn thuốc lá", "gạt tàn thuốc lá", "tác hại thuốc lá", "tác hại của thuốc lá", "không bán thuốc lá"] },
+        { "code": "xi-ga", "phrase": "xì gà", "accents": true },
+        { "code": "cigarette", "phrase": "cigarette", "except": ["cigarette lighter", "cigarette pants", "car cigarette"] },
+        { "code": "cigarettes", "phrase": "cigarettes" },
+        { "code": "cigar", "phrase": "cigar" }
+      ]
+    },
+    {
+      "code": "tobacco-imitations",
+      "topic": "goods",
+      "names": { "vi": "Đồ mô phỏng thuốc lá", "en": "Imitations of tobacco" },
+      "suggestion": {
+        "vi": "Đồ mô phỏng bao thuốc, điếu thuốc bị cấm bán từ 01/7/2027. Nếu đúng là hàng này: xếp vào danh mục thuộc nhóm luật tương ứng để hệ thống ngừng bán đúng ngày. Nếu không phải: sửa lại chữ, hay đánh dấu không sao.",
+        "en": "Goods made to look like cigarette packs or cigarettes may not be sold from 1 July 2027. If it is one: put it in a category of the matching legal group, so that it stops selling that day. If it is not: change the words, or mark it as fine."
+      },
+      "keywords": [
+        { "code": "hinh-bao-thuoc", "phrase": "hình bao thuốc", "accents": true },
+        { "code": "hinh-goi-thuoc", "phrase": "hình gói thuốc", "accents": true },
+        { "code": "hinh-dieu-thuoc", "phrase": "hình điếu thuốc", "accents": true },
+        { "code": "keo-thuoc-la", "phrase": "kẹo thuốc lá", "accents": true },
+        { "code": "thuoc-la-gia", "phrase": "thuốc lá giả", "accents": true },
+        { "code": "thuoc-la-do-choi", "phrase": "thuốc lá đồ chơi", "accents": true },
+        { "code": "but-hut", "phrase": "bút hút", "accents": true, "except": ["bút hút chân không", "bút hút mụn", "bút hút linh kiện", "bút hút thiếc"] },
+        { "code": "candy-cigarette", "phrase": "candy cigarette" },
+        { "code": "candy-cigarettes", "phrase": "candy cigarettes" }
+      ]
+    },
+    {
+      "code": "narcotics",
+      "topic": "goods",
+      "names": { "vi": "Chất ma tuý", "en": "Narcotics" },
+      "suggestion": {
+        "vi": "Hàng cấm kinh doanh. Nếu đúng là hàng này: gỡ ngay và báo người phụ trách pháp lý. Nếu chỉ nhắc tới: đánh dấu không sao.",
+        "en": "Goods that may not be traded. If it is one: take it down at once and tell whoever is in charge of legal matters. If it is only mentioned: mark it as fine."
+      },
+      "keywords": [
+        { "code": "ma-tuy", "phrase": "ma tuý", "accents": true, "except": ["phòng chống ma tuý", "phòng, chống ma tuý", "cai nghiện ma tuý", "xét nghiệm ma tuý", "que thử ma tuý", "test ma tuý", "tác hại của ma tuý"] },
+        { "code": "can-sa", "phrase": "cần sa", "accents": true },
+        { "code": "thuoc-lac", "phrase": "thuốc lắc", "accents": true },
+        { "code": "nam-ao-giac", "phrase": "nấm ảo giác" },
+        { "code": "nam-than", "phrase": "nấm thần", "accents": true },
+        { "code": "heroin", "phrase": "heroin" },
+        { "code": "cocaine", "phrase": "cocaine" },
+        { "code": "ketamine", "phrase": "ketamine" },
+        { "code": "methamphetamine", "phrase": "methamphetamine" },
+        { "code": "marijuana", "phrase": "marijuana" }
+      ]
+    },
+    {
+      "code": "laughing-gas",
+      "topic": "goods",
+      "names": { "vi": "Bóng cười, khí N2O để hít", "en": "Laughing gas (N2O to inhale)" },
+      "suggestion": {
+        "vi": "Khí N2O để hít bị cấm kinh doanh từ 01/01/2027. Nếu đúng là hàng này: xếp vào danh mục thuộc nhóm luật tương ứng, hoặc xoá. Nếu dùng cho y tế, làm kem: đánh dấu không sao.",
+        "en": "N2O gas to inhale may not be traded from 1 January 2027. If it is that: put it in a category of the matching legal group, or delete it. If it is for medical use or whipped cream: mark it as fine."
+      },
+      "keywords": [
+        { "code": "bong-cuoi", "phrase": "bóng cười", "accents": true },
+        { "code": "khi-cuoi", "phrase": "khí cười", "accents": true },
+        { "code": "n2o", "phrase": "n2o" },
+        { "code": "funky-ball", "phrase": "funky ball" },
+        { "code": "funkyball", "phrase": "funkyball" }
+      ]
+    },
+    {
+      "code": "firecrackers",
+      "topic": "goods",
+      "names": { "vi": "Pháo nổ", "en": "Firecrackers" },
+      "suggestion": {
+        "vi": "Pháo nổ là hàng cấm kinh doanh. Nếu đúng là hàng này: xếp vào danh mục thuộc nhóm luật tương ứng, hoặc xoá. Nếu không phải: sửa lại chữ, hay đánh dấu không sao.",
+        "en": "Firecrackers may not be traded. If it is one: put it in a category of the matching legal group, or delete it. If it is not: change the words, or mark it as fine."
+      },
+      "keywords": [
+        { "code": "phao-no", "phrase": "pháo nổ", "accents": true, "except": ["cấm pháo nổ", "không phải pháo nổ"] },
+        { "code": "phao-hoa-no", "phrase": "pháo hoa nổ", "accents": true },
+        { "code": "firecracker", "phrase": "firecracker" },
+        { "code": "firecrackers", "phrase": "firecrackers" }
+      ]
+    },
+    {
+      "code": "wildlife",
+      "topic": "goods",
+      "names": { "vi": "Động vật hoang dã nguy cấp", "en": "Endangered wildlife" },
+      "suggestion": {
+        "vi": "Mẫu vật loài hoang dã nguy cấp khai thác từ tự nhiên là hàng cấm kinh doanh. Nếu đúng là hàng này: gỡ ngay và báo người phụ trách pháp lý. Nếu là tên màu, tên cây, đồ giả: đánh dấu không sao.",
+        "en": "Specimens of endangered wildlife taken from nature may not be traded. If it is one: take it down at once and tell whoever is in charge of legal matters. If it is a colour, a plant or an imitation: mark it as fine."
+      },
+      "keywords": [
+        { "code": "nga-voi", "phrase": "ngà voi", "accents": true, "except": ["màu ngà voi", "trắng ngà voi", "vân ngà voi"] },
+        { "code": "sung-te-giac", "phrase": "sừng tê giác" },
+        { "code": "vay-te-te", "phrase": "vảy tê tê" },
+        { "code": "mat-gau", "phrase": "mật gấu", "accents": true, "except": ["cây mật gấu", "lá mật gấu", "trà mật gấu"] },
+        { "code": "cao-ho-cot", "phrase": "cao hổ cốt" },
+        { "code": "cao-ho", "phrase": "cao hổ", "accents": true },
+        { "code": "rhino-horn", "phrase": "rhino horn" }
+      ]
+    },
+    {
+      "code": "human-parts",
+      "topic": "goods",
+      "names": { "vi": "Bộ phận cơ thể người", "en": "Human organs and tissue" },
+      "suggestion": {
+        "vi": "Hàng cấm kinh doanh. Nếu đúng là hàng này: gỡ ngay và báo người phụ trách pháp lý. Nếu chỉ nhắc tới: đánh dấu không sao.",
+        "en": "Goods that may not be traded. If it is one: take it down at once and tell whoever is in charge of legal matters. If it is only mentioned: mark it as fine."
+      },
+      "keywords": [
+        { "code": "ban-than", "phrase": "bán thận", "accents": true },
+        { "code": "noi-tang-nguoi", "phrase": "nội tạng người" },
+        { "code": "bao-thai-nguoi", "phrase": "bào thai người" }
+      ]
+    },
+    {
+      "code": "medicines",
+      "topic": "goods",
+      "names": { "vi": "Thuốc kê đơn, thuốc kiểm soát đặc biệt", "en": "Prescription and controlled medicines" },
+      "suggestion": {
+        "vi": "Thuốc kê đơn, thuốc kiểm soát đặc biệt không được bán trên mạng cho người dùng. Nếu đúng là thuốc: xếp vào danh mục thuộc đúng nhóm thuốc. Nếu không phải: sửa lại chữ, hay đánh dấu không sao.",
+        "en": "Prescription and specially controlled medicines may not be sold online to consumers. If it is a medicine: put it in a category of the right medicine group. If it is not: change the words, or mark it as fine."
+      },
+      "keywords": [
+        { "code": "thuoc-ke-don", "phrase": "thuốc kê đơn", "except": ["không bán thuốc kê đơn"] },
+        { "code": "thuoc-khang-sinh", "phrase": "thuốc kháng sinh", "accents": true, "except": ["không dùng thuốc kháng sinh"] },
+        { "code": "thuoc-ngu", "phrase": "thuốc ngủ", "accents": true },
+        { "code": "thuoc-pha-thai", "phrase": "thuốc phá thai" },
+        { "code": "amoxicillin", "phrase": "amoxicillin" },
+        { "code": "sildenafil", "phrase": "sildenafil" },
+        { "code": "viagra", "phrase": "viagra" },
+        { "code": "misoprostol", "phrase": "misoprostol" }
+      ]
+    }
+  ]
+}

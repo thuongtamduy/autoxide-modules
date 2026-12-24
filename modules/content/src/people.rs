@@ -1,0 +1,268 @@
+//! Dữ liệu về người mà module giữ: xuất, và xoá khi tài khoản bị xoá hay người đó yêu cầu. Kernel cho mỗi module MỘT
+//! `PersonalData`, MỘT `SubjectData` và (khi module tắt) MỘT bên nhận `USER_DELETED`, nên gom ở một kiểu [`People`]: cùng
+//! code khi module bật (`Module::start`) và khi bị tắt (`Module::dormant`; không có outbox nên không có event).
+//!
+//! - Người có tài khoản: hồ sơ tác giả liên kết bị xoá; mục, phiên bản, lịch, yêu cầu duyệt họ làm ở lại (thuộc website),
+//!   chỉ bỏ dấu người làm. Riêng sổ ẩn vì lý do pháp lý giữ ID người xử lý tới hết hạn luật đặt (`restrictions.rs`).
+//! - Người không có tài khoản: hồ sơ tác giả (khách mời viết bài) là "person record" của kernel, tra theo id hồ sơ
+//!   (`Subject::Contact`). Module không giữ email hay số điện thoại nào.
+
+use autoxide_kernel::access::Principal;
+use autoxide_kernel::db::{Cond, Queries as _};
+use autoxide_kernel::error::Error;
+use autoxide_kernel::event::{Delivered, EventHandler, Outbox};
+use autoxide_kernel::privacy::{PersonalData, Subject, SubjectData, deleted_user};
+use autoxide_kernel::tenancy::TenantContext;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::ai_label::EntryAi;
+use crate::authors::{self, Author};
+use crate::entity::{Entry, EntryListing};
+use crate::held_files::HeldFiles;
+use crate::restrictions::Restriction;
+use crate::schedules::Schedule;
+use crate::{ai_label, revisions, schedules, tree};
+
+pub(crate) struct People {
+    /// `None`: module đang tắt.
+    outbox: Option<Outbox>,
+    held: HeldFiles,
+}
+
+impl People {
+    pub(crate) fn new(outbox: Option<Outbox>, held: HeldFiles) -> Self {
+        People { outbox, held }
+    }
+
+    /// Như khi module tắt và không có `files`.
+    #[cfg(test)]
+    pub(crate) fn offline() -> Self {
+        People::new(None, HeldFiles::default())
+    }
+
+    /// Đóng ảnh của các hồ sơ `authors` (đọc bản mới nhất), trước transaction xoá chúng.
+    async fn drop_photos(&self, tenant: &TenantContext, authors: &[Author]) -> Result<(), Error> {
+        // Không có người gọi: ghi là hệ thống (id rỗng), không quyền nào — gỡ liên kết không đòi quyền.
+        let nobody = Principal::new(Uuid::nil(), Vec::<String>::new());
+        for author in authors {
+            self.held.drop_photo(tenant, &nobody, author.id).await?;
+        }
+        Ok(())
+    }
+
+    /// Các hồ sơ `authors` vừa bị xoá: ảnh nào vẫn mở được công khai (bản ghi khác còn dùng, hay chưa từng gắn được vào hồ sơ) thì ghi log cho người vận hành — hai đường xoá này
+    /// (`SubjectData::erase`, event) không có chỗ trả lời cho người yêu cầu; họ thấy địa chỉ ảnh trong bản xuất trước khi
+    /// xoá (`photo_public_url`). Ảnh do chính người bị xoá tải lên thì `files` xoá theo tài khoản, có thể ngay sau dòng
+    /// log này.
+    async fn report_photos(&self, tenant: &TenantContext, authors: &[Author]) {
+        for author in authors {
+            match self.held.still_public(tenant, author.photo_file_id).await {
+                Ok(None) => {}
+                Ok(Some(photo)) => tracing::warn!(
+                    author_id = %author.id, file_id = %photo.file_id,
+                    "photo of an erased content author is still public: make it private in `files` unless its uploader is being erased too"
+                ),
+                Err(error) => tracing::warn!(
+                    author_id = %author.id, file_id = ?author.photo_file_id, %error,
+                    "content author erased; whether its photo is still public is unknown"
+                ),
+            }
+        }
+    }
+
+    /// Hồ sơ tác giả trong bản xuất. `photo_public_url`: địa chỉ ai cũng mở được của ảnh — nhân sự xử lý yêu cầu xoá thử lại nó sau
+    /// khi xoá: xoá hồ sơ đóng ảnh, trừ ảnh bản ghi khác còn dùng.
+    async fn profile(&self, tenant: &TenantContext, author: &Author) -> Result<Value, Error> {
+        let photo = self.held.still_public(tenant, author.photo_file_id).await?;
+        Ok(json!({
+            "id": author.id,
+            "name": author.name,
+            "slug": author.slug,
+            "bio": author.bio,
+            "photo_file_id": author.photo_file_id,
+            "photo_public_url": photo.map(|photo| photo.url),
+            "ai_label": author.ai_label,
+            "created_at": author.created_at,
+            "updated_at": author.updated_at,
+        }))
+    }
+
+    /// Một tài khoản bị xoá: bài viết thuộc website nên ở lại, chỉ bỏ dấu người tạo (`created_by` thành `NULL`). Event
+    /// được gửi lại tới khi handler thành công, nên chạy hai lần phải an toàn — lần hai không còn gì để đổi.
+    async fn forget_user(&self, tenant: &TenantContext, user_id: Uuid) -> Result<(), Error> {
+        let linked = Author::USER_ID.eq(Some(user_id));
+        let read = tenant.db().read_latest();
+        let authors = read.find::<Author>().filter(linked.clone()).all().await?;
+        self.drop_photos(tenant, &authors).await?;
+        let transaction = tenant.db().begin_write().await?;
+        // Câu `UPDATE` dưới đây khoá nhiều dòng mục theo thứ tự quét; việc đổi cây trang cũng khoá nhiều dòng (theo cấp).
+        // Lấy khoá cây trước như mọi việc đổi cây để hai bên chạy lần lượt, không kẹt nhau (deadlock) trên PostgreSQL.
+        tree::lock_tree(&transaction, tenant).await?;
+        // Khoá mọi mục của người đó TRƯỚC khi chạm dòng nhãn AI: mọi lệnh khác khoá mục rồi mới tới dòng nhãn, làm ngược lại
+        // thì PostgreSQL có thể báo kẹt khoá và huỷ lệnh của biên tập viên.
+        transaction
+            .find::<EntryListing>()
+            .filter(EntryListing::CREATED_BY.eq(Some(user_id)))
+            .order_asc(EntryListing::ID)
+            .for_update()
+            .all()
+            .await?;
+        // Khoá API đã tạo mục cũng nối về người đó: bỏ khi còn biết mục nào của họ.
+        let theirs = transaction.sub(Entry::ID).filter(Entry::CREATED_BY.eq(Some(user_id)));
+        transaction
+            .update::<EntryAi>()
+            .set(EntryAi::CREATOR_KEY_ID, None)
+            .filter(EntryAi::ENTRY_ID.in_sub(theirs))
+            .exec()
+            .await?;
+        let entries = transaction
+            .update::<Entry>()
+            .set(Entry::CREATED_BY, None)
+            .filter(Entry::CREATED_BY.eq(Some(user_id)))
+            .exec()
+            .await?;
+        // Lịch người đó hẹn: lịch còn chờ bị huỷ (không chạy như người đã bị xoá), bỏ dấu người hẹn. TRƯỚC phiên bản: câu
+        // này chờ lịch của họ đang chạy dở, mà lịch đó ghi một phiên bản mang id họ.
+        schedules::forget_user(&transaction, user_id).await?;
+        // Phiên bản người đó lưu: nội dung ở lại, chỉ bỏ dấu người lưu (như mục).
+        revisions::forget_user(&transaction, user_id).await?;
+        // Hồ sơ tác giả liên kết với tài khoản là dữ liệu cá nhân của chính họ: xoá hẳn, cùng transaction. Sau mọi khoá trên
+        // mục (đặt tác giả cho bài khoá mục rồi mới tới hồ sơ).
+        let authors = transaction.find::<Author>().filter(linked).for_update().all().await?;
+        authors::erase(&transaction, tenant, self.outbox.as_ref(), &authors).await?;
+        // Yêu cầu duyệt người đó gửi: vẫn chờ, chỉ bỏ dấu người gửi.
+        ai_label::forget_user(&transaction, user_id).await?;
+        transaction.commit().await?;
+        tracing::info!(
+            user_id = %user_id, entries, authors = authors.len(),
+            "creator of content entries forgotten, author profiles deleted"
+        );
+        self.report_photos(tenant, &authors).await;
+        Ok(())
+    }
+}
+
+#[autoxide_kernel::async_trait]
+impl EventHandler for People {
+    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
+        match deleted_user(event) {
+            Some(user_id) => self.forget_user(&event.tenant, user_id).await,
+            None => Ok(()),
+        }
+    }
+}
+
+#[autoxide_kernel::async_trait]
+impl PersonalData for People {
+    /// Hồ sơ tác giả liên kết với tài khoản, mục người đó tạo, lịch họ hẹn, yêu cầu duyệt họ gửi, lệnh ẩn vì lý do pháp lý họ đặt / gỡ. Phiên bản chỉ mang id
+    /// người lưu của những mục đó nên không liệt kê (`docs/DECISIONS.md`).
+    async fn export(&self, tenant: &TenantContext, user_id: Uuid) -> Result<Value, Error> {
+        let read = tenant.db().read();
+        let authors = read
+            .find::<Author>()
+            .filter(Author::USER_ID.eq(Some(user_id)))
+            .order_asc(Author::ID)
+            .all()
+            .await?;
+        let mut profiles = Vec::with_capacity(authors.len());
+        for author in &authors {
+            profiles.push(self.profile(tenant, author).await?);
+        }
+        let entries = read
+            .find::<EntryListing>()
+            .filter(EntryListing::CREATED_BY.eq(Some(user_id)))
+            .order_asc(EntryListing::ID)
+            .all()
+            .await?;
+        let schedules = read
+            .find::<Schedule>()
+            .filter(Schedule::CREATED_BY.eq(Some(user_id)))
+            .order_asc(Schedule::ID)
+            .all()
+            .await?;
+        let reviews = read
+            .find::<EntryAi>()
+            .filter(EntryAi::REVIEW_REQUESTED_BY.eq(Some(user_id)))
+            .order_asc(EntryAi::ENTRY_ID)
+            .all()
+            .await?;
+        let restrictions = read
+            .find::<Restriction>()
+            .filter(
+                Cond::any()
+                    .with(Restriction::RESTRICTED_BY.eq(user_id))
+                    .with(Restriction::LIFTED_BY.eq(Some(user_id)))
+                    .with(Restriction::CONTENT_ERASED_BY.eq(Some(user_id))),
+            )
+            .order_asc(Restriction::ID)
+            .all()
+            .await?;
+        Ok(json!({
+            "authors": profiles,
+            "entries": entries.iter().map(|entry| json!({
+                "id": entry.id,
+                "kind": entry.kind,
+                "locale": entry.locale,
+                "title": entry.title,
+                "status": entry.status,
+                "created_at": entry.created_at,
+            })).collect::<Vec<_>>(),
+            "schedules": schedules.iter().map(|schedule| json!({
+                "id": schedule.id,
+                "entry_id": schedule.entry_id,
+                "action": schedule.action,
+                "run_at": schedule.run_at,
+                "status": schedule.status,
+                "created_at": schedule.created_at,
+            })).collect::<Vec<_>>(),
+            "review_requests": reviews.iter().map(|row| json!({
+                "entry_id": row.entry_id,
+                "requested_at": row.review_requested_at,
+            })).collect::<Vec<_>>(),
+            // Việc người đó làm, không kèm căn cứ hay nội dung: đó là hồ sơ của website, có thể nhắc tới người khác.
+            "restrictions": restrictions.iter().map(|row| json!({
+                "id": row.id,
+                "entry_id": row.entry_id,
+                "hidden_at": (row.restricted_by == user_id).then_some(row.created_at),
+                "lifted_at": row.lifted_at.filter(|_| row.lifted_by == Some(user_id)),
+                "content_erased_at": row
+                    .content_erased_at
+                    .filter(|_| row.content_erased_by == Some(user_id)),
+            })).collect::<Vec<_>>(),
+        }))
+    }
+}
+
+#[autoxide_kernel::async_trait]
+impl SubjectData for People {
+    async fn export(&self, tenant: &TenantContext, subject: &Subject) -> Result<Value, Error> {
+        let Subject::Contact(id) = subject else { return Ok(Value::Null) };
+        let read = tenant.db().read();
+        let author = read.find::<Author>().filter(Author::ID.eq(*id)).one().await?;
+        match author {
+            Some(author) => Ok(json!({"authors": [self.profile(tenant, &author).await?]})),
+            None => Ok(Value::Null),
+        }
+    }
+
+    /// Xoá hồ sơ tác giả của người đó và gỡ khỏi mọi mục; bài viết ở lại.
+    async fn erase(&self, tenant: &TenantContext, subject: &Subject) -> Result<(), Error> {
+        let Subject::Contact(id) = subject else { return Ok(()) };
+        let read = tenant.db().read_latest();
+        let found = read.find::<Author>().filter(Author::ID.eq(*id)).all().await?;
+        if found.is_empty() {
+            return Ok(());
+        }
+        self.drop_photos(tenant, &found).await?;
+        let transaction = tenant.db().begin_write().await?;
+        // Khoá: lệnh xoá tay cùng hồ sơ chạy song song thì bên sau thấy không còn gì, không phát event lần hai.
+        let author =
+            transaction.find::<Author>().filter(Author::ID.eq(*id)).for_update().all().await?;
+        authors::erase(&transaction, tenant, self.outbox.as_ref(), &author).await?;
+        transaction.commit().await?;
+        tracing::info!(author_id = %id, "content author erased on request");
+        self.report_photos(tenant, &author).await;
+        Ok(())
+    }
+}

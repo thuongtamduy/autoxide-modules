@@ -1,0 +1,26 @@
+[package]
+name = "modules-common"
+description = "Code dùng chung của các module nghiệp vụ. Không phải module: không bảng, route, quyền, event, migration."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+autoxide-kernel.workspace = true
+uuid.workspace = true
+# Bốn dòng `same-…` không có code nào dùng: chúng bật sẵn tính năng mà `server` bật ở thư viện chung. Thiếu thì `cargo test -p <module>` chọn tính
+# năng khác `cargo test --workspace` và cargo dựng lại khoảng 40 crate, cả core. Server đã có sẵn đúng các tính năng này nên bản chạy thật
+# không đổi. Nâng core xong thì chạy `scripts/same-features.py`: nó nói thiếu dòng nào.
+same-hashbrown = { package = "hashbrown", version = "0.17", default-features = false, features = ["raw-entry", "default-hasher"] }
+same-rand = { package = "rand", version = "0.9", default-features = false, features = ["small_rng"] }
+same-reqwest = { package = "reqwest", version = "0.13", default-features = false, features = ["blocking"] }
+same-tracing-subscriber = { package = "tracing-subscriber", version = "0.3", default-features = false, features = ["fmt", "json"] }
+
+[dev-dependencies]
+autoxide-testkit.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
