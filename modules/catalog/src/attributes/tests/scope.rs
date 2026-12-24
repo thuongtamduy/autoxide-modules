@@ -232,8 +232,7 @@ async fn tach_roi_gop() {
 
         let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
         app.users().set("north", boss().in_tenant(north.id()));
-        let dispatcher = app.modules().dispatcher().unwrap();
-        while dispatcher.run_once().await.unwrap() > 0 {}
+        while app.deliver_events().await.unwrap() > 0 {}
         let now = ok_as(&app, "north", "GET", &uri, None).await;
         assert_eq!(values(&now), json!({"chat-lieu": "lua", "mau": "xanh"}));
         let known = ok_as(&app, "north", "GET", "/attributes?order=asc", None).await;

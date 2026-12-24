@@ -245,7 +245,7 @@ fn former(used: &[UsedPrefix], units: &[Uuid], now: &Prefixes) -> Vec<(Page, Str
     former
 }
 
-fn problem_error(problem: &PrefixProblem) -> Error {
+pub(super) fn problem_error(problem: &PrefixProblem) -> Error {
     match problem {
         PrefixProblem::Duplicate { prefix } => Error::new(
             ErrorKind::Validation,
@@ -309,8 +309,8 @@ async fn get_addresses(
 /// Try address prefixes before setting them.
 ///
 /// Requires `catalog.read` at the unit of the website. Changes nothing. Answers what the addresses would be, the prefixes
-/// that would redirect included, or what is wrong. Then set them with `PUT /api/v1/kernel/settings/{name}`, which cannot see
-/// the other settings.
+/// that would redirect included, or what is wrong. Then set them with `PUT /api/v1/kernel/settings/{name}`, which refuses
+/// the same mistakes one setting at a time, but does not mention a page that is still a draft.
 #[endpoint(
     post,
     path = "/addresses/check",

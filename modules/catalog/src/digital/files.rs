@@ -4,6 +4,7 @@
 //! ghi dòng. Lệnh ghi hỏng thì gỡ (`withdraw`). Mỗi phiên bản một bản ghi riêng nên không có lần đối chiếu nào gỡ nhầm file của lệnh khác. Tách khách: core mang
 //! file theo bản ghi, dựa vào ID dòng.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use autoxide_files::api::{FileInfo, OpenedFile, RecordKey, Which};
@@ -62,7 +63,7 @@ fn told(id: Uuid, error: Error) -> Error {
         )
         .with_param("id", id);
     }
-    tracing::error!(digital_file_id = %id, code = error.code(), "a file sold cannot be downloaded: deleted in `files`, infected or not checked");
+    tracing::error!(digital_file_id = %id, code = error.code(), "a file sold cannot be downloaded: infected, not checked, or gone from `files`");
     Error::not_found(
         "catalog.digital_file_unavailable",
         "The content of the file `{id}` cannot be downloaded.",
@@ -123,8 +124,10 @@ impl ProductService {
         };
         let added = added.await;
         // Lỗi mà dòng vẫn có (mất kết nối đúng lúc commit): file đã bán, không được gỡ. Không đọc được thì để job xét.
-        if added.is_err() && matches!(kept(tenant, &[id]).await, Ok(rows) if rows.is_empty()) {
-            self.images.withdraw_now(tenant, Actor::from(principal), RECORD_KIND, id).await;
+        if added.is_err() && matches!(rows_of(tenant, &[id]).await, Ok(rows) if rows.is_empty()) {
+            self.images
+                .withdraw_now(tenant, modules_common::caller::actor(principal), RECORD_KIND, id)
+                .await;
         }
         added
     }
@@ -198,7 +201,8 @@ impl ProductService {
     }
 }
 
-/// Gỡ file của các dòng đã xoá (hay không ghi được) khỏi module `files`. Chỉ mang ID dòng: dòng còn (khôi phục từ bản sao lưu…) thì không gỡ.
+/// Gỡ file của các dòng đã xoá (hay không ghi được) khỏi module `files`; dòng đã thu hồi thì chỉ thôi giữ: không ai được tải nó nữa, nên cửa hàng
+/// xoá được file có mã độc hay đưa nhầm. Chỉ mang ID dòng, đọc lại lúc chạy: dòng còn dùng thì không đụng.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct DropDigitalFiles {
     pub ids: Vec<Uuid>,
@@ -208,7 +212,7 @@ impl Job for DropDigitalFiles {
     const KIND: &'static str = "catalog.drop_digital_files";
 }
 
-/// Xếp job trong `transaction` vừa xoá các dòng `ids`.
+/// Xếp job trong `transaction` vừa xoá hay thu hồi các dòng `ids`.
 pub(super) async fn queue_drop(
     transaction: &TenantTx,
     tenant: &TenantContext,
@@ -217,12 +221,15 @@ pub(super) async fn queue_drop(
     queue_drop_at(transaction, tenant, ids, None).await
 }
 
-/// Các dòng còn trong `ids`.
-async fn kept(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<Uuid>, Error> {
+/// Các dòng còn trong `ids`, kèm lúc thu hồi.
+async fn rows_of(
+    tenant: &TenantContext,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Option<Timestamp>>, Error> {
     let read = tenant.db().read_latest();
     let find = read.find::<DigitalFile>().filter(DigitalFile::ID.is_in(ids.iter().copied()));
-    let kept: Vec<(Uuid,)> = find.select((DigitalFile::ID,)).all().await?;
-    Ok(kept.into_iter().map(|(id,)| id).collect())
+    let rows = find.select((DigitalFile::ID, DigitalFile::RECALLED_AT)).all().await?;
+    Ok(rows.into_iter().collect())
 }
 
 async fn queue_drop_at(
@@ -255,15 +262,24 @@ impl JobHandler for Dropper {
         let Some(closer) = &self.0.closer else { return Ok(()) };
         let payload: DropDigitalFiles =
             serde_json::from_value(job.payload.clone()).map_err(Error::internal)?;
-        let kept = kept(tenant, &payload.ids).await?;
-        for id in payload.ids.into_iter().filter(|id| !kept.contains(id)) {
-            closer.withdraw(tenant, Actor::system(), &record(id)?, Which::All).await?;
+        let rows = rows_of(tenant, &payload.ids).await?;
+        for id in payload.ids {
+            let record = record(id)?;
+            match rows.get(&id) {
+                None => {
+                    closer.withdraw(tenant, Actor::system(), &record, Which::All).await?;
+                }
+                Some(Some(_)) => {
+                    closer.unkeep(tenant, Actor::system(), &record, Which::All).await?;
+                }
+                Some(None) => {}
+            }
         }
         Ok(())
     }
 
     async fn gave_up(&self, job: &JobContext, error: &str) {
-        tracing::error!(job_id = %job.id, error, "files of a deleted digital product are still held, private: run the job again (dead-letter queue)");
+        tracing::error!(job_id = %job.id, error, "files of a deleted or recalled digital product are still held, private: run the job again (dead-letter queue)");
     }
 }
 

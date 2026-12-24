@@ -4,8 +4,8 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
+use autoxide_kernel::imports::ImportRow;
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::unstable::imports::ImportRow;
 use uuid::Uuid;
 
 use super::cells;

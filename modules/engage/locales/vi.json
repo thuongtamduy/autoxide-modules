@@ -139,7 +139,6 @@
   "field:must be the `version` you read, or `*`": "phải là `version` đã đọc, hoặc `*`",
   "field:must be the key of a purpose, like `newsletter`": "phải là khoá của một mục đích, ví dụ `newsletter`",
   "field:must be the sender's address or one of the tenant setting `engage.newsletter_test_emails`": "phải là địa chỉ người gửi hay một địa chỉ trong cài đặt `engage.newsletter_test_emails`",
-  "field:must be the version of the campaign to send": "phải là phiên bản của đợt gửi cần gửi",
   "field:must be ticked by the visitor to send this form": "người gửi phải đánh dấu ô này thì mới gửi được form",
   "field:must be within the last {days} days": "phải trong {days} ngày vừa qua",
   "field:must contain at least one letter or digit": "phải có ít nhất một chữ cái hay chữ số",

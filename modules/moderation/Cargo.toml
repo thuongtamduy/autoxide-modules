@@ -17,8 +17,7 @@ module = "moderation"
 testing = []
 
 [dependencies]
-# Chỉ dùng `api::Notifier` của module `notifications` (core), "nếu có": báo có thứ mới cần xem lại. Chưa thuộc phần ổn định của
-# core (docs/CORE-REQUESTS.md).
+# Chỉ dùng `api::Notifier` của module `notifications` (core), "nếu có": báo có thứ mới cần xem lại.
 autoxide-notifications.workspace = true
 # Chỉ dùng `api::Attachments` của module `files` (core), "nếu có": đọc ảnh của bản ghi để gửi cho AI.
 autoxide-files.workspace = true
@@ -37,7 +36,7 @@ uuid.workspace = true
 [dev-dependencies]
 autoxide-notifications = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["net", "io-util", "time"] }
-# `unstable` (chỉ test): lùi / nâng migration, giao event tay.
+# `unstable` (chỉ test): lùi / nâng migration.
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 
 [lints]

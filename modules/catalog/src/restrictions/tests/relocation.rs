@@ -12,8 +12,7 @@ use crate::restrictions::entity::Restriction;
 use crate::tests::{ALL, Tree, id, ok, on_sale, simple};
 
 async fn dispatch(app: &TestApp) {
-    let dispatcher = app.modules().dispatcher().unwrap();
-    while dispatcher.run_once().await.unwrap() > 0 {}
+    while app.deliver_events().await.unwrap() > 0 {}
 }
 
 #[tokio::test]

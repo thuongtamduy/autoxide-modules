@@ -6,9 +6,10 @@
 //!   ảnh, như SEO). Ảnh chia sẻ / đại diện có khoá riêng ở `seo.rs`, ảnh banner ở `banners_images.rs`.
 //! - Ảnh chân dung tác giả: khoá `content.author:<id hồ sơ>`.
 //!
-//! Gắn SAU khi lệnh ghi đã commit và là "cố hết sức": `files` chỉ cho gắn file người gọi xem được (người tải lên, hay
-//! `files.manage`), mà bài được phép nhắc tới ảnh người viết không xem được (kiểm công khai lúc đăng, `images.rs`). Ảnh
-//! chưa gắn được sẽ được thử lại ở lần đăng (tay hay theo lịch), bằng quyền của người đăng. Gỡ thì theo event của chính
+//! Gắn SAU khi lệnh ghi đã commit và là "cố hết sức": `files` cho gắn file người gọi xem được (người tải lên, hay `files.manage`), và file
+//! ĐANG CÔNG KHAI của người khác. Loại sau bài chỉ MƯỢN: người tải lên vẫn bỏ được, ẩn hay xoá bài không đóng nó, nhưng xoá tài khoản người
+//! đó thì ảnh ở lại với bài. Ảnh còn riêng tư của người khác thì chưa gắn được: thử lại ở lần đăng (tay hay theo lịch), mà đăng thì đòi mọi ảnh
+//! đang công khai (`images.rs`), nên bài đang đăng giữ được hết ảnh của nó. Gỡ thì theo event của chính
 //! module (gửi lại khi hỏng), đọc liên kết TRƯỚC, nội dung SAU. Khe hẹp còn lại như SEO: lần đối chiếu của lệnh trước đọc
 //! nội dung đúng trước khi lệnh sau thêm lại ảnh, rồi gỡ đúng sau lần gắn của lệnh sau — ảnh vẫn hiện, được giữ lại ở lần
 //! đăng kế tiếp.
@@ -23,7 +24,6 @@ use autoxide_files::api::{Attachments, RecordKey, Which};
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::{Error, ErrorKind};
-use autoxide_kernel::event::Actor;
 use autoxide_kernel::pagination::{Order, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use uuid::Uuid;
@@ -110,8 +110,8 @@ impl HeldFiles {
     }
 
     /// Ảnh `photo` có đang mở được ở địa chỉ công khai không. Hồ sơ tác giả bị xoá thì ảnh gắn vào nó đã được đóng
-    /// ([`drop_photo`](Self::drop_photo)); còn mở là ảnh bản ghi khác đang dùng, hay ảnh hồ sơ chưa từng gắn được (người sửa hồ sơ
-    /// không xem được file của người khác) — phải nói cho người xoá biết để họ tự gỡ.
+    /// ([`drop_photo`](Self::drop_photo)); còn mở là ảnh bản ghi khác đang dùng, hay ảnh của người khác mà hồ sơ chỉ mượn — phải nói cho người xoá biết để họ
+    /// tự gỡ.
     pub(crate) async fn still_public(
         &self,
         tenant: &TenantContext,
@@ -155,7 +155,7 @@ impl HeldFiles {
                 // Vừa đăng mà mục đã bị ẩn / lưu trữ: lần đóng của lệnh đó chạy trước khi ảnh này được gắn. (Sửa nháp của một mục
                 // đang đóng thì không: ảnh mới còn riêng tư mà bị giữ thì không ai công khai nó để đăng được.)
                 if whole {
-                    let actor = Actor::from(principal);
+                    let actor = modules_common::caller::actor(principal);
                     stopped = self.closer.close_if_closed(tenant, actor, entry_id).await;
                 }
                 settled
@@ -244,7 +244,29 @@ impl HeldFiles {
         author_id: Uuid,
     ) -> Result<(), Error> {
         let record = RecordKey::new(AUTHOR_KIND, author_id)?;
-        self.closer.withdraw(tenant, Actor::from(principal), &record, Which::All).await.map(drop)
+        self.closer
+            .withdraw(tenant, modules_common::caller::actor(principal), &record, Which::All)
+            .await
+            .map(drop)
+    }
+
+    /// Như [`drop_photo`](Self::drop_photo), khi CHÍNH người trong ảnh `photo` đòi xoá dữ liệu hay tài khoản của họ bị xoá: đóng đích danh ảnh, dù
+    /// hồ sơ chỉ mượn nó hay bản ghi khác còn dùng nó. Ảnh chưa gắn (hồ sơ có từ trước) thì gắn trước, vì core chỉ đóng file của bản ghi.
+    pub(crate) async fn erase_photo(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        author_id: Uuid,
+        photo: Option<Uuid>,
+    ) -> Result<(), Error> {
+        if let Some(photo) = photo {
+            let record = RecordKey::new(AUTHOR_KIND, author_id)?;
+            self.hold(tenant, principal, AUTHOR_KIND, author_id, [photo].into()).await?;
+            self.closer
+                .hide(tenant, modules_common::caller::actor(principal), &record, &[photo])
+                .await?;
+        }
+        self.drop_photo(tenant, principal, author_id).await
     }
 
     /// Gắn những file trong `wanted` vào bản ghi, trả các file đã gắn. Không hỏi trước file nào đã gắn: gắn lại vô hại, và
@@ -266,19 +288,15 @@ impl HeldFiles {
             }
             match attachments.attach(tenant, principal, &record, file_id).await {
                 Ok(_) => held.push(file_id),
-                // File không có, hay người gọi không xem được: bỏ qua ảnh này.
-                Err(error) if error.kind() == ErrorKind::NotFound => {
-                    tracing::debug!(record = %record, file_id = %file_id, "content image not held: not visible to the caller");
-                }
-                // Người gọi không có quyền nào của `files` (hay cần xác nhận lại): mọi ảnh sau cũng vậy.
+                // File không có, hay còn riêng tư mà người gọi không xem được (người không có quyền nào của `files` thì là 403): bỏ qua
+                // ảnh này. Ảnh sau vẫn thử: nó có thể đang công khai.
                 Err(error)
                     if matches!(
                         error.kind(),
-                        ErrorKind::Forbidden | ErrorKind::Unauthenticated
+                        ErrorKind::NotFound | ErrorKind::Forbidden | ErrorKind::Unauthenticated
                     ) =>
                 {
-                    tracing::debug!(record = %record, code = error.code(), "content images not held: the caller may not use files");
-                    break;
+                    tracing::debug!(record = %record, file_id = %file_id, code = error.code(), "content image not held");
                 }
                 Err(error) => return Err(error),
             }
@@ -324,7 +342,7 @@ impl Link<'_> {
         if unused.is_empty() {
             return Ok(());
         }
-        let (actor, which) = (Actor::from(principal), Which::Only(&unused));
+        let (actor, which) = (modules_common::caller::actor(principal), Which::Only(&unused));
         if close && self.closer.withdraw(tenant, actor, self.record, which).await? {
             return Ok(());
         }

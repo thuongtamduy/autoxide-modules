@@ -1,7 +1,7 @@
 //! Tool MCP cho hồ sơ tác giả: `list_authors`, `get_author` (`content.read`), `create_author`, `update_author`,
 //! `delete_author` (`content.manage`: tên, ảnh hiện ngay trên mọi bài đã đăng của tác giả). Cùng service, phạm vi nút tổ
 //! chức và mã lỗi với REST (`authors_http.rs`); `version` của tool sửa / xoá là `If-Match` của REST. Hồ sơ tạo / sửa qua
-//! MCP mang nhãn `ai_generated` (`via_tool`, `ai_label.rs`).
+//! MCP mang nhãn `ai_generated` (`ai_label.rs`).
 
 use std::sync::Arc;
 
@@ -14,7 +14,6 @@ use autoxide_kernel::tenancy::TenantContext;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::ai_label::via_tool;
 use crate::authors::{AuthorChanges, AuthorService, NewAuthor};
 use crate::authors_http::{AuthorResponse, DeletedAuthorResponse};
 use crate::permissions::{CONTENT_MANAGE, CONTENT_READ};
@@ -120,7 +119,6 @@ pub(crate) fn all(authors: &Arc<AuthorService>) -> Vec<Tool> {
              (`ai_label`), and the website shows the AI notice with it. Returns the author with its `version`.",
             move |tenant: TenantContext, principal: Principal, input: CreateAuthorInput| {
                 let service = create.clone();
-                let principal = via_tool(principal);
                 async move {
                     let new = NewAuthor {
                         name: input.name,
@@ -144,7 +142,6 @@ pub(crate) fn all(authors: &Arc<AuthorService>) -> Vec<Tool> {
              someone else made (`precondition_failed`). Returns the author with its new `version`.",
             move |tenant: TenantContext, principal: Principal, input: UpdateAuthorInput| {
                 let service = update.clone();
-                let principal = via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let changes = AuthorChanges {
@@ -171,7 +168,6 @@ pub(crate) fn all(authors: &Arc<AuthorService>) -> Vec<Tool> {
              open because something else uses the file, for someone who manages files to make private. Send the `version` you read, or `*`.",
             move |tenant: TenantContext, principal: Principal, input: AuthorVersion| {
                 let service = delete.clone();
-                let principal = via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let photo = service.delete(&tenant, &principal, input.id, expected).await?;

@@ -13,7 +13,6 @@ use uuid::Uuid;
 use super::meta::Seo;
 use super::prefixes::PrefixHistory;
 use super::service::SeoService;
-use crate::ai_label::via_tool;
 use crate::categories_http::CategoryResponse;
 use crate::permissions::{CATALOG_MANAGE, CATALOG_READ, CATALOG_WRITE, CATALOG_WRITE_OWN};
 use crate::products_dto::ProductResponse;
@@ -64,7 +63,6 @@ pub(crate) fn all(service: &Arc<SeoService>, history: &Arc<PrefixHistory>) -> Ve
             move |tenant: TenantContext, principal: Principal, input: SetSeoInput| {
                 let service = product.clone();
                 async move {
-                    let principal = via_tool(principal);
                     let (seo, expected) = (input.seo(), expected(&input.version)?);
                     let (id, locale) = (input.id, input.locale.as_str());
                     let set = service.set_product_seo(&tenant, &principal, id, locale, seo, expected);
@@ -82,7 +80,6 @@ pub(crate) fn all(service: &Arc<SeoService>, history: &Arc<PrefixHistory>) -> Ve
             move |tenant: TenantContext, principal: Principal, input: SetSeoInput| {
                 let service = category.clone();
                 async move {
-                    let principal = via_tool(principal);
                     let (seo, expected) = (input.seo(), expected(&input.version)?);
                     let (id, locale) = (input.id, input.locale.as_str());
                     let set = service.set_category_seo(&tenant, &principal, id, locale, seo, expected);

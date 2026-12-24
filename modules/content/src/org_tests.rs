@@ -4,7 +4,7 @@
 //! của mục). Chạy trên SQLite và PostgreSQL.
 
 use autoxide_kernel::access::Scope;
-use autoxide_kernel::tenancy::{OrgId, OrgTree, root_of};
+use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantId, root_of};
 use autoxide_testkit::http::{Method, StatusCode};
 use autoxide_testkit::{TestApp, TestAppBuilder, TestDatabase, branch_leak_check};
 use serde_json::{Value, json};
@@ -41,18 +41,18 @@ fn grants(scope: Scope) -> Vec<(&'static str, Scope)> {
 /// `north`: mọi quyền ở nhánh A; `south`: ở nhánh B; `unit`: chỉ đọc đúng nút A; `boss`: toàn khách, kèm sửa cài đặt
 /// theo khách.
 pub(crate) async fn app(test: &TestDatabase) -> (TestApp, Tree) {
-    app_with(test, |builder| builder).await
+    app_with(test, |builder, _| builder).await
 }
 
-/// Như [`app`], `more` thêm phần của riêng test vào app trước khi dựng.
+/// Như [`app`], `more` thêm phần của riêng test vào app trước khi dựng (`&Tree`: các nút sẽ có).
 pub(crate) async fn app_with(
     test: &TestDatabase,
-    more: impl FnOnce(TestAppBuilder<'_>) -> TestAppBuilder<'_>,
+    more: impl for<'a> FnOnce(TestAppBuilder<'a>, &Tree) -> TestAppBuilder<'a>,
 ) -> (TestApp, Tree) {
     let org = || OrgId::from_uuid(Uuid::now_v7());
     let (a, b, a1) = (org(), org(), org());
     let mut boss = ALL.to_vec();
-    boss.extend(["kernel.settings.manage", "kernel.domains.manage"]);
+    boss.push("kernel.settings.manage");
     let app = TestApp::builder(test)
         .member("north", 1, a, &grants(Scope::Subtree))
         .member("south", 2, b, &grants(Scope::Subtree))
@@ -61,9 +61,13 @@ pub(crate) async fn app_with(
         .user("boss", 4, &boss)
         .publish_users()
         .module(crate::module());
-    let app = more(app).build().await.unwrap();
-    let tree = plant(&app, a, b, a1).await;
-    (app, tree)
+    // Khách mặc định của core có ID cố định; [`plant`] kiểm lại nút gốc.
+    let default = TenantId::from_uuid(uuid::uuid!("00000000-0000-7000-8000-000000000001"));
+    let tree = Tree { root: root_of(default), a, b, a1 };
+    let app = more(app, &tree).build().await.unwrap();
+    let planted = plant(&app, a, b, a1).await;
+    assert_eq!(planted.root, tree.root);
+    (app, planted)
 }
 
 /// Dựng cây gốc → `a`, `b`; `a` → `a1` trong khách mặc định của `app`.

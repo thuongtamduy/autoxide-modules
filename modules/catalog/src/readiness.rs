@@ -45,14 +45,12 @@ pub(crate) fn declare(manifest: Manifest) -> Manifest {
         .records([RecordInfo::of::<SaleIssue>()])
         .events(events::all())
         .schedules([job::schedule()])
-        .cross_tenant([job::SWEEP])
 }
 
 /// Đăng ký route, tool MCP, job.
 pub(crate) fn start(context: &mut StartContext<'_>, core: &Core) -> Result<(), Error> {
     guide::all()?;
-    let (jobs, tenants) = (context.kernel()?, context.kernel()?);
-    context.job(job::sweep(jobs, tenants))?;
+    context.job(job::start_day(context.kernel()?))?;
     let jobs = context.kernel()?;
     let notices = notice::start(context)?;
     context.job(job::check(core.products.clone(), jobs, notices))?;

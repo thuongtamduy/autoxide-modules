@@ -25,7 +25,7 @@ fn person(user: u128, names: &[&str], unit: OrgId) -> Principal {
 /// Cây của `org_tests` (`north`: mọi quyền ở nhánh A, `south`: ở B) thêm `writer`, `mate` ([`AUTHOR`] ở nhánh A); `key`: khoá
 /// API loại người của `writer`; `bot`: khoá agent của `writer`.
 async fn app(test: &TestDatabase) -> (TestApp, Tree) {
-    let (app, tree) = app_with(test, |builder| builder).await;
+    let (app, tree) = app_with(test, |builder, _| builder).await;
     let writer = || person(WRITER, &AUTHOR, tree.a);
     app.users().set("writer", writer());
     app.users().set("mate", person(0x3a7e, &AUTHOR, tree.a));

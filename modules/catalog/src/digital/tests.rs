@@ -309,6 +309,24 @@ async fn ai_tai_duoc_ban_nao() {
             StatusCode::OK,
             "cửa hàng còn xem lại được"
         );
+        // Tải đứt thì tải tiếp được phần còn lại, đúng file đó.
+        let uri = format!("/api/v1/catalog{}/content", version(&extra));
+        let whole = app.get(&uri).token("ada").send().await.unwrap();
+        let etag = whole.header("etag").to_owned();
+        assert_eq!((whole.body(), whole.header("cache-control")), (PDF_3, "no-store"));
+        let part = async |range: &str, etag: &str| {
+            let request = app.get(&uri).token("ada").header("range", range);
+            request.header("if-range", etag).send().await.unwrap()
+        };
+        let rest = part("bytes=5-", &etag).await;
+        assert_eq!((rest.status_code().as_u16(), rest.body()), (206, &PDF_3[5..]));
+        let size = PDF_3.len();
+        assert_eq!(rest.header("content-range"), format!("bytes 5-{}/{size}", size - 1));
+        let other_file = part("bytes=5-", "\"khac\"").await;
+        assert_eq!((other_file.status_code().as_u16(), other_file.body()), (200, PDF_3));
+        let outside = part("bytes=999999-", &etag).await;
+        assert_eq!(outside.status_code().as_u16(), 416, "{}", outside.text());
+
         ok(&app, "POST", &format!("{}/recall", version(&second)), None).await;
         assert!(open_to(&app, &[one, two], NewerVersions).await.is_empty());
         // Đưa bản đúng lên sau khi thu hồi: ai đã mua cũng được nó.
@@ -325,13 +343,23 @@ async fn ai_tai_duoc_ban_nao() {
         )
         .await;
 
-        // Người tải lên xoá hẳn file ở `files`: báo rõ, không nêu ID file.
-        let gone = extra["file_id"].as_str().unwrap();
-        let uri = format!("/api/v1/files/{gone}");
-        assert!(app.delete(&uri).token("ada").send().await.unwrap().status_code().is_success());
-        let error = fetch(&app, &[other], BoughtVersion, other).await.unwrap_err();
-        assert_eq!(error.code(), "catalog.digital_file_unavailable");
-        assert!(!error.message().contains(gone));
+        // File đã bán, dù thôi bán: người tải lên cũng không xoá được ở `files`.
+        let delete = async |file: &Value| {
+            let uri = format!("/api/v1/files/{}", file["file_id"].as_str().unwrap());
+            app.delete(&uri).token("ada").send().await.unwrap()
+        };
+        while app.run_jobs().await.unwrap() > 0 {}
+        for sold in [&extra, &third] {
+            let answer = delete(sold).await;
+            assert_eq!(answer.status_code(), StatusCode::CONFLICT, "{}", answer.text());
+            assert_eq!(answer.json()["code"], "files.file_kept");
+        }
+        // Bản đã thu hồi (mã độc, đưa nhầm) thì xoá được; cửa hàng mở lại nó thì báo rõ là không còn nội dung.
+        let answer = delete(&second).await;
+        assert!(answer.status_code().is_success(), "{}", answer.text());
+        let answer = download(&app, "ada", &made, &second).await;
+        assert_eq!(answer.json()["code"], "catalog.digital_file_unavailable", "{}", answer.text());
+        assert!(!answer.text().contains(second["file_id"].as_str().unwrap()));
     })
     .await
     .unwrap();

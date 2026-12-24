@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::org_public_tests::{fetch, fetch_json, set};
 use crate::org_tests::{Tree, app, call, entry, id, made, publish};
 use crate::redirects::{AUTO, CATEGORIES, GONE, Redirect};
-use crate::support_tests::deliver;
+use crate::support_tests::{deliver, stored};
 
 /// Chuyên mục / thẻ `kind` của `who`, slug `slug` ở tiếng Việt và `<slug>-en` ở tiếng Anh.
 async fn term(app: &TestApp, who: &str, org: OrgId, kind: &str, slug: &str) -> String {
@@ -437,7 +437,7 @@ async fn thu_tien_to_khong_lo_trang_cua_nhanh_khac() {
     .unwrap();
 }
 
-/// Tiền tố trùng: thử trước thì có lỗi rõ; vẫn lưu thì không dùng, và `GET /addresses` nói vì sao.
+/// Tiền tố trùng: thử trước hay lưu thẳng đều có lỗi rõ; bộ sai có từ trước thì không dùng, và `GET /addresses` nói vì sao.
 #[tokio::test]
 async fn tien_to_trung_bao_loi_ro() {
     TestDatabase::run(async |test| {
@@ -471,8 +471,20 @@ async fn tien_to_trung_bao_loi_ro() {
         let former = json!({"field": "post_prefix", "prefix": "/bai-viet"});
         assert!(fine["former_prefixes"].as_array().unwrap().contains(&former), "{fine}");
 
-        // Core chỉ kiểm từng giá trị: hai cài đặt trùng nhau vẫn lưu được, nhưng không dùng.
-        change(&app, "content.tag_prefix", "/bai-viet").await;
+        // Lưu thẳng cũng bị từ chối, đúng lỗi đó; không có gì được lưu.
+        for (name, value, status, code) in [
+            ("content.post_prefix", "/the", 422, "content.prefix_duplicate"),
+            ("content.tag_prefix", "/en/the", 422, "content.prefix_is_locale"),
+        ] {
+            let uri = format!("/api/v1/kernel/settings/{name}");
+            let put = app.put(&uri).token("boss").json(json!({"value": value}));
+            let answer = put.send().await.unwrap();
+            assert_eq!(answer.status_code().as_u16(), status, "{name}: {}", answer.text());
+            assert_eq!(answer.json()["code"], code);
+        }
+
+        // Hai cài đặt trùng nhau có từ trước: không dùng, và nói vì sao.
+        stored(&app, "boss", "content.tag_prefix", "/bai-viet").await;
         let (_, all) = call(&app, "GET", "/addresses", "boss", None).await;
         let own = &all["data"]["websites"][0];
         assert_eq!((&own["site"], &own["tag_prefix"]), (&Value::Null, &json!("/the")), "{all}");
@@ -670,6 +682,62 @@ async fn dia_chi_cu_o_nut_khac_nhuong_khi_khong_con_ai_dung() {
         assert_eq!(rename(&app, "north", &own, "vi", "ba-bac").await, StatusCode::CONFLICT);
         assert_eq!(at(&app, "&site=a", "/chuyen-muc/ba").await, "term:ba");
         assert_eq!(at(&app, "&site=b", "/chuyen-muc/ba").await, "301 /chuyen-muc/ba-moi");
+    })
+    .await
+    .unwrap();
+}
+
+/// Lưu cài đặt mà tiền tố rơi đúng trang đang đăng thì bị từ chối, ở cả khách lẫn website; bỏ một cài đặt cũng được kiểm như đặt. Chỗ sai có từ
+/// trước thì không cản việc sửa chỗ khác.
+#[tokio::test]
+async fn luu_tien_to_dung_trang_dang_dang_thi_bi_tu_choi() {
+    TestDatabase::run(async |test| {
+        let (app, tree) = app(test).await;
+        two_sites(&app, &tree, json!({})).await;
+        for (who, org, slug) in [("boss", tree.root, "tin"), ("south", tree.b, "chuyen")] {
+            let page = id(&entry(&app, who, Some(org), "page", slug, slug).await);
+            publish(&app, who, &page).await;
+        }
+        let save = async |name: &str, value: Value| {
+            let uri = format!("/api/v1/kernel/settings/{name}");
+            let put = app.put(&uri).token("boss").json(json!({"value": value}));
+            let answer = put.send().await.unwrap();
+            let status = answer.status_code().as_u16();
+            (status, if status < 300 { Value::Null } else { answer.json()["code"].clone() })
+        };
+        let sites = |of_a: Value, of_b: Value| {
+            let site = |org: OrgId, more: &Value| {
+                let mut site = json!({"org_id": org.as_uuid()});
+                site.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+                site
+            };
+            json!(json!({"a": site(tree.a, &of_a), "b": site(tree.b, &of_b)}).to_string())
+        };
+        let page = (409, json!("content.prefix_is_page"));
+        assert_eq!(save("content.post_prefix", json!("/tin")).await, page);
+        let tin = json!({"post_prefix": "/tin"});
+        assert_eq!(save("content.sites", sites(tin, json!({}))).await, page);
+        // Trang của nhánh B không vướng website của nhánh A.
+        let own = json!({"post_prefix": "/chuyen"});
+        assert_eq!(save("content.sites", sites(json!({}), own.clone())).await, page);
+        assert_eq!(save("content.sites", sites(own, json!({}))).await.0, 200);
+        let (_, all) = call(&app, "GET", "/addresses", "boss", None).await;
+        assert_eq!(
+            all["data"]["websites"][0]["post_prefix"], "/bai-viet",
+            "lệnh hỏng không lưu gì"
+        );
+
+        // Bộ sai có từ trước (trang đang đăng ở đúng tiền tố thẻ) không cản cài đặt khác, và sửa được.
+        stored(&app, "boss", "content.tag_prefix", "/tin").await;
+        assert_eq!(save("content.category_prefix", json!("/muc")).await.0, 200);
+        assert_eq!(save("content.post_prefix", json!("/muc")).await.1, "content.prefix_duplicate");
+        assert_eq!(save("content.tag_prefix", json!("/nhan")).await.0, 200);
+
+        // Bỏ một cài đặt là quay về giá trị của chương trình: đụng thì cũng từ chối.
+        assert_eq!(save("content.post_prefix", json!("/chuyen-muc")).await.0, 200);
+        let uri = "/api/v1/kernel/settings/content.category_prefix";
+        let answer = app.delete(uri).token("boss").send().await.unwrap();
+        assert_eq!(answer.json()["code"], "content.prefix_duplicate", "{}", answer.text());
     })
     .await
     .unwrap();

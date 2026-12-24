@@ -52,7 +52,7 @@ impl ProductService {
         let variants = Variant::PRODUCT_ID.eq(id);
         transaction.trash::<Variant>(by).filter(variants).exec().await?;
         let event = ProductDeleted(Change::deleted(full.snapshot()));
-        let (subject, actor) = (product_subject(id), Actor::from(principal));
+        let (subject, actor) = (product_subject(id), modules_common::caller::actor(principal));
         self.outbox.record(&transaction, tenant, actor, subject, &event).await?;
         closing::queue_product(&transaction, tenant, id).await?;
         transaction.commit().await?;
@@ -71,7 +71,9 @@ impl ProductService {
         let attempt = || self.restore_once(tenant, principal, id);
         match tenant.db().write_with_retry(attempt).await? {
             Ok(full) => {
-                self.images.settle_product_now(tenant, Actor::from(principal), id).await;
+                self.images
+                    .settle_product_now(tenant, modules_common::caller::actor(principal), id)
+                    .await;
                 Ok(full)
             }
             Err(Clash::Codes(writing)) => Err(write::which_code(tenant, id, &writing).await),
@@ -130,7 +132,7 @@ impl ProductService {
             .exec()
             .await?;
         let event = ProductRestored(Change::created(full.snapshot()));
-        let (subject, actor) = (product_subject(id), Actor::from(principal));
+        let (subject, actor) = (product_subject(id), modules_common::caller::actor(principal));
         self.outbox.record(transaction, tenant, actor, subject, &event).await?;
         closing::queue_product(transaction, tenant, id).await?;
         Ok(())
@@ -145,7 +147,7 @@ impl ProductService {
     ) -> Result<(), Error> {
         let transaction = tenant.db().begin_write().await?;
         let full = trashed(&transaction, principal, id).await?;
-        let actor = Actor::from(principal);
+        let actor = modules_common::caller::actor(principal);
         self.erase(&transaction, tenant, actor, vec![full]).await?;
         transaction.commit().await?;
         self.images.settle_product_now(tenant, actor, id).await;

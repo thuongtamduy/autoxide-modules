@@ -7,12 +7,13 @@ use std::collections::BTreeMap;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Col, Cond, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Actor, Event, Outbox};
+use autoxide_kernel::event::{Event, Outbox};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
 use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
 use content::api::{TakedownRequest, check_erase_reason, check_lift, ensure_lift_basis};
+use modules_common::caller;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -262,7 +263,7 @@ impl RestrictionService {
             received_at: input.received_at,
             due_at: input.due_at,
             restricted_by: principal.user_id(),
-            restricted_by_kind: principal.actor_kind().as_str().to_owned(),
+            restricted_by_kind: caller::kind(principal).as_str().to_owned(),
             created_at: now,
             name: locked.name(&shop),
             slugs: to_json(&slugs)?,
@@ -338,7 +339,7 @@ impl RestrictionService {
             .update::<Restriction>()
             .set(Restriction::LIFTED_AT, Some(Timestamp::now()))
             .set(Restriction::LIFTED_BY, Some(principal.user_id()))
-            .set(Restriction::LIFTED_BY_KIND, Some(principal.actor_kind().as_str().to_owned()))
+            .set(Restriction::LIFTED_BY_KIND, Some(caller::kind(principal).as_str().to_owned()))
             .set(Restriction::LIFT_REASON, Some(reason))
             .set(Restriction::LIFT_BASIS, basis)
             .filter(Restriction::ID.eq(id))
@@ -399,7 +400,7 @@ impl RestrictionService {
             kept.iter().flat_map(|json| holders_in_evidence(json)).collect(),
         )
         .await?;
-        let kind = principal.actor_kind().as_str().to_owned();
+        let kind = caller::kind(principal).as_str().to_owned();
         let after = transaction
             .update::<Restriction>()
             .set(Restriction::NAME, String::new())
@@ -491,7 +492,9 @@ impl RestrictionService {
         event: &E,
     ) -> Result<(), Error> {
         let subject = Some(format!("catalog.{}:{}", target.kind().as_str(), target.id()));
-        self.outbox.record(transaction, tenant, Actor::from(principal), subject, event).await
+        self.outbox
+            .record(transaction, tenant, modules_common::caller::actor(principal), subject, event)
+            .await
     }
 
     /// Đóng hay mở ảnh theo tình trạng mới; trả ảnh nào trong `pictures` vẫn mở được dù thứ đó đã bị ẩn ở mọi nơi (`whole`): bản ghi khác còn
@@ -504,7 +507,7 @@ impl RestrictionService {
         pictures: Vec<Uuid>,
         whole: bool,
     ) -> Vec<(Uuid, String)> {
-        let actor = Actor::from(principal);
+        let actor = modules_common::caller::actor(principal);
         let stopped = match target {
             Target::Product(id) => self.images.settle_product_now(tenant, actor, id).await,
             Target::Category(id) => {

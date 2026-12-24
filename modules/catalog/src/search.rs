@@ -1,5 +1,5 @@
 //! Tìm sản phẩm ở website: tên, tóm tắt, thương hiệu, SKU, mã vạch, và từ đồng nghĩa người bán khai. Dùng bộ tìm của core
-//! (`autoxide_kernel::unstable::search`): có dấu hay không đều ra, mỗi từ gõ là đầu một từ của sản phẩm (`da lat` ra `Đà Lạt`), hai database cùng
+//! (`autoxide_kernel::search`): có dấu hay không đều ra, mỗi từ gõ là đầu một từ của sản phẩm (`da lat` ra `Đà Lạt`), hai database cùng
 //! kết quả.
 //!
 //! Mọi thứ tìm được nằm trong một cột của dòng chữ (`catalog_product_text.search_folded`), ghi cùng transaction với thứ nó chép ([`sync`]). Tên
@@ -25,8 +25,8 @@ use autoxide_kernel::db::{Cond, Queries as _, RecordInfo, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
 use autoxide_kernel::module::{Manifest, StartContext};
+use autoxide_kernel::search::{TextSearch, word_key};
 use autoxide_kernel::tenancy::{TenantContext, root_of};
-use autoxide_kernel::unstable::search::{TextSearch, word_key};
 use uuid::Uuid;
 
 use self::synonyms::Synonyms;

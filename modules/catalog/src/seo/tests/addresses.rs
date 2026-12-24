@@ -4,7 +4,7 @@ use autoxide_testkit::TestDatabase;
 use autoxide_testkit::http::StatusCode;
 use serde_json::json;
 
-use super::{at, at_site, deliver, setting};
+use super::{at, at_site, deliver, setting, stored};
 use crate::tests::{Tree, app, id, ok, on_sale, pan, public, refused, simple};
 
 #[tokio::test]
@@ -59,22 +59,28 @@ async fn ba_tang_va_cho_trung() {
         deliver(&app).await;
         assert_eq!(setting(&app, "catalog.product_prefix", "/hang").await, StatusCode::OK);
         let own = json!({"a": {"product_prefix": "/p"}, "b": {"product_prefix": "/loai"}});
-        assert_eq!(setting(&app, "catalog.sites", &own.to_string()).await, StatusCode::OK);
+        // Website B đặt trùng chuyên mục bài viết của nó: từ chối lúc lưu. Đã có sẵn từ trước thì vẫn phải chạy được.
+        let refused_now = setting(&app, "catalog.sites", &own.to_string()).await;
+        assert_eq!(refused_now, StatusCode::UNPROCESSABLE_ENTITY);
+        stored(&app, "catalog.sites", Some(&own.to_string())).await;
         assert_eq!(at(&app, "/hang/ao").await, "product");
         assert_eq!(at_site(&app, "/p/ao", "&site=a").await, "product");
         assert_eq!(at_site(&app, "/san-pham/ao", "&site=a").await, "301 /p/ao");
-        // Website B đặt trùng chuyên mục bài viết của nó: bỏ phần tự đặt, theo khách, và nói ra chỗ sai.
+        // Bỏ phần tự đặt của website B, theo khách, và nói ra chỗ sai.
         assert_eq!(at_site(&app, "/hang/ao", "&site=b").await, "product");
         let list = ok(&app, "GET", "/addresses", None).await;
         assert_eq!(list["websites"][2]["problems"][0]["code"], "catalog.prefix_in_content");
         assert_eq!(list["websites"][1]["product_prefix"], "/p");
         assert_eq!(list["websites"][1]["problems"], json!([]));
 
-        // Từng giá trị sai dạng bị từ chối lúc lưu; trùng giữa hai cài đặt thì `check` nói trước.
+        // Từng giá trị sai dạng bị từ chối lúc lưu; trùng giữa hai cài đặt cũng vậy, và `check` nói trước.
         for (name, wrong) in [
             ("catalog.product_prefix", "/"),
             ("catalog.brand_prefix", "Thương hiệu"),
             ("catalog.sites", r#"{"a": {"product_prefix": "/p", "brand_prefix": "/p"}}"#),
+            ("catalog.product_prefix", "/danh-muc"),
+            ("catalog.product_prefix", "/en/x"),
+            ("catalog.brand_prefix", "/bai-viet"),
         ] {
             assert_eq!(setting(&app, name, wrong).await, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
         }

@@ -17,7 +17,7 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Actor, Change, Outbox};
+use autoxide_kernel::event::{Change, Outbox};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{TimeUnit, Timestamp};
@@ -297,7 +297,13 @@ impl BannerService {
         transaction.insert(banner.clone()).exec().await?;
         let event = BannerCreated(Change::created(snapshot(&placement, &banner)));
         self.outbox
-            .record(&transaction, tenant, Actor::from(principal), subject(id), &event)
+            .record(
+                &transaction,
+                tenant,
+                modules_common::caller::actor(principal),
+                subject(id),
+                &event,
+            )
             .await?;
         transaction.commit().await?;
         tracing::info!(banner_id = %id, placement_id = %placement.id, "content banner created");
@@ -439,7 +445,13 @@ impl BannerService {
             snapshot(&placement, &after),
         ));
         self.outbox
-            .record(&transaction, tenant, Actor::from(principal), subject(id), &event)
+            .record(
+                &transaction,
+                tenant,
+                modules_common::caller::actor(principal),
+                subject(id),
+                &event,
+            )
             .await?;
         transaction.commit().await?;
         Ok(after)
@@ -481,7 +493,13 @@ impl BannerService {
         transaction.delete::<Banner>().filter(Banner::ID.eq(id)).exec().await?;
         let event = BannerDeleted(Change::deleted(snapshot(&placement, &before)));
         self.outbox
-            .record(&transaction, tenant, Actor::from(principal), subject(id), &event)
+            .record(
+                &transaction,
+                tenant,
+                modules_common::caller::actor(principal),
+                subject(id),
+                &event,
+            )
             .await?;
         transaction.commit().await?;
         tracing::info!(banner_id = %id, "content banner deleted");
@@ -582,7 +600,7 @@ impl BannerService {
             .record(
                 &transaction,
                 tenant,
-                Actor::from(principal),
+                modules_common::caller::actor(principal),
                 placements::subject(placement.id),
                 &event,
             )

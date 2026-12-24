@@ -565,8 +565,8 @@ async fn danh_sach_theo_do_sau_quyen() {
     .unwrap();
 }
 
-/// Agent hiện lại nội dung hay xoá chứng cứ qua REST thì chờ người duyệt; phiên bản nằm trong địa chỉ để lần duyệt chỉ dùng
-/// được cho đúng bản đã xin.
+/// Agent hiện lại nội dung hay xoá chứng cứ qua REST thì chờ người duyệt; gỡ ẩn thì phải nêu đúng phiên bản mục (`If-Match`), vì lần duyệt
+/// chỉ dùng được cho bản đó.
 #[tokio::test]
 async fn agent_go_an_qua_rest_phai_cho_duyet() {
     TestDatabase::run(async |test| {
@@ -575,31 +575,30 @@ async fn agent_go_an_qua_rest_phai_cho_duyet() {
         let post = live_post(&app, "ada", "bai").await;
         let restriction = restrict(&app, "bot", &post).await;
         let entry = call(&app, "GET", &format!("/entries/{post}"), "ada", None).await.1;
-        let version = entry["data"]["version"].as_str().unwrap();
+        let version = format!("\"{}\"", entry["data"]["version"].as_str().unwrap());
         let one = format!("/restrictions/{restriction}");
         for (action, body) in [
             ("lift", because()),
             ("lift-and-publish", because()),
             ("erase-content", Some(json!({"erase_reason": "x"}))),
         ] {
-            // Xoá bản gốc thì không: nó không đổi từ lúc ẩn nên không có phiên bản để gắn.
-            let query = if action.starts_with("lift") {
-                format!("?version={version}")
-            } else {
-                String::new()
+            let send = async |version: &str| {
+                let uri = format!("/api/v1/content{one}/{action}");
+                let request = app.post(&uri).token("bot").header("if-match", version);
+                request.json(body.clone().unwrap()).send().await.unwrap()
             };
-            let uri = format!("{one}/{action}{query}");
-            let (status, answer) = call(&app, "POST", &uri, "bot", body).await;
-            assert_eq!(status, StatusCode::ACCEPTED, "{action}: {answer}");
+            // Xoá bản gốc thì không có phiên bản để gắn: nó không đổi từ lúc ẩn.
+            if action.starts_with("lift") {
+                let any = send("*").await;
+                assert_eq!(any.status_code().as_u16(), 428, "{action}: {}", any.text());
+            }
+            let answer = send(&version).await;
+            assert_eq!(answer.status_code(), StatusCode::ACCEPTED, "{action}: {}", answer.text());
         }
         assert_eq!(resolve(&app, "/bai-viet/bai").await.0.as_u16(), 451);
         let kept = call(&app, "GET", &one, "ada", None).await.1;
         assert_eq!(kept["data"]["content"]["title"], "Bài bai");
-        // Người gọi cũng nêu phiên bản được; phiên bản cũ thì 412.
-        let old = refused(&app, "POST", &format!("{one}/lift?version=1"), "ada", because()).await;
-        assert_eq!(old.0, 412);
-        let now = format!("{one}/lift?version={version}");
-        assert_eq!(refused(&app, "POST", &now, "ada", because()).await.0, 200);
+        assert_eq!(refused(&app, "POST", &format!("{one}/lift"), "ada", because()).await.0, 200);
     })
     .await
     .unwrap();
@@ -671,22 +670,22 @@ async fn lan_duyet_gan_voi_phien_ban() {
         let post = live_post(&app, "ada", "bai").await;
         let restriction = restrict(&app, "ada", &post).await;
         let entry = format!("/entries/{post}");
-        // Xin, được duyệt; trả địa chỉ và id lần duyệt để gửi lại.
+        let uri = format!("/api/v1/content/restrictions/{restriction}/lift");
+        // Xin, được duyệt; trả phiên bản và id lần duyệt để gửi lại.
         let approved = async || {
             let read = call(&app, "GET", &entry, "ada", None).await.1;
-            let version = read["data"]["version"].as_str().unwrap().to_owned();
-            let uri = format!("/api/v1/content/restrictions/{restriction}/lift?version={version}");
-            let asked = app.post(&uri).token("bot").header("if-match", "*");
+            let version = format!("\"{}\"", read["data"]["version"].as_str().unwrap());
+            let asked = app.post(&uri).token("bot").header("if-match", &version);
             let asked = asked.json(because().unwrap()).send().await.unwrap();
             assert_eq!(asked.status_code(), StatusCode::ACCEPTED, "{}", asked.text());
             let approval = asked.json()["data"]["id"].as_str().unwrap().to_owned();
             let decide = format!("/api/v1/kernel/approvals/{approval}/approve");
             let decided = app.post(&decide).token("ada").send().await.unwrap();
             assert_eq!(decided.status_code(), StatusCode::OK, "{}", decided.text());
-            (uri, approval)
+            (version, approval)
         };
-        let again = async |(uri, approval): (String, String)| {
-            let request = app.post(&uri).token("bot").header("if-match", "*");
+        let again = async |(version, approval): (String, String)| {
+            let request = app.post(&uri).token("bot").header("if-match", &version);
             let request = request.header("autoxide-approval", &approval);
             let answer = request.json(because().unwrap()).send().await.unwrap();
             (answer.status_code().as_u16(), answer.text())

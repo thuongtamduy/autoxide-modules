@@ -49,8 +49,7 @@ async fn gia_hen_gio_di_theo_hang() {
         let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
         app.users().set("north", boss().in_tenant(north.id()));
         let settle = async || {
-            let dispatcher = app.modules().dispatcher().unwrap();
-            while dispatcher.run_once().await.unwrap() > 0 {}
+            while app.deliver_events().await.unwrap() > 0 {}
             while app.run_jobs().await.unwrap() > 0 {}
         };
         settle().await;

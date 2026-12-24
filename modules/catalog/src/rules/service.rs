@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Col, Cond, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Actor, Change, Event, Outbox};
+use autoxide_kernel::event::{Change, Event, Outbox};
 use autoxide_kernel::job::JobQueue;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
@@ -391,7 +391,7 @@ impl RuleService {
         subject: String,
         event: &E,
     ) -> Result<(), Error> {
-        let actor = Actor::from(principal);
+        let actor = modules_common::caller::actor(principal);
         self.outbox.record(transaction, tenant, actor, Some(subject), event).await
     }
 }

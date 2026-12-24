@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Cond, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Actor, Change, Outbox};
+use autoxide_kernel::event::{Change, Outbox};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
@@ -404,7 +404,7 @@ pub(crate) async fn record<E: autoxide_kernel::event::Event>(
         .record(
             transaction,
             writer.tenant,
-            Actor::from(writer.principal),
+            modules_common::caller::actor(writer.principal),
             redirects::subject(id),
             event,
         )

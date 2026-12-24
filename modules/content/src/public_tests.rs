@@ -13,6 +13,7 @@ use crate::addresses::AddressBook;
 use crate::public::PublicService;
 use crate::public_resolve::{Moved, Resolved};
 use crate::redirects::RedirectService;
+use crate::support_tests::stored;
 
 pub(crate) const PUBLISHER: [&str; 5] =
     ["content.read", "content.write", "content.delete", "content.publish", "content.manage"];
@@ -313,7 +314,7 @@ async fn chuyen_huong_va_da_go() {
     .unwrap();
 }
 
-/// Khách đặt tiền tố `/blog` khi đã có trang `/blog` (core không chặn được lúc lưu): trang con `/blog/x` và bài viết `x` trùng địa
+/// Tiền tố `/blog` nằm đúng trang `/blog` đang đăng (lúc lưu thì bị từ chối; ở đây như đã có từ trước): trang con `/blog/x` và bài viết `x` trùng địa
 /// chỉ đầy đủ thì trang thắng (như chuyển hướng `site` thắng `post`); trang `/blog` vẫn là trang.
 #[tokio::test]
 async fn trang_thang_bai_viet_trung_dia_chi() {
@@ -326,7 +327,8 @@ async fn trang_thang_bai_viet_trung_dia_chi() {
         let post = published(&app, "post", "vi", "Bài X", "x").await;
         let uri = "/api/v1/kernel/settings/content.post_prefix";
         let set = app.put(uri).token("ada").json(json!({"value": "/blog"})).send().await.unwrap();
-        assert_eq!(set.status_code(), StatusCode::OK, "{}", set.text());
+        assert_eq!(set.status_code(), StatusCode::CONFLICT, "{}", set.text());
+        stored(&app, "ada", "content.post_prefix", "/blog").await;
         let (_, found) = resolve(&app, "vi", "/blog/x").await;
         assert_eq!(found["data"]["entry"]["id"], post.as_str());
         // Trang con mới ở dưới tiền tố bị từ chối; trang có từ trước (ở đây: đổi tiền tố đi rồi về) thì vẫn thắng.
@@ -339,7 +341,7 @@ async fn trang_thang_bai_viet_trung_dia_chi() {
         let child = created["data"]["id"].as_str().unwrap().to_owned();
         patch(&app, &child, json!({"slug": "x"})).await;
         act(&app, &child, "publish").await;
-        app.put(uri).token("ada").json(json!({"value": "/blog"})).send().await.unwrap();
+        stored(&app, "ada", "content.post_prefix", "/blog").await;
         let (_, found) = resolve(&app, "vi", "/blog/x").await;
         assert_eq!(found["data"]["entry"]["id"], child.as_str());
         let (_, found) = resolve(&app, "vi", "/blog").await;

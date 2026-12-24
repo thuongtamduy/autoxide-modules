@@ -14,12 +14,11 @@ use autoxide_kernel::response::{Data, Problem};
 use autoxide_kernel::routes;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
-use autoxide_kernel::version::{IfMatch, Tagged, changed};
+use autoxide_kernel::version::{IfMatch, Tagged};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::ai_label::via_tool;
 use crate::api::TakedownRequest;
 use crate::api::TakedownSource as Source;
 use crate::http::version;
@@ -112,50 +111,22 @@ pub(crate) struct LiftRestrictionRequest {
     lift_basis: Option<String>,
 }
 
-/// The version of the entry an approval covers.
-#[derive(Debug, Deserialize, Params)]
-#[into_params(parameter_in = Query)]
-pub(crate) struct EntryVersionQuery {
-    /// The `version` of the entry you read, the same as in `If-Match`. Required for an AI agent: the approval of a person
-    /// covers this version only, so changing the entry after the approval stops the call.
-    version: Option<String>,
-}
-
-/// Phiên bản mục được hiện lại. Yêu cầu duyệt của agent gắn với địa chỉ request (core không gắn `If-Match`), nên phiên bản phải
-/// nằm trong địa chỉ: không thì agent xin duyệt bản nháp A, sửa thành B rồi dùng lại lần duyệt đó.
-fn version_to_show(
-    principal: &Principal,
-    if_match: IfMatch,
-    query: &EntryVersionQuery,
-) -> Result<Option<Timestamp>, Error> {
-    let expected = if_match.required()?;
-    let Some(version) = &query.version else {
-        if principal.actor_kind() != ActorKind::Agent {
-            return Ok(expected);
-        }
-        return Err(Error::validation(vec![FieldError::new(
-            "version",
-            "required",
-            "must be the version of the entry to show again",
-        )]));
-    };
-    match IfMatch::from_value(version) {
-        IfMatch::Version(version) if expected.is_none_or(|expected| expected == version) => {
-            Ok(Some(version))
-        }
-        _ => Err(changed()),
-    }
-}
-
-/// Như [`version_to_show`] cho tool MCP: agent phải nêu đúng phiên bản, không nhận `*`. Core đã từ chối agent trước khi tới đây
-/// (`requires_approval_for_agent`); giữ điều kiện này để tool không lỏng hơn REST nếu core cho duyệt ngay qua MCP.
+/// Phiên bản mục được hiện lại, ở tool MCP: agent phải nêu đúng phiên bản, không nhận `*`. Core đã từ chối agent trước khi tới đây
+/// (`requires_approval_for_agent`); giữ điều kiện này để tool không lỏng hơn REST nếu core cho duyệt ngay qua MCP. Ở REST thì core tự
+/// gắn lần duyệt với `If-Match`.
 fn version_to_show_by_tool(
     principal: &Principal,
     version: &str,
 ) -> Result<Option<Timestamp>, Error> {
     let expected = expected_version(version)?;
-    let named = EntryVersionQuery { version: expected.map(|_| version.to_owned()) };
-    version_to_show(principal, IfMatch::from_value(version), &named)
+    if expected.is_none() && principal.actor_kind() == ActorKind::Agent {
+        return Err(Error::validation(vec![FieldError::new(
+            "version",
+            "required",
+            "must be the version of the entry to show again",
+        )]));
+    }
+    Ok(expected)
 }
 
 /// Why the original content is erased.
@@ -268,7 +239,7 @@ pub(crate) struct RestrictedEntryResponse {
     /// the law too.
     visible_translations: Vec<VisibleTranslationResponse>,
     /// After hiding an entry: its pictures that anyone with the address can still open, because another entry or record shows
-    /// the same file, or because the file belongs to someone else and was never attached to the entry. Those that break the
+    /// the same file, or because the file is a public one of someone else, which the entry only borrows. Those that break the
     /// law too: hide the other entry, or make the file private (`DELETE /files/{file_id}/public`).
     visible_images: Vec<VisibleImageResponse>,
 }
@@ -391,14 +362,14 @@ async fn restrict_entry(
 /// Requires `content.restrictions.lift`, `content.read` and `If-Match` with the version of the ENTRY. With no other
 /// restriction left, readers see the same published version again; to show a corrected version instead, use
 /// `POST /restrictions/{id}/lift-and-publish`. An entry that was taken down meanwhile stays a draft. Works while the
-/// tenant is read-only. An AI agent waits for a person's approval and must send `version`, or the approved call is refused.
+/// tenant is read-only. An AI agent waits for a person's approval, given for that version only.
 /// Sends `content.entry_restriction_lifted`.
 #[endpoint(
     post,
     path = "/restrictions/{id}/lift",
     permission = "content.restrictions.lift",
     approval = "agent",
-    params(("id" = Uuid, Path, description = "Id of the restriction."), ("If-Match" = String, Header, description = "The `ETag` of the entry (`*`: whatever the version). Missing: `428`; someone changed the entry since: `412`."), EntryVersionQuery),
+    params(("id" = Uuid, Path, description = "Id of the restriction."), ("If-Match" = String, Header, description = "The `ETag` of the entry (`*`: whatever the version). Missing: `428`; someone changed the entry since: `412`.")),
     request_body = LiftRestrictionRequest,
     responses(
         (status = 200, description = "The lifted restriction; the `ETag` is the new version of the entry.", body = Data<RestrictedEntryResponse>, etag),
@@ -414,12 +385,11 @@ async fn lift_restriction(
     tenant: TenantContext,
     principal: Principal,
     Path(id): Path<Uuid>,
-    Query(version): Query<EntryVersionQuery>,
     if_match: IfMatch,
     ValidJson(input): ValidJson<LiftRestrictionRequest>,
 ) -> Result<Tagged<RestrictedEntryResponse>, Error> {
     may_read_and(&principal, &CONTENT_RESTRICTIONS_LIFT)?;
-    let expected = version_to_show(&principal, if_match, &version)?;
+    let expected = if_match.required()?;
     let lift = Lift { reason: input.lift_reason, basis: input.lift_basis, publish: false };
     let lifted = service.lift_restriction(&tenant, &principal, id, lift, expected).await?;
     Ok(tagged(lifted))
@@ -429,14 +399,14 @@ async fn lift_restriction(
 ///
 /// Like `POST /restrictions/{id}/lift`, but the current draft replaces the published version in the same step, so readers
 /// never see the old one again. Requires `content.publish` as well, and follows every rule of
-/// `POST /entries/{id}/publish`. An AI agent waits for a person's approval and must send `version`, or the approved call is
-/// refused. Sends `content.entry_restriction_lifted` and `content.entry_published`.
+/// `POST /entries/{id}/publish`. An AI agent waits for a person's approval, given for that version only.
+/// Sends `content.entry_restriction_lifted` and `content.entry_published`.
 #[endpoint(
     post,
     path = "/restrictions/{id}/lift-and-publish",
     permission = "content.restrictions.lift",
     approval = "agent",
-    params(("id" = Uuid, Path, description = "Id of the restriction."), ("If-Match" = String, Header, description = "The `ETag` of the entry (`*`: whatever the version). Missing: `428`; someone changed the entry since: `412`."), EntryVersionQuery),
+    params(("id" = Uuid, Path, description = "Id of the restriction."), ("If-Match" = String, Header, description = "The `ETag` of the entry (`*`: whatever the version). Missing: `428`; someone changed the entry since: `412`.")),
     request_body = LiftRestrictionRequest,
     responses(
         (status = 200, description = "The lifted restriction; the `ETag` is the new version of the entry.", body = Data<RestrictedEntryResponse>, etag),
@@ -452,13 +422,12 @@ async fn lift_restriction_and_publish(
     tenant: TenantContext,
     principal: Principal,
     Path(id): Path<Uuid>,
-    Query(version): Query<EntryVersionQuery>,
     if_match: IfMatch,
     ValidJson(input): ValidJson<LiftRestrictionRequest>,
 ) -> Result<Tagged<RestrictedEntryResponse>, Error> {
     may_read_and(&principal, &CONTENT_RESTRICTIONS_LIFT)?;
     principal.may_attempt(&CONTENT_PUBLISH)?;
-    let expected = version_to_show(&principal, if_match, &version)?;
+    let expected = if_match.required()?;
     let lift = Lift { reason: input.lift_reason, basis: input.lift_basis, publish: true };
     let lifted = service.lift_restriction(&tenant, &principal, id, lift, expected).await?;
     Ok(tagged(lifted))
@@ -651,7 +620,6 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
              Give the legal `basis`. Translations are entries of their own: hide each one.",
             move |tenant: TenantContext, principal: Principal, input: RestrictEntryInput| {
                 let service = hide.clone();
-                let principal = via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let new = TakedownRequest {
@@ -681,7 +649,6 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: LiftRestrictionInput| {
                 let service = lift.clone();
                 let expected = version_to_show_by_tool(&principal, &input.version);
-                let principal = via_tool(principal);
                 async move {
                     let expected = expected?;
                     let lift =
@@ -704,7 +671,6 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: LiftRestrictionInput| {
                 let service = publish.clone();
                 let expected = version_to_show_by_tool(&principal, &input.version);
-                let principal = via_tool(principal);
                 async move {
                     let expected = expected?;
                     let lift =

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::comments::*;
-use super::kit::{Nodes, OrgNodes, stale};
+use super::kit::stale;
 use super::*;
 use crate::comments::entity::Comment;
 use crate::comments::service::Comments;
@@ -384,13 +384,10 @@ async fn nut_dang_khoa_van_go_duoc() {
 async fn ten_mien_cua_chi_nhanh_la_website_cua_chi_nhanh() {
     TestDatabase::run(async |test| {
         let a = OrgId::from_uuid(Uuid::now_v7());
-        let mut boss = ALL.to_vec();
-        boss.push("kernel.domains.manage");
         let app = builder(test)
-            .provide::<dyn OrgNodes>(Arc::new(Nodes))
             .domain("default", "www.test")
-            .domain("default", "a.test")
-            .user("boss", BOSS, &boss)
+            .domain_on("default", "a.test", a)
+            .user("boss", BOSS, &ALL)
             .build()
             .await
             .unwrap();
@@ -402,10 +399,6 @@ async fn ten_mien_cua_chi_nhanh_la_website_cua_chi_nhanh() {
         OrgTree::insert(&write, tenant, b, root, 8).await.unwrap();
         write.commit().await.unwrap();
         turn_on(&app, "boss").await;
-        let domains = ok(&app, "GET", "/kernel/domains", "boss", None).await;
-        let row = domains.as_array().unwrap().iter().find(|row| row["domain"] == "a.test").unwrap();
-        let uri = format!("/kernel/domains/{}", id(row));
-        ok(&app, "PATCH", &uri, "boss", Some(json!({"org_id": a.as_uuid()}))).await;
 
         let of_a = published(&app, "boss", "bai-a", Some(a.as_uuid())).await;
         let of_b = published(&app, "boss", "bai-b", Some(b.as_uuid())).await;

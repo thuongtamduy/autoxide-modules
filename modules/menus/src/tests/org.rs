@@ -42,20 +42,20 @@ pub(super) struct Tree {
 /// `north`: mọi quyền ở nhánh A; `south`: ở nhánh B; `boss`: cả khách, kèm sửa cài đặt theo khách. `cache`: giây giữ
 /// menu công khai trong tiến trình.
 async fn app(test: &TestDatabase, cache: &str) -> (TestApp, Tree) {
-    app_with(test, cache, |builder| builder).await
+    app_with(test, cache, |builder, _, _| builder).await
 }
 
-/// Như [`app`], `more` thêm phần của riêng test vào app trước khi dựng.
+/// Như [`app`], `more` thêm phần của riêng test vào app trước khi dựng (hai nút trao vào: `a`, `b`).
 pub(super) async fn app_with(
     test: &TestDatabase,
     cache: &str,
-    more: impl FnOnce(TestAppBuilder<'_>) -> TestAppBuilder<'_>,
+    more: impl FnOnce(TestAppBuilder<'_>, OrgId, OrgId) -> TestAppBuilder<'_>,
 ) -> (TestApp, Tree) {
     let org = || OrgId::from_uuid(Uuid::now_v7());
     let (a, b, a1) = (org(), org(), org());
     let grants: Vec<(&str, Scope)> = ALL.iter().map(|name| (*name, Scope::Subtree)).collect();
     let mut boss = ALL.to_vec();
-    boss.extend(["kernel.settings.manage", "kernel.domains.manage"]);
+    boss.push("kernel.settings.manage");
     let app = TestApp::builder(test)
         .setting("APP_MENUS_PUBLIC_CACHE_SECONDS", cache)
         .member("north", 1, a, &grants)
@@ -64,7 +64,7 @@ pub(super) async fn app_with(
         .member("reader", 4, a, &[("menus.read", Scope::Subtree)])
         .module(content::module())
         .module(crate::module());
-    let app = more(app).build().await.unwrap();
+    let app = more(app, a, b).build().await.unwrap();
     let tenant = app.default_tenant().id();
     let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
     let root = OrgTree::insert_root(&write, tenant).await.unwrap();
@@ -500,6 +500,30 @@ async fn dia_chi_theo_tien_to_cua_website() {
         }
         set(json!({"mot": {"org_id": org, "post_prefix": "/moi"}})).await;
         assert_eq!(hrefs("locale=vi&site=mot").await[0], "/moi/bai");
+    })
+    .await
+    .unwrap();
+}
+
+/// Ngôn ngữ mặc định khách tự đặt phải nằm trong danh sách ngôn ngữ: đổi cái nào làm hỏng cái kia thì bị từ chối, không lưu gì.
+#[tokio::test]
+async fn ngon_ngu_mac_dinh_phai_trong_danh_sach() {
+    TestDatabase::run(async |test| {
+        let (app, _) = app(test, "0").await;
+        let save = async |name: &str, value: &str| {
+            let uri = format!("/api/v1/kernel/settings/menus.{name}");
+            let put = app.put(&uri).token("boss").json(json!({"value": value}));
+            put.send().await.unwrap().status_code().as_u16()
+        };
+        assert_eq!(save("default_locale", "ja").await, 422);
+        assert_eq!(save("locales", "vi,ja").await, 200);
+        assert_eq!(save("default_locale", "ja").await, 200);
+        assert_eq!(save("locales", "vi,en").await, 422);
+        // Bỏ danh sách là quay về danh sách của chương trình, không có `ja`.
+        let gone = app.delete("/api/v1/kernel/settings/menus.locales").token("boss");
+        assert_eq!(gone.send().await.unwrap().status_code().as_u16(), 422);
+        assert_eq!(save("default_locale", "vi").await, 200);
+        assert_eq!(save("locales", "vi,en").await, 200);
     })
     .await
     .unwrap();

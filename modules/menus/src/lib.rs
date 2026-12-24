@@ -41,7 +41,7 @@ use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
 use autoxide_kernel::module::{Manifest, Module, StartContext};
-use autoxide_kernel::tenancy::Relocation;
+use autoxide_kernel::tenancy::{Relocation, SettingGuard};
 
 use crate::config::{Config, LocaleResolver};
 use crate::service::MenuService;
@@ -102,6 +102,7 @@ impl Module for MenusModule {
         // `context.kernel()?` trao một handle của kernel; kiểu service cần (`Outbox`) cho compiler biết handle nào.
         // Cài đặt theo khách do kernel công bố; thiếu (chương trình rút gọn) thì chỉ dùng cấu hình chung.
         let settings = context.require::<dyn autoxide_kernel::tenancy::TenantSettings>().ok();
+        context.contribute::<dyn SettingGuard>(Arc::new(self.config.clone()))?;
         let locales = LocaleResolver::new(self.config.clone(), settings);
         let cache = public_cache::PublicCache::new(self.config.public_cache_seconds);
         // `files` dùng "nếu có": thiếu thì menu công khai không có địa chỉ ảnh.

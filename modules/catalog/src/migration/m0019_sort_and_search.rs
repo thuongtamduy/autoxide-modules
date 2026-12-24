@@ -10,10 +10,9 @@ use autoxide_kernel::db::{MigrationDb, Queries as _, Record, TenantKey};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::migration::DataStep;
 use autoxide_kernel::migration::prelude::*;
+use autoxide_kernel::search::{create_text_index, drop_text_index, word_key};
 use autoxide_kernel::tenancy::TenantId;
 use autoxide_kernel::time::Timestamp;
-use autoxide_kernel::unstable::db::SqlQueries as _;
-use autoxide_kernel::unstable::search::{create_text_index, drop_text_index, word_key};
 use uuid::Uuid;
 
 use crate::entity;
@@ -185,6 +184,23 @@ struct PricePlan {
     created_at: Timestamp,
 }
 
+#[derive(Record)]
+#[record(table = "catalog_price_span", scope = tenant)]
+struct PriceSpan {
+    #[record(primary_key)]
+    id: Uuid,
+    tenant_id: TenantKey,
+    product_id: Uuid,
+    variant_id: Uuid,
+    org_id: Uuid,
+    at_home: bool,
+    whole: bool,
+    currency: String,
+    amount_minor: i64,
+    starts_at: Timestamp,
+    ends_at: Timestamp,
+}
+
 async fn products_after(db: &MigrationDb<'_>, after: Uuid) -> Result<Vec<Product>, Error> {
     let find = db.find::<Product>().with_deleted().filter(Product::ID.gt(after));
     find.order_asc(Product::ID).limit(BATCH).all().await
@@ -245,9 +261,8 @@ async fn fill(db: &MigrationDb<'_>, sold: &[Product], now: Timestamp) -> Result<
         let (prices, plans) = (prices.iter().collect::<Vec<_>>(), plans.iter().collect::<Vec<_>>());
         let of = (product.org_id, product.kind == "bundle");
         let chains = chains.get(&product.tenant_id.as_uuid()).unwrap_or(&none);
-        for key in price_spans::wanted(of, &prices, &plans, chains, now) {
-            insert(db, product, key).await?;
-        }
+        let wanted = price_spans::wanted(of, &prices, &plans, chains, now).into_iter();
+        db.insert_many(wanted.map(|key| span(product, key))).await?;
     }
     Ok(())
 }
@@ -291,27 +306,21 @@ impl From<PricePlan> for plans::PricePlan {
     }
 }
 
-/// Bước dữ liệu của core chỉ đọc và sửa được bằng record, chưa thêm dòng được: viết SQL.
-async fn insert(db: &MigrationDb<'_>, product: &Product, key: Key) -> Result<(), Error> {
+fn span(product: &Product, key: Key) -> PriceSpan {
     let (variant_id, whole, org_id, currency, starts_at, ends_at, amount_minor) = key;
-    let insert = "INSERT INTO catalog_price_span (id, tenant_id, product_id, variant_id, org_id, at_home, whole, currency, \
-                  amount_minor, starts_at, ends_at) VALUES (:id, :owner, :product, :variant, :org, :at_home, :whole, :currency, \
-                  :amount, :starts, :ends)";
-    db.sql(insert)
-        .bind("id", Uuid::now_v7())
-        .bind("owner", product.tenant_id.as_uuid())
-        .bind("product", product.id)
-        .bind("variant", variant_id)
-        .bind("org", org_id)
-        .bind("at_home", org_id == product.org_id)
-        .bind("whole", whole)
-        .bind("currency", currency)
-        .bind("amount", amount_minor)
-        .bind("starts", starts_at)
-        .bind("ends", ends_at)
-        .execute()
-        .await?;
-    Ok(())
+    PriceSpan {
+        id: Uuid::now_v7(),
+        tenant_id: product.tenant_id,
+        product_id: product.id,
+        variant_id,
+        org_id,
+        at_home: org_id == product.org_id,
+        whole,
+        currency,
+        amount_minor,
+        starts_at,
+        ends_at,
+    }
 }
 
 /// Khoá từ của mọi dòng chữ có sẵn, gồm cả dòng trong thùng rác. Tính trong Rust (bỏ dấu tiếng Việt), chạy lại cho cùng kết quả.

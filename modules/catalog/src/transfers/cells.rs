@@ -1,5 +1,5 @@
-//! Ô CSV: ghi file xuất (chặn công thức bảng tính) và đọc ô của file nhập (gỡ đúng dấu chặn đó, đọc số, đúng / sai,
-//! `mã|tên`). Đọc file CSV là việc của core (khung nhập của kernel); đây chỉ là chữ TRONG một ô.
+//! Ô CSV: ghi file xuất (chặn công thức bảng tính) và đọc ô của file nhập (gỡ dấu chặn, đọc số, đúng / sai, `mã|tên`). Đọc file CSV và gỡ
+//! dấu chặn ở đầu ô là việc của core (khung nhập của kernel); đây chỉ là chữ TRONG một ô.
 
 use autoxide_kernel::error::FieldError;
 
@@ -25,7 +25,7 @@ fn leads_with_tab(text: &str) -> bool {
     text.trim_start_matches('\'').starts_with(['\t', '\r'])
 }
 
-/// Thêm `'` trước mọi đoạn chạy được. Đảo ngược được bằng [`unguard`]: xuất rồi nhập lại không đổi chữ.
+/// Thêm `'` trước mọi đoạn chạy được. Khung nhập của core và [`unguard`] gỡ lại đúng các dấu này: xuất rồi nhập lại không đổi chữ.
 pub(super) fn guard(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     if leads_with_tab(text) {
@@ -40,17 +40,23 @@ pub(super) fn guard(text: &str) -> String {
     out
 }
 
-/// Bỏ đúng các dấu `'` mà [`guard`] thêm vào.
+/// Bỏ nốt các dấu `'` của [`guard`] mà khung nhập của core để lại: core chỉ gỡ MỘT dấu ở đầu ô, khi phần sau nó là công thức theo luật của core.
 pub(super) fn unguard(text: &str) -> String {
-    let text = match text.strip_prefix('\'') {
-        Some(rest) if leads_with_tab(rest) => rest,
-        _ => text,
-    };
-    let segments = text.split_inclusive(BREAKS).map(|segment| match segment.strip_prefix('\'') {
+    let segments = text.split_inclusive(BREAKS).enumerate();
+    let segments = segments.map(|(at, segment)| match segment.strip_prefix('\'') {
+        // Đầu ô mà core coi là công thức thì core đã gỡ dấu của nó rồi: dấu còn lại là chữ của người dùng.
+        Some(rest) if at == 0 && core_takes_off(rest) => segment,
         Some(rest) if runs(rest) => rest,
         _ => segment,
     });
     segments.collect()
+}
+
+/// Core có gỡ dấu `'` đứng trước `rest` ở đầu ô không. Hẹp hơn [`runs`]: core không nhìn qua dấu ngoặc kép.
+fn core_takes_off(rest: &str) -> bool {
+    let bare = rest.trim_start_matches('\'');
+    let blank = |c: char| c.is_whitespace() || matches!(c, '\u{200b}' | '\u{feff}');
+    bare.trim_start_matches(blank).starts_with(TRIGGERS)
 }
 
 /// Một dòng CSV (RFC 4180, CRLF): mọi ô qua [`guard`] rồi đặt trong ngoặc kép.
@@ -159,7 +165,15 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(guard(raw), written, "{raw:?}");
-            assert_eq!(unguard(written), raw, "{written:?}");
+            // Như khung nhập của core: gỡ một dấu ở đầu ô, cắt khoảng trắng.
+            let given = match written.strip_prefix('\'') {
+                Some(rest) if core_takes_off(rest) || leads_with_tab(rest) => rest,
+                _ => written,
+            };
+            // Chữ của sản phẩm luôn đã cắt khoảng trắng hai đầu, nên chỉ cần đúng tới đó.
+            if raw == raw.trim() {
+                assert_eq!(unguard(given.trim()), raw, "{written:?}");
+            }
         }
         let mut file = String::new();
         line(&mut file, &["=a", "say \"hi\""]);

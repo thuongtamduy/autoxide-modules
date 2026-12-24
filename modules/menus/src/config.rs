@@ -8,8 +8,11 @@ use std::sync::Arc;
 
 use crate::public_cache::{MAX_SECONDS, PUBLIC_CACHE_SECONDS};
 use autoxide_kernel::config::{ConfigReader, Invalid, Setting};
+use autoxide_kernel::db::TenantTx;
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::tenancy::{TenantContext, TenantSetting, TenantSettings};
+use autoxide_kernel::tenancy::{
+    ProposedSetting, SettingGuard, TenantContext, TenantSetting, TenantSettings,
+};
 use content::api::SiteAddresses;
 pub(crate) use modules_common::languages::canonical as canonical_locale;
 use modules_common::languages::{Languages, ListRule, TenantLanguages};
@@ -40,8 +43,8 @@ pub(crate) const TENANT_LOCALES: TenantSetting = TenantSetting::new(
 
 pub(crate) const TENANT_DEFAULT_LOCALE: TenantSetting = TenantSetting::new(
     "menus.default_locale",
-    "Language of the menu used when the requested language has no menu, e.g. `vi`. Should be one of this website's languages; \
-     when it is not, the first language of the list is used. When unset, the server's value is used.",
+    "Language of the menu used when the requested language has no menu, e.g. `vi`. Must be one of this website's languages \
+     (`menus.locales`). When unset, the server's value is used, or the first language of the list when that one is not in it.",
 )
 .checked(check_default_locale);
 
@@ -197,6 +200,39 @@ impl LocaleResolver {
         let languages =
             TENANT_LANGUAGES.of(settings.as_ref(), tenant, &self.config.server.languages).await?;
         Ok(languages.into())
+    }
+}
+
+/// Lúc lưu cài đặt: ngôn ngữ mặc định khách tự đặt phải nằm trong danh sách. Bộ lệch vì lý do khác (cấu hình của chương trình đổi) thì vẫn
+/// chịu được lúc chạy ([`Languages::new`]).
+#[autoxide_kernel::async_trait]
+impl SettingGuard for Config {
+    fn settings(&self) -> Vec<&'static str> {
+        tenant_settings().iter().map(TenantSetting::name).collect()
+    }
+
+    async fn check(
+        &self,
+        _: &TenantTx,
+        tenant: &TenantContext,
+        proposed: &ProposedSetting<'_>,
+    ) -> Result<(), Error> {
+        let (before, after) = modules_common::settings::around(proposed, &tenant_settings());
+        let server = &self.server.languages;
+        let unlisted = TENANT_LANGUAGES.unlisted_default(after.as_ref(), tenant, server).await?;
+        let known = TENANT_LANGUAGES.unlisted_default(before.as_ref(), tenant, server).await?;
+        match unlisted.filter(|locale| known.as_ref() != Some(locale)) {
+            Some(locale) => Err(Error::validation(vec![
+                FieldError::new(
+                    "value",
+                    "one_of",
+                    "the default language `{locale}` must be one of the languages: change the other of the settings \
+                     `menus.locales` and `menus.default_locale` first",
+                )
+                .with_param("locale", locale),
+            ])),
+            None => Ok(()),
+        }
     }
 }
 

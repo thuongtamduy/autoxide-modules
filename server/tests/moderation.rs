@@ -111,8 +111,7 @@ async fn made(app: &TestApp, uri: &str, body: Value) -> String {
 
 async fn settle(app: &TestApp) {
     loop {
-        let dispatcher = app.modules().dispatcher().unwrap();
-        while dispatcher.run_once().await.unwrap() > 0 {}
+        while app.deliver_events().await.unwrap() > 0 {}
         if app.run_jobs().await.unwrap() == 0 {
             return;
         }

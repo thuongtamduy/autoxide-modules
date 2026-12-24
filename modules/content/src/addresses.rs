@@ -6,8 +6,8 @@
 //!
 //! Ba tầng cho mỗi tiền tố: website (`content.sites`), không đặt thì khách (`content.post_prefix`…), không đặt thì cấu hình
 //! chung (`APP_CONTENT_POST_PREFIX`…). Bộ ba sai luật ([`Prefixes::problem`]) thì BỎ cả tầng đó, dùng tầng trên — như mọi giá trị
-//! cài đặt sai: website không bao giờ hỏng vì cài đặt. Core chỉ kiểm được từng giá trị một lúc lưu, nên bộ ba ghép từ nhiều cài
-//! đặt được báo ở `GET /addresses` và thử trước bằng `POST /addresses/check` (`addresses_view.rs`).
+//! cài đặt sai: website không bao giờ hỏng vì cài đặt. Lúc lưu thì `setting_guard.rs` từ chối bộ sai; bộ sai vì lý do khác được báo ở `GET /addresses`,
+//! và thử trước được bằng `POST /addresses/check` (`addresses_view.rs`).
 //!
 //! Database không lưu tiền tố: bài, chuyên mục, thẻ và chuyển hướng của chúng ghi địa chỉ SAU tiền tố (`/<slug>`) kèm phạm vi
 //! (`redirects::POSTS`…), nên đổi tiền tố không phải viết lại dòng nào. Địa chỉ dưới tiền tố cũ: `prefix_history.rs`.
@@ -61,7 +61,7 @@ pub(crate) const TENANT_POST_PREFIX: TenantSetting = TenantSetting::new(
      for none. Lowercase letters, digits and `-`, segments separated by `/`, at most 100 characters. A website can \
      have its own in `content.sites`. When unset, the server's value is used. Must differ from the prefixes of \
      categories and tags, from the languages of the website and from its pages: try it first with \
-     `POST /api/v1/content/addresses/check`; prefixes that clash are ignored. After a change, the old addresses \
+     `POST /api/v1/content/addresses/check`; prefixes that clash are refused. After a change, the old addresses \
      redirect to the new ones.",
 )
 .checked(check_post_prefix);

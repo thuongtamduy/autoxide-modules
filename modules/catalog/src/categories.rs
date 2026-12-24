@@ -11,7 +11,7 @@ use autoxide_kernel::db::{
     AcceptedBy, Col, Queries, Tenant, TenantKey, TenantTx, is_unique_violation,
 };
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Actor, Change, Event, Outbox};
+use autoxide_kernel::event::{Change, Event, Outbox};
 use autoxide_kernel::job::JobQueue;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
@@ -251,7 +251,9 @@ impl CategoryService {
             .await?;
         transaction.commit().await?;
         if changes.visible.is_some() {
-            self.images.settle_category_now(tenant, Actor::from(principal), id).await;
+            self.images
+                .settle_category_now(tenant, modules_common::caller::actor(principal), id)
+                .await;
         }
         Ok(after)
     }
@@ -324,7 +326,7 @@ impl CategoryService {
         let after = self.move_within(&transaction, tenant, principal, id, parent, expected).await?;
         self.recheck(&transaction, tenant).await?;
         transaction.commit().await?;
-        self.images.settle_category_now(tenant, Actor::from(principal), id).await;
+        self.images.settle_category_now(tenant, modules_common::caller::actor(principal), id).await;
         Ok(after)
     }
 
@@ -424,7 +426,7 @@ impl CategoryService {
         })
         .await?;
         transaction.commit().await?;
-        let actor = Actor::from(principal);
+        let actor = modules_common::caller::actor(principal);
         self.images.withdraw_now(tenant, actor, closing::CATEGORY_KIND, id).await;
         Ok(())
     }
@@ -475,7 +477,9 @@ impl CategoryService {
     ) -> Result<(), Error> {
         let subject = Some(format!("catalog.category:{}", category.category.id));
         let event = event(snapshot(category));
-        self.outbox.record(transaction, tenant, Actor::from(principal), subject, &event).await
+        self.outbox
+            .record(transaction, tenant, modules_common::caller::actor(principal), subject, &event)
+            .await
     }
 }
 

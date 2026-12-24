@@ -8,7 +8,7 @@ use autoxide_notifications::api::{Notification, Notifier, Recipient};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::kit::{Entitlements, Plan, SqlQueries as _, deliver};
+use super::kit::{SqlQueries as _, deliver};
 use super::newsletter::{ADA, Site, with_mailer};
 use super::*;
 use super::{comments, forms};
@@ -24,18 +24,15 @@ async fn settle(app: &TestApp) {
     }
 }
 
-/// (loại, quyền, nút) của từng tin, đã xếp. Một tin: gồm cả người có quyền từ nút trên. Nhiều tin: mỗi tin chỉ người được giao ở đúng nút, không thì
-/// người ở nút trên nhận một tin cho mỗi nút.
+/// (loại, quyền, nút) của tin DUY NHẤT đã gửi, đã xếp: bao nhiêu nút cũng một tin, nên người có quyền ở nút trên chỉ nhận một.
 fn told(notifier: &FakeNotifier) -> Vec<(String, String, Uuid)> {
-    let alone = notifier.sent().len() == 1;
-    let one = |one: Notification| match one.recipient {
-        Recipient::Holders(group) => {
-            assert!(group.inherited == alone && !group.below && !group.members);
-            (one.kind, group.permission, group.unit)
-        }
-        other => panic!("{other:?}"),
+    let sent = notifier.sent();
+    let [Notification { kind, recipient: Recipient::HoldersAcross(group), .. }] = &sent[..] else {
+        panic!("{sent:?}")
     };
-    let mut told: Vec<_> = notifier.sent().into_iter().map(one).collect();
+    assert!(group.inherited && !group.below && !group.members);
+    let one = |unit: Uuid| (kind.clone(), group.permission.clone(), unit);
+    let mut told: Vec<_> = group.units.iter().map(|share| one(share.unit)).collect();
     told.sort();
     told
 }
@@ -116,7 +113,7 @@ async fn bai_form_moi_gop_mot_tin_moi_gio() {
         settle(&app).await;
         assert_eq!(notifier.calls().len(), 0);
 
-        // Khung sau nữa vẫn báo được. Hai nút cùng có việc: mỗi nút một nhóm, thêm nút gốc trên chúng; nút thứ ba không có gì.
+        // Khung sau nữa vẫn báo được. Hai nút cùng có việc: vẫn một tin; nút thứ ba không có gì.
         let mut body = forms::contact("nam");
         body["org_id"] = json!(south.as_uuid());
         forms::make(&app, body).await;
@@ -126,7 +123,7 @@ async fn bai_form_moi_gop_mot_tin_moi_gio() {
         settle(&app).await;
         app.clock().advance(Duration::from_hours(2));
         settle(&app).await;
-        let units = [north.as_uuid(), south.as_uuid(), top.as_uuid()];
+        let units = [north.as_uuid(), south.as_uuid()];
         assert_eq!(told(&notifier), expected(kind, permission, &units));
     })
     .await
@@ -265,11 +262,12 @@ async fn khong_co_module_thong_bao_van_chay() {
 #[tokio::test]
 async fn khach_chi_doc_van_duoc_bao() {
     TestDatabase::run(async |test| {
-        let (notifier, plan) = (Arc::new(FakeNotifier::new()), Arc::new(Plan::default()));
+        let (notifier, plan) =
+            (Arc::new(FakeNotifier::new()), autoxide_testkit::FakePlans::default());
         let app = builder(test)
             .setting("AUTOXIDE_HTTP_CLIENT_IP_HEADER", "X-Forwarded-For")
             .setting("AUTOXIDE_HTTP_TRUSTED_PROXY_COUNT", "1")
-            .provide::<dyn Entitlements>(plan.clone())
+            .plans(&plan)
             .provide::<dyn Notifier>(notifier.clone())
             .tenant("a")
             .tenant("b")
@@ -283,7 +281,7 @@ async fn khach_chi_doc_van_duoc_bao() {
         let entry = comments::published(&app, "boss", "bai", None).await;
         comments::ready(&app, &a, "lan", comments::LAN, "Lan").await;
         comments::write(&app, "lan", &entry, "Chờ duyệt").await;
-        plan.lock();
+        plan.set_read_only(a.id(), true);
         settle(&app).await;
         app.clock().advance(Duration::from_hours(2));
         settle(&app).await;

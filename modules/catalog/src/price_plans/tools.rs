@@ -15,7 +15,6 @@ use uuid::Uuid;
 use super::changes::{NewPrice, NewPrices, PriceService};
 use super::dto::{PriceChangeResponse, PricePlanResponse, UnitPricesResponse};
 use super::lists::PriceFilter;
-use crate::ai_label::via_tool;
 use crate::permissions::{CATALOG_PRICES_WRITE, CATALOG_READ};
 
 /// A price for one variant.
@@ -95,7 +94,7 @@ pub(super) fn all(service: &Arc<PriceService>) -> Vec<Tool> {
                         ends_at: input.ends_at,
                         items: vec![item],
                     };
-                    let changed = service.change(&tenant, &via_tool(principal), new).await?.pop();
+                    let changed = service.change(&tenant, &principal, new).await?.pop();
                     let changed = changed.ok_or_else(|| Error::internal("no price was set"))?;
                     Ok::<_, Error>(PriceChangeResponse::from(changed))
                 }
@@ -128,7 +127,7 @@ pub(super) fn all(service: &Arc<PriceService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: StopPricePlanInput| {
                 let service = stop.clone();
                 async move {
-                    let stopped = service.stop(&tenant, &via_tool(principal), &[input.id]).await?.pop();
+                    let stopped = service.stop(&tenant, &principal, &[input.id]).await?.pop();
                     let stopped = stopped.ok_or_else(|| Error::internal("no price was stopped"))?;
                     Ok::<_, Error>(PricePlanResponse::from(stopped))
                 }

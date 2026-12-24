@@ -30,7 +30,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 moderation = { path = "../moderation", features = ["testing"] }
-# `unstable` (chỉ test): giao event tay (`TestApp::modules`), như `content`.
+# `unstable` (chỉ test): lùi / nâng migration, cấu hình giả, người phải xác nhận lại đăng nhập (`docs/DECISIONS.md`).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true
 

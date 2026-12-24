@@ -145,6 +145,25 @@ async fn khai_ngon_ngu_sai_bao_loi_ro() {
             let answer = app.put(uri).token("boss").json(body).send().await.unwrap();
             assert_eq!(answer.status_code(), StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
         }
+
+        // Lưu thẳng: cùng lỗi với thử trước, và ngôn ngữ mặc định của khách không ra ngoài danh sách được.
+        let save = async |name: &str, value: &str| {
+            let uri = format!("/api/v1/kernel/settings/{name}");
+            let put = app.put(&uri).token("boss").json(json!({"value": value}));
+            let answer = put.send().await.unwrap();
+            let status = answer.status_code().as_u16();
+            (status, if status < 300 { Value::Null } else { answer.json()["code"].clone() })
+        };
+        let japanese = json!({"a": {"org_id": org, "locales": ["en", "ja"]}}).to_string();
+        let refused = (422, json!("content.site_locale_not_enabled"));
+        assert_eq!(save("content.sites", &japanese).await, refused);
+        let refused = (422, json!("validation_failed"));
+        assert_eq!(save("content.default_locale", "ja").await, refused);
+        assert_eq!(save("content.default_locale", "vi").await.0, 200);
+        assert_eq!(save("content.locales", "en").await, refused);
+        assert_eq!(save("content.default_locale", "en").await.0, 200);
+        assert_eq!(save("content.locales", "en").await.0, 200);
+        assert_eq!(save("content.default_locale", "vi").await, refused);
     })
     .await
     .unwrap();

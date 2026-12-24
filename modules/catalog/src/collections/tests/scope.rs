@@ -156,8 +156,7 @@ async fn tach_gop_khach() {
 
         let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
         app.users().set("north", boss().in_tenant(north.id()));
-        let dispatcher = app.modules().dispatcher().unwrap();
-        while dispatcher.run_once().await.unwrap() > 0 {}
+        while app.deliver_events().await.unwrap() > 0 {}
         assert_eq!(ok_as(&app, "north", "GET", &uri(&set), None).await, set);
         assert_eq!(ok_as(&app, "north", "GET", &uri(&ruled), None).await, ruled);
         for (who, gone) in [("ada", &set), ("north", &stays)] {

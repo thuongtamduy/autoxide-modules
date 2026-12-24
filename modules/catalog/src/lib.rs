@@ -138,6 +138,8 @@ impl Module for CatalogModule {
             .relocation(relocation::relocation())
             // `menus` dùng "nếu có" (`optional`): kernel khởi động module này trước nó, dù khai theo thứ tự nào.
             .provides::<dyn api::Catalog>()
+            // "Nếu có": báo hàng bị ngừng bán. Khai ở đây thì kernel khởi động `notifications` trước module này.
+            .optional::<dyn autoxide_notifications::api::Notifier>()
             .records([
                 RecordInfo::of::<entity::Category>(),
                 RecordInfo::of::<entity::CategoryText>(),

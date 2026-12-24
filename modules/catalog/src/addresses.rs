@@ -3,7 +3,7 @@
 //! `<tiền tố>/<slug>`; ngôn ngữ mặc định của website không có tiền tố ngôn ngữ, ngôn ngữ khác thêm `/<mã>` đứng trước. Ba tầng
 //! cho mỗi tiền tố: website (`catalog.sites`, theo khoá của `content.sites`) → khách (`catalog.product_prefix`…) → chương trình
 //! (`APP_CATALOG_PRODUCT_PREFIX`…). Bộ ghép ra sai luật ([`Prefixes::problem`]) thì bỏ cả tầng đó, dùng tầng trên: website
-//! không hỏng vì cài đặt. Core chỉ kiểm từng giá trị lúc lưu, nên chỗ sai giữa hai cài đặt được báo ở `GET /addresses`.
+//! không hỏng vì cài đặt. Lúc lưu thì `seo/setting_guard.rs` từ chối bộ sai; bộ sai vì lý do khác được báo ở `GET /addresses`.
 //!
 //! Database không lưu tiền tố: đổi tiền tố không viết lại dòng nào, địa chỉ cũ chuyển hướng nhờ `seo/prefixes.rs`.
 
@@ -53,7 +53,7 @@ pub(crate) const TENANT_PRODUCT_PREFIX: TenantSetting = TenantSetting::new(
      Lowercase letters, digits and `-`, segments separated by `/`, at most 100 characters. A website can have its own \
      in `catalog.sites`. When unset, the server's value is used. Must differ from the prefixes of categories, \
      brands and collections, from those of `content` and from the languages: try it first with `POST /api/v1/catalog/addresses/check`; \
-     prefixes that clash are ignored. After a change, the old addresses redirect to the new ones.",
+     prefixes that clash are refused. After a change, the old addresses redirect to the new ones.",
 )
 .checked(|raw| prefix_value(raw).map(drop));
 

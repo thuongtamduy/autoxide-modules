@@ -30,7 +30,7 @@ The `type` of every `catalog.…` problem links to the row of its `code` here (`
 | <a id="catalog.collection_slug_taken"></a>`catalog.collection_slug_taken` | 409 | Slugs of collections are unique in one language. | Send another `slug`. |
 | <a id="catalog.digital_file_checking"></a>`catalog.digital_file_checking` | 409 | The virus scan of the file has not finished. | Try again in a few minutes. |
 | <a id="catalog.digital_file_not_found"></a>`catalog.digital_file_not_found` | 404 | The variant sells no such version of a file, or (for an order) the purchase does not include it. | List the files again (`GET …/digital-files`); an order offers only what `digital_downloads` gives. |
-| <a id="catalog.digital_file_unavailable"></a>`catalog.digital_file_unavailable` | 404 | The file was deleted in `files`, or the virus scan refused it. | Restore it from the trash of `files`, or add a good file as a new version. |
+| <a id="catalog.digital_file_unavailable"></a>`catalog.digital_file_unavailable` | 404 | The virus scan refused the file, or its content is gone from `files`. | Add a good file as a new version. |
 | <a id="catalog.digital_only"></a>`catalog.digital_only` | 409 | Files to download and terms for them are for the kind `digital`. | Send another product, or change its `kind` before it has been sold. |
 | <a id="catalog.document_confirmed"></a>`catalog.document_confirmed` | 409 | Products were sold on the strength of a confirmed document, so it stays on record. | Call `POST /documents/{id}/withdraw` instead; only a document nobody confirmed can be deleted. |
 | <a id="catalog.document_has_no_file"></a>`catalog.document_has_no_file` | 404 | The document was entered without a file. | Set `file_id` of the document first. |

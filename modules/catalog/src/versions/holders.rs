@@ -6,7 +6,7 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Actor, Event, EventInfo};
+use autoxide_kernel::event::{Event, EventInfo};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::entity::DocumentHolder;
 use super::read::VersionService;
 use crate::documents::entity::Document;
+use crate::documents::files::queue_holder_erased;
 use crate::documents::not_found;
 use crate::permissions::{CATALOG_DOCUMENTS_READ, CATALOG_DOCUMENTS_WRITE};
 use crate::rules::applied::today;
@@ -64,7 +65,11 @@ impl VersionService {
         let seen = principal.require_at(&transaction, &CATALOG_DOCUMENTS_READ, at).await;
         seen.map_err(|error| if scope::is_scope_error(&error) { hidden() } else { error })?;
         principal.require_at(&transaction, &CATALOG_DOCUMENTS_WRITE, at).await?;
-        let in_use = found.filter(|row| row.withdrawn_on.is_none_or(|gone| today() < gone));
+        let withdrawn = |row: &Document| row.withdrawn_on.is_some_and(|gone| gone <= today());
+        let (over, in_use) = match found {
+            Some(row) if withdrawn(&row) => (Some(row), None),
+            other => (None, other),
+        };
         let current = in_use.as_ref().map(|row| row.holder.clone());
         let (kept, gone): (Vec<_>, Vec<_>) =
             names.into_iter().partition(|row| Some(&row.name) == current.as_ref());
@@ -94,13 +99,17 @@ impl VersionService {
             let update = update.filter(Document::ID.eq(document));
             erased += update.filter(Document::HOLDER.ne(String::new())).exec().await?;
         }
+        if let Some(document) = &over {
+            // Bản quét cũng thường mang tên này, kể cả khi giấy không ghi ai đứng tên: từ đây người có quyền trên file xoá được nó.
+            queue_holder_erased(&transaction, tenant, document).await?;
+        }
         if erased == 0 {
-            transaction.rollback().await?;
+            transaction.commit().await?;
             return Ok(0);
         }
         let event = DocumentHolderErased { org_id: org, document_id: document };
         let subject = Some(format!("catalog.document:{document}"));
-        let actor = Actor::from(principal);
+        let actor = modules_common::caller::actor(principal);
         self.outbox.record(&transaction, tenant, actor, subject, &event).await?;
         transaction.commit().await?;
         tracing::info!(document_id = %document, "holder of a document erased from old versions");

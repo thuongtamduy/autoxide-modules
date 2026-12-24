@@ -10,6 +10,7 @@ pub(crate) mod prefixes;
 mod public_http;
 mod resolve;
 pub(crate) mod service;
+mod setting_guard;
 mod sitemap;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
 use autoxide_kernel::module::{Manifest, StartContext};
+use autoxide_kernel::tenancy::SettingGuard;
 
 use crate::Core;
 use crate::addresses;
@@ -47,6 +49,10 @@ pub(crate) fn start(context: &mut StartContext<'_>, core: &Core) -> Result<(), E
         shops: core.shops.clone(),
         content: Arc::downgrade(&core.content),
     }));
+    context.contribute::<dyn SettingGuard>(Arc::new(setting_guard::Guard {
+        server: core.shops.server().clone(),
+        content: core.content.clone(),
+    }))?;
     for event in prefixes::WATCHED {
         // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, địa chỉ cũ mất chuyển hướng.
         context.subscribe(Subscription::new(event, history.clone()).allowed_while_read_only())?;

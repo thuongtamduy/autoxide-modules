@@ -14,7 +14,6 @@ use autoxide_kernel::version::{IfMatch, Tagged};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::ai_label::via_tool;
 use crate::http::{EntryResponse, tagged};
 use crate::permissions::CONTENT_WRITE;
 use crate::service::EntryService;
@@ -100,7 +99,6 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
              `version` you read. Returns the entry with its new `version`.",
             move |tenant: TenantContext, principal: Principal, input: TransferEntryInput| {
                 let service = service.clone();
-                let principal = via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let entry = service

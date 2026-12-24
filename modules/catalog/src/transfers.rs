@@ -1,9 +1,9 @@
 //! Nhập / xuất file CSV, chạy nền.
 //!
-//! - **Nhập:** khung nhập hàng loạt của core (`/api/v1/kernel/imports`, hạng thử nghiệm, `docs/DECISIONS.md`): core đọc
+//! - **Nhập:** khung nhập hàng loạt của core (`/api/v1/kernel/imports`): core đọc
 //!   file, chạy job, giữ trần dòng / dung lượng, lỗi theo dòng, chạy lại không trùng. Module khai ba importer
 //!   (`import.rs`) và ghi từng dòng qua cùng service của REST (`product_line.rs` đọc ô, `product_rows.rs` và `taxonomy_rows.rs` ghi).
-//! - **Xuất:** core chưa có khung xuất, nên module giữ file một ngày (`export.rs`, `files.rs`, `http.rs`).
+//! - **Xuất:** module tự chạy job và giữ file một ngày (`export.rs`, `files.rs`, `http.rs`).
 //! - Cột khai một chỗ (`columns.rs`); chữ trong ô và chặn công thức ở `cells.rs`.
 
 mod attribute_cells;

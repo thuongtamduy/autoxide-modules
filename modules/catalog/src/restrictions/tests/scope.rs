@@ -220,16 +220,10 @@ async fn quyen() {
         // Agent: phải nêu phiên bản, rồi chờ người duyệt; ẩn thì được ngay.
         let version =
             ok(&app, "GET", &format!("/products/{}", id(&made)), None).await["version"].clone();
-        let (status, answer) = send(
-            &app,
-            "bot",
-            "POST",
-            &format!("{lift}?version={}", version.as_str().unwrap()),
-            "*",
-            why(),
-        )
-        .await;
-        assert!(!status.is_success() || status.as_u16() == 202, "{status} {answer}");
+        for (version, expected) in [("*", 428), (version.as_str().unwrap(), 202)] {
+            let (status, answer) = send(&app, "bot", "POST", &lift, version, why()).await;
+            assert_eq!(status.as_u16(), expected, "{answer}");
+        }
         assert_eq!(ok(&app, "GET", &row, None).await["restriction"]["lifted_at"], Value::Null);
         ok_as(&app, "bot", "POST", &uri, Some(complaint())).await;
         ok_as(&app, "show", "POST", &lift, why()).await;

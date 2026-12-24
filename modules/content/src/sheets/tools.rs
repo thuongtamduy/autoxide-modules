@@ -14,7 +14,6 @@ use uuid::Uuid;
 use super::Sheets;
 use super::export::EntryExport;
 use super::http::{ImportContentRequest, ImportContentResponse};
-use crate::ai_label::via_tool;
 use crate::permissions::{CONTENT_MANAGE, CONTENT_READ, CONTENT_WRITE, CONTENT_WRITE_OWN};
 use crate::publish::{ARCHIVED, DRAFT, PUBLISHED};
 use crate::terms_http::kind_named;
@@ -93,7 +92,6 @@ pub(super) fn all(sheets: &Arc<Sheets>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: ImportContentRequest| {
                 let sheets = in_entries.clone();
                 // Mục ghi qua MCP mang nhãn `ai_generated` (`ai_label.rs`).
-                let principal = via_tool(principal);
                 async move {
                     let dry_run = input.dry_run;
                     let done =
@@ -129,7 +127,6 @@ pub(super) fn all(sheets: &Arc<Sheets>) -> Vec<Tool> {
              nothing is written and `errors` names each `lines.<line>.<column>`. Try with `dry_run` first.",
             move |tenant: TenantContext, principal: Principal, input: ImportContentRequest| {
                 let sheets = in_terms.clone();
-                let principal = via_tool(principal);
                 async move {
                     let dry_run = input.dry_run;
                     let done =

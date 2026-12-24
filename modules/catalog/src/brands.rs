@@ -3,7 +3,7 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Col, Queries as _, TenantKey, TenantTx, is_unique_violation};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Actor, Change, Event, Outbox};
+use autoxide_kernel::event::{Change, Event, Outbox};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -190,7 +190,7 @@ impl BrandService {
         // Giữ nhiều dòng của thùng rác một lúc: kẹt khoá với job dọn thì chạy lại.
         let attempt = || self.delete_once(tenant, principal, id, expected);
         tenant.db().write_with_retry(attempt).await?;
-        let actor = Actor::from(principal);
+        let actor = modules_common::caller::actor(principal);
         self.images.withdraw_now(tenant, actor, closing::BRAND_KIND, id).await;
         Ok(())
     }
@@ -238,7 +238,9 @@ impl BrandService {
         event: &E,
     ) -> Result<(), Error> {
         let subject = Some(format!("catalog.brand:{id}"));
-        self.outbox.record(transaction, tenant, Actor::from(principal), subject, event).await
+        self.outbox
+            .record(transaction, tenant, modules_common::caller::actor(principal), subject, event)
+            .await
     }
 }
 

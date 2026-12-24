@@ -10,17 +10,22 @@
 //! **Trần 3 thư / địa chỉ / 24 giờ** (NĐ 91/2020/NĐ-CP Điều 13 khoản 5) đếm trên bảng giao thư, sau khi khoá theo địa chỉ
 //! (`lock_key`): hai đợt gửi chạy cùng lúc không cùng thấy còn suất. Quá trần thì HOÃN thư đó tới khi thư cũ nhất ra khỏi cửa sổ.
 //!
-//! **Nhịp trao** ([`NewsletterService::pace`]) giữ thấp hơn mức gửi của module `mail`, để thư chờ Ở ĐÂY chứ không chờ trong hàng đợi
-//! của `mail`: chờ ở đây thì người vừa từ chối được bỏ qua, đợt tạm dừng hay huỷ được là dừng thật.
+//! **Hỏi lại ngay trước khi thư ra** ([`Wanted`]): thư đã xếp hàng mà người nhận vừa từ chối, rút đồng ý, hay đợt vừa bị huỷ thì module
+//! `mail` không gửi (NĐ 91/2020/NĐ-CP Điều 13 khoản 4: từ chối thì phải dừng ngay), dù nó chờ vì vượt mức hay vì máy chủ thư hỏng.
+//!
+//! **Nhịp trao** ([`NewsletterService::pace`]) thấp hơn mức gửi mà `mail` đang áp cho khách, để thư chờ Ở ĐÂY: chờ ở đây thì đợt tạm dừng là
+//! dừng thật, trần 24 giờ khớp giờ thư ra, và hàng đợi của `mail` còn chỗ cho thư khác. Thư đã trao rồi mới tạm dừng thì vẫn ra: bỏ nó là
+//! người đó không bao giờ nhận được đợt này.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use autoxide_kernel::access::{PrincipalSnapshot, Rights};
-use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx, min};
+use autoxide_kernel::db::{AcceptedBy, Queries, Tenant, TenantKey, TenantTx, min};
 use autoxide_kernel::error::{Error, ErrorKind};
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, JobRegistration};
+use autoxide_kernel::mail::{MailRate, MailRecheck};
 use autoxide_kernel::secret::sha256;
 use autoxide_kernel::tenancy::{TenantContext, link_token};
 use autoxide_kernel::time::{Duration, Timestamp};
@@ -30,7 +35,7 @@ use uuid::Uuid;
 use super::address::{AddressKeys, Hashes, mail_token};
 use super::campaigns::sender_incomplete;
 use super::compose;
-use super::entity::campaign_status::{DONE, FAILED, PAUSED, SCHEDULED, SENDING};
+use super::entity::campaign_status::{CANCELED, DONE, FAILED, PAUSED, SCHEDULED, SENDING};
 use super::entity::{
     Blocked, Campaign, Delivery, List, SUBSCRIBED, Subscriber, Subscription, delivery_status,
 };
@@ -169,12 +174,20 @@ impl NewsletterService {
     /// chạy cùng lúc chỉ lố chừng đó.
     async fn pace(&self, tenant: &TenantContext) -> Result<Pacing, Error> {
         let now = Timestamp::now();
+        // Đọc lại mỗi lần: mức theo gói dịch vụ và cài đặt của khách, đổi lúc nào cũng được.
+        let MailRate { per_minute, per_hour, .. } = self.mailer.rate(tenant).await?;
         let windows = [
-            (self.pace.per_minute, Duration::from_mins(1)),
-            (self.pace.per_hour, Duration::from_hours(1)),
+            (limit(self.pace.per_minute, per_minute), Duration::from_mins(1)),
+            (limit(self.pace.per_hour, per_hour), Duration::from_hours(1)),
         ];
         let (mut room, mut wait_until) = (PACE_STEP, None);
-        for (limit, window) in windows.into_iter().filter(|(limit, _)| *limit > 0) {
+        for (limit, window) in windows {
+            let Some(limit) = limit else { continue };
+            if limit == 0 {
+                // Khách đang bị giữ mọi thư: hỏi lại sau.
+                wait_until = wait_until.max(now.checked_add(window));
+                continue;
+            }
             let since = before(now, window)?;
             let read = tenant.db().read_latest();
             let handed = || read.find::<Delivery>().filter(Delivery::SENT_AT.gt(Some(since)));
@@ -419,7 +432,8 @@ impl NewsletterService {
             &person.email,
             &link_token(tenant, &raw),
         )
-        .dedupe_key(format!("{DELIVERY_KEY}{id}"));
+        .dedupe_key(format!("{DELIVERY_KEY}{id}"))
+        .recheck();
         // Địa chỉ của một tài khoản: xoá tài khoản thì nhật ký thư của core cũng bỏ dòng này.
         let mail = match person.user_id {
             Some(user) => mail.to_user(user),
@@ -599,18 +613,73 @@ impl NewsletterService {
     }
 }
 
+/// Số thư quảng cáo trao được trong một cửa sổ: bốn phần năm mức của `mail` (`mail`, phần còn lại cho thư khác của khách), không quá trần riêng
+/// `own` (0: không đặt). `None`: không giới hạn.
+fn limit(own: u32, mail: Option<u32>) -> Option<u32> {
+    let own = Some(own).filter(|own| *own > 0);
+    // Mức 1 thư thì vẫn trao một: làm tròn xuống 0 là đợt không bao giờ xong.
+    let share = mail.map(|mail| (mail - mail / 5).min(mail.saturating_sub(1)).max(mail.min(1)));
+    match (own, share) {
+        (Some(own), Some(share)) => Some(own.min(share)),
+        (own, share) => own.or(share),
+    }
+}
+
+/// Module `mail` hỏi ngay trước khi một thư quảng cáo ra khỏi hàng đợi: còn gửi không. Cùng điều kiện với lúc xếp ([`refusal_of`]).
+pub(crate) struct Wanted(pub Arc<NewsletterService>);
+
+#[autoxide_kernel::async_trait]
+impl MailRecheck for Wanted {
+    async fn still_wanted(&self, tenant: &TenantContext, dedupe_key: &str) -> Result<bool, Error> {
+        let id = dedupe_key.strip_prefix(DELIVERY_KEY).and_then(|id| Uuid::parse_str(id).ok());
+        let Some(id) = id else { return Ok(false) };
+        self.0.still_wanted(tenant, id).await
+    }
+}
+
+impl NewsletterService {
+    async fn still_wanted(&self, tenant: &TenantContext, id: Uuid) -> Result<bool, Error> {
+        let read = tenant.db().read_latest();
+        // Không còn dòng nào: dữ liệu đã xoá, hay đã sang khách khác.
+        let row = read.find::<Delivery>().filter(Delivery::ID.eq(id)).one().await?;
+        let Some(row) = row else { return Ok(false) };
+        let campaign = read.find::<Campaign>().filter(Campaign::ID.eq(row.campaign_id));
+        let campaign = campaign.one().await?.filter(|campaign| campaign.status != CANCELED);
+        let person = match row.subscriber_id {
+            Some(id) => read.find::<Subscriber>().filter(Subscriber::ID.eq(id)).one().await?,
+            None => None,
+        };
+        let (Some(campaign), Some(person)) = (campaign, person) else { return Ok(false) };
+        // Mục đích đang hỏng thì là lỗi: `mail` thử lại sau, không gửi mà cũng không bỏ thư.
+        let purpose = self.purpose(tenant).await?;
+        let hashes = AddressKeys::load(&self.secret, tenant).await?.hash(&person.email)?;
+        let refusal = refusal_of(&read, &campaign, &person, &hashes, purpose.is_some()).await?;
+        if refusal.is_some() {
+            return Ok(false);
+        }
+        match purpose {
+            Some(purpose) => self.may_receive(tenant, &purpose.key, &person.email).await,
+            None => Ok(true),
+        }
+    }
+}
+
 fn before(now: Timestamp, wait: Duration) -> Result<Timestamp, Error> {
     now.checked_sub(wait).ok_or_else(|| Error::internal("a newsletter time is out of range"))
 }
 
 /// Vì sao KHÔNG được gửi cho `person` lúc này; `None` là được.
-async fn refusal_of(
-    transaction: &TenantTx,
+// Chung cho transaction lúc xếp thư và `read_latest` lúc thư sắp ra: hai loại handle là hai kiểu khác nhau.
+async fn refusal_of<D: Queries + Sync>(
+    transaction: &D,
     campaign: &Campaign,
     person: &Subscriber,
     hashes: &Hashes,
     has_purpose: bool,
-) -> Result<Option<&'static str>, Error> {
+) -> Result<Option<&'static str>, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     let subscription = transaction
         .find::<Subscription>()
         .filter(Subscription::LIST_ID.eq(campaign.list_id))

@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, TenantTx, is_unique_violation};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Actor, Change, Event, EventInfo};
+use autoxide_kernel::event::{Change, Event, EventInfo};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -151,7 +151,7 @@ impl EntryService {
         action: Action,
         images: &CheckedImages,
     ) {
-        let (closer, actor) = (self.held().closer(), Actor::from(principal));
+        let (closer, actor) = (self.held().closer(), modules_common::caller::actor(principal));
         if let Some(opened) = images.opened() {
             closer.close_again(tenant, actor, id, opened).await;
         }
@@ -194,7 +194,7 @@ impl EntryService {
         id: Uuid,
         images: CheckedImages,
     ) -> Result<CheckedImages, Error> {
-        let (actor, hidden) = (Actor::from(principal), images.hidden());
+        let (actor, hidden) = (modules_common::caller::actor(principal), images.hidden());
         Ok(images.with_opened(self.held().closer().open_draft(tenant, actor, id, &hidden).await?))
     }
 
@@ -366,7 +366,7 @@ impl EntryService {
         let change =
             Change::updated(snapshot(&before, old.as_ref()), snapshot(&after, new.as_ref()));
         let subject = crate::events::subject(id);
-        let actor = Actor::from(principal);
+        let actor = modules_common::caller::actor(principal);
         // Event là kiểu riêng từng việc (tên event là hằng của kiểu), nên mỗi nhánh gọi `record` với kiểu của nó.
         match action {
             Action::Publish => {
@@ -449,7 +449,7 @@ impl EntryService {
             .record(
                 transaction,
                 tenant,
-                Actor::from(principal),
+                modules_common::caller::actor(principal),
                 crate::events::subject(entry.id),
                 &event,
             )

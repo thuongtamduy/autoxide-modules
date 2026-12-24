@@ -41,17 +41,18 @@ impl People {
         People::new(None, HeldFiles::default())
     }
 
-    /// Đóng ảnh của các hồ sơ `authors` (đọc bản mới nhất), trước transaction xoá chúng.
+    /// Đóng ảnh của các hồ sơ `authors` (đọc bản mới nhất), trước transaction xoá chúng. Đóng đích danh: người trong ảnh đòi xoá dữ liệu của họ,
+    /// nên ảnh phải thôi mở được dù ai tải nó lên hay bài nào còn dùng nó (Luật 91/2025/QH15).
     async fn drop_photos(&self, tenant: &TenantContext, authors: &[Author]) -> Result<(), Error> {
         // Không có người gọi: ghi là hệ thống (id rỗng), không quyền nào — gỡ liên kết không đòi quyền.
         let nobody = Principal::new(Uuid::nil(), Vec::<String>::new());
         for author in authors {
-            self.held.drop_photo(tenant, &nobody, author.id).await?;
+            self.held.erase_photo(tenant, &nobody, author.id, author.photo_file_id).await?;
         }
         Ok(())
     }
 
-    /// Các hồ sơ `authors` vừa bị xoá: ảnh nào vẫn mở được công khai (bản ghi khác còn dùng, hay chưa từng gắn được vào hồ sơ) thì ghi log cho người vận hành — hai đường xoá này
+    /// Các hồ sơ `authors` vừa bị xoá: ảnh nào vẫn mở được công khai (hồ sơ vừa đổi ảnh đúng lúc xoá) thì ghi log cho người vận hành — hai đường xoá này
     /// (`SubjectData::erase`, event) không có chỗ trả lời cho người yêu cầu; họ thấy địa chỉ ảnh trong bản xuất trước khi
     /// xoá (`photo_public_url`). Ảnh do chính người bị xoá tải lên thì `files` xoá theo tài khoản, có thể ngay sau dòng
     /// log này.
@@ -72,7 +73,7 @@ impl People {
     }
 
     /// Hồ sơ tác giả trong bản xuất. `photo_public_url`: địa chỉ ai cũng mở được của ảnh — nhân sự xử lý yêu cầu xoá thử lại nó sau
-    /// khi xoá: xoá hồ sơ đóng ảnh, trừ ảnh bản ghi khác còn dùng.
+    /// khi xoá: xoá theo yêu cầu thì ảnh phải thôi mở được.
     async fn profile(&self, tenant: &TenantContext, author: &Author) -> Result<Value, Error> {
         let photo = self.held.still_public(tenant, author.photo_file_id).await?;
         Ok(json!({

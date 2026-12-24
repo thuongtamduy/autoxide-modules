@@ -152,3 +152,37 @@ async fn file_vua_la_anh_san_pham() {
     .await
     .unwrap();
 }
+
+/// Giấy đã xác nhận không ghi ai đứng tên mà bản quét có tên người: thôi dùng rồi, người đó đòi xoá thì bản quét xoá được.
+#[tokio::test]
+async fn giay_khong_ghi_ten_van_tha_ban_quet() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let file = upload(&app, "ada", "image/png", PNG).await;
+        let uri = format!(
+            "/documents/{}",
+            id(&ok(&app, "POST", "/documents", Some(paper(Some(&file)))).await)
+        );
+        ok(&app, "POST", &format!("{uri}/confirm"), None).await;
+        let delete = async || {
+            let answer = app.delete(&format!("/api/v1/files/{file}")).token("ada").send().await;
+            answer.unwrap().status_code().as_u16()
+        };
+        let erase = async || {
+            let why = Some(json!({"erase_reason": "Yêu cầu số 5"}));
+            ok(&app, "POST", &format!("{uri}/erase-holder"), why).await["erased"].clone()
+        };
+        // Giấy còn dùng: tên người chưa xoá được, bản quét cũng vậy.
+        assert_eq!(erase().await, 0);
+        settle(&app).await;
+        assert_eq!(delete().await, 409);
+        ok(&app, "POST", &format!("{uri}/withdraw"), None).await;
+        app.clock().advance(Duration::from_hours(2));
+        settle(&app).await;
+        assert_eq!(erase().await, 0);
+        settle(&app).await;
+        assert!(delete().await < 300);
+    })
+    .await
+    .unwrap();
+}

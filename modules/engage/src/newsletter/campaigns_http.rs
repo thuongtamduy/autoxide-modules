@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use autoxide_kernel::access::{ActorKind, Principal};
-use autoxide_kernel::error::{Error, FieldError};
+use autoxide_kernel::access::Principal;
+use autoxide_kernel::error::Error;
 use autoxide_kernel::http::{
     NoContent, Params, Path, Query, Routes, Schema, State, ValidJson, Validate, endpoint,
 };
@@ -13,7 +13,7 @@ use autoxide_kernel::response::{Created, Data, Problem};
 use autoxide_kernel::routes;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
-use autoxide_kernel::version::{IfMatch, Tagged, changed};
+use autoxide_kernel::version::{IfMatch, Tagged};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -423,41 +423,6 @@ async fn test_campaign(
     Ok(NoContent)
 }
 
-/// The version of the campaign to send.
-#[derive(Debug, Deserialize, Params)]
-#[into_params(parameter_in = Query)]
-pub(crate) struct VersionQuery {
-    /// The `version` you read, the same as in `If-Match`. Required for an AI agent: the approval of a person covers this version
-    /// only, so changing the campaign after the approval stops the sending.
-    version: Option<String>,
-}
-
-/// Phiên bản được gửi. Yêu cầu duyệt của agent gắn với địa chỉ request (core không gắn `If-Match`), nên phiên bản phải nằm trong địa chỉ:
-/// không thì agent xin duyệt thư A, sửa thành thư B rồi dùng lại lần duyệt đó.
-fn version_to_send(
-    principal: &Principal,
-    if_match: IfMatch,
-    query: &VersionQuery,
-) -> Result<Option<Timestamp>, Error> {
-    let expected = if_match.required()?;
-    let Some(version) = &query.version else {
-        if principal.actor_kind() != ActorKind::Agent {
-            return Ok(expected);
-        }
-        return Err(Error::validation(vec![FieldError::new(
-            "version",
-            "required",
-            "must be the version of the campaign to send",
-        )]));
-    };
-    match IfMatch::from_value(version) {
-        IfMatch::Version(version) if expected.is_none_or(|expected| expected == version) => {
-            Ok(Some(version))
-        }
-        _ => Err(changed()),
-    }
-}
-
 /// Send a campaign now.
 ///
 /// Requires `engage.newsletter.send` and the `If-Match` header, so that what goes out is the version you read. It goes to
@@ -468,7 +433,7 @@ fn version_to_send(
     path = "/newsletter/campaigns/{id}/send",
     permission = "engage.newsletter.send",
     approval = "agent",
-    params(("id" = Uuid, Path, description = "Id of the campaign."), ("If-Match" = String, Header, description = "The `ETag` you read (`*`: whatever the version). Missing: `428`; someone changed the campaign since: `412`."), VersionQuery),
+    params(("id" = Uuid, Path, description = "Id of the campaign."), ("If-Match" = String, Header, description = "The `ETag` you read (`*`: whatever the version). Missing: `428`; someone changed the campaign since: `412`.")),
     responses(
         (status = 200, description = "Sending started.", body = Data<CampaignResponse>, etag),
         (status = 404, description = "No campaign with this id; code `engage.newsletter_campaign_not_found`.", body = Problem),
@@ -482,11 +447,10 @@ async fn send_campaign(
     tenant: TenantContext,
     principal: Principal,
     Path(id): Path<Uuid>,
-    Query(version): Query<VersionQuery>,
     if_match: IfMatch,
 ) -> Result<Tagged<CampaignResponse>, Error> {
     principal.may_attempt(&NEWSLETTER_SEND)?;
-    let expected = version_to_send(&principal, if_match, &version)?;
+    let expected = if_match.required()?;
     let command = Command::Send;
     Ok(tagged(service.command_campaign(&tenant, &principal, id, command, expected).await?))
 }
@@ -508,7 +472,7 @@ pub(crate) struct ScheduleRequest {
     path = "/newsletter/campaigns/{id}/schedule",
     permission = "engage.newsletter.send",
     approval = "agent",
-    params(("id" = Uuid, Path, description = "Id of the campaign."), ("If-Match" = String, Header, description = "The `ETag` you read (`*`: whatever the version). Missing: `428`; someone changed the campaign since: `412`."), VersionQuery),
+    params(("id" = Uuid, Path, description = "Id of the campaign."), ("If-Match" = String, Header, description = "The `ETag` you read (`*`: whatever the version). Missing: `428`; someone changed the campaign since: `412`.")),
     request_body = ScheduleRequest,
     responses(
         (status = 200, description = "Scheduled.", body = Data<CampaignResponse>, etag),
@@ -524,12 +488,11 @@ async fn schedule_campaign(
     tenant: TenantContext,
     principal: Principal,
     Path(id): Path<Uuid>,
-    Query(version): Query<VersionQuery>,
     if_match: IfMatch,
     ValidJson(input): ValidJson<ScheduleRequest>,
 ) -> Result<Tagged<CampaignResponse>, Error> {
     principal.may_attempt(&NEWSLETTER_SEND)?;
-    let expected = version_to_send(&principal, if_match, &version)?;
+    let expected = if_match.required()?;
     let command = Command::Schedule(input.at);
     Ok(tagged(service.command_campaign(&tenant, &principal, id, command, expected).await?))
 }
@@ -643,30 +606,4 @@ async fn sending_readiness(
     principal.may_attempt(&NEWSLETTER_READ)?;
     let missing = service.missing_settings(&tenant).await?;
     Ok(Data { data: missing.into() })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Lần duyệt của người chỉ dùng được cho đúng phiên bản nằm trong địa chỉ request.
-    #[test]
-    fn agent_phai_neu_phien_ban_duoc_duyet() {
-        let person = Principal::new(Uuid::from_u128(1), [] as [String; 0]);
-        let agent = person.clone().with_actor_kind(ActorKind::Agent);
-        let now = Timestamp::now();
-        let version = version_string(now);
-        let send = |who: &Principal, tag: &str, version: Option<&str>| {
-            let query = VersionQuery { version: version.map(str::to_owned) };
-            version_to_send(who, IfMatch::from_value(tag), &query)
-                .map_err(|error| error.code().to_owned())
-        };
-        assert_eq!(send(&person, "*", None), Ok(None));
-        assert_eq!(send(&agent, "*", None), Err("validation_failed".to_owned()));
-        assert_eq!(send(&agent, "*", Some(&version)), Ok(Some(now)));
-        assert_eq!(send(&agent, &version, Some(&version)), Ok(Some(now)));
-        for wrong in ["*", "1796112000000000"] {
-            assert_eq!(send(&agent, &version, Some(wrong)), Err("precondition_failed".to_owned()));
-        }
-    }
 }

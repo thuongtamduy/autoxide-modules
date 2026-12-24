@@ -8,7 +8,7 @@
 use autoxide_kernel::access::{Principal, Recheck};
 use autoxide_kernel::db::{Queries as _, is_unique_violation};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Actor, Change, Delivered, Event as _, EventHandler, Outbox};
+use autoxide_kernel::event::{Change, Delivered, Event as _, EventHandler, Outbox};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -459,12 +459,18 @@ impl EntryService {
         self.take_down_deleted(&transaction, tenant, principal, &before).await?;
         let event = events::EntryDeleted(Change::deleted(snapshot(&before)));
         self.outbox
-            .record(&transaction, tenant, Actor::from(principal), events::subject(id), &event)
+            .record(
+                &transaction,
+                tenant,
+                modules_common::caller::actor(principal),
+                events::subject(id),
+                &event,
+            )
             .await?;
         // Ảnh của mục thôi công khai, trừ ảnh bản ghi khác còn dùng (`closing.rs`).
         crate::closing::queue(&transaction, tenant, id).await?;
         transaction.commit().await?;
-        self.held.closer().settle_now(tenant, Actor::from(principal), id).await;
+        self.held.closer().settle_now(tenant, modules_common::caller::actor(principal), id).await;
         Ok(())
     }
 }

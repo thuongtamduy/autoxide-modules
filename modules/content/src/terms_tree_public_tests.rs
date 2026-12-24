@@ -18,7 +18,8 @@ use crate::support_tests::SqlQueries as _;
 
 /// Như `org_tests::app`, thêm địa chỉ website (feed cần).
 async fn app(test: &TestDatabase) -> (TestApp, Tree) {
-    app_with(test, |builder| builder.setting("APP_CONTENT_SITE_URL", "https://example.com")).await
+    app_with(test, |builder, _| builder.setting("APP_CONTENT_SITE_URL", "https://example.com"))
+        .await
 }
 
 async fn category(app: &TestApp, parent: Option<&str>, org: Option<OrgId>, slug: &str) -> String {

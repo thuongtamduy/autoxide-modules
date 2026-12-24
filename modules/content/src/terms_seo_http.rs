@@ -245,7 +245,6 @@ pub(crate) fn tools(service: &Arc<TermSeoService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: SetTermSeoInput| {
                 let service = set.clone();
                 // Qua MCP là một AI agent (nhãn AI, `ai_label.rs`).
-                let principal = crate::ai_label::via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let (id, locale) = (input.id, input.locale.clone());

@@ -754,3 +754,48 @@ async fn so_do_va_bao_hanh_trong_file() {
     .await
     .unwrap();
 }
+
+/// Cùng một người, cùng một file: gửi qua REST là họ viết; gọi tool nhập của core qua MCP là AI viết, dù job chạy sau đó.
+#[tokio::test]
+async fn nhap_qua_mcp_mang_nhan_ai() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let file = |slug: &str, sku: &str| format!("slug,locale,name,sku\n{slug},vi,Chảo,{sku}\n");
+        clean(&app, "ada", "catalog.products", &file("tay", "TAY"), false).await;
+        let client = app.mcp("ada").await.unwrap();
+        let input = json!({"importer": "catalog.products", "content": file("may", "MAY")});
+        let answer = client.call_tool(tool("kernel.create_import", input)).await.unwrap();
+        assert_ne!(answer.is_error, Some(true), "{answer:?}");
+        client.cancel().await.unwrap();
+        drain(&app).await;
+        // Event, và nhật ký chép từ nó, cũng nói lệnh nào do AI làm.
+        assert_eq!(kit::makers(&app, "catalog.product_created").await, ["agent", "user"]);
+        let mut labels = Vec::new();
+        for one in ok(&app, "GET", "/products?order=asc", None).await.as_array().unwrap() {
+            let full = ok(&app, "GET", &format!("/products/{}", id(one)), None).await;
+            let text = &full["translations"][0];
+            labels.push((text["slug"].clone(), text["ai_label"].clone()));
+        }
+        let expected = [("tay", "none"), ("may", "ai_generated")];
+        assert_eq!(labels, expected.map(|(slug, label)| (json!(slug), json!(label))));
+    })
+    .await
+    .unwrap();
+}
+
+/// Chỗ test dùng phần thử nghiệm của core: khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
+#[cfg(test)]
+mod kit {
+    use autoxide_kernel::unstable::db::SqlQueries as _;
+    use autoxide_testkit::TestApp;
+
+    /// Loại người làm của các event `name` của module, xếp theo chữ cái.
+    pub(super) async fn makers(app: &TestApp, name: &str) -> Vec<String> {
+        let read = autoxide_testkit::all_tenants(app.database()).read_latest();
+        // raw-sql: hàng đợi event của kernel không có record công khai.
+        let sql =
+            "SELECT COALESCE(actor_kind, 'user') FROM catalog_events WHERE name = :name ORDER BY 1";
+        let rows: Vec<(String,)> = read.sql(sql).bind("name", name.to_owned()).all().await.unwrap();
+        rows.into_iter().map(|(kind,)| kind).collect()
+    }
+}

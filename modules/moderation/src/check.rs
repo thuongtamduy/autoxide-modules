@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use autoxide_kernel::db::{Cond, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
+use autoxide_kernel::job::{JobContext, JobHandler};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
@@ -297,6 +298,23 @@ impl EventHandler for AfterMove {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         let transaction = event.tenant.db().begin_write().await?;
         rescan::start(&self.0, &transaction, &event.tenant, Reason::Moved).await?;
+        transaction.commit().await
+    }
+}
+
+/// Core chạy việc này sau khi module lỡ event (bị tắt, gói của khách không có nó): quét lại dữ liệu đã có. Mục của bản ghi đã xoá trong lúc đó cũng
+/// được bỏ (`rescan.rs`, `close_gone`).
+pub(crate) const RECONCILE: &str = "moderation.reconcile";
+
+pub(crate) struct Reconcile(pub std::sync::Arc<ModerationService>);
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for Reconcile {
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        let tenant = job.tenant.as_ref();
+        let tenant = tenant.ok_or_else(|| Error::internal("a missed check needs its tenant"))?;
+        let transaction = tenant.db().begin_write().await?;
+        rescan::start(&self.0, &transaction, tenant, Reason::Missed).await?;
         transaction.commit().await
     }
 }

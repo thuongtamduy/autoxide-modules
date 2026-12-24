@@ -27,7 +27,7 @@ async fn get(app: &TestApp, uri: &str) -> (StatusCode, Value) {
 #[tokio::test]
 async fn chuyen_muc_va_chuyen_huong() {
     TestDatabase::run(async |test| {
-        let (app, tree) = app_with(test, |builder| builder).await;
+        let (app, tree) = app_with(test, |builder, _| builder).await;
         let north = app.mcp("north").await.unwrap();
         let new = |name: &str, slug: &str| {
             json!({"kind": "category", "translations": [{"locale": "vi", "name": name, "slug": slug}]})
@@ -85,7 +85,7 @@ async fn chuyen_muc_va_chuyen_huong() {
 #[tokio::test]
 async fn phien_ban_xem_truoc_va_so_lenh_an() {
     TestDatabase::run(async |test| {
-        let (app, tree) = app_with(test, |builder| {
+        let (app, tree) = app_with(test, |builder, _| {
             builder.setting("APP_CONTENT_PREVIEW_SECRET", "0123456789abcdef0123456789abcdef")
         })
         .await;

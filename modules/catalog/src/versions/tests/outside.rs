@@ -87,8 +87,9 @@ async fn giay_to_va_xoa_ten() {
         let label = lacking.iter().filter_map(|one| one.strip_prefix("attributes.")?.split([':', '|']).next());
         world.fill(&made, &label.collect::<Vec<_>>()).await;
         let mut papers = Vec::new();
-        for (kind, holder) in [("gcn-kinh-doanh-duoc", "Nhà thuốc Mẫu"), ("chung-chi-hanh-nghe-duoc", "Người Một")] {
-            let body = json!({"kind": kind, "number": "CC-9", "issuer": "Sở Y tế", "holder": holder, "issued_on": "2026-01-31", "product_ids": [id(&made)]});
+        let scan = crate::tests::images::upload(app, "ada", "image/png", crate::tests::images::PNG).await;
+        for (kind, holder, file) in [("gcn-kinh-doanh-duoc", "Nhà thuốc Mẫu", None), ("chung-chi-hanh-nghe-duoc", "Người Một", Some(&scan))] {
+            let body = json!({"kind": kind, "number": "CC-9", "issuer": "Sở Y tế", "holder": holder, "issued_on": "2026-01-31", "product_ids": [id(&made)], "file_id": file});
             papers.push(format!("/documents/{}", id(&ok(app, "POST", "/documents", Some(body)).await)));
         }
         world.picture(&made).await;
@@ -127,8 +128,18 @@ async fn giay_to_va_xoa_ten() {
         assert!(public(app, "/products/hop?locale=vi").await.1.to_string().contains("Người Hai"));
         // Tên đang phải hiện thì chưa xoá được; thôi dùng giấy rồi thì xoá được, kể cả trên chính nó.
         assert_eq!(code(app, "ada", "POST", &erase, why()).await, refusal(409, "catalog.document_holder_in_use"));
+        later(app, 5);
         ok(app, "POST", &format!("{}/withdraw", papers[1]), None).await;
+        world.work().await;
+        // Bản quét của giấy đã xác nhận không ai xoá được; xoá tên theo yêu cầu rồi thì được, vì bản quét cũng mang tên đó.
+        let delete = async || {
+            let answer = app.delete(&format!("/api/v1/files/{scan}")).token("ada").send().await;
+            answer.unwrap().status_code().as_u16()
+        };
+        assert_eq!(delete().await, 409);
         assert_eq!(ok(app, "POST", &erase, why()).await["erased"], 2);
+        world.work().await;
+        assert!(delete().await < 300);
         assert_eq!(holders(second).await, ["-", "Nhà thuốc Mẫu"]);
         assert!(!ok(app, "GET", &papers[1], None).await.to_string().contains("Người Hai"));
         assert_eq!(ok(app, "POST", &erase, why()).await["erased"], 0);

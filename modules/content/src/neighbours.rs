@@ -2,8 +2,8 @@
 //! `content` không được ở `/san-pham`, và tiền tố của `content` không được là nó.
 //!
 //! Module kia tự đăng ký lúc khởi động (`Content::keep_addresses`) nên `content` không phụ thuộc nó. Không lưu gì: mỗi lần chọn địa chỉ
-//! thì hỏi tiền tố ĐANG dùng. Core không cho module kiểm một cài đặt với dữ liệu lúc lưu (`docs/CORE-REQUESTS.md`), và không khoá chung được
-//! với lệnh lưu cài đặt, nên hai lệnh cùng lúc vẫn có thể cùng qua. Khi đó trang đang đăng thắng: module kia hỏi `Content::pages_at` mỗi lần
+//! thì hỏi tiền tố ĐANG dùng; lưu cài đặt cũng hỏi (`setting_guard.rs`). Đăng trang không khoá chung được với lệnh lưu cài đặt, nên hai lệnh
+//! cùng lúc vẫn có thể cùng qua. Khi đó trang đang đăng thắng: module kia hỏi `Content::pages_at` mỗi lần
 //! dựng địa chỉ và không dùng tiền tố đã có trang. Không lúc nào hai thứ cùng hiện ở một địa chỉ.
 
 use std::sync::{Arc, PoisonError, RwLock};

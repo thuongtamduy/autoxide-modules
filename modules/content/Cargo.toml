@@ -32,7 +32,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 moderation = { path = "../moderation", features = ["testing"] }
-# `unstable` (chỉ test): `TestApp::modules`, để chạy bộ phát event thật và hỏi đúng sổ dữ liệu cá nhân mà core hỏi (như
+# `unstable` (chỉ test): `TestApp::modules`, để xuất / xoá qua đúng sổ dữ liệu cá nhân mà core hỏi (như
 # `engage`). Mã chạy thật không dùng gì ở tầng này.
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true

@@ -252,7 +252,13 @@ impl AuthorService {
         transaction.insert(author.clone()).exec().await.map_err(conflict)?;
         let event = AuthorCreated(Change::created(snapshot(&author)));
         self.outbox
-            .record(&transaction, tenant, Actor::from(principal), author_subject(author.id), &event)
+            .record(
+                &transaction,
+                tenant,
+                modules_common::caller::actor(principal),
+                author_subject(author.id),
+                &event,
+            )
             .await?;
         transaction.commit().await?;
         tracing::info!(author_id = %author.id, "content author created");
@@ -380,7 +386,13 @@ impl AuthorService {
         };
         let event = AuthorUpdated(Change::updated(snapshot(&before), snapshot(&after)));
         self.outbox
-            .record(&transaction, tenant, Actor::from(principal), author_subject(id), &event)
+            .record(
+                &transaction,
+                tenant,
+                modules_common::caller::actor(principal),
+                author_subject(id),
+                &event,
+            )
             .await?;
         // Sửa được mà không đọc được hồ sơ (hai quyền ở hai nhánh): câu trả lời không nói tài khoản liên kết.
         let shown = shown_to(&transaction, principal, vec![after]).await?;
@@ -424,7 +436,13 @@ impl AuthorService {
         transaction.delete::<EntryAuthor>().filter(EntryAuthor::AUTHOR_ID.eq(id)).exec().await?;
         let event = AuthorDeleted(Change::deleted(snapshot(&before)));
         self.outbox
-            .record(&transaction, tenant, Actor::from(principal), author_subject(id), &event)
+            .record(
+                &transaction,
+                tenant,
+                modules_common::caller::actor(principal),
+                author_subject(id),
+                &event,
+            )
             .await?;
         transaction.commit().await?;
         // Hồ sơ đã xoá xong: ảnh gắn vào nó thôi công khai. Hỏng thì event của lệnh này làm lại; không hỏi được `files` thì chỉ ghi
@@ -565,7 +583,7 @@ impl AuthorService {
                 .record(
                     &transaction,
                     tenant,
-                    Actor::from(principal),
+                    modules_common::caller::actor(principal),
                     crate::events::subject(entry_id),
                     &event,
                 )

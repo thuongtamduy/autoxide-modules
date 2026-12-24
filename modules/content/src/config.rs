@@ -38,8 +38,8 @@ pub(crate) const TENANT_LOCALES: TenantSetting = TenantSetting::new(
 
 pub(crate) const TENANT_DEFAULT_LOCALE: TenantSetting = TenantSetting::new(
     "content.default_locale",
-    "Language of a new entry that does not say its language, e.g. `vi`. Should be one of this website's languages; \
-     when it is not, the first language of the list is used. When unset, the server's value is used.",
+    "Language of a new entry that does not say its language, e.g. `vi`. Must be one of this website's languages \
+     (`content.locales`). When unset, the server's value is used, or the first language of the list when that one is not in it.",
 )
 .checked(check_default_locale);
 
@@ -234,6 +234,16 @@ impl LocaleResolver {
         let languages =
             TENANT_LANGUAGES.of(settings.as_ref(), tenant, &self.config.server.languages).await?;
         Ok(languages.into())
+    }
+
+    /// Ngôn ngữ mặc định khách tự đặt mà không nằm trong danh sách.
+    pub(crate) async fn unlisted_default(
+        &self,
+        tenant: &TenantContext,
+    ) -> Result<Option<String>, Error> {
+        let Some(settings) = self.settings.as_deref() else { return Ok(None) };
+        let server = &self.config.server.languages;
+        TENANT_LANGUAGES.unlisted_default(settings, tenant, server).await
     }
 }
 

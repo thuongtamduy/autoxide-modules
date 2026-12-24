@@ -1,25 +1,11 @@
 //! Website nhận ra qua TÊN MIỀN gắn nút tổ chức: website không gửi `site` mà khách vào bằng tên miền của một chi nhánh thì
 //! thấy đúng nội dung của chi nhánh đó. Chạy trên SQLite và PostgreSQL.
 
-use std::sync::Arc;
-
-use autoxide_kernel::tenancy::OrgId;
 use autoxide_testkit::http::StatusCode;
 use autoxide_testkit::{TestApp, TestDatabase};
 use serde_json::{Value, json};
 
 use crate::org_tests::{app_with, entry, id, publish};
-use crate::support_tests::{Nodes, OrgNodes};
-
-async fn attach(app: &TestApp, domain: &str, org: OrgId) {
-    let list = app.get("/api/v1/kernel/domains").token("boss").send().await.unwrap().json();
-    let rows = list["data"].as_array().unwrap();
-    let row = rows.iter().find(|row| row["domain"] == domain).unwrap();
-    let uri = format!("/api/v1/kernel/domains/{}", row["id"].as_str().unwrap());
-    let body = json!({"org_id": org.as_uuid()});
-    let answer = app.patch(&uri).token("boss").json(body).send().await.unwrap();
-    assert_eq!(answer.status_code(), StatusCode::OK, "{}", answer.text());
-}
 
 async fn fetch(app: &TestApp, host: &str, uri: &str) -> (StatusCode, String) {
     let answer = app.get(&format!("/api/v1/content/public{uri}")).host(host).send().await.unwrap();
@@ -37,17 +23,13 @@ async fn slugs(app: &TestApp, host: &str, query: &str) -> Vec<String> {
 #[tokio::test]
 async fn ten_mien_cua_chi_nhanh_la_website_cua_chi_nhanh() {
     TestDatabase::run(async |test| {
-        let (app, tree) = app_with(test, |builder| {
-            ["www.test", "root.test", "a.test", "b.test"]
+        let (app, tree) = app_with(test, |builder, tree| {
+            let builder = builder.domain("default", "www.test");
+            [("root.test", tree.root), ("a.test", tree.a), ("b.test", tree.b)]
                 .into_iter()
-                .fold(builder.provide::<dyn OrgNodes>(Arc::new(Nodes)), |builder, domain| {
-                    builder.domain("default", domain)
-                })
+                .fold(builder, |builder, (domain, org)| builder.domain_on("default", domain, org))
         })
         .await;
-        attach(&app, "root.test", tree.root).await;
-        attach(&app, "a.test", tree.a).await;
-        attach(&app, "b.test", tree.b).await;
         for (who, org, slug) in
             [("boss", tree.root, "chung"), ("north", tree.a, "bai-a"), ("south", tree.b, "bai-b")]
         {
@@ -99,17 +81,12 @@ async fn ten_mien_cua_chi_nhanh_la_website_cua_chi_nhanh() {
 async fn nhieu_website_cung_nut_chon_theo_ten_mien() {
     TestDatabase::run(async |test| {
         let domains = ["one.test", "two.test", "www.three.test", "other.test"];
-        let (app, tree) = app_with(test, |builder| {
+        let (app, tree) = app_with(test, |builder, tree| {
             domains
                 .into_iter()
-                .fold(builder.provide::<dyn OrgNodes>(Arc::new(Nodes)), |builder, domain| {
-                    builder.domain("default", domain)
-                })
+                .fold(builder, |builder, domain| builder.domain_on("default", domain, tree.a))
         })
         .await;
-        for domain in domains {
-            attach(&app, domain, tree.a).await;
-        }
         let made = entry(&app, "north", Some(tree.a), "post", "Bài", "bai").await;
         publish(&app, "north", &id(&made)).await;
         let org = tree.a.as_uuid();

@@ -16,7 +16,7 @@ use autoxide_kernel::version::{IfMatch, Tagged};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::ai_label::{AiLabel, AiState, via_tool};
+use crate::ai_label::{AiLabel, AiState};
 use crate::http::version;
 use crate::permissions::{CONTENT_PUBLISH, CONTENT_READ, CONTENT_WRITE, CONTENT_WRITE_OWN};
 use crate::review::ReviewItem;
@@ -293,7 +293,6 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
              Send the `version` you read.",
             move |tenant: TenantContext, principal: Principal, input: SetAiLabelInput| {
                 let service = set.clone();
-                let principal = via_tool(principal);
                 async move {
                     let expected = expected_version(&input.version)?;
                     let label = parse_label(&input.label)?;
@@ -312,7 +311,6 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
              send it for review instead. Asking again while it waits changes nothing.",
             move |tenant: TenantContext, principal: Principal, input: EntryId| {
                 let service = request.clone();
-                let principal = via_tool(principal);
                 async move {
                     let state = service.request_review(&tenant, &principal, input.id).await?;
                     Ok::<_, Error>(AiStateResponse::from(state))
@@ -327,7 +325,6 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
              (`content.review_not_requested` when none waits).",
             move |tenant: TenantContext, principal: Principal, input: EntryId| {
                 let service = cancel.clone();
-                let principal = via_tool(principal);
                 async move {
                     let state = service.cancel_review(&tenant, &principal, input.id).await?;
                     Ok::<_, Error>(AiStateResponse::from(state))

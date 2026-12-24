@@ -166,10 +166,9 @@ async fn do_toc_do_quet() {
             println!("lưu một hàng, {what} moderation: giữa {} µs, p95 {} µs (n = {})", times[times.len() / 2], times[times.len() * 95 / 100], times.len());
         }
         let started = Instant::now();
-        let dispatcher = app.modules().dispatcher().unwrap();
         let mut events = 0;
         loop {
-            let done = dispatcher.run_once().await.unwrap();
+            let done = app.deliver_events().await.unwrap();
             if done == 0 {
                 break;
             }

@@ -13,7 +13,6 @@ use uuid::Uuid;
 use super::dto::{CategoryRulesResponse, LawPackResponse};
 use super::http::PreparedAttributesResponse;
 use super::service::RuleService;
-use crate::ai_label::via_tool;
 use crate::config::Shops;
 use crate::permissions::{CATALOG_MANAGE, CATALOG_READ};
 
@@ -76,7 +75,7 @@ pub(super) fn all(service: &Arc<RuleService>, shops: &Shops) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: PrepareAttributesInput| {
                 let service = prepare.clone();
                 async move {
-                    let (principal, org) = (via_tool(principal), input.org_id);
+                    let (principal, org) = (principal, input.org_id);
                     let created =
                         service.prepare_attributes(&tenant, &principal, org, &input.groups).await?;
                     Ok::<_, Error>(PreparedAttributesResponse { created })

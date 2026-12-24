@@ -5,11 +5,11 @@
 //!   (core), nên mỗi khách tối đa một lượt báo mỗi khoảng.
 //! - **Không sót ở ranh giới:** khoảng tính từ đúng giờ ghi trong dòng (`review_requested_at`, `finished_at`), cũng là giờ job hỏi lại, nên
 //!   một việc luôn thuộc khoảng của job mà nó xếp.
-//! - **Ai nhận:** người đăng được bài đó, tức là giữ `content.publish` với tới nút của nó ([`groups`]). Người chỉ có `content.publish_own` mà tự hẹn thì nhận tin riêng về
+//! - **Ai nhận:** người đăng được bài đó, tức là giữ `content.publish` với tới nút của nó, kể cả từ nút trên; mỗi người một tin dù bao nhiêu nút
+//!   có việc (`Recipient::HoldersAcross` của core). Người chỉ có `content.publish_own` mà tự hẹn thì nhận tin riêng về
 //!   lịch của mình ([`TellScheduler`]).
 //! - **Không nêu tiêu đề, không nêu số lượng:** quyền đọc từng bài chỉ kiểm được khi người đó mở danh sách.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use autoxide_kernel::access::Principal;
@@ -19,12 +19,13 @@ use autoxide_kernel::job::{
     EnqueueOptions, Job, JobContext, JobHandler, JobQueue, JobRegistration,
 };
 use autoxide_kernel::module::StartContext;
-use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, root_of};
+use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration, Timestamp};
 use autoxide_notifications::api::{
-    Category, Channel, HolderGroup, Notification, NotificationKind, NotificationTemplate, Notifier,
-    Recipient,
+    Category, Channel, HolderUnits, MAX_UNITS, Notification, NotificationKind,
+    NotificationTemplate, Notifier, Recipient, UnitShare,
 };
+use modules_common::parts::Parts;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -158,7 +159,7 @@ fn queue() -> JobQueue {
 
 /// Khai hai loại thông báo và hai job. Không có `notifications` thì job vẫn chạy và không làm gì.
 pub(crate) fn start(context: &mut StartContext<'_>) -> Result<(), Error> {
-    let notifier = context.require::<dyn Notifier>().ok();
+    let notifier = context.optional::<dyn Notifier>()?;
     if let Some(notifier) = &notifier {
         notifier.declare(REVIEWS_WAITING)?;
         notifier.declare(SCHEDULES_FAILED)?;
@@ -191,8 +192,23 @@ impl JobHandler for ToPublishers {
             What::Reviews => (REVIEWS_WAITING, REVIEWS_PAGE),
             What::Failures => (SCHEDULES_FAILED, FAILURES_PAGE),
         };
-        for group in groups(tenant, &units).await? {
-            send(notifier.as_ref(), tenant, job, kind, Recipient::Holders(group), page).await?;
+        let units =
+            modules_common::scope::standing(&tenant.db().read_latest(), tenant, units).await?;
+        let mut parts = Parts::new(&units, MAX_UNITS);
+        while let Some(part) = parts.next_part() {
+            let people =
+                part.items.iter().fold(HolderUnits::new(CONTENT_PUBLISH.name()), |all, unit| {
+                    all.unit(UnitShare::new(*unit))
+                });
+            let key = format!("{}:{}", job.id, part.name);
+            let people = Recipient::HoldersAcross(people);
+            let sent = send(notifier.as_ref(), tenant, key, kind, people, page).await?;
+            if sent == Sent::TooMany && !parts.halve(&part) {
+                tracing::warn!(
+                    kind = kind.key(),
+                    "too many people at one unit: a content notice was not sent"
+                );
+            }
         }
         Ok(())
     }
@@ -207,73 +223,64 @@ impl JobHandler for ToScheduler {
         let TellScheduler { user_id } =
             serde_json::from_value(job.payload.clone()).map_err(Error::internal)?;
         let person = Recipient::User(user_id);
-        send(notifier.as_ref(), tenant, job, SCHEDULES_FAILED, person, FAILURES_PAGE).await
+        let key = job.id.to_string();
+        send(notifier.as_ref(), tenant, key, SCHEDULES_FAILED, person, FAILURES_PAGE)
+            .await
+            .map(drop)
     }
 }
 
-/// Gửi một tin; khoá chống trùng là job, nên job chạy lại sau khi đứt giữa chừng không gửi hai lần.
+#[derive(Debug, PartialEq, Eq)]
+enum Sent {
+    Done,
+    /// Quá đông người nhận cho một lần gửi.
+    TooMany,
+}
+
+/// Gửi một tin; khoá chống trùng `key` theo job, nên job chạy lại sau khi đứt giữa chừng không gửi hai lần.
 async fn send(
     notifier: &dyn Notifier,
     tenant: &TenantContext,
-    job: &JobContext,
+    key: String,
     kind: NotificationKind,
     to: Recipient,
     page: &str,
-) -> Result<(), Error> {
+) -> Result<Sent, Error> {
     let nothing = serde_json::json!({});
-    let message = Notification::new(kind.key(), to, nothing, job.id.to_string()).link(page);
+    let message = Notification::new(kind.key(), to, nothing, key).link(page);
     match notifier.notify(tenant.id(), message).await {
-        Ok(_) => Ok(()),
-        // Nhóm quá đông, không module nào liệt kê được người giữ quyền, tài khoản đã xoá: chạy lại cũng vậy. Danh sách vẫn còn đủ.
+        Ok(_) => Ok(Sent::Done),
+        Err(error) if error.code() == "notifications.group_too_large" => Ok(Sent::TooMany),
+        // Không module nào liệt kê được người giữ quyền, tài khoản đã xoá: chạy lại cũng vậy. Danh sách vẫn còn đủ.
         Err(error)
             if matches!(error.kind(), ErrorKind::Validation | ErrorKind::NotFound)
-                || matches!(
-                    error.code(),
-                    "notifications.group_unavailable" | "notifications.group_too_large"
-                ) =>
+                || error.code() == "notifications.group_unavailable" =>
         {
             tracing::warn!(kind = kind.key(), code = error.code(), "a content notice was not sent");
-            Ok(())
+            Ok(Sent::Done)
         }
         Err(error) => Err(error),
     }
 }
 
 /// Nút có mục gửi duyệt trong `span` mà vẫn đang chờ.
-async fn reviews(tenant: &TenantContext, span: Span) -> Result<Vec<OrgId>, Error> {
+async fn reviews(tenant: &TenantContext, span: Span) -> Result<Vec<Uuid>, Error> {
     let read = tenant.db().read_latest();
     let find = read.find::<EntryAi>().filter(EntryAi::REVIEW_PENDING.eq(true));
     let find = find.filter(EntryAi::REVIEW_REQUESTED_AT.gte(Some(span.from)));
     let find = find.filter(EntryAi::REVIEW_REQUESTED_AT.lt(Some(span.to)));
     let units: Vec<(Uuid,)> =
         find.select((EntryAi::ORG_ID,)).group_by(EntryAi::ORG_ID).all().await?;
-    Ok(units.into_iter().map(|(unit,)| OrgId::from_uuid(unit)).collect())
+    Ok(units.into_iter().map(|(unit,)| unit).collect())
 }
 
 /// Nút có lịch hỏng trong `span`.
-async fn failures(tenant: &TenantContext, span: Span) -> Result<Vec<OrgId>, Error> {
+async fn failures(tenant: &TenantContext, span: Span) -> Result<Vec<Uuid>, Error> {
     let read = tenant.db().read_latest();
     let find = read.find::<Schedule>().filter(Schedule::STATUS.eq(FAILED.to_owned()));
     let find = find.filter(Schedule::FINISHED_AT.gte(Some(span.from)));
     let find = find.filter(Schedule::FINISHED_AT.lt(Some(span.to)));
     let units: Vec<(Uuid,)> =
         find.select((Schedule::ORG_ID,)).group_by(Schedule::ORG_ID).all().await?;
-    Ok(units.into_iter().map(|(unit,)| OrgId::from_uuid(unit)).collect())
-}
-
-/// Các nhóm người nhận khi `units` có việc. Một nút: đúng những người mà phép kiểm quyền ở nút đó cho qua. Nhiều nút: mỗi nút, và mỗi nút
-/// trên chúng, một nhóm chỉ tính quyền giao ĐÚNG ở đó, để người phụ trách cả chuỗi nhận một tin; đổi lại, người có quyền "chỉ đúng nút" ở
-/// một nút trên cũng nhận, dù không với tới việc bên dưới.
-async fn groups(tenant: &TenantContext, units: &[OrgId]) -> Result<Vec<HolderGroup>, Error> {
-    let permission = CONTENT_PUBLISH.name();
-    if let [only] = units {
-        return Ok(vec![HolderGroup::new(permission, only.as_uuid())]);
-    }
-    let read = tenant.db().read_latest();
-    let above = OrgTree::ancestors_of(&read, tenant.id(), units).await?;
-    let mut all: BTreeSet<Uuid> = units.iter().map(|unit| unit.as_uuid()).collect();
-    all.extend(above.into_iter().map(|(_, ancestor)| ancestor.as_uuid()));
-    all.insert(root_of(tenant.id()).as_uuid());
-    let group = |unit| HolderGroup::new(permission, unit).not_inherited();
-    Ok(all.into_iter().map(group).collect())
+    Ok(units.into_iter().map(|(unit,)| unit).collect())
 }

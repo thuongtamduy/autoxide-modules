@@ -397,7 +397,10 @@ async fn rut_ngan_han_luu_can_quyen_xoa() {
         let form = path.trim_start_matches("/forms/");
         let sent = format!("/form-submissions/{}", id(&inbox(&app, form, "").await[0]));
         for path in [&path, &sent] {
-            let asked = call(&app, "agent", "DELETE", path, None).await;
+            let full = format!("/api/v1/engage{path}");
+            let read = app.get(&full).token("ada").send().await.unwrap();
+            let asked = app.request(autoxide_testkit::http::Method::DELETE, &full).token("agent");
+            let asked = asked.header("if-match", read.header("etag")).send().await.unwrap();
             assert_eq!(asked.status_code(), StatusCode::ACCEPTED, "{}", asked.text());
             assert_eq!(call(&app, "ada", "GET", path, None).await.status_code(), StatusCode::OK);
         }

@@ -141,6 +141,18 @@ impl Closer {
         Ok(true)
     }
 
+    /// Đóng đích danh các file `only` gắn vào `record`, kể cả file bản ghi khác còn dùng hay bản ghi này chỉ mượn.
+    pub(crate) async fn hide(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        record: &RecordKey,
+        only: &[Uuid],
+    ) -> Result<(), Error> {
+        let Some(files) = &self.files else { return Ok(()) };
+        files.hide(tenant, actor, record, Which::Only(only)).await.map(drop)
+    }
+
     /// Đưa ảnh của mục `entry_id` về đúng trạng thái của mục lúc này; trả các ảnh vừa đóng. Chạy lại bao nhiêu lần cũng được.
     pub(crate) async fn settle(
         &self,

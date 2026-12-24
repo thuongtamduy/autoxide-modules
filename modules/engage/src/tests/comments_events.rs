@@ -55,7 +55,6 @@ async fn event_di_dung_day_va_chi_mang_id() {
             .await
             .unwrap();
         turn_on(&app, "boss").await;
-        let dispatcher = app.modules().dispatcher().unwrap();
         let user = Uuid::from_u128(LAN);
         set_phone(&app, &app.default_tenant(), LAN, PROVED);
         let entry = published(&app, "boss", "bai", None).await;
@@ -77,7 +76,7 @@ async fn event_di_dung_day_va_chi_mang_id() {
         moderate(&app, &comment, "reject").await;
         ok(&app, "DELETE", &format!("/engage/comments/{comment}"), "boss", None).await;
         ok(&app, "DELETE", &format!("/content/entries/{entry}"), "boss", None).await;
-        while dispatcher.run_once().await.unwrap() > 0 {}
+        while app.deliver_events().await.unwrap() > 0 {}
 
         let threads = ok(&app, "GET", "/engage/comment-threads", "boss", None).await;
         assert_eq!(

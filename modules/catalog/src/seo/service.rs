@@ -10,7 +10,7 @@ use autoxide_files::api::RecordKey;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Actor, Change, Delivered, Event as _, EventHandler};
+use autoxide_kernel::event::{Change, Delivered, Event as _, EventHandler};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
@@ -184,7 +184,9 @@ impl SeoService {
         .await;
         if written.is_ok() && !fresh.is_empty() {
             // Danh mục đang ẩn thì ảnh vừa đặt cũng chưa được mở bằng địa chỉ của nó.
-            self.images.settle_category_now(tenant, Actor::from(principal), id).await;
+            self.images
+                .settle_category_now(tenant, modules_common::caller::actor(principal), id)
+                .await;
         }
         written
     }

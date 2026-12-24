@@ -1,8 +1,8 @@
 //! Một dòng của file sản phẩm, phần không cần database: đọc và kiểm từng ô. Ghi dòng đó: `product_rows.rs`.
 
 use autoxide_kernel::error::{Error, FieldError};
+use autoxide_kernel::imports::{ImportColumn, ImportRow};
 use autoxide_kernel::time::Timestamp;
-use autoxide_kernel::unstable::imports::{ImportColumn, ImportRow};
 use uuid::Uuid;
 
 use super::attribute_cells::{self, Values};
@@ -49,7 +49,7 @@ pub(super) struct ProductLine {
     pub(super) seo: SeoCells,
 }
 
-/// Ô của cột `column`, đã gỡ dấu chặn công thức.
+/// Ô của cột `column`, không còn dấu chặn công thức nào.
 pub(super) fn cell(row: &ImportRow, column: &str) -> Option<String> {
     row.text(column).map(cells::unguard).filter(|value| !value.is_empty())
 }

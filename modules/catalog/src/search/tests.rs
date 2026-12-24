@@ -15,8 +15,7 @@ use crate::tests::{
 
 /// Chạy hết event và job đang chờ.
 pub(super) async fn settle(app: &TestApp) {
-    let dispatcher = app.modules().dispatcher().unwrap();
-    while dispatcher.run_once().await.unwrap() > 0 {}
+    while app.deliver_events().await.unwrap() > 0 {}
     while app.run_jobs().await.unwrap() > 0 {}
 }
 

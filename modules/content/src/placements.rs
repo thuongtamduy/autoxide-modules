@@ -15,7 +15,7 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, TenantTx, is_unique_violation};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Actor, Change, Event, EventInfo, Outbox};
+use autoxide_kernel::event::{Change, Event, EventInfo, Outbox};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
@@ -96,7 +96,13 @@ impl PlacementService {
             .map_err(|error| exists(error, &placement.key))?;
         let event = PlacementCreated(Change::created(snapshot(&placement)));
         self.outbox
-            .record(&transaction, tenant, Actor::from(principal), subject(placement.id), &event)
+            .record(
+                &transaction,
+                tenant,
+                modules_common::caller::actor(principal),
+                subject(placement.id),
+                &event,
+            )
             .await?;
         transaction.commit().await?;
         tracing::info!(placement_id = %placement.id, "content placement created");
@@ -166,7 +172,13 @@ impl PlacementService {
             .await?;
         let event = PlacementUpdated(Change::updated(snapshot(&before), snapshot(&after)));
         self.outbox
-            .record(&transaction, tenant, Actor::from(principal), subject(before.id), &event)
+            .record(
+                &transaction,
+                tenant,
+                modules_common::caller::actor(principal),
+                subject(before.id),
+                &event,
+            )
             .await?;
         transaction.commit().await?;
         Ok(after)
@@ -202,7 +214,13 @@ impl PlacementService {
         transaction.delete::<Placement>().filter(Placement::ID.eq(before.id)).exec().await?;
         let event = PlacementDeleted(Change::deleted(snapshot(&before)));
         self.outbox
-            .record(&transaction, tenant, Actor::from(principal), subject(before.id), &event)
+            .record(
+                &transaction,
+                tenant,
+                modules_common::caller::actor(principal),
+                subject(before.id),
+                &event,
+            )
             .await?;
         transaction.commit().await?;
         tracing::info!(placement_id = %before.id, "content placement deleted");

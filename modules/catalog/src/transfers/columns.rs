@@ -3,7 +3,7 @@
 //!
 //! Mọi cột là chữ: module tự đọc số, đúng / sai để lỗi nói được cách sửa.
 
-use autoxide_kernel::unstable::imports::ImportColumn;
+use autoxide_kernel::imports::ImportColumn;
 
 macro_rules! column {
     ($name:literal, $description:literal) => {

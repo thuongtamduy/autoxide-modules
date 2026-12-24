@@ -17,6 +17,7 @@ mod forms_isolation;
 mod forms_privacy;
 mod forms_submit;
 mod limits;
+mod missed;
 mod newsletter;
 mod newsletter_access;
 mod newsletter_files;
@@ -79,18 +80,11 @@ async fn form_token(app: &TestApp, scope: &str) -> String {
 /// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
 #[cfg(test)]
 mod kit {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
     use autoxide_kernel::access::{Grant, Principal, Scope};
-    use autoxide_kernel::error::Error;
-    use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, TenantId};
+    use autoxide_kernel::tenancy::OrgId;
     use autoxide_kernel::time::Duration;
     use autoxide_kernel::unstable::access::StepUp;
     pub(super) use autoxide_kernel::unstable::db::SqlQueries;
-    pub(super) use autoxide_kernel::unstable::entitlement::Entitlements;
-    use autoxide_kernel::unstable::entitlement::{Limit, TenantAccess, TenantEntitlements};
-    pub(super) use autoxide_kernel::unstable::tenancy::OrgNodes;
     use uuid::Uuid;
 
     /// Người có `names` ở nhánh `unit`, đăng nhập đã lâu, và khách bắt `marked` phải xác nhận lại đăng nhập.
@@ -104,55 +98,6 @@ mod kit {
 
     /// Giao mọi event đang chờ, như bộ phát của máy chủ.
     pub(super) async fn deliver(app: &autoxide_testkit::TestApp) {
-        let dispatcher = app.modules().dispatcher().unwrap();
-        while dispatcher.run_once().await.unwrap() > 0 {}
-    }
-
-    /// Đứng thay module `organizations`: nút nào có trong cây thì gắn được tên miền (đã xin core, `docs/CORE-REQUESTS.md`).
-    pub(super) struct Nodes;
-
-    #[autoxide_kernel::async_trait]
-    impl OrgNodes for Nodes {
-        async fn has_node(&self, tenant: &TenantContext, org: OrgId) -> Result<bool, Error> {
-            OrgTree::contains(&tenant.db().read_latest(), tenant.id(), org).await
-        }
-    }
-
-    /// Gói dịch vụ giả của mọi khách (trừ khách mặc định): bật đủ module; khoá thì khách chỉ đọc.
-    #[derive(Default)]
-    pub(super) struct Plan(AtomicBool);
-
-    impl Plan {
-        pub(super) fn lock(&self) {
-            self.0.store(true, Ordering::SeqCst);
-        }
-    }
-
-    #[autoxide_kernel::async_trait]
-    impl Entitlements for Plan {
-        async fn snapshot(&self, _: TenantId) -> Result<Arc<TenantEntitlements>, Error> {
-            let mut plan =
-                TenantEntitlements::default().enable_module("content").enable_module("engage");
-            if self.0.load(Ordering::SeqCst) {
-                plan.access = TenantAccess::ReadOnly;
-            }
-            Ok(Arc::new(plan))
-        }
-
-        async fn reserve(&self, _: TenantId, _: &Limit, _: i64, _: &str) -> Result<(), Error> {
-            Ok(())
-        }
-
-        async fn confirm(&self, _: TenantId, _: &Limit, _: &str) -> Result<(), Error> {
-            Ok(())
-        }
-
-        async fn release(&self, _: TenantId, _: &Limit, _: &str) -> Result<(), Error> {
-            Ok(())
-        }
-
-        async fn record_usage(&self, _: TenantId, _: &Limit, _: i64, _: &str) -> Result<(), Error> {
-            Ok(())
-        }
+        while app.deliver_events().await.unwrap() > 0 {}
     }
 }

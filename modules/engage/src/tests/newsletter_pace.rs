@@ -1,5 +1,6 @@
 //! Nhịp trao thư quảng cáo cho module `mail`.
 
+use autoxide_kernel::mail::MailRate;
 use autoxide_kernel::time::Duration;
 use serde_json::{Value, json};
 
@@ -81,6 +82,49 @@ async fn nhip_gio_la_cua_so_truot() {
         site.app.clock().advance(Duration::from_mins(1));
         site.work().await;
         assert_eq!(site.state(id).await, state("done", (0, 20, 0, 0)));
+    })
+    .await
+    .unwrap();
+}
+
+/// Nhịp theo mức gửi mà `mail` đang áp cho khách: bốn phần năm mức đó, đổi mức thì theo ngay, khách bị giữ thư thì chờ. Thư đã trao mà chưa ra: tạm
+/// dừng đợt thì vẫn đi, huỷ đợt thì thôi.
+#[tokio::test]
+async fn nhip_theo_muc_cua_mail_va_dot_bi_huy() {
+    TestDatabase::run(async |test| {
+        let (builder, mailer) = with_mailer(test);
+        let site = Site::ready(
+            builder.user("boss", 1, &ALL).publish_users().build().await.unwrap(),
+            mailer,
+        )
+        .await;
+        site.sender().await;
+        let weekly = site.list("weekly").await;
+        let people: Vec<Value> = (0..20).map(|n| json!({"email": format!("n{n}@example.com")})).collect();
+        let import = json!({"consent_source": "x", "consent_text": "x", "consented_at": "2026-01-01T00:00:00Z", "subscribers": people});
+        site.done(&format!("{API}/lists/{weekly}/import"), import).await;
+        site.mailer.clear();
+        site.mailer.set_rate(MailRate::new(Some(5), Some(1_000)));
+        let id = site.draft(weekly, "Tin").await;
+        site.ok(id, "send").await;
+        site.work().await;
+        assert_eq!(site.state(id).await, state("sending", (16, 4, 0, 0)));
+        // Mức hạ còn một thư mỗi phút: bốn thư vừa trao đã quá, nên phút này không thêm.
+        site.mailer.set_rate(MailRate::new(Some(1), None));
+        site.app.clock().advance(Duration::from_secs(61));
+        site.work().await;
+        assert_eq!(site.state(id).await, state("sending", (15, 5, 0, 0)));
+        // Khách bị giữ mọi thư.
+        site.mailer.set_rate(MailRate::new(None, Some(0)));
+        site.app.clock().advance(Duration::from_mins(2));
+        site.work().await;
+        assert_eq!(site.state(id).await, state("sending", (15, 5, 0, 0)));
+        let wanted = async || site.mailer.wanted(&site.app, &site.tenant()).await.unwrap().len();
+        assert_eq!(wanted().await, 5);
+        site.ok(id, "pause").await;
+        assert_eq!(wanted().await, 5, "thư đã trao không gửi lại được khi tiếp tục đợt");
+        site.ok(id, "cancel").await;
+        assert_eq!(wanted().await, 0);
     })
     .await
     .unwrap();

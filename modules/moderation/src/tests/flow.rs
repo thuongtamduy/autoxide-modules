@@ -237,8 +237,7 @@ async fn quet_dong_thoi_chi_mot_muc() {
         }
         // Ba bộ phát cùng chạy, như ba tiến trình máy chủ.
         let run = async || {
-            let dispatcher = app.modules().dispatcher().unwrap();
-            while dispatcher.run_once().await.unwrap() > 0 {}
+            while app.deliver_events().await.unwrap() > 0 {}
         };
         tokio::join!(run(), run(), run());
         settle(&app).await;
@@ -337,4 +336,34 @@ pub(super) async fn rows(app: &TestApp) -> i64 {
     use autoxide_kernel::db::Queries as _;
     let tenant = app.default_tenant();
     tenant.db().read_latest().find::<crate::entity::Item>().count().await.unwrap()
+}
+
+/// Module bị tắt rồi bật lại: thứ lưu trong lúc đó vẫn được quét, mục của thứ đã xoá thì bỏ.
+#[tokio::test]
+async fn bat_lai_thi_quet_thu_da_lo() {
+    TestDatabase::run(async |test| {
+        let (on, shelf) = app(test).await;
+        let tenant = on.default_tenant();
+        let old = shelf.put(&tenant, root(&on), "Pod");
+        saved(&tenant, old).await;
+        settle(&on).await;
+        assert_eq!(titles(&on, "ada", "").await, ["Pod"]);
+        drop((on, tenant));
+
+        let off = TestApp::builder(test).module(Shop(shelf.clone()));
+        let off = off.module_turned_off(crate::module()).build().await.unwrap();
+        let tenant = off.default_tenant();
+        shelf.remove(&tenant, old);
+        deleted(&tenant, old).await;
+        let new = shelf.put(&tenant, root(&off), "Vape");
+        saved(&tenant, new).await;
+        settle(&off).await;
+        drop((off, tenant));
+
+        let on = builder(test, &shelf).build().await.unwrap();
+        settle(&on).await;
+        assert_eq!(titles(&on, "ada", "").await, ["Vape"]);
+    })
+    .await
+    .unwrap();
 }

@@ -37,25 +37,16 @@ async fn gop_mot_tin_moi_nut_moi_ngay() {
         assert_eq!(notifier.calls().len(), 0);
         app.clock().advance(Duration::from_mins(11));
         settle(&app).await;
-        // Nút có hàng, và nút gốc trên nó; nút nam không có gì thì không ai ở đó được báo.
-        let groups = |sent: &[autoxide_notifications::api::Notification]| -> Vec<Uuid> {
-            let mut units: Vec<Uuid> = sent
-                .iter()
-                .map(|one| match &one.recipient {
-                    Recipient::Holders(group) => {
-                        assert_eq!(group.permission, "moderation.read");
-                        assert!(!group.inherited && !group.below);
-                        group.unit
-                    }
-                    other => panic!("{other:?}"),
-                })
-                .collect();
-            units.sort_unstable();
-            units
+        // Một tin, chỉ nêu nút có hàng (người ở nút trên cũng nhận); nút nam không có gì thì không ai ở đó được báo.
+        let groups = |sent: &[Notification]| -> Vec<Uuid> {
+            let [Notification { recipient: Recipient::HoldersAcross(group), .. }] = sent else {
+                panic!("{sent:?}")
+            };
+            assert_eq!(group.permission, "moderation.read");
+            assert!(group.inherited && !group.below && !group.members);
+            group.units.iter().map(|share| share.unit).collect()
         };
-        let mut expected = vec![top.as_uuid(), north.as_uuid()];
-        expected.sort_unstable();
-        assert_eq!(groups(&notifier.sent()), expected);
+        assert_eq!(groups(&notifier.sent()), [north.as_uuid()]);
         assert!(!format!("{:?}", notifier.sent()).contains("SECRET"));
 
         // Trong ngày có thêm hàng: không gửi ngay, gộp tới 24 giờ sau lần trước.
@@ -68,9 +59,7 @@ async fn gop_mot_tin_moi_nut_moi_ngay() {
         app.clock().advance(Duration::from_hours(20));
         settle(&app).await;
         // Chỉ thứ MỚI từ lần báo trước: nút bắc không được báo lại.
-        let mut expected = vec![top.as_uuid(), south.as_uuid()];
-        expected.sort_unstable();
-        assert_eq!(groups(&notifier.sent()), expected);
+        assert_eq!(groups(&notifier.sent()), [south.as_uuid()]);
 
         // Đã xem xong trước giờ báo: không gửi.
         notifier.clear();
@@ -88,7 +77,7 @@ async fn gop_mot_tin_moi_nut_moi_ngay() {
         settle(&app).await;
         app.clock().advance(Duration::from_mins(11));
         settle(&app).await;
-        assert_eq!(notifier.sent().len(), 2);
+        assert_eq!(notifier.sent().len(), 1);
     })
     .await
     .unwrap();

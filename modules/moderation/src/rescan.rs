@@ -4,7 +4,7 @@
 //! - Một job làm tối đa [`BATCHES`] lô hay [`SLICE`], rồi xếp job nối tiếp: không job nào chạy lâu tới mức bị cắt.
 //! - Mỗi khách một lượt: lượt mới thay lượt cũ khi từ khoá đổi (phần đã quét dùng từ khoá cũ nên phải quét lại từ đầu).
 //! - Tự chạy khi: từ khoá đổi, chương trình có bộ mặc định mới (hay khách mới có module này), dữ liệu vừa sang từ khách khác,
-//!   vừa bật AI (để xếp dữ liệu đã có vào hàng chờ của nó, `ai/scan.rs`).
+//!   module vừa bật lại sau khi lỡ event, vừa bật AI (để xếp dữ liệu đã có vào hàng chờ của nó, `ai/scan.rs`).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -56,6 +56,8 @@ pub(crate) enum Reason {
     Keywords,
     Defaults,
     Moved,
+    /// Module vừa bật lại sau khi lỡ event.
+    Missed,
     /// Vừa bật quét bằng AI (hay thêm ảnh), hay vừa xoá nó.
     Ai,
 }
@@ -67,6 +69,7 @@ impl Reason {
             Reason::Keywords => "keywords",
             Reason::Defaults => "defaults",
             Reason::Moved => "moved",
+            Reason::Missed => "missed",
             Reason::Ai => "ai",
         }
     }
@@ -149,7 +152,7 @@ pub(crate) async fn start(
     transaction.insert(run.clone()).exec().await?;
     let at = match reason {
         Reason::Keywords => now + Span::from_secs(SETTLE_SECONDS),
-        Reason::Manual | Reason::Defaults | Reason::Moved | Reason::Ai => now,
+        Reason::Manual | Reason::Defaults | Reason::Moved | Reason::Missed | Reason::Ai => now,
     };
     enqueue(service, transaction, tenant, run.id, 0, at).await?;
     // Chỉ giữ vài lượt gần nhất: đây là tiến độ, không phải sổ (event đã vào nhật ký).
