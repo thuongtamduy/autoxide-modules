@@ -82,7 +82,7 @@ Khung của core đã ổn định; ba module đó chuyển sang khi có file qu
   khối `#[cfg(test)] mod … {}` (`content/src/support_tests.rs`…), dạng duy nhất luật `unstable-feature` của core nhận là mã test. Bỏ dấu tiếng Việt cho slug và tìm kiếm tự viết
   (`modules-common/src/text.rs`, bảng chữ có dấu) thay vì `search::fold` của kernel: vài chục dòng, không
   phải thêm thư viện.
-- Ghim core theo một mốc phát hành (hiện core 0.6.0); năm crate `autoxide`, `autoxide-kernel`, `autoxide-testkit`,
+- Ghim core theo tag phát hành (hiện `v0.6.0`); năm crate `autoxide`, `autoxide-kernel`, `autoxide-testkit`,
   `autoxide-files`, `autoxide-notifications` cùng mốc; CI cài `cargo-autoxide` theo mốc đọc từ `Cargo.toml` (`scripts/core-ref.sh`).
 - Thread chạy test có stack 8 MiB (`RUST_MIN_STACK` trong `.cargo/config.toml`, như core): bản debug của một request qua
   khoảng 20 lớp middleware dùng quá 2 MiB mặc định nên test dài tràn stack. Chương trình chạy thật không cần: core tự đặt
