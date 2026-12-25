@@ -22,6 +22,7 @@ use super::rules::{
 };
 use super::scope;
 use super::service::NewsletterService;
+use crate::find::search_text;
 use crate::permissions::{NEWSLETTER_DELETE, NEWSLETTER_MANAGE, NEWSLETTER_READ};
 use crate::row_version::next_version;
 
@@ -74,6 +75,7 @@ impl NewsletterService {
             id: Uuid::now_v7(),
             tenant_id: TenantKey::new(tenant.id()),
             org_id: org,
+            search_text: search_text(&[&name, &key]),
             key,
             name,
             description,
@@ -153,6 +155,7 @@ impl NewsletterService {
         }
         let mut after = before.clone();
         after.name = name.unwrap_or(after.name);
+        after.search_text = search_text(&[&after.name, &after.key]);
         after.description = description.unwrap_or(after.description);
         after.public = changes.public.unwrap_or(after.public);
         if let Some(consent) = consent.filter(|consent| *consent != before.consent_text) {
@@ -163,6 +166,7 @@ impl NewsletterService {
         transaction
             .update::<List>()
             .set(List::NAME, after.name.clone())
+            .set(List::SEARCH_TEXT, after.search_text.clone())
             .set(List::DESCRIPTION, after.description.clone())
             .set(List::PUBLIC, after.public)
             .set(List::CONSENT_TEXT, after.consent_text.clone())

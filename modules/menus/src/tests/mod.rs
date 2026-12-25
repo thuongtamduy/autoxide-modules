@@ -160,6 +160,7 @@ mod catalog;
 mod catalog_cache;
 mod domains;
 pub(crate) mod features;
+mod find;
 mod items;
 mod locales;
 mod look;

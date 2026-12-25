@@ -6,7 +6,7 @@ use std::sync::Arc;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::http::{
-    Download, NoContent, NoStore, Path, Query, Routes, Schema, State, ValidJson, Validate, endpoint,
+    NoContent, Path, Query, Routes, Schema, State, ValidJson, Validate, endpoint,
 };
 use autoxide_kernel::pagination::{NaturalOrderPageQuery, Page, PageQuery, PageRequest};
 use autoxide_kernel::response::{Accepted, Created, Data, Problem};
@@ -30,7 +30,6 @@ pub(crate) fn routes(service: Arc<ModerationService>) -> Routes {
         create_keyword,
         update_keyword,
         delete_keyword,
-        export_keywords,
         import_keywords,
         list_defaults,
         switch_default,
@@ -236,29 +235,6 @@ async fn delete_keyword(
     Ok(NoContent)
 }
 
-/// Download the keywords the shop added.
-///
-/// Requires `moderation.read` for the whole tenant. A CSV file, UTF-8 with a byte order mark, with the columns `phrase`, `group`,
-/// `accents`, `except` (phrases separated by `|`) and `enabled`: `POST /moderation/keywords/import` reads it back.
-#[endpoint(
-    get,
-    path = "/keywords/export",
-    permission = "moderation.read",
-    responses(
-        (status = 200, description = "The file.", body = String, content_type = "text/csv"),
-    )
-)]
-async fn export_keywords(
-    State(service): State<Arc<ModerationService>>,
-    tenant: TenantContext,
-    principal: Principal,
-) -> Result<NoStore<Download>, Error> {
-    principal.may_attempt(&MODERATION_READ)?;
-    let file = service.export_keywords(&tenant, &principal).await?;
-    let kind = "text/csv; charset=utf-8";
-    Ok(NoStore(Download::new(file.into_bytes(), kind, "moderation-keywords.csv")))
-}
-
 /// Keywords in a CSV file.
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
@@ -295,6 +271,7 @@ impl ImportKeywordsResponse {
 ///
 /// Requires `moderation.manage` for the whole tenant. A keyword that is not there is added, one that is gets the settings of the file, one
 /// the file does not name stays. When a line is wrong nothing is written, and `errors` names each one (`lines.<line of the file>.<column>`).
+/// To get such a file: `POST /kernel/exports` with the exporter `moderation.keywords`.
 #[endpoint(
     post,
     path = "/keywords/import",

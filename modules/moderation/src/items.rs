@@ -25,7 +25,7 @@ use crate::check::{load, tokio_yield, verdicts};
 use crate::entity::{AiCheck, Item, status};
 use crate::events::{ItemReviewed, ItemSnapshot};
 use crate::permissions::{MODERATION_READ, MODERATION_REVIEW};
-use crate::registry::Known;
+use crate::registry::{Known, Registry};
 use crate::service::{Found, ModerationService, Rules, accepted, marks};
 
 const UNIT: Unit = Unit::read_with(&MODERATION_READ);
@@ -66,6 +66,29 @@ fn snapshot(item: &Item, status: &str) -> ItemSnapshot {
     }
 }
 
+/// Mục mà `principal` thấy trong danh sách, theo nút ghi trên mục: danh sách và số liệu tổng quan cùng dùng, nên không lệch nhau.
+pub(crate) fn listed(
+    registry: &Registry,
+    principal: &Principal,
+    filter: &Filter,
+) -> Result<Cond<Item>, Error> {
+    let reach = principal.scope(&MODERATION_READ, Item::ORG_ID, NO_OWNER)?;
+    // Mỗi loại theo phạm vi quyền đọc của chính nó; không có quyền đó (hay quyền đó đang đòi xác nhận lại) thì loại đó không hiện.
+    let mut kinds = Cond::any();
+    for known in registry.kinds() {
+        let key = known.kind.key();
+        if filter.kind.as_deref().is_some_and(|wanted| wanted != key) {
+            continue;
+        }
+        if let Ok(readable) = principal.scope(known.kind.read(), Item::ORG_ID, NO_OWNER) {
+            let of_kind = Cond::all().with(Item::KIND.eq(key.to_owned())).with(readable);
+            kinds = kinds.with(of_kind);
+        }
+    }
+    let status = if filter.dismissed { status::DISMISSED } else { status::OPEN };
+    Ok(Cond::all().with(Item::STATUS.eq(status.to_owned())).with(reach).with(kinds))
+}
+
 impl ModerationService {
     pub(crate) async fn list_items(
         &self,
@@ -74,25 +97,11 @@ impl ModerationService {
         filter: &Filter,
         page: &PageRequest,
     ) -> Result<Page<ItemView>, Error> {
-        let reach = principal.scope(&MODERATION_READ, Item::ORG_ID, NO_OWNER)?;
-        // Mỗi loại theo phạm vi quyền đọc của chính nó; không có quyền đó (hay quyền đó đang đòi xác nhận lại) thì loại đó không hiện.
-        let mut kinds = Cond::any();
-        for known in self.registry.kinds() {
-            let key = known.kind.key();
-            if filter.kind.as_deref().is_some_and(|wanted| wanted != key) {
-                continue;
-            }
-            if let Ok(readable) = principal.scope(known.kind.read(), Item::ORG_ID, NO_OWNER) {
-                let of_kind = Cond::all().with(Item::KIND.eq(key.to_owned())).with(readable);
-                kinds = kinds.with(of_kind);
-            }
-        }
-        let status = if filter.dismissed { status::DISMISSED } else { status::OPEN };
+        let wanted = listed(&self.registry, principal, filter)?;
         let read = tenant.db().read();
-        let find = read.find::<Item>().filter(Item::STATUS.eq(status.to_owned()));
-        let rows = find
-            .filter(reach)
-            .filter(kinds)
+        let rows = read
+            .find::<Item>()
+            .filter(wanted)
             .page_by(Item::OPENED_AT, |item| item.opened_at, Item::ID, page)
             .await?;
         let data = self.view(tenant, principal, rows.data).await?;

@@ -12,6 +12,8 @@
 pub mod api;
 mod comments;
 mod email;
+mod figures;
+mod find;
 mod forms;
 mod limits;
 mod mail;
@@ -95,6 +97,8 @@ impl Module for EngageModule {
         self.newsletter.start(context, &mailer)?;
         self.comments.start(context, &mailer)?;
         notice::start(context)?;
+        find::start(context)?;
+        figures::start(context)?;
         people::start(context, self.person_parts())
     }
 

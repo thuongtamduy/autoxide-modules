@@ -27,8 +27,8 @@ PostgreSQL ở `ci.yml`, khai `src/moderation.rs` và thêm vào `server/tests/m
 | AI | Có: khai ở `moderation.rs` |
 | Thông báo | Không cần: mọi thay đổi do người làm, không có việc chờ xử lý; mục trỏ tới thứ đã gỡ thì website tự bỏ |
 | Nhập / xuất file | Không cần: tối đa 200 mục, dạng cây, trỏ tới ID riêng của khách nên không thành bảng tính được; đọc / ghi đủ qua API và MCP |
-| Tìm kiếm chung | Chưa: core có `FinderSource` ổn định từ 0.6.0, module chưa khai (`CORE-REQUESTS.md`). Dự kiến: tên menu |
-| Số liệu tổng quan | Chưa: core có `FigureSource` ổn định từ 0.6.0, module chưa khai. Dự kiến không cần: số menu không nói lên điều gì |
+| Tìm kiếm chung | Có (`find.rs`): menu theo tên, loại `menus.menu`, màn `menus.menus` |
+| Số liệu tổng quan | Không cần: mỗi website chỉ vài menu và không có việc nào chờ người, nên đếm chúng không nói lên điều gì |
 
 ## `engage`
 
@@ -37,9 +37,9 @@ PostgreSQL ở `ci.yml`, khai `src/moderation.rs` và thêm vào `server/tests/m
 | MCP | Có. Cố ý không có tool: nhập người đăng ký, tải file CSV, tìm / xuất / xoá theo email (lý do ở `DECISIONS.md`) |
 | AI | Có: khai ở `moderation.rs`; bình luận, form chưa quét |
 | Thông báo | Có (`notice.rs`): bài form mới, bình luận chờ xử lý, đợt gửi tự dừng; gộp theo giờ. Trang quản trị phải có ba trang nêu ở `DECISIONS.md` |
-| Nhập / xuất file | Bài form: xuất CSV (nhập thì không: bài do người ngoài gửi). Người đăng ký: xuất kèm bằng chứng đồng ý, nhập CSV có chạy thử và bắt buộc bằng chứng đồng ý. Bình luận: không nhập, không xuất hàng loạt. Định nghĩa form, đợt gửi: không cần, vài cái một, có cấu trúc lồng nhau, đọc / ghi qua API và MCP |
-| Tìm kiếm chung | Chưa: core có `FinderSource` ổn định từ 0.6.0, module chưa khai (`CORE-REQUESTS.md`). Dự kiến: form, danh sách bản tin, đợt gửi; KHÔNG khai bài gửi, người đăng ký, bình luận (dữ liệu cá nhân) |
-| Số liệu tổng quan | Chưa: core có `FigureSource` ổn định từ 0.6.0, module chưa khai. Dự kiến: bài form chưa đọc, bình luận chờ xử lý, người đang đăng ký |
+| Nhập / xuất file | Không dùng khung xuất của core (lý do ở `DECISIONS.md`). Bài form: xuất CSV (nhập thì không: bài do người ngoài gửi). Người đăng ký: xuất kèm bằng chứng đồng ý, nhập CSV có chạy thử và bắt buộc bằng chứng đồng ý. Bình luận: không nhập, không xuất hàng loạt. Định nghĩa form, đợt gửi: không cần, vài cái một, có cấu trúc lồng nhau, đọc / ghi qua API và MCP |
+| Tìm kiếm chung | Có (`find.rs`): form (tên, khoá), danh sách bản tin (tên, khoá), đợt gửi (chủ đề). KHÔNG có bài gửi form, người đăng ký, bình luận: dữ liệu cá nhân (lý do ở `DECISIONS.md`) |
+| Số liệu tổng quan | Có (`figures.rs`): bài form chưa đọc, bình luận chờ duyệt, người đang đăng ký bản tin (mỗi người một lần) |
 
 - **Website phải sửa:** form và ô đăng ký bản tin gửi kèm `form_token` (và `challenge` khi máy chủ bật câu đố) cho người chưa đăng nhập, mỗi lần gửi một token
   mới (400 `engage.form_token_used`); trang huỷ đăng ký xử lý 404. **Khi nâng máy chủ:** đặt `AUTOXIDE_HTTP_PUBLIC_URL` (`https`) thay `APP_ENGAGE_API_URL`, dừng
@@ -71,6 +71,6 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 | MCP | Mọi endpoint có tool cùng permission, cùng service, trừ đặt khoá và bật AI: khoá không được đi qua hội thoại AI, và bật là việc của một người |
 | AI | Khai không quét: từ khoá quét thì từ nào cũng khớp chính nó; cài đặt AI là mã và tên model |
 | Thông báo | `moderation.items_waiting`, gộp; `moderation.ai_stopped` khi AI phải ngừng |
-| Nhập / xuất file | Từ khoá của cửa hàng, CSV: chạy thử, lỗi theo dòng. Mục cần xem lại: không cần, vì là kết quả tính ra và tên hàng không được rời khỏi quyền đọc của nó. Cài đặt AI: không cần, một dòng và có khoá |
-| Tìm kiếm chung | Chưa: core có `FinderSource` ổn định từ 0.6.0, module chưa khai (`CORE-REQUESTS.md`). Dự kiến không cần: thứ người ta tìm là hàng, bài, đã có ở module gốc |
-| Số liệu tổng quan | Chưa: core có `FigureSource` ổn định từ 0.6.0, module chưa khai. Dự kiến: số mục đang chờ. Hôm nay lấy bằng `GET /moderation/items?count=true`; lượt AI đã dùng, đang chờ: `GET /moderation/ai` |
+| Nhập / xuất file | Từ khoá của cửa hàng, CSV. Nhập: chạy thử, lỗi theo dòng. Xuất: khung xuất của core, exporter `moderation.keywords` (`export.rs`), file nhập lại được. Mục cần xem lại: không cần, vì là kết quả tính ra và tên hàng không được rời khỏi quyền đọc của nó. Cài đặt AI: không cần, một dòng và có khoá |
+| Tìm kiếm chung | Không cần: thứ người ta tìm là hàng, bài, đã có ở module gốc; mục cần xem lại không có tên của riêng nó, và từ khoá tối đa 500 dòng, đã sắp A–Z |
+| Số liệu tổng quan | Có (`figures.rs`): số mục đang chờ, bằng `total` của `GET /moderation/items?count=true`. Lượt AI đã dùng, đang chờ: `GET /moderation/ai` |

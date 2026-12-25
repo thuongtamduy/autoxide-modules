@@ -20,6 +20,8 @@ pub(crate) struct List {
     /// Tên trong địa chỉ và trong form của website, duy nhất trong khách.
     pub key: String,
     pub name: String,
+    /// `find::search_text` của tên và khoá: ghi cùng câu với `name`.
+    pub search_text: String,
     pub description: String,
     pub locale: String,
     /// Website cho người xem tự đăng ký.
@@ -202,6 +204,8 @@ pub(crate) struct Campaign {
     pub list_id: Uuid,
     /// Chủ đề người soạn viết; nhãn quảng cáo do máy chủ thêm lúc gửi (`compose.rs`).
     pub subject: String,
+    /// `find::search_text` của chủ đề: ghi cùng câu với `subject`.
+    pub search_text: String,
     pub body_text: String,
     /// Đã lọc (`compose::clean_html`).
     pub body_html: Option<String>,

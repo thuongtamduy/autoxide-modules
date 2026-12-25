@@ -11,6 +11,7 @@ mod comments_moderation;
 mod comments_orgs;
 mod comments_privacy;
 mod duties;
+mod find;
 mod forms;
 mod forms_inbox;
 mod forms_isolation;

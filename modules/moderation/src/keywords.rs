@@ -1,4 +1,4 @@
-//! Từ khoá: của cửa hàng (thêm, sửa, xoá, nhập / xuất file) và bộ mặc định (tắt, bật). Chung cả khách, không theo nút: sửa cần
+//! Từ khoá: của cửa hàng (thêm, sửa, xoá, nhập file; xuất: `export.rs`) và bộ mặc định (tắt, bật). Chung cả khách, không theo nút: sửa cần
 //! `moderation.manage` ở nút gốc.
 //!
 //! Mỗi thay đổi tăng `moderation_state.revision` và lập một lượt quét lại (`rescan.rs`): thêm từ thì hàng cũ cũng được xét, bớt từ thì mục
@@ -17,7 +17,7 @@ use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
-use modules_common::csv::{self, Problem, Table};
+use modules_common::csv::{Problem, Table};
 use modules_common::scope::{self, target};
 use uuid::Uuid;
 
@@ -216,7 +216,8 @@ impl ModerationService {
         principal: &Principal,
         page: &PageRequest,
     ) -> Result<Page<KeywordRow>, Error> {
-        let read = tenant.db().read();
+        // Bản mới nhất: file xuất dựng từ đây thường được sửa rồi nhập lại, và nhiều nhất 500 dòng.
+        let read = tenant.db().read_latest();
         principal.require_at(&read, &MODERATION_READ, target(scope::root(tenant))).await?;
         let find = read.find::<KeywordRow>();
         let of = |row: &KeywordRow| row.phrase_key.clone();
@@ -346,26 +347,6 @@ impl ModerationService {
         let side = |enabled| DefaultSnapshot { code: code.to_owned(), enabled };
         let change = DefaultSwitched(Change::updated(side(!enabled), side(enabled)));
         self.changed(transaction, tenant, principal, &state, None, &change).await
-    }
-
-    /// Mọi từ khoá của cửa hàng thành một file CSV mà [`import_keywords`](Self::import_keywords) đọc lại được.
-    pub(crate) async fn export_keywords(
-        &self,
-        tenant: &TenantContext,
-        principal: &Principal,
-    ) -> Result<String, Error> {
-        let read = tenant.db().read_latest();
-        principal.require_at(&read, &MODERATION_READ, target(scope::root(tenant))).await?;
-        let rows = read.find::<KeywordRow>().order_asc(KeywordRow::PHRASE_KEY).all().await?;
-        let mut file = csv::start(&COLUMNS);
-        for row in rows {
-            let except = row.except()?.join("|");
-            let group = row.group_code.as_deref().unwrap_or_default();
-            let yes = |value: bool| if value { "true" } else { "false" };
-            let (accents, enabled) = (yes(row.match_accents), yes(row.enabled));
-            csv::line(&mut file, &[&row.phrase, group, accents, &except, enabled]);
-        }
-        Ok(file)
     }
 
     /// Đọc file: từ chưa có thì thêm, có rồi thì sửa theo file, không có trong file thì giữ nguyên. Có dòng sai thì không ghi gì, và

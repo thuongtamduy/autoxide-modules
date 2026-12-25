@@ -25,6 +25,7 @@ use super::scope;
 use super::service::{NewsletterService, hold_lists};
 use super::settings::{PURPOSE, Sender};
 use crate::email;
+use crate::find::search_text;
 use crate::limits;
 use crate::permissions::{NEWSLETTER_DELETE, NEWSLETTER_MANAGE, NEWSLETTER_READ, NEWSLETTER_SEND};
 use crate::row_version::next_version;
@@ -108,6 +109,7 @@ impl NewsletterService {
             tenant_id: TenantKey::new(tenant.id()),
             org_id: list.org_id,
             list_id: list.id,
+            search_text: search_text(&[&subject]),
             subject,
             body_text,
             body_html,
@@ -178,8 +180,10 @@ impl NewsletterService {
         if ![DRAFT, SCHEDULED, FAILED].contains(&before.status.as_str()) {
             return Err(wrong_campaign_status(&before.status));
         }
+        let subject = subject.unwrap_or(before.subject);
         let after = Campaign {
-            subject: subject.unwrap_or(before.subject),
+            search_text: search_text(&[&subject]),
+            subject,
             body_text: body_text.unwrap_or(before.body_text),
             body_html: body_html.unwrap_or(before.body_html),
             status: DRAFT.to_owned(),
@@ -421,6 +425,7 @@ impl NewsletterService {
         transaction
             .update::<Campaign>()
             .set(Campaign::SUBJECT, after.subject.clone())
+            .set(Campaign::SEARCH_TEXT, after.search_text.clone())
             .set(Campaign::BODY_TEXT, after.body_text.clone())
             .set(Campaign::BODY_HTML, after.body_html.clone())
             .set(Campaign::STATUS, after.status.clone())
