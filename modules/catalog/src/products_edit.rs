@@ -5,7 +5,7 @@ use autoxide_kernel::access::{Principal, ScopedPermission};
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::{Error, ErrorKind, FieldError};
-use autoxide_kernel::event::{Change, Event};
+use autoxide_kernel::event::{Actor, Change, Event};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
@@ -422,8 +422,7 @@ impl ProductService {
         full: &ProductFull,
         event: &E,
     ) -> Result<(), Error> {
-        let (subject, actor) =
-            (product_subject(full.product.id), modules_common::caller::actor(work.principal));
+        let (subject, actor) = (product_subject(full.product.id), Actor::from(work.principal));
         self.outbox.record(work.transaction, work.tenant, actor, subject, event).await
     }
 
@@ -740,7 +739,7 @@ impl ProductService {
             transaction: work.transaction,
             tenant: work.tenant,
             outbox: &self.outbox,
-            actor: modules_common::caller::actor(work.principal),
+            actor: Actor::from(work.principal),
             now: work.now,
         }
     }

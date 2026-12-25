@@ -12,7 +12,7 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Change, Delivered, Event, EventHandler, EventInfo, Outbox};
+use autoxide_kernel::event::{Actor, Change, Delivered, Event, EventHandler, EventInfo, Outbox};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -244,13 +244,7 @@ impl TermSeoService {
             snapshot(&term, locale, wanted, label),
         ));
         self.outbox
-            .record(
-                &transaction,
-                tenant,
-                modules_common::caller::actor(principal),
-                term_subject(id),
-                &event,
-            )
+            .record(&transaction, tenant, Actor::from(principal), term_subject(id), &event)
             .await?;
         transaction.commit().await?;
         tracing::info!(term_id = %id, locale, "content term seo changed");
@@ -290,7 +284,7 @@ impl EventHandler for TermSeoService {
         else {
             return Ok(());
         };
-        let actor = seo::event_principal(&event.actor);
+        let actor = modules_common::caller::doer(&event.actor);
         self.images.reconcile(&event.tenant, &actor, id, images_of(&event.tenant, id)).await
     }
 }

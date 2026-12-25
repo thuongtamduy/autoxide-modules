@@ -54,6 +54,24 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** `catalog` giữ phần xuất của mình (`transfers/export.rs`, `files.rs`), `content` giữ `sheets/export.rs`; chuyển hẳn sang khung của core khi có bộ lọc, không chạy hai đường.
 - **Ngày ghi / báo điều phối:** 24/12/2026
 
+### Dựng lại người làm từ event, giữ dấu MCP
+
+- **Cần gì:** dựng `Principal` không quyền từ `&Actor` (`user_id`, API key, đường vào, loại, `via_mcp`), vd `Principal::from_event(&Actor)`; hay `Attachments::detach` nhận `Actor` như `RecordFiles` đã nhận.
+  Nay chỉ kernel đặt được `via_mcp` lên `Principal`.
+- **Vì sao chung:** module nào làm nốt việc sau event (gỡ file) cũng phải nói đúng ai làm trong nhật ký; không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `content`, `catalog` (ngay).
+- **Tạm thời trong module:** `modules_common::caller::doer` ghi lệnh của một người đi qua MCP là loại `agent`, thay cho dấu `via: "mcp"`.
+- **Ngày ghi / báo điều phối:** 25/12/2026
+
+### Luật `mcp-parity` và hàm đọc `version` cho module ngoài repo core
+
+- **Cần gì:** (1) `cargo autoxide check` (hay một hàm của testkit) kiểm: endpoint nhận `If-Match` thì tool cùng việc nhận `version`, endpoint chờ duyệt thì tool cũng chờ duyệt; nay chỉ `cargo xtask check` của core có luật này.
+  (2) `version::{text, expected, require}` ra hạng ổn định, nay ở `unstable`.
+- **Vì sao chung:** luật áp cho mọi module có tool MCP; không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** cả năm module (ngay).
+- **Tạm thời trong module:** `server/tests/mcp.rs` kiểm luật đó cho năm module; mỗi module tự đọc `version` bằng `IfMatch::from_value`.
+- **Ngày ghi / báo điều phối:** 25/12/2026
+
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.

@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Change, Event, EventInfo, Outbox};
+use autoxide_kernel::event::{Actor, Change, Event, EventInfo, Outbox};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::search::word_key;
@@ -217,8 +217,7 @@ impl SynonymService {
         let terms: BTreeSet<String> = terms.collect();
         let which = Which::Terms(terms.into_iter().collect());
         self.refresher.enqueue(transaction, tenant, which).await?;
-        let (actor, subject) =
-            (modules_common::caller::actor(principal), Some(format!("catalog.synonym:{id}")));
+        let (actor, subject) = (Actor::from(principal), Some(format!("catalog.synonym:{id}")));
         self.outbox.record(transaction, tenant, actor, subject, &SynonymsChanged(change)).await
     }
 }

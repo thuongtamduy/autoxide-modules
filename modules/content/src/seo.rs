@@ -34,6 +34,7 @@ use autoxide_kernel::http::Schema;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
+use modules_common::caller::doer;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -411,24 +412,8 @@ impl EventHandler for SeoService {
         else {
             return Ok(());
         };
-        self.reconcile(&event.tenant, &event_principal(&event.actor), entry_id).await
+        self.reconcile(&event.tenant, &doer(&event.actor), entry_id).await
     }
-}
-
-/// Người gỡ khi nhận event: không có người gọi thật, nên ghi là người đã làm việc gây ra event (người, API key, đường
-/// vào, loại), không kèm quyền nào — `detach` không đòi quyền (module chủ bản ghi đã kiểm khi làm việc đó). Event của
-/// hệ thống (không người) ghi id rỗng (nil): `Principal` luôn cần một id người dùng.
-pub(crate) fn event_principal(actor: &Actor) -> Principal {
-    let mut principal =
-        Principal::new(actor.user_id.unwrap_or_else(Uuid::nil), Vec::<String>::new())
-            .with_access(actor.access);
-    if let Some(key) = actor.api_key_id {
-        principal = principal.via_api_key(key);
-    }
-    if let Some(kind) = actor.kind {
-        principal = principal.with_actor_kind(kind);
-    }
-    principal
 }
 
 /// Event mà [`SeoService`] nghe để đối chiếu liên kết file.
@@ -516,7 +501,7 @@ pub(crate) async fn write_draft(
         .record(
             transaction,
             tenant,
-            modules_common::caller::actor(principal),
+            Actor::from(principal),
             crate::events::subject(entry_id),
             &event,
         )

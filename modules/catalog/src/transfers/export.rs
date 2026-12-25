@@ -15,7 +15,7 @@ use autoxide_kernel::access::{
 };
 use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Event, EventInfo, Outbox};
+use autoxide_kernel::event::{Actor, Event, EventInfo, Outbox};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::job::{
     EnqueueOptions, Job, JobContext, JobHandler, JobQueue, JobRegistration,
@@ -131,9 +131,7 @@ impl ExportService {
             .await?;
         let event = ExportRequested { export_id: row.id, kind: row.kind.clone() };
         let subject = Some(format!("catalog.export:{}", row.id));
-        self.outbox
-            .record(&transaction, tenant, modules_common::caller::actor(principal), subject, &event)
-            .await?;
+        self.outbox.record(&transaction, tenant, Actor::from(principal), subject, &event).await?;
         transaction.commit().await?;
         Ok(row)
     }

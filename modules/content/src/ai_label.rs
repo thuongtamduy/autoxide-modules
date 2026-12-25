@@ -20,7 +20,7 @@
 use autoxide_kernel::access::{Principal, ScopedPermission};
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, ErrorKind, FieldError};
-use autoxide_kernel::event::{Change, Event, EventInfo, Outbox};
+use autoxide_kernel::event::{Actor, Change, Event, EventInfo, Outbox};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -404,7 +404,7 @@ async fn record_change(
         .record(
             transaction,
             tenant,
-            modules_common::caller::actor(principal),
+            Actor::from(principal),
             crate::events::subject(entry.id),
             &event,
         )

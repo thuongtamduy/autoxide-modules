@@ -6,6 +6,7 @@
 
 use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_kernel::event::Actor;
+use uuid::Uuid;
 
 /// Một người đang làm (đăng nhập, API key loại người, nhân viên hỗ trợ), không qua MCP? AI agent, tài khoản dịch vụ, app, SCIM, job hệ
 /// thống thì không.
@@ -21,11 +22,41 @@ pub fn kind(principal: &Principal) -> ActorKind {
     }
 }
 
-/// Người làm để ghi vào event, và qua đó vào nhật ký: như `Actor::from`, nhưng lệnh của một người đi qua MCP mang loại `agent`.
-pub fn actor(principal: &Principal) -> Actor {
-    let mut actor = Actor::from(principal);
-    if principal.via_mcp() && kind(principal) == ActorKind::Agent {
-        actor.kind = Some(ActorKind::Agent);
+/// Người đã làm việc gây ra event (người, API key, đường vào, loại), không kèm quyền nào: để module làm nốt việc theo sau, vd gỡ liên kết
+/// file. Event của hệ thống ghi id rỗng (nil), vì `Principal` luôn cần một id người dùng.
+///
+/// Dấu MCP chỉ kernel đặt được lên `Principal`, nên lệnh của một người đi qua MCP mang loại `agent`: nhật ký của việc theo sau không nói
+/// người đó tự tay làm. Đổi lại thành dấu thật khi core cho dựng `Principal` từ `Actor` (`docs/CORE-REQUESTS.md`).
+pub fn doer(actor: &Actor) -> Principal {
+    let mut principal =
+        Principal::new(actor.user_id.unwrap_or_else(Uuid::nil), Vec::<String>::new())
+            .with_access(actor.access);
+    if let Some(key) = actor.api_key_id {
+        principal = principal.via_api_key(key);
     }
-    actor
+    let person = matches!(actor.kind, None | Some(ActorKind::Human | ActorKind::Support));
+    match actor.kind {
+        _ if actor.via_mcp && person => principal.with_actor_kind(ActorKind::Agent),
+        Some(kind) => principal.with_actor_kind(kind),
+        None => principal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nguoi_lam_dung_lai_tu_event_giu_dau_mcp() {
+        let person = Actor::user(Uuid::from_u128(1));
+        assert!(is_person(&doer(&person)));
+        let mut through_mcp = person;
+        through_mcp.via_mcp = true;
+        assert_eq!(doer(&through_mcp).user_id(), Uuid::from_u128(1));
+        assert_eq!(doer(&through_mcp).actor_kind(), ActorKind::Agent);
+        // Loại khác người thì giữ nguyên, có dấu hay không.
+        through_mcp.kind = Some(ActorKind::Service);
+        assert_eq!(doer(&through_mcp).actor_kind(), ActorKind::Service);
+        assert!(doer(&Actor::system()).user_id().is_nil());
+    }
 }

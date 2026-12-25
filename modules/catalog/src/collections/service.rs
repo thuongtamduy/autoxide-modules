@@ -7,7 +7,7 @@ use autoxide_kernel::db::{
     AcceptedBy, Col, Queries, Tenant, TenantKey, TenantTx, is_unique_violation,
 };
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Change, Event, Outbox};
+use autoxide_kernel::event::{Actor, Change, Event, Outbox};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -284,9 +284,7 @@ impl CollectionService {
         event: &E,
     ) -> Result<(), Error> {
         let subject = Some(format!("catalog.collection:{id}"));
-        self.outbox
-            .record(transaction, tenant, modules_common::caller::actor(principal), subject, event)
-            .await
+        self.outbox.record(transaction, tenant, Actor::from(principal), subject, event).await
     }
 }
 

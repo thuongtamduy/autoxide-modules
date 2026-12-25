@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Executor, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::Change;
+use autoxide_kernel::event::{Actor, Change};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use modules_common::caller;
@@ -102,8 +102,7 @@ impl ProductService {
         }
         facets::rebuild(transaction, &full).await?;
         search::sync(transaction, tenant, &mut full).await?;
-        let (subject, actor) =
-            (product_subject(full.product.id), modules_common::caller::actor(principal));
+        let (subject, actor) = (product_subject(full.product.id), Actor::from(principal));
         let ledger =
             Ledger { transaction, tenant, outbox: &self.outbox, actor, now: Timestamp::now() };
         let prices: Vec<_> = full.variants.iter().flat_map(|one| one.prices.clone()).collect();
@@ -112,7 +111,7 @@ impl ProductService {
         self.outbox.record(transaction, tenant, actor, subject.clone(), &event).await?;
         for variant in &full.variants {
             let event = VariantCreated(Change::created(full.variant_snapshot(variant)));
-            let actor = modules_common::caller::actor(principal);
+            let actor = Actor::from(principal);
             self.outbox.record(transaction, tenant, actor, subject.clone(), &event).await?;
         }
         Ok(full)

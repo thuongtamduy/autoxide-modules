@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Change, Event, EventInfo, Outbox};
+use autoxide_kernel::event::{Actor, Change, Event, EventInfo, Outbox};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -205,13 +205,7 @@ impl EntryService {
         canonical::follow(&transaction, tenant, &addresses, &after, &drafts, &changes).await?;
         let event = EntryMoved(Change::updated(snapshot(&before), snapshot(&after)));
         self.outbox()
-            .record(
-                &transaction,
-                tenant,
-                modules_common::caller::actor(principal),
-                events::subject(id),
-                &event,
-            )
+            .record(&transaction, tenant, Actor::from(principal), events::subject(id), &event)
             .await?;
         record_path_changes(
             self.outbox(),
@@ -539,13 +533,7 @@ pub(crate) async fn record_path_changes(
         changes,
     };
     outbox
-        .record(
-            transaction,
-            tenant,
-            modules_common::caller::actor(principal),
-            events::subject(entry.id),
-            &event,
-        )
+        .record(transaction, tenant, Actor::from(principal), events::subject(entry.id), &event)
         .await?;
     Ok(())
 }

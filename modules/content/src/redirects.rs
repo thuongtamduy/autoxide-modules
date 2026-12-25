@@ -14,7 +14,7 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, TenantTx, is_unique_violation};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Change, Event, EventInfo, Outbox};
+use autoxide_kernel::event::{Actor, Change, Event, EventInfo, Outbox};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
@@ -286,13 +286,7 @@ impl RedirectService {
         transaction.insert(redirect.clone()).exec().await.map_err(conflict)?;
         let event = RedirectCreated(Change::created(snapshot(&redirect)));
         self.outbox
-            .record(
-                &transaction,
-                tenant,
-                modules_common::caller::actor(principal),
-                subject(redirect.id),
-                &event,
-            )
+            .record(&transaction, tenant, Actor::from(principal), subject(redirect.id), &event)
             .await?;
         transaction.commit().await?;
         tracing::info!(redirect_id = %redirect.id, status = redirect.status_code, "content redirect created");
@@ -491,13 +485,7 @@ impl RedirectService {
         };
         let event = RedirectUpdated(Change::updated(snapshot(&before), snapshot(&after)));
         self.outbox
-            .record(
-                &transaction,
-                tenant,
-                modules_common::caller::actor(principal),
-                subject(id),
-                &event,
-            )
+            .record(&transaction, tenant, Actor::from(principal), subject(id), &event)
             .await?;
         transaction.commit().await?;
         Ok(after)
@@ -532,13 +520,7 @@ impl RedirectService {
         }
         let event = RedirectDeleted(Change::deleted(snapshot(&before)));
         self.outbox
-            .record(
-                &transaction,
-                tenant,
-                modules_common::caller::actor(principal),
-                subject(id),
-                &event,
-            )
+            .record(&transaction, tenant, Actor::from(principal), subject(id), &event)
             .await?;
         transaction.commit().await?;
         Ok(())
@@ -585,13 +567,7 @@ impl RedirectService {
         transaction.delete::<Redirect>().filter(Redirect::ID.eq(found.id)).exec().await?;
         let event = RedirectDeleted(Change::deleted(snapshot(&found)));
         self.outbox
-            .record(
-                transaction,
-                tenant,
-                modules_common::caller::actor(principal),
-                subject(found.id),
-                &event,
-            )
+            .record(transaction, tenant, Actor::from(principal), subject(found.id), &event)
             .await?;
         Ok(())
     }

@@ -201,6 +201,9 @@ pub(crate) struct CloseCommentsInput {
     entry_id: Uuid,
     /// `true`: take no new comment.
     closed: bool,
+    /// The `version` you read (`list_comment_threads`). If someone changed it since, the error is `precondition_failed`.
+    /// Omit it for a post without comments: it has no version yet.
+    version: Option<String>,
 }
 
 fn page(
@@ -496,8 +499,9 @@ fn writing(service: &Arc<Comments>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: CloseCommentsInput| {
                 let service = close.clone();
                 async move {
+                    let expected = input.version.as_deref().map(expected).transpose()?.flatten();
                     let thread = service
-                        .set_closed(&tenant, &principal, input.entry_id, input.closed, None)
+                        .set_closed(&tenant, &principal, input.entry_id, input.closed, expected)
                         .await?;
                     Ok::<_, Error>(CommentThreadResponse::from(thread))
                 }

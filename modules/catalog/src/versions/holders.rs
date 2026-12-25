@@ -6,7 +6,7 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Event, EventInfo};
+use autoxide_kernel::event::{Actor, Event, EventInfo};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -109,7 +109,7 @@ impl VersionService {
         }
         let event = DocumentHolderErased { org_id: org, document_id: document };
         let subject = Some(format!("catalog.document:{document}"));
-        let actor = modules_common::caller::actor(principal);
+        let actor = Actor::from(principal);
         self.outbox.record(&transaction, tenant, actor, subject, &event).await?;
         transaction.commit().await?;
         tracing::info!(document_id = %document, "holder of a document erased from old versions");

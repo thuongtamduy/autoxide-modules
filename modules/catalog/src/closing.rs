@@ -304,7 +304,7 @@ impl ProductImages {
         id: Uuid,
     ) -> Result<(), Error> {
         if product_state(tenant, self.shops.as_ref(), id).await? != State::Open {
-            self.settle_product(tenant, modules_common::caller::actor(principal), id).await?;
+            self.settle_product(tenant, Actor::from(principal), id).await?;
         }
         Ok(())
     }

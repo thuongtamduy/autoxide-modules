@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Change, Event, EventInfo};
+use autoxide_kernel::event::{Actor, Change, Event, EventInfo};
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
@@ -101,7 +101,7 @@ impl EntryService {
             .record(
                 &transaction,
                 tenant,
-                modules_common::caller::actor(principal),
+                Actor::from(principal),
                 crate::events::subject(id),
                 &event,
             )
@@ -160,7 +160,7 @@ impl EntryService {
             .record(
                 &transaction,
                 tenant,
-                modules_common::caller::actor(principal),
+                Actor::from(principal),
                 crate::events::subject(id),
                 &event,
             )

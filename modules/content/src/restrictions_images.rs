@@ -4,6 +4,7 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
+use autoxide_kernel::event::Actor;
 use autoxide_kernel::tenancy::TenantContext;
 use uuid::Uuid;
 
@@ -30,7 +31,7 @@ impl EntryService {
             // Chỉ đóng được ảnh đã gắn: thử gắn nốt ảnh mà người viết, người đăng không gắn được.
             stopped = self.held().hold_body(tenant, principal, entry_id, body, None).await;
         }
-        let actor = modules_common::caller::actor(principal);
+        let actor = Actor::from(principal);
         stopped.extend(self.held().closer().settle_now(tenant, actor, entry_id).await);
         let images = images::public_images(self.files(), tenant, image_ids).await;
         let images = images.unwrap_or_else(|error| {

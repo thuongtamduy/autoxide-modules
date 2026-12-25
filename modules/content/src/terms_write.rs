@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx, is_unique_violation};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::Change;
+use autoxide_kernel::event::{Actor, Change};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
@@ -74,7 +74,7 @@ impl TermService {
             .record(
                 transaction,
                 tenant,
-                modules_common::caller::actor(principal),
+                Actor::from(principal),
                 term_subject(created.term.id),
                 &event,
             )
@@ -176,13 +176,7 @@ impl TermService {
         .await?;
         let event = TermUpdated(Change::updated(snapshot(&before), snapshot(&after)));
         self.outbox()
-            .record(
-                transaction,
-                tenant,
-                modules_common::caller::actor(principal),
-                term_subject(id),
-                &event,
-            )
+            .record(transaction, tenant, Actor::from(principal), term_subject(id), &event)
             .await?;
         Ok(after)
     }
@@ -244,13 +238,7 @@ impl TermService {
         let after = TermWithTexts { term, texts };
         let event = TermUpdated(Change::updated(snapshot(&before), snapshot(&after)));
         self.outbox()
-            .record(
-                transaction,
-                tenant,
-                modules_common::caller::actor(principal),
-                term_subject(id),
-                &event,
-            )
+            .record(transaction, tenant, Actor::from(principal), term_subject(id), &event)
             .await?;
         Ok(after)
     }
@@ -333,7 +321,7 @@ impl TermService {
                 .record(
                     transaction,
                     tenant,
-                    modules_common::caller::actor(principal),
+                    Actor::from(principal),
                     Some(format!("content.entry:{entry_id}")),
                     &event,
                 )

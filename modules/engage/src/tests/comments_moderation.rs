@@ -623,7 +623,16 @@ async fn tool_mcp_cung_ket_qua_voi_rest() {
         assert_eq!(lifted["active"], false);
         let closed = run("engage.set_post_comments_closed", json!({"entry_id": entry, "closed": true})).await;
         assert_eq!(closed["closed"], true);
-        assert_eq!(run("engage.list_comment_threads", json!({})).await["data"][0]["closed"], true);
+        let thread = run("engage.list_comment_threads", json!({})).await["data"][0].clone();
+        assert_eq!(thread["closed"], true);
+        // Kèm phiên bản đã đọc như `If-Match`: bản đã cũ thì không ghi đè, bản mới nhất thì mở được.
+        let open = |version: &Value| json!({"entry_id": entry, "closed": false, "version": version});
+        let reopened = run("engage.set_post_comments_closed", open(&thread["version"])).await;
+        assert_eq!(reopened["closed"], false);
+        let stale = tool("engage.set_post_comments_closed", json!({"entry_id": entry, "closed": true, "version": thread["version"]}));
+        let answer = client.call_tool(stale).await.unwrap();
+        assert_eq!(answer.is_error, Some(true));
+        assert!(format!("{answer:?}").contains("precondition_failed"), "{answer:?}");
         assert!(!run("engage.list_comment_actions", json!({})).await["data"].as_array().unwrap().is_empty());
         // Bản đã gỡ: tool xoá cũng bị luật giữ chặn.
         let delete = json!({"id": comment, "version": "*"});

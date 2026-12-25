@@ -88,7 +88,7 @@ impl DocumentService {
         transaction.commit().await?;
         let locked = self.files.lock_away(tenant, principal, &record(id)?, file).await;
         if locked.is_err() {
-            self.release(tenant, modules_common::caller::actor(principal), id, &[file]).await;
+            self.release(tenant, Actor::from(principal), id, &[file]).await;
         }
         locked
     }
@@ -120,14 +120,7 @@ impl DocumentService {
             let record = record(id)?;
             for _ in 0..ROUNDS {
                 if held(tenant, id).await? != Some(file) {
-                    return release(
-                        &self.files,
-                        tenant,
-                        modules_common::caller::actor(principal),
-                        id,
-                        &[file],
-                    )
-                    .await;
+                    return release(&self.files, tenant, Actor::from(principal), id, &[file]).await;
                 }
                 if images::linked(attachments.as_ref(), tenant, &record).await?.contains(&file) {
                     return Ok(());

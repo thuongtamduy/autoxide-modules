@@ -18,6 +18,7 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Col, Cond, Queries as _, Record, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
+use autoxide_kernel::event::Actor;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -234,7 +235,7 @@ impl EntryService {
             .record(
                 &transaction,
                 tenant,
-                modules_common::caller::actor(principal),
+                Actor::from(principal),
                 crate::events::subject(entry_id),
                 &event,
             )
@@ -292,10 +293,7 @@ impl EntryService {
         }
         let (restriction, now, others, body) = lifted?;
         // Còn lý do khác để đóng (lệnh ẩn khác, mục đang lưu trữ) thì ảnh vẫn đóng.
-        self.held()
-            .closer()
-            .settle_now(tenant, modules_common::caller::actor(principal), entry_id)
-            .await;
+        self.held().closer().settle_now(tenant, Actor::from(principal), entry_id).await;
         if let Some(body) = body {
             self.held().hold_body(tenant, principal, entry_id, &body, None).await;
         }
@@ -368,7 +366,7 @@ impl EntryService {
             .record(
                 &transaction,
                 tenant,
-                modules_common::caller::actor(principal),
+                Actor::from(principal),
                 crate::events::subject(entry_id),
                 &event,
             )
@@ -453,7 +451,7 @@ impl EntryService {
             .record(
                 &transaction,
                 tenant,
-                modules_common::caller::actor(principal),
+                Actor::from(principal),
                 crate::events::subject(after.entry_id),
                 &event,
             )

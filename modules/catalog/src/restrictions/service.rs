@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Col, Cond, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Event, Outbox};
+use autoxide_kernel::event::{Actor, Event, Outbox};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
 use autoxide_kernel::time::Timestamp;
@@ -492,9 +492,7 @@ impl RestrictionService {
         event: &E,
     ) -> Result<(), Error> {
         let subject = Some(format!("catalog.{}:{}", target.kind().as_str(), target.id()));
-        self.outbox
-            .record(transaction, tenant, modules_common::caller::actor(principal), subject, event)
-            .await
+        self.outbox.record(transaction, tenant, Actor::from(principal), subject, event).await
     }
 
     /// Đóng hay mở ảnh theo tình trạng mới; trả ảnh nào trong `pictures` vẫn mở được dù thứ đó đã bị ẩn ở mọi nơi (`whole`): bản ghi khác còn
@@ -507,7 +505,7 @@ impl RestrictionService {
         pictures: Vec<Uuid>,
         whole: bool,
     ) -> Vec<(Uuid, String)> {
-        let actor = modules_common::caller::actor(principal);
+        let actor = Actor::from(principal);
         let stopped = match target {
             Target::Product(id) => self.images.settle_product_now(tenant, actor, id).await,
             Target::Category(id) => {

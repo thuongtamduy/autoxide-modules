@@ -4,7 +4,7 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::Change;
+use autoxide_kernel::event::{Actor, Change};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
@@ -114,13 +114,7 @@ impl EntryService {
         .await?;
         let event = events::EntryCreated(Change::created(snapshot(entry)));
         self.outbox()
-            .record(
-                transaction,
-                tenant,
-                modules_common::caller::actor(principal),
-                events::subject(entry.id),
-                &event,
-            )
+            .record(transaction, tenant, Actor::from(principal), events::subject(entry.id), &event)
             .await?;
         Ok(())
     }
@@ -239,13 +233,7 @@ impl EntryService {
         }
         let event = events::EntryUpdated(Change::updated(snapshot(&before), snapshot(&after)));
         self.outbox()
-            .record(
-                transaction,
-                tenant,
-                modules_common::caller::actor(principal),
-                events::subject(id),
-                &event,
-            )
+            .record(transaction, tenant, Actor::from(principal), events::subject(id), &event)
             .await?;
         Ok((before, Some(after)))
     }

@@ -19,6 +19,7 @@ use autoxide_kernel::event::{Actor, Delivered, Event as _, EventHandler};
 use autoxide_kernel::pagination::{Order, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
+use modules_common::caller::doer;
 use uuid::Uuid;
 
 use crate::ai_label;
@@ -269,29 +270,11 @@ impl EventHandler for ProductImages {
 
 /// Người làm, như nhật ký của `files` ghi.
 fn actor_of(principal: &Principal) -> Actor {
-    if principal.user_id().is_nil() {
-        Actor::system()
-    } else {
-        modules_common::caller::actor(principal)
-    }
+    if principal.user_id().is_nil() { Actor::system() } else { Actor::from(principal) }
 }
 
 /// Event mà [`ProductImages`] nghe.
 pub(crate) const WATCHED: [&str; 2] = [ProductUpdated::NAME, ProductPurged::NAME];
-
-/// Người đã làm việc gây ra event, không kèm quyền nào: gỡ liên kết không đòi quyền, module chủ bản ghi đã kiểm lúc làm việc đó.
-pub(crate) fn doer(actor: &Actor) -> Principal {
-    let mut principal =
-        Principal::new(actor.user_id.unwrap_or_else(Uuid::nil), Vec::<String>::new())
-            .with_access(actor.access);
-    if let Some(key) = actor.api_key_id {
-        principal = principal.via_api_key(key);
-    }
-    match actor.kind {
-        Some(kind) => principal.with_actor_kind(kind),
-        None => principal,
-    }
-}
 
 pub(crate) async fn linked(
     attachments: &dyn Attachments,

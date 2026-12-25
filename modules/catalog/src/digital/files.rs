@@ -125,9 +125,7 @@ impl ProductService {
         let added = added.await;
         // Lỗi mà dòng vẫn có (mất kết nối đúng lúc commit): file đã bán, không được gỡ. Không đọc được thì để job xét.
         if added.is_err() && matches!(rows_of(tenant, &[id]).await, Ok(rows) if rows.is_empty()) {
-            self.images
-                .withdraw_now(tenant, modules_common::caller::actor(principal), RECORD_KIND, id)
-                .await;
+            self.images.withdraw_now(tenant, Actor::from(principal), RECORD_KIND, id).await;
         }
         added
     }

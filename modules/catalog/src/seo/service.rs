@@ -10,11 +10,12 @@ use autoxide_files::api::RecordKey;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Change, Delivered, Event as _, EventHandler};
+use autoxide_kernel::event::{Actor, Change, Delivered, Event as _, EventHandler};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
 use content::api::Content;
+use modules_common::caller::doer;
 use uuid::Uuid;
 
 use super::edit::{Alts, check_alts, no_such_language};
@@ -29,7 +30,7 @@ use crate::closing::{BRAND_KIND, CATEGORY_KIND};
 use crate::config::Shops;
 use crate::entity::{Brand, Category, CategoryText, ProductText};
 use crate::events::{BrandDeleted, BrandUpdated, CategoryDeleted, CategoryUpdated};
-use crate::images::{ProductImages, doer};
+use crate::images::ProductImages;
 use crate::permissions::CATALOG_MANAGE;
 use crate::products::{ProductFull, ProductService};
 use crate::products_edit::Edit;
@@ -184,9 +185,7 @@ impl SeoService {
         .await;
         if written.is_ok() && !fresh.is_empty() {
             // Danh mục đang ẩn thì ảnh vừa đặt cũng chưa được mở bằng địa chỉ của nó.
-            self.images
-                .settle_category_now(tenant, modules_common::caller::actor(principal), id)
-                .await;
+            self.images.settle_category_now(tenant, Actor::from(principal), id).await;
         }
         written
     }

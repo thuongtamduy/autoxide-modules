@@ -768,8 +768,8 @@ async fn nhap_qua_mcp_mang_nhan_ai() {
         assert_ne!(answer.is_error, Some(true), "{answer:?}");
         client.cancel().await.unwrap();
         drain(&app).await;
-        // Event, và nhật ký chép từ nó, cũng nói lệnh nào do AI làm.
-        assert_eq!(kit::makers(&app, "catalog.product_created").await, ["agent", "user"]);
+        // Event, và nhật ký chép từ nó, cũng nói lệnh nào đi qua MCP.
+        assert_eq!(kit::through_mcp(&app, "catalog.product_created").await, [false, true]);
         let mut labels = Vec::new();
         for one in ok(&app, "GET", "/products?order=asc", None).await.as_array().unwrap() {
             let full = ok(&app, "GET", &format!("/products/{}", id(one)), None).await;
@@ -789,13 +789,13 @@ mod kit {
     use autoxide_kernel::unstable::db::SqlQueries as _;
     use autoxide_testkit::TestApp;
 
-    /// Loại người làm của các event `name` của module, xếp theo chữ cái.
-    pub(super) async fn makers(app: &TestApp, name: &str) -> Vec<String> {
+    /// Mỗi event `name` của module tới qua MCP hay không, theo thứ tự ghi.
+    pub(super) async fn through_mcp(app: &TestApp, name: &str) -> Vec<bool> {
         let read = autoxide_testkit::all_tenants(app.database()).read_latest();
         // raw-sql: hàng đợi event của kernel không có record công khai.
-        let sql =
-            "SELECT COALESCE(actor_kind, 'user') FROM catalog_events WHERE name = :name ORDER BY 1";
-        let rows: Vec<(String,)> = read.sql(sql).bind("name", name.to_owned()).all().await.unwrap();
-        rows.into_iter().map(|(kind,)| kind).collect()
+        let sql = "SELECT actor_via_mcp FROM catalog_events WHERE name = :name ORDER BY id";
+        let rows: Vec<(Option<bool>,)> =
+            read.sql(sql).bind("name", name.to_owned()).all().await.unwrap();
+        rows.into_iter().map(|(via,)| via.unwrap_or_default()).collect()
     }
 }

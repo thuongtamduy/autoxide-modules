@@ -26,7 +26,7 @@
 use autoxide_kernel::access::{AccessPath, Principal};
 use autoxide_kernel::db::{Queries as _, Record, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::{Change, Outbox};
+use autoxide_kernel::event::{Actor, Change, Outbox};
 use autoxide_kernel::job::{EnqueueOptions, JobQueue};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
@@ -220,7 +220,7 @@ impl EntryService {
             .record(
                 &transaction,
                 tenant,
-                modules_common::caller::actor(principal),
+                Actor::from(principal),
                 crate::events::subject(entry_id),
                 &ScheduleCreated(Change::created(snapshot(&row))),
             )
@@ -326,7 +326,7 @@ impl EntryService {
             .record(
                 &transaction,
                 tenant,
-                modules_common::caller::actor(principal),
+                Actor::from(principal),
                 crate::events::subject(entry_id),
                 &ScheduleCanceled(Change::updated(snapshot(&before), snapshot(&after))),
             )
@@ -430,7 +430,7 @@ pub(crate) async fn after_manual_change(
             .record(
                 transaction,
                 tenant,
-                modules_common::caller::actor(principal),
+                Actor::from(principal),
                 crate::events::subject(entry_id),
                 &ScheduleCanceled(Change::updated(snapshot(row), snapshot(&after))),
             )

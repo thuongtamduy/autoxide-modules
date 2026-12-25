@@ -136,7 +136,7 @@ impl PriceService {
             transaction: &transaction,
             tenant,
             outbox: &self.outbox,
-            actor: modules_common::caller::actor(principal),
+            actor: Actor::from(principal),
             now,
         };
         let products = ledger.settle(products).await?;
@@ -298,7 +298,7 @@ impl PriceService {
             transaction: &transaction,
             tenant,
             outbox: &self.outbox,
-            actor: modules_common::caller::actor(principal),
+            actor: Actor::from(principal),
             now,
         };
         let products = ledger.settle(products).await?;

@@ -24,6 +24,7 @@ use autoxide_files::api::{Attachments, RecordKey, Which};
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::{Error, ErrorKind};
+use autoxide_kernel::event::Actor;
 use autoxide_kernel::pagination::{Order, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use uuid::Uuid;
@@ -155,7 +156,7 @@ impl HeldFiles {
                 // Vừa đăng mà mục đã bị ẩn / lưu trữ: lần đóng của lệnh đó chạy trước khi ảnh này được gắn. (Sửa nháp của một mục
                 // đang đóng thì không: ảnh mới còn riêng tư mà bị giữ thì không ai công khai nó để đăng được.)
                 if whole {
-                    let actor = modules_common::caller::actor(principal);
+                    let actor = Actor::from(principal);
                     stopped = self.closer.close_if_closed(tenant, actor, entry_id).await;
                 }
                 settled
@@ -244,10 +245,7 @@ impl HeldFiles {
         author_id: Uuid,
     ) -> Result<(), Error> {
         let record = RecordKey::new(AUTHOR_KIND, author_id)?;
-        self.closer
-            .withdraw(tenant, modules_common::caller::actor(principal), &record, Which::All)
-            .await
-            .map(drop)
+        self.closer.withdraw(tenant, Actor::from(principal), &record, Which::All).await.map(drop)
     }
 
     /// Như [`drop_photo`](Self::drop_photo), khi CHÍNH người trong ảnh `photo` đòi xoá dữ liệu hay tài khoản của họ bị xoá: đóng đích danh ảnh, dù
@@ -262,9 +260,7 @@ impl HeldFiles {
         if let Some(photo) = photo {
             let record = RecordKey::new(AUTHOR_KIND, author_id)?;
             self.hold(tenant, principal, AUTHOR_KIND, author_id, [photo].into()).await?;
-            self.closer
-                .hide(tenant, modules_common::caller::actor(principal), &record, &[photo])
-                .await?;
+            self.closer.hide(tenant, Actor::from(principal), &record, &[photo]).await?;
         }
         self.drop_photo(tenant, principal, author_id).await
     }
@@ -342,7 +338,7 @@ impl Link<'_> {
         if unused.is_empty() {
             return Ok(());
         }
-        let (actor, which) = (modules_common::caller::actor(principal), Which::Only(&unused));
+        let (actor, which) = (Actor::from(principal), Which::Only(&unused));
         if close && self.closer.withdraw(tenant, actor, self.record, which).await? {
             return Ok(());
         }
