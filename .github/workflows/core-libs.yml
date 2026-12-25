@@ -1,10 +1,12 @@
-# Dựng sẵn thư viện (core và thư viện ngoài) khi chúng đổi, để phiên làm việc mới tải về (`scripts/core-libs.sh`). Gói cũ bị thay.
+# Dựng sẵn thư viện (core và thư viện ngoài) khi chúng đổi, để phiên làm việc mới tải về (`scripts/core-libs.sh`).
+# `main` giữ đúng một gói của nó và dọn mọi gói khác; nhánh nâng core (`claude/core-*`) và lần chạy tay với một mốc core
+# giữ gói của mình bên cạnh (nhãn của file là nhánh hay mốc), gói cũ cùng nhãn bị thay.
 # Release `core-libs` chỉ là chỗ chứa, không phải bản phát hành.
 name: core-libs
 
 on:
   push:
-    branches: [main]
+    branches: [main, "claude/core-*"]
     paths:
       - Cargo.lock
       - "**/Cargo.toml"
@@ -13,16 +15,21 @@ on:
       - scripts/core-libs.sh
       - .github/workflows/core-libs.yml
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Core tag (vX.Y.Z) or full commit to build ahead of an upgrade. Empty, the pinned one.
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: core-libs
+  group: core-libs-${{ github.ref }}-${{ inputs.tag }}
 
 jobs:
   pack:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/claude/core-')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -32,6 +39,7 @@ jobs:
       CARGO_TERM_COLOR: always
       # Đúng chỗ của máy phiên: vài build script ghi lại đường dẫn của mã nguồn thư viện, khác chỗ thì cargo dựng lại.
       CARGO_HOME: /root/.cargo
+      LABEL: ${{ inputs.tag && format('core-{0}', inputs.tag) || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,6 +49,14 @@ jobs:
           sudo chmod o+x /root
           sudo chown "$USER" "$CARGO_HOME"
           rustup toolchain install
+      # Nâng mốc ngay trên bản clone này, đúng cách phiên nâng core sẽ làm (`Cargo.lock` lấy từ core ở mốc đó).
+      - if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ $TAG =~ ^(v[0-9]+(\.[0-9]+){2}(-[0-9A-Za-z.]+)?|[0-9a-f]{40})$ ]] || { echo "error: tag: vX.Y.Z or a full commit" >&2; exit 1; }
+          scripts/upgrade-core.sh "$TAG"
+          rm -rf target
       - id: name
         run: echo "name=$(scripts/core-libs.sh name)" >>"$GITHUB_OUTPUT"
       - id: have
@@ -60,8 +76,20 @@ jobs:
         run: |
           gh release view core-libs >/dev/null 2>&1 || gh release create core-libs --prerelease --latest=false --target "$GITHUB_SHA" \
             --title "core-libs (not a release)" --notes "Prebuilt libraries for development sessions. See scripts/core-libs.sh."
-          gh release upload core-libs "$RUNNER_TEMP/$NAME" --clobber
-          # Gói mới đã lên rồi mới xoá gói cũ.
-          gh release view core-libs --json assets --jq '.assets[].name' | grep -vxF "$NAME" | while read -r old; do
-            gh release delete-asset core-libs "$old" --yes
-          done
+          gh release upload core-libs "$RUNNER_TEMP/$NAME#$LABEL" --clobber
+      # Gói mới đã lên rồi mới xoá gói cũ.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NAME: ${{ steps.name.outputs.name }}
+        run: |
+          assets=$(gh api "repos/$GH_REPO/releases/tags/core-libs" --jq '.assets[] | "\(.id) \(.name) \(.label)"')
+          grep -qF " $NAME " <<<"$assets" || { echo "error: $NAME is not in the release" >&2; exit 1; }
+          while read -r id name label; do
+            if [ "$name" = "$NAME" ]; then
+              # Gói do nhánh nâng core dựng, nay `main` dùng: chuyển nhãn để lần push sau của nhánh đó không xoá mất.
+              if [ "$LABEL" = main ]; then gh api -X PATCH "repos/$GH_REPO/releases/assets/$id" -f label=main >/dev/null; fi
+            elif [ "$LABEL" = main ] || [ "$label" = "$LABEL" ]; then
+              gh api -X DELETE "repos/$GH_REPO/releases/assets/$id"
+            fi
+          done <<<"$assets"

@@ -136,10 +136,16 @@ Khung của core đã ổn định; ba module đó chuyển sang khi có file qu
     75 → 39 giây; đổi lại lần dựng đầu khoảng 18 → 27 phút và mỗi lần sửa dựng lại 19 → 24 giây. Chỉ tối ưu thư viện ngoài core: 23 và 46 giây. Chỉ tối ưu
     khoảng mười thư viện JSON hay dùng: không nhanh hơn (37 và 76 giây).
   - **`-p <module>` và `--workspace` dùng chung thư viện đã dựng** (24/12/2026): bốn dòng `same-…` ở `modules-common/Cargo.toml` bật sẵn tính năng
-    mà `server` bật ở `hashbrown`, `rand`, `reqwest`, `tracing-subscriber`; kiểm bằng `scripts/same-features.py`. Trước đó đổi giữa hai kiểu
-    lệnh là dựng lại khoảng 40 crate, cả core (đo: 22 phút, máy 4 nhân, thư viện `opt-level = 1`).
+    mà `server` bật ở `hashbrown`, `rand`, `reqwest`, `tracing-subscriber`; module nào dùng module khác có `testing` của core
+    `notifications` thì bật `testing` ở `[dev-dependencies]` của mình. Trước đó đổi giữa hai kiểu lệnh là dựng lại khoảng 40
+    crate, cả core (đo: 22 phút, máy 4 nhân, thư viện `opt-level = 1`).
+  - **`scripts/same-features.py` chạy trong bước `lint` của `check.sh`** (25/12/2026): so từng bản dựng (tính năng và mọi thứ
+    bên dưới) của `test`, `check --all-targets`, `check --lib` (luật `compile-alone` của `cargo autoxide check`). So theo
+    tên thư viện thì sót: bản `hashbrown` cho macro trông y hệt bản còn thiếu cho code chạy.
   - **Phiên mới tải thư viện dựng sẵn** (chủ dự án duyệt, 24/12/2026): `.github/workflows/core-libs.yml` dựng core và thư viện ngoài khi chúng đổi, cất một
     gói (~700 MB) ở release `core-libs` của repo này (chỗ chứa, không phải bản phát hành); hook SessionStart gọi `scripts/core-libs.sh fetch`.
+    Nhánh `claude/core-*` và workflow chạy tay với một mốc core dựng gói trước khi mốc lên `main` (25/12/2026); `fetch` lấy gói đúng tên, không
+    có thì gói mới nhất.
     Không có gói hay tải hỏng thì cargo dựng như thường. Khi có gói, `~/.cargo/config.toml` của phiên cũng bật `opt-level = 1` cho thư viện, vì gói dựng
     như vậy. Đo trên máy 4 nhân: `cargo check -p menus --all-targets` lần đầu 12 → 3 phút. Không đặt trong setup script của môi trường: nó chỉ
     được lưu khi xong trong khoảng 5 phút.

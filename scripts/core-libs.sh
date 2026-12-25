@@ -15,7 +15,8 @@ toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
 name() {
   # Mọi thư viện ngoài repo kèm phiên bản và tính năng bật, cấu hình dựng, và chính file này: đổi thứ nào cũng là gói khác.
   local libraries
-  libraries=$(cargo tree --workspace --locked -e normal,build,dev --prefix none -f '{p} {f}' | sed 's/ (\*)$//' |
+  # `--color never`: CI đặt `CARGO_TERM_COLOR=always`, mã màu lọt vào đây thì CI và máy phiên đặt hai tên khác nhau.
+  libraries=$(cargo tree --color never --workspace --locked -e normal,build,dev --prefix none -f '{p} {f}' | sed 's/ (\*)$//' |
     grep -v " ($PWD" | sort -u)
   local key
   key=$({ echo "$libraries"; cat .cargo/config.toml scripts/core-libs.sh; } | sha256sum | cut -c1-12)
@@ -42,6 +43,9 @@ pack() {
   cargo test --workspace --no-run --locked
   # Clippy và `cargo check` dùng chung bản này của thư viện.
   cargo check --workspace --all-targets --locked
+  # `cargo autoxide check` (`cargo check --lib -p <module>`): không kéo `[dev-dependencies]` nên core có ít tính năng hơn.
+  # Ba lệnh này đổi thì sửa `COMMANDS` của `scripts/same-features.py`.
+  cargo check --workspace --exclude server --lib --locked
   local skip=(--exclude=debug/incremental --exclude=debug/examples)
   for manifest in modules/*/Cargo.toml modules-common/Cargo.toml server/Cargo.toml; do
     crate=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$manifest" | head -1)
@@ -53,13 +57,21 @@ pack() {
 
 fetch() {
   if [ -e target/debug ]; then echo "core-libs: target/ đã có, không tải"; return 0; fi
-  local repo asset size free
+  local repo assets asset wanted size free
   repo=$(git remote get-url origin | sed -E 's#(\.git)?/*$##; s#.*[/:]([^/]+/[^/]+)$#\1#')
-  # Gói mới nhất cùng toolchain; không cần khớp hẳn: thư viện nào khác thì cargo tự dựng lại.
-  asset=$(gh api "repos/$repo/releases/tags/$RELEASE" \
-    --jq "[.assets[] | select(.name | startswith(\"core-libs-$toolchain-\"))] | sort_by(.created_at) | last | select(.) | \"\(.id) \(.size)\"") || return 1
-  [ -n "$asset" ] || { echo "core-libs: chưa có gói cho Rust $toolchain"; return 1; }
-  read -r asset size <<<"$asset"
+  # Đúng tên thì lấy; không thì gói mới nhất cùng toolchain: thư viện nào khác thì cargo tự dựng lại.
+  assets=$(gh api "repos/$repo/releases/tags/$RELEASE" \
+    --jq ".assets[] | select(.name | startswith(\"core-libs-$toolchain-\")) | \"\(.created_at) \(.id) \(.size) \(.name)\"" |
+    sort) || return 1
+  [ -n "$assets" ] || { echo "core-libs: chưa có gói cho Rust $toolchain"; return 1; }
+  asset=$(tail -n 1 <<<"$assets")
+  # Có nhiều gói (`main` và nhánh nâng core) mới phải tính tên của commit này: `cargo tree` tải mã nguồn thư viện, lâu hơn.
+  if [ "$(wc -l <<<"$assets")" -gt 1 ]; then
+    wanted=$(name)
+    asset=$(awk -v wanted="$wanted" '$4 == wanted { found = $0 } END { print found }' <<<"$assets")
+    [ -n "$asset" ] || asset=$(tail -n 1 <<<"$assets")
+  fi
+  read -r _ asset size _ <<<"$asset"
   # Giải nén ra gấp khoảng năm lần, và còn phải chừa chỗ để dựng.
   free=$(df -Pk . | awk 'NR == 2 {print $4 * 1024}')
   if [ "$free" -lt $((size * 5 + 10000000000)) ]; then echo "core-libs: thiếu đĩa, không tải"; return 1; fi

@@ -2804,6 +2804,7 @@ version = "0.1.0"
 dependencies = [
  "autoxide-files",
  "autoxide-kernel",
+ "autoxide-notifications",
  "autoxide-testkit",
  "catalog",
  "content",
@@ -2931,6 +2932,7 @@ version = "0.1.0"
 dependencies = [
  "autoxide-kernel",
  "autoxide-testkit",
+ "hashbrown 0.17.1",
  "rand 0.9.5",
  "reqwest",
  "tokio",

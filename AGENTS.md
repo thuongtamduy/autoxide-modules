@@ -24,5 +24,6 @@ Rules for AI agents of any tool. The full rules (Vietnamese) are in [`CLAUDE.md`
   `docs/UPGRADING-CORE.md`.
 - **Done means** `./check.sh` is green (format, `cargo autoxide check modules`, clippy, build, tests on SQLite, and
   PostgreSQL when `POSTGRES_URL` is set) and CI is green. New code has tests on both databases.
+- **Cargo by hand:** always pass `--all-targets`; skip `cargo check` when clippy (or `./check.sh`) runs next.
 - **Never:** plans, task lists or unfixed security problems (this repository is public), secrets or real personal data in git, AI model names in commits, force-push, tags or releases unless
   asked. Public docs (OpenAPI, `///` on handlers and schemas) are English; internal docs are Vietnamese.

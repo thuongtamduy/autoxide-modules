@@ -70,7 +70,7 @@ Nguyên văn và lý do ở `CLAUDE.md` của core; tóm lại:
   (server từ chối tài liệu OpenAPI không phải tiếng Anh). Comment `//`, tên test, tài liệu nội bộ: tiếng Việt;
   chỗ Rust khác thói quen TypeScript (ownership, mượn, trait, `async`) thì comment giải thích VÌ SAO.
 - **Không đoán API thư viện / kernel:** tra mã nguồn core đúng mốc ghim (`~/.cargo/git/checkouts/autoxide-*/<rev>/`)
-  hay module mẫu `modules/notes` của core, để `cargo check` xác nhận.
+  hay module mẫu `modules/notes` của core, để `cargo clippy -p <crate> --all-targets` xác nhận.
 
 ## Gate — định nghĩa "xong"
 
@@ -82,6 +82,8 @@ Nguyên văn và lý do ở `CLAUDE.md` của core; tóm lại:
   (`leak_check`) và test bảng đúng luật (`schema_ownership_violations`, `schema_tenancy_violations`).
 - Trên máy chỉ chạy phần vừa sửa, trên cả hai database:
   `CHECK_PACKAGE=<crate> POSTGRES_URL=postgres://…/postgres ./check.sh`. Toàn bộ để CI.
+- Lệnh cargo gõ tay luôn kèm `--all-targets` (cả code test). Sắp chạy clippy (hay `./check.sh`) thì không chạy
+  `cargo check` trước: clippy làm cả việc đó, chạy cả hai là trả tiền hai lần.
 - **Kiểm độc lập** bắt buộc với thay đổi chạm bảo mật / phân quyền, nội dung người dùng đưa vào rồi hiển thị (lọc
   HTML, link), tiền, thuế, chứng từ, dữ liệu cá nhân, cách ly dữ liệu giữa khách, hay migration xoá dữ liệu; việc khác
   thì không cần (`docs/DECISIONS.md`, "Nhịp làm"). Trước khi push, một agent

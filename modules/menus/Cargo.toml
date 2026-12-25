@@ -29,6 +29,8 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# `testing` như các module khác: thiếu thì `-p menus` dựng core `notifications` thành một bản riêng (`scripts/same-features.py`).
+autoxide-notifications = { workspace = true, features = ["testing"] }
 moderation = { path = "../moderation", features = ["testing"] }
 # `unstable` (chỉ test): lùi / nâng migration, cấu hình giả, người phải xác nhận lại đăng nhập (`docs/DECISIONS.md`).
 autoxide-testkit = { workspace = true, features = ["unstable"] }

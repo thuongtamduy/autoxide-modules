@@ -59,6 +59,8 @@ if want rules; then
 fi
 if want lint; then
   echo "== lints"
+  # Lệnh `-p <module>` phải dùng lại được thư viện của cả workspace (chỉ đọc kế hoạch của cargo, vài giây).
+  scripts/same-features.py
   cargo clippy "${SCOPE[@]}" --all-targets -- -D warnings
 fi
 if want build; then
