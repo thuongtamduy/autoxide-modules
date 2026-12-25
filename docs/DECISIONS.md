@@ -98,6 +98,7 @@ Khung của core đã ổn định; ba module đó chuyển sang khi có file qu
   khối `#[cfg(test)] mod … {}` (`content/src/support_tests.rs`…), dạng duy nhất luật `unstable-feature` của core nhận là mã test. Bỏ dấu tiếng Việt cho slug và tìm kiếm tự viết
   (`modules-common/src/text.rs`, bảng chữ có dấu) thay vì `search::fold` của kernel: vài chục dòng, không
   phải thêm thư viện.
+- Database: chỉ hỗ trợ và chỉ test trên SQLite và PostgreSQL 19 (chủ dự án, 25/12/2026). CI dùng `postgres:19-alpine`. Không dùng thứ chỉ PostgreSQL có.
 - Ghim core theo tag phát hành (hiện `v0.7.0`); năm crate `autoxide`, `autoxide-kernel`, `autoxide-testkit`,
   `autoxide-files`, `autoxide-notifications` cùng mốc; CI cài `cargo-autoxide` theo mốc đọc từ `Cargo.toml` (`scripts/core-ref.sh`).
 - Thread chạy test có stack 8 MiB (`RUST_MIN_STACK` trong `.cargo/config.toml`, như core): bản debug của một request qua

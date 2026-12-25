@@ -96,7 +96,7 @@ jobs:
     services:
       # `image` rỗng thì GitHub không khởi động service: chỉ các phần `postgres-*` có database.
       postgres:
-        image: ${{ startsWith(matrix.part, 'postgres') && 'postgres:16-alpine' || '' }}
+        image: ${{ startsWith(matrix.part, 'postgres') && 'postgres:19-alpine' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]

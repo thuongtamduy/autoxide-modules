@@ -1,7 +1,7 @@
 # autoxide-modules
 
 Business modules for the [Autoxide](https://github.com/thuongtamduy/autoxide) backend core, and a server that runs the core plus these
-modules. Rust, REST + OpenAPI and MCP, on SQLite or PostgreSQL. Version 0.x: anything can still change.
+modules. Rust, REST + OpenAPI and MCP, on SQLite or PostgreSQL 19. Version 0.x: anything can still change.
 
 | Path                 | Content                                                                 |
 | -------------------- | ----------------------------------------------------------------------- |
@@ -31,7 +31,7 @@ The API description is at `http://127.0.0.1:8080/api/v1/openapi.json`.
 ```bash
 cargo install --locked --git https://github.com/thuongtamduy/autoxide $(scripts/core-ref.sh) autoxide-cli
 ./check.sh                                                                 # SQLite
-POSTGRES_URL=postgres://user:password@127.0.0.1:5432/postgres ./check.sh   # and PostgreSQL 16+
+POSTGRES_URL=postgres://user:password@127.0.0.1:5432/postgres ./check.sh   # and PostgreSQL 19
 ```
 
 Rules for AI agents: [`AGENTS.md`](AGENTS.md).
