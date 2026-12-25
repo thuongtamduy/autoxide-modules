@@ -42,7 +42,15 @@ Mọi module phải phủ sáu thứ dưới, hay ghi lý do "không cần" ở 
 thì phần AI nằm yên và module vẫn chạy đủ; bật và gắn khoá là dùng được ngay, cả với dữ liệu đã có, không phải viết thêm code. Có test cho cả hai trạng thái. (chủ dự án, 24/12/2026)
 
 Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. Bảng có / không cần / chờ core của từng module ở `MODULES.md`. Tìm kiếm chung (`FinderSource`), số liệu tổng quan
-(`FigureSource`) và khung xuất (`Manifest::exporters`) có chỗ cắm ổn định từ core 0.6.0; module chưa dùng cái nào, lý do ở `CORE-REQUESTS.md`.
+(`FigureSource`) và khung xuất (`Manifest::exporters`) có chỗ cắm ổn định từ core 0.6.0; `menus`, `engage`, `moderation` đã dùng, module nào chưa thì lý do ở `CORE-REQUESTS.md`.
+
+**Khai tìm kiếm và số liệu** (AI quyết, 24/12/2026):
+
+- Lọc bằng `CallerScope::filter`, cùng quyền đọc với danh sách của module: ai không thấy dòng nào ở danh sách thì cũng không tìm ra, không đếm được nó. Có test so hai bên.
+- Thứ tìm được có cột `search_text` (`word_key` của core) ghi cùng câu với tên, và chỉ mục chữ (`create_text_index`): gõ không dấu, đầu từ, khác thứ tự đều ra, như nhau trên hai database.
+- Mỗi số một câu đếm trên index: core cho mọi nguồn của một lần hỏi chung 300 ms.
+- `screen` là khoá màn của trang quản trị. Module không khai menu điều hướng (giao diện là repo riêng), nên giao diện phải có các màn: `menus.menus`; `engage.forms`, `engage.form_submissions`, `engage.comments`,
+  `engage.newsletter_lists`, `engage.newsletter_campaigns`, `engage.newsletter_subscribers`; `moderation.items`.
 
 **Nhập file có hai cách, chọn theo cỡ:** `catalog` dùng khung nhập của core (`autoxide_kernel::imports`: chạy nền, tới 100.000 dòng); `moderation`, `content`, `engage` nhận CSV ngay trong request (`modules_common::csv`): vài nghìn dòng, trả kết quả và lỗi `lines.<dòng>.<cột>` ngay.
 Khung của core đã ổn định; ba module đó chuyển sang khi có file quá trần hiện nay. (điều phối quyết, 24/12/2026)
@@ -1359,6 +1367,12 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
   - **Nhập** `POST /newsletter/lists/{id}/import-file` (`engage.newsletter.manage`): đúng đường của `import`, nên bằng chứng đồng ý bắt buộc, bỏ qua người đã từ chối / đã đòi xoá, không nhập được khi khách nối mục đích của `privacy`, agent chờ người duyệt. Cột
     `email`, `name`, `locale`, tối đa 5.000 người. Cột bằng chứng của file xuất bị TỪ CHỐI chứ không lờ đi: người nhập phải khai bằng chứng cho lần nhập này. Có dòng sai thì không ghi ai (`lines.<dòng>.<cột>`); ghi từng 1.000 người, đứt giữa chừng thì gửi lại cả file.
   - Không dùng khung `imports` của core: nó giữ tạm cả file (có email) trong database tới khi chạy xong.
+- **Không dùng khung xuất của core** (`Manifest::exporters`) cho người đăng ký và bài gửi form: khung đó giữ file trên máy chủ (mặc định 7 ngày) để tải sau. File ở đây toàn dữ liệu cá nhân, và một bản sao
+  nằm chờ thì lệnh xoá theo email không chạm tới. Hai đường xuất dựng file trong bộ nhớ, trả thẳng cho người hỏi, không để lại gì.
+- **Tìm kiếm chung** (`find.rs`, AI quyết 24/12/2026) có form, danh sách bản tin, đợt gửi. KHÔNG có bài gửi form, người đăng ký, bình luận: đó là dữ liệu cá nhân. Mỗi lần đọc chúng phải ghi nhật ký (`kernel.sensitive_data_read`) và phải có việc cần
+  làm, còn ô tìm chung hỏi mọi module mỗi lần gõ, nên gõ một cái tên để tìm thứ khác cũng thành đọc dữ liệu của người đó. Cần tìm người thì vào đúng màn của module.
+- **Số liệu tổng quan** (`figures.rs`): bài form `new`, bình luận `pending`, người có ít nhất một đăng ký `subscribed` (ở hai nút là hai người, như danh sách). Theo quyền ĐỌC của từng phần, vì con số phải khớp danh sách mở ra từ nó. Đếm không đưa dữ liệu của ai ra
+  nên không ghi nhật ký đọc. Báo vi phạm chưa xử lý không nằm trong số bình luận chờ duyệt: bình luận bị báo mà chưa bị ẩn vẫn là `published`.
 - **Tool MCP cố ý không có:** nhập người đăng ký (người nhập chịu trách nhiệm về bằng chứng đồng ý); tải file CSV (tool danh sách trả cùng dữ liệu theo trang); tìm / xuất / xoá theo email ở form và bản tin (email nằm trong lời gọi tool sẽ ở lại
   lịch sử của agent, đúng thứ người ta vừa đòi xoá; xoá một người đăng ký thì theo ID). Mọi việc quản trị khác của REST có tool cùng quyền, cùng dấu chờ duyệt.
 - **Bình luận không nhập, không xuất hàng loạt:** nhập là đưa lời của người khác lên website mà bỏ qua bước xác thực tài khoản và kiểm duyệt; chỉ xuất theo từng người khi họ yêu cầu, đã có ở phần dữ liệu cá nhân. (chủ dự án, 24/12/2026)
@@ -2142,6 +2156,10 @@ Trong `modules/<module>/src/moderation.rs`:
   toàn bộ: `moderation.manage` ở nút gốc.
 - ID của mục suy ra từ (loại, bản ghi), không sinh ngẫu nhiên: danh mục dùng chung được chép khi tách khách giữ nguyên ID, nên hai bên cùng mở mục cho nó; khác ID thì lượt
   gộp lại bị chặn vì trùng. Dấu băm là SHA-256 không khoá (khoá theo khách thì tách khách là mất mọi quyết định): ai đọc được database có thể thử đoán một dòng ngắn.
+- **Số trên trang tổng quan** (`moderation.open_items`) dùng chung điều kiện với danh sách (`items::listed`), nên bằng `total` của nó. Như `total`, nó đếm theo nút ghi trên mục: bản ghi vừa bị xoá hay chuyển nút thì lệch cho tới khi event được xử lý
+  (thường vài giây). Đếm chính xác thì phải nạp mọi bản ghi.
+- **Xuất từ khoá** qua khung xuất của core (exporter `moderation.keywords`, `POST /kernel/exports`), thay `GET /moderation/keywords/export` và tool `export_keywords`: từ khoá không phải dữ liệu cá nhân nên file nằm 7 ngày không sao, và core lo việc
+  chỉ người yêu cầu tải được, nhật ký, hạn xoá. Tên cột giữ nguyên nên file nhập lại được bằng `POST /moderation/keywords/import`. Từ khoá là của cả khách: người chỉ có `moderation.read` ở một nhánh thì lượt xuất báo `failed`.
 - Module không giữ dữ liệu cá nhân: ai đã đánh dấu thì có trong nhật ký (event `moderation.item_reviewed`), không có trong bảng.
 
 ### Khi nào quét

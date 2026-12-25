@@ -49,8 +49,8 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.
 
 - **Nguồn tìm kiếm chung** (`autoxide_kernel::find::FinderSource`), **số liệu tổng quan** (`autoxide_kernel::figures::FigureSource`) và **khung xuất** (`Manifest::exporters`): bản core 0.6.0 mới
-  đưa ra hạng ổn định. Mỗi module phải chọn thứ được tìm, con số, cột được xuất và phạm vi của người gọi: là tính năng mới, không phải thay một đoạn tạm. Tới lúc đó mỗi module có ô tìm riêng, và xuất file bằng cách của mình
-  (`modules/catalog/src/transfers/`, `modules_common::csv`).
+  đưa ra hạng ổn định. `menus`, `engage`, `moderation` đã dùng thứ mình cần; `content`, `catalog` chưa. Mỗi module phải chọn thứ được tìm, con số, cột được xuất và phạm vi của người gọi: là tính năng mới, không phải thay một đoạn tạm. Tới lúc đó
+  hai module đó có ô tìm riêng, và xuất file bằng cách của mình (`modules/catalog/src/transfers/`, `modules_common::csv`). `engage` không dùng khung xuất vì file là dữ liệu cá nhân (`DECISIONS.md`).
 - **Giữ file làm chứng cứ** (`RecordFiles::hold_evidence…`): giữ thêm bản sao của file mà chưa có chỗ xem lại nó và chưa có hạn huỷ thì chỉ là giữ thêm dữ liệu, có khi là dữ liệu cá nhân.
   Dùng khi sổ lệnh ẩn và bản đã đăng có endpoint đọc file được giữ và ngày hết hạn. Tới lúc đó sổ chỉ giữ ID file.
 
