@@ -13,6 +13,8 @@ mod check;
 mod declared;
 mod entity;
 mod events;
+mod export;
+mod figures;
 mod http;
 mod ids;
 mod items;
@@ -37,6 +39,7 @@ use autoxide_files::api::Attachments;
 use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
+use autoxide_kernel::figures::FigureSource;
 use autoxide_kernel::job::{Job as _, JobRegistration};
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, DataProcessors, Keep, RetentionPolicy};
@@ -118,6 +121,7 @@ impl Module for ModerationModule {
         ])
         .permissions(permissions::all())
         .events(events::all())
+        .exporters([export::KEYWORDS])
         .translation("vi", include_str!("../locales/vi.json"))
         .retention([RetentionPolicy::new(
             "moderation.advice_counters",
@@ -173,6 +177,10 @@ impl Module for ModerationModule {
             notice::KIND,
             Arc::new(NoticeHandler { notifier, jobs: service.jobs.clone() }),
         ))?;
+        let open = Arc::new(figures::OpenItems(registry.clone()));
+        context.contribute::<dyn FigureSource>(open)?;
+        let keywords = Arc::new(export::KeywordsExport(service.clone()));
+        context.export_handler(&export::KEYWORDS, keywords)?;
         context.routes(http::routes(service.clone()))?;
         context.routes(items_http::routes(service.clone()))?;
         context.routes(ai::http::routes(service.clone()))?;

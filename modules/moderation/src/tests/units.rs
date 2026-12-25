@@ -20,6 +20,8 @@ async fn khong_doc_duoc_hang_thi_khong_thay_muc() {
         let page = ok(&app, "eve", "GET", "/items?count=true", None).await;
         assert_eq!(page["data"], json!([]));
         assert_eq!(page["pagination"]["total"], json!(0));
+        assert_eq!(open_items(&app, "eve", None).await, Some(0));
+        assert_eq!(open_items(&app, "bob", None).await, Some(1));
         for (method, uri) in [
             ("GET", one.clone()),
             ("POST", format!("{one}/dismiss")),
@@ -68,7 +70,9 @@ async fn khach_nay_khong_thay_cua_khach_kia() {
         let run = ok(&app, "admin-a", "GET", "/rescans", None).await;
         let run = text(&run["data"][0], "id").to_owned();
         let keyword = text(&word["data"], "id").to_owned();
+        assert_eq!(open_items(&app, "admin-a", None).await, Some(1));
         for other in ["admin-b", "admin-c"] {
+            assert_eq!(open_items(&app, other, None).await, Some(0));
             let ids = [
                 ("id", item.clone()),
                 ("id", keyword.clone()),
@@ -147,6 +151,16 @@ async fn chi_nhanh_nay_khong_thay_cua_chi_nhanh_kia() {
         for who in ["south", "mixed"] {
             assert_eq!(titles(&app, who, "").await, ["Vape nam"]);
         }
+        // Số trên trang tổng quan bằng tổng của danh sách, cho từng người và từng nút.
+        for (who, expected) in [("ada", 2), ("north", 1), ("south", 1), ("mixed", 1)] {
+            assert_eq!(open_items(&app, who, None).await, Some(expected), "{who}");
+            let page = ok(&app, who, "GET", "/items?count=true", None).await;
+            assert_eq!(page["pagination"]["total"], json!(expected), "{who}");
+        }
+        assert_eq!(open_items(&app, "ada", Some(north.as_uuid())).await, Some(1));
+        assert_eq!(open_items(&app, "north", Some(south.as_uuid())).await, None);
+        // Giữ quyền xem danh sách ở bắc nhưng không đọc được hàng ở đó.
+        assert_eq!(open_items(&app, "mixed", Some(north.as_uuid())).await, Some(0));
         let page = ok(&app, "north", "GET", "/items", None).await;
         let item = text(&page["data"][0], "id").to_owned();
         let ids = [("id", item.clone()), ("record_id", in_north.to_string())];

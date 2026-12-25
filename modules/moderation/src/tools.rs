@@ -135,13 +135,6 @@ pub(crate) struct SwitchedDefault {
     enabled: bool,
 }
 
-/// The keywords the shop added.
-#[derive(Debug, Serialize, Schema)]
-pub(crate) struct ExportedKeywords {
-    /// Content of the CSV file; `import_keywords` reads it back.
-    csv: String,
-}
-
 /// `version` của tool ghi thành phiên bản mong đợi, cùng cách đọc như `If-Match`; rỗng là lỗi đầu vào.
 fn expected(version: &str) -> Result<Option<Timestamp>, Error> {
     if version.trim().is_empty() {
@@ -229,7 +222,7 @@ fn items(service: &Arc<ModerationService>) -> Vec<Tool> {
 fn keywords(service: &Arc<ModerationService>) -> Vec<Tool> {
     let (list, create, update, delete) =
         (service.clone(), service.clone(), service.clone(), service.clone());
-    let (export, import) = (service.clone(), service.clone());
+    let import = service.clone();
     vec![
         Tool::new(
             "list_keywords",
@@ -297,21 +290,8 @@ fn keywords(service: &Arc<ModerationService>) -> Vec<Tool> {
         .requires(MODERATION_MANAGE)
         .destructive(),
         Tool::new(
-            "export_keywords",
-            "Get the keywords the shop added as the content of a CSV file.",
-            move |tenant: TenantContext, principal: Principal, _: NoInput| {
-                let service = export.clone();
-                async move {
-                    let csv = service.export_keywords(&tenant, &principal).await?;
-                    Ok::<_, Error>(ExportedKeywords { csv })
-                }
-            },
-        )
-        .requires(MODERATION_READ)
-        .read_only(),
-        Tool::new(
             "import_keywords",
-            "Add and change keywords from the content of a CSV file; those the file does not name stay. Run it with `dry_run: true` first. A \
+            "Add and change keywords from the content of a CSV file (the export `moderation.keywords` makes one); those the file does not name stay. Run it with `dry_run: true` first. A \
              wrong line stops everything, and the errors name each one.",
             move |tenant: TenantContext, principal: Principal, input: ImportKeywordsInput| {
                 let service = import.clone();

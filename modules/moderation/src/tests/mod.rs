@@ -120,6 +120,17 @@ pub(crate) async fn settle(app: &TestApp) {
     }
 }
 
+/// Số mục đang chờ như trang tổng quan của `who` hiện, ở nút `org` (`None`: mọi nút); `None`: người này không thấy con số đó.
+pub(crate) async fn open_items(app: &TestApp, who: &str, org: Option<Uuid>) -> Option<i64> {
+    let query = org.map(|org| format!("?org_id={org}")).unwrap_or_default();
+    let uri = format!("/api/v1/kernel/figures{query}");
+    let page = app.get(&uri).token(who).send().await.unwrap().json();
+    let figures = page["data"].as_array().unwrap_or_else(|| panic!("{page}"));
+    let figure = figures.iter().find(|figure| figure["id"] == "moderation.open_items")?;
+    assert_eq!(figure["available"], json!(true), "{figure}");
+    figure["count"].as_i64()
+}
+
 pub(crate) async fn add_keyword(app: &TestApp, phrase: &str) -> Value {
     ok(app, "ada", "POST", "/keywords", Some(json!({"phrase": phrase}))).await["data"].clone()
 }
@@ -146,6 +157,7 @@ mod kit {
     use autoxide_kernel::module::{Manifest, Module, StartContext};
     use autoxide_kernel::tenancy::TenantContext;
     use autoxide_kernel::unstable::migration::Migrator;
+    pub(crate) use autoxide_kernel::unstable::storage::Storage;
     use autoxide_testkit::TestApp;
     use uuid::Uuid;
 
