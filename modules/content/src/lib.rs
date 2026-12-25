@@ -23,6 +23,8 @@ mod entity;
 mod entries_write;
 mod events;
 mod feed;
+mod figures;
+mod find;
 mod held_files;
 mod http;
 mod images;
@@ -132,6 +134,8 @@ mod banners_tests;
 mod canonical_tests;
 #[cfg(test)]
 mod closing_tests;
+#[cfg(test)]
+mod find_tests;
 #[cfg(test)]
 mod held_files_tests;
 #[cfg(test)]
@@ -300,6 +304,7 @@ impl Module for ContentModule {
                 RecordInfo::of::<authors::EntryAuthor>(),
                 RecordInfo::of::<terms_model::Term>(),
                 RecordInfo::of::<terms_model::TermText>(),
+                RecordInfo::of::<terms_model::TermName>(),
                 RecordInfo::of::<terms_seo::TermSeoRow>(),
                 RecordInfo::of::<terms_model::EntryTerm>(),
                 RecordInfo::of::<terms_model::TermLock>(),
@@ -324,6 +329,7 @@ impl Module for ContentModule {
             .tenant_settings(site::tenant_settings())
             .tenant_settings([sites::TENANT_SITES])
             .permissions(permissions::all())
+            .exporters(sheets::exporters())
             .events(events::all().into_iter().chain(authors::events()))
             .events(terms::events())
             .events(terms_seo::events())
@@ -453,6 +459,8 @@ impl Module for ContentModule {
         context.contribute::<dyn PersonalData>(people.clone())?;
         context.contribute::<dyn SubjectData>(people)?;
         notice::start(context)?;
+        find::start(context)?;
+        figures::start(context)?;
         let authors = Arc::new(AuthorService::new(context.kernel()?, held));
         for event in authors::watched_events() {
             let settle = Subscription::new(event, authors.clone());
@@ -492,7 +500,7 @@ impl Module for ContentModule {
         context.tools(tools_history::restrictions(&service))?;
         context.tools(terms_http::tools(&terms))?;
         context.tools(tools_manage::terms(&terms))?;
-        // Nhập / xuất file CSV.
+        // Nhập file CSV; xuất qua khung của core.
         sheets::start(context, &service, &terms)?;
         // SEO của chuyên mục / thẻ, ảnh chia sẻ là file của `files`.
         let term_seo = Arc::new(terms_seo::TermSeoService::new(

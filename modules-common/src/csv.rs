@@ -145,11 +145,16 @@ impl Row<'_> {
         self.number
     }
 
+    /// Chữ của ô ở cột `column` đúng như trong file. `None`: không có cột, hay dòng ngắn hơn cột đó. Cho file không do [`line`] ghi.
+    pub fn raw(&self, column: &str) -> Option<&str> {
+        let at = self.table.columns.iter().position(|name| name == column)?;
+        self.cells.get(at).map(String::as_str)
+    }
+
     /// Chữ của ô ở cột `column`, đã gỡ dấu chặn công thức. `None`: không có cột, hay ô trống.
     pub fn cell(&self, column: &str) -> Option<String> {
-        let at = self.table.columns.iter().position(|name| name == column)?;
         // Gỡ dấu chặn trước khi cắt khoảng trắng: `'\t…` mà cắt trước thì mất dấu để nhận ra.
-        let text = unguard(self.cells.get(at)?);
+        let text = unguard(self.raw(column)?);
         let text = text.trim();
         (!text.is_empty()).then(|| text.to_owned())
     }

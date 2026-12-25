@@ -12,11 +12,11 @@ use modules_common::csv::Row;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::export::VERSION_PREFIX;
+use super::export::{ENTRY_COLUMNS, VERSION_PREFIX, names};
 use super::terms::by_key;
 use super::{
-    Done, ENTRY_COLUMNS, Imported, Report, Sheets, bad, breaks_transaction, default_unit,
-    keys_cell, no_access, read, unit_cell, unit_mismatch,
+    Done, Imported, Report, Sheets, bad, breaks_transaction, cell, default_unit, keys_cell,
+    no_access, parents_first, read, unit_cell, unit_mismatch,
 };
 use crate::ai_label::{self, create_permission};
 use crate::body::{MAX_BYTES, MAX_NODES};
@@ -76,7 +76,7 @@ impl Sheets {
         csv: &str,
         dry_run: bool,
     ) -> Result<Imported, Error> {
-        let table = read(csv, &ENTRY_COLUMNS, "slug")?;
+        let table = read(csv, &names(&ENTRY_COLUMNS), "slug")?;
         let locales = self.entries.locales().for_tenant(tenant).await?;
         let mut report = Report::default();
         let mut lines: Vec<Line> = Vec::with_capacity(table.len());
@@ -99,6 +99,12 @@ impl Sheets {
             }
         }
         report.finish()?;
+        // Bài không có cha, và slug của nó là chuyện khác với slug của trang.
+        parents_first(
+            &mut lines,
+            |line| (line.kind.as_str(), line.locale.clone(), line.slug.clone()),
+            |line| Some((line.kind.as_str(), line.locale.clone(), line.parent.clone()?)),
+        );
         let around = Around {
             top: self.entries.top_level(tenant).await?,
             unit: default_unit(tenant, principal, create_permission(principal)).await?,
@@ -158,7 +164,7 @@ impl Sheets {
 fn parse(row: &Row<'_>, default_locale: &str, report: &mut Report) -> Option<Line> {
     let before = report.problems.len();
     let number = row.number();
-    let kind = match row.cell("kind").as_deref() {
+    let kind = match cell(row, "kind").as_deref() {
         None | Some("post") => EntryKind::Post,
         Some("page") => EntryKind::Page,
         Some(_) => {
@@ -167,21 +173,21 @@ fn parse(row: &Row<'_>, default_locale: &str, report: &mut Report) -> Option<Lin
             EntryKind::Post
         }
     };
-    let parent = row.cell("parent");
+    let parent = cell(row, "parent");
     if parent.is_some() && kind == EntryKind::Post {
         let problem = FieldError::new("parent", "not_allowed", "only pages have a parent page");
         report.push(number, problem);
     }
-    let slug = row.cell("slug").unwrap_or_default();
+    let slug = cell(row, "slug").unwrap_or_default();
     if slug.is_empty() {
         let problem = FieldError::new("slug", "required", "is what a row is matched by");
         report.push(number, problem);
     }
-    let body = row.cell("body");
+    let body = cell(row, "body");
     if let Some(problem) = body.as_deref().and_then(|cell| document(cell).err()) {
         report.push(number, problem);
     }
-    let version = row.cell("version").and_then(|cell| match version(&cell) {
+    let version = cell(row, "version").and_then(|cell| match version(&cell) {
         Some(version) => Some(version),
         None => {
             let problem = FieldError::new(
@@ -196,11 +202,11 @@ fn parse(row: &Row<'_>, default_locale: &str, report: &mut Report) -> Option<Lin
     let line = Line {
         number,
         kind,
-        locale: row.cell("locale").unwrap_or_else(|| default_locale.to_owned()),
+        locale: cell(row, "locale").unwrap_or_else(|| default_locale.to_owned()),
         slug,
         parent,
-        title: row.cell("title"),
-        excerpt: row.cell("excerpt"),
+        title: cell(row, "title"),
+        excerpt: cell(row, "excerpt"),
         body,
         categories: keys_cell(row, "categories", report),
         tags: keys_cell(row, "tags", report),
@@ -210,7 +216,7 @@ fn parse(row: &Row<'_>, default_locale: &str, report: &mut Report) -> Option<Lin
     (report.problems.len() == before).then_some(line)
 }
 
-/// Ô phiên bản, như file xuất ghi (`export::version_cell`).
+/// Ô phiên bản, như file xuất ghi.
 fn version(cell: &str) -> Option<Timestamp> {
     IfMatch::from_value(cell.strip_prefix(VERSION_PREFIX)?).expected().ok().flatten()
 }
@@ -401,7 +407,7 @@ impl Write<'_> {
             bad(FieldError::new(
                 "parent",
                 "not_found",
-                "no page has this slug in this language: put the row of the parent above its subpages",
+                "no page has this slug in this language, here or in the file",
             ))
         })
     }

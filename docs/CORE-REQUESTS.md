@@ -44,12 +44,21 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** sắp theo giá hay ngày thì `catalog` ghép `LIKE '% từ%'` cùng luật (`search::matching`).
 - **Ngày ghi / báo điều phối:** 24/12/2026
 
+### Bộ lọc cho khung xuất
+
+- **Cần gì:** `POST /kernel/exports` chỉ nhận tên exporter. Cần exporter khai được vài tham số lọc (tên, kiểu, mô tả, như cột), người xuất gửi kèm khi tạo lượt xuất, và
+  `ExportContext` trao lại cho module.
+- **Vì sao chung:** xuất "chỉ một ngôn ngữ", "chỉ một form", "từ ngày đến ngày" không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `content` (ngay: ngôn ngữ, trạng thái, đơn vị, ngày tạo), `engage` (bài của một form), `catalog` (sau).
+- **Tạm thời trong module:** `content` xuất hết những gì người đó đọc được, mỗi loại một exporter; người dùng lọc trong bảng tính.
+- **Ngày ghi / báo điều phối:** 24/12/2026
+
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.
 
 - **Nguồn tìm kiếm chung** (`autoxide_kernel::find::FinderSource`), **số liệu tổng quan** (`autoxide_kernel::figures::FigureSource`) và **khung xuất** (`Manifest::exporters`): bản core 0.6.0 mới
-  đưa ra hạng ổn định. Mỗi module phải chọn thứ được tìm, con số, cột được xuất và phạm vi của người gọi: là tính năng mới, không phải thay một đoạn tạm. Tới lúc đó mỗi module có ô tìm riêng, và xuất file bằng cách của mình
+  đưa ra hạng ổn định. `content` đã chuyển sang cả ba. Mỗi module phải chọn thứ được tìm, con số, cột được xuất và phạm vi của người gọi: là tính năng mới, không phải thay một đoạn tạm. Tới lúc đó mỗi module có ô tìm riêng, và xuất file bằng cách của mình
   (`modules/catalog/src/transfers/`, `modules_common::csv`).
 - **Giữ file làm chứng cứ** (`RecordFiles::hold_evidence…`): giữ thêm bản sao của file mà chưa có chỗ xem lại nó và chưa có hạn huỷ thì chỉ là giữ thêm dữ liệu, có khi là dữ liệu cá nhân.
   Dùng khi sổ lệnh ẩn và bản đã đăng có endpoint đọc file được giữ và ngày hết hạn. Tới lúc đó sổ chỉ giữ ID file.

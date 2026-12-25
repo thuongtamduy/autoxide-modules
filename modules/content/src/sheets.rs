@@ -1,11 +1,11 @@
-//! Nhập / xuất bài, trang, chuyên mục, thẻ bằng file CSV.
+//! Nhập / xuất bài, trang, chuyên mục, thẻ bằng file CSV. Xuất qua khung của core (`export.rs`); nhập như dưới đây.
 //!
 //! - **Một request, một transaction:** file nằm trong thân request; mọi dòng ghi qua cùng hàm với REST (`entries_write.rs`,
-//!   `terms_write.rs`), dòng sau thấy dòng trước. Có dòng sai thì KHÔNG ghi gì, và lỗi nêu từng dòng, từng cột
+//!   `terms_write.rs`), dòng sau thấy dòng trước; dòng của cha được ghi trước dòng của con ([`parents_first`]). Có dòng sai thì KHÔNG ghi gì, và lỗi nêu từng dòng, từng cột
 //!   (`lines.<dòng trong file>.<cột>`). Chạy thử là ghi thật rồi bỏ, nên bắt đúng mọi điều kiện của lệnh ghi.
 //! - **Khớp theo địa chỉ** (loại, ngôn ngữ, slug). Ô trống là giữ nguyên; dòng không đổi gì thì không ghi, nên nhập lại cùng một file là
 //!   vô hại. File không đăng, không gỡ, không đổi slug đã có, không chuyển website, không dời trang.
-//! - Không dùng khung nhập của core: nó còn ở hạng thử nghiệm (`docs/DECISIONS.md`).
+//! - Không dùng khung nhập của core: lý do ở `docs/DECISIONS.md`, "Sáu thứ phủ đủ".
 
 mod entries;
 mod export;
@@ -15,6 +15,8 @@ mod terms;
 mod tests;
 mod tools;
 
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::Arc;
 
 use autoxide_kernel::access::{Principal, ScopedPermission};
@@ -25,6 +27,8 @@ use autoxide_kernel::tenancy::TenantContext;
 use modules_common::csv::{Problem, Row, Table};
 use uuid::Uuid;
 
+pub(crate) use export::exporters;
+
 use crate::service::EntryService;
 use crate::terms::{ENTRY_TERMS_MAX, TermService};
 
@@ -34,23 +38,6 @@ const IMPORT_ROWS_MAX: usize = 500;
 const IMPORT_BYTES_MAX: usize = 10 * 1024 * 1024;
 /// Số lỗi tối đa một lần báo.
 const PROBLEMS_MAX: usize = 100;
-
-const ENTRY_COLUMNS: [&str; 12] = [
-    "kind",
-    "locale",
-    "slug",
-    "parent",
-    "title",
-    "excerpt",
-    "body",
-    "categories",
-    "tags",
-    "org_id",
-    "status",
-    "version",
-];
-const TERM_COLUMNS: [&str; 8] =
-    ["kind", "term", "locale", "name", "slug", "description", "parent", "org_id"];
 
 pub(crate) struct Sheets {
     entries: Arc<EntryService>,
@@ -64,6 +51,7 @@ pub(crate) fn start(
     terms: &Arc<TermService>,
 ) -> Result<(), Error> {
     let sheets = Arc::new(Sheets { entries: entries.clone(), terms: terms.clone() });
+    export::start(context, &sheets)?;
     context.tools(tools::all(&sheets))?;
     context.routes(http::routes(sheets))
 }
@@ -125,6 +113,11 @@ impl Report {
             return Ok(());
         }
         self.problems.truncate(PROBLEMS_MAX);
+        // Dòng được ghi theo thứ tự cha trước con; người đọc lỗi thì đi từ đầu file.
+        self.problems.sort_by_key(|problem| {
+            let line = problem.field.split('.').nth(1).and_then(|line| line.parse::<usize>().ok());
+            line.unwrap_or_default()
+        });
         Err(Error::validation(std::mem::take(&mut self.problems)))
     }
 }
@@ -248,9 +241,46 @@ fn read(csv: &str, columns: &[&str], key: &'static str) -> Result<Table, Error> 
     })
 }
 
+/// Chữ của ô, gỡ đúng dấu `'` mà khung xuất của core thêm trước chữ bảng tính chạy như công thức: xuất rồi nhập lại không đổi chữ nào.
+fn cell(row: &Row<'_>, column: &str) -> Option<String> {
+    let raw = row.raw(column)?;
+    // Gỡ dấu trước khi cắt khoảng trắng: `'\t…` mà cắt trước thì mất dấu để nhận ra.
+    let text = match raw.strip_prefix('\'') {
+        Some(rest) if runs_as_formula(rest) => rest,
+        _ => raw,
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// Luật của core (`ops/imports/csv.rs`): bỏ các dấu `'` ở đầu rồi, có thể sau khoảng trắng hay ký tự vô hình, gặp một ký tự mở công thức.
+fn runs_as_formula(text: &str) -> bool {
+    const TRIGGERS: [char; 10] = ['=', '+', '-', '@', '\t', '\r', '＝', '＋', '－', '＠'];
+    let bare = text.trim_start_matches('\'');
+    let lead = bare
+        .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '\u{200b}' | '\u{feff}'));
+    bare.starts_with(TRIGGERS) || lead.starts_with(TRIGGERS)
+}
+
+/// Xếp dòng của cha trước dòng của con, giữ thứ tự trong file ở mọi chỗ khác: file xuất theo thứ tự tạo, và người dùng sắp lại bảng tính
+/// thoải mái. `key`: khoá của dòng; `parent`: khoá của cha mà dòng nêu.
+fn parents_first<T, K: Eq + Hash>(
+    lines: &mut [T],
+    key: impl Fn(&T) -> K,
+    parent: impl Fn(&T) -> Option<K>,
+) {
+    let parents: HashMap<K, K> =
+        lines.iter().filter_map(|line| Some((key(line), parent(line)?))).collect();
+    // Vòng trong file: trần số bước; lệnh ghi báo lỗi của vòng đó.
+    let most = lines.len();
+    lines.sort_by_cached_key(|line| {
+        std::iter::successors(parents.get(&key(line)), |up| parents.get(*up)).take(most).count()
+    });
+}
+
 /// Ô mã nút tổ chức.
 fn unit_cell(row: &Row<'_>, report: &mut Report) -> Option<Uuid> {
-    let cell = row.cell("org_id")?;
+    let cell = cell(row, "org_id")?;
     let unit = Uuid::parse_str(&cell).ok();
     if unit.is_none() {
         let problem = FieldError::new("org_id", "format", "must be the id of a unit (a UUID)");
@@ -261,7 +291,7 @@ fn unit_cell(row: &Row<'_>, report: &mut Report) -> Option<Uuid> {
 
 /// Nhiều khoá trong một ô, cách nhau bằng `|`; bỏ khoá lặp. Quá trần của một mục thì dừng ngay: tìm khoá lặp tốn theo bình phương số khoá.
 fn keys_cell(row: &Row<'_>, column: &'static str, report: &mut Report) -> Option<Vec<String>> {
-    let cell = row.cell(column)?;
+    let cell = cell(row, column)?;
     let mut keys: Vec<String> = Vec::new();
     for key in cell.split('|').map(str::trim).filter(|key| !key.is_empty()) {
         if keys.iter().any(|known| known == key) {

@@ -15,9 +15,9 @@ PostgreSQL ở `ci.yml`, khai `src/moderation.rs` và thêm vào `server/tests/m
 | MCP | Có: mọi việc quản trị của REST |
 | AI | Có: khai ở `moderation.rs` |
 | Thông báo | Có (`notice.rs`): bài chờ duyệt, lịch đăng / gỡ hỏng; gộp. Trang quản trị phải có hai trang nêu ở `DECISIONS.md` |
-| Nhập / xuất file | Có, CSV: bài, trang, chuyên mục, thẻ; chạy thử, lỗi theo dòng. Chuyển hướng, vị trí, banner, tác giả: chưa làm, vì vài chục dòng và có ảnh hay tài khoản đi kèm; đọc / ghi qua API và MCP |
-| Tìm kiếm chung | Chưa: core có `FinderSource` ổn định từ 0.6.0, module chưa khai (`CORE-REQUESTS.md`). Dự kiến: bài, trang, chuyên mục, thẻ |
-| Số liệu tổng quan | Chưa: core có `FigureSource` ổn định từ 0.6.0, module chưa khai. Dự kiến: bài chờ duyệt, lịch hỏng, bài đang đăng |
+| Nhập / xuất file | Có, CSV. Xuất: khung của core (`content.posts`, `content.pages`, `content.categories`, `content.tags`). Nhập: trong request, chạy thử, lỗi theo dòng. Chuyển hướng, vị trí, banner, tác giả: chưa làm, vì vài chục dòng và có ảnh hay tài khoản đi kèm; đọc / ghi qua API và MCP |
+| Tìm kiếm chung | Có (`find.rs`): bài, trang, chuyên mục, thẻ, cùng tập với danh sách của module. Tác giả, chuyển hướng, vị trí, banner: không cần, vài chục dòng và mở từ màn hình của chúng |
+| Số liệu tổng quan | Có (`figures.rs`): bài chờ duyệt; lịch đăng / gỡ hỏng trong 7 ngày. Số bài đang đăng: không cần, vì không phải việc phải làm và phải đếm cả bảng |
 
 ## `menus`
 

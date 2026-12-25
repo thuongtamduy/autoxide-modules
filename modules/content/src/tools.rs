@@ -165,8 +165,9 @@ fn status_tool(
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ListEntriesInput {
-    /// Search the title and excerpt: entries containing this text, ignoring case and Vietnamese diacritics
-    /// (typed without diacritics, it still finds them); `%` and `_` match themselves. At most 100 characters.
+    /// Search the title and excerpt: each word typed must be the start of a word there, in any order, ignoring case,
+    /// diacritics and punctuation. The first 8 words count; text without a letter or digit finds nothing. At most 100
+    /// characters.
     q: Option<String>,
     /// Maximum number of items to return, 1 to 200. Defaults to 50.
     #[schema(minimum = 1, maximum = 200)]

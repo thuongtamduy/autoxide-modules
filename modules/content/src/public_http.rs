@@ -552,9 +552,9 @@ pub(crate) struct PublicListQuery {
     term: Option<Uuid>,
     /// Only entries of this author (their `id`).
     author: Option<Uuid>,
-    /// Search the published title and excerpt: entries containing this text, ignoring case and Vietnamese
-    /// diacritics (typed without diacritics, it still finds them); `%` and `_` match themselves. At most 100
-    /// characters; not together with `count=true`.
+    /// Search the published title and excerpt: each word typed must be the start of a word there, in any order,
+    /// ignoring case, diacritics and punctuation. The first 8 words count; text without a letter or digit finds nothing.
+    /// At most 100 characters; not together with `count=true`.
     q: Option<String>,
     /// Key of the website (tenant setting `content.sites`): only the content of its unit of the organization tree and
     /// of the units above it. Omitted: the website of the domain the request came
@@ -608,7 +608,7 @@ pub(crate) async fn list_public_entries(
         q: crate::search::query(query.q.as_deref())?,
     };
     if filter.q.is_some() && request.wants_total() {
-        // Đếm cả tập kết quả của một chữ tìm hiếm là quét mọi bài đã đăng của khách (tìm "chứa" không có index):
+        // Đếm cả tập kết quả của một chữ tìm hiếm là quét mọi bài đã đăng của khách (chữ ngắn không dùng được chỉ mục tìm):
         // endpoint không đăng nhập không cho ghép hai thứ này.
         return Err(autoxide_kernel::error::Error::validation(vec![
             autoxide_kernel::error::FieldError::new(

@@ -31,9 +31,13 @@ async fn app(test: &TestDatabase) -> TestApp {
         .unwrap()
 }
 
-/// Bảng của module, trừ sổ migration do kernel giữ.
+/// Bảng của module, trừ sổ migration do kernel giữ và bảng của chỉ mục tìm trên SQLite (database tự dựng lại từ bảng nguồn).
 async fn schema(app: &TestApp) -> SchemaSnapshot {
-    let own = |name: &str| name.starts_with("content_") && name != "content_migrations";
+    let own = |name: &str| {
+        name.starts_with("content_")
+            && name != "content_migrations"
+            && !name.contains("_search_folded_text")
+    };
     autoxide_testkit::schema_snapshot_where(app.database(), own).await.unwrap()
 }
 

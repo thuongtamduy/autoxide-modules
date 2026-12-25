@@ -1,5 +1,5 @@
 //! Test tìm kiếm bài (C18, `search.rs`): `q` trên danh sách quản trị, danh sách công khai và tool MCP — có dấu / không
-//! dấu / hoa thường / `%` `_`, dữ liệu cũ sau migration m0019, bản nháp không lộ qua tìm kiếm công khai, cách ly khách,
+//! dấu / hoa thường / dấu câu, dữ liệu cũ sau migration m0019 và m0032, bản nháp không lộ qua tìm kiếm công khai, cách ly khách,
 //! số truy vấn không tăng theo số bài. Chạy trên SQLite và PostgreSQL như mọi test của module.
 
 use autoxide_kernel::database::Database;
@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::entity::EntryListing;
 use crate::public::PublishedListing;
 use crate::public_tests::{PUBLISHER, act, app, entry, published};
-use crate::search::folded;
+use crate::search::entry_key;
 
 const ADA: u128 = 0xada;
 const ADMIN: &str = "/api/v1/content/entries";
@@ -73,8 +73,8 @@ async fn found(app: &TestApp, q: &str) -> Vec<String> {
     titles(&list)
 }
 
-/// Có dấu / không dấu / hoa thường / dấu gõ rời (NFD) / `%` `_` là chữ thường / khoảng trắng thừa / tóm tắt; không
-/// khớp vắt qua chỗ nối tiêu đề với tóm tắt; sửa tiêu đề / tóm tắt thì tìm theo chữ mới; `q` dài quá: 422; lọc cùng
+/// Có dấu / không dấu / hoa thường / dấu gõ rời (NFD) / khoảng trắng thừa / tóm tắt; mỗi từ gõ là đầu một từ, thứ tự bất kỳ; dấu câu
+/// không tính; sửa tiêu đề / tóm tắt thì tìm theo chữ mới; `q` dài quá: 422; lọc cùng
 /// loại và phân trang keyset giữ nguyên.
 #[tokio::test]
 async fn tim_kiem_quan_tri_bo_dau_hoa_thuong_ky_tu_dac_biet() {
@@ -96,15 +96,19 @@ async fn tim_kiem_quan_tri_bo_dau_hoa_thuong_ky_tu_dac_biet() {
         // "đ" → "d", cả chữ hoa.
         assert_eq!(found(&app, "duong den da lat").await, ["Đường đến Đà Lạt"]);
         assert_eq!(found(&app, "ĐƯỜNG").await, ["Đường đến Đà Lạt"]);
-        // `%` và `_` là chữ thường, không phải ký tự đại diện của `LIKE`.
-        assert_eq!(found(&app, "50%").await, ["Giảm 50% phí"]);
-        assert_eq!(found(&app, "%").await, ["Giảm 50% phí"]);
-        assert_eq!(found(&app, "e_c").await, ["snake_case là gì"]);
-        assert_eq!(found(&app, "_").await, ["snake_case là gì"]);
-        assert_eq!(found(&app, "\\").await, Vec::<String>::new());
-        // Tóm tắt (`Tóm tắt <tiêu đề>`) cũng được tìm; không khớp vắt qua tiêu đề + tóm tắt.
+        // Từ gõ dở, các từ không liền nhau, khác thứ tự: vẫn khớp. Giữa một từ thì không.
+        assert_eq!(found(&app, "du da la").await, ["Đường đến Đà Lạt"]);
+        assert_eq!(found(&app, "lat duong").await, ["Đường đến Đà Lạt"]);
+        assert_eq!(found(&app, "uong").await, Vec::<String>::new());
+        // Dấu câu chỉ ngăn từ; `%` và `_` không phải ký tự đại diện của `LIKE`. Chỉ có dấu câu: không khớp gì.
+        assert_eq!(found(&app, "50%").await, ["Giảm 50% phí", "Top 50 bài"]);
+        assert_eq!(found(&app, "snake_c").await, ["snake_case là gì"]);
+        assert_eq!(found(&app, "snake%case").await, ["snake_case là gì"]);
+        for typed in ["%", "_", "\\", "'", "\""] {
+            assert_eq!(found(&app, typed).await, Vec::<String>::new(), "{typed}");
+        }
+        // Tóm tắt (`Tóm tắt <tiêu đề>`) cũng được tìm.
         assert_eq!(found(&app, "tom tat top").await, ["Top 50 bài"]);
-        assert_eq!(found(&app, "bai tom").await, Vec::<String>::new());
         // `q` trống / chỉ khoảng trắng: không lọc.
         assert_eq!(found(&app, "  ").await.len(), 7);
         // Lọc cùng loại.
@@ -353,14 +357,18 @@ async fn nang_tu_ban_truoc_dien_cot_tim_kiem() {
         let rows = read.find::<EntryListing>().all().await.unwrap();
         assert_eq!(rows.len(), 1200);
         for row in rows {
-            assert_eq!(row.search_folded, folded(&row.title, &row.excerpt));
-            assert!(row.search_folded.starts_with("duong den da lat so"), "{}", row.search_folded);
+            assert_eq!(row.search_folded, entry_key(&row.title, &row.excerpt));
+            assert!(
+                row.search_folded.starts_with(" duong den da lat so "),
+                "{}",
+                row.search_folded
+            );
         }
         let rows = read.find::<PublishedListing>().all().await.unwrap();
         assert_eq!(rows.len(), 1200);
         for row in rows {
-            assert_eq!(row.search_folded, folded(&row.title, &row.excerpt));
-            assert!(row.search_folded.contains("(da dang)"), "{}", row.search_folded);
+            assert_eq!(row.search_folded, entry_key(&row.title, &row.excerpt));
+            assert!(row.search_folded.contains(" da dang "), "{}", row.search_folded);
         }
     };
     let released = released_before_search();

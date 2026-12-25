@@ -333,9 +333,7 @@ impl EntryService {
             find = find.filter(EntryListing::PARENT_ID.eq(Some(parent)));
         }
         if let Some(q) = &filter.q {
-            // `LIKE '%…%'` trên cột đã chuẩn hoá (`search.rs`), `%` / `_` trong `q` là chữ thường. Không index nào
-            // phục vụ: lọc thêm trên các dòng index keyset ở trên duyệt, cùng một câu, không thêm truy vấn.
-            find = find.filter(EntryListing::SEARCH_FOLDED.contains_verbatim(q));
+            find = find.filter(crate::search::ENTRIES.matches(&read, Some(q)).await?);
         }
         find.page(EntryListing::ID, page).await
     }
