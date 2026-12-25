@@ -388,13 +388,21 @@ impl EntryService {
             Some(_) => Some(self.websites.load(tenant).await?),
             None => None,
         };
-        let transaction = tenant.db().begin_write().await?;
-        let around = Addresses { top: top.as_ref(), sites: addresses.as_ref() };
-        let (before, after) = self
-            .update_in(&transaction, tenant, principal, id, checked, expected, save, around)
-            .await?;
+        // Hai mục trao slug cho nhau chờ nhau ở index duy nhất: database huỷ một bên, bên đó chạy lại (như `terms.rs`).
+        let attempt = async || {
+            let transaction = tenant.db().begin_write().await?;
+            let around = Addresses { top: top.as_ref(), sites: addresses.as_ref() };
+            let checked = checked.clone();
+            let (before, after) = self
+                .update_in(&transaction, tenant, principal, id, checked, expected, save, around)
+                .await?;
+            if after.is_some() {
+                transaction.commit().await?;
+            }
+            Ok((before, after))
+        };
+        let (before, after) = tenant.db().write_with_retry(attempt).await?;
         let Some(after) = after else { return Ok(before) };
-        transaction.commit().await?;
         if after.body != before.body {
             self.held.hold_body(tenant, principal, id, &after.body, Some(&before.body)).await;
         }

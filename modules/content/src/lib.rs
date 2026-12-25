@@ -197,6 +197,8 @@ mod site_locale_tests;
 #[cfg(test)]
 mod sitemap_tests;
 #[cfg(test)]
+mod slug_swap_tests;
+#[cfg(test)]
 mod support_tests;
 #[cfg(test)]
 mod terms_live_tests;

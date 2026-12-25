@@ -329,75 +329,81 @@ impl AuthorService {
         if !problems.is_empty() {
             return Err(Error::validation(problems));
         }
-        let transaction = tenant.db().begin_write().await?;
-        // Khoá dòng: nhãn AI tính từ nhãn đang lưu, nên hai lần sửa đồng thời phải đi lần lượt (một lần hạ nhãn không
-        // được xoá mất nhãn agent vừa ghi).
-        let before = transaction
-            .find::<Author>()
-            .filter(Author::ID.eq(id))
-            .for_update()
-            .one()
-            .await?
-            .ok_or_else(|| not_found(id))?;
-        scope::write(principal, &transaction, &CONTENT_MANAGE, before.org_id, || not_found(id))
-            .await?;
-        // Phiên bản trước nhãn: người cầm bản cũ nhận 412, không phải lỗi nhãn tính từ bản mới.
-        if expected.is_some_and(|expected| expected != before.updated_at) {
-            return Err(version::changed());
-        }
-        let edit = LiveEdit {
-            id,
-            org: before.org_id,
-            before: AiLabel::stored(&before.ai_label),
-            asked,
-            writes_content: changes.writes_content(),
+        // Hai hồ sơ trao slug hay tài khoản cho nhau chờ nhau ở index duy nhất: database huỷ một bên, bên đó chạy lại (như
+        // `terms.rs`).
+        let attempt = async || {
+            let transaction = tenant.db().begin_write().await?;
+            // Khoá dòng: nhãn AI tính từ nhãn đang lưu, nên hai lần sửa đồng thời phải đi lần lượt (một lần hạ nhãn không
+            // được xoá mất nhãn agent vừa ghi).
+            let before = transaction
+                .find::<Author>()
+                .filter(Author::ID.eq(id))
+                .for_update()
+                .one()
+                .await?
+                .ok_or_else(|| not_found(id))?;
+            scope::write(principal, &transaction, &CONTENT_MANAGE, before.org_id, || not_found(id))
+                .await?;
+            // Phiên bản trước nhãn: người cầm bản cũ nhận 412, không phải lỗi nhãn tính từ bản mới.
+            if expected.is_some_and(|expected| expected != before.updated_at) {
+                return Err(version::changed());
+            }
+            let edit = LiveEdit {
+                id,
+                org: before.org_id,
+                before: AiLabel::stored(&before.ai_label),
+                asked,
+                writes_content: changes.writes_content(),
+            };
+            let label = ai_label::live_label(&transaction, principal, edit).await?;
+            let mut update = transaction
+                .update::<Author>()
+                .set(Author::AI_LABEL, label.as_str().to_owned())
+                .set(Author::UPDATED_AT, Timestamp::now())
+                .filter(Author::ID.eq(id));
+            if let Some(name) = &name {
+                update = update.set(Author::NAME, name.clone());
+            }
+            if let Some(slug) = &slug {
+                update = update.set(Author::SLUG, slug.clone());
+            }
+            if let Some(bio) = &bio {
+                update = update.set(Author::BIO, bio.clone());
+            }
+            if let Some(photo) = changes.photo_file_id {
+                update = update.set(Author::PHOTO_FILE_ID, Some(photo));
+            } else if changes.clear_photo {
+                update = update.set(Author::PHOTO_FILE_ID, None);
+            }
+            if let Some(user) = changes.user_id {
+                update = update.set(Author::USER_ID, Some(user));
+            } else if changes.clear_user {
+                update = update.set(Author::USER_ID, None);
+            }
+            if let Some(expected) = expected {
+                update = update.filter(Author::UPDATED_AT.eq(expected));
+            }
+            let changed = update.returning().await.map_err(conflict)?;
+            let Some(after) = changed.into_iter().next() else {
+                return Err(version::changed());
+            };
+            let event = AuthorUpdated(Change::updated(snapshot(&before), snapshot(&after)));
+            self.outbox
+                .record(
+                    &transaction,
+                    tenant,
+                    modules_common::caller::actor(principal),
+                    author_subject(id),
+                    &event,
+                )
+                .await?;
+            // Sửa được mà không đọc được hồ sơ (hai quyền ở hai nhánh): câu trả lời không nói tài khoản liên kết.
+            let shown = shown_to(&transaction, principal, vec![after]).await?;
+            let after = shown.into_iter().next().ok_or_else(|| not_found(id))?;
+            transaction.commit().await?;
+            Ok(after)
         };
-        let label = ai_label::live_label(&transaction, principal, edit).await?;
-        let mut update = transaction
-            .update::<Author>()
-            .set(Author::AI_LABEL, label.as_str().to_owned())
-            .set(Author::UPDATED_AT, Timestamp::now())
-            .filter(Author::ID.eq(id));
-        if let Some(name) = name {
-            update = update.set(Author::NAME, name);
-        }
-        if let Some(slug) = &slug {
-            update = update.set(Author::SLUG, slug.clone());
-        }
-        if let Some(bio) = bio {
-            update = update.set(Author::BIO, bio);
-        }
-        if let Some(photo) = changes.photo_file_id {
-            update = update.set(Author::PHOTO_FILE_ID, Some(photo));
-        } else if changes.clear_photo {
-            update = update.set(Author::PHOTO_FILE_ID, None);
-        }
-        if let Some(user) = changes.user_id {
-            update = update.set(Author::USER_ID, Some(user));
-        } else if changes.clear_user {
-            update = update.set(Author::USER_ID, None);
-        }
-        if let Some(expected) = expected {
-            update = update.filter(Author::UPDATED_AT.eq(expected));
-        }
-        let changed = update.returning().await.map_err(conflict)?;
-        let Some(after) = changed.into_iter().next() else {
-            return Err(version::changed());
-        };
-        let event = AuthorUpdated(Change::updated(snapshot(&before), snapshot(&after)));
-        self.outbox
-            .record(
-                &transaction,
-                tenant,
-                modules_common::caller::actor(principal),
-                author_subject(id),
-                &event,
-            )
-            .await?;
-        // Sửa được mà không đọc được hồ sơ (hai quyền ở hai nhánh): câu trả lời không nói tài khoản liên kết.
-        let shown = shown_to(&transaction, principal, vec![after]).await?;
-        let after = shown.into_iter().next().ok_or_else(|| not_found(id))?;
-        transaction.commit().await?;
+        let after = tenant.db().write_with_retry(attempt).await?;
         if changes.photo_file_id.is_some() {
             self.held.hold_photo(tenant, principal, id, after.photo_file_id).await;
         }

@@ -103,9 +103,15 @@ impl TermService {
         ensure_enabled(&self.book.locales().for_tenant(tenant).await?, &texts, &[])?;
         let org = scope::unit_for_new(tenant, principal, &CONTENT_MANAGE, input.org_id).await?;
         let term = NewRow { kind: input.kind, parent: input.parent_id, org };
-        let transaction = tenant.db().begin_write().await?;
-        let created = self.create_in(&transaction, tenant, principal, term, texts).await?;
-        transaction.commit().await?;
+        // Mỗi ngôn ngữ một slug: hai lệnh ghi chúng ngược thứ tự thì chờ nhau, database huỷ một bên và bên đó chạy lại.
+        let attempt = async || {
+            let transaction = tenant.db().begin_write().await?;
+            let texts = texts.clone();
+            let created = self.create_in(&transaction, tenant, principal, term, texts).await?;
+            transaction.commit().await?;
+            Ok(created)
+        };
+        let created = tenant.db().write_with_retry(attempt).await?;
         tracing::info!(term_id = %created.term.id, kind = %created.term.kind, "content term created");
         Ok(created)
     }
@@ -174,20 +180,26 @@ impl TermService {
     ) -> Result<TermWithTexts, Error> {
         let locales = self.book.locales().for_tenant(tenant).await?;
         let addresses = self.websites.load(tenant).await?;
-        let transaction = tenant.db().begin_write().await?;
-        let after = self
-            .update_in(
-                &transaction,
-                tenant,
-                principal,
-                id,
-                changes,
-                expected,
-                (&locales, &addresses),
-            )
-            .await?;
-        transaction.commit().await?;
-        Ok(after)
+        // Hai term trao slug cho nhau (a → b, b → a): mỗi lệnh chờ slug mà lệnh kia vừa bỏ nhưng chưa commit. PostgreSQL huỷ
+        // một bên (deadlock); bên đó chạy lại, thấy kết quả của bên kia. Không sắp thứ tự khoá trước được: slug là khoá của
+        // index duy nhất, lệnh này không biết term nào đang giữ nó.
+        let attempt = async || {
+            let transaction = tenant.db().begin_write().await?;
+            let after = self
+                .update_in(
+                    &transaction,
+                    tenant,
+                    principal,
+                    id,
+                    changes.clone(),
+                    expected,
+                    (&locales, &addresses),
+                )
+                .await?;
+            transaction.commit().await?;
+            Ok(after)
+        };
+        tenant.db().write_with_retry(attempt).await
     }
 
     /// Đổi cha của chuyên mục (`None`: lên gốc). Chặn vòng và quá [`MAX_DEPTH`] cấp.

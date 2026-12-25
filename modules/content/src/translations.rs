@@ -74,8 +74,15 @@ impl EntryService {
         input: NewTranslation,
     ) -> Result<Entry, Error> {
         for _ in 0..SOURCE_RETRIES {
-            let made = self.translate_once(tenant, principal, source_id, input.clone()).await?;
-            if let Some(entry) = made {
+            // Khoá mục gốc rồi mới chờ slug: nhập file ghi nhiều mục trong một transaction có thể chờ ngược lại. Database huỷ
+            // một bên, bên đó chạy lại.
+            let attempt = || self.translate_once(tenant, principal, source_id, input.clone());
+            if let Some(entry) = tenant.db().write_with_retry(attempt).await? {
+                self.held().hold_body(tenant, principal, entry.id, &entry.body, None).await;
+                tracing::info!(
+                    entry_id = %entry.id, source_id = %source_id, locale = %entry.locale,
+                    "content translation created"
+                );
                 return Ok(entry);
             }
         }
@@ -261,11 +268,6 @@ impl EntryService {
                 )
                 .await?;
             transaction.commit().await?;
-            self.held().hold_body(tenant, principal, entry.id, &entry.body, None).await;
-            tracing::info!(
-                entry_id = %entry.id, source_id = %source_id, locale = %entry.locale,
-                "content translation created"
-            );
             return Ok(Some(entry));
         }
         Err(slug_taken(&base_slug))

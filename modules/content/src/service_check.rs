@@ -18,6 +18,7 @@ pub(crate) struct CheckedNew {
 }
 
 /// Thay đổi đã kiểm.
+#[derive(Clone)]
 pub(crate) struct CheckedChanges {
     pub(crate) title: Option<String>,
     pub(crate) slug: Option<String>,

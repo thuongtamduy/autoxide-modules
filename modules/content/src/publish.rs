@@ -113,7 +113,9 @@ impl EntryService {
     ) -> Result<Entry, Error> {
         // Hỏi `files` trước transaction (không giữ khoá trong lúc gọi module khác).
         let images = self.images_to_change(tenant, principal, id, action).await?;
-        let changed = async {
+        // Hai bài đã đổi slug cho nhau rồi cùng đăng: chờ nhau ở index duy nhất của địa chỉ đã đăng, database huỷ một bên và bên
+        // đó chạy lại (như `terms.rs`).
+        let attempt = async || {
             let transaction = tenant.db().begin_write().await?;
             let after = self
                 .change_status_in(&transaction, tenant, principal, id, action, expected, &images)
@@ -128,9 +130,9 @@ impl EntryService {
             )
             .await?;
             transaction.commit().await?;
-            Ok::<_, Error>(after)
-        }
-        .await;
+            Ok(after)
+        };
+        let changed = tenant.db().write_with_retry(attempt).await;
         self.after_change(tenant, principal, id, action, &images).await;
         let after = changed?;
         tracing::info!(entry_id = %id, status = %after.status, "content entry status changed");

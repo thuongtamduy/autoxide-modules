@@ -10,6 +10,7 @@ use crate::slug;
 use crate::terms_model::{DESCRIPTION_MAX_LENGTH, NAME_MAX_LENGTH, TEXTS_MAX, TermText, TextInput};
 
 /// Bản dịch đã kiểm.
+#[derive(Clone)]
 pub(crate) struct CheckedText {
     pub locale: String,
     pub name: String,
