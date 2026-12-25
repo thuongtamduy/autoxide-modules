@@ -638,11 +638,11 @@ mod migrations {
     use autoxide_kernel::unstable::migration::Migrator;
     use autoxide_testkit::TestApp;
 
-    /// Lùi m0006 và m0005 rồi nâng lại, trên database đang có dữ liệu của `app`.
+    /// Lùi m0007, m0006 và m0005 rồi nâng lại, trên database đang có dữ liệu của `app`.
     pub(super) async fn redo_from_m0005(app: &TestApp) {
         let own = ModuleMigrations::new("menus", crate::migration::all());
         let migrator = Migrator::new(vec![own]).unwrap();
-        migrator.down(app.database(), "menus", 2).await.unwrap();
+        migrator.down(app.database(), "menus", 3).await.unwrap();
         migrator.up(app.database()).await.unwrap();
     }
 }

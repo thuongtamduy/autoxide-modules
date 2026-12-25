@@ -28,6 +28,7 @@ use crate::config::{LocaleResolver, canonical_locale};
 pub(crate) use crate::entity::{Item, Menu};
 use crate::events;
 use crate::features::Feature;
+use crate::find::search_text;
 use crate::permissions::{MENUS_DELETE, MENUS_READ, MENUS_WRITE};
 use crate::pictures::Pictures;
 use crate::public_cache::PublicCache;
@@ -229,6 +230,7 @@ impl MenuService {
             id: Uuid::now_v7(),
             tenant_id: TenantKey::new(tenant.id()),
             org_id: org,
+            search_text: search_text(&name),
             name,
             location,
             locale,
@@ -311,7 +313,7 @@ impl MenuService {
             .set(Menu::UPDATED_AT, Timestamp::now())
             .filter(Menu::ID.eq(id));
         if let Some(name) = name {
-            update = update.set(Menu::NAME, name);
+            update = update.set(Menu::SEARCH_TEXT, search_text(&name)).set(Menu::NAME, name);
         }
         if let Some(location) = &location {
             update = update.set(Menu::LOCATION, location.clone());

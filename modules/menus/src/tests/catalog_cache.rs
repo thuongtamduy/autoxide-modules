@@ -325,6 +325,8 @@ async fn m0006_lui_va_nang() {
         let item = point(&app, &header, "product", &pan).await;
         assert_eq!(shown(&app, "locale=vi").await.0, ["https://example.com/x", "/san-pham/chao"]);
         let before = schema(&app).await;
+        // m0007 đứng sau nó nên lùi trước.
+        assert!(down(&app).await);
         assert!(down(&app).await);
         assert_ne!(schema(&app).await, before);
         up(&app).await;

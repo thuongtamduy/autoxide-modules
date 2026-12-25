@@ -11,6 +11,7 @@ mod config;
 mod entity;
 mod events;
 mod features;
+mod find;
 mod forget;
 mod http;
 mod link;
@@ -40,6 +41,7 @@ use autoxide_kernel::config::{ConfigReader, Invalid};
 use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
+use autoxide_kernel::find::FinderSource;
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_kernel::tenancy::{Relocation, SettingGuard};
 
@@ -97,6 +99,7 @@ impl Module for MenusModule {
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
         // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
         context.contribute::<dyn ::moderation::api::Source>(Arc::new(moderation::Declared))?;
+        context.contribute::<dyn FinderSource>(Arc::new(find::Menus))?;
         // Module khác chỉ thấy trait: lấy `dyn Content`, không biết gì về bảng của `content`.
         let content = context.require::<dyn content::api::Content>()?;
         // `context.kernel()?` trao một handle của kernel; kiểu service cần (`Outbox`) cho compiler biết handle nào.

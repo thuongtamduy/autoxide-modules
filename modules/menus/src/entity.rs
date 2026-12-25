@@ -16,6 +16,8 @@ pub(crate) struct Menu {
     pub org_id: Uuid,
     /// Tên gọi trong trang quản trị.
     pub name: String,
+    /// `find::search_text(name)`: chữ để tìm, ghi cùng câu với `name`.
+    pub search_text: String,
     /// Vị trí hiển thị trên website (`header`, `footer`…).
     pub location: String,
     /// Mã ngôn ngữ BCP 47 (`vi`, `en`).
