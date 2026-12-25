@@ -154,7 +154,8 @@ async fn export_entries(
 /// an entry to another unit; `status` is ignored. With `version`, a row that would overwrite someone's later change is
 /// refused.
 ///
-/// The whole file is one step: when a row is wrong nothing is written, and `errors` names each one
+/// Rows may stand in any order. When you split a larger file, keep the row of a parent in the same part as the rows below
+/// it, or in an earlier one. The whole file is one step: when a row is wrong nothing is written, and `errors` names each one
 /// (`lines.<line of the file>.<column>`). Reading the same file again changes nothing. Texts sent by an AI agent are labelled
 /// `ai_generated`.
 #[endpoint(
@@ -212,10 +213,11 @@ async fn export_terms(
 ///
 /// Requires `content.manage`. One row for each language, matched by `kind` (default `category`) and `term` (the slug in the
 /// default language): one that is not there is created, one that is gets the values of the row; an empty cell keeps what is
-/// there. Put parents above their subcategories. The texts show at once on the website. A file never deletes, never changes an
+/// there. The texts show at once on the website. A file never deletes, never changes an
 /// address and never moves to another unit; `parent` moves a category.
 ///
-/// The whole file is one step: when a row is wrong nothing is written, and `errors` names each one
+/// Rows may stand in any order. When you split a larger file, keep the row of a parent in the same part as the rows below
+/// it, or in an earlier one. The whole file is one step: when a row is wrong nothing is written, and `errors` names each one
 /// (`lines.<line of the file>.<column>`). Reading the same file again changes nothing.
 #[endpoint(
     post,

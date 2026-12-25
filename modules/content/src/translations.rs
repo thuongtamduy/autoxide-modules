@@ -134,7 +134,7 @@ impl EntryService {
             return Err(locales.not_allowed(&checked.locale));
         }
         let now = Timestamp::now();
-        let search_folded = crate::search::folded(&checked.title, &checked.excerpt);
+        let search_folded = crate::search::entry_key(&checked.title, &checked.excerpt);
         let mut entry = Entry {
             id: Uuid::now_v7(),
             tenant_id: TenantKey::new(tenant.id()),

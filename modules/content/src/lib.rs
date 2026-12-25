@@ -23,6 +23,8 @@ mod entity;
 mod entries_write;
 mod events;
 mod feed;
+mod figures;
+mod find;
 mod held_files;
 mod http;
 mod images;
@@ -132,6 +134,8 @@ mod banners_tests;
 mod canonical_tests;
 #[cfg(test)]
 mod closing_tests;
+#[cfg(test)]
+mod find_tests;
 #[cfg(test)]
 mod held_files_tests;
 #[cfg(test)]
@@ -300,6 +304,7 @@ impl Module for ContentModule {
                 RecordInfo::of::<authors::EntryAuthor>(),
                 RecordInfo::of::<terms_model::Term>(),
                 RecordInfo::of::<terms_model::TermText>(),
+                RecordInfo::of::<terms_model::TermName>(),
                 RecordInfo::of::<terms_seo::TermSeoRow>(),
                 RecordInfo::of::<terms_model::EntryTerm>(),
                 RecordInfo::of::<terms_model::TermLock>(),
@@ -453,6 +458,8 @@ impl Module for ContentModule {
         context.contribute::<dyn PersonalData>(people.clone())?;
         context.contribute::<dyn SubjectData>(people)?;
         notice::start(context)?;
+        find::start(context)?;
+        figures::start(context)?;
         let authors = Arc::new(AuthorService::new(context.kernel()?, held));
         for event in authors::watched_events() {
             let settle = Subscription::new(event, authors.clone());

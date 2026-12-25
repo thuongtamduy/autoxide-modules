@@ -44,12 +44,20 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** sắp theo giá hay ngày thì `catalog` ghép `LIKE '% từ%'` cùng luật (`search::matching`).
 - **Ngày ghi / báo điều phối:** 24/12/2026
 
+### Bộ lọc cho khung xuất
+
+- **Cần gì:** exporter khai được tham số lọc, `POST /kernel/exports` nhận chúng, `ExportContext` trao lại cho module.
+- **Vì sao chung:** "chỉ một ngôn ngữ", "từ ngày đến ngày" không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `content` (ngay), `catalog`, `engage` (sau).
+- **Tạm thời trong module:** `content` giữ đường xuất riêng, có bộ lọc.
+- **Ngày ghi / báo điều phối:** 25/12/2026
+
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.
 
 - **Nguồn tìm kiếm chung** (`autoxide_kernel::find::FinderSource`), **số liệu tổng quan** (`autoxide_kernel::figures::FigureSource`) và **khung xuất** (`Manifest::exporters`): bản core 0.6.0 mới
-  đưa ra hạng ổn định. Mỗi module phải chọn thứ được tìm, con số, cột được xuất và phạm vi của người gọi: là tính năng mới, không phải thay một đoạn tạm. Tới lúc đó mỗi module có ô tìm riêng, và xuất file bằng cách của mình
+  đưa ra hạng ổn định. `content` đã dùng hai cái đầu; chưa dùng khung xuất vì khung chưa nhận bộ lọc. Mỗi module phải chọn thứ được tìm, con số, cột được xuất và phạm vi của người gọi: là tính năng mới, không phải thay một đoạn tạm. Tới lúc đó mỗi module có ô tìm riêng, và xuất file bằng cách của mình
   (`modules/catalog/src/transfers/`, `modules_common::csv`).
 - **Giữ file làm chứng cứ** (`RecordFiles::hold_evidence…`): giữ thêm bản sao của file mà chưa có chỗ xem lại nó và chưa có hạn huỷ thì chỉ là giữ thêm dữ liệu, có khi là dữ liệu cá nhân.
   Dùng khi sổ lệnh ẩn và bản đã đăng có endpoint đọc file được giữ và ngày hết hạn. Tới lúc đó sổ chỉ giữ ID file.

@@ -50,6 +50,23 @@ pub(crate) struct TermText {
     pub description: String,
     /// Nhãn AI của tên / mô tả trong ngôn ngữ này (`none`, `ai_assisted`, `ai_generated`; `ai_label.rs`).
     pub ai_label: String,
+    /// Tên đã chuẩn hoá để tìm (`search.rs`).
+    pub search_folded: String,
+}
+
+/// Cùng bảng `content_term_text`, chỉ các cột mà việc tìm theo tên cần. Chỉ đọc; ghi luôn qua [`TermText`].
+#[derive(autoxide_kernel::db::Record, Clone, Debug, PartialEq, Eq)]
+#[record(table = "content_term_text", scope = tenant)]
+pub(crate) struct TermName {
+    #[record(primary_key)]
+    pub id: Uuid,
+    pub tenant_id: TenantKey,
+    pub term_id: Uuid,
+    pub kind: String,
+    pub locale: String,
+    pub name: String,
+    pub slug: String,
+    pub search_folded: String,
 }
 
 /// Mục mang term nào; `sort_order` 0 là đầu (chuyên mục chính).

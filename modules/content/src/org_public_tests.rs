@@ -57,7 +57,7 @@ async fn website_thay_nut_minh_va_nut_tren() {
         let shared = id(&entry(&app, "boss", Some(tree.root), "post", "Chung", "chung").await);
         let of_a = id(&entry(&app, "north", Some(tree.a), "post", "Bài A", "bai-a").await);
         let of_a1 = id(&entry(&app, "north", Some(tree.a1), "post", "Bài A1", "bai-a1").await);
-        let of_b = id(&entry(&app, "south", Some(tree.b), "post", "Bài B", "bai-b").await);
+        let of_b = id(&entry(&app, "south", Some(tree.b), "post", "Bài Biển", "bai-b").await);
         // Chuyên mục, tác giả, chuyển hướng của B.
         let tag = |slug: &str| json!({"kind": "tag", "translations": [{"locale": "vi", "name": slug, "slug": slug}]});
         let tag_b = id(&made(&app, "/terms", "south", tag("the-b")).await);
@@ -74,7 +74,8 @@ async fn website_thay_nut_minh_va_nut_tren() {
         assert_eq!(slugs(&app, "&site=a").await, ["chung", "bai-a"]);
         assert_eq!(slugs(&app, "&site=a1").await, ["chung", "bai-a", "bai-a1"]);
         assert_eq!(slugs(&app, "&site=b").await, ["chung", "bai-b"]);
-        assert_eq!(slugs(&app, "&site=a&q=bai%20b").await, Vec::<String>::new(), "tìm không vượt nhánh");
+        assert_eq!(slugs(&app, "&site=a&q=bai%20bien").await, Vec::<String>::new(), "tìm không vượt nhánh");
+        assert_eq!(slugs(&app, "&site=b&q=bai%20bien").await, ["bai-b"]);
         let (status, problem) = fetch_json(&app, "/entries?locale=vi&site=khong-co").await;
         assert_eq!((status, problem["code"].as_str()), (StatusCode::NOT_FOUND, Some("content.site_not_found")));
         let (status, problem) = fetch_json(&app, "/entries?locale=vi&site=Sai%20D%E1%BA%A1ng").await;

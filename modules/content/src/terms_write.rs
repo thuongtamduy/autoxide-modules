@@ -463,6 +463,7 @@ async fn insert_texts(
             term_id: term.id,
             kind: term.kind.clone(),
             locale: text.locale,
+            search_folded: autoxide_kernel::search::word_key(&text.name),
             name: text.name,
             slug: text.slug,
             description: text.description,

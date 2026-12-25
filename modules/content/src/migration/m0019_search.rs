@@ -1,4 +1,4 @@
-//! Tìm kiếm bài (C18): cột `search_folded` (tiêu đề + tóm tắt, chữ thường, bỏ dấu — `search::folded`) trên bản nháp
+//! Tìm kiếm bài (C18): cột `search_folded` (tiêu đề + tóm tắt, chữ thường, bỏ dấu — [`folded`]; m0032 đổi nghĩa) trên bản nháp
 //! (`content_entry`) và bản đã đăng (`content_published`; danh sách công khai chỉ tìm trong bản đã đăng). Bước dữ
 //! liệu điền cột cho các dòng có sẵn. Không index: tìm "chứa" (`LIKE '%…%'`) không dùng được index; nó lọc các dòng
 //! mà index của danh sách (keyset) đã chọn.
@@ -7,9 +7,13 @@ use autoxide_kernel::db::{MigrationDb, Queries as _, Record, TenantKey};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::migration::DataStep;
 use autoxide_kernel::migration::prelude::*;
+use modules_common::text::fold_words;
 use uuid::Uuid;
 
-use crate::search::folded;
+/// Giá trị cột như bản này ghi: tiêu đề và tóm tắt đã bỏ dấu, ngăn bằng một dấu xuống dòng.
+fn folded(title: &str, excerpt: &str) -> String {
+    format!("{}\n{}", fold_words(title), fold_words(excerpt))
+}
 
 /// Dòng đọc mỗi lượt khi điền cột cho dữ liệu cũ.
 const BATCH: u64 = 500;

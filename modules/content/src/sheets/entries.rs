@@ -16,7 +16,7 @@ use super::export::VERSION_PREFIX;
 use super::terms::by_key;
 use super::{
     Done, ENTRY_COLUMNS, Imported, Report, Sheets, bad, breaks_transaction, default_unit,
-    keys_cell, no_access, read, unit_cell, unit_mismatch,
+    keys_cell, no_access, parents_first, read, unit_cell, unit_mismatch,
 };
 use crate::ai_label::{self, create_permission};
 use crate::body::{MAX_BYTES, MAX_NODES};
@@ -99,6 +99,12 @@ impl Sheets {
             }
         }
         report.finish()?;
+        // Bài không có cha, và slug của nó là chuyện khác với slug của trang.
+        parents_first(
+            &mut lines,
+            |line| (line.kind.as_str(), line.locale.clone(), line.slug.clone()),
+            |line| Some((line.kind.as_str(), line.locale.clone(), line.parent.clone()?)),
+        );
         let around = Around {
             top: self.entries.top_level(tenant).await?,
             unit: default_unit(tenant, principal, create_permission(principal)).await?,
@@ -401,7 +407,7 @@ impl Write<'_> {
             bad(FieldError::new(
                 "parent",
                 "not_found",
-                "no page has this slug in this language: put the row of the parent above its subpages",
+                "no page has this slug in this language, here or in the file",
             ))
         })
     }

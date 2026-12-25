@@ -314,8 +314,9 @@ pub(crate) struct EntryListQuery {
     kind: Option<Kind>,
     /// Only the direct subpages of this page.
     parent_id: Option<Uuid>,
-    /// Search the title and excerpt: entries containing this text, ignoring case and Vietnamese diacritics
-    /// (typed without diacritics, it still finds them); `%` and `_` match themselves. At most 100 characters.
+    /// Search the title and excerpt: each word typed must be the start of a word there, in any order, ignoring case,
+    /// diacritics and punctuation. The first 8 words count; text without a letter or digit finds nothing. At most 100
+    /// characters.
     q: Option<String>,
     /// Only the entries of this unit of the organization tree (still within your scope of `content.read`).
     org_id: Option<Uuid>,

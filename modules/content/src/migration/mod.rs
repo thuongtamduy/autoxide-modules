@@ -29,6 +29,7 @@ mod m0026_term_seo;
 mod m0027_banner_mobile_image;
 mod m0030_term_address;
 mod m0031_shared_keys;
+mod m0032_find;
 
 use autoxide_kernel::migration::Migration;
 
@@ -69,5 +70,6 @@ pub(crate) fn all() -> Vec<Box<dyn Migration>> {
         Box::new(m0027_banner_mobile_image::Migration),
         Box::new(m0030_term_address::Migration),
         Box::new(m0031_shared_keys::Migration),
+        Box::new(m0032_find::Migration),
     ]
 }

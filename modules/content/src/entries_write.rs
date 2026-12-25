@@ -40,7 +40,7 @@ pub(crate) fn draft(
         return Err(locales.not_allowed(&checked.locale));
     }
     let now = Timestamp::now();
-    let search_folded = crate::search::folded(&checked.title, &checked.excerpt);
+    let search_folded = crate::search::entry_key(&checked.title, &checked.excerpt);
     Ok(Entry {
         id: Uuid::now_v7(),
         tenant_id: TenantKey::new(tenant.id()),
@@ -193,7 +193,7 @@ impl EntryService {
             // Cột tìm kiếm theo tiêu đề / tóm tắt sau khi sửa (trường không gửi giữ giá trị cũ), cùng câu `UPDATE`.
             let title = checked.title.as_deref().unwrap_or(&before.title);
             let excerpt = checked.excerpt.as_deref().unwrap_or(&before.excerpt);
-            update = update.set(Entry::SEARCH_FOLDED, crate::search::folded(title, excerpt));
+            update = update.set(Entry::SEARCH_FOLDED, crate::search::entry_key(title, excerpt));
         }
         if let Some(title) = checked.title {
             update = update.set(Entry::TITLE, title);

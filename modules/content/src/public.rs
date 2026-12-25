@@ -383,9 +383,8 @@ async fn list_published(
         ));
     }
     if let Some(q) = &filter.q {
-        // Tìm trên cột chuẩn hoá của BẢN ĐÃ ĐĂNG (chữ của bản nháp chưa đăng không lộ qua tìm kiếm); `LIKE '%…%'`
-        // lọc thêm các dòng index m0016 duyệt, cùng câu trang, không thêm truy vấn (`search.rs`).
-        find = find.filter(PublishedListing::SEARCH_FOLDED.contains_verbatim(q));
+        // Tìm trên cột của BẢN ĐÃ ĐĂNG: chữ của bản nháp chưa đăng không lộ qua tìm kiếm.
+        find = find.filter(crate::search::PUBLISHED.matches(read, Some(q)).await?);
     }
     let page = find
         .page_by_keyed(

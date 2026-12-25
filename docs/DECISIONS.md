@@ -42,7 +42,7 @@ Mọi module phải phủ sáu thứ dưới, hay ghi lý do "không cần" ở 
 thì phần AI nằm yên và module vẫn chạy đủ; bật và gắn khoá là dùng được ngay, cả với dữ liệu đã có, không phải viết thêm code. Có test cho cả hai trạng thái. (chủ dự án, 24/12/2026)
 
 Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. Bảng có / không cần / chờ core của từng module ở `MODULES.md`. Tìm kiếm chung (`FinderSource`), số liệu tổng quan
-(`FigureSource`) và khung xuất (`Manifest::exporters`) có chỗ cắm ổn định từ core 0.6.0; module chưa dùng cái nào, lý do ở `CORE-REQUESTS.md`.
+(`FigureSource`) và khung xuất (`Manifest::exporters`) có chỗ cắm ổn định từ core 0.6.0; `content` dùng hai cái đầu; chưa dùng cái nào thì lý do ở `CORE-REQUESTS.md` hay mục của module.
 
 **Nhập file có hai cách, chọn theo cỡ:** `catalog` dùng khung nhập của core (`autoxide_kernel::imports`: chạy nền, tới 100.000 dòng); `moderation`, `content`, `engage` nhận CSV ngay trong request (`modules_common::csv`): vài nghìn dòng, trả kết quả và lỗi `lines.<dòng>.<cột>` ngay.
 Khung của core đã ổn định; ba module đó chuyển sang khi có file quá trần hiện nay. (điều phối quyết, 24/12/2026)
@@ -656,23 +656,20 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
     tiêu đề (giữ tiêu đề người viết đặt, tránh lặp chữ khi website đã tự hiện nhãn). Chữ thông báo cố định trong code
     (`ai_label::notice_text`: tiếng Việt khi ngôn ngữ chính `vi`, còn lại tiếng Anh), không lấy từ dữ liệu người dùng;
     vẫn đi qua bộ thoát XML như mọi chữ.
-- Tìm kiếm bài (C18, `search.rs`, m0019): `q` trên `GET /entries`, `GET /public/entries` và tool `list_entries`; khớp
-  "chứa" trên tiêu đề + tóm tắt, không phân biệt hoa thường và dấu tiếng Việt (cả `đ` → `d`, dấu gõ rời NFD).
-  - Chạy y hệt trên SQLite và Postgres: cột `search_folded` (tiêu đề và tóm tắt đã bỏ dấu / viết thường / gộp khoảng
-    trắng, ngăn bằng xuống dòng để không khớp vắt qua hai trường) tính trong ứng dụng, ghi cùng câu `INSERT` / `UPDATE`
-    mỗi lần ghi tiêu đề / tóm tắt (tạo, sửa, khôi phục phiên bản — đi qua sửa —, bản dịch); bản đã đăng
-    (`content_published`) chép cột lúc đăng, nên tìm công khai chỉ thấy chữ ĐÃ ĐĂNG. Lọc bằng `Col::contains_verbatim`
-    của kernel (`LIKE '%…%' ESCAPE '\'`, `%` `_` `\` trong `q` là chữ thường). Không dùng `LOWER` của database (SQLite
-    chỉ hạ ASCII), `unaccent`, FTS5, `tsvector`. Bước dữ liệu m0019 điền cột cho dữ liệu cũ theo lô 500 dòng.
-  - `q` tối đa 100 ký tự (422 trường `q`); trống / chỉ khoảng trắng / chỉ dấu rời: không lọc. Giữ keyset và mọi bộ lọc
-    hiện có; không thêm câu SQL (lọc nằm trong câu trang).
-  - Không tìm thân bài: thân tới 512 KiB mỗi mục, `LIKE '%…%'` không dùng được index nên phải đọc cả cột của mọi dòng
-    index danh sách duyệt — nặng gấp trăm lần tiêu đề + tóm tắt, và cột thân bài chép thêm sẽ nhân đôi dung lượng. Tiêu
-    đề + tóm tắt đủ cho ô tìm của trang quản trị và website lúc này.
-  - Không index cho `q`: tìm "chứa" không dùng được B-tree; câu đi theo index keyset của danh sách và lọc thêm từng
-    dòng. Ổn với vài nghìn mục mỗi khách. Cần tìm kiếm toàn văn thật (`autoxide_kernel::search::TextSearch` của core: chỉ mục từ, xếp hạng, keyset, chạy cả hai database) khi một trong các điều: khách có trên
-    khoảng 20 nghìn mục hay đo thấy trang tìm chậm (trên 200 ms); cần tìm trong thân bài; cần xếp theo độ khớp thay vì
-    ngày; cần tìm theo đầu từ / nhiều từ không liền nhau. Hiện chưa cần.
+- Tìm kiếm bài (C18, `search.rs`, m0019, m0032): `q` trên `GET /entries`, `GET /public/entries` và tool `list_entries`, bằng bộ tìm của core
+  (`autoxide_kernel::search::TextSearch`) như `catalog`: mỗi từ gõ phải là ĐẦU một từ trong tiêu đề hay tóm tắt, thứ tự bất kỳ, không phân biệt hoa
+  thường, dấu và dấu câu. Trước m0032 là chứa chuỗi bất kỳ; đổi vì cách đó không dùng được chỉ mục và ô tìm chung phải khớp như ô tìm của module.
+  - Cột `search_folded` giữ khoá từ (`word_key`), ghi cùng câu `INSERT` / `UPDATE` mỗi lần ghi tiêu đề / tóm tắt; bản đã đăng
+    (`content_published`) chép cột lúc đăng, nên tìm công khai chỉ thấy chữ ĐÃ ĐĂNG. Hai cột đều có chỉ mục. Từ một chữ cái thì chỉ mục không giúp: câu đi theo index của danh sách.
+  - `q` tối đa 100 ký tự (422 trường `q`); chỉ tính 8 từ đầu; trống / chỉ khoảng trắng / chỉ dấu rời: không lọc; chỉ có dấu câu: không khớp gì. Giữ keyset, thứ tự và mọi
+    bộ lọc hiện có. Danh sách công khai không cho đếm kèm `q`.
+  - Không tìm thân bài: thân tới 512 KiB mỗi mục, chỉ mục của nó lớn gấp nhiều lần dữ liệu. Tiêu đề + tóm tắt đủ cho ô tìm của trang quản trị và website lúc này.
+- **Tìm kiếm chung** (`find.rs`, 24/12/2026; `FinderSource` của core): bốn loại `content.post`, `content.page`, `content.category`, `content.tag`, nên gõ `is:page` là
+  chỉ tìm trang. Quyền `content.read`, trong các đơn vị người gọi đọc được và đang chọn: cùng tập với `GET /entries`, `GET /terms`, gồm bản nháp của người khác
+  và bài đang bị ẩn vì lý do pháp lý (danh sách cũng trả chúng). Chuyên mục, thẻ tìm theo tên ở mọi ngôn ngữ (`content_term_text.search_folded`, m0032), mỗi cái một dòng.
+  Dòng phụ là ngôn ngữ và địa chỉ. Chưa nêu màn hình (`screen` rỗng): module chưa khai mục điều hướng; giao diện mở theo loại và ID.
+- **Số liệu tổng quan** (`figures.rs`, 24/12/2026; `FigureSource` của core), theo `content.read`: `content.reviews_waiting` đúng bằng số dòng của `GET /reviews`;
+  `content.schedules_failed` đếm lịch hỏng trong 7 ngày (index `content_schedule_finished_idx`). Lịch hỏng không bao giờ đổi trạng thái, đếm hết thì con số chỉ tăng.
 - **Ẩn vì lý do pháp lý — 451** (m0024, `restrictions.rs`, `api/takedown_law.rs`, `restrictions_http.rs`; do phiên điều phối giao, 22/12/2026):
   - **Lớp phủ, không phải trạng thái đăng mới.** Bản đã đăng nằm nguyên với cờ `restricted` (chép trên `content_entry`, `content_published`), sổ
     ở `content_restriction`. Vì vậy địa chỉ vẫn giữ chỗ, trang con của trang bị ẩn vẫn chạy (gỡ thường thì bị luật "cha đã đăng" chặn), và gỡ
@@ -736,12 +733,14 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
 - **Nhập / xuất CSV** (`sheets.rs`, 24/12/2026): `GET /entries/export`, `POST /entries/import`, `GET /terms/export`, `POST /terms/import`, và bốn tool MCP.
   - Không dùng khung nhập của core (lý do và điều kiện chuyển sang: mục "Sáu thứ phủ đủ"). **Một transaction cho cả file,** tối đa 500 dòng và 10 MiB; có dòng sai thì không ghi gì, lỗi `lines.<dòng>.<cột>`, tối đa 100 lỗi. Chạy thử là ghi thật rồi bỏ.
   - **Khớp dòng:** bài và trang theo (loại, ngôn ngữ, slug); chuyên mục và thẻ theo khoá, mỗi ngôn ngữ một dòng. Khoá là slug ở ngôn ngữ mặc định; thứ chưa có tên ở ngôn ngữ đó thì `en:<slug>`, vì slug chỉ duy nhất trong một ngôn ngữ. Ô trống giữ nguyên, nên file không xoá được giá trị nào. Nhập lại cùng file không đổi gì, không có event.
-  - File không đăng, không gỡ, không đổi slug đã có, không dời trang, không chuyển nút; mục mới luôn là nháp, cột `status` bị bỏ qua khi nhập. Dời chuyên mục bằng cột `parent` thì được. Chữ của chuyên mục, thẻ và việc gắn chúng vào bài đang đăng có hiệu lực ngay, đúng quyền như REST.
+  - File không đăng, không gỡ, không đổi slug đã có, không dời trang, không chuyển nút; mục mới luôn là nháp, cột `status` bị bỏ qua khi nhập. Dời chuyên mục bằng cột `parent` thì được. Dòng của cha được ghi trước dòng của con dù đứng đâu trong file; chia file thì cha phải ở cùng phần hay phần trước. Chữ của chuyên mục, thẻ và việc gắn chúng vào bài đang đăng có hiệu lực ngay, đúng quyền như REST.
   - Cột `version` như `If-Match`: chỉ dòng thật sự đổi gì mới bị từ chối (`stale`). Có chữ `v` đứng trước để bảng tính không lưu thành `1.79E+15`. Sang khách khác thì xoá cột `org_id` và `version`. File chuyên mục không có cột này nên ghi đè.
   - Mục của nhánh khác bị từ chối trước mọi so sánh, cùng một câu, để không đoán được nội dung; chuyên mục, thẻ, trang cha của nhánh khác báo y như không có.
   - `body` là JSON như REST, hay chữ thường (mỗi dòng một đoạn); cả hai qua đúng bộ kiểm thân bài. Ô chắc chắn quá trần, dòng quá số cột: từ chối trước khi dựng gì, vì dữ liệu dựng ra tốn bộ nhớ gấp nhiều lần chữ trong file. Bảng tính cắt ô ở 32.767 ký tự: ô JSON bị cắt thì dòng báo lỗi, ô chữ thường bị cắt thì không phát hiện được.
   - Nội dung do agent nhập mang nhãn `ai_generated`. Mỗi mục nhập phát đúng các event mà bộ quét nội dung nghe.
   - **Xuất:** đọc từng lô 50 mục, tối đa 5.000 dòng và 8 MiB (tool MCP: 200 KiB), quá thì 409 `content.export_too_large`. File xuất quá 500 dòng thì chia nhỏ trước khi nhập lại. SEO, ảnh, tác giả, nhóm bản dịch không vào file.
+    Không chuyển sang khung xuất của core (`Manifest::exporters`): khung đó chưa nhận bộ lọc, mà xuất từng phần theo loại, ngôn ngữ, đơn vị, trạng thái, ngày là cách chia file cho vừa mức nhập 500 dòng.
+    Không khai thêm exporter cạnh đường này, để không có hai đường trùng nghĩa. Chuyển khi khung của core nhận bộ lọc.
 
 ## Module `menus`
 
