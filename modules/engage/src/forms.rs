@@ -25,8 +25,8 @@ mod submit;
 mod texts;
 mod tools;
 
-// `notice.rs` hỏi nút nào còn bài mới.
-pub(crate) use {entity::SubmissionRow, inbox::NEW};
+// `notice.rs` hỏi nút nào còn bài mới, `figures.rs` đếm chúng, `find.rs` tìm form.
+pub(crate) use {entity::FormRow, entity::SubmissionRow, inbox::NEW};
 // Test đọc thẳng bảng để thấy cả dòng mà API không trả ra.
 #[cfg(test)]
 pub(crate) use {

@@ -17,6 +17,8 @@ pub(crate) struct FormRow {
     pub org_id: Uuid,
     pub key: String,
     pub name: String,
+    /// `find::search_text` của tên và khoá: ghi cùng câu với `name`.
+    pub search_text: String,
     pub status: String,
     pub default_locale: String,
     /// Tăng một mỗi lần thứ người gửi được báo thay đổi (các trường, ngôn ngữ gốc, hạn lưu); khác `updated_at` (phiên bản cho `If-Match`, đổi theo mọi lần sửa).

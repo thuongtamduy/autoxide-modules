@@ -21,6 +21,7 @@ use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
 use uuid::Uuid;
 
+use crate::find::search_text;
 use crate::forms::entity::{
     FormRow, SubmissionEmailRow, SubmissionPhoneRow, SubmissionRow, VersionRow, from_json, to_json,
 };
@@ -168,6 +169,7 @@ impl FormService {
             id: Uuid::now_v7(),
             tenant_id: TenantKey::new(tenant.id()),
             org_id: org,
+            search_text: search_text(&[&name, &key]),
             key,
             name,
             status: OPEN.to_owned(),
@@ -269,6 +271,7 @@ impl FormService {
         transaction
             .update::<FormRow>()
             .set(FormRow::NAME, after.name.clone())
+            .set(FormRow::SEARCH_TEXT, after.search_text.clone())
             .set(FormRow::STATUS, after.status.clone())
             .set(FormRow::DEFAULT_LOCALE, after.default_locale.clone())
             .set(FormRow::VERSION, after.version)
@@ -529,6 +532,7 @@ fn merge(current: &Form, changes: FormChanges) -> Result<FormRow, Error> {
     let new_version =
         locale_changed || fields != before.fields || retention_days != before.retention_days;
     Ok(FormRow {
+        search_text: search_text(&[&name, &before.key]),
         name,
         status,
         default_locale: locale.unwrap_or_default(),
