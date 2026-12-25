@@ -15,6 +15,7 @@ use crate::entity::{Brand, Product};
 use crate::events::{BrandCreated, BrandDeleted, BrandSnapshot, BrandUpdated};
 use crate::images::ProductImages;
 use crate::permissions::{CATALOG_MANAGE, CATALOG_READ};
+use crate::search::finder;
 use crate::search::refresh::{Refresher, Which};
 use crate::seo::former;
 use crate::{closing, scope, text, versions};
@@ -79,6 +80,7 @@ impl BrandService {
             tenant_id: TenantKey::new(tenant.id()),
             org_id: org,
             name_folded: text::fold(&name),
+            search_key: finder::key_of([name.as_str()]),
             name,
             slug,
             logo_file_id: None,
@@ -162,6 +164,7 @@ impl BrandService {
         let update = transaction
             .update::<Brand>()
             .set(Brand::NAME_FOLDED, text::fold(&name))
+            .set(Brand::SEARCH_KEY, finder::key_of([name.as_str()]))
             .set(Brand::NAME, name)
             .set(Brand::SLUG, slug.clone())
             .set(Brand::UPDATED_AT, Timestamp::now())

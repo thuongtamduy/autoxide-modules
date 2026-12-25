@@ -20,6 +20,7 @@ use crate::readiness::job::{self, CheckSales, START_DAY};
 use crate::readiness::notice::TellShops;
 use crate::restrictions::clean::CLEAN as CLEAN_RESTRICTIONS;
 use crate::restrictions::entity::{Restriction, TargetKind};
+use crate::search::finder;
 use crate::search::refresh::RefreshLists;
 use crate::transfers::export::{ExpireExport, RunExport};
 use crate::versions::clean::CLEAN as CLEAN_VERSIONS;
@@ -112,7 +113,7 @@ pub(crate) fn relocation() -> Relocation {
 }
 
 /// Nghe [`FINISHED`]: sửa nơi áp dụng của các lệnh ẩn ([`rehome`]), đóng bản đã đăng thừa sau khi gộp
-/// ([`versions::end_merged`]); và danh mục mà cha ở một NHÁNH KHÁC (sau khi nút của nó dời chỗ trong cây tổ chức; cha ở nút trên thì được chép sang) nên ở
+/// ([`versions::end_merged`]) và tính lại khoá tìm của danh mục ([`refresh_category_keys`]); và danh mục mà cha ở một NHÁNH KHÁC (sau khi nút của nó dời chỗ trong cây tổ chức; cha ở nút trên thì được chép sang) nên ở
 /// lại khách cũ thì lên cấp một, không thì nó không nằm ở đâu trong cây, và ĐỂ ẨN: khách mới không còn biết tổ tiên ở khách cũ có đang ẩn
 /// không, mà danh mục dưới một danh mục ẩn thì chưa từng công khai.
 /// Người vận hành xem rồi cho hiện lại. Giao lại event không đổi gì: danh mục đã lên cấp một không còn thiếu cha.
@@ -131,8 +132,33 @@ impl EventHandler for FixAfter {
             let transaction = event.tenant.db().begin_write().await?;
             versions::end_merged(&transaction).await?;
             transaction.commit().await?;
+            refresh_category_keys(&event.tenant).await?;
         }
         rehome(&event.tenant, split).await
+    }
+}
+
+/// Khoá tìm của mọi danh mục, theo chữ đang có. Danh mục dùng chung mà hai khách cùng giữ: lúc gộp core giữ DÒNG của khách nhận, nhưng chữ ở ngôn ngữ
+/// chỉ khách kia có thì vẫn sang, nên khoá của dòng thiếu nó. Sản phẩm đi trọn khối, thương hiệu có tên ngay ở dòng: không lệch.
+async fn refresh_category_keys(tenant: &TenantContext) -> Result<(), Error> {
+    let mut after = Uuid::nil();
+    loop {
+        let transaction = tenant.db().begin_write().await?;
+        let find = transaction.find::<Category>().filter(Category::ID.gt(after));
+        // Khoá dòng như lệnh sửa danh mục: không ghi khoá tính từ chữ vừa bị thay.
+        let rows = find.order_asc(Category::ID).limit(200).for_update().all().await?;
+        let Some(last) = rows.last() else { return transaction.rollback().await };
+        after = last.id;
+        let mut texts = categories::texts_of(&transaction, rows.iter().map(|row| row.id)).await?;
+        for row in rows {
+            let texts = texts.remove(&row.id).unwrap_or_default();
+            let key = finder::key_of(texts.iter().map(|text| text.name.as_str()));
+            if key != row.search_key {
+                let update = transaction.update::<Category>().set(Category::SEARCH_KEY, key);
+                update.filter(Category::ID.eq(row.id)).exec().await?;
+            }
+        }
+        transaction.commit().await?;
     }
 }
 

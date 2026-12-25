@@ -47,7 +47,7 @@ Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. B�
 **Khai tìm kiếm và số liệu** (AI quyết, 24/12/2026):
 
 - Lọc bằng `CallerScope::filter`, cùng quyền đọc với danh sách của module: ai không thấy dòng nào ở danh sách thì cũng không tìm ra, không đếm được nó. Có test so hai bên.
-- Thứ tìm được có cột `search_text` (`word_key` của core) ghi cùng câu với tên, và chỉ mục chữ (`create_text_index`): gõ không dấu, đầu từ, khác thứ tự đều ra, như nhau trên hai database.
+- Thứ tìm được có một cột khoá tìm (`search_text`, `search_key` hay `search_folded`) (`word_key` của core) ghi cùng câu với tên, và chỉ mục chữ (`create_text_index`): gõ không dấu, đầu từ, khác thứ tự đều ra, như nhau trên hai database.
 - Mỗi số một câu đếm trên index: core cho mọi nguồn của một lần hỏi chung 300 ms.
 - `screen` là khoá màn của trang quản trị. Module không khai menu điều hướng (giao diện là repo riêng), nên giao diện phải có các màn: `menus.menus`; `engage.forms`, `engage.form_submissions`, `engage.comments`,
   `engage.newsletter_lists`, `engage.newsletter_campaigns`, `engage.newsletter_subscribers`; `moderation.items`.
@@ -1822,6 +1822,17 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
   dạng HOẶC: PostgreSQL ước sai rồi đọc hết (580 ms so với 25 ms). (3) `catalog_price_span` KHÔNG có index theo giờ: SQLite chọn nhầm nó cho mọi câu (quá 3 giây so với 3–13 ms). (4) Câu dò theo sản phẩm viết `at_home <> false` để SQLite không lấy index sắp theo giá.
 - **PostgreSQL chưa `ANALYZE`:** danh sách không lọc nay chạy được; danh sách đang lọc, tìm và bộ đếm vẫn quá giờ cho tới khi autovacuum chạy (khoảng một phút). Vẫn nên chạy `ANALYZE` ngay sau khi nạp dữ liệu lớn lần đầu.
 
+### Tìm kiếm chung và số liệu tổng quan (m0027)
+
+- **Tìm được:** hàng hoá theo tên mọi ngôn ngữ, SKU, mã vạch (kể cả của biến thể đã tắt); danh mục và thương hiệu theo tên. Mỗi từ gõ phải là đầu một từ, thứ tự nào
+  cũng được. Mỗi dòng trả tên và một dòng phụ (SKU, hay slug); không giá, không gì mà danh sách không có.
+- **Ai thấy gì:** đúng những dòng danh sách quản trị cho người đó thấy (`catalog.read`, theo nút), gồm bản nháp, hàng ngừng bán, danh mục ẩn; không gồm thùng rác.
+- **Khoá riêng (`search_key`)** ở ba bảng, ghi cùng transaction với tên và mã, có chỉ mục tìm chữ trên cả hai database. Không dùng khoá tìm của website: khoá đó có cả tóm tắt, thương hiệu, từ đồng
+  nghĩa và thiếu mã của biến thể đã tắt. Ô `q` của danh sách giữ cách khớp cũ (chuỗi liền, ở bất kỳ đâu), nên hai nơi có thể ra khác nhau khi gõ giữa từ hay nhiều từ rời.
+  Gộp khách thì tính lại khoá của danh mục: danh mục hai bên cùng giữ có thể vừa nhận thêm tên ở ngôn ngữ của bên kia.
+- **Khi nâng máy chủ:** dừng hết bản cũ rồi mới `migrate up`. Bản cũ chạy tiếp sau migration ghi hàng, danh mục, thương hiệu mà không ghi khoá, nên chúng không tìm ra được cho tới lần sửa sau.
+- **Số liệu:** `catalog.sale_stopped`, `catalog.sale_at_risk` bằng số dòng `GET /sale-issues` với `state` tương ứng, cho cùng người và cùng nút.
+
 ### Nhập / xuất file CSV
 
 - **Nhập dùng khung nhập của core** (`POST /api/v1/kernel/imports`, BOM, `,` hay `;`, cả `.xlsx`), không viết bộ đọc file hay hàng đợi riêng.
@@ -1849,6 +1860,8 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
 - **Xuất** chạy nền, module tự giữ file (m0020): `POST /api/v1/catalog/exports`, cần `catalog.read`, chỉ thứ trong phạm vi đọc lúc job chạy. Chỉ
   người tạo tải được, và lúc tải phải còn quyền đọc ở mọi nút có trong file. Giữ 24 giờ, mỗi người 5 lượt; tách / gộp khách không mang theo. Trần
   100.000 dòng, 20 MiB. Sản phẩm chưa có biến thể nào không vào file.
+- **Chưa dùng khung xuất của core:** khung đó chưa nhận bộ lọc, mà xuất theo đơn vị, trạng thái, thương hiệu, danh mục (gồm danh mục con) vừa là thứ người dùng cần, vừa là cách chia file khi quá
+  100.000 dòng. Core có bộ lọc thì chuyển hẳn, không chạy hai đường (`CORE-REQUESTS.md`). (điều phối quyết, 24/12/2026)
 - **File xuất nhập lại được không đổi gì.** Sang khách khác: xoá cột `org_id`; giá trị tuỳ chọn không biến thể nào dùng, ảnh, trạng thái bán, giá so sánh không sang.
 - **Chặn công thức:** ô, và đoạn sau `;`, tab, xuống dòng trong ô, bắt đầu bằng `=`, `+`, `-`, `@` (cả dạng toàn chiều rộng) hay ô mở đầu bằng tab
   được thêm `'`; nhập thì gỡ đúng MỘT dấu đó: core gỡ dấu trước công thức theo luật của core, module gỡ phần luật của mình rộng hơn. Mã mà bảng tính đã đổi thành `4.00638E+12` bị từ chối.

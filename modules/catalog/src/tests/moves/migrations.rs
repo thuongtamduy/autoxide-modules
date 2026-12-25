@@ -157,3 +157,101 @@ async fn m0019_khong_lan_ten_hang_giua_hai_khach() {
     .await
     .unwrap();
 }
+
+/// Lùi về trước m0027 rồi nâng lại: khoá của tìm kiếm chung như lúc ghi, ở mọi hàng (cả hàng trong thùng rác), danh mục, thương hiệu; hai khách
+/// trong cùng một database cùng giữ một ID (danh mục, thương hiệu dùng chung được chép khi tách) thì mỗi bên theo tên của mình. Nhiều dòng hơn một
+/// lượt của bước dữ liệu.
+#[tokio::test]
+async fn m0027_dung_lai_dung_nhu_luc_ghi() {
+    TestDatabase::run(async |test| {
+        let (app, tree) = acme(test).await;
+        // Hàng nhiều cỡ, hai ngôn ngữ, có mã vạch; và một hàng trong thùng rác.
+        crate::tests::ok(&app, "POST", "/products", Some(crate::tests::pan())).await;
+        let trashed = crate::tests::simple("Trong thùng rác", "RAC-1");
+        let trashed = crate::tests::ok(&app, "POST", "/products", Some(trashed)).await;
+        crate::tests::ok(&app, "DELETE", &format!("/products/{}", id(&trashed)), None).await;
+        for (sku, org) in [("QA", tree.a), ("QB", tree.b)] {
+            for number in 0..5 {
+                let name = format!("Chung {number}");
+                let (brand, category) = if sku == "QA" {
+                    let brand = json!({"name": name, "org_id": tree.root.as_uuid()});
+                    let brand = id(&crate::tests::ok(&app, "POST", "/brands", Some(brand)).await);
+                    (brand, category_at(&app, "ada", &name, tree.root.as_uuid(), None).await)
+                } else {
+                    let of = async |uri: &str| {
+                        let all = crate::tests::ok(&app, "GET", uri, None).await;
+                        all.as_array().unwrap().clone()
+                    };
+                    let brands = of("/brands?limit=100").await;
+                    let categories = of("/categories?limit=100").await;
+                    let brand = brands.iter().find(|one| one["name"] == name.as_str()).unwrap();
+                    let category = categories
+                        .iter()
+                        .find(|one| one["translations"][0]["name"] == name.as_str())
+                        .unwrap();
+                    (id(brand), id(category))
+                };
+                let mut body =
+                    crate::tests::simple(&format!("Hàng {sku}"), &format!("{sku}-{number}"));
+                body["org_id"] = json!(org.as_uuid());
+                body["brand_id"] = json!(brand);
+                body["category_ids"] = json!([category]);
+                crate::tests::on_sale(&app, "ada", body).await;
+            }
+        }
+        settle(&app).await;
+        for (slug, org) in [("acme-a", tree.a), ("acme-b", tree.b)] {
+            let new = app.split_tenant("acme", org, slug, "spare").await.unwrap();
+            app.users().set(slug, boss().in_tenant(new.id()));
+            settle(&app).await;
+            for kind in ["brands", "categories"] {
+                let all = ok_as(&app, slug, "GET", &format!("/{kind}?limit=100"), None).await;
+                for one in all.as_array().unwrap() {
+                    let name = format!("{slug} {}", id(one));
+                    let body = match kind {
+                        "brands" => json!({"name": name}),
+                        _ => json!({"translations": [{"locale": "vi", "name": name}]}),
+                    };
+                    ok_as(&app, slug, "PATCH", &format!("/{kind}/{}", id(one)), Some(body)).await;
+                }
+            }
+        }
+        settle(&app).await;
+        let mut read = Vec::new();
+        for slug in ["acme", "acme-a", "acme-b"] {
+            let tenant = app.tenant(slug).await.unwrap();
+            for table in ["catalog_product", "catalog_category", "catalog_brand"] {
+                read.push((tenant.clone(), table));
+            }
+        }
+        let keys = async || {
+            let mut all = Vec::new();
+            for (tenant, table) in &read {
+                let columns = ["id".to_owned(), "search_key".to_owned()];
+                let rows = kit::rows(tenant, table, &columns, sqlite(&app)).await;
+                // So tập từ: tên các ngôn ngữ, mã các biến thể có thể nối theo thứ tự khác.
+                let words = rows.iter().map(|row| {
+                    row.trim_end_matches('\'')
+                        .split_whitespace()
+                        .map(str::to_owned)
+                        .collect::<BTreeSet<_>>()
+                });
+                all.push((*table, words.collect::<BTreeSet<_>>()));
+            }
+            all
+        };
+        let before = keys().await;
+        for (table, rows) in &before {
+            // ID, và ít nhất một từ.
+            assert!(rows.iter().all(|row| row.len() >= 2), "{table}: {rows:?}");
+        }
+        assert!(before[4].1.len() >= 5 && before[5].1.len() >= 5, "đủ nhiều hơn một lượt");
+        for slug in ["acme", "acme-a"] {
+            let tenant = app.tenant(slug).await.unwrap();
+            kit::again_from(tenant.database(), "m0027_find").await;
+        }
+        assert_eq!(keys().await, before);
+    })
+    .await
+    .unwrap();
+}

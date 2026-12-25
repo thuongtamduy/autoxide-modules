@@ -17,6 +17,7 @@ use crate::prices::{self, Amount};
 use crate::products::{
     DESCRIPTION_MAX, SUMMARY_MAX, Size, TextInput, UNIT_MAX, VariantFull, VariantInput,
 };
+use crate::search::finder;
 use crate::{text, variants_facts};
 
 const TAX_CATEGORY_MAX: usize = 50;
@@ -246,6 +247,15 @@ pub(crate) fn combination_taken(key: &str) -> Error {
          variant only.",
     )
     .with_param("options", key)
+}
+
+/// Khoá của tìm kiếm chung: cùng những thứ [`search_column`] chép, tách theo từ.
+pub(crate) fn search_key(texts: &[ProductText], variants: &[VariantFull]) -> String {
+    let names = texts.iter().map(|text| text.name.as_str());
+    let codes = variants.iter().flat_map(|variant| {
+        [Some(variant.row.sku.as_str()), variant.row.barcode.as_deref()].into_iter().flatten()
+    });
+    finder::product_key(names, codes)
 }
 
 /// Cột tìm kiếm của trang quản trị: tên mọi ngôn ngữ, SKU, mã vạch.

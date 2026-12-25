@@ -210,6 +210,27 @@ async fn measure(app: &TestApp) -> BTreeMap<String, Vec<String>> {
                 found.insert(uri.to_owned(), real(statements));
             }
         }
+        for uri in ["find?q=hang&limit=20", "find?q=loai&limit=20", "figures?limit=100"] {
+            let ask = app.get(&format!("/api/v1/kernel/{uri}")).token("ada").send();
+            let (answer, statements) = app.statements(ask).await;
+            let body: Value = answer.unwrap().json();
+            // Nguồn hỏng hay quá giờ vẫn là 200, chỉ nêu tên ở đây.
+            match body["data"].as_array() {
+                Some(figures) => {
+                    let of = |one: &&Value| one["id"].as_str().unwrap().starts_with("catalog.");
+                    let ours: Vec<&Value> = figures.iter().filter(of).collect();
+                    assert_eq!(ours.len(), 2, "{body}");
+                    assert!(ours.iter().all(|one| one["available"] == true), "{body}");
+                }
+                None => {
+                    assert_eq!(body["data"]["incomplete"], json!([]), "{body}");
+                    assert_ne!(body["data"]["groups"], json!([]), "{body}");
+                }
+            }
+            if round == 1 {
+                found.insert(format!("kernel {uri}"), real(statements));
+            }
+        }
         let tenant = app.tenant("acme").await.unwrap();
         let ids: Vec<Uuid> = {
             use autoxide_kernel::db::Queries as _;

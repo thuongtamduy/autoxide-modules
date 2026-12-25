@@ -86,6 +86,7 @@ impl ProductService {
         }
         let rows: Vec<_> = texts.iter().map(|text| text.row.clone()).collect();
         full.product.search_folded = check::search_column(&rows, &full.variants);
+        full.product.search_key = check::search_key(&rows, &full.variants);
         transaction.insert(full.product.clone()).exec().await?;
         write::set_categories(transaction, tenant, &full.product, &full.category_ids).await?;
         full.texts = write::insert_texts(transaction, texts.to_vec()).await?;
@@ -172,6 +173,7 @@ pub(crate) async fn prepare<D: Executor>(
         options: options::to_json(&options)?,
         first_active_at: None,
         search_folded: String::new(),
+        search_key: String::new(),
         label_exemption: None,
         warranty: None,
         created_at: now,

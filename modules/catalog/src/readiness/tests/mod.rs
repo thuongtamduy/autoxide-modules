@@ -2,6 +2,7 @@
 //! luôn được chạy.
 
 mod daily;
+mod figures;
 mod leaving;
 mod notices;
 mod paths;

@@ -1,5 +1,6 @@
 //! Ô tìm, gợi ý, từ đồng nghĩa, trên cả SQLite và PostgreSQL.
 
+mod finder;
 mod finding;
 mod relocation;
 mod suggest;

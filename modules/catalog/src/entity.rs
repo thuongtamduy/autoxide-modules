@@ -23,6 +23,8 @@ pub(crate) struct Category {
     pub visible: bool,
     /// Ảnh của danh mục (file của module `files`).
     pub image_file_id: Option<Uuid>,
+    /// Khoá tìm của tìm kiếm chung (`search/finder.rs`).
+    pub search_key: String,
     pub created_at: Timestamp,
     /// Đổi mỗi lần sửa; cũng là phiên bản (`ETag`).
     pub updated_at: Timestamp,
@@ -63,6 +65,8 @@ pub(crate) struct Brand {
     pub name_folded: String,
     pub slug: String,
     pub logo_file_id: Option<Uuid>,
+    /// Khoá tìm của tìm kiếm chung (`search/finder.rs`).
+    pub search_key: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -88,6 +92,8 @@ pub(crate) struct Product {
     pub first_active_at: Option<Timestamp>,
     /// Tên mọi ngôn ngữ, SKU, mã vạch đã bỏ dấu, cho ô tìm của trang quản trị.
     pub search_folded: String,
+    /// Khoá tìm của tìm kiếm chung (`search/finder.rs`).
+    pub search_key: String,
     /// Lý do luật miễn ghi nhãn cho hàng này, do một người xác nhận (`rules/pack/vn.json`, `exemptions`).
     pub label_exemption: Option<String>,
     /// Bảo hành, JSON đã kiểm (`variants_warranty.rs`).

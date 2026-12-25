@@ -5,10 +5,12 @@
 //! Mọi thứ tìm được nằm trong một cột của dòng chữ (`catalog_product_text.search_folded`), ghi cùng transaction với thứ nó chép ([`sync`]). Tên
 //! thương hiệu và từ đồng nghĩa dùng chung cho nhiều sản phẩm nên job sửa sau (`refresh.rs`).
 //!
+//! - `finder.rs`: tìm kiếm chung của trang quản trị, khoá riêng.
 //! - `synonyms.rs`: từ đồng nghĩa. `suggest.rs`: gợi ý khi gõ. `refresh.rs`: job tính lại.
 //!
 //! CHỈ mã của biến thể đang bật: SKU của biến thể đã tắt không được dò ra ở website.
 
+pub(crate) mod finder;
 mod http;
 pub(crate) mod refresh;
 mod suggest;
@@ -24,6 +26,7 @@ use std::sync::Arc;
 use autoxide_kernel::db::{Cond, Queries as _, RecordInfo, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
+use autoxide_kernel::find::FinderSource;
 use autoxide_kernel::module::{Manifest, StartContext};
 use autoxide_kernel::search::{TextSearch, word_key};
 use autoxide_kernel::tenancy::{TenantContext, root_of};
@@ -52,6 +55,9 @@ pub(crate) fn start(
     context.routes(http::routes(service))?;
     context.routes(suggest::routes(public))?;
     context.job(refresh::registration(core.refresher.clone()))?;
+    context.contribute::<dyn FinderSource>(Arc::new(finder::Products(core.shops.clone())))?;
+    context.contribute::<dyn FinderSource>(Arc::new(finder::Categories(core.shops.clone())))?;
+    context.contribute::<dyn FinderSource>(Arc::new(finder::Brands))?;
     let moved = Arc::new(refresh::Moved(core.refresher.clone()));
     // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, thứ tự và khoá tìm lệch mãi.
     context.subscribe(

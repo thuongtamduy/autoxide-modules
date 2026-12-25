@@ -379,6 +379,7 @@ impl ProductService {
             || before.image_file_ids != full.image_file_ids
             || before.image_alts != full.image_alts;
         let search = check::search_column(&full.texts, &full.variants);
+        let search_key = check::search_key(&full.texts, &full.variants);
         let product = &full.product;
         let update = work
             .transaction
@@ -394,6 +395,12 @@ impl ProductService {
             .set(Product::SEARCH_FOLDED, search)
             .set(Product::UPDATED_AT, Timestamp::now())
             .filter(Product::ID.eq(product.id));
+        // Chỉ khi đổi: mỗi lần ghi cột này, SQLite dựng lại dòng của nó trong chỉ mục tìm, mà đa số lệnh sửa là đổi giá, đổi số đo.
+        let update = if search_key == product.search_key {
+            update
+        } else {
+            update.set(Product::SEARCH_KEY, search_key)
+        };
         full.product = update.returning().await?.into_iter().next().ok_or_else(version::changed)?;
         if priced {
             let id = full.product.id;

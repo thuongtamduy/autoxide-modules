@@ -2,6 +2,7 @@
 //!
 //! - Quy tắc nào áp dụng: `rules/applied.rs`. Đạt hay chưa: `evaluate.rs`, một hàm thuần. Mọi đường mở bán hỏi
 //!   `products::missing_for_sale`, hàm đó hỏi `evaluate`.
+//! - `figures.rs`: số liệu tổng quan của core.
 //! - `notice.rs`: báo cho người của cửa hàng, gộp theo nút, qua module `notifications` của core nếu có.
 //! - `check.rs`, `job.rs`: mỗi đầu ngày (giờ Việt Nam) xét mọi hàng đang bán của từng khách; `entity::SaleIssue` nhớ đã báo gì.
 
@@ -9,6 +10,7 @@ mod check;
 pub(crate) mod entity;
 pub(crate) mod evaluate;
 mod events;
+mod figures;
 pub(crate) mod guide;
 mod http;
 pub(crate) mod job;
@@ -19,10 +21,12 @@ pub(crate) mod tests;
 mod tools;
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, RecordInfo, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
+use autoxide_kernel::figures::FigureSource;
 use autoxide_kernel::module::{Manifest, StartContext};
 use autoxide_kernel::time::{Date, Timestamp};
 
@@ -50,6 +54,8 @@ pub(crate) fn declare(manifest: Manifest) -> Manifest {
 /// Đăng ký route, tool MCP, job.
 pub(crate) fn start(context: &mut StartContext<'_>, core: &Core) -> Result<(), Error> {
     guide::all()?;
+    context.contribute::<dyn FigureSource>(Arc::new(figures::Stopped))?;
+    context.contribute::<dyn FigureSource>(Arc::new(figures::AtRisk))?;
     context.job(job::start_day(context.kernel()?))?;
     let jobs = context.kernel()?;
     let notices = notice::start(context)?;

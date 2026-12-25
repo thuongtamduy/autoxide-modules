@@ -60,9 +60,9 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 | MCP | Có: khai cạnh REST, cùng permission, cùng service (`DECISIONS.md`) |
 | AI | Có: khai ở `moderation.rs` |
 | Thông báo | Có (`readiness/notice.rs`): hàng bị hay sắp bị ngừng bán; gộp |
-| Nhập / xuất file | Có, CSV qua khung nhập của core, chạy nền |
-| Tìm kiếm chung | Chưa: core có `FinderSource` ổn định từ 0.6.0, module chưa khai (`CORE-REQUESTS.md`). Dự kiến: hàng hoá |
-| Số liệu tổng quan | Chưa: core có `FigureSource` ổn định từ 0.6.0, module chưa khai. Dự kiến: hàng bị ngừng, sắp bị ngừng bán |
+| Nhập / xuất file | Có, CSV chạy nền: nhập qua khung của core; xuất do module tự giữ file, vì khung xuất của core chưa nhận bộ lọc (`CORE-REQUESTS.md`) |
+| Tìm kiếm chung | Có (`search/finder.rs`): hàng hoá (tên, SKU, mã vạch), danh mục, thương hiệu (tên). Bộ sưu tập, bảng giá, thuộc tính: không cần, vài chục cái một và có danh sách riêng. Giấy tờ: không khai, cần quyền riêng và mở từ sản phẩm của nó |
+| Số liệu tổng quan | Có (`readiness/figures.rs`): số hàng đã bị ngừng bán, sắp bị ngừng bán vì thiếu điều kiện |
 
 ## `moderation`
 

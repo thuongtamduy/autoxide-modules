@@ -30,6 +30,7 @@ use crate::permissions::{CATALOG_MANAGE, CATALOG_READ};
 use crate::readiness::job::recheck_soon;
 use crate::restrictions::{self, entity::TargetKind};
 use crate::rules::leaving::{Labelled, ensure_may_drop, ensure_may_leave};
+use crate::search::finder;
 use crate::seo::former;
 use crate::{closing, scope, text, tree, twin_id, versions};
 
@@ -154,6 +155,7 @@ impl CategoryService {
             sort_order: input.sort_order,
             visible: input.visible,
             image_file_id: None,
+            search_key: finder::key_of(texts.iter().map(|text| text.name.as_str())),
             created_at: now,
             updated_at: now,
         };
@@ -303,6 +305,7 @@ impl CategoryService {
             .update::<Category>()
             .set(Category::SORT_ORDER, changes.sort_order.unwrap_or(before.category.sort_order))
             .set(Category::VISIBLE, changes.visible.unwrap_or(before.category.visible))
+            .set(Category::SEARCH_KEY, finder::key_of(kept.iter().map(|text| text.name.as_str())))
             .set(Category::UPDATED_AT, Timestamp::now())
             .filter(Category::ID.eq(id));
         let category = update.returning().await?.into_iter().next().ok_or_else(version::changed)?;

@@ -20,6 +20,7 @@ mod m0023_ai_label;
 mod m0024_restrictions_versions;
 mod m0025_measures;
 mod m0026_sale_notice;
+mod m0027_find;
 
 use autoxide_kernel::migration::Migration;
 
@@ -67,5 +68,7 @@ pub(crate) fn all() -> Vec<Box<dyn Migration>> {
         Box::new(m0025_measures::Migration),
         // Hàng bị ngừng bán đã báo cho ai chưa.
         Box::new(m0026_sale_notice::Migration),
+        // Tìm kiếm chung và số liệu tổng quan.
+        Box::new(m0027_find::Migration),
     ]
 }

@@ -315,6 +315,8 @@
   "text:Manage categories, brands, attributes and collections.": "Quản lý danh mục, thương hiệu, thuộc tính và bộ sưu tập.",
   "text:Move products to the trash, restore them, and delete them for good.": "Đưa sản phẩm vào thùng rác, khôi phục và xoá hẳn.",
   "text:Move to the trash the products you created yourself (same account and same API key) that have never been on sale.": "Đưa vào thùng rác sản phẩm do chính mình tạo (cùng tài khoản, cùng khoá API) và chưa từng mở bán.",
+  "text:Products about to be taken off sale": "Hàng sắp bị ngừng bán",
+  "text:Products taken off sale for missing requirements": "Hàng bị ngừng bán vì thiếu điều kiện",
   "text:Put products on sale and stop selling them.": "Mở bán và ngừng bán sản phẩm.",
   "text:Read products with their variants and prices, categories and brands, drafts included.": "Xem sản phẩm kèm biến thể và giá, danh mục, thương hiệu, gồm cả bản nháp.",
   "text:Read the documents of products and of the business (licences, certificates), with their files and notes.": "Xem giấy tờ của sản phẩm và của cơ sở kinh doanh (giấy phép, giấy chứng nhận), kèm file và ghi chú.",
