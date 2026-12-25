@@ -10,10 +10,9 @@ use autoxide_kernel::tenancy::TenantContext;
 use modules_common::csv::Row;
 use uuid::Uuid;
 
-use super::export::{TERM_COLUMNS, names};
 use super::{
-    Done, Imported, Report, Sheets, bad, breaks_transaction, cell, default_unit, no_access,
-    parents_first, read, unit_cell, unit_mismatch,
+    Done, Imported, Report, Sheets, TERM_COLUMNS, bad, breaks_transaction, default_unit, no_access,
+    read, unit_cell, unit_mismatch,
 };
 use crate::canonical::Addresses;
 use crate::config::Locales;
@@ -51,7 +50,7 @@ impl Sheets {
         csv: &str,
         dry_run: bool,
     ) -> Result<Imported, Error> {
-        let table = read(csv, &names(&TERM_COLUMNS), "term")?;
+        let table = read(csv, &TERM_COLUMNS, "term")?;
         let locales = self.terms.book().locales().for_tenant(tenant).await?;
         let mut report = Report::default();
         let mut lines: Vec<Line> = Vec::with_capacity(table.len());
@@ -74,12 +73,6 @@ impl Sheets {
             }
         }
         report.finish()?;
-        // Chỉ chuyên mục có cha. Các dòng ngôn ngữ của một chuyên mục cùng khoá nên đi cùng nhau, đúng thứ tự trong file.
-        parents_first(
-            &mut lines,
-            |line| (line.kind, line.key.clone()),
-            |line| Some((line.kind, line.parent.clone()?)),
-        );
         let around = Around {
             addresses: self.terms.websites().load(tenant).await?,
             unit: default_unit(tenant, principal, &CONTENT_MANAGE).await?,
@@ -143,7 +136,7 @@ impl Sheets {
                     bad(FieldError::new(
                         "parent",
                         "not_found",
-                        "no category has this key, here or in the file",
+                        "no category has this key: put the row of the parent above its subcategories",
                     ))
                 })?)
             }
@@ -276,7 +269,7 @@ fn flat() -> Error {
 fn parse(row: &Row<'_>, default_locale: &str, report: &mut Report) -> Option<Line> {
     let before = report.problems.len();
     let number = row.number();
-    let kind = match cell(row, "kind").as_deref() {
+    let kind = match row.cell("kind").as_deref() {
         None | Some("category") => TermKind::Category,
         Some("tag") => TermKind::Tag,
         Some(_) => {
@@ -285,7 +278,7 @@ fn parse(row: &Row<'_>, default_locale: &str, report: &mut Report) -> Option<Lin
             TermKind::Category
         }
     };
-    let key = cell(row, "term").unwrap_or_default();
+    let key = row.cell("term").unwrap_or_default();
     if key.is_empty() {
         let problem = FieldError::new("term", "required", "is what a row is matched by");
         report.push(number, problem);
@@ -294,11 +287,11 @@ fn parse(row: &Row<'_>, default_locale: &str, report: &mut Report) -> Option<Lin
         number,
         kind,
         key,
-        locale: cell(row, "locale").unwrap_or_else(|| default_locale.to_owned()),
-        name: cell(row, "name"),
-        slug: cell(row, "slug"),
-        description: cell(row, "description"),
-        parent: cell(row, "parent"),
+        locale: row.cell("locale").unwrap_or_else(|| default_locale.to_owned()),
+        name: row.cell("name"),
+        slug: row.cell("slug"),
+        description: row.cell("description"),
+        parent: row.cell("parent"),
         org_id: unit_cell(row, report),
     };
     (report.problems.len() == before).then_some(line)

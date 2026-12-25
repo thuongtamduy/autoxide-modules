@@ -42,7 +42,7 @@ Mọi module phải phủ sáu thứ dưới, hay ghi lý do "không cần" ở 
 thì phần AI nằm yên và module vẫn chạy đủ; bật và gắn khoá là dùng được ngay, cả với dữ liệu đã có, không phải viết thêm code. Có test cho cả hai trạng thái. (chủ dự án, 24/12/2026)
 
 Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. Bảng có / không cần / chờ core của từng module ở `MODULES.md`. Tìm kiếm chung (`FinderSource`), số liệu tổng quan
-(`FigureSource`) và khung xuất (`Manifest::exporters`) có chỗ cắm ổn định từ core 0.6.0; `content` dùng cả ba, module khác chưa dùng thì lý do ở `CORE-REQUESTS.md`.
+(`FigureSource`) và khung xuất (`Manifest::exporters`) có chỗ cắm ổn định từ core 0.6.0; `content` dùng hai cái đầu; chưa dùng cái nào thì lý do ở `CORE-REQUESTS.md` hay mục của module.
 
 **Nhập file có hai cách, chọn theo cỡ:** `catalog` dùng khung nhập của core (`autoxide_kernel::imports`: chạy nền, tới 100.000 dòng); `moderation`, `content`, `engage` nhận CSV ngay trong request (`modules_common::csv`): vài nghìn dòng, trả kết quả và lỗi `lines.<dòng>.<cột>` ngay.
 Khung của core đã ổn định; ba module đó chuyển sang khi có file quá trần hiện nay. (điều phối quyết, 24/12/2026)
@@ -730,19 +730,17 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
   - **Người nhận:** người giữ `content.publish` với tới một nút có việc, mỗi người một tin dù bao nhiêu nút. Ai lúc hẹn không giữ `content.publish` (chỉ có `publish_own`) thì nhận tin riêng khi lịch của mình hỏng.
   - Vẫn báo khi gói của khách chỉ đọc. Tách khách: lượt báo đang chờ ở lại khách cũ.
   - **Trang quản trị phải có** `/content/reviews` và `/content/schedules?status=failed`.
-- **Nhập / xuất CSV** (`sheets.rs`, 24/12/2026): nhập bằng `POST /entries/import`, `POST /terms/import` và hai tool MCP; xuất bằng khung của core (`POST /kernel/exports`, tool `kernel.create_export`)
-  với bốn exporter `content.posts`, `content.pages`, `content.categories`, `content.tags`.
+- **Nhập / xuất CSV** (`sheets.rs`, 24/12/2026): `GET /entries/export`, `POST /entries/import`, `GET /terms/export`, `POST /terms/import`, và bốn tool MCP.
   - Không dùng khung nhập của core (lý do và điều kiện chuyển sang: mục "Sáu thứ phủ đủ"). **Một transaction cho cả file,** tối đa 500 dòng và 10 MiB; có dòng sai thì không ghi gì, lỗi `lines.<dòng>.<cột>`, tối đa 100 lỗi. Chạy thử là ghi thật rồi bỏ.
   - **Khớp dòng:** bài và trang theo (loại, ngôn ngữ, slug); chuyên mục và thẻ theo khoá, mỗi ngôn ngữ một dòng. Khoá là slug ở ngôn ngữ mặc định; thứ chưa có tên ở ngôn ngữ đó thì `en:<slug>`, vì slug chỉ duy nhất trong một ngôn ngữ. Ô trống giữ nguyên, nên file không xoá được giá trị nào. Nhập lại cùng file không đổi gì, không có event.
-  - File không đăng, không gỡ, không đổi slug đã có, không dời trang, không chuyển nút; mục mới luôn là nháp, cột `status` bị bỏ qua khi nhập. Dời chuyên mục bằng cột `parent` thì được. Dòng của cha được ghi trước dòng của con dù đứng đâu trong file. Chữ của chuyên mục, thẻ và việc gắn chúng vào bài đang đăng có hiệu lực ngay, đúng quyền như REST.
+  - File không đăng, không gỡ, không đổi slug đã có, không dời trang, không chuyển nút; mục mới luôn là nháp, cột `status` bị bỏ qua khi nhập. Dời chuyên mục bằng cột `parent` thì được. Chữ của chuyên mục, thẻ và việc gắn chúng vào bài đang đăng có hiệu lực ngay, đúng quyền như REST.
   - Cột `version` như `If-Match`: chỉ dòng thật sự đổi gì mới bị từ chối (`stale`). Có chữ `v` đứng trước để bảng tính không lưu thành `1.79E+15`. Sang khách khác thì xoá cột `org_id` và `version`. File chuyên mục không có cột này nên ghi đè.
   - Mục của nhánh khác bị từ chối trước mọi so sánh, cùng một câu, để không đoán được nội dung; chuyên mục, thẻ, trang cha của nhánh khác báo y như không có.
   - `body` là JSON như REST, hay chữ thường (mỗi dòng một đoạn); cả hai qua đúng bộ kiểm thân bài. Ô chắc chắn quá trần, dòng quá số cột: từ chối trước khi dựng gì, vì dữ liệu dựng ra tốn bộ nhớ gấp nhiều lần chữ trong file. Bảng tính cắt ô ở 32.767 ký tự: ô JSON bị cắt thì dòng báo lỗi, ô chữ thường bị cắt thì không phát hiện được.
   - Nội dung do agent nhập mang nhãn `ai_generated`. Mỗi mục nhập phát đúng các event mà bộ quét nội dung nghe.
-  - **Xuất:** cùng cột với file nhập, nên nhập lại được; đọc từng lô 50 mục trong phạm vi `content.read` của người xuất. Đường xuất riêng trước đây (`GET /entries/export`, `GET /terms/export`, hai tool) đã bỏ để chỉ còn một cách.
-    Được thêm: chạy nền, không còn trần 5.000 dòng / 8 MiB (nay `AUTOXIDE_EXPORT_MAX_ROWS`), kiểm lại quyền giữa chừng, sổ kiểm toán. Mất đi: lọc theo ngôn ngữ, trạng thái, đơn vị, ngày tạo, vì khung
-    của core chưa nhận bộ lọc (`CORE-REQUESTS.md`): lọc trong bảng tính. File xuất quá 500 dòng thì chia nhỏ trước khi nhập lại; sang chỗ chưa có dữ liệu thì dòng của cha phải ở cùng phần hay phần trước (file xuất theo thứ tự tạo). Cần nơi lưu file (module `files`). SEO, ảnh, tác giả, nhóm bản dịch không vào file.
-  - Dấu `'` chặn công thức theo luật của core: chỉ ở đầu ô. Lúc nhập gỡ đúng dấu đó, nên xuất rồi nhập lại còn nguyên từng ký tự.
+  - **Xuất:** đọc từng lô 50 mục, tối đa 5.000 dòng và 8 MiB (tool MCP: 200 KiB), quá thì 409 `content.export_too_large`. File xuất quá 500 dòng thì chia nhỏ trước khi nhập lại. SEO, ảnh, tác giả, nhóm bản dịch không vào file.
+    Không chuyển sang khung xuất của core (`Manifest::exporters`): khung đó chưa nhận bộ lọc, mà xuất từng phần theo loại, ngôn ngữ, đơn vị, trạng thái, ngày là cách chia file cho vừa mức nhập 500 dòng.
+    Không khai thêm exporter cạnh đường này, để không có hai đường trùng nghĩa. Chuyển khi khung của core nhận bộ lọc.
 
 ## Module `menus`
 

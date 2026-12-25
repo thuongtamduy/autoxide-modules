@@ -1,56 +1,28 @@
 //! Nhập / xuất file: xuất rồi nhập lại không đổi gì, chạy thử không ghi, lỗi theo dòng, phạm vi nút, công thức, thân bài xấu, `_own`, nhãn
 //! AI, tool khớp REST. Chạy trên cả SQLite và PostgreSQL.
 
-use std::sync::Arc;
-
 use autoxide_kernel::db::Queries as _;
 use autoxide_testkit::http::StatusCode;
-use autoxide_testkit::{MemoryStorage, TestApp, TestDatabase, tool};
+use autoxide_testkit::{TestApp, TestDatabase, tool};
 use modules_common::csv;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::export::{ENTRY_COLUMNS, TERM_COLUMNS, names};
-use super::{cell, parents_first};
+use super::{ENTRY_COLUMNS, TERM_COLUMNS};
 use crate::entity::Entry;
 use crate::org_tests::made as made_term;
-use crate::org_tests::{ALL, Tree, app_with, call, entry, id, made, publish};
+use crate::org_tests::{ALL, Tree, app, call, entry, id, made, publish};
 use crate::revisions::Revision;
-use crate::support_tests::Storage;
 use crate::terms::Term;
 use crate::tests::OutboxRow;
 
-/// Như `org_tests::app`, thêm nơi lưu file mà khung xuất của core cần.
-async fn app(test: &TestDatabase) -> (TestApp, Tree) {
-    app_with(test, |builder, _| builder.provide::<dyn Storage>(Arc::new(MemoryStorage::new())))
-        .await
-}
-
-/// File của exporter `content.<what>` do `who` xuất.
-async fn export(app: &TestApp, what: &str, who: &str) -> String {
-    let base = "/api/v1/kernel/exports";
-    let body = json!({"exporter": format!("content.{what}")});
-    let made = app.post(base).token(who).json(body).send().await.unwrap();
-    assert_eq!(made.status_code(), StatusCode::CREATED, "{}", made.text());
-    while app.run_jobs().await.unwrap() > 0 {}
-    let uri = format!("{base}/{}/download", made.json()["data"]["id"].as_str().unwrap());
-    let file = app.get(&uri).token(who).send().await.unwrap();
-    assert_eq!(file.status_code(), StatusCode::OK, "{}", file.text());
-    file.text().to_owned()
-}
-
-/// Hai file có cùng cột, ghép làm một.
-async fn both(app: &TestApp, what: [&str; 2], who: &str) -> String {
-    let (one, two) = (export(app, what[0], who).await, export(app, what[1], who).await);
-    let (_, rows) = two.split_once("\r\n").unwrap();
-    format!("{one}{rows}")
-}
-
-const ENTRIES: [&str; 2] = ["pages", "posts"];
-const TERMS: [&str; 2] = ["categories", "tags"];
-
-fn rows_of(file: &str) -> usize {
-    csv::Table::read(file, &names(&ENTRY_COLUMNS), &["slug"], 100).unwrap().len()
+async fn download(app: &TestApp, uri: &str, who: &str) -> String {
+    let request = app.get(&format!("/api/v1/content{uri}")).token(who);
+    let answer = request.send().await.unwrap();
+    assert_eq!(answer.status_code(), StatusCode::OK, "{}", answer.text());
+    assert_eq!(answer.header("content-type"), "text/csv; charset=utf-8");
+    assert!(answer.header("cache-control").contains("no-store"));
+    answer.text().to_owned()
 }
 
 async fn import(app: &TestApp, what: &str, who: &str, csv: &str) -> (StatusCode, Value) {
@@ -138,13 +110,18 @@ async fn xuat_roi_nhap_lai_khong_doi_gi() {
     TestDatabase::run(async |test| {
         let (app, tree) = app(test).await;
         seed(&app, &tree).await;
-        let entries = both(&app, ENTRIES, "north").await;
-        let terms = both(&app, TERMS, "north").await;
+        let entries = download(&app, "/entries/export", "north").await;
+        let terms = download(&app, "/terms/export", "north").await;
         // Chữ chạy được như công thức bị chặn ở cả hai file.
         assert!(entries.contains("\"'=HYPERLINK(\"\"x\"\")\""), "{entries}");
-        assert!(entries.contains("\"'+ dòng một\n- dòng hai\""), "{entries}");
-        assert!(terms.contains(",'=cmd|' /C calc'!A0,") && terms.contains(",'-50%,"), "{terms}");
-        assert!(entries.contains(",mien-nui|du-lich,khuyen-mai,"), "{entries}");
+        assert!(entries.contains("\"'+ dòng một\n'- dòng hai\""), "{entries}");
+        assert!(
+            terms.contains("\"'=cmd|' /C calc'!A0\"") && terms.contains("\"'-50%\""),
+            "{terms}"
+        );
+        // Cha trước con, dù slug của con đứng trước theo chữ cái.
+        assert!(entries.find("\"gioi-thieu\"").unwrap() < entries.find("\"a-doi-ngu\"").unwrap());
+        assert!(entries.contains("\"mien-nui|du-lich\",\"khuyen-mai\""), "{entries}");
 
         let before = state(&app).await;
         let written = events(&app).await;
@@ -154,22 +131,29 @@ async fn xuat_roi_nhap_lai_khong_doi_gi() {
         assert_eq!(events(&app).await, written);
 
         // Sang nhánh khác của khách: bỏ hai cột nói về bản gốc, đổi slug (địa chỉ là chung cả khách).
-        let table = csv::Table::read(&entries, &names(&ENTRY_COLUMNS), &["slug"], 100).unwrap();
-        let mut copy = csv::start(&names(&ENTRY_COLUMNS));
-        // Con đứng trước cha trong file cũng được.
-        for row in table.rows().collect::<Vec<_>>().into_iter().rev() {
-            // Ô chép nguyên như trong file, kể cả dấu chặn công thức.
-            let cells = names(&ENTRY_COLUMNS).map(|name| {
-                let raw = row.raw(name).unwrap_or_default();
-                let cell = match name {
-                    "slug" => format!("{raw}-b"),
-                    "parent" if !raw.is_empty() => format!("{raw}-b"),
-                    "categories" | "tags" | "org_id" | "version" => String::new(),
-                    _ => raw.to_owned(),
-                };
-                format!("\"{}\"", cell.replace('"', "\"\""))
-            });
-            copy.push_str(&format!("{}\r\n", cells.join(",")));
+        let table = csv::Table::read(&entries, &ENTRY_COLUMNS, &["slug"], 100).unwrap();
+        let mut copy = csv::start(&ENTRY_COLUMNS);
+        for row in table.rows() {
+            let cell = |name: &str| row.cell(name).unwrap_or_default();
+            let slug =
+                |name: &str| row.cell(name).map(|slug| format!("{slug}-b")).unwrap_or_default();
+            csv::line(
+                &mut copy,
+                &[
+                    cell("kind"),
+                    cell("locale"),
+                    slug("slug"),
+                    slug("parent"),
+                    cell("title"),
+                    cell("excerpt"),
+                    cell("body"),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    cell("status"),
+                    String::new(),
+                ],
+            );
         }
         assert_eq!(imported(&app, "entries", "south", &copy).await, (3, 0, 0));
         let (_, all) = call(&app, "GET", "/entries?order=asc", "south", None).await;
@@ -179,18 +163,15 @@ async fn xuat_roi_nhap_lai_khong_doi_gi() {
             assert_eq!(one["org_id"], json!(tree.b.as_uuid()));
             assert_eq!(one["status"], "draft", "nhập không bao giờ đăng");
         }
-        let paths: Vec<_> = made.iter().map(|one| one["path"].as_str().unwrap()).collect();
-        assert!(paths.contains(&"/gioi-thieu-b/a-doi-ngu-b"), "{paths:?}");
+        assert_eq!(made[2]["path"], "/gioi-thieu-b/a-doi-ngu-b");
         // Cùng một nội dung, từng chữ.
-        let again = both(&app, ENTRIES, "south").await;
+        let again = download(&app, "/entries/export", "south").await;
         let bodies = |file: &str| -> Vec<(Option<String>, Option<String>, Option<String>)> {
-            let table = csv::Table::read(file, &names(&ENTRY_COLUMNS), &["slug"], 100).unwrap();
-            let cells = table
+            let table = csv::Table::read(file, &ENTRY_COLUMNS, &["slug"], 100).unwrap();
+            table
                 .rows()
-                .map(|row| (cell(&row, "title"), cell(&row, "excerpt"), cell(&row, "body")));
-            let mut cells: Vec<_> = cells.collect();
-            cells.sort();
-            cells
+                .map(|row| (row.cell("title"), row.cell("excerpt"), row.cell("body")))
+                .collect()
         };
         assert_eq!(bodies(&again), bodies(&entries));
     })
@@ -354,13 +335,14 @@ async fn nhanh_khac_khong_xuat_khong_sua_khong_do_duoc() {
     TestDatabase::run(async |test| {
         let (app, tree) = app(test).await;
         seed(&app, &tree).await;
+        let before = state(&app).await;
         // Chỉ dòng tên cột.
-        let header = |names: &[&str]| format!("\u{feff}{}\r\n", names.join(","));
-        for what in ENTRIES {
-            assert_eq!(export(&app, what, "south").await, header(&names(&ENTRY_COLUMNS)), "{what}");
-        }
-        for what in TERMS {
-            assert_eq!(export(&app, what, "south").await, header(&names(&TERM_COLUMNS)), "{what}");
+        for (uri, columns) in
+            [("/entries/export", &ENTRY_COLUMNS[..]), ("/terms/export", &TERM_COLUMNS[..])]
+        {
+            assert_eq!(download(&app, uri, "south").await, csv::start(columns), "{uri}");
+            let filtered = format!("{uri}?org_id={}", tree.a.as_uuid());
+            assert_eq!(download(&app, &filtered, "south").await, csv::start(columns), "{uri}");
         }
         // Đoán đúng hay sai nội dung của nhánh A đều nhận một câu như nhau.
         for title in ["=HYPERLINK(\"x\")", "Đoán"] {
@@ -406,10 +388,8 @@ async fn nhanh_khac_khong_xuat_khong_sua_khong_do_duoc() {
             assert_eq!(refused(&app, what, "south", &there).await, expected, "{what}");
         }
         // `unit` chỉ đọc: xuất được đúng nút A, không nhập được.
-        entry(&app, "north", Some(tree.a1), "page", "Dưới A", "duoi-a").await;
-        let before = state(&app).await;
-        assert_eq!(rows_of(&export(&app, "pages", "unit").await), 2);
-        assert_eq!(rows_of(&export(&app, "pages", "north").await), 3);
+        let own = download(&app, "/entries/export?kind=page&status=draft", "unit").await;
+        assert_eq!(own.matches("\r\n").count(), 3, "{own}");
         for what in ["entries", "terms"] {
             let (status, _) = import(&app, what, "unit", "slug\nx\n").await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{what}");
@@ -486,11 +466,20 @@ async fn tool_khop_rest_va_gan_nhan_ai() {
         let (_, terms) = call(&app, "GET", "/terms", "north", None).await;
         assert_eq!(terms["data"][0]["translations"][0]["ai_label"], "ai_generated");
 
-        // Xuất qua tool của core: đúng file của REST.
-        let made = use_tool("kernel.create_export", json!({"exporter": "content.posts"})).await;
-        while app.run_jobs().await.unwrap() > 0 {}
-        let file = use_tool("kernel.download_export", json!({"id": made["id"]})).await;
-        assert!(file.to_string().contains("may,,Máy viết"), "{file}");
+        let file = use_tool("content.export_entries", json!({"kind": "post"})).await;
+        assert_eq!(file["csv"], download(&app, "/entries/export?kind=post", "north").await);
+        let file = use_tool("content.export_terms", json!({})).await;
+        assert_eq!(file["csv"], download(&app, "/terms/export", "north").await);
+
+        // Lớn quá cho một tool thì nói cách khác; REST vẫn tải được.
+        let long = "chữ ".repeat(60_000);
+        let mut big = csv::start(&["slug", "title", "body"]);
+        csv::line(&mut big, &["dai", "Dài", &long]);
+        assert_eq!(imported(&app, "entries", "north", &big).await, (1, 0, 0));
+        let answer = client.call_tool(tool("content.export_entries", json!({}))).await.unwrap();
+        assert_eq!(answer.is_error, Some(true));
+        assert_eq!(answer.structured_content.unwrap()["code"], "content.export_too_large");
+        assert!(download(&app, "/entries/export", "north").await.len() > 200 * 1024);
     })
     .await
     .unwrap();
@@ -564,10 +553,10 @@ async fn khoa_cua_the_chua_co_ten_o_ngon_ngu_mac_dinh() {
         let uri = format!("/entries/{post}/terms");
         assert_eq!(call(&app, "PUT", &uri, "north", terms).await.0, StatusCode::OK);
 
-        let entries = both(&app, ENTRIES, "north").await;
-        assert!(entries.contains(",en:covid-19,"), "{entries}");
+        let entries = download(&app, "/entries/export", "north").await;
+        assert!(entries.contains("\"en:covid-19\""), "{entries}");
         assert_eq!(imported(&app, "entries", "north", &entries).await, (0, 0, 1));
-        let terms = both(&app, TERMS, "north").await;
+        let terms = download(&app, "/terms/export", "north").await;
         assert_eq!(imported(&app, "terms", "north", &terms).await, (0, 0, 2));
 
         // Một thẻ nêu hai lần bằng hai khoá: gắn một lần. Thêm tên tiếng Việt cho nó để có hai khoá.
@@ -588,75 +577,4 @@ async fn khoa_cua_the_chua_co_ten_o_ngon_ngu_mac_dinh() {
     })
     .await
     .unwrap();
-}
-
-/// Chữ trông như công thức hay như dấu chặn, ở bất cứ đâu: xuất rồi nhập lại còn nguyên từng ký tự.
-#[tokio::test]
-async fn chu_dac_biet_con_nguyen_sau_khi_xuat_va_nhap_lai() {
-    TestDatabase::run(async |test| {
-        let (app, tree) = app(test).await;
-        let odd = [
-            "a;'=1", "'=1", "''=1", "'\"=1", "=1;'=2", "x\n'- y", "'nháy", "+84", "＝1", "a\t'=b",
-        ];
-        for (n, text) in odd.iter().enumerate() {
-            let body = json!({"type": "doc", "content": [
-                {"type": "paragraph", "content": [{"type": "text", "text": text}]},
-            ]});
-            let post = json!({"kind": "post", "locale": "vi", "title": text.replace(['\n', '\t'], " "),
-                "slug": format!("bai-{n}"), "excerpt": text, "body": body, "org_id": tree.a.as_uuid()});
-            made(&app, "/entries", "north", post).await;
-        }
-        let before = state(&app).await;
-        let file = export(&app, "posts", "north").await;
-        let all = i64::try_from(odd.len()).unwrap();
-        assert_eq!(imported(&app, "entries", "north", &file).await, (0, 0, all));
-        assert_eq!(state(&app).await, before);
-    })
-    .await
-    .unwrap();
-}
-
-/// Nhiều mục hơn một lượt đọc: đủ mọi mục, mỗi mục một lần.
-#[tokio::test]
-async fn xuat_nhieu_luot_du_va_khong_lap() {
-    TestDatabase::run(async |test| {
-        let (app, _) = app(test).await;
-        let mut file = csv::start(&["slug", "title"]);
-        for n in 0..120 {
-            csv::line(&mut file, &[format!("bai-{n}"), format!("Bài {n}")]);
-        }
-        assert_eq!(imported(&app, "entries", "north", &file).await, (120, 0, 0));
-        let out = export(&app, "posts", "north").await;
-        let table = csv::Table::read(&out, &names(&ENTRY_COLUMNS), &["slug"], 500).unwrap();
-        let slugs: std::collections::BTreeSet<_> =
-            table.rows().filter_map(|row| cell(&row, "slug")).collect();
-        assert_eq!((table.len(), slugs.len()), (120, 120));
-    })
-    .await
-    .unwrap();
-}
-
-/// Cây chuyên mục xáo trộn trong file: vẫn tạo được, cha trước con.
-#[tokio::test]
-async fn chuyen_muc_con_dung_truoc_cha_trong_file() {
-    TestDatabase::run(async |test| {
-        let (app, _) = app(test).await;
-        let terms = "term,locale,name,parent\nba,,Ba,hai\nba,en,Three,\nhai,,Hai,mot\nmot,,Một,\n";
-        assert_eq!(imported(&app, "terms", "north", terms).await, (3, 1, 0));
-        assert_eq!(imported(&app, "terms", "north", terms).await, (0, 0, 4));
-        let vong = "term,name,parent\nx,X,y\ny,Y,x\n";
-        let expected = [pair("lines.2.parent", "not_found"), pair("lines.3.parent", "not_found")];
-        assert_eq!(refused(&app, "terms", "north", vong).await, expected);
-    })
-    .await
-    .unwrap();
-}
-
-#[test]
-fn xep_cha_truoc_con_giu_thu_tu_con_lai() {
-    let mut lines =
-        vec![("c", Some("b")), ("a", None), ("b", Some("a")), ("d", None), ("x", Some("x"))];
-    parents_first(&mut lines, |line| line.0, |line| line.1);
-    let order: Vec<_> = lines.into_iter().map(|line| line.0).collect();
-    assert_eq!(order, ["a", "d", "b", "c", "x"]);
 }

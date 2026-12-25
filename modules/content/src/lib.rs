@@ -329,7 +329,6 @@ impl Module for ContentModule {
             .tenant_settings(site::tenant_settings())
             .tenant_settings([sites::TENANT_SITES])
             .permissions(permissions::all())
-            .exporters(sheets::exporters())
             .events(events::all().into_iter().chain(authors::events()))
             .events(terms::events())
             .events(terms_seo::events())
@@ -500,7 +499,7 @@ impl Module for ContentModule {
         context.tools(tools_history::restrictions(&service))?;
         context.tools(terms_http::tools(&terms))?;
         context.tools(tools_manage::terms(&terms))?;
-        // Nhập file CSV; xuất qua khung của core.
+        // Nhập / xuất file CSV.
         sheets::start(context, &service, &terms)?;
         // SEO của chuyên mục / thẻ, ảnh chia sẻ là file của `files`.
         let term_seo = Arc::new(terms_seo::TermSeoService::new(

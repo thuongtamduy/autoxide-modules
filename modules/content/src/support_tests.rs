@@ -18,7 +18,6 @@ mod kit {
     use autoxide_kernel::unstable::access::{Authenticator, PermissionCatalog, StepUp};
     pub(crate) use autoxide_kernel::unstable::db::SqlQueries;
     use autoxide_kernel::unstable::migration::Migrator;
-    pub(crate) use autoxide_kernel::unstable::storage::Storage;
     use autoxide_testkit::TestApp;
 
     /// Cài đặt `name` của khách mặc định đã là `value` từ trước khi module kiểm lúc lưu (hay từ một khách vừa gộp vào): ghi thẳng, rồi `who` lưu
