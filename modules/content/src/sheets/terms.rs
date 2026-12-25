@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::{
     Done, Imported, Report, Sheets, TERM_COLUMNS, bad, breaks_transaction, default_unit, no_access,
-    read, unit_cell, unit_mismatch,
+    parents_first, read, unit_cell, unit_mismatch,
 };
 use crate::canonical::Addresses;
 use crate::config::Locales;
@@ -73,6 +73,12 @@ impl Sheets {
             }
         }
         report.finish()?;
+        // Chỉ chuyên mục có cha. Các dòng ngôn ngữ của một chuyên mục cùng khoá nên đi cùng nhau, đúng thứ tự trong file.
+        parents_first(
+            &mut lines,
+            |line| (line.kind, line.key.clone()),
+            |line| Some((line.kind, line.parent.clone()?)),
+        );
         let around = Around {
             addresses: self.terms.websites().load(tenant).await?,
             unit: default_unit(tenant, principal, &CONTENT_MANAGE).await?,
@@ -136,7 +142,7 @@ impl Sheets {
                     bad(FieldError::new(
                         "parent",
                         "not_found",
-                        "no category has this key: put the row of the parent above its subcategories",
+                        "no category has this key, here or in the file",
                     ))
                 })?)
             }

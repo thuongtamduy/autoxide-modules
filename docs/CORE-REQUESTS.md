@@ -44,6 +44,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** sắp theo giá hay ngày thì `catalog` ghép `LIKE '% từ%'` cùng luật (`search::matching`).
 - **Ngày ghi / báo điều phối:** 24/12/2026
 
+### Bộ lọc cho khung xuất
+
+- **Cần gì:** exporter khai được tham số lọc, `POST /kernel/exports` nhận chúng, `ExportContext` trao lại cho module.
+- **Vì sao chung:** "chỉ một ngôn ngữ", "từ ngày đến ngày" không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `content` (ngay), `catalog`, `engage` (sau).
+- **Tạm thời trong module:** `content` giữ đường xuất riêng, có bộ lọc.
+- **Ngày ghi / báo điều phối:** 25/12/2026
+
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.

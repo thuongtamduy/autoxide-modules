@@ -8,7 +8,7 @@ use modules_common::csv;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{ENTRY_COLUMNS, TERM_COLUMNS};
+use super::{ENTRY_COLUMNS, TERM_COLUMNS, parents_first};
 use crate::entity::Entry;
 use crate::org_tests::made as made_term;
 use crate::org_tests::{ALL, Tree, app, call, entry, id, made, publish};
@@ -577,4 +577,33 @@ async fn khoa_cua_the_chua_co_ten_o_ngon_ngu_mac_dinh() {
     })
     .await
     .unwrap();
+}
+
+/// Cây chuyên mục xáo trộn trong file: vẫn tạo được, cha trước con.
+#[tokio::test]
+async fn chuyen_muc_con_dung_truoc_cha_trong_file() {
+    TestDatabase::run(async |test| {
+        let (app, _) = app(test).await;
+        let terms = "term,locale,name,parent\nba,,Ba,hai\nba,en,Three,\nhai,,Hai,mot\nmot,,Một,\n";
+        assert_eq!(imported(&app, "terms", "north", terms).await, (3, 1, 0));
+        assert_eq!(imported(&app, "terms", "north", terms).await, (0, 0, 4));
+        let vong = "term,name,parent\nx,X,y\ny,Y,x\n";
+        let expected = [pair("lines.2.parent", "not_found"), pair("lines.3.parent", "not_found")];
+        assert_eq!(refused(&app, "terms", "north", vong).await, expected);
+
+        // Trang cũng vậy, kể cả khi bài viết cùng slug với trang cha.
+        let pages = "kind,slug,title,parent\npage,con,Con,cha\npost,cha,Bài,\npage,cha,Cha,\n";
+        assert_eq!(imported(&app, "entries", "north", pages).await, (3, 0, 0));
+    })
+    .await
+    .unwrap();
+}
+
+#[test]
+fn xep_cha_truoc_con_giu_thu_tu_con_lai() {
+    let mut lines =
+        vec![("c", Some("b")), ("a", None), ("b", Some("a")), ("d", None), ("x", Some("x"))];
+    parents_first(&mut lines, |line| line.0, |line| line.1);
+    let order: Vec<_> = lines.into_iter().map(|line| line.0).collect();
+    assert_eq!(order, ["a", "d", "b", "c", "x"]);
 }
