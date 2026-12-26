@@ -329,7 +329,7 @@ async fn set_count_lines(
     responses(
         (status = 200, description = "The stock count.", body = Data<CountResponse>, etag),
         (status = 404, description = "No stock count with this id; code `inventory.count_not_found`.", body = Problem),
-        (status = 409, description = "The count is over (`inventory.count_closed`) or empty (`inventory.count_empty`); goods held for orders are missing (`inventory.held_for_orders`); more is missing than is left now, count the line again (`inventory.not_on_hand`); a lot is recorded with other dates (`inventory.lot_mismatch`).", body = Problem),
+        (status = 409, description = "The count is over (`inventory.count_closed`) or empty (`inventory.count_empty`); goods held for orders are missing (`inventory.held_for_orders`); more is missing than is left now, count the line again (`inventory.not_on_hand`); a line was corrected in another way since it was counted, count it again (`inventory.corrected_since_counted`); a lot is recorded with other dates (`inventory.lot_mismatch`).", body = Problem),
         (status = 412, description = "The count changed since you read it; code `precondition_failed`.", body = Problem),
         (status = 422, description = "A new lot lacks its expiry date; see `errors`.", body = Problem),
         (status = 428, description = "`If-Match` is missing; code `precondition_required`.", body = Problem),

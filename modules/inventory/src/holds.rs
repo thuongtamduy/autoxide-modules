@@ -14,7 +14,9 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::api::{HoldRequest, Quantity, ReturnRequest, Shortage};
-use crate::book::{Book, Delta, LotFacts, Paper, QUANTITY_MAX, Slot, Who, is_expired, today};
+use crate::book::{
+    Book, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who, is_expired, today,
+};
 use crate::entity::{Lot, Movement, Reservation, ReservationLine, Warehouse, hold_status, kind};
 use crate::errors::{hold_not_found, refuse, warehouse_not_found};
 use crate::events::{HoldChanged, HoldSnapshot};
@@ -34,6 +36,22 @@ struct Asked {
     warehouse_id: Option<Uuid>,
     /// Đã cộng dồn theo biến thể và sắp theo ID.
     lines: Vec<(Uuid, i64)>,
+}
+
+/// Thứ đã xin hoàn, cùng ý.
+#[derive(Serialize)]
+struct AskedBack<'a> {
+    hold: &'a str,
+    warehouse_id: Option<Uuid>,
+    lines: Vec<(Uuid, i64)>,
+}
+
+fn return_key_reused(key: &str) -> Error {
+    Error::conflict(
+        "inventory.return_key_reused",
+        "The key `{key}` was already used for another return; use a new key.",
+    )
+    .with_param("key", key)
 }
 
 /// Phần `<module>` của một khoá đúng dạng `<module>:<id>`.
@@ -264,10 +282,9 @@ impl InventoryService {
             return Ok(Vec::new());
         }
         let variants: BTreeSet<Uuid> = needs.stocked.keys().copied().collect();
-        // Kho cho đặt trước thì bán được cả thứ chưa từng nhập, nên cần có dòng tồn để ghi.
-        let create: fn(&Warehouse) -> bool = |house| house.allow_backorder;
+        let missing = Missing::CreateForBackorder;
         let mut book =
-            Book::open(transaction, tenant, &self.outbox, who, &houses, &variants, create).await?;
+            Book::open(transaction, tenant, &self.outbox, who, &houses, &variants, missing).await?;
         let parts = match allocate(&book, &houses, &needs.stocked, request.split) {
             Ok(parts) => parts,
             Err(short) => return Ok(short),
@@ -288,7 +305,7 @@ impl InventoryService {
             let (mut picked, _) = book.pick(slot, quantity.min(book.available(slot).max(0)));
             let taken: i64 = picked.iter().map(|(_, part)| part).sum();
             if taken < quantity {
-                picked.push((book.lot_for(slot, &LotFacts::default())?, quantity - taken));
+                picked.push((book.promise(slot)?, quantity - taken));
             }
             let mut by_lot: BTreeMap<Uuid, i64> = BTreeMap::new();
             for (lot_id, part) in picked {
@@ -500,14 +517,22 @@ impl InventoryService {
     ) -> Result<Reservation, Error> {
         owner("key", request.key)?;
         let wanted = &add_up(request.lines)?;
+        let asked = AskedBack {
+            hold: request.hold_key,
+            warehouse_id: request.warehouse_id,
+            lines: wanted.iter().map(|(id, quantity)| (*id, *quantity)).collect(),
+        };
+        let asked = &serde_json::to_string(&asked).map_err(Error::internal)?;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             // Khoá lần giữ trước: hai lệnh hoàn của cùng một lần giữ đi lần lượt, nên `returned` không bị đếm sót.
             let row = self.locked_hold(&transaction, request.hold_key).await?;
             let find = transaction.find::<Movement>();
-            let done = find.filter(Movement::KEY.eq(Some(request.key.to_owned()))).exists().await?;
-            if done {
-                return Ok(row);
+            let done = find.filter(Movement::KEY.eq(Some(request.key.to_owned()))).one().await?;
+            if let Some(done) = done {
+                // Cùng khoá mà là lần hoàn khác: nói ra, không được im lặng bỏ mất hàng hoàn.
+                let same = done.asked.as_ref() == Some(asked);
+                return if same { Ok(row) } else { Err(return_key_reused(request.key)) };
             }
             if row.status != hold_status::COMMITTED {
                 return Err(Error::conflict(
@@ -516,13 +541,14 @@ impl InventoryService {
                 )
                 .with_param("key", request.hold_key));
             }
-            self.put_back(&transaction, tenant, who, &row, wanted, &request).await?;
+            self.put_back(&transaction, tenant, who, &row, wanted, &request, asked).await?;
             transaction.commit().await?;
             Ok(row)
         };
         tenant.db().write_with_retry(work).await
     }
 
+    #[expect(clippy::too_many_arguments)]
     async fn put_back(
         &self,
         transaction: &TenantTx,
@@ -531,6 +557,7 @@ impl InventoryService {
         row: &Reservation,
         wanted: &BTreeMap<Uuid, i64>,
         request: &ReturnRequest<'_>,
+        asked: &str,
     ) -> Result<(), Error> {
         let lines = lines_of(transaction, row.id).await?;
         let mut parts: Vec<(&ReservationLine, i64)> = Vec::new();
@@ -565,8 +592,13 @@ impl InventoryService {
         let lots: HashMap<Uuid, Lot> =
             lots.all().await?.into_iter().map(|lot| (lot.id, lot)).collect();
         let variants = parts.iter().map(|(line, _)| line.variant_id).collect();
+        let slots = parts
+            .iter()
+            .map(|(line, _)| Slot { variant_id: line.variant_id, warehouse_id: target(line) });
+        let slots = slots.collect();
+        let missing = Missing::CreateOnly(&slots);
         let mut book =
-            Book::open(transaction, tenant, &self.outbox, who, &found, &variants, |_| true).await?;
+            Book::open(transaction, tenant, &self.outbox, who, &found, &variants, missing).await?;
         // Mỗi kho một phiếu hoàn; khoá chống trùng chỉ một phiếu mang được, và nó cùng transaction với các phiếu kia.
         let mut key = Some(request.key.to_owned());
         for house in &found {
@@ -579,15 +611,21 @@ impl InventoryService {
                 take_held: false,
                 lines: Vec::new(),
             };
-            let movement =
-                Movement { key: key.take(), ..movement(tenant, who, house, kind::RETURN, &input) };
+            let first = key.take();
+            let movement = Movement {
+                asked: first.is_some().then(|| asked.to_owned()),
+                key: first,
+                ..movement(tenant, who, house, kind::RETURN, &input)
+            };
             let paper = Paper {
                 kind: kind::RETURN,
                 reason: input.reason,
                 reference: input.reference,
                 source_id: movement.id,
             };
+            let mut lines = 0;
             for (line, part) in parts.iter().filter(|(line, _)| target(line) == house.id) {
+                lines += 1;
                 let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };
                 let facts = lots.get(&line.lot_id).map(|lot| LotFacts {
                     code: lot.code.clone(),
@@ -597,7 +635,10 @@ impl InventoryService {
                 let lot_id = book.lot_for(slot, &facts.unwrap_or_default())?;
                 book.apply(slot, lot_id, Delta::on_hand(*part), &paper, None)?;
             }
-            transaction.insert(movement).exec().await?;
+            if !self.record_movement(transaction, tenant, who, movement, lines).await? {
+                // Lần hoàn của một lần giữ KHÁC vừa dùng khoá này; cùng lần giữ thì đã chờ ở khoá dòng của nó.
+                return Err(return_key_reused(request.key));
+            }
         }
         for (line, part) in &parts {
             let update = transaction.update::<ReservationLine>();

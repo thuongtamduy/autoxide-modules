@@ -136,10 +136,12 @@ async fn xuat_dien_so_dem_roi_nhap_lai() {
         assert_eq!((lines.len(), file.contains("KHO-B")), (3, false), "{file}");
         assert_eq!(
             lines[0],
-            "warehouse,sku,name,lot,manufactured_on,expires_on,expected,reserved,counted"
+            "warehouse,sku,name,lot,manufactured_on,expires_on,expected,sequence,reserved,counted"
         );
         // Bán 2 cái sau lúc xuất; đếm lúc xuất thấy 9 và 6. Dòng không điền thì không đổi gì.
-        post(&app, adjustment(&a, &pan, -2)).await;
+        let mut sold = receipt(&a, &pan, 2);
+        (sold["kind"], sold["reason"]) = (json!("issue"), json!("internal_use"));
+        post(&app, sold).await;
         let filled: String = lines
             .iter()
             .enumerate()
@@ -149,7 +151,7 @@ async fn xuat_dien_so_dem_roi_nhap_lai() {
                 _ => format!("{line}6\n"),
             })
             .collect();
-        let kept = filled.replace("6\n", "\n");
+        let kept: String = lines.iter().map(|line| format!("{line}\n")).collect();
         assert_eq!(
             import(&app, "north", "inventory.stock_count", &filled, true).await.1,
             Vec::<String>::new()
@@ -160,6 +162,21 @@ async fn xuat_dien_so_dem_roi_nhap_lai() {
         );
         assert_eq!(numbers(&app, &a, &pan).await, (7, 0, 7));
         assert_eq!(numbers(&app, &a, &milk).await, (6, 0, 6));
+        // Nhập lại cùng file: không trừ hai lần, và nói rõ vì sao.
+        let (written, errors) =
+            import(&app, "north", "inventory.stock_count", &filled, false).await;
+        let again = ["2", "3"].map(|row| format!("{row} - inventory.corrected_since_counted"));
+        assert_eq!((written, errors), (0, again.to_vec()));
+        // Dòng chưa điền thì qua; thiếu hay bịa số thứ tự thì không.
+        assert_eq!(
+            import(&app, "north", "inventory.stock_count", &kept, false).await.1,
+            Vec::<String>::new()
+        );
+        let wrong =
+            "warehouse,sku,expected,sequence,counted\nKHO-A,CHAO,10,,3\nKHO-A,CHAO,10,999,3\n";
+        let (_, errors) = import(&app, "north", "inventory.stock_count", wrong, false).await;
+        assert_eq!(errors, ["2 sequence required", "3 sequence range"]);
+        assert_eq!(numbers(&app, &a, &pan).await, (7, 0, 7));
         // Không nêu số lúc đếm: đưa về đúng số đếm.
         let plain = "warehouse,sku,counted\nKHO-A,CHAO,4\n";
         assert_eq!(
@@ -178,7 +195,6 @@ async fn xuat_dien_so_dem_roi_nhap_lai() {
         let less = format!("warehouse,sku,counted\n{code},CHAO,0\n");
         let (_, errors) = import(&app, "ada", "inventory.stock_count", &less, false).await;
         assert_eq!(errors, ["2 - inventory.held_for_orders"]);
-        assert!(kept.contains("KHO-A"));
 
         let ledger = export(&app, "north", "inventory.ledger").await;
         assert!(ledger.lines().count() >= 5 && !ledger.contains("KHO-B"), "{ledger}");

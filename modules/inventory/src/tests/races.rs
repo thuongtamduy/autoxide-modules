@@ -323,3 +323,38 @@ async fn dong_dau_tien_va_ma_kho() {
     .await
     .unwrap();
 }
+
+/// Hai lần giữ khác nhau hoàn cùng lúc bằng một khoá: một bên được, bên kia biết khoá đã dùng, không phải lỗi database.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mot_khoa_hoan_hai_lan_giu() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        post(&app, receipt(&house, &pan, 20)).await;
+        for round in 0..4 {
+            for n in 0..4 {
+                let key = format!("orders:{round}-{n}");
+                hold(&app, &key, &[of(&pan, 1)]).await;
+                orders(&app).commit(&tenant, Actor::system(), &key).await.unwrap();
+            }
+            let works = (0..4).map(|n| {
+                let (inventory, tenant, lines) = (orders(&app), tenant.clone(), [of(&pan, 1)]);
+                async move {
+                    let (key, hold) = (format!("returns:{round}"), format!("orders:{round}-{n}"));
+                    let request = ReturnRequest::new(&key, &hold, &lines);
+                    let answer = inventory.take_back(&tenant, Actor::system(), request).await;
+                    answer.map_or_else(|error| error.code().to_owned(), |_| "ok".to_owned())
+                }
+            });
+            let mut answers = together(works).await;
+            answers.sort();
+            let reused = "inventory.return_key_reused";
+            assert_eq!(answers, [reused, reused, reused, "ok"]);
+        }
+        assert_eq!(numbers(&app, &house, &pan).await.0, 8);
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

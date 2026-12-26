@@ -366,3 +366,71 @@ async fn giu_qua_rest() {
     .await
     .unwrap();
 }
+
+/// Đơn đặt trước xác nhận TRƯỚC đơn đã giữ hàng thật: không lấy được hàng của đơn kia, dù hàng không theo lô.
+#[tokio::test]
+async fn dat_truoc_khong_lay_hang_da_giu() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let house = warehouse(&app, "K1", json!({"allow_backorder": true})).await;
+        let pan = goods(&app, "CHAO").await;
+        post(&app, receipt(&house, &pan, 5)).await;
+        hold(&app, "orders:first", &[of(&pan, 4)]).await;
+        // Một phần có thật, một phần đặt trước.
+        let late = hold(&app, "orders:late", &[of(&pan, 6)]).await;
+        assert_eq!(late.lines.iter().map(|line| line.quantity).sum::<i64>(), 6);
+        assert_eq!(numbers(&app, &house, &pan).await, (5, 10, -5));
+        let error = orders(&app).commit(&tenant, system(), "orders:late").await.unwrap_err();
+        assert_eq!(error.code(), "inventory.goods_not_here");
+        orders(&app).commit(&tenant, system(), "orders:first").await.unwrap();
+        post(&app, receipt(&house, &pan, 5)).await;
+        orders(&app).commit(&tenant, system(), "orders:late").await.unwrap();
+        assert_eq!(numbers(&app, &house, &pan).await, (0, 0, 0));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Khoá hoàn đã dùng cho lần khác: báo lỗi, không im lặng bỏ mất hàng hoàn. Gọi lại đúng lệnh cũ thì không cộng thêm.
+#[tokio::test]
+async fn khoa_hoan_dung_lai() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let house = warehouse(&app, "K1", json!({})).await;
+        warehouse(&app, "K2", json!({})).await;
+        let (pan, lid) = (goods(&app, "CHAO").await, goods(&app, "VUNG").await);
+        post(&app, receipt(&house, &pan, 9)).await;
+        for key in ["orders:1", "orders:2"] {
+            hold(&app, key, &[of(&pan, 3)]).await;
+            orders(&app).commit(&tenant, system(), key).await.unwrap();
+        }
+        let back = async |hold: &str, quantity: i64| {
+            let lines = [of(&pan, quantity)];
+            let request = ReturnRequest::new("returns:1", hold, &lines);
+            let answer = orders(&app).take_back(&tenant, system(), request).await;
+            answer.map(drop).map_err(|error| error.code().to_owned())
+        };
+        assert_eq!(back("orders:1", 1).await, Ok(()));
+        assert_eq!(back("orders:1", 1).await, Ok(()));
+        let reused = Err("inventory.return_key_reused".to_owned());
+        assert_eq!(back("orders:1", 2).await, reused);
+        assert_eq!(back("orders:2", 1).await, reused);
+        assert_eq!(numbers(&app, &house, &pan).await, (4, 0, 4));
+        // Hoàn không để lại dòng tồn cho thứ kho chưa từng có.
+        refused(
+            &app,
+            "ada",
+            "GET",
+            &format!("/warehouses/{house}/stock/{lid}"),
+            None,
+            (404, "inventory.stock_not_found"),
+        )
+        .await;
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

@@ -146,7 +146,7 @@ pub(crate) struct MovementSnapshot {
     pub id: Uuid,
     pub org_id: Uuid,
     pub warehouse_id: Uuid,
-    /// `receipt`, `issue`, `adjustment` or `return`.
+    /// `receipt`, `issue`, `adjustment`, `return` or `count` (a row of an imported stock count).
     pub kind: String,
     pub reason: String,
     pub lines: i64,
@@ -273,7 +273,7 @@ pub(crate) fn all() -> Vec<EventInfo> {
         )
         .about_unit(),
         EventInfo::of::<MovementPosted>(
-            "Goods were received, issued, corrected by hand or returned. The lines are in the stock ledger.",
+            "Goods were received, issued, corrected by hand, returned, or counted in a file. The lines are in the stock ledger.",
         )
         .about_unit(),
         EventInfo::of::<HoldChanged>(

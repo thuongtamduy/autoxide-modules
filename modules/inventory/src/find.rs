@@ -102,13 +102,14 @@ impl FinderSource for Lots {
     }
 }
 
-/// Số dòng tồn (hàng × kho) ở mức `level`, trong các kho đang bật. Bằng số dòng `GET /inventory/stock?level=…` trừ kho đã tắt.
+/// Số dòng tồn (hàng × kho) ở mức `level`, trong các kho đang bật. Bằng số dòng `GET /inventory/stock?level=…`, trừ kho đã tắt và dòng chưa có gì
+/// ra vào: thứ kho đó chưa từng có thì không phải là "hết hàng".
 async fn at_level(scope: &CallerScope<'_>, level: &str) -> Result<FigureValue, Error> {
     let no_owner: Option<Col<Stock, Uuid>> = None;
     let read = scope.tenant().db().read();
     let open = read.sub(Warehouse::ID).filter(Warehouse::ACTIVE.eq(true));
     let find = read.find::<Stock>().filter(scope.filter(Stock::ORG_ID, no_owner)?);
-    let find = find.filter(Stock::LEVEL.eq(level.to_owned()));
+    let find = find.filter(Stock::LEVEL.eq(level.to_owned())).filter(Stock::SEQUENCE.gt(0));
     Ok(FigureValue::Count(find.filter(Stock::WAREHOUSE_ID.in_sub(open)).count().await?))
 }
 

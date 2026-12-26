@@ -2359,8 +2359,9 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để l�
 
 ### Giữ hàng
 
-- **Khoá ngoài** (`orders:<id>`) duy nhất trong khách. Gọi lại cùng khoá, cùng hàng: trả lần giữ đang có hay đã trừ, không giữ thêm. Cùng khoá mà khác hàng, hay lần giữ đã nhả, đã hết hạn: 409; bên gọi dùng khoá mới. Nhả, xác nhận gọi lại cũng ra cùng kết quả.
+- **Khoá ngoài** (`orders:<id>`) duy nhất trong khách. Gọi lại cùng khoá, cùng hàng: trả lần giữ đang có hay đã trừ, không giữ thêm. Cùng khoá mà khác hàng, hay lần giữ đã nhả, đã hết hạn: 409; bên gọi dùng khoá mới. Nhả, xác nhận, hoàn gọi lại cũng ra cùng kết quả; khoá hoàn đã dùng cho lần hoàn khác là 409. Khoá do REST đặt chung cho cả khách, không theo đơn vị.
 - **Không bán âm:** giữ quá số bán được là 409, trừ khi biến thể ở kho đó (hay cả kho) cho đặt trước. Đặt trước làm số bán được âm, nhưng có sẵn không bao giờ âm: xác nhận trừ khi hàng chưa về là 409 `inventory.goods_not_here`.
+  Phần đặt trước ghi ở một chỗ riêng của dòng tồn (`Lot::promise`), không lẫn với hàng đã giữ thật: đơn đặt trước xác nhận sớm không lấy được hàng của đơn đã giữ.
   Hàng vừa về thuộc về các đơn đặt trước đang chờ: đơn sau chỉ giữ được phần vượt quá số đó, phần còn lại của nó cũng là đặt trước.
 - **Chọn lô lúc giữ** theo hạn gần nhất trước (FEFO), không lấy lô hết hạn. Xác nhận trừ lấy đúng lô đã giữ; lô đó hết hạn trong lúc giữ, hay hàng đặt trước vừa về, thì chọn lại lúc trừ.
 - **Hạn giữ** do bên gọi đặt; không đặt là giữ tới khi nhả. Job theo phút nhả các lần quá hạn, mỗi lần một transaction. Xác nhận tới trước job thì vẫn được, dù quá hạn vài giây: hàng còn đang giữ cho chính nó; ai khoá trước thì thắng, bên kia thấy lần giữ đã đóng.
@@ -2370,7 +2371,9 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để l�
 ### Điều chỉnh, kiểm kê, chuyển kho
 
 - Xuất, điều chỉnh giảm, kiểm kê thiếu mà chạm vào hàng đang giữ cho đơn: 409, trừ khi nói rõ `take_held: true` (hàng vỡ, mất là chuyện có thật). Khi đó số bán được âm và đơn sẽ báo thiếu lúc trừ. Có sẵn thì không bao giờ xuống dưới 0.
-- **Kiểm kê:** chênh lệch = số đếm − số sổ LÚC ĐẾM dòng đó, cộng vào số hiện tại lúc chốt: bán hàng giữa lúc đếm và lúc chốt không làm sai.
+- **Kiểm kê:** chênh lệch = số đếm − số sổ LÚC ĐẾM dòng đó, cộng vào số hiện tại lúc chốt: bán hàng giữa lúc đếm và lúc chốt không làm sai. Nhưng lô đã được kiểm kê hay điều chỉnh tay SAU lúc đếm
+  thì dòng đó là 409 `inventory.corrected_since_counted`, phải đếm lại: không biết hai lần sửa có phải cùng một chỗ lệch hay không, đoán thì có thể trừ hai lần. File kiểm kê cũng vậy, nhờ cột `sequence` (số thứ tự sổ lúc
+  xuất): nhập lại cùng file không trừ hai lần.
 - **Chuyển kho hai bước:** gửi là trừ ở kho đi; hàng nằm ở phiếu (đang đi đường) tới khi kho đến nhận. Nhận thiếu thì phần thiếu ghi ở phiếu, không vào kho nào. Huỷ là hàng về kho đi. "Đang tới" của một kho tính từ phiếu, không giữ số riêng.
   Gửi được tới kho mình thấy hay kho ở nút trên (cửa hàng trả hàng về kho tổng).
 

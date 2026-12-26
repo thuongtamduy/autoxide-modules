@@ -12,7 +12,7 @@ use catalog::api::{ShelfLife, VariantInfo};
 use modules_money::Money;
 use uuid::Uuid;
 
-use crate::book::{Book, Delta, LotFacts, Paper, QUANTITY_MAX, Slot, Who};
+use crate::book::{Book, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
 use crate::entity::{Movement, Warehouse, kind};
 use crate::errors::{refuse, text};
 use crate::events::{MovementPosted, MovementSnapshot};
@@ -351,14 +351,17 @@ impl InventoryService {
         let variants = input.lines.iter().map(|line| line.variant_id).collect();
         let houses = std::slice::from_ref(house);
         // Chỉ phiếu làm tăng tồn mới lập dòng tồn mới; xuất thứ chưa từng có thì báo thiếu.
-        let grows = input.lines.iter().any(|line| kind != kind::ISSUE && line.quantity > 0);
-        let create: fn(&Warehouse) -> bool = if grows { |_| true } else { |_| false };
+        let grows = |line: &MovementLine| kind != kind::ISSUE && line.quantity > 0;
+        let missing = if input.lines.iter().any(grows) { Missing::Create } else { Missing::Skip };
         let mut book =
-            Book::open(transaction, tenant, &self.outbox, who, houses, &variants, create).await?;
-        for (at, line) in input.lines.iter().enumerate() {
+            Book::open(transaction, tenant, &self.outbox, who, houses, &variants, missing).await?;
+        // Dòng tăng trước dòng giảm: chuyển số từ lô này sang lô kia không bị báo là chạm vào hàng của đơn, dù viết theo thứ tự nào.
+        let (more, less): (Vec<_>, Vec<_>) =
+            input.lines.iter().enumerate().partition(|(_, line)| grows(line));
+        for (at, line) in more.into_iter().chain(less) {
             let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };
             let lot = line.lot.as_ref();
-            if kind != kind::ISSUE && line.quantity > 0 {
+            if grows(line) {
                 let info = goods.stocked(line.variant_id)?;
                 let (lot_field, day) =
                     (format!("lines.{at}.lot"), format!("lines.{at}.lot.expires_on"));
@@ -372,19 +375,37 @@ impl InventoryService {
                 book.take(slot, lot_id, quantity, input.take_held, &paper)?;
             }
         }
-        transaction.insert(movement.clone()).exec().await?;
+        self.record_movement(transaction, tenant, who, movement.clone(), input.lines.len()).await?;
+        book.close().await?;
+        Ok(movement)
+    }
+
+    /// Ghi phiếu và event của nó. `false`: khoá của phiếu đã có phiếu khác dùng, không ghi gì.
+    pub(crate) async fn record_movement(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        who: &Who,
+        movement: Movement,
+        lines: usize,
+    ) -> Result<bool, Error> {
         let event = MovementPosted(MovementSnapshot {
             id: movement.id,
             org_id: movement.org_id,
             warehouse_id: movement.warehouse_id,
             kind: movement.kind.clone(),
             reason: movement.reason.clone(),
-            lines: i64::try_from(input.lines.len()).unwrap_or(i64::MAX),
+            lines: i64::try_from(lines).unwrap_or(i64::MAX),
         });
         let subject = Some(format!("inventory.movement:{}", movement.id));
+        // Phiếu không có khoá (`NULL`) thì không bao giờ trùng.
+        let target = [Movement::TENANT_ID.key(), Movement::KEY.key()];
+        let insert = transaction.insert(movement).on_conflict_do_nothing(target);
+        if insert.exec().await? == 0 {
+            return Ok(false);
+        }
         self.outbox.record(transaction, tenant, who.actor, subject, &event).await?;
-        book.close().await?;
-        Ok(movement)
+        Ok(true)
     }
 
     /// Tồn đầu kỳ: như phiếu nhập, nhưng chỉ cho lô chưa có dòng sổ nào ở kho đó. Nhờ vậy nhập lại cùng một file không cộng hai lần.
@@ -403,7 +424,7 @@ impl InventoryService {
         let variants = BTreeSet::from([line.variant_id]);
         let houses = std::slice::from_ref(house);
         let mut book =
-            Book::open(transaction, tenant, &self.outbox, &who, houses, &variants, |_| true)
+            Book::open(transaction, tenant, &self.outbox, &who, houses, &variants, Missing::Create)
                 .await?;
         let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };
         let code = line.lot.as_ref().map(|lot| lot.code.as_str()).unwrap_or_default();
@@ -432,7 +453,7 @@ impl InventoryService {
         };
         let lot_id = incoming(&mut book, slot, info, line.lot.as_ref(), LOT_COLUMNS)?;
         book.apply(slot, lot_id, Delta::on_hand(line.quantity), &paper, line.unit_cost)?;
-        transaction.insert(movement).exec().await?;
+        self.record_movement(transaction, tenant, &who, movement, 1).await?;
         book.close().await
     }
 }
@@ -454,6 +475,7 @@ pub(crate) fn movement(
         reference: input.reference.clone(),
         note: input.note.clone(),
         key: None,
+        asked: None,
         created_by: who.user_id,
         created_by_kind: who.kind.clone(),
         created_at: Timestamp::now(),

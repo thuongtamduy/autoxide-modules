@@ -57,6 +57,8 @@ of the column. The codes of `errors`:
 | <a id="inventory.hold_owned"></a>`inventory.hold_owned` | 409 | The hold belongs to an order of this system. | Change the order. |
 | <a id="inventory.goods_not_here"></a>`inventory.goods_not_here` | 409 | The goods were sold before they arrived, or were lost while they were held. Nothing was taken out. | Receive them first, or release the hold. |
 | <a id="inventory.returned_too_much"></a>`inventory.returned_too_much` | 409 | More comes back than went out, earlier returns included. | Check the numbers. |
+| <a id="inventory.return_key_reused"></a>`inventory.return_key_reused` | 409 | The key was already used for a return of another hold, or of other goods. Nothing came back. | Use a new key. |
+| <a id="inventory.corrected_since_counted"></a>`inventory.corrected_since_counted` | 409 | Another stock count, a correction by hand or the same file already changed the stock of a counted line. | Count that line again; in a file, export it again. |
 | <a id="inventory.transfer_closed"></a>`inventory.transfer_closed` | 409 | The transfer was already received or cancelled. | Read it again. |
 | <a id="inventory.count_closed"></a>`inventory.count_closed` | 409 | The stock count was already posted or cancelled. | Start another. |
 | <a id="inventory.count_empty"></a>`inventory.count_empty` | 409 | Nothing was counted. | Record lines first, or cancel it. |

@@ -16,7 +16,7 @@ use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
-/// Most variants per question; more is the error `inventory.too_many_ids`.
+/// Most variants per question; more is a validation error on `variant_ids`.
 pub const MAX_IDS: usize = 500;
 /// Most lines of a hold or a return.
 pub const MAX_LINES: usize = 200;
@@ -285,7 +285,8 @@ pub struct HoldLine {
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct ReturnRequest<'a> {
-    /// A key of this return, in the form of [`HoldRequest::key`]: one return per key.
+    /// A key of this return, in the form of [`HoldRequest::key`]: one return per key. The same key with the same goods again changes nothing;
+    /// with others it is the error `inventory.return_key_reused`.
     pub key: &'a str,
     /// The key of the hold that took them out.
     pub hold_key: &'a str,

@@ -35,6 +35,8 @@
   "field:must say why when the reason is `other`": "phải ghi rõ vì sao khi lý do là `other`",
   "field:only {available} can be sold": "chỉ còn bán được {available}",
   "inventory.bundle_empty": "Combo `{id}` chưa có món nào nên không có gì để giữ.",
+  "inventory.corrected_since_counted": "Tồn của `{sku}` (lô `{lot}`) đã được sửa sau lúc đếm; hãy đếm lại.",
+  "inventory.return_key_reused": "Khoá `{key}` đã dùng cho lần hoàn khác; hãy dùng khoá mới.",
   "inventory.count_closed": "Phiếu kiểm kê đã đóng: đang ở trạng thái `{status}`.",
   "inventory.count_empty": "Chưa đếm dòng nào nên không có gì để chốt.",
   "inventory.count_full": "Một phiếu kiểm kê có tối đa {max} dòng; hãy chốt phiếu này rồi mở phiếu khác.",

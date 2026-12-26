@@ -54,6 +54,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** `catalog` giữ phần xuất của mình (`transfers/export.rs`, `files.rs`), `content` giữ `sheets/export.rs`; chuyển hẳn sang khung của core khi có bộ lọc, không chạy hai đường.
 - **Ngày ghi / báo điều phối:** 24/12/2026
 
+### Hỏi một lần nhiều đơn vị có đang khoá không
+
+- **Cần gì:** `OrgTree::ensure_writable_unlocked` cho nhiều nút trong một câu truy vấn, vd `OrgTree::writable_of(db, tenant, &[OrgId]) -> HashSet<OrgId>` (nút có mọi nút trên đều đang mở).
+- **Vì sao chung:** module nào gom dữ liệu của nhiều đơn vị cho một câu trả lời cũng phải bỏ đơn vị đang khoá; không thuộc ngành nào; `OrgTree::ancestors_of` đã làm vậy cho nút trên.
+- **Module dùng:** `inventory` (ngay: kho nào bán được); `orders` (sau).
+- **Tạm thời trong module:** hỏi từng nút có kho (`warehouses.rs`, `usable_from`): số câu theo số đơn vị có kho phục vụ, không theo số hàng.
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
 ### Dựng lại người làm từ event, giữ dấu MCP
 
 - **Cần gì:** dựng `Principal` không quyền từ `&Actor` (`user_id`, API key, đường vào, loại, `via_mcp`), vd `Principal::from_event(&Actor)`; hay `Attachments::detach` nhận `Actor` như `RecordFiles` đã nhận.

@@ -13,7 +13,7 @@ use modules_common::scope;
 use uuid::Uuid;
 
 use crate::availability::expired_of;
-use crate::book::{Book, TOTAL_MAX, Who, today};
+use crate::book::{Book, Missing, TOTAL_MAX, Who, today};
 use crate::entity::{Entry, Lot, Stock, TransferLine};
 use crate::errors::refuse;
 use crate::events::{StockSettingsChanged, StockSettingsSnapshot};
@@ -192,9 +192,16 @@ impl InventoryService {
             let variants = BTreeSet::from([variant_id]);
             let houses = std::slice::from_ref(&house);
             // Chỉ để lập và khoá dòng; đóng ngay, rồi mở lại sau khi đổi để mức tồn tính theo ngưỡng mới.
-            let book =
-                Book::open(&transaction, tenant, &self.outbox, who, houses, &variants, |_| true)
-                    .await?;
+            let book = Book::open(
+                &transaction,
+                tenant,
+                &self.outbox,
+                who,
+                houses,
+                &variants,
+                Missing::Create,
+            )
+            .await?;
             book.close().await?;
             let find = transaction.find::<Stock>().filter(Stock::WAREHOUSE_ID.eq(house.id));
             let before = find.filter(Stock::VARIANT_ID.eq(variant_id)).for_update().one().await?;

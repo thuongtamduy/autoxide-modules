@@ -20,7 +20,7 @@ use modules_common::caller;
 use modules_money::Money;
 use uuid::Uuid;
 
-use crate::entity::{Entry, Lot, Stock, Warehouse, level};
+use crate::entity::{Entry, Lot, Stock, Warehouse, kind, level};
 use crate::errors::{held_for_orders, not_on_hand, too_large};
 use crate::events::{StockBack, StockChanged, StockLow, StockOut, StockSnapshot};
 
@@ -126,6 +126,29 @@ pub(crate) fn level_of(available: i64, threshold: Option<i64>) -> &'static str {
     }
 }
 
+/// Dòng tồn nào chưa có thì [`Book::open`] lập (số 0); còn lại thì bỏ qua dòng chưa có.
+#[derive(Clone, Copy)]
+pub(crate) enum Missing<'s> {
+    Create,
+    /// Chỉ ở kho cho đặt trước: nó bán được cả thứ chưa từng nhập.
+    CreateForBackorder,
+    CreateOnly(&'s BTreeSet<Slot>),
+    Skip,
+}
+
+impl Missing<'_> {
+    fn creates(self, house: &Warehouse, variant_id: Uuid) -> bool {
+        match self {
+            Missing::Create => true,
+            Missing::CreateForBackorder => house.allow_backorder,
+            Missing::CreateOnly(slots) => {
+                slots.contains(&Slot { variant_id, warehouse_id: house.id })
+            }
+            Missing::Skip => false,
+        }
+    }
+}
+
 pub(crate) struct Book<'a> {
     transaction: &'a TenantTx,
     tenant: &'a TenantContext,
@@ -138,8 +161,7 @@ pub(crate) struct Book<'a> {
 }
 
 impl<'a> Book<'a> {
-    /// Khoá dòng tồn của mọi biến thể trong `variants` ở mọi kho trong `warehouses`. Kho mà `create` nhận thì dòng chưa có được lập (số 0);
-    /// kho khác thì bỏ qua dòng chưa có.
+    /// Khoá dòng tồn của mọi biến thể trong `variants` ở mọi kho trong `warehouses`.
     pub(crate) async fn open(
         transaction: &'a TenantTx,
         tenant: &'a TenantContext,
@@ -147,16 +169,17 @@ impl<'a> Book<'a> {
         who: &'a Who,
         warehouses: &[Warehouse],
         variants: &BTreeSet<Uuid>,
-        create: fn(&Warehouse) -> bool,
+        missing: Missing<'_>,
     ) -> Result<Self, Error> {
         let now = Timestamp::now();
         let houses: BTreeMap<Uuid, &Warehouse> =
             warehouses.iter().map(|house| (house.id, house)).collect();
         // Lập TRƯỚC khi khoá dòng nào, theo một thứ tự cố định: hai lệnh cùng lập thì lệnh sau chờ lệnh trước, không chờ vòng tròn.
-        let made = houses.values().filter(|house| create(house));
-        let rows = made
-            .flat_map(|house| variants.iter().map(|variant| empty(tenant, house, *variant, now)));
-        let rows: Vec<Stock> = rows.collect();
+        let mut rows = Vec::new();
+        for house in houses.values() {
+            let made = variants.iter().filter(|variant| missing.creates(house, **variant));
+            rows.extend(made.map(|variant| empty(tenant, house, *variant, now)));
+        }
         let target = [Stock::TENANT_ID.key(), Stock::WAREHOUSE_ID.key(), Stock::VARIANT_ID.key()];
         transaction.insert_many(rows).on_conflict_do_nothing(target).exec().await?;
         let find = transaction.find::<Stock>();
@@ -245,9 +268,9 @@ impl<'a> Book<'a> {
         self.shelves.get(&slot)?.lots.iter().find(|lot| lot.id == lot_id)
     }
 
-    /// Lô mang mã `code`, nếu đã có.
+    /// Lô mang mã `code`, nếu đã có. Chỗ của hàng đặt trước không phải là lô.
     pub(crate) fn lot_by_code(&self, slot: Slot, code: &str) -> Option<&Lot> {
-        self.shelves.get(&slot)?.lots.iter().find(|lot| lot.code == code)
+        self.shelves.get(&slot)?.lots.iter().find(|lot| !lot.promise && lot.code == code)
     }
 
     fn shelf(&mut self, slot: Slot) -> Result<&mut Shelf, Error> {
@@ -258,9 +281,7 @@ impl<'a> Book<'a> {
 
     /// Lô `facts` của dòng tồn; chưa có thì lập. Một mã lô chỉ có một ngày sản xuất và một hạn dùng.
     pub(crate) fn lot_for(&mut self, slot: Slot, facts: &LotFacts) -> Result<Uuid, Error> {
-        let (tenant_id, now) = (TenantKey::new(self.tenant.id()), self.now);
-        let shelf = self.shelf(slot)?;
-        if let Some(lot) = shelf.lots.iter().find(|lot| lot.code == facts.code) {
+        if let Some(lot) = self.lot_by_code(slot, &facts.code) {
             let differs = |known: Option<Date>, said: Option<Date>| said.is_some() && said != known;
             if differs(lot.manufactured_on, facts.manufactured_on)
                 || differs(lot.expires_on, facts.expires_on)
@@ -273,6 +294,18 @@ impl<'a> Book<'a> {
             }
             return Ok(lot.id);
         }
+        self.new_lot(slot, facts, false)
+    }
+
+    /// Chỗ ghi hàng đặt trước của dòng tồn.
+    pub(crate) fn promise(&mut self, slot: Slot) -> Result<Uuid, Error> {
+        let known = self.shelf(slot)?.lots.iter().find(|lot| lot.promise).map(|lot| lot.id);
+        known.map_or_else(|| self.new_lot(slot, &LotFacts::default(), true), Ok)
+    }
+
+    fn new_lot(&mut self, slot: Slot, facts: &LotFacts, promise: bool) -> Result<Uuid, Error> {
+        let (tenant_id, now) = (TenantKey::new(self.tenant.id()), self.now);
+        let shelf = self.shelf(slot)?;
         let lot = Lot {
             id: Uuid::now_v7(),
             tenant_id,
@@ -286,6 +319,8 @@ impl<'a> Book<'a> {
             expires_on: facts.expires_on,
             on_hand: 0,
             reserved: 0,
+            promise,
+            corrected: 0,
             told: 0,
             created_at: now,
         };
@@ -348,6 +383,9 @@ impl<'a> Book<'a> {
         let reserved = lot.reserved.checked_add(change.reserved).ok_or_else(too_large)?;
         let total = shelf.stock.on_hand.checked_add(change.on_hand).ok_or_else(too_large)?;
         let held = shelf.stock.reserved.checked_add(change.reserved).ok_or_else(too_large)?;
+        if lot.promise && change.on_hand != 0 {
+            return Err(Error::internal("goods were put where only promises are kept"));
+        }
         if on_hand < 0 || total < 0 {
             return Err(not_on_hand(slot.variant_id));
         }
@@ -360,6 +398,9 @@ impl<'a> Book<'a> {
         (lot.on_hand, lot.reserved) = (on_hand, reserved);
         (shelf.stock.on_hand, shelf.stock.reserved) = (total, held);
         shelf.stock.sequence += 1;
+        if matches!(paper.kind, kind::COUNT | kind::ADJUSTMENT) {
+            lot.corrected = shelf.stock.sequence;
+        }
         shelf.changed.insert(lot_id);
         self.entries.push(Entry {
             id: Uuid::now_v7(),
@@ -461,6 +502,7 @@ impl<'a> Book<'a> {
                     .update::<Lot>()
                     .set(Lot::ON_HAND, lot.on_hand)
                     .set(Lot::RESERVED, lot.reserved)
+                    .set(Lot::CORRECTED, lot.corrected)
                     .filter(Lot::ID.eq(lot.id))
                     .exec()
                     .await?;

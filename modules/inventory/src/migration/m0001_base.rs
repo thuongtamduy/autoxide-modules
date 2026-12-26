@@ -87,7 +87,7 @@ const INDEXES: &[(&str, &str, &[&str])] = &[
 const UNIQUE: &[(&str, &str, &[&str])] = &[
     ("inventory_warehouse", "inventory_warehouse_code_unique", &["tenant_id", "code"]),
     ("inventory_stock", "inventory_stock_unique", &["tenant_id", "warehouse_id", "variant_id"]),
-    ("inventory_lot", "inventory_lot_unique", &["tenant_id", "stock_id", "code"]),
+    ("inventory_lot", "inventory_lot_unique", &["tenant_id", "stock_id", "code", "promise"]),
     ("inventory_entry", "inventory_entry_sequence_unique", &["tenant_id", "stock_id", "sequence"]),
     ("inventory_movement", "inventory_movement_key_unique", &["tenant_id", "key"]),
     ("inventory_reservation", "inventory_reservation_key_unique", &["tenant_id", "key"]),
@@ -203,6 +203,8 @@ fn lot() -> Table {
         .column(schema::date_null("expires_on"))
         .column(quantity("on_hand"))
         .column(quantity("reserved"))
+        .column(schema::boolean("promise"))
+        .column(quantity("corrected"))
         .column(schema::integer("told"))
         .column(schema::text("search_text"))
         .column(schema::timestamp_with_time_zone("created_at"))
@@ -239,7 +241,8 @@ fn movement() -> Table {
             .column(schema::string_len("reason", 32))
             .column(schema::string_len_null("reference", 100))
             .column(schema::string_len_null("note", 500))
-            .column(schema::string_len_null("key", 100)),
+            .column(schema::string_len_null("key", 100))
+            .column(schema::text_null("asked")),
     )
 }
 
@@ -325,4 +328,5 @@ fn count_line() -> Table {
         .column(schema::date_null("expires_on"))
         .column(quantity("counted"))
         .column(quantity("expected"))
+        .column(quantity("sequence"))
 }

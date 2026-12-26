@@ -2,10 +2,11 @@
 //! lại không ghi trùng. Ở đây chỉ kiểm và ghi một dòng, bằng cùng service với REST.
 //!
 //! - `inventory.opening_stock`: tồn đầu kỳ. Lô đã có sổ thì dòng bị từ chối, nên nhập lại cùng file không cộng hai lần.
-//! - `inventory.stock_count`: kiểm kê. File xuất `inventory.stock` có sẵn các cột của nó: điền cột `counted` rồi nhập lại.
+//! - `inventory.stock_count`: kiểm kê. File xuất `inventory.stock` có sẵn các cột của nó: điền cột `counted` rồi nhập lại. Nhập
+//!   hai lần không trừ hai lần: lô đã được sửa số sau dòng sổ `sequence` thì dòng bị từ chối.
 //! - `inventory.ledger`: chỉ xuất. Khung xuất chưa có bộ lọc (`docs/CORE-REQUESTS.md`), nên file là mọi dòng người đó được xem.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use autoxide_kernel::access::ScopedPermission;
@@ -23,8 +24,9 @@ use catalog::api::VariantInfo;
 use modules_money::Money;
 use uuid::Uuid;
 
+use crate::book::{Book, Missing, Slot, Who};
 use crate::counts::{CountLineInput, check_counted};
-use crate::entity::{Lot, Warehouse};
+use crate::entity::{Lot, Stock, Warehouse};
 use crate::errors::{refuse, text};
 use crate::goods::Goods;
 use crate::movements::{LotInput, MovementLine, REFERENCE_MAX, check_lot, check_quantity};
@@ -49,7 +51,7 @@ const OPENING_COLUMNS: [ImportColumn; 9] = [
     ImportColumn::text("reference", "Number of a document elsewhere.").max_length(100),
 ];
 
-const COUNT_COLUMNS: [ImportColumn; 8] = [
+const COUNT_COLUMNS: [ImportColumn; 9] = [
     ImportColumn::text("warehouse", "Code of the warehouse.").required().max_length(32),
     ImportColumn::text("sku", "SKU of the variant.").required().max_length(100),
     ImportColumn::text("lot", "Number of the lot, when the variant is tracked by lot.")
@@ -68,6 +70,11 @@ const COUNT_COLUMNS: [ImportColumn; 8] = [
         "expected",
         ColumnKind::Integer,
         "What the ledger said when you counted, as in the exported file: goods sold since then are then not taken for lost. Empty: the stock when the row is written.",
+    ),
+    ImportColumn::new(
+        "sequence",
+        ColumnKind::Integer,
+        "As in the exported file; required with `expected`. A row whose stock was corrected since then is refused, so importing a file twice corrects nothing twice.",
     ),
     ImportColumn::new(
         "counted",
@@ -91,7 +98,7 @@ pub(crate) const STOCK_COUNT: Importer = Importer::new(
     &COUNT_COLUMNS,
 );
 
-const STOCK_EXPORT_COLUMNS: [ExportColumn; 9] = [
+const STOCK_EXPORT_COLUMNS: [ExportColumn; 10] = [
     ExportColumn::text("warehouse", "Code of the warehouse."),
     ExportColumn::text("sku", "SKU of the variant; empty when it is no longer in the catalog."),
     ExportColumn::text("name", "Name of the product and the options of the variant."),
@@ -102,6 +109,11 @@ const STOCK_EXPORT_COLUMNS: [ExportColumn; 9] = [
         "expected",
         ColumnKind::Integer,
         "How many are in the warehouse, by the ledger.",
+    ),
+    ExportColumn::new(
+        "sequence",
+        ColumnKind::Integer,
+        "Last line of the ledger these numbers include. Leave it as it is when you import the file.",
     ),
     ExportColumn::new("reserved", ColumnKind::Integer, "How many of them are held for orders."),
     ExportColumn::new(
@@ -252,6 +264,28 @@ fn lot_cells(
     (lot, text("reference", reference, REFERENCE_MAX, problems))
 }
 
+/// Khoá trước mọi kho, mọi dòng tồn của một lượt ghi, theo đúng thứ tự của các lệnh khác: khoá dần theo thứ tự dòng trong file thì có thể chờ vòng
+/// tròn với một đơn đang giữ hàng.
+async fn lock(
+    service: &InventoryService,
+    context: &ImportContext,
+    transaction: &TenantTx,
+    places: impl Iterator<Item = &Place> + Send,
+) -> Result<(), Error> {
+    let slots = places
+        .map(|place| Slot { variant_id: place.info.id, warehouse_id: place.warehouse_id })
+        .collect::<BTreeSet<Slot>>();
+    let mut houses = Vec::new();
+    for id in slots.iter().map(|slot| slot.warehouse_id).collect::<BTreeSet<Uuid>>() {
+        houses.push(house_for(transaction, context.principal(), &INVENTORY_ADJUST, id).await?);
+    }
+    let variants = slots.iter().map(|slot| slot.variant_id).collect();
+    let (who, missing) = (Who::of(context.principal()), Missing::CreateOnly(&slots));
+    let (tenant, outbox) = (context.tenant(), &service.outbox);
+    // Chỉ cần khoá; khoá còn tới hết transaction dù `Book` này bỏ đi.
+    Book::open(transaction, tenant, outbox, &who, &houses, &variants, missing).await.map(drop)
+}
+
 struct OpeningImport(Arc<InventoryService>);
 
 #[derive(Clone)]
@@ -323,6 +357,8 @@ impl ImportHandler for OpeningImport {
         transaction: &TenantTx,
         rows: Vec<OpeningRow>,
     ) -> Result<(), Error> {
+        let places = rows.iter().map(|row| &row.place);
+        lock(&self.0, context, transaction, places).await?;
         for row in &rows {
             self.apply(context.tenant(), context, transaction, row).await?;
         }
@@ -337,7 +373,8 @@ pub(crate) struct CountRow {
     place: Place,
     /// `None`: ô `counted` trống, dòng này chưa đếm.
     line: Option<CountLineInput>,
-    expected: Option<i64>,
+    /// Số sổ lúc đếm, và số thứ tự sổ lúc đó.
+    seen: Option<(i64, i64)>,
     reference: Option<String>,
 }
 
@@ -354,7 +391,7 @@ impl CountImport {
             house_for(transaction, principal, &INVENTORY_ADJUST, row.place.warehouse_id).await?;
         let (info, reference) = (&row.place.info, row.reference.clone());
         self.0
-            .count_one(transaction, tenant, principal, &house, info, line, row.expected, reference)
+            .count_one(transaction, tenant, principal, &house, info, line, row.seen, reference)
             .await
     }
 }
@@ -367,6 +404,17 @@ impl ImportHandler for CountImport {
         let mut problems = Vec::new();
         let (lot, reference) = lot_cells(row, &mut problems);
         let (expected, counted) = (row.integer("expected"), row.integer("counted"));
+        let sequence = row.integer("sequence");
+        if sequence.is_some_and(|sequence| sequence < 0) {
+            problems.push(FieldError::new("sequence", "range", "must be as in the exported file"));
+        }
+        if expected.is_some() && sequence.is_none() && counted.is_some() {
+            problems.push(FieldError::new(
+                "sequence",
+                "required",
+                "must be given with `expected`, as in the exported file",
+            ));
+        }
         for (column, number) in [("expected", expected), ("counted", counted)] {
             if let Some(number) = number {
                 check_counted(column, number, &mut problems);
@@ -376,7 +424,7 @@ impl ImportHandler for CountImport {
         let place = self.0.place(context, row).await?;
         let variant_id = place.info.id;
         let line = counted.map(|counted| CountLineInput { variant_id, lot, counted });
-        let row = CountRow { place, line, expected, reference };
+        let row = CountRow { place, line, seen: expected.zip(sequence), reference };
         if context.dry_run() {
             let transaction = context.tenant().db().begin_write().await?;
             let tried = self.apply(context, &transaction, &row).await;
@@ -392,6 +440,8 @@ impl ImportHandler for CountImport {
         transaction: &TenantTx,
         rows: Vec<CountRow>,
     ) -> Result<(), Error> {
+        let places = rows.iter().filter(|row| row.line.is_some()).map(|row| &row.place);
+        lock(&self.0, context, transaction, places).await?;
         for row in &rows {
             self.apply(context, transaction, row).await?;
         }
@@ -422,7 +472,17 @@ impl ExportHandler for StockExport {
         let no_owner: Option<Col<Lot, Uuid>> = None;
         let allowed = principal.scope(&INVENTORY_READ, Lot::ORG_ID, no_owner)?;
         let read = tenant.db().read_latest();
-        let lots = read.find::<Lot>().filter(allowed).page(Lot::ID, page).await?;
+        let find = read.find::<Lot>().filter(allowed).filter(Lot::PROMISE.eq(false));
+        let mut lots = find.page(Lot::ID, page).await?;
+        let find = read.find::<Stock>();
+        let find = find.filter(Stock::ID.is_in(lots.data.iter().map(|lot| lot.stock_id)));
+        let sequences = find.select((Stock::ID, Stock::SEQUENCE)).all().await?;
+        let sequences: HashMap<Uuid, i64> = sequences.into_iter().collect();
+        // Đọc lại số SAU số thứ tự: lần sửa số chen vào giữa thì có số thứ tự lớn hơn, và lúc nhập lại dòng đó bị từ chối thay vì trừ hai lần.
+        let find = read.find::<Lot>().filter(Lot::ID.is_in(lots.data.iter().map(|lot| lot.id)));
+        let mut latest: HashMap<Uuid, Lot> =
+            find.all().await?.into_iter().map(|lot| (lot.id, lot)).collect();
+        lots.data = lots.data.into_iter().filter_map(|lot| latest.remove(&lot.id)).collect();
         let goods = lots.data.iter().map(|lot| lot.variant_id);
         let goods = Goods::load(self.0.catalog.as_ref(), tenant, goods).await?;
         let codes = codes(tenant, lots.data.iter().map(|lot| lot.warehouse_id)).await?;
@@ -437,6 +497,7 @@ impl ExportHandler for StockExport {
                 .with("manufactured_on", lot.manufactured_on)
                 .with("expires_on", lot.expires_on)
                 .with("expected", lot.on_hand)
+                .with("sequence", sequences.get(&lot.stock_id).copied())
                 .with("reserved", lot.reserved)
         }))
     }

@@ -95,9 +95,28 @@ where
     D: Executor + Handle<Access = InTenant> + Queries,
 {
     let chain = scope::chain(db, tenant, org).await?;
+    usable_from(db, tenant, org, &chain).await
+}
+
+/// Kho `house` có phục vụ nút `org` không; `chain`: nút đó và các nút trên nó. Cùng luật với câu truy vấn ở [`usable_from`].
+fn serves_unit(house: &Warehouse, org: Uuid, chain: &[Uuid]) -> bool {
+    house.org_id == org
+        || house.serves == serves::EVERYONE
+        || (house.serves == serves::UNITS_BELOW && chain.contains(&house.org_id))
+}
+
+async fn usable_from<D>(
+    db: &D,
+    tenant: &TenantContext,
+    org: Uuid,
+    chain: &[Uuid],
+) -> Result<Vec<Warehouse>, Error>
+where
+    D: Executor + Handle<Access = InTenant> + Queries,
+{
     let below = Cond::all()
         .with(Warehouse::SERVES.eq(serves::UNITS_BELOW.to_owned()))
-        .with(Warehouse::ORG_ID.is_in(chain));
+        .with(Warehouse::ORG_ID.is_in(chain.iter().copied()));
     let from = Cond::any()
         .with(Warehouse::ORG_ID.eq(org))
         .with(below)
@@ -121,17 +140,18 @@ where
     Ok(houses)
 }
 
-/// Như [`usable`], trong transaction ghi: giữ khoá chia sẻ các kho đó, bỏ kho vừa bị tắt hay xoá.
+/// Như [`usable`], trong transaction ghi: giữ khoá chia sẻ các kho đó, bỏ kho vừa bị tắt, bị xoá hay thôi phục vụ nút này.
 pub(crate) async fn usable_locked(
     transaction: &TenantTx,
     tenant: &TenantContext,
     org: Uuid,
 ) -> Result<Vec<Warehouse>, Error> {
-    let houses = usable(transaction, tenant, org).await?;
+    let chain = scope::chain(transaction, tenant, org).await?;
+    let houses = usable_from(transaction, tenant, org, &chain).await?;
     let find = transaction.find::<Warehouse>();
     let find = find.filter(Warehouse::ID.is_in(houses.iter().map(|house| house.id)));
     let mut houses = find.order_asc(Warehouse::ID).for_share().all().await?;
-    houses.retain(|house| house.active);
+    houses.retain(|house| house.active && serves_unit(house, org, &chain));
     houses.sort_by_key(|house| (house.priority, house.id));
     Ok(houses)
 }

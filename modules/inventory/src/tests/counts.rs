@@ -176,3 +176,59 @@ async fn hang_cua_don_va_lo() {
     .await
     .unwrap();
 }
+
+/// Cùng một chỗ lệch không bị trừ hai lần: lô đã được sửa số sau lúc đếm thì phải đếm lại.
+#[tokio::test]
+async fn khong_sua_hai_lan() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        post(&app, receipt(&house, &pan, 10)).await;
+        let (one, two) = (start(&app, &house).await, start(&app, &house).await);
+        for own in [&one, &two] {
+            ok(&app, "ada", "PUT", &format!("{own}/lines"), counted(&[(&pan, 7)])).await;
+        }
+        let done = || Some(json!({}));
+        ok(&app, "ada", "POST", &format!("{one}/post"), done()).await;
+        let stale = (409, "inventory.corrected_since_counted");
+        refused(&app, "ada", "POST", &format!("{two}/post"), done(), stale).await;
+        // Đếm lại thì chốt được; điều chỉnh tay chen vào cũng tính là đã sửa, nhập và bán thì không.
+        ok(&app, "ada", "PUT", &format!("{two}/lines"), counted(&[(&pan, 6)])).await;
+        post(&app, adjustment(&house, &pan, -1)).await;
+        refused(&app, "ada", "POST", &format!("{two}/post"), done(), stale).await;
+        ok(&app, "ada", "PUT", &format!("{two}/lines"), counted(&[(&pan, 5)])).await;
+        post(&app, receipt(&house, &pan, 4)).await;
+        ok(&app, "ada", "POST", &format!("{two}/post"), done()).await;
+        assert_eq!(numbers(&app, &house, &pan).await, (9, 0, 9));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Đặt trước không mở đường cho hàng không lô, không hạn; hàng nằm nhầm lô sửa được dù phần lớn đang giữ; chỉ cần quyền điều chỉnh.
+#[tokio::test]
+async fn lo_rong_va_nham_lo() {
+    TestDatabase::run(async |test| {
+        let app = builder(test).user("dem", 0xde, &["inventory.adjust"]).build().await.unwrap();
+        let house = warehouse(&app, "K1", json!({"allow_backorder": true})).await;
+        let milk = milk(&app, "SUA").await;
+        hold(&app, "orders:early", &[of(&milk, 2)]).await;
+        let own = start(&app, &house).await;
+        let lines = format!("{own}/lines");
+        let answer = refused(&app, "ada", "PUT", &lines, counted(&[(&milk, 7)]), (422, "validation_failed")).await;
+        assert_eq!(problems(&answer), ["lines.0.lot:required"]);
+        orders(&app).release(&app.default_tenant(), Actor::system(), "orders:early").await.unwrap();
+
+        post(&app, lot_receipt(&house, &milk, 10, "L1", "2099-01-01")).await;
+        hold(&app, "orders:1", &[of(&milk, 8)]).await;
+        let line = |lot: &str, day: &str| json!({"variant_id": milk, "counted": 5, "lot": {"code": lot, "expires_on": day}});
+        let body = json!({"lines": [line("L1", "2099-01-01"), line("L2", "2099-02-01")]});
+        ok(&app, "dem", "PUT", &lines, Some(body)).await;
+        ok(&app, "dem", "POST", &format!("{own}/post"), Some(json!({}))).await;
+        assert_eq!(numbers(&app, &house, &milk).await, (10, 8, 2));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

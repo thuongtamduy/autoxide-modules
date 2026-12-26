@@ -12,7 +12,7 @@ use autoxide_kernel::time::Timestamp;
 use modules_common::scope;
 use uuid::Uuid;
 
-use crate::book::{Book, Delta, LotFacts, Paper, Slot, Who};
+use crate::book::{Book, Delta, LotFacts, Missing, Paper, Slot, Who};
 use crate::entity::{Transfer, TransferLine, Warehouse, kind, transfer_status};
 use crate::errors::{refuse, text, transfer_not_found, warehouse_not_found};
 use crate::events::{TransferChanged, TransferSnapshot};
@@ -181,9 +181,16 @@ impl InventoryService {
             };
             let variants = input.lines.iter().map(|line| line.variant_id).collect();
             let houses = std::slice::from_ref(&from);
-            let mut book =
-                Book::open(&transaction, tenant, &self.outbox, who, houses, &variants, |_| false)
-                    .await?;
+            let mut book = Book::open(
+                &transaction,
+                tenant,
+                &self.outbox,
+                who,
+                houses,
+                &variants,
+                Missing::Skip,
+            )
+            .await?;
             let paper = paper(kind::TRANSFER_OUT, reason::TRANSFER, &row);
             let mut gone: BTreeMap<(Uuid, Uuid), i64> = BTreeMap::new();
             for (line, lot) in input.lines.iter().zip(lots) {
@@ -245,9 +252,16 @@ impl InventoryService {
             let house = house.await?.ok_or_else(|| warehouse_not_found(row.to_warehouse_id))?;
             let variants: BTreeSet<Uuid> = lines.iter().map(|line| line.variant_id).collect();
             let houses = std::slice::from_ref(&house);
-            let mut book =
-                Book::open(&transaction, tenant, &self.outbox, who, houses, &variants, |_| true)
-                    .await?;
+            let mut book = Book::open(
+                &transaction,
+                tenant,
+                &self.outbox,
+                who,
+                houses,
+                &variants,
+                Missing::Create,
+            )
+            .await?;
             let paper = paper(kind::TRANSFER_IN, reason::TRANSFER, &row);
             for line in &lines {
                 let quantity = counted.get(&line.id).copied().unwrap_or(line.quantity);
@@ -296,9 +310,16 @@ impl InventoryService {
             let house = house.await?.ok_or_else(|| warehouse_not_found(row.from_warehouse_id))?;
             let variants: BTreeSet<Uuid> = lines.iter().map(|line| line.variant_id).collect();
             let houses = std::slice::from_ref(&house);
-            let mut book =
-                Book::open(&transaction, tenant, &self.outbox, who, houses, &variants, |_| false)
-                    .await?;
+            let mut book = Book::open(
+                &transaction,
+                tenant,
+                &self.outbox,
+                who,
+                houses,
+                &variants,
+                Missing::Skip,
+            )
+            .await?;
             let paper = paper(kind::TRANSFER_IN, reason::TRANSFER_CANCELLED, &row);
             for line in &lines {
                 let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };

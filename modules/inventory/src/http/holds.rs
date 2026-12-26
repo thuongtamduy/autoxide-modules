@@ -47,7 +47,7 @@ fn quantities(lines: Vec<HoldLineRequest>) -> Vec<Quantity> {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateHoldRequest {
     /// Your own key of the order, at most 96 letters, digits, `-`, `_`, `.` and `:`. The same key with the same lines answers the hold that is
-    /// there and holds nothing more.
+    /// there and holds nothing more. Keys are shared by all units of the tenant: start yours with something of your shop.
     #[schema(example = "pos-0041")]
     key: String,
     /// The unit that sells; omitted: your only unit.
@@ -88,7 +88,7 @@ pub(crate) struct KeepHoldRequest {
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReturnHoldRequest {
-    /// Your own key of this return: the same key again changes nothing.
+    /// Your own key of this return: the same key with the same goods again changes nothing. Shared by all units, as the key of a hold.
     #[schema(example = "pos-0041-return-1")]
     key: String,
     /// Variants as in the `lines` of the hold: what a bundle contains, not the bundle.
@@ -345,7 +345,7 @@ async fn commit_hold(
     responses(
         (status = 200, description = "The hold, with how many came back.", body = Data<HoldResponse>),
         (status = 404, description = "No hold (`inventory.hold_not_found`) or warehouse (`inventory.warehouse_not_found`) with this id.", body = Problem),
-        (status = 409, description = "The goods never left (`inventory.hold_not_committed`), more comes back than went out (`inventory.returned_too_much`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
+        (status = 409, description = "The goods never left (`inventory.hold_not_committed`), more comes back than went out (`inventory.returned_too_much`), the key was used for another return (`inventory.return_key_reused`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]

@@ -107,8 +107,13 @@ pub(crate) struct Lot {
     /// Ngày cuối còn bán được.
     pub expires_on: Option<Date>,
     pub on_hand: i64,
-    /// Ở lô rỗng có thể lớn hơn `on_hand`: hàng đặt trước chưa biết sẽ lấy lô nào.
+    /// Lớn hơn `on_hand` khi hàng đang giữ bị mất, hỏng.
     pub reserved: i64,
+    /// Chỗ ghi hàng ĐẶT TRƯỚC, chưa biết sẽ lấy lô nào: không bao giờ có hàng (`on_hand` luôn 0). Tách khỏi lô thật để đơn đặt trước không lấy được
+    /// hàng đã giữ cho đơn khác.
+    pub promise: bool,
+    /// `Stock::sequence` của lần kiểm kê hay điều chỉnh tay gần nhất của lô; 0: chưa có. Số đếm có từ trước lần đó thì không dùng được nữa.
+    pub corrected: i64,
     /// Đã báo tới đâu: 0 chưa, 1 sắp hết hạn, 2 đã hết hạn (`daily.rs`).
     pub told: i32,
     /// `word_key` của mã lô.
@@ -167,6 +172,8 @@ pub(crate) struct Movement {
     pub note: Option<String>,
     /// Khoá chống ghi hai lần của lệnh hoàn; `None`: phiếu do người lập (REST có `Idempotency-Key`).
     pub key: Option<String>,
+    /// Lệnh hoàn đã xin gì (JSON), để biết lệnh gọi lại cùng khoá có đúng là lệnh cũ không.
+    pub asked: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_by_kind: String,
     pub created_at: Timestamp,
@@ -316,4 +323,6 @@ pub(crate) struct CountLine {
     pub counted: i64,
     /// Số sổ của lô lúc ghi số đếm này.
     pub expected: i64,
+    /// `Stock::sequence` lúc đó; 0: chưa có dòng tồn.
+    pub sequence: i64,
 }
