@@ -23,10 +23,10 @@ fn line(parts: Vec<Draft>) -> DraftLine {
 }
 
 /// Số giả ngẫu nhiên cố định theo hạt giống: hỏng ở đâu thì chạy lại ra đúng chỗ đó.
-struct Dice(u64);
+pub(super) struct Dice(pub(super) u64);
 
 impl Dice {
-    fn roll(&mut self, below: i64) -> i64 {
+    pub(super) fn roll(&mut self, below: i64) -> i64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -36,7 +36,7 @@ impl Dice {
 
 #[test]
 fn vi_du_tinh_tay() {
-    // Ba dòng 8%, một dòng 10%, phí giao 8%, giảm 10%: tính tay từng bước.
+    // Hai dòng 8%, một dòng 10%, phí giao 8%, giảm 18.333 đ: tính tay từng bước.
     let lines = [
         line(vec![draft(100_000, REDUCED)]),
         line(vec![draft(33_333, REDUCED)]),

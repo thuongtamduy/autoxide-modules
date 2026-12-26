@@ -16,6 +16,7 @@ mod overview;
 mod plugs;
 mod privacy;
 mod races;
+mod random;
 mod recovery;
 mod relocation;
 mod returns;
