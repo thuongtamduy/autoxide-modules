@@ -188,8 +188,7 @@ impl OrderService {
                         // Kho đã tự nhả trước khi đơn kịp gia hạn: giữ lại bằng khoá mới.
                         Err(error) if is_gone(&error) => {
                             // Lần giữ đã TRỪ kho: một lệnh giao cùng lúc đã xuất hàng của đơn này. Làm nốt việc giao, không giữ thêm.
-                            let seen = self.inventory.find_hold(tenant, key).await?;
-                            if seen.is_some_and(|hold| hold.status == HoldStatus::Committed) {
+                            if self.went_out(tenant, &order).await? {
                                 self.stock_moved(tenant, &order, stock::TO_COMMIT, attempt).await?;
                                 continue;
                             }
@@ -303,6 +302,17 @@ impl OrderService {
                 tracing::warn!(code = error.code(), order = %order.id, "an old hold of an order is let go later");
             }
         }
+    }
+
+    /// Kho đã xuất hàng theo lần giữ hiện tại của đơn.
+    pub(crate) async fn went_out(
+        &self,
+        tenant: &TenantContext,
+        order: &Order,
+    ) -> Result<bool, Error> {
+        let key = hold_id(order.id, order.hold_attempt);
+        let hold = self.inventory.find_hold(tenant, HoldKey::new(MODULE, &key)).await?;
+        Ok(hold.is_some_and(|hold| hold.status == HoldStatus::Committed))
     }
 
     async fn covers_order(

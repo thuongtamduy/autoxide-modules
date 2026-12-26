@@ -47,20 +47,11 @@ pub(crate) struct Settled {
     pub note: Option<String>,
 }
 
-/// Khoản hoàn qua cổng mà dòng ghi tay mang số này đã thay cho.
-async fn stands_for(
-    transaction: &TenantTx,
-    order: Uuid,
-    reference: &str,
-) -> Result<Option<Uuid>, Error> {
+/// Mọi khoản hoàn của đơn đang khoá.
+async fn refunds_of(transaction: &TenantTx, order: Uuid) -> Result<Vec<Payment>, Error> {
     let find = transaction.find::<Payment>().filter(Payment::ORDER_ID.eq(order));
-    let find = find
-        .filter(Payment::KIND.eq(payment_kind::REFUND.to_owned()))
-        .filter(Payment::STATUS.eq(payment_state::FAILED.to_owned()))
-        .filter(Payment::REFERENCE.is_not_null());
-    let rows = find.order_asc(Payment::ID).all().await?;
-    let same = |row: &Payment| same_reference(row.reference.as_deref(), Some(reference));
-    Ok(rows.into_iter().find(same).map(|row| row.id))
+    let find = find.filter(Payment::KIND.eq(payment_kind::REFUND.to_owned()));
+    find.order_asc(Payment::ID).all().await
 }
 
 impl OrderService {
@@ -336,85 +327,75 @@ impl OrderService {
             right.check(&transaction, &order).await?;
             let find = transaction.find::<Payment>().filter(Payment::ID.eq(seen.id));
             let before = find.one().await?.ok_or_else(payment_not_found)?;
-            // Đối tác nói "từ chối" rồi lại nói "đã hoàn": tiền đã đi thật, nên ghi lại.
-            let after_all = done && before.status == payment_state::FAILED;
-            // Nhân viên ghi "đã hoàn" mà đối tác nói không: người mua chưa nhận gì.
-            let not_after_all =
-                !done && before.status == payment_state::SUCCEEDED && before.settled_by_hand;
-            // Cổng nói cùng điều người đã ghi: từ nay đó là lời của cổng, không ai gỡ được nữa.
-            if done
-                && before.status == payment_state::SUCCEEDED
-                && before.settled_by_hand
-                && matches!(right, Right::System)
-            {
-                let after = Payment {
-                    settled_by_hand: false,
-                    reference: reference.clone(),
-                    updated_at: next_version(before.updated_at),
-                    ..before.clone()
-                };
-                self.change_payment(&transaction, tenant, who, &before, &after).await?;
-                transaction.commit().await?;
-                return Ok(after);
-            }
-            if before.status != payment_state::PENDING && !after_all && !not_after_all {
+            let by_staff = matches!(right, Right::Staff(..));
+            let open = match before.status.as_str() {
+                payment_state::PENDING => true,
+                // Đối tác nói "từ chối" rồi lại nói "đã hoàn": tiền đã đi thật, nên ghi lại.
+                payment_state::FAILED => done,
+                // Người đã ghi "đã hoàn" thì cổng nói sau cùng: xác nhận, hay nói là không. Cổng đã nói thì không ai gỡ được nữa.
+                _ => before.settled_by_hand && !(done && by_staff),
+            };
+            if !open {
                 return Ok(before);
             }
-            let by_staff = matches!(right, Right::Staff(..));
+            let refunds = refunds_of(&transaction, order.id).await?;
+            // Dòng ghi tay của chính lần chuyển này. Một khoản hoàn là một lần tiền đi, và một dòng ghi tay chỉ thay cho một khoản: nối thẳng bằng `recorded_as`, không đoán lại
+            // từ số giao dịch, vì có cổng dùng một số cho nhiều khoản và báo lại tin cũ.
             let mut entered = None;
-            if done && let Some(number) = reference {
-                let kind = payment_kind::REFUND;
-                let known = by_reference(&transaction, order.id, kind, number).await?;
-                let known = known.map(|row| (BY_HAND.contains(&row.method.as_str()), row));
-                match known {
-                    Some((true, row)) => {
-                        // Một dòng ghi tay chỉ thay cho một khoản: khoản khác cùng số là tiền đi thêm (có cổng dùng một số cho nhiều khoản hoàn).
-                        let other = stands_for(&transaction, order.id, number).await?;
-                        match other {
-                            Some(other) if other != before.id && by_staff => return Err(conflict()),
-                            Some(other) if other != before.id => {}
-                            _ => entered = Some(same(row, order.id, kind, before.amount_minor)?),
-                        }
-                    }
-                    // Chỉ người gõ mới bị hỏi lại.
-                    Some((false, _)) if by_staff => return Err(conflict()),
-                    _ => {}
+            if done {
+                if let Some(hand) = before.recorded_as {
+                    let hand = refunds.into_iter().find(|row| row.id == hand);
+                    return hand.ok_or_else(payment_not_found);
                 }
+                let twins = refunds.iter().filter(|row| {
+                    row.id != before.id
+                        && row.status == payment_state::SUCCEEDED
+                        && reference.is_some()
+                        && same_reference(row.reference.as_deref(), reference.as_deref())
+                });
+                let twins: Vec<&Payment> = twins.collect();
+                let free = twins.iter().find(|row| {
+                    BY_HAND.contains(&row.method.as_str())
+                        && !refunds.iter().any(|one| one.recorded_as == Some(row.id))
+                });
+                entered = match free {
+                    Some(hand) => {
+                        let kind = payment_kind::REFUND;
+                        Some(same((*hand).clone(), order.id, kind, before.amount_minor)?)
+                    }
+                    // Người gõ một số đã có thì phải xem lại; cổng thì tin.
+                    None if by_staff && !twins.is_empty() => return Err(conflict()),
+                    None => None,
+                };
             }
-            // Từ đây `sent`: khoản NÀY đã trả tiền. Đã có dòng ghi tay cho chính lần chuyển đó thì khoản này không tính lần nữa.
-            let sent = done && entered.is_none();
-            if after_all && let Some(entered) = entered {
-                return Ok(entered);
-            }
+            // Khoản NÀY có được tính vào số đã hoàn không, trước và sau.
+            let (counted, counts) =
+                (before.status != payment_state::FAILED, done && entered.is_none());
             let currency = balance::currency(&order)?;
             let amount = before.amount_minor;
             let mut now = next(&order);
-            if after_all {
+            if before.status == payment_state::PENDING {
+                now.refunding_minor = totals::less(currency, order.refunding_minor, amount)?;
+            }
+            if counts && !counted {
                 if amount > balance::of(&order)?.refundable {
                     // Trong lúc đó đã hoàn bằng cách khác: người mua nhận hai lần, sổ không ghi được, phải có người xử lý với đối tác.
                     tracing::error!(refund = %seen.id, "a refused refund was paid out after all, on top of another one");
                     return Err(conflict());
                 }
                 now.refunded_minor = totals::add(currency, [order.refunded_minor, amount])?;
-            } else {
-                if !not_after_all {
-                    now.refunding_minor = totals::less(currency, order.refunding_minor, amount)?;
-                }
-                if !sent {
-                    // Trả lại chỗ đã giữ: số này lại hoàn được bằng cách khác.
-                    now.refunded_minor = totals::less(currency, order.refunded_minor, amount)?;
-                }
-            }
-            if not_after_all {
-                now.refund_since = before.owed_since.or(now.refund_since);
+            } else if counted && !counts {
+                // Trả lại chỗ đã giữ: số này lại hoàn được bằng cách khác, và hạn phải hoàn chạy từ mốc cũ.
+                now.refunded_minor = totals::less(currency, order.refunded_minor, amount)?;
+                now.refund_since = order.refund_since.or(before.owed_since);
             }
             balance::refresh(&mut now)?;
             save(&transaction, &now).await?;
-            let state = if sent { payment_state::SUCCEEDED } else { payment_state::FAILED };
+            let state = if counts { payment_state::SUCCEEDED } else { payment_state::FAILED };
             let after = Payment {
                 status: state.to_owned(),
                 settled_by_hand: by_staff,
-                // Số còn lại ở khoản hỏng nói rằng một dòng ghi tay đã thay cho nó (`stands_for`).
+                recorded_as: entered.as_ref().map(|hand| hand.id),
                 reference: reference.clone().filter(|_| done),
                 note: note.clone().or_else(|| before.note.clone()),
                 settled_at: Some(Timestamp::now()),

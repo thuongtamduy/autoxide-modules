@@ -553,6 +553,8 @@ impl OrderService {
         right: Right<'_>,
         id: Uuid,
     ) -> Result<Order, Error> {
+        let seen = self.placed_order(tenant, id).await?;
+        let out = self.went_out(tenant, &seen).await?;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_order(&transaction, id).await?;
@@ -561,8 +563,13 @@ impl OrderService {
                 return Err(wrong_status(&before));
             }
             let mut after = next(&before);
-            after.hold_attempt += 1;
-            intend(&mut after, stock::TO_HOLD);
+            if out && before.hold_attempt == seen.hold_attempt {
+                // Máy chủ dừng giữa lệnh giao, sau khi kho đã xuất hàng của đơn: làm nốt việc giao, không giữ thêm.
+                intend(&mut after, stock::TO_COMMIT);
+            } else {
+                after.hold_attempt += 1;
+                intend(&mut after, stock::TO_HOLD);
+            }
             save(&transaction, &after).await?;
             transaction.commit().await?;
             Ok(after)

@@ -390,6 +390,8 @@ pub(crate) struct Payment {
     pub settled_by_hand: bool,
     /// Khoản hoàn: cửa hàng nợ tiền này từ lúc nào, để hạn phải hoàn không chạy lại nếu khoản này rốt cuộc không đi.
     pub owed_since: Option<Timestamp>,
+    /// Khoản hoàn qua cổng: dòng ghi tay đã tính chính lần chuyển này, nên khoản này không tính lần nữa.
+    pub recorded_as: Option<Uuid>,
     pub updated_at: Timestamp,
 }
 

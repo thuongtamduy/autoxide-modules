@@ -127,6 +127,7 @@ impl OrderService {
             settled_at: None,
             settled_by_hand: false,
             owed_since: None,
+            recorded_as: None,
             updated_at: now,
         }
     }
@@ -167,6 +168,7 @@ impl OrderService {
             .set(Payment::NOTE, after.note.clone())
             .set(Payment::SETTLED_AT, after.settled_at)
             .set(Payment::SETTLED_BY_HAND, after.settled_by_hand)
+            .set(Payment::RECORDED_AS, after.recorded_as)
             .set(Payment::UPDATED_AT, after.updated_at);
         update.filter(Payment::ID.eq(after.id)).exec().await?;
         self.payment_event(transaction, tenant, who, Some(before), after).await
