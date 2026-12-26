@@ -270,7 +270,9 @@ impl OrderService {
             RefundOutcome::Waiting => return Ok(()),
             RefundOutcome::Refused => (false, None),
             RefundOutcome::Refunded { reference } => {
-                (true, Some(reference.chars().take(REFERENCE_MAX).collect::<String>()))
+                // Cổng không nêu số thì tiền vẫn đã đi: ghi là không có số, đừng coi số trống là một số.
+                let number: String = reference.trim().chars().take(REFERENCE_MAX).collect();
+                (true, Some(number).filter(|number| !number.is_empty()))
             }
         };
         let read = tenant.db().read_latest();
@@ -355,8 +357,11 @@ impl OrderService {
             // Người đã nối nhầm: cổng báo một số KHÁC, nên đây là một lần chuyển khác, tính riêng.
             let other = |hand: &Payment| {
                 let number = same_reference(hand.reference.as_deref(), reference.as_deref());
-                done && !by_staff && !hand.confirmed && !number
+                done && !by_staff && reference.is_some() && !hand.confirmed && !number
             };
+            if linked.is_some_and(other) {
+                tracing::warn!(refund = %seen.id, "a gateway gave another number than the entry its refund was matched with; both are counted");
+            }
             if let Some(hand) = linked.filter(|hand| !other(hand))
                 && (done || hand.confirmed)
             {
