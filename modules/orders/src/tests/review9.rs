@@ -468,3 +468,33 @@ async fn cong_khong_neu_so() {
     .await
     .unwrap();
 }
+
+/// Nhân viên chốt "đã hoàn, R9"; cổng xác nhận mà không nêu số: số R9 còn nguyên, nên ghi tay R9 sau đó vẫn là chính khoản này.
+#[tokio::test]
+async fn cong_khong_neu_so_giu_so_da_chot() {
+    TestDatabase::run(async |test| {
+        let (store, fakes) = plugged(test).await;
+        let pan = store.goods("CHAO", 108_000, 9).await;
+        let order = online(&store, &pan).await;
+        let to_pay = format!("/orders/me/{}/pay", id(&order));
+        ok(&store, "lan", "POST", &to_pay, Some(json!({}))).await;
+        let (payment, due) = *fakes.gateway.started.lock().unwrap().last().unwrap();
+        reports(&store, payment, "T1", due).await.unwrap();
+        store.step(&order, "cancel").await;
+        fakes.gateway.broken.store(true, Ordering::SeqCst);
+        let refunds = of(&order, "refunds");
+        let ask = json!({"key": "g", "amount_minor": due / 2, "payment_id": payment});
+        let g1 = ok(&store, "boss", "POST", &refunds, Some(ask)).await;
+        let yes = json!({"refunded": true, "reference": "R9"});
+        ok(&store, "boss", "POST", &format!("{refunds}/{}/settle", id(&g1)), Some(yes)).await;
+        let told = RefundOutcome::Refunded { reference: String::new() };
+        refund_told(&store, &id(&g1), told).await.unwrap();
+        let hand = pay("h", "bank_transfer", due / 2, Some("R9"));
+        let same = ok(&store, "boss", "POST", &refunds, Some(hand)).await;
+        assert_eq!(id(&same), id(&g1));
+        assert_eq!(row(&store, &order).await.refunded_minor, due / 2);
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}

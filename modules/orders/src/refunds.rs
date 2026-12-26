@@ -360,7 +360,7 @@ impl OrderService {
                 done && !by_staff && reference.is_some() && !hand.confirmed && !number
             };
             if linked.is_some_and(other) {
-                tracing::warn!(refund = %seen.id, "a gateway gave another number than the entry its refund was matched with; both are counted");
+                tracing::warn!(refund = %seen.id, "a gateway gave another number than the entry its refund was matched with: it is taken as another transfer");
             }
             if let Some(hand) = linked.filter(|hand| !other(hand))
                 && (done || hand.confirmed)
@@ -427,7 +427,8 @@ impl OrderService {
                 status: state.to_owned(),
                 settled_by_hand: by_staff,
                 recorded_as: entered.as_ref().map(|hand| hand.id),
-                reference: reference.clone().filter(|_| done),
+                // Cổng xác nhận mà không nêu số: giữ số nhân viên đã chốt, để ghi tay lại số đó không thành khoản thứ hai.
+                reference: reference.clone().or_else(|| before.reference.clone()).filter(|_| done),
                 note: note.clone().or_else(|| before.note.clone()),
                 settled_at: Some(Timestamp::now()),
                 updated_at: next_version(before.updated_at),
