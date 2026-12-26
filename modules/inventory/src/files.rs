@@ -84,7 +84,7 @@ const COUNT_COLUMNS: [ImportColumn; 10] = [
     ImportColumn::new(
         "take_held",
         ColumnKind::Boolean,
-        "`true`: write the row also when goods held for orders turn out to be missing; those orders will lack them. For a row refused with `inventory.held_for_orders`.",
+        "`true`: write the row also when goods held for orders turn out to be missing; those orders will lack them. For a row refused with `inventory.held_for_orders`. It counts for all counted rows of the same variant in the same warehouse that are written with it.",
     ),
     ImportColumn::text("reference", "Number of a document elsewhere.").max_length(100),
 ];
@@ -434,7 +434,11 @@ impl CountImport {
                 )
                 .await?;
         }
-        let taken = rows.iter().filter(|row| row.take_held).map(|row| row.place.slot()).collect();
+        let taken = rows
+            .iter()
+            .filter(|row| row.take_held && row.line.is_some())
+            .map(|row| row.place.slot())
+            .collect();
         book.spares_orders_but(&taken)?;
         book.close().await
     }
