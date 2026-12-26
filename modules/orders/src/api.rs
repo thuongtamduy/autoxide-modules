@@ -21,6 +21,7 @@
 
 use std::sync::Arc;
 
+use autoxide_kernel::access::{Risk, ScopedPermission};
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
@@ -30,6 +31,14 @@ use uuid::Uuid;
 
 /// Most ids per call.
 pub const MAX_IDS: usize = 200;
+
+/// The permission to record a delivery more than 7 days after it happened, at the unit that sells. A module that lets a person type that day
+/// ([`Orders::delivered`]) asks for it first; what a carrier reports needs none.
+pub const BACKDATE: ScopedPermission = ScopedPermission::new(
+    "orders.deliveries.backdate",
+    "Record a delivery more than 7 days after it happened: its day decides the tax rates and the tax period.",
+)
+.with_risk(Risk::Money);
 
 /// Reads orders, moves them along, and takes the plugs of other modules.
 // `#[async_trait]` (kernel re-export): Rust chưa gọi được `async fn` của trait qua `dyn Trait`.
@@ -72,12 +81,15 @@ pub trait Orders: Send + Sync {
         parcel: Parcel<'_>,
     ) -> Result<(), Error>;
 
-    /// The buyer has the goods. Again: nothing more happens.
+    /// The buyer has the goods, since `at` (`None`: now). The tax rates of that day become final, so pass the moment the carrier reports, not the one
+    /// its message arrives. Again with the same moment, or none: nothing more happens; with another: `orders.already_delivered`. A moment in the
+    /// future or before the goods were handed over is a validation error. How far back a person may go is for the caller to check: [`BACKDATE`].
     async fn delivered(
         &self,
         tenant: &TenantContext,
         actor: Actor,
         order_id: Uuid,
+        at: Option<Timestamp>,
     ) -> Result<(), Error>;
 
     /// The goods came back without reaching the buyer: the order is cancelled. `restock`: they can be sold again.
@@ -397,6 +409,7 @@ pub struct OrderInfo {
     pub tax_final: bool,
     pub payment_method: String,
     pub placed_at: Timestamp,
+    /// When the buyer got the goods, not when somebody recorded it.
     pub delivered_at: Option<Timestamp>,
     pub ship_to: Option<ShipTo>,
     /// One per thing sold and tax rate: bundles taken apart, the delivery fee last.

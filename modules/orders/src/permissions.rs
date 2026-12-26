@@ -20,6 +20,9 @@ pub(crate) const ORDERS_FULFIL: ScopedPermission = ScopedPermission::new(
     "Hand orders over to the carrier (goods leave the warehouse), and record that they were delivered or came back undelivered.",
 );
 
+/// Tách khỏi `orders.fulfil`: ngày giao quyết mức thuế và kỳ kê khai, nên lùi xa không phải việc của mọi người giao hàng.
+pub(crate) const ORDERS_BACKDATE: ScopedPermission = crate::api::BACKDATE;
+
 pub(crate) const ORDERS_CANCEL: ScopedPermission =
     ScopedPermission::new("orders.cancel", "Cancel orders for the shop.")
         .with_risk(Risk::Destructive);
@@ -64,6 +67,7 @@ pub(crate) fn all() -> Vec<Permission> {
         ORDERS_READ,
         ORDERS_WRITE,
         ORDERS_FULFIL,
+        ORDERS_BACKDATE,
         ORDERS_CANCEL,
         ORDERS_DISCOUNT,
         ORDERS_PAYMENTS_WRITE,

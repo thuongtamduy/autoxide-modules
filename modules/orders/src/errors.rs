@@ -1,6 +1,7 @@
 //! Lỗi dùng ở nhiều chỗ của module. Mã nào cũng có bản dịch ở `locales/vi.json` và một mục ở `ERRORS.md`.
 
 use autoxide_kernel::error::Error;
+use autoxide_kernel::time::Timestamp;
 
 use crate::entity::Order;
 
@@ -25,6 +26,15 @@ pub(crate) fn site_not_found() -> Error {
 pub(crate) fn wrong_status(order: &Order) -> Error {
     Error::conflict("orders.wrong_status", "This cannot be done while the order is `{status}`.")
         .with_param("status", &order.status)
+}
+
+/// Đơn đã ghi là giao lúc khác; thuế đã chốt theo lúc đó.
+pub(crate) fn already_delivered(at: Timestamp) -> Error {
+    Error::conflict(
+        "orders.already_delivered",
+        "This order is already recorded as delivered at {at}. Its tax is final, so the day can no longer change.",
+    )
+    .with_param("at", at)
 }
 
 /// Hàng đang được trừ khỏi kho cho đơn này.

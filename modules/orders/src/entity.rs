@@ -248,7 +248,10 @@ pub(crate) struct Order {
     pub placed_at: Option<Timestamp>,
     pub confirmed_at: Option<Timestamp>,
     pub shipped_at: Option<Timestamp>,
+    /// Lúc người mua nhận hàng; quyết mức thuế. Ghi muộn thì sớm hơn `delivery_recorded_at`.
     pub delivered_at: Option<Timestamp>,
+    /// Lúc có người ghi là đã giao: từ đây người mua mới xin trả hàng được, nên hạn trả tính từ đây.
+    pub delivery_recorded_at: Option<Timestamp>,
     pub completed_at: Option<Timestamp>,
     pub cancelled_at: Option<Timestamp>,
 

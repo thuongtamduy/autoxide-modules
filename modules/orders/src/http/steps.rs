@@ -42,6 +42,15 @@ pub(crate) struct ShipOrderRequest {
     pub(crate) tracking_code: Option<String>,
 }
 
+/// Goods the buyer received.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeliverOrderRequest {
+    /// When the buyer got them; default: now. Not in the future, and not before they were handed to the carrier. More than 7 days ago needs
+    /// `orders.deliveries.backdate` too.
+    pub(crate) delivered_at: Option<Timestamp>,
+}
+
 /// Goods that came back without having been received.
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
@@ -157,17 +166,19 @@ async fn ship_order(
 
 /// Record that the buyer received an order.
 ///
-/// Requires `orders.fulfil` at the unit that sells. Record it on the day it happens: tax arises now, so the rates of today become final. What the
-/// buyer pays stays the same.
+/// Requires `orders.fulfil` at the unit that sells. Tax arises when the buyer gets the goods, so the rates of the day of `delivered_at` become final:
+/// send it when you record a delivery late. What the buyer pays stays the same. The history keeps who recorded it, and when.
 #[endpoint(
     post,
     path = "/{id}/deliver",
     permission = "orders.fulfil",
     params(("id" = Uuid, Path, description = "Id of the order.")),
+    request_body = DeliverOrderRequest,
     responses(
         (status = 200, description = "The order now.", body = Data<OrderStateResponse>),
         (status = 404, description = "No order with this id; code `orders.order_not_found`.", body = Problem),
-        (status = 409, description = "It is not `shipped`; code `orders.wrong_status`.", body = Problem),
+        (status = 409, description = "It is not `shipped` (`orders.wrong_status`), or already recorded with another `delivered_at` (`orders.already_delivered`).", body = Problem),
+        (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]
 async fn deliver_order(
@@ -175,10 +186,11 @@ async fn deliver_order(
     tenant: TenantContext,
     principal: Principal,
     Path(id): Path<Uuid>,
+    ValidJson(input): ValidJson<DeliverOrderRequest>,
 ) -> Result<Data<OrderStateResponse>, Error> {
     principal.may_attempt(&ORDERS_FULFIL)?;
     let (who, right) = (Who::staff(&principal), Right::Staff(&principal, &ORDERS_FULFIL));
-    let order = service.deliver(&tenant, &who, right, id).await?;
+    let order = service.deliver(&tenant, &who, right, id, input.delivered_at).await?;
     Ok(Data { data: OrderStateResponse::new(&order)? })
 }
 

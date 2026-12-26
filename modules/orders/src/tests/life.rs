@@ -79,7 +79,7 @@ async fn bang_chuyen_trang_thai() {
                 let body = match step {
                     "undeliver" => Some(json!({"restock": true})),
                     "cancel" => Some(json!({"reason": "other"})),
-                    "ship" => Some(json!({})),
+                    "ship" | "deliver" => Some(json!({})),
                     _ => None,
                 };
                 let uri = format!("/orders/{}/{step}", id(&order));

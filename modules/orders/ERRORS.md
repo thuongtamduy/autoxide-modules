@@ -21,6 +21,7 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | `discount` | `invalid`, `required` | Neither `amount_minor` nor `percent`, or a wrong one. |
 | `discount_codes` | `length` | Too many codes, or one that is too long. |
 | `reference` | `required` | A bank transfer needs the number of its transaction. |
+| `delivered_at` | `future`, `before_shipping` | Later than now; before the goods were handed to the carrier. |
 | `until` | `range` | Not in the next 90 days. |
 | `customer_id` | `not_found` | No such customer. |
 
@@ -52,6 +53,7 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="orders.checkout_key_reused"></a>`orders.checkout_key_reused` | 409 | The key already placed an order with other content. | A new order needs a new key. |
 | <a id="orders.checkout_interrupted"></a>`orders.checkout_interrupted` | 409 | The order was given up before it was finished. Nothing was ordered. | Send it again. |
 | <a id="orders.wrong_status"></a>`orders.wrong_status` | 409 | The order is not in a status where this can be done; the message says which one it has. | Read the order again. |
+| <a id="orders.already_delivered"></a>`orders.already_delivered` | 409 | The order is already recorded as delivered, at another moment. Its tax is final. | Leave it, or do not send `delivered_at`. |
 | <a id="orders.being_shipped"></a>`orders.being_shipped` | 409 | Its goods are leaving the warehouse at this moment. | Read the order again in a moment. |
 | <a id="orders.goods_not_held"></a>`orders.goods_not_held` | 409 | The goods are no longer held and there are not enough. | Hold them again (`/hold-goods`) when they arrive, or cancel the order. |
 | <a id="orders.not_paid"></a>`orders.not_paid` | 409 | The buyer still owes money. | Record the payment first. |

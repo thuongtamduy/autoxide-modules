@@ -41,7 +41,7 @@ pub(crate) struct Shop {
     pub bank_instructions: Option<String>,
     pub payment_hours: i32,
     pub answer_hours: i32,
-    /// Trả vì đổi ý được trong chừng này ngày từ lúc nhận hàng; 0: không nhận.
+    /// Trả vì đổi ý được trong chừng này ngày từ lúc đơn được ghi là đã giao; 0: không nhận.
     pub return_days: i32,
     pub shipping_tax_category: String,
 }

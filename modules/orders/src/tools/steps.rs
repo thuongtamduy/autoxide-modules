@@ -38,6 +38,17 @@ pub(crate) struct ShipOrderInput {
     tracking_code: Option<String>,
 }
 
+/// Goods the buyer received.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeliverOrderInput {
+    /// Id of the order.
+    id: Uuid,
+    /// When the buyer got them; default: now. Not in the future, and not before they were handed to the carrier. More than 7 days ago needs
+    /// `orders.deliveries.backdate` too.
+    delivered_at: Option<Timestamp>,
+}
+
 /// Goods that came back without having been received.
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
@@ -196,13 +207,15 @@ pub(super) fn steps(service: &Arc<OrderService>) -> Vec<Tool> {
         .idempotent(),
         Tool::new(
             "deliver_order",
-            "Record that the buyer received an order, on the day it happens: the tax rates of today become final.",
-            move |tenant: TenantContext, principal: Principal, input: IdInput| {
+            "Record that the buyer received an order. The tax rates of the day of `delivered_at` (default: now) become final: send it when you record late.",
+            move |tenant: TenantContext, principal: Principal, input: DeliverOrderInput| {
                 let service = deliver.clone();
                 async move {
                     let who = Who::staff(&principal);
                     let right = Right::Staff(&principal, &ORDERS_FULFIL);
-                    let order = service.deliver(&tenant, &who, right, input.id).await?;
+                    let DeliverOrderInput { id, delivered_at } = input;
+                    let order =
+                        service.deliver(&tenant, &who, right, id, delivered_at).await?;
                     OrderStateResponse::new(&order)
                 }
             },

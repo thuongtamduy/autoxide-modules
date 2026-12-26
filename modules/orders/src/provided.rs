@@ -6,6 +6,7 @@ use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
 use crate::api::{
@@ -139,8 +140,9 @@ impl Orders for Provided {
         tenant: &TenantContext,
         actor: Actor,
         order_id: Uuid,
+        at: Option<Timestamp>,
     ) -> Result<(), Error> {
-        self.0.deliver(tenant, &Who::module(actor), Right::System, order_id).await.map(drop)
+        self.0.deliver(tenant, &Who::module(actor), Right::System, order_id, at).await.map(drop)
     }
 
     async fn undelivered(

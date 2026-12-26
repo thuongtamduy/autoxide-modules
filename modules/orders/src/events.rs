@@ -3,6 +3,7 @@
 
 use autoxide_kernel::event::{Change, Event, EventInfo};
 use autoxide_kernel::http::Schema;
+use autoxide_kernel::time::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -31,6 +32,8 @@ pub(crate) struct OrderSnapshot {
     pub refunded_minor: i64,
     pub returned_minor: i64,
     pub currency: String,
+    /// When the buyer got the goods: the moment the tax arose. It can be days before the event.
+    pub delivered_at: Option<Timestamp>,
     /// Why it was cancelled: a code.
     pub cancel_reason: Option<String>,
 }
@@ -52,6 +55,7 @@ impl OrderSnapshot {
             refunded_minor: row.refunded_minor,
             returned_minor: row.returned_minor,
             currency: row.currency.clone(),
+            delivered_at: row.delivered_at,
             cancel_reason: row.cancel_reason.clone(),
         }
     }

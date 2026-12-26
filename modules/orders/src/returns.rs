@@ -79,7 +79,8 @@ pub(crate) struct ReturnView {
 
 /// Hạn người mua tự xin trả vì `reason`; `None`: lý do này không nhận.
 pub(crate) fn deadline(order: &Order, shop: &Shop, reason: &str) -> Option<Timestamp> {
-    let delivered = order.delivered_at?;
+    // Ghi muộn thì tới lúc ghi người mua mới xin trả được: hạn tính từ lúc đó, không để việc ghi muộn ăn mất hạn của họ.
+    let delivered = order.delivery_recorded_at?;
     let days = |from: Timestamp, days: i32| from + Duration::from_days(days.into());
     // Lời hứa lúc đặt, hay cài đặt hôm nay nếu rộng hơn.
     let promised = order.return_days.max(shop.return_days);

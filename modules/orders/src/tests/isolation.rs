@@ -61,7 +61,7 @@ async fn untouchable(app: &TestApp, who: &str, them: &Seeded) {
         ("POST", "/confirm", None),
         ("POST", "/prepare", None),
         ("POST", "/ship", Some(json!({}))),
-        ("POST", "/deliver", None),
+        ("POST", "/deliver", Some(json!({"delivered_at": "2026-12-20T03:00:00Z"}))),
         ("POST", "/undeliver", Some(json!({"restock": true}))),
         ("POST", "/complete", None),
         ("POST", "/cancel", Some(reason.clone())),
@@ -335,7 +335,7 @@ async fn moi_viec_mot_quyen() {
             table.push(("orders.write", "POST", format!("{uri}/{step}"), None));
         }
         table.push(("orders.fulfil", "POST", format!("{uri}/ship"), Some(json!({}))));
-        table.push(("orders.fulfil", "POST", format!("{uri}/deliver"), None));
+        table.push(("orders.fulfil", "POST", format!("{uri}/deliver"), Some(json!({}))));
         table.push(("orders.fulfil", "POST", format!("{uri}/undeliver"), Some(json!({"restock": true}))));
         for (permission, method, uri, body) in table {
             let who = format!("no-{permission}");

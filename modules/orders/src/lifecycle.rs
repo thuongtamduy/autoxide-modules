@@ -7,20 +7,21 @@
 //!
 //! - Người mua tự huỷ được khi cửa hàng chưa bắt đầu chuẩn bị; cửa hàng huỷ được tới trước khi hàng rời kho. Đang trừ kho thì không ai huỷ được.
 //! - Trừ kho phải XONG rồi đơn mới là `shipped`: kho không có hàng thì đơn đứng yên và người bấm thấy lỗi.
-//! - Thuế chốt lúc người mua nhận hàng ([`OrderService::deliver`]); tổng tiền không đổi.
+//! - Thuế chốt theo ngày người mua nhận hàng ([`OrderService::deliver`]), dù ghi muộn; tổng tiền không đổi.
 //! - Lệnh gọi lại khi đơn đã ở đúng trạng thái đích thì không làm gì và trả đơn: bấm hai lần không phải là lỗi.
 
 use autoxide_kernel::db::{Queries as _, TenantTx};
-use autoxide_kernel::error::Error;
+use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::time::Timestamp;
+use autoxide_kernel::time::{Duration, Timestamp};
 use uuid::Uuid;
 
 use crate::balance;
 use crate::entity::{Order, Return, delivery_status, method, return_status, status, stock};
-use crate::errors::{being_shipped, not_paid, order_not_found, wrong_status};
+use crate::errors::{already_delivered, being_shipped, not_paid, order_not_found, wrong_status};
 use crate::history::Action;
-use crate::service::{OrderService, Right, Who, lock_order, next_version, save};
+use crate::permissions::ORDERS_BACKDATE;
+use crate::service::{OrderService, Right, UNIT, Who, lock_order, next_version, save};
 use crate::text::{self, NOTE_MAX};
 use crate::{jobs, settings};
 
@@ -31,6 +32,9 @@ pub(crate) const STAFF_REASONS: &[&str] =
     &["buyer_asked", "out_of_stock", "cannot_deliver", "suspicious", "wrong_price", "other"];
 const EXPIRED: &str = "expired";
 const UNDELIVERED: &str = "undelivered";
+
+/// Ngày giao lùi quá chừng này so với lúc ghi thì cần [`ORDERS_BACKDATE`]: bảy ngày đủ cho người giao ghi bù sau kỳ nghỉ, lùi xa hơn là chọn kỳ thuế.
+const LATE: Duration = Duration::from_days(7);
 
 /// Kiện hàng, đã kiểm.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -249,13 +253,15 @@ impl OrderService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Người mua đã nhận hàng: quyền sở hữu chuyển giao, thuế phát sinh, nên thuế chốt theo mức của HÔM NAY ở Việt Nam.
+    /// Người mua đã nhận hàng lúc `received` (`None`: bây giờ): quyền sở hữu chuyển giao, thuế phát sinh, nên thuế chốt theo mức của NGÀY ĐÓ ở Việt Nam. Dòng lịch sử giữ ai ghi và
+    /// ghi lúc nào. Bên gọi là module khác thì nó tự kiểm quyền lùi ngày (`api::BACKDATE`).
     pub(crate) async fn deliver(
         &self,
         tenant: &TenantContext,
         who: &Who,
         right: Right<'_>,
         id: Uuid,
+        received: Option<Timestamp>,
     ) -> Result<Order, Error> {
         // Hàng chưa có nhãn thuế lúc đặt thì hỏi lại, trước transaction.
         let labels = self.missing_tax_labels(tenant, id).await?;
@@ -266,16 +272,34 @@ impl OrderService {
             right.check(&transaction, &before).await?;
             match before.status.as_str() {
                 status::SHIPPED => {}
-                status::DELIVERED | status::COMPLETED => return Ok(before),
+                status::DELIVERED | status::COMPLETED => {
+                    // Thuế đã chốt theo ngày đã ghi: nêu ngày khác thì phải nói là không đổi được, không im lặng bỏ qua.
+                    return match (received, before.delivered_at) {
+                        (Some(asked), Some(known)) if asked != known => {
+                            Err(already_delivered(known))
+                        }
+                        _ => Ok(before),
+                    };
+                }
                 _ => return Err(wrong_status(&before)),
             }
             let now = Timestamp::now();
+            let received = received.unwrap_or(now);
+            check_received(&before, received, now)?;
+            if received < now - LATE
+                && let Right::Staff(principal, _) = right
+            {
+                let (org, hidden) = (before.org_id, order_not_found);
+                UNIT.require_write_at(principal, &transaction, &ORDERS_BACKDATE, org, hidden)
+                    .await?;
+            }
             let mut after = next(&before);
             after.status = status::DELIVERED.to_owned();
             after.delivery_status = delivery_status::DELIVERED.to_owned();
-            after.delivered_at = Some(now);
+            after.delivered_at = Some(received);
+            after.delivery_recorded_at = Some(now);
             let shop = settings::shop(&transaction, tenant, before.org_id).await?;
-            self.settle_tax(&transaction, &mut after, shop.tax_method, now, labels).await?;
+            self.settle_tax(&transaction, &mut after, shop.tax_method, received, labels).await?;
             save(&transaction, &after).await?;
             let action = Action::Delivered;
             self.moved(&transaction, tenant, who, action, Some(&before), &after, None).await?;
@@ -473,9 +497,9 @@ impl OrderService {
         until: Timestamp,
     ) -> Result<Order, Error> {
         let now = Timestamp::now();
-        let last = now + autoxide_kernel::time::Duration::from_days(90);
+        let last = now + Duration::from_days(90);
         if until <= now || until > last {
-            let problem = autoxide_kernel::error::FieldError::new(
+            let problem = FieldError::new(
                 "until",
                 "range",
                 "must be in the future, at most 90 days from now",
@@ -576,6 +600,23 @@ pub(crate) fn stop_waiting(order: &mut Order) -> Result<bool, Error> {
 pub(crate) fn buyer_may_cancel(order: &Order) -> bool {
     [status::PENDING, status::CONFIRMED].contains(&order.status.as_str())
         && order.stock != stock::TO_COMMIT
+}
+
+/// Người mua không nhận hàng trong tương lai, cũng không trước khi hàng rời cửa hàng.
+fn check_received(order: &Order, received: Timestamp, now: Timestamp) -> Result<(), Error> {
+    let left = order.shipped_at.or(order.placed_at);
+    let problem = if received > now {
+        FieldError::new("delivered_at", "future", "must not be in the future")
+    } else if left.is_some_and(|left| received < left) {
+        FieldError::new(
+            "delivered_at",
+            "before_shipping",
+            "must not be before the goods left the shop",
+        )
+    } else {
+        return Ok(());
+    };
+    Err(Error::validation(vec![problem]))
 }
 
 /// Có yêu cầu trả hàng nào chưa xong không.

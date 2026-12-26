@@ -5,6 +5,7 @@
 
 mod buying;
 mod carts;
+mod delivered;
 mod files;
 mod gateway;
 mod isolation;
@@ -53,10 +54,11 @@ use crate::entity::{
 };
 
 /// Mọi quyền của module.
-const ALL: [&str; 10] = [
+const ALL: [&str; 11] = [
     "orders.read",
     "orders.write",
     "orders.fulfil",
+    "orders.deliveries.backdate",
     "orders.cancel",
     "orders.discount",
     "orders.payments.write",
@@ -355,6 +357,7 @@ impl Store {
             "ship" => Some(json!({"carrier": "Xe Nhanh", "tracking_code": "XN1"})),
             "cancel" => Some(json!({"reason": "buyer_asked"})),
             "undeliver" => Some(json!({"restock": true})),
+            "deliver" => Some(json!({})),
             _ => None,
         };
         ok(self, "boss", "POST", &format!("/orders/{}/{what}", id(order)), body).await

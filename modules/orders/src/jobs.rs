@@ -161,7 +161,7 @@ impl OrderService {
             let Some(last) = rows.last() else { return Ok(()) };
             after = last.id;
             for order in rows {
-                let Some(delivered) = order.delivered_at else { continue };
+                let Some(delivered) = order.delivery_recorded_at else { continue };
                 let shop = settings::shop(&read, tenant, order.org_id).await?;
                 let days =
                     shop.return_days.max(order.return_days).max(law::termination_days(delivered));

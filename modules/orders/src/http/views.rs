@@ -10,6 +10,7 @@ use super::version_string;
 use crate::entity::{
     History, Line, Order, OrderDiscount, Part, Payment, ReturnLine, line_kind, payment_kind,
 };
+use crate::history::Action;
 use crate::lifecycle::buyer_may_cancel;
 use crate::read::OrderView;
 use crate::returns::{self, ReturnView};
@@ -561,7 +562,10 @@ pub(crate) struct FullOrderResponse {
     placed_at: Option<Timestamp>,
     confirmed_at: Option<Timestamp>,
     shipped_at: Option<Timestamp>,
+    /// When the buyer got the goods: the day whose tax rates count.
     delivered_at: Option<Timestamp>,
+    /// When that was recorded; the time to return goods runs from here.
+    delivery_recorded_at: Option<Timestamp>,
     completed_at: Option<Timestamp>,
     cancelled_at: Option<Timestamp>,
     updated_at: Timestamp,
@@ -609,6 +613,7 @@ pub(crate) fn staff_view(view: OrderView) -> Result<FullOrderResponse, Error> {
         confirmed_at: order.confirmed_at,
         shipped_at: order.shipped_at,
         delivered_at: order.delivered_at,
+        delivery_recorded_at: order.delivery_recorded_at,
         completed_at: order.completed_at,
         cancelled_at: order.cancelled_at,
         updated_at: order.updated_at,
@@ -684,6 +689,7 @@ pub(crate) fn my_view(view: OrderView, steps: Vec<History>) -> Result<MyOrderRes
     });
     let return_windows = windows.collect();
     let order = view.order;
+    let delivered_at = order.delivered_at;
     let transfer = order.payment_method == crate::entity::method::BANK_TRANSFER
         && order.status != crate::entity::status::CANCELLED
         && balance::of(&order)?.due > 0;
@@ -722,7 +728,11 @@ pub(crate) fn my_view(view: OrderView, steps: Vec<History>) -> Result<MyOrderRes
         refund_by,
         steps: steps
             .into_iter()
-            .map(|step| MyOrderStepResponse { action: step.action, at: step.created_at })
+            .map(|step| {
+                // Lịch sử giữ lúc GHI; người mua thì cần lúc họ nhận hàng.
+                let received = delivered_at.filter(|_| step.action == Action::Delivered.as_str());
+                MyOrderStepResponse { at: received.unwrap_or(step.created_at), action: step.action }
+            })
             .collect(),
         placed_at: order.placed_at,
         return_windows,

@@ -2552,7 +2552,10 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 - **Cách làm tròn thuế** (`tax_method`) là cài đặt theo nút, nút gần nhất thắng, mặc định `per_rate`. Hai cách chỉ khác phần tách thuế, người mua trả như nhau. Nút chưa đặt gì thì theo mặc định của thư viện tiền.
 - **Thuế dự tính lúc đặt, chốt lúc GIAO cho người mua** (không phải lúc đưa cho vận chuyển): mức của ngày đó theo giờ Việt Nam. Mức đổi giữa hai mốc (8% tới hết 31/12/2026, 10% từ 01/01/2027) thì **số người mua trả giữ nguyên từng phần**, chỉ tách lại chưa thuế / thuế; cửa hàng chịu phần chênh. Đơn giữ
   cả mức và số thuế dự tính (`quoted_…`) để đối chiếu. Cách làm tròn lúc chốt là cài đặt của ngày chốt.
-- **Phải ghi "đã giao" đúng ngày giao.** Ghi muộn qua ngày đổi mức thì đơn chốt mức mới. Chưa có chỗ nhập ngày giao thật (phần 2): cho lùi ngày là cho chọn mức thuế.
+- **Ghi "đã giao" muộn thì nêu ngày giao thật** (`delivered_at`, mặc định bây giờ; cả ở `Orders::delivered` cho module vận chuyển): thuế chốt theo ngày đó. Không ở tương lai, không trước lúc hàng rời cửa hàng. Lùi quá 7 ngày cần thêm quyền `orders.deliveries.backdate`, vì chọn ngày là chọn mức thuế và kỳ kê khai; con số
+  7 là lựa chọn. Lịch sử giữ người ghi và lúc ghi. Đã ghi rồi thì ngày không đổi được nữa (`orders.already_delivered`). Module khác tự kiểm quyền này (`orders::api::BACKDATE`) khi ngày do người gõ.
+  Giới hạn: lúc rời cửa hàng là lúc bấm "giao cho vận chuyển"; bấm cả bước đó muộn thì không lùi được tới trước nó.
+- **Hạn trả hàng tính từ lúc GHI là đã giao** (`delivery_recorded_at`), không từ ngày giao thật: trước lúc ghi thì người mua chưa xin trả được, ghi muộn không được ăn mất hạn của họ.
 - Giá sỉ chưa thuế: cộng thuế chung một lần, rồi hạ xuống giá mọi người trả nếu làm tròn khiến nó cao hơn. Hàng chưa có nhãn thuế: đơn ghi rõ "chưa biết" (`tax_known`, mức rỗng), không tự coi là 0%; có nhãn trước lúc giao thì chốt theo nhãn đó.
 - Phí giao chịu mức của `shipping_tax_category`, mặc định `vat.standard_reducible`. Đơn có nhiều mức thuế: phí giao tính theo mức của chính nó, không chia theo hàng. Đây là lựa chọn; chưa thấy văn bản nói riêng.
 - **Tổng tiền chỉ giảm được**, không bao giờ quá số người mua đã đồng ý (`agreed_minor`, có `CHECK`). Đổi hàng, đổi số lượng: huỷ và đặt đơn mới.
@@ -2585,12 +2588,12 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 - **Không giữ tiền người mua**, không ví, không số dư. Chỉ ghi: số tiền, cách trả, trạng thái, số giao dịch của ngân hàng hay đối tác. Không trường nào nhận số thẻ; có test soát tài liệu API.
 - Số giao dịch chỉ ghi được một lần (duy nhất trong khách thuê với cổng, trong đơn với ghi tay), và khoá của lệnh ghi tay cũng vậy: cùng khoá mà đổi số giao dịch là 409. Giới hạn: khoá mới gửi kèm số giao dịch ĐÃ ghi thì nhận lại khoản cũ, và khoá đó không được nhớ. Cổng báo nhiều lần, báo sai thứ tự, người mua trả hai lần, trả thiếu: ghi đúng tiền thật, phần thừa thành tiền phải hoàn.
 - Hoàn qua cổng: giữ chỗ số tiền trước rồi mới gọi; không rõ kết quả thì hỏi lại bằng đúng ID đó, không bao giờ hoàn hai lần. Đối tác nói từ chối rồi lại báo đã hoàn: ghi là đã hoàn; nếu trong lúc đó đã hoàn cách khác thì báo lỗi, phải có người xử lý với đối tác. Ghi tiền vào và hoàn tiền là hai quyền khác nhau.
-- Trả hàng: người mua xin (có hạn theo lý do) → cửa hàng duyệt / từ chối kèm lý do → nhận hàng, đếm, chọn cái nào bán lại được → tiền phải hoàn. Hàng đã tới tay thì nhận luôn được, không bắt duyệt trước. Hàng sai cam kết: 30 ngày từ lúc nhận, cửa hàng không tắt được. Đổi ý: theo `return_days` đã hứa trên đơn, mặc
+- Trả hàng: người mua xin (có hạn theo lý do) → cửa hàng duyệt / từ chối kèm lý do → nhận hàng, đếm, chọn cái nào bán lại được → tiền phải hoàn. Hàng đã tới tay thì nhận luôn được, không bắt duyệt trước. Hàng sai cam kết: 30 ngày từ lúc đơn được ghi là đã giao, cửa hàng không tắt được. Đổi ý: theo `return_days` đã hứa trên đơn, mặc
   định 0 (luật không cho quyền này). Nhân viên nhập hộ thì không bị hạn. Luật không nêu hạn cho hàng sai cam kết: 30 ngày là lựa chọn, bằng hạn của thông tin sai.
 
 ### Quyền
 
-Theo nút BÁN của đơn: `orders.read` (dữ liệu cá nhân, ghi nhật ký đọc), `orders.write`, `orders.fulfil`, `orders.cancel`, `orders.discount`, `orders.payments.write`, `orders.refund`, `orders.returns.manage`, `orders.export`, `orders.manage`. Lệnh ghi trả về trạng thái đơn, không kèm dữ liệu cá nhân: người
+Theo nút BÁN của đơn: `orders.read` (dữ liệu cá nhân, ghi nhật ký đọc), `orders.write`, `orders.fulfil`, `orders.deliveries.backdate`, `orders.cancel`, `orders.discount`, `orders.payments.write`, `orders.refund`, `orders.returns.manage`, `orders.export`, `orders.manage`. Lệnh ghi trả về trạng thái đơn, không kèm dữ liệu cá nhân: người
 giao hàng không cần `orders.read`. Người mua không cần permission nào: `/orders/me…` chỉ nhận chính phiên của họ, `/orders/guest/…` cần số và mã. Huỷ đơn và hoàn tiền do agent ra lệnh thì chờ người duyệt.
 
 ### Dữ liệu cá nhân
@@ -2642,4 +2645,4 @@ Nguồn: Công báo và chinhphu.vn (các bản hợp nhất 187, 180, 154/2026/
 
 ### Phần 2
 
-Giao một phần và nhiều kiện (mỗi kiện một mốc thuế); hàng số (giao file sau khi trả tiền); đổi hàng; thông tin xuất hoá đơn; lưu phiên bản chính sách cửa hàng mà người mua đã đồng ý; đặt cọc; ngày giao thật khi ghi muộn; đơn tại quầy.
+Giao một phần và nhiều kiện (mỗi kiện một mốc thuế); hàng số (giao file sau khi trả tiền); đổi hàng; thông tin xuất hoá đơn; lưu phiên bản chính sách cửa hàng mà người mua đã đồng ý; đặt cọc; lúc rời cửa hàng thật khi bấm muộn; đơn tại quầy.

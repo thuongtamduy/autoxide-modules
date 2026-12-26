@@ -629,6 +629,7 @@ fn rows(
         confirmed_at: None,
         shipped_at: None,
         delivered_at: None,
+        delivery_recorded_at: None,
         completed_at: None,
         cancelled_at: None,
         erase_asked_at: None,

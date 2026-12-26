@@ -259,6 +259,7 @@ fn order() -> Table {
         .column(schema::timestamp_with_time_zone_null("confirmed_at"))
         .column(schema::timestamp_with_time_zone_null("shipped_at"))
         .column(schema::timestamp_with_time_zone_null("delivered_at"))
+        .column(schema::timestamp_with_time_zone_null("delivery_recorded_at"))
         .column(schema::timestamp_with_time_zone_null("completed_at"))
         .column(schema::timestamp_with_time_zone_null("cancelled_at"))
         .column(schema::timestamp_with_time_zone_null("erase_asked_at"))
