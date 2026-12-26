@@ -1,13 +1,15 @@
 //! Giữ hàng qua REST và MCP: cho quầy, hay cho hệ thống bán hàng bên ngoài gọi bằng API key. Cùng lệnh với `holds.rs`, thêm phần kiểm quyền ở nút bán.
 //!
 //! Bên giữ của những lần này là [`REST`], khoá theo từng nút bán (`keys.rs`). Lần giữ của module khác (`orders`) chỉ XEM được ở đây: nhả hay trừ nó sau lưng module đó
-//! thì đơn và kho nói hai điều khác nhau.
+//! thì đơn và kho nói hai điều khác nhau. Trừ lần giữ mà đơn đã ở khách khác ([`left_behind`]): người của kho nhả được.
+
+use std::collections::BTreeSet;
 
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::db::{Col, Queries as _};
+use autoxide_kernel::db::{Col, Queries as _, TenantLatest};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::pagination::{Page, PageRequest};
-use autoxide_kernel::tenancy::{OrgId, TenantContext};
+use autoxide_kernel::tenancy::{OrgId, TenantContext, root_of};
 use autoxide_kernel::time::Timestamp;
 use modules_common::scope;
 use uuid::Uuid;
@@ -15,11 +17,12 @@ use uuid::Uuid;
 use crate::api::{Hold, HoldKey, HoldRequest, Quantity, ReturnRequest, Shortage};
 use crate::book::Who;
 use crate::entity::Reservation;
-use crate::errors::{hold_not_found, not_enough};
-use crate::keys::{Key, REST};
-use crate::permissions::{INVENTORY_READ, INVENTORY_WRITE};
+use crate::errors::{hold_key_in_use, hold_not_found, not_enough};
+use crate::keys::{Key, REST, freed};
+use crate::permissions::{INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE};
 use crate::provided::{one, with_lines};
 use crate::service::{InventoryService, UNIT};
+use crate::standing::lines_of;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StaffHold {
@@ -56,6 +59,22 @@ fn short(missing: &[Shortage]) -> Error {
                 .with_param("available", one.available),
         )
     })
+}
+
+/// Lần giữ mà nút BÁN không còn ở khách này (nhánh đã tách ra, hay chính khách này được tách ra): đơn ở khách kia, nên không module nào ở đây lo cho nó, và
+/// người của các kho có hàng của nó làm thay. Trả các nút đó; lần giữ không có dòng nào (dịch vụ, hàng số) thì nút gốc. `None`: lần giữ bình thường.
+async fn left_behind(
+    read: &TenantLatest<'_>,
+    tenant: &TenantContext,
+    row: &Reservation,
+) -> Result<Option<BTreeSet<Uuid>>, Error> {
+    if !scope::standing(read, tenant, [row.org_id]).await?.is_empty() {
+        return Ok(None);
+    }
+    let lines = lines_of(read, row.id).await?;
+    let units: BTreeSet<Uuid> = lines.into_iter().map(|line| line.org_id).collect();
+    let root = || BTreeSet::from([root_of(tenant.id()).as_uuid()]);
+    Ok(Some(if units.is_empty() { root() } else { units }))
 }
 
 impl InventoryService {
@@ -98,6 +117,11 @@ impl InventoryService {
         let read = tenant.db().read_latest();
         let find = read.find::<Reservation>().filter(Reservation::ID.eq(id));
         let row = find.one().await?.ok_or_else(hold_not_found)?;
+        for unit in left_behind(&read, tenant, &row).await?.unwrap_or_default() {
+            if scope::allows(principal, &read, &INVENTORY_READ, unit).await? {
+                return Ok(row);
+            }
+        }
         scope::read(principal, &read, &INVENTORY_READ, row.org_id, hold_not_found).await?;
         Ok(row)
     }
@@ -114,7 +138,8 @@ impl InventoryService {
         let row = find.one().await?.ok_or_else(hold_not_found)?;
         // Nút của lần giữ và chủ của khoá không bao giờ đổi, nên kiểm trước transaction là đủ.
         UNIT.require_at(principal, &read, &INVENTORY_WRITE, row.org_id, hold_not_found).await?;
-        if row.owner != REST {
+        // Khoá đã trả thì module kia không tìm ra lần giữ này nữa. Gộp về, nó có thể mang theo phần còn giữ từ khách kia: chỉ người ở đây lo được cho nó.
+        if row.owner != REST && row.key != freed(row.id) {
             return Err(Error::conflict(
                 "inventory.hold_owned",
                 "This hold belongs to `{owner}`: change it there, not here.",
@@ -167,8 +192,39 @@ impl InventoryService {
         principal: &Principal,
         id: Uuid,
     ) -> Result<Hold, Error> {
-        let key = self.own_hold(tenant, principal, id).await?;
-        one(tenant, self.release_hold(tenant, &Who::of(principal), &key).await?).await
+        let who = &Who::of(principal);
+        let read = tenant.db().read_latest();
+        let find = read.find::<Reservation>().filter(Reservation::ID.eq(id));
+        let row = find.one().await?.ok_or_else(hold_not_found)?;
+        let Some(units) = left_behind(&read, tenant, &row).await? else {
+            let key = self.own_hold(tenant, principal, id).await?;
+            return one(tenant, self.release_hold(tenant, who, &key).await?).await;
+        };
+        for unit in units {
+            UNIT.require_at(principal, &read, &INVENTORY_WRITE, unit, hold_not_found).await?;
+        }
+        one(tenant, self.release_hold(tenant, who, &Key::of(&row)).await?).await
+    }
+
+    /// Trả khoá của một lần giữ bị bỏ lại ([`left_behind`]), để hai khách tách từ một gộp về được khi đơn đã giữ lại hàng bằng cùng khoá.
+    pub(crate) async fn free_left_key(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<Hold, Error> {
+        // Trước khi tìm: người không đọc được kho nào thì có hay không có lần giữ này cũng nhận cùng câu trả lời.
+        principal.may_attempt(&INVENTORY_READ)?;
+        let row = self.hold_to_read(tenant, principal, id).await?;
+        let read = tenant.db().read_latest();
+        let units = left_behind(&read, tenant, &row).await?;
+        for unit in units.clone().unwrap_or_else(|| BTreeSet::from([row.org_id])) {
+            UNIT.require_at(principal, &read, &INVENTORY_MANAGE, unit, hold_not_found).await?;
+        }
+        if units.is_none() {
+            return Err(hold_key_in_use(&row.key));
+        }
+        one(tenant, self.free_hold_key(tenant, &Who::of(principal), id).await?).await
     }
 
     pub(crate) async fn commit_staff_hold(

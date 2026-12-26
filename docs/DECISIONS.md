@@ -185,7 +185,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 | Lệnh chặn người bình luận, địa chỉ không gửi bản tin ở nút trên | Chép sang hết: tách không gỡ lệnh chặn nào. Bản chép của địa chỉ không gửi chỉ giữ HMAC (nhận ra địa chỉ khi gặp lại, không đọc ra được) |
 | Ảnh | Theo bài, tác giả, banner, chuyên mục, menu giữ nó. Hai bên cùng dùng thì mỗi bên một bản. Địa chỉ đã phát ra vẫn mở được; ảnh đang bị đóng vẫn đóng |
 | Hàng hoá của nhánh (`catalog`): sản phẩm, biến thể, giá niêm yết, giá đặt riêng, sổ giá, combo, gợi ý, bộ sưu tập, giấy tờ, địa chỉ cũ | Đi. Bảng giá theo giờ và khoá tìm tính lại ở khách mới |
-| Kho của nhánh (`inventory`): số tồn, lô, sổ kho, phiếu, hàng đang giữ | Đi theo kho. Lần giữ lấy hàng ở cả hai bên thì mỗi bên giữ phần của kho mình; phiếu đang đi đường giữa hai bên xem mục Module `inventory` |
+| Kho của nhánh (`inventory`): số tồn, lô, sổ kho, phiếu, hàng đang giữ | Đi theo kho. Lần giữ lấy hàng ở cả hai bên thì mỗi bên giữ phần của kho mình, gộp về thì ghép lại từng phần; phiếu đang đi đường giữa hai bên xem mục Module `inventory` |
 | Danh mục, thương hiệu, thuộc tính ở nút TRÊN | Thứ hàng của nhánh đang dùng (danh mục kèm mọi danh mục trên nó) được chép sang, từ đó mỗi bên sửa bản của mình. Còn lại ở lại |
 | Nhóm hàng theo luật, quy tắc bán ở nút trên; từ đồng nghĩa | Chép sang hết: tách không nới điều kiện bán nào |
 | Sản phẩm, bộ sưu tập, bảng giá, giấy tờ ở nút TRÊN | Ở lại. Combo của nhánh có món ở nút trên thì hết mua được tới khi thay món hay gộp về. Giấy của cơ sở cũ không dùng cho khách mới |
@@ -2487,8 +2487,17 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để l�
   Hàng vừa về thuộc về các đơn đặt trước đang chờ: đơn sau chỉ giữ được phần vượt quá số đó, phần còn lại của nó cũng là đặt trước. Đơn đặt trước nào tới sớm hơn thì lấy hàng trước: đơn sau xác nhận khi chưa đủ cho cả hai là 409; muốn giao đơn sau thì nhả đơn trước.
   Đơn đã giữ hàng thật luôn đứng trước mọi đơn đặt trước, kể cả khi lô của nó hết hạn hay bị mất và nó phải lấy hàng mới về.
 - **Chọn lô lúc giữ** theo hạn gần nhất trước (FEFO), không lấy lô hết hạn. Xác nhận trừ lấy đúng lô đã giữ; lô đó hết hạn trong lúc giữ, hay hàng đặt trước vừa về, thì chọn lại lúc trừ.
+- **Trạng thái nằm ở từng DÒNG của lần giữ** (phần lấy ở một lô của một kho): `held`, `committed`, `released`, `expired`, cùng hạn giữ của nó; đổi cùng transaction với số giữ của lô, nên số giữ của lô = tổng các dòng `held` của lô đó (`holds_adrift`,
+  test nào có hàng ra vào cũng so). Trạng thái và hạn ghi ở lần giữ chỉ là tóm tắt để lọc và tìm lần quá hạn: còn dòng `held` thì là `held`, hạn là hạn xa nhất; hết thì `committed` nếu có dòng đã đi. Mọi lệnh khoá lần giữ rồi tính lại từ các dòng (`standing.rs`).
+  Các dòng chỉ khác trạng thái nhau sau khi tách rồi gộp khách.
+- **Lần giữ đã mất một phần** (dòng đã nhả hay hết hạn, trong khi dòng khác còn giữ hay đã đi) là 409 `inventory.hold_incomplete` khi trừ, gia hạn, hay giữ lại cùng khoá: trừ phần còn lại mà báo thành công thì đơn giao thiếu và không ai biết. Nhả thì được: nhả nốt phần
+  còn giữ, rồi bên gọi xem trạng thái từng dòng và giữ lại phần còn cần bằng khoá mới. Có dòng đã đi mà không mất dòng nào thì trừ nốt, hoàn hàng như thường.
+- **Thiếu vì phần kia ở khách khác** (nhánh đang tách): lần giữ ghi tổng số đã giữ lúc lập, các dòng ở đây cộng lại ít hơn thì là thiếu. Trừ và gia hạn phần ở đây vẫn được, nhưng câu trả lời mang `is_incomplete()` (REST: `incomplete`); giữ lại cùng khoá là 409 `inventory.hold_incomplete`.
 - **Hạn giữ** do bên gọi đặt; không đặt là giữ tới khi nhả. Job theo phút nhả các lần quá hạn, mỗi lần một transaction. Xác nhận tới trước job thì vẫn được, dù quá hạn vài giây: hàng còn đang giữ cho chính nó; ai khoá trước thì thắng, bên kia thấy lần giữ đã đóng.
-- Lần giữ của module khác (`orders`) không nhả hay trừ tay qua REST được: chỉ module đó biết đơn đang ở đâu. REST chỉ đụng lần giữ do REST lập (bên giữ `api`).
+- **Lượt chạy theo lô** (nhả quá hạn, lô hết hạn, đối soát, gửi thông báo): một bản ghi lỗi thì ghi log, đếm vào `inventory_records_skipped_total` rồi đi tiếp. Lần giữ nhả không được thì thử lại sau 15 phút, không phải mỗi phút.
+- **Đối soát** mỗi đầu ngày và ngay sau khi nhận dữ liệu tách / gộp: ghi lại tóm tắt sai của lần giữ; lô có số giữ khác tổng các dòng thì báo log lỗi và đếm vào `inventory_holds_adrift_total`, KHÔNG tự sửa vì không biết bên nào sai.
+  Nhả một lần giữ mà lô không còn giữ đủ thì nhả đúng số còn lại, cũng báo và đếm: báo lỗi mãi thì lần giữ đó không bao giờ đóng được.
+- Lần giữ của module khác (`orders`) không nhả hay trừ tay qua REST được: chỉ module đó biết đơn đang ở đâu. REST chỉ đụng lần giữ do REST lập (bên giữ `api`). Ngoại lệ: lần giữ mà nút bán không còn ở khách này (mục Tách, gộp).
 - `orders` không giữ hàng trong transaction của mình được (khác module): ghi đơn kèm khoá trước, gọi giữ, rồi xác nhận; đứt giữa chừng thì gọi lại cùng khoá, hay để lần giữ tự hết hạn.
 
 ### Điều chỉnh, kiểm kê, chuyển kho
@@ -2505,7 +2514,7 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để l�
 
 ### Quyền
 
-Theo nút của KHO: `inventory.read`, `inventory.write` (nhập, xuất, chuyển, giữ hàng), `inventory.adjust` (điều chỉnh, kiểm kê, lấy vào hàng đang giữ), `inventory.manage` (kho, ngưỡng, đặt trước), `inventory.costs.read` (đơn giá nhập). Riêng giữ hàng tay (REST, MCP) và số bán được hỏi theo nút BÁN. Điều chỉnh tách khỏi nhập / xuất vì đó là chỗ che được mất hàng.
+Theo nút của KHO: `inventory.read`, `inventory.write` (nhập, xuất, chuyển, giữ hàng), `inventory.adjust` (điều chỉnh, kiểm kê, lấy vào hàng đang giữ), `inventory.manage` (kho, ngưỡng, đặt trước, trả khoá của lần giữ bị bỏ lại), `inventory.costs.read` (đơn giá nhập). Riêng giữ hàng tay (REST, MCP) và số bán được hỏi theo nút BÁN. Điều chỉnh tách khỏi nhập / xuất vì đó là chỗ che được mất hàng.
 
 ### Hợp đồng cho module khác
 
@@ -2514,8 +2523,18 @@ Event, cùng transaction: `inventory.stock_changed` (kèm số thứ tự để 
 
 ### Tách, gộp khách, giao diện cần có
 
-- Kho đi theo nút của nó, cùng tồn, lô, sổ, phiếu, phần hàng đang giữ: sổ ở hai bên vẫn khớp. Lần giữ lấy hàng ở cả hai bên thì mỗi bên một bản, mỗi bản giữ phần của kho mình; đơn chỉ trừ được phần ở khách của nó, phần kia tự về khi hết hạn giữ.
-  Phiếu chuyển đang đi đường giữa hai bên đi theo kho gửi và không nhận được nữa: nhận hay huỷ hết TRƯỚC khi tách; đã lỡ thì huỷ, hàng về kho gửi.
+- Kho đi theo nút của nó, cùng tồn, lô, sổ, phiếu, phần hàng đang giữ: sổ ở hai bên vẫn khớp. Lần giữ lấy hàng ở cả hai bên thì mỗi bên một bản, mỗi bản giữ phần của kho mình; đơn chỉ trừ được phần ở khách của nó.
+  **Phần bị bỏ lại** (nút bán đã sang khách kia nên không module nào ở đây nhả nó) thì hết hạn, hay người có `inventory.write` ở mọi kho của nó xem và nhả tay qua REST, MCP, dù do module nào lập. Danh sách `/holds` lọc theo nút bán nên chỉ người có quyền cả khách thấy chúng ở đó; người của kho mở theo số chứng từ trong sổ kho. Lần giữ không có dòng nào (dịch vụ, hàng số) thì cần quyền ở nút gốc.
+  **Khoá trùng làm lượt gộp bị từ chối:** hàng của đơn nằm hết ở kho nhánh thì lần giữ đi theo nhánh; đơn ở lại mà giữ lại bằng đúng khoá cũ thì hai khách có hai lần giữ cùng khoá. Gỡ: ở khách mà nút bán của lần giữ không còn, nhả nó nếu còn giữ, trả khoá (`POST /holds/{id}/free-key`, tool `free_hold_key`, quyền
+  `inventory.manage` ở mọi kho của nó), rồi gộp lại. Hàng nằm ở nhiều nhánh cùng tách thì làm ở từng khách. Chỉ trả khoá khi lượt gộp báo trùng: đơn không tìm ra lần giữ bằng khoá đó nữa, nên phần còn giữ của nó mang về từ khách kia, và hàng hoàn, là việc của người: lần giữ có khoá đã trả thì nhả, trừ, hoàn qua REST, MCP được, dù do module nào lập.
+  Hoàn hàng gọi lại qua lượt tách: phiếu hoàn mang khoá có thể đã theo kho sang khách kia, nên lệnh gọi lại ở khách cũ ghi thêm một lần hoàn ở kho của nó. Đừng gọi lại lệnh hoàn cũ sau khi tách.
+  **Giới hạn đã biết:** tài khoản bị xoá ở khách cũ trong lúc nhánh đang là khách riêng thì tên chỉ được bỏ ở dữ liệu khách cũ đang có. Gộp về, dòng sổ và phiếu của nhánh mang lại ID của người đã xoá (chỉ ID, không có tên hay liên hệ). Tài khoản đó cũng có ở khách mới thì xoá ở đó trước khi gộp là sạch.
+  **Gộp về:** mỗi dòng mang trạng thái của nó về cùng kho, nên phần đã trừ, đã nhả hay còn giữ ở mỗi bên đều đúng, dù một hay cả hai bên đã đổi; tóm tắt của lần giữ được tính lại ngay sau lượt gộp. Hai bên gia hạn khác nhau thì hạn xa nhất thắng. Trước đây trạng thái nằm ở lần
+  giữ và bản của khách nhận thắng cả cụm, nên phần kho bên kia đã trừ vẫn bị coi là đang giữ. Không dùng hook gộp của core: móc sửa dòng có ở cả hai bên lúc gộp (`RelocationCheck`) chưa thuộc phần ổn định, và để dòng tự mang trạng thái thì không cần tới nó.
+  Database đã tách, gộp bằng bản trước: migration `m0002_hold_parts` lấy trạng thái từng dòng từ SỔ KHO (sổ đi theo kho nên luôn đúng), lượt đối soát ghi lại phần tóm tắt. Dừng hết máy chủ bản cũ trước khi nâng qua migration này: lần giữ do bản cũ trừ hay nhả sau đó vẫn đọc ra là đang giữ. Đang có nhánh tách dở thì gộp về trước khi nâng: tổng số đã giữ của lần giữ cũ lấy từ các dòng đang thấy, nên không biết phần ở khách kia.
+  Lùi migration này ở database từng có lô lệch thì lần giữ đã nhả thiếu đọc lại từ sổ là còn giữ.
+  Hai bên cùng dùng một khoá hoàn cho cùng một lần giữ thì vẫn gộp được: khoá hoàn duy nhất theo cả kho.
+  Phiếu chuyển đang đi đường giữa hai bên đi theo kho gửi và không nhận được nữa: nhận hay huỷ hết TRƯỚC khi tách; đã lỡ thì huỷ, hàng về kho gửi. Để nguyên tới khi gộp về thì lại nhận được.
 - Trang quản trị phải có `/inventory/stock` và `/inventory/lots` (nhận `org_id`), là chỗ thông báo mở tới.
 
 ### Phần 2

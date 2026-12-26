@@ -23,6 +23,8 @@ pub(crate) struct Key {
     pub owner: String,
     pub space: Uuid,
     pub key: String,
+    /// Lần giữ đã đọc được từ trước: tìm lại theo ID, vì khoá có thể vừa được trả ([`freed`]).
+    id: Option<Uuid>,
 }
 
 fn allowed(c: char) -> bool {
@@ -62,25 +64,38 @@ impl Key {
             return Err(Error::internal(format!("`{module}` is not the name of a module")));
         }
         let max = WHOLE_MAX - module.len() - 1;
-        Ok(Key { owner: module.to_owned(), space: Uuid::nil(), key: checked(key.id, max)? })
+        Ok(Key {
+            owner: module.to_owned(),
+            space: Uuid::nil(),
+            key: checked(key.id, max)?,
+            id: None,
+        })
     }
 
     /// Khoá mà người của nút `org` đặt.
     pub(crate) fn of_unit(org: Uuid, raw: &str) -> Result<Key, Error> {
         let key = checked(raw.trim(), WHOLE_MAX - REST.len() - 1)?;
-        Ok(Key { owner: REST.to_owned(), space: org, key })
+        Ok(Key { owner: REST.to_owned(), space: org, key, id: None })
     }
 
     pub(crate) fn of(row: &Reservation) -> Key {
-        Key { owner: row.owner.clone(), space: row.space, key: row.key.clone() }
+        Key { owner: row.owner.clone(), space: row.space, key: row.key.clone(), id: Some(row.id) }
     }
 
     pub(crate) fn filter(&self) -> Cond<Reservation> {
+        if let Some(id) = self.id {
+            return Cond::all().with(Reservation::ID.eq(id));
+        }
         Cond::all()
             .with(Reservation::KEY.eq(self.key.clone()))
             .with(Reservation::OWNER.eq(self.owner.clone()))
             .with(Reservation::SPACE.eq(self.space))
     }
+}
+
+/// Khoá thay cho khoá đã trả của lần giữ `id`: `~` không có trong khoá hợp lệ nên không ai đặt được, và đơn không tìm ra lần giữ này nữa.
+pub(crate) fn freed(id: Uuid) -> String {
+    format!("~{id}")
 }
 
 /// Số chứng từ của lần giữ trên dòng sổ.

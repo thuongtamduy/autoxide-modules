@@ -2467,6 +2467,7 @@ dependencies = [
  "autoxide-testkit",
  "catalog",
  "content",
+ "metrics",
  "moderation",
  "modules-common",
  "modules-money",

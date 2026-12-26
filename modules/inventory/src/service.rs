@@ -69,6 +69,12 @@ pub(crate) fn next_version(before: Timestamp) -> Timestamp {
     if now > before { now } else { before + autoxide_kernel::time::Duration::from_micros(1) }
 }
 
+/// Một bản ghi của lượt chạy theo lô bị lỗi: ghi log và số đo rồi lượt đi tiếp, để một bản ghi hỏng không chặn mọi bản ghi sau nó.
+pub(crate) fn skipped(work: &'static str, id: Uuid, error: &Error) {
+    metrics::counter!("inventory_records_skipped_total", "work" => work).increment(1);
+    tracing::error!(work, %id, code = error.code(), %error, "a record was skipped; the rest of the run goes on");
+}
+
 impl InventoryService {
     /// Nút của kho `id`, sau khi kiểm sớm `permission` ở đó: cho việc phải làm trước transaction (hỏi `catalog`). Lệnh ghi kiểm lại bằng
     /// [`house_for`]; nút của kho không bao giờ đổi.

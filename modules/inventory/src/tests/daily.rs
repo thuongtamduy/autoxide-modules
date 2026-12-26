@@ -18,7 +18,7 @@ fn at(raw: &str) -> Timestamp {
 }
 
 /// Qua lượt đầu ngày bắt đầu lúc `start` (00:10 giờ Việt Nam): core rải việc của các khách trong 30 phút sau đó.
-async fn new_day(app: &TestApp, start: Timestamp) {
+pub(super) async fn new_day(app: &TestApp, start: Timestamp) {
     app.clock().set(start);
     drain(app).await;
     app.clock().set(start + Duration::from_mins(45));

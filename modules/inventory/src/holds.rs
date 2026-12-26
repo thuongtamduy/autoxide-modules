@@ -1,28 +1,32 @@
 //! Giữ hàng cho đơn: giữ, đổi hạn, nhả, trừ khi giao, và nhả khi hết hạn. Hàng hoàn: `returns.rs`.
 //!
 //! Mỗi lệnh khoá dòng `inventory_reservation` trước, rồi các dòng tồn (`book.rs`), nên hai lệnh trên cùng một lần giữ đi lần lượt: nhả và trừ cùng
-//! lúc thì một bên thắng, bên kia thấy lần giữ đã đóng. Hai lệnh giữ cùng khoá: chỉ mục duy nhất của khoá bắt lệnh sau chờ lệnh trước.
+//! lúc thì một bên thắng, bên kia thấy lần giữ đã đóng. Đang giữ hay đã đóng do các DÒNG nói (`standing.rs`). Hai lệnh giữ cùng khoá: chỉ mục duy nhất của khoá bắt lệnh sau chờ lệnh trước.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use autoxide_kernel::db::{Cond, Queries as _, TenantKey, TenantTx, sum};
+use autoxide_kernel::db::{AcceptedBy, Cond, Queries, Tenant, TenantKey, TenantTx, sum};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Change;
 use autoxide_kernel::tenancy::{OrgTree, TenantContext};
 use autoxide_kernel::time::Timestamp;
+use modules_common::scope;
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::api::{HoldRequest, Quantity, Shortage};
 use crate::book::{Book, Delta, Missing, Paper, QUANTITY_MAX, Slot, Who, is_expired, today};
 use crate::entity::{Reservation, ReservationLine, Warehouse, hold_status, kind};
-use crate::errors::{hold_not_found, refuse, warehouse_not_found};
-use crate::events::{HoldChanged, HoldSnapshot};
+use crate::errors::{hold_key_in_use, hold_not_found, refuse, warehouse_not_found};
+use crate::events::HoldSnapshot;
 use crate::expiry;
 use crate::goods::{self, Needs};
-use crate::keys::{Key, reference};
+use crate::keys::{Key, freed, reference};
 use crate::movements::{check_line_count, check_quantity, reason};
-use crate::service::{InventoryService, next_version};
+use crate::service::{InventoryService, skipped};
+use crate::standing::{
+    Locked, incomplete, is_due, is_elsewhere, lines_of, lost_a_part, refuse_incomplete, standing,
+};
 use crate::warehouses::usable_locked;
 
 /// Thứ đã xin giữ, để biết lệnh gọi lại có đúng là lệnh cũ không.
@@ -139,14 +143,10 @@ fn allocate(
     Ok(parts)
 }
 
-/// Các dòng của một lần giữ, theo ID.
-pub(crate) async fn lines_of(
-    transaction: &TenantTx,
-    id: Uuid,
-) -> Result<Vec<ReservationLine>, Error> {
-    let find = transaction.find::<ReservationLine>();
-    let find = find.filter(ReservationLine::RESERVATION_ID.eq(id));
-    find.order_asc(ReservationLine::ID).all().await
+/// Các dòng còn giữ của lần giữ `id`.
+fn held_lines_of(id: Uuid) -> Cond<ReservationLine> {
+    let own = Cond::all().with(ReservationLine::RESERVATION_ID.eq(id));
+    own.with(ReservationLine::STATUS.eq(hold_status::HELD.to_owned()))
 }
 
 fn slot_of(line: &ReservationLine) -> Slot {
@@ -173,7 +173,7 @@ impl InventoryService {
         let find = read.find::<Reservation>();
         let known = find.filter(key.filter()).one().await?;
         if let Some(known) = known {
-            return same(known, &asked).map(Ok);
+            return same(&read, known, &asked).await.map(Ok);
         }
         check_until(request.until)?;
         let needs = goods::needs(self.catalog.as_ref(), tenant, &lines).await?;
@@ -189,6 +189,7 @@ impl InventoryService {
                 owner: key.owner.clone(),
                 space: key.space,
                 status: hold_status::HELD.to_owned(),
+                quantity: needs.stocked.values().sum(),
                 asked: asked.clone(),
                 expires_at: request.until,
                 created_by: who.user_id,
@@ -208,7 +209,7 @@ impl InventoryService {
                 let find = transaction.find::<Reservation>();
                 let known = find.filter(key.filter()).one().await?;
                 let known = known.ok_or_else(|| Error::internal("a hold vanished"))?;
-                return same(known, asked).map(Ok);
+                return same(&transaction, known, asked).await.map(Ok);
             }
             let short = self.reserve(&transaction, tenant, who, &row, needs, &request).await?;
             if !short.is_empty() {
@@ -277,16 +278,6 @@ impl InventoryService {
         Ok(Vec::new())
     }
 
-    /// Lần giữ `key`, đã khoá.
-    pub(crate) async fn locked_hold(
-        &self,
-        transaction: &TenantTx,
-        key: &Key,
-    ) -> Result<Reservation, Error> {
-        let find = transaction.find::<Reservation>().filter(key.filter());
-        find.for_update().one().await?.ok_or_else(hold_not_found)
-    }
-
     pub(crate) async fn keep_hold(
         &self,
         tenant: &TenantContext,
@@ -297,24 +288,13 @@ impl InventoryService {
         check_until(until)?;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
-            let before = self.locked_hold(&transaction, key).await?;
-            if before.status != hold_status::HELD {
-                return Err(closed(&before));
+            let Locked { row, stored, lines } = self.locked_hold(&transaction, key).await?;
+            if row.status != hold_status::HELD {
+                return Err(closed(&row));
             }
-            let after = Reservation {
-                expires_at: until,
-                updated_at: next_version(before.updated_at),
-                ..before
-            };
-            let update = transaction
-                .update::<Reservation>()
-                .set(Reservation::EXPIRES_AT, after.expires_at)
-                .set(Reservation::UPDATED_AT, after.updated_at);
-            update.filter(Reservation::ID.eq(after.id)).exec().await?;
-            let same = HoldSnapshot::of(&after);
-            let change = Change::updated(same.clone(), same);
-            self.hold_event(&transaction, tenant, who, &after, change).await?;
-            expiry::plan(&self.jobs, &transaction, tenant, until).await?;
+            refuse_incomplete(&row, &lines)?;
+            let after = Reservation { expires_at: until, ..row };
+            let after = self.settle(&transaction, tenant, who, &stored, after).await?;
             transaction.commit().await?;
             Ok(after)
         };
@@ -330,9 +310,11 @@ impl InventoryService {
     ) -> Result<Reservation, Error> {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
-            let row = self.locked_hold(&transaction, key).await?;
-            match row.status.as_str() {
+            let hold = self.locked_hold(&transaction, key).await?;
+            match hold.row.status.as_str() {
                 hold_status::HELD => {}
+                // Phần đã giao thì đã đi, phần kia nhả rồi: không còn gì để nhả, gọi lại cũng ra như lần đầu.
+                hold_status::COMMITTED if lost_a_part(&hold.lines) => return Ok(hold.row),
                 hold_status::COMMITTED => {
                     return Err(Error::conflict(
                         "inventory.hold_committed",
@@ -340,18 +322,53 @@ impl InventoryService {
                     )
                     .with_param("key", &key.key));
                 }
-                _ => return Ok(row),
+                _ => return Ok(hold.row),
             }
-            let row = self.let_go(&transaction, tenant, who, row, hold_status::RELEASED).await?;
+            let row = self.let_go(&transaction, tenant, who, hold, hold_status::RELEASED).await?;
             transaction.commit().await?;
             Ok(row)
         };
         tenant.db().write_with_retry(work).await
     }
 
-    /// Nhả các lần giữ đã quá hạn của khách, mỗi lần một transaction. Lần vừa được trừ hay gia hạn thì bỏ qua: xét lại sau khi đã khoá.
-    pub(crate) async fn release_due(&self, tenant: &TenantContext) -> Result<(), Error> {
-        let who = Who::system();
+    /// Trả khoá của một lần giữ không còn giữ gì: đổi thành khoá không ai đặt được ([`freed`]). Sổ kho vẫn ghi khoá cũ ở số
+    /// chứng từ. Cho lúc hai khách tách từ một có hai lần giữ trùng khoá, nên không gộp được. Lệnh riêng, không làm kèm lúc nhả: đơn của lần giữ này sẽ không
+    /// tìm ra nó bằng khoá nữa.
+    pub(crate) async fn free_hold_key(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        id: Uuid,
+    ) -> Result<Reservation, Error> {
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let find = transaction.find::<Reservation>().filter(Reservation::ID.eq(id));
+            let stored = find.for_update().one().await?.ok_or_else(hold_not_found)?;
+            let row = standing(stored.clone(), &lines_of(&transaction, id).await?);
+            let key = freed(id);
+            if row.key == key {
+                return Ok(row);
+            }
+            // Xét lại khi đã khoá: nút bán có thể vừa về theo một lượt gộp.
+            let here = scope::standing(&transaction, tenant, [row.org_id]).await?;
+            if row.status == hold_status::HELD || !here.is_empty() {
+                return Err(hold_key_in_use(&row.key));
+            }
+            let update = transaction.update::<Reservation>().set(Reservation::KEY, key.clone());
+            update.filter(Reservation::ID.eq(id)).exec().await?;
+            let row = Reservation { key, ..row };
+            let row = self.settle(&transaction, tenant, who, &stored, row).await?;
+            transaction.commit().await?;
+            Ok(row)
+        };
+        tenant.db().write_with_retry(work).await
+    }
+
+    /// Nhả các lần giữ đã quá hạn của khách, mỗi lần một transaction. Lần vừa được trừ hay gia hạn thì bỏ qua: xét lại sau khi đã khoá. Lần nào lỗi thì
+    /// ghi log rồi đi tiếp: một lần giữ hỏng không được giữ chân hàng của mọi lần khác. Trả số lần lỗi.
+    pub(crate) async fn release_due(&self, tenant: &TenantContext) -> Result<usize, Error> {
+        let who = &Who::system();
+        let mut failed = 0;
         let mut after = Uuid::nil();
         loop {
             let now = Timestamp::now();
@@ -362,69 +379,73 @@ impl InventoryService {
                 .filter(Reservation::EXPIRES_AT.lte(Some(now)))
                 .filter(Reservation::ID.gt(after));
             let due = find.order_asc(Reservation::ID).limit(100).all().await?;
-            let Some(last) = due.last() else { return Ok(()) };
+            let Some(last) = due.last() else { return Ok(failed) };
             after = last.id;
             for row in due {
-                let (who, key) = (&who, &Key::of(&row));
+                let key = &Key::of(&row);
                 let work = move || async move {
                     let transaction = tenant.db().begin_write().await?;
-                    let row = self.locked_hold(&transaction, key).await?;
-                    let due = row.expires_at.is_some_and(|at| at <= Timestamp::now());
-                    if row.status != hold_status::HELD || !due {
+                    let hold = self.locked_hold(&transaction, key).await?;
+                    if is_due(&hold.row) {
+                        self.let_go(&transaction, tenant, who, hold, hold_status::EXPIRED).await?;
+                    } else if hold.row != hold.stored {
+                        // Tóm tắt nói quá hạn, các dòng nói chưa hay đã đóng: ghi lại cho đúng.
+                        self.settle(&transaction, tenant, who, &hold.stored, hold.row).await?;
+                    } else {
                         return Ok(());
                     }
-                    self.let_go(&transaction, tenant, who, row, hold_status::EXPIRED).await?;
                     transaction.commit().await
                 };
-                tenant.db().write_with_retry(work).await?;
+                if let Err(error) = tenant.db().write_with_retry(work).await {
+                    skipped("release_due", row.id, &error);
+                    failed += 1;
+                }
             }
         }
     }
 
+    /// Nhả mọi phần còn giữ. Phần đã trừ thì đã đi: lần giữ có phần đó đóng lại là `committed`.
     async fn let_go(
         &self,
         transaction: &TenantTx,
         tenant: &TenantContext,
         who: &Who,
-        row: Reservation,
+        hold: Locked,
         status: &str,
     ) -> Result<Reservation, Error> {
-        let lines = lines_of(transaction, row.id).await?;
-        let stocks = lines.iter().map(|line| line.stock_id);
+        let Locked { row, stored, mut lines } = hold;
+        let held = || |line: &&mut ReservationLine| line.status == hold_status::HELD;
+        let stocks: Vec<Uuid> = lines.iter_mut().filter(held()).map(|line| line.stock_id).collect();
         let mut book = Book::open_rows(transaction, tenant, &self.outbox, who, stocks).await?;
         let expired = status == hold_status::EXPIRED;
         let why = if expired { reason::HOLD_EXPIRED } else { reason::ORDER };
         let paper = paper(kind::RELEASE, why, &row);
-        for line in &lines {
-            book.apply(slot_of(line), line.lot_id, Delta::reserved(-line.quantity), &paper, None)?;
+        for line in lines.iter_mut().filter(held()) {
+            line.status = status.to_owned();
+            // Lô còn giữ ít hơn phần này là chuyện chỉ có ở dữ liệu đã hỏng. Nhả đúng số còn lại: báo lỗi mãi thì lần giữ này không bao giờ đóng được.
+            let kept = book.lot(slot_of(line), line.lot_id).map_or(0, |lot| lot.reserved);
+            if kept < line.quantity {
+                metrics::counter!("inventory_holds_adrift_total").increment(1);
+                tracing::error!(
+                    hold_id = %row.id,
+                    lot_id = %line.lot_id,
+                    held = line.quantity,
+                    reserved = kept,
+                    "a hold was let go that its lot no longer held in full"
+                );
+            }
+            let part = kept.min(line.quantity);
+            if part > 0 {
+                book.apply(slot_of(line), line.lot_id, Delta::reserved(-part), &paper, None)?;
+            }
         }
-        let row = self.settle(transaction, tenant, who, row, status).await?;
+        let update = transaction.update::<ReservationLine>();
+        let update = update.set(ReservationLine::STATUS, status.to_owned());
+        update.filter(held_lines_of(row.id)).exec().await?;
+        let after = standing(Reservation { status: status.to_owned(), ..row }, &lines);
+        let row = self.settle(transaction, tenant, who, &stored, after).await?;
         book.close().await?;
         Ok(row)
-    }
-
-    /// Đổi trạng thái của một lần giữ đang khoá.
-    async fn settle(
-        &self,
-        transaction: &TenantTx,
-        tenant: &TenantContext,
-        who: &Who,
-        before: Reservation,
-        status: &str,
-    ) -> Result<Reservation, Error> {
-        let after = Reservation {
-            status: status.to_owned(),
-            updated_at: next_version(before.updated_at),
-            ..before.clone()
-        };
-        let update = transaction
-            .update::<Reservation>()
-            .set(Reservation::STATUS, after.status.clone())
-            .set(Reservation::UPDATED_AT, after.updated_at);
-        update.filter(Reservation::ID.eq(after.id)).exec().await?;
-        let change = Change::updated(HoldSnapshot::of(&before), HoldSnapshot::of(&after));
-        self.hold_event(transaction, tenant, who, &after, change).await?;
-        Ok(after)
     }
 
     /// Trừ kho khi giao. Đã trừ rồi: không làm gì.
@@ -436,54 +457,56 @@ impl InventoryService {
     ) -> Result<Reservation, Error> {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
-            let row = self.locked_hold(&transaction, key).await?;
+            let Locked { row, stored, mut lines } = self.locked_hold(&transaction, key).await?;
             match row.status.as_str() {
-                hold_status::HELD => {}
-                hold_status::COMMITTED => return Ok(row),
+                hold_status::HELD => refuse_incomplete(&row, &lines)?,
+                hold_status::COMMITTED => return refuse_incomplete(&row, &lines).map(|()| row),
                 _ => return Err(closed(&row)),
             }
-            let lines = lines_of(&transaction, row.id).await?;
+            // Phần đã trừ từ trước (ở khách đã tách ra rồi gộp về) thì để yên.
+            lines.retain(|line| line.status == hold_status::HELD);
             let stocks = lines.iter().map(|line| line.stock_id);
             let mut book = Book::open_rows(&transaction, tenant, &self.outbox, who, stocks).await?;
             let earlier = promised_before(&transaction, &book, &lines).await?;
             let gone = take_out(&mut book, &row, &lines, &earlier)?;
-            transaction
-                .delete::<ReservationLine>()
-                .filter(ReservationLine::RESERVATION_ID.eq(row.id))
-                .exec()
-                .await?;
+            transaction.delete::<ReservationLine>().filter(held_lines_of(row.id)).exec().await?;
             let mut after = Vec::new();
             for ((slot, lot_id), quantity) in gone {
-                after.push(line(&book, &row, slot, lot_id, quantity)?);
+                let line = line(&book, &row, slot, lot_id, quantity)?;
+                after.push(ReservationLine { status: hold_status::COMMITTED.to_owned(), ..line });
             }
             transaction.insert_many(after).exec().await?;
-            let row = self.settle(&transaction, tenant, who, row, hold_status::COMMITTED).await?;
+            let after = Reservation { status: hold_status::COMMITTED.to_owned(), ..row };
+            let row = self.settle(&transaction, tenant, who, &stored, after).await?;
             book.close().await?;
             transaction.commit().await?;
             Ok(row)
         };
         tenant.db().write_with_retry(work).await
     }
-
-    async fn hold_event(
-        &self,
-        transaction: &TenantTx,
-        tenant: &TenantContext,
-        who: &Who,
-        row: &Reservation,
-        change: Change<HoldSnapshot>,
-    ) -> Result<(), Error> {
-        let subject = Some(format!("inventory.hold:{}", row.id));
-        self.outbox.record(transaction, tenant, who.actor, subject, &HoldChanged(change)).await
-    }
 }
 
 /// Lần giữ `known` có đúng là thứ lệnh gọi lại đang xin không. Đã nhả hay hết hạn thì là lỗi, không phải "đã giữ": bên gọi không được tưởng hàng
 /// còn để dành cho mình.
-fn same(known: Reservation, asked: &str) -> Result<Reservation, Error> {
+async fn same<D: Queries + Sync>(
+    db: &D,
+    known: Reservation,
+    asked: &str,
+) -> Result<Reservation, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     if known.asked == asked {
+        let lines = lines_of(db, known.id).await?;
+        let known = standing(known, &lines);
         return match known.status.as_str() {
-            hold_status::HELD | hold_status::COMMITTED => Ok(known),
+            hold_status::HELD | hold_status::COMMITTED => {
+                // Lệnh gọi lại phải biết mình KHÔNG còn giữ đủ, kể cả khi phần kia đang ở khách đã tách ra.
+                if lost_a_part(&lines) || is_elsewhere(&known, &lines) {
+                    return Err(incomplete(&known));
+                }
+                Ok(known)
+            }
             _ => Err(closed(&known)),
         };
     }
@@ -518,6 +541,8 @@ fn line(
         quantity,
         returned: 0,
         sequence: stock.sequence,
+        status: row.status.clone(),
+        expires_at: row.expires_at,
     })
 }
 
@@ -536,10 +561,8 @@ async fn promised_before(
         let here = Cond::all().with(ReservationLine::LOT_ID.eq(line.lot_id));
         before.with(here.with(ReservationLine::SEQUENCE.lt(line.sequence)))
     });
-    let held = transaction.sub(Reservation::ID);
-    let held = held.filter(Reservation::STATUS.eq(hold_status::HELD.to_owned()));
-    let find = transaction.find::<ReservationLine>();
-    let find = find.filter(before).filter(ReservationLine::RESERVATION_ID.in_sub(held));
+    let find = transaction.find::<ReservationLine>().filter(before);
+    let find = find.filter(ReservationLine::STATUS.eq(hold_status::HELD.to_owned()));
     let rows = find.select((ReservationLine::LOT_ID, sum(ReservationLine::QUANTITY)));
     Ok(rows.group_by(ReservationLine::LOT_ID).all().await?.into_iter().collect())
 }

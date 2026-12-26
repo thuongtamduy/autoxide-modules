@@ -17,6 +17,15 @@ pub(crate) fn hold_not_found() -> Error {
     Error::not_found("inventory.hold_not_found", "There is no such hold.")
 }
 
+/// Khoá chỉ trả được khi đơn ở khách khác và không còn giữ gì ở đây.
+pub(crate) fn hold_key_in_use(key: &str) -> Error {
+    Error::conflict(
+        "inventory.hold_key_in_use",
+        "The key `{key}` is in use: the unit that sells is still here, or goods are still held.",
+    )
+    .with_param("key", key)
+}
+
 pub(crate) fn transfer_not_found(id: Uuid) -> Error {
     Error::not_found("inventory.transfer_not_found", "There is no transfer `{id}`.")
         .with_param("id", id)

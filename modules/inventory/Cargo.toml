@@ -27,6 +27,8 @@ modules-money = { path = "../../modules-money" }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+# Đếm bản ghi mà lượt chạy theo lô phải bỏ qua. Cùng bản với core: core đưa số đo ra ở `/metrics`.
+metrics = "0.25"
 uuid.workspace = true
 
 [dev-dependencies]
