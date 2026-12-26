@@ -447,7 +447,7 @@ impl ModerationService {
         Ok(Then::Next)
     }
 
-    /// `None`: bên khác vừa nhận, hay bản ghi vừa đổi.
+    /// `None`: bên khác vừa nhận, bản ghi vừa đổi, hay dòng vừa được hoãn ([`put_off`](Self::put_off)) sau khi đọc.
     async fn claim(
         &self,
         tenant: &TenantContext,
@@ -455,7 +455,8 @@ impl ModerationService {
     ) -> Result<Option<AiCheck>, Error> {
         let transaction = tenant.db().begin_write().await?;
         let stamp = Uuid::now_v7();
-        let update = transaction.update::<AiCheck>().filter(mine(&row));
+        let due = AiCheck::DUE_AT.lte(Some(Timestamp::now()));
+        let update = transaction.update::<AiCheck>().filter(mine(&row)).filter(due);
         let held = Timestamp::now() + HOLD;
         let taken = update.set(AiCheck::DUE_AT, Some(held)).set(AiCheck::STAMP, stamp).exec();
         let taken = taken.await? == 1;
@@ -705,6 +706,9 @@ impl ModerationService {
                 transaction.delete::<AiCheck>().filter(mine(row)).exec().await?;
             }
             transaction.commit().await?;
+            // Bản ghi có thể vừa ra khỏi thùng rác giữa lúc nạp và lúc xoá: xét lại, như `close_gone`.
+            let ids: Vec<Uuid> = rows.iter().map(|row| row.record_id).collect();
+            self.check(tenant, known, &ids).await?;
         }
         Ok(Some(last))
     }

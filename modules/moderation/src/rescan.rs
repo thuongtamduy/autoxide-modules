@@ -35,8 +35,9 @@ const BATCHES: usize = if cfg!(test) { 2 } else { 100 };
 const SLICE: Duration = Duration::from_secs(60);
 /// Từ khoá đổi thì chờ chừng này rồi mới quét: thêm một loạt từ khoá chỉ quét một lượt.
 const SETTLE_SECONDS: i64 = 30;
-/// Lượt chưa xong mà chừng này không nhúc nhích là job của nó đã mất (máy chủ dừng đúng lúc job bị bỏ): lần chờ thử lại dài nhất chỉ một giờ.
-const LOST: Span = Span::from_hours(6);
+/// Lượt chưa xong mà chừng này không nhúc nhích là job của nó đã mất (máy chủ dừng đúng lúc job bị bỏ): mọi lần thử lại của một job cộng lại chưa
+/// tới một giờ.
+const LOST: Span = Span::from_hours(3);
 /// Số lượt đã xong giữ lại mỗi khách.
 const KEEP: u64 = 20;
 
@@ -127,13 +128,13 @@ enum Phase {
 impl Phase {
     const ALL: [Phase; 3] = [Phase::Records, Phase::Items, Phase::Ai];
 
-    /// Tên của phần này trong `Rescan::kind`.
+    /// Tên của phần này trong `Rescan::kind` (cột 64 ký tự, nên tiền tố ngắn).
     fn of(self, known: Known<'_>) -> String {
         let key = known.kind.key();
         match self {
             Phase::Records => key.to_owned(),
-            Phase::Items => format!("items:{key}"),
-            Phase::Ai => format!("ai:{key}"),
+            Phase::Items => format!("i:{key}"),
+            Phase::Ai => format!("a:{key}"),
         }
     }
 }

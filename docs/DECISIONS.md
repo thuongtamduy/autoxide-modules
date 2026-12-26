@@ -2375,8 +2375,8 @@ Trong `modules/<module>/src/moderation.rs`:
   số bản ghi đã quét: đó là tổng số của cả khách, kể cả nhánh mà người hỏi không đọc được; số này nằm trong nhật ký máy chủ.
 - Module bị tắt rồi bật lại, hay gói của khách tạm không có nó: core xếp job `moderation.reconcile`, quét lại toàn bộ dữ liệu của khách đó.
 - **Mỗi ngày một lượt cho mỗi khách** (`moderation.daily_rescan`, 26/12/2026): có thay đổi không event nào nói tới đúng bản ghi, như banner, bộ sưu tập, nhãn menu tới ngày hiện, danh mục cha hiện lại, gói của khách có lại một module, chương trình mới khai
-  trường khác đi. Bản ghi không đổi thì chỉ đọc, không ghi và không gọi AI. Chạy từ 01:30 tới 04:30 giờ Việt Nam, mỗi khách một giờ cố định. Vì vậy AI có thể xem các thứ đó chậm tới một ngày,
-  và thứ chỉ hiện chưa đầy một ngày (bộ sưu tập giờ vàng) thì có thể không bao giờ được AI xem; từ khoá vẫn quét nó ngay lúc lưu. Lượt đứng yên quá 6 giờ coi như mất job, lần sau lập lượt mới.
+  trường khác đi. Bản ghi không đổi thì chỉ đọc, không ghi và không gọi AI. Chạy từ 01:30 tới 04:30 giờ Việt Nam, mỗi khách một giờ cố định; đêm mà máy chủ không chạy thì bù lúc chạy lại, rải trong 3 giờ từ lúc đó. Vì vậy AI có thể xem các thứ đó chậm tới một ngày,
+  và thứ chỉ hiện chưa đầy một ngày (bộ sưu tập giờ vàng) thì có thể không bao giờ được AI xem; từ khoá vẫn quét nó ngay lúc lưu. Lượt đứng yên quá 3 giờ coi như mất job, lần sau lập lượt mới.
 
 ### Thông báo
 

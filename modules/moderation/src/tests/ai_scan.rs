@@ -747,3 +747,24 @@ async fn anh_chua_cong_khai_thi_khong_gui() {
     .await
     .unwrap();
 }
+
+/// Dòng AI của hàng không còn được dọn trong lượt quét lại, qua nhiều phần nối tiếp; dòng của hàng còn đó thì giữ, không hỏi AI lại.
+#[tokio::test]
+async fn quet_lai_don_dong_cua_hang_khong_con() {
+    TestDatabase::run(async |test| {
+        let stage = stage(test).await;
+        let put = |n| stage.shelf.put(&stage.tenant, root(&stage.app), &format!("Ấm {n}"));
+        let items: Vec<Uuid> = (0..9).map(put).collect();
+        stage.turn_on(json!({})).await;
+        stage.wait(Duration::from_secs(31)).await;
+        assert_eq!((stage.robot.take().len(), stage.checks().await.len()), (9, 9));
+        stage.shelf.remove(&stage.tenant, items[4]);
+        ok(&stage.app, "ada", "POST", "/rescans", None).await;
+        stage.wait(Duration::from_secs(31)).await;
+        let left = stage.checks().await;
+        assert!(left.len() == 8 && left.iter().all(|row| row.record_id != items[4]));
+        assert!(stage.robot.take().is_empty());
+    })
+    .await
+    .unwrap();
+}

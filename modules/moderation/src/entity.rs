@@ -96,7 +96,7 @@ pub(crate) struct Rescan {
     pub reason: String,
     /// `waiting`, `running`, `done`, `replaced` hay `failed`.
     pub status: String,
-    /// Loại đang quét dở; trống: chưa bắt đầu. `items:<loại>`, `ai:<loại>`: đang dọn phần của bản ghi không còn (`rescan.rs`, `Phase`).
+    /// Loại đang quét dở; trống: chưa bắt đầu. `i:<loại>`, `a:<loại>`: đang dọn phần của bản ghi không còn (`rescan.rs`, `Phase`).
     pub kind: String,
     /// Dòng cuối đã xem của phần đó.
     pub after_id: Uuid,
