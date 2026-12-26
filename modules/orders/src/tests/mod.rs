@@ -20,6 +20,7 @@ mod recovery;
 mod relocation;
 mod returns;
 mod review;
+mod review2;
 mod settings;
 mod staff;
 mod tables;

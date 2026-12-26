@@ -43,6 +43,9 @@ async fn dut_giua_luc_dat() {
                 NUMBER = None,
                 PLACED_AT = None,
             );
+            // Chưa thành đơn thì hàng còn nguyên trong giỏ.
+            let line = json!({"cart_key": cart, "variant_id": pan, "quantity": 2});
+            ok(&store, "", "POST", "/orders/cart/lines", Some(line)).await;
             if !hold_done {
                 let inventory = store.api::<dyn Inventory>().unwrap();
                 let tenant = store.default_tenant();

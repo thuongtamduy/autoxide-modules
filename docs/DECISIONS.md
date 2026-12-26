@@ -2536,7 +2536,7 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 - **Người mua gửi lại tổng tiền họ đã thấy** (`expected_total_minor`). Tổng tính lúc đặt mà khác thì 409, không đặt gì.
 - **Ba bước**, vì kho là module khác: ghi đơn ở trạng thái `placing` kèm khoá giữ hàng (chưa là đơn: không ai thấy, chưa có số) → giữ hàng → thành đơn thật (cấp số, bỏ hàng khỏi giỏ, lịch sử, event, giờ hết hạn, một transaction). Đứt ở đâu thì gọi lại cùng khoá là làm tiếp từ đó;
   không ai gọi lại thì sau 10 phút job bỏ lần đặt và nhả hàng: người mua không nhận được câu trả lời thì đơn không được tự mọc lên. Thiếu hàng: không gì được ghi, giỏ còn nguyên.
-- **Khoá đặt hàng** (`checkout_key`) duy nhất theo người đặt (tài khoản, giỏ, nút của nhân viên). Cùng khoá mà lệnh khác là 409. Gửi lại trả đúng đơn cũ, cả mã mở đơn. Một giỏ chỉ thành một đơn dù gửi bằng hai khoá cùng lúc (hai thẻ trình duyệt): lần sau nhận `orders.cart_empty`. Phần người mua thêm vào giỏ trong lúc đang đặt thì ở lại giỏ.
+- **Khoá đặt hàng** (`checkout_key`) duy nhất theo người đặt (tài khoản, giỏ, nút của nhân viên). Cùng khoá mà lệnh khác là 409. Gửi lại trả đúng đơn cũ, cả mã mở đơn. Một giỏ chỉ thành một đơn dù gửi bằng hai khoá cùng lúc (hai thẻ trình duyệt): lần sau nhận `orders.cart_empty`, hay `orders.cart_changed` khi giỏ không còn đủ hàng của lần đặt đó. Phần người mua thêm vào giỏ trong lúc đang đặt thì ở lại giỏ.
 - **Số đơn** `DH<năm tháng ngày>-<số thứ tự trong ngày>`, ngày Việt Nam, duy nhất trong khách thuê, cấp trong transaction thành đơn nên không thủng. Số dễ đoán nên không mở được gì. Gộp hai khách thuê thì hai đơn có thể cùng số (`number_space` tách hai dãy): tìm theo số ra cả hai.
 - **Khách vãng lai** xem, huỷ, trả tiền, xin trả hàng bằng số đơn + mã 256 bit dẫn xuất từ khoá của máy chủ (`HMAC` trên ID đơn), database chỉ giữ băm. Mã có trong câu trả lời lúc đặt và thư đầu tiên. Mọi cách sai trả lời giống hệt nhau; đếm theo địa chỉ mạng. Khoá máy chủ đổi thì thư
   mới không dựng lại được mã cũ, nhưng mã người mua đang giữ vẫn dùng được.
@@ -2569,7 +2569,7 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 | `delivered` đã giao, thuế chốt | `completed`, tự đóng khi hết hạn trả hàng và không còn nợ gì | không ai |
 
 - Trạng thái thanh toán và giao hàng là hai cột riêng. Mỗi bước có quyền riêng, một dòng lịch sử chỉ ghi thêm, một event cùng transaction; làm lại bước đã xong thì không thêm gì.
-- Đơn không phải tiền mặt khi nhận thì phải trả đủ mới chuẩn bị, giao được. Quá hạn trả tiền (`payment_hours`, 24 giờ), hay cửa hàng quá hạn trả lời đơn trả tiền khi nhận (`answer_hours`, 72 giờ) thì đơn tự huỷ. Đã trả đủ (kể cả vì cửa hàng giảm nốt phần còn nợ) thì không tự huỷ. Đơn 0 đồng chưa ai trả gì thì vẫn chờ cửa hàng trả lời.
+- Đơn không phải tiền mặt khi nhận thì phải trả đủ mới chuẩn bị, giao được. Quá hạn trả tiền (`payment_hours`, 24 giờ), hay cửa hàng quá hạn trả lời đơn trả tiền khi nhận (`answer_hours`, 72 giờ) thì đơn tự huỷ. Đã trả đủ (kể cả vì cửa hàng giảm nốt phần còn nợ) thì không tự huỷ. Đơn 0 đồng thì chờ cửa hàng nhận; nhận rồi thì không tự huỷ.
 - Tiền tới sau khi đơn đã huỷ, hay sau khi một phần hàng đã trả về (người giao thu hộ rồi mới chuyển lại), vẫn được ghi, và thành tiền phải hoàn: tiền thật thì không được làm như không thấy. Trần ghi tay là tổng đơn trừ số đã trả.
 - Còn nợ tiền hoàn thì chưa đóng được đơn.
 
@@ -2583,7 +2583,7 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 ### Thanh toán, trả hàng
 
 - **Không giữ tiền người mua**, không ví, không số dư. Chỉ ghi: số tiền, cách trả, trạng thái, số giao dịch của ngân hàng hay đối tác. Không trường nào nhận số thẻ; có test soát tài liệu API.
-- Số giao dịch chỉ ghi được một lần (duy nhất trong khách thuê với cổng, trong đơn với ghi tay), và khoá của lệnh ghi tay cũng vậy: cùng khoá mà đổi số giao dịch là 409. Cổng báo nhiều lần, báo sai thứ tự, người mua trả hai lần, trả thiếu: ghi đúng tiền thật, phần thừa thành tiền phải hoàn.
+- Số giao dịch chỉ ghi được một lần (duy nhất trong khách thuê với cổng, trong đơn với ghi tay), và khoá của lệnh ghi tay cũng vậy: cùng khoá mà đổi số giao dịch là 409. Giới hạn: khoá mới gửi kèm số giao dịch ĐÃ ghi thì nhận lại khoản cũ, và khoá đó không được nhớ. Cổng báo nhiều lần, báo sai thứ tự, người mua trả hai lần, trả thiếu: ghi đúng tiền thật, phần thừa thành tiền phải hoàn.
 - Hoàn qua cổng: giữ chỗ số tiền trước rồi mới gọi; không rõ kết quả thì hỏi lại bằng đúng ID đó, không bao giờ hoàn hai lần. Đối tác nói từ chối rồi lại báo đã hoàn: ghi là đã hoàn; nếu trong lúc đó đã hoàn cách khác thì báo lỗi, phải có người xử lý với đối tác. Ghi tiền vào và hoàn tiền là hai quyền khác nhau.
 - Trả hàng: người mua xin (có hạn theo lý do) → cửa hàng duyệt / từ chối kèm lý do → nhận hàng, đếm, chọn cái nào bán lại được → tiền phải hoàn. Hàng đã tới tay thì nhận luôn được, không bắt duyệt trước. Hàng sai cam kết: 30 ngày từ lúc nhận, cửa hàng không tắt được. Đổi ý: theo `return_days` đã hứa trên đơn, mặc
   định 0 (luật không cho quyền này). Nhân viên nhập hộ thì không bị hạn. Luật không nêu hạn cho hàng sai cam kết: 30 ngày là lựa chọn, bằng hạn của thông tin sai.

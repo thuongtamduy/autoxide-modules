@@ -604,7 +604,7 @@ impl OrderService {
             if after_all {
                 let currency = balance::currency(&order)?;
                 let refunded = totals::add(currency, [order.refunded_minor, before.amount_minor])?;
-                if refunded > order.paid_minor {
+                if before.amount_minor > balance::of(&order)?.refundable {
                     // Trong lúc đó đã hoàn bằng cách khác: người mua nhận hai lần, sổ không ghi được, phải có người xử lý với đối tác.
                     tracing::error!(refund = %id, "a refused refund was paid out after all, on top of another one");
                     return Err(conflict());

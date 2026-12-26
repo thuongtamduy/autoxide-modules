@@ -7,6 +7,8 @@
 //!
 //! Con số, hàng, thuế không phải dữ liệu cá nhân khi đã bỏ các phần trên, nên ở lại.
 
+use std::sync::Arc;
+
 use autoxide_kernel::db::{Cond, Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
@@ -20,6 +22,7 @@ use crate::cart::drop_cart;
 use crate::entity::{Cart, CartLine, History, Line, Order, Payment, Return, status};
 use crate::law;
 use crate::read::placed;
+use crate::service::OrderService;
 
 const BATCH: u64 = 100;
 /// Thứ còn lại ở chỗ tên người đã bỏ.
@@ -229,7 +232,7 @@ impl EventHandler for People {
 /// `customers` gộp hai hồ sơ: đơn của hồ sơ đã mất nay thuộc hồ sơ ở lại, để lọc, xuất, xoá theo khách không sót đơn nào.
 pub(crate) const CUSTOMER_MERGED: &str = "customers.customer_merged";
 
-pub(crate) struct Merged;
+pub(crate) struct Merged(pub(crate) Arc<OrderService>);
 
 #[autoxide_kernel::async_trait]
 impl EventHandler for Merged {
@@ -240,6 +243,9 @@ impl EventHandler for Merged {
             return Err(Error::internal("the event of merged customers has no ids"));
         };
         let tenant = &event.tenant;
+        // Hồ sơ ở lại có thể đã gộp tiếp vào hồ sơ khác mà event này tới muộn: hỏi hồ sơ cuối cùng.
+        let last = self.0.customers.customers(tenant, &[gone]).await?;
+        let stays = last.get(&gone).map_or(stays, |customer| customer.id);
         let attempt = || async move {
             let transaction = tenant.db().begin_write().await?;
             let update = transaction.update::<Order>().set(Order::CUSTOMER_ID, Some(stays));

@@ -51,6 +51,9 @@ pub trait Orders: Send + Sync {
     ) -> Result<(), Error>;
 
     /// What a gateway learned about a refund it accepted ([`Payments::refund`]). Safe to repeat.
+    ///
+    /// `orders.payment_conflict`: it was refused before, the money went back another way since, and now it was paid out after all. The buyer has it
+    /// twice: tell a person.
     async fn refund_result(
         &self,
         tenant: &TenantContext,

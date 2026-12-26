@@ -10,12 +10,20 @@
 
 use std::collections::HashMap;
 
+use autoxide_kernel::access::{Risk, ScopedPermission};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use uuid::Uuid;
 
 /// Most ids of one call.
 pub const IDS_MAX: usize = 500;
+
+/// The permission to see a customer, at its unit ([`Customer::org_id`]). A module that shows somebody a customer they named by id asks for it first.
+pub const READ: ScopedPermission = ScopedPermission::new(
+    "customers.read",
+    "Read customers (personal data): name, email, phone, addresses, group and labels.",
+)
+.with_risk(Risk::SensitiveData);
 
 /// Customers of a tenant.
 // `#[async_trait]` (kernel re-export): Rust chưa gọi được `async fn` của trait qua `dyn Trait`.

@@ -39,6 +39,7 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="orders.not_accepted"></a>`orders.not_accepted` | 403 | The shop does not sell to this customer. | Tell the buyer to contact the shop. |
 | <a id="orders.too_many_requests"></a>`orders.too_many_requests` | 429 | Too many orders, new carts or looked-up orders from one network address. | Wait `Retry-After` seconds. |
 | <a id="orders.cart_empty"></a>`orders.cart_empty` | 409 | There is nothing in the cart; perhaps it was just ordered. | Show the cart again. |
+| <a id="orders.cart_changed"></a>`orders.cart_changed` | 409 | Something of this order is no longer in the cart: the buyer took it out, or another order just bought it. Nothing was ordered. | Show the cart again. |
 | <a id="orders.cart_full"></a>`orders.cart_full` | 409 | The cart has the most different products it can have. | Order first, or take something out. |
 | <a id="orders.lines_not_sellable"></a>`orders.lines_not_sellable` | 409 | Some lines cannot be ordered now; `errors` says which and why. | Show the cart again and let the buyer change it. |
 | <a id="orders.not_enough_stock"></a>`orders.not_enough_stock` | 409 | There is not enough stock; `errors` names the variants. | Lower the quantity. |

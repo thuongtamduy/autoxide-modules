@@ -3,11 +3,8 @@
 
 use autoxide_kernel::access::{Permission, Risk, ScopedPermission};
 
-pub(crate) const CUSTOMERS_READ: ScopedPermission = ScopedPermission::new(
-    "customers.read",
-    "Read customers (personal data): name, email, phone, addresses, group and labels.",
-)
-.with_risk(Risk::SensitiveData);
+/// Khai ở `api` vì module khác cũng hỏi quyền này.
+pub(crate) const CUSTOMERS_READ: ScopedPermission = crate::api::READ;
 
 pub(crate) const CUSTOMERS_WRITE: ScopedPermission = ScopedPermission::new(
     "customers.write",

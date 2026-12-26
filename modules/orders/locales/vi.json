@@ -44,6 +44,7 @@
   "orders.age_not_confirmed": "Đơn có hàng chỉ bán cho người từ {age} tuổi trở lên: người mua phải xác nhận.",
   "orders.amount_too_large": "Số tiền của đơn này quá lớn.",
   "orders.being_shipped": "Hàng của đơn này đang được xuất kho. Hãy xem lại đơn sau giây lát.",
+  "orders.cart_changed": "Giỏ hàng đã đổi trong lúc đang đặt. Chưa có gì được đặt: hãy hiện lại giỏ hàng.",
   "orders.cart_empty": "Giỏ hàng đang trống.",
   "orders.cart_full": "Giỏ hàng có tối đa {max} sản phẩm khác nhau.",
   "orders.checkout_interrupted": "Đơn chưa đặt xong. Chưa có gì được đặt: hãy gửi lại.",

@@ -558,9 +558,10 @@ pub(crate) fn keep_or_hold(order: &Order) -> &'static str {
 }
 
 /// Đơn chưa rời kho mà tiền đã nhận đủ cho số phải trả thì thôi chờ hạn nào: bỏ hạn, và kho giữ hàng không hạn. Gọi ở MỌI chỗ đổi tiền của đơn: tiền vào, giảm giá. Đơn 0 đồng
-/// chưa ai trả đồng nào thì vẫn chờ cửa hàng trả lời.
+/// mà cửa hàng chưa nhận thì vẫn chờ họ trả lời.
 pub(crate) fn stop_waiting(order: &mut Order) -> Result<bool, Error> {
-    let paid = order.paid_minor > 0 && balance::of(order)?.due == 0;
+    let answered = order.paid_minor > 0 || order.status != status::PENDING;
+    let paid = answered && balance::of(order)?.due == 0;
     if !paid || !is_open(order) || order.expires_at.is_none() {
         return Ok(false);
     }

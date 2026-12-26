@@ -11,7 +11,7 @@ use crate::cart::{Buyer, Owner};
 use crate::checkout::{Placed, Ticket};
 use crate::entity::channel;
 use crate::errors::cart_empty;
-use crate::permissions::{CUSTOMERS_READ, ORDERS_DISCOUNT, ORDERS_WRITE};
+use crate::permissions::{ORDERS_DISCOUNT, ORDERS_WRITE};
 use crate::pricing::{LINES_MAX, Place, QUANTITY_MAX};
 use crate::purchase::{ByHand, Choices, Order, Purchase};
 use crate::service::{OrderService, Who};
@@ -163,7 +163,7 @@ impl OrderService {
                 let customer = customer.ok_or_else(no_such_customer)?;
                 let unit = customer.org_id.as_uuid();
                 // Đơn cho thấy tên, liên hệ của khách: người nhập phải xem được khách đó, hay làm đơn ở chính nơi giữ khách. Không thì như không có khách này.
-                let known = scope::allows(principal, &read, &CUSTOMERS_READ, unit).await?
+                let known = scope::allows(principal, &read, &customers::api::READ, unit).await?
                     || scope::allows(principal, &read, &ORDERS_WRITE, unit).await?;
                 if !known {
                     return Err(no_such_customer());

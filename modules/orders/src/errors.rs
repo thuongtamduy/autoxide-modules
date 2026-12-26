@@ -39,6 +39,14 @@ pub(crate) fn not_paid() -> Error {
     Error::conflict("orders.not_paid", "The buyer has not paid all of this order yet.")
 }
 
+/// Giỏ không còn đủ hàng của lần đặt đang dở.
+pub(crate) fn cart_changed() -> Error {
+    Error::conflict(
+        "orders.cart_changed",
+        "The cart changed while the order was being placed. Nothing was ordered: show the cart again.",
+    )
+}
+
 pub(crate) fn cart_empty() -> Error {
     Error::conflict("orders.cart_empty", "The cart is empty.")
 }
