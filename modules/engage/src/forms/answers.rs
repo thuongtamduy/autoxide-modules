@@ -165,7 +165,7 @@ fn check_text(field: &Field, raw: &Value, path: &str) -> Result<String, FieldErr
         return Err(FieldError::new(path, "invalid", "must not contain control characters"));
     }
     let valid = match field.kind {
-        FieldKind::Email => crate::email::normalized(&text).is_some(),
+        FieldKind::Email => modules_common::contact::normalized(&text).is_some(),
         FieldKind::Phone => is_phone(&text),
         FieldKind::Date => text.len() == 10 && Date::parse_from_str(&text, "%Y-%m-%d").is_ok(),
         FieldKind::Select => is_option(field, &text),
@@ -220,7 +220,7 @@ fn cleaned(text: &str, many_lines: bool) -> String {
 fn is_phone(text: &str) -> bool {
     let rest = text.strip_prefix('+').unwrap_or(text);
     text.len() <= PHONE_MAX
-        && crate::email::normalized_phone(text).is_some()
+        && modules_common::contact::normalized_phone(text).is_some()
         && rest.chars().all(|c| c.is_ascii_digit() || matches!(c, ' ' | '-' | '(' | ')' | '.'))
 }
 
@@ -241,7 +241,7 @@ pub(crate) fn emails(answers: &Answers) -> Vec<String> {
         .filter_map(Value::as_str)
         // Dài hơn một địa chỉ có thể có thì khỏi kiểm.
         .filter(|text| text.len() <= 254)
-        .filter_map(crate::email::normalized)
+        .filter_map(modules_common::contact::normalized)
         .collect();
     found.sort();
     found.dedup();
@@ -254,7 +254,7 @@ pub(crate) fn phones(answers: &Answers) -> Vec<String> {
         .values()
         .filter_map(Value::as_str)
         .filter(|text| text.len() <= PHONE_MAX)
-        .filter_map(crate::email::normalized_phone)
+        .filter_map(modules_common::contact::normalized_phone)
         .collect();
     found.sort();
     found.dedup();
@@ -263,10 +263,9 @@ pub(crate) fn phones(answers: &Answers) -> Vec<String> {
 
 /// Email của người gửi: trường email đầu tiên có câu trả lời.
 pub(crate) fn sender_email(fields: &[Field], answers: &Answers) -> Option<String> {
-    fields
-        .iter()
-        .filter(|field| field.kind == FieldKind::Email)
-        .find_map(|field| answers.get(&field.key)?.as_str().and_then(crate::email::normalized))
+    fields.iter().filter(|field| field.kind == FieldKind::Email).find_map(|field| {
+        answers.get(&field.key)?.as_str().and_then(modules_common::contact::normalized)
+    })
 }
 
 /// Số đường link trong mọi câu trả lời.

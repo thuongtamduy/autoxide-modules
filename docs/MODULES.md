@@ -46,7 +46,7 @@ PostgreSQL ở `ci.yml`, khai `src/moderation.rs` và thêm vào `server/tests/m
   hết bản cũ rồi mới `migrate up`.
 
 `locales/vi.json` giữ thứ tự khoá, câu trùng với câu của core phải dịch y như core; `ERRORS.md` mỗi phần một mục. Kernel chỉ nhận MỘT
-`PersonalData` và MỘT `SubjectData` mỗi module: mỗi phần viết `PersonPart` (theo tài khoản và theo email / số điện thoại), `people.rs` đăng ký chung. Kiểm email: `email::normalized`. Migration `m0001`–`m0007` đã
+`PersonalData` và MỘT `SubjectData` mỗi module: mỗi phần viết `PersonPart` (theo tài khoản và theo email / số điện thoại), `people.rs` đăng ký chung. Kiểm email, số điện thoại: `modules_common::contact`. Migration `m0001`–`m0007` đã
 lên `main` nên không sửa nữa: thêm file mới. Chạm nội dung người lạ hay dữ liệu cá nhân thì kiểm độc lập trước khi push.
 
 ## `catalog`
@@ -63,6 +63,20 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 | Nhập / xuất file | Có, CSV chạy nền: nhập qua khung của core; xuất do module tự giữ file, vì khung xuất của core chưa nhận bộ lọc (`CORE-REQUESTS.md`) |
 | Tìm kiếm chung | Có (`search/finder.rs`): hàng hoá (tên, SKU, mã vạch), danh mục, thương hiệu (tên). Bộ sưu tập, bảng giá, thuộc tính: không cần, vài chục cái một và có danh sách riêng. Giấy tờ: không khai, cần quyền riêng và mở từ sản phẩm của nó |
 | Số liệu tổng quan | Có (`readiness/figures.rs`): số hàng đã bị ngừng bán, sắp bị ngừng bán vì thiếu điều kiện |
+
+## `customers`
+
+| Thứ | Ở module này |
+| --- | --- |
+| MCP | Có: mọi việc quản trị. Cố ý không có tool: nhập / xuất file, và phần của chính người mua (`/customers/me`) |
+| AI | Khai không quét: dữ liệu cá nhân không gửi ra ngoài, và không ra trang nào (`DECISIONS.md`) |
+| Thông báo | Có (`duplicates.rs`): hồ sơ mới nghi trùng, mỗi sáng một tin. Trang quản trị phải có trang nêu ở `DECISIONS.md` |
+| Nhập / xuất file | Có, CSV ngay trong request: nhập chạy thử, lỗi theo dòng, chỉ thêm; xuất lọc được, máy chủ không giữ bản nào. Nhóm, nhãn, địa chỉ, ghi chú: không cần, vài chục dòng hay là dữ liệu đọc từng người |
+| Tìm kiếm chung | Có (`find.rs`): khách, chỉ khi gõ trọn một email hay số điện thoại. Theo tên: `POST /customers/search` |
+| Số liệu tổng quan | Có (`figures.rs`): hồ sơ nghi trùng, khách mới trong 7 ngày |
+
+- **Mọi lệnh đổi dòng con của một khách khoá dòng khách trước** (`service.rs`), và email, số điện thoại chỉ ghi qua `contacts::hold`: đi đường khác là hỏng chống trùng.
+- Thêm cột chứa dữ liệu của một người thì thêm vào `people.rs` (xuất, xoá) và `merge.rs`. Phần `/me` không bao giờ trả nhóm, nhãn, trạng thái, ghi chú, dấu nghi trùng. Kiểm độc lập trước khi push.
 
 ## `moderation`
 

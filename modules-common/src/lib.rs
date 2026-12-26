@@ -7,6 +7,7 @@
 //! "Crate dùng chung".
 
 pub mod caller;
+pub mod contact;
 pub mod csv;
 pub mod languages;
 pub mod parts;

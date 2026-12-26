@@ -17,12 +17,14 @@ path = "src/main.rs"
 autoxide.workspace = true
 catalog = { path = "../modules/catalog" }
 content = { path = "../modules/content" }
+customers = { path = "../modules/customers" }
 engage = { path = "../modules/engage" }
 menus = { path = "../modules/menus" }
 moderation = { path = "../modules/moderation" }
 
 [dev-dependencies]
 autoxide-testkit.workspace = true
+autoxide-address.workspace = true
 autoxide-files.workspace = true
 autoxide-kernel.workspace = true
 moderation = { path = "../modules/moderation", features = ["testing"] }

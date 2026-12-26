@@ -14,7 +14,7 @@ license = "LicenseRef-PolyForm-Shield-1.0.0"
 publish = false
 
 [workspace.dependencies]
-# Core Autoxide: năm crate luôn cùng MỘT mốc — đây là chỗ ghim DUY NHẤT (CI và scripts đọc từ đây). Ghim theo tag phát
+# Core Autoxide: sáu crate luôn cùng MỘT mốc — đây là chỗ ghim DUY NHẤT (CI và scripts đọc từ đây). Ghim theo tag phát
 # hành của core (hiện `v0.7.0`). Đổi mốc: `scripts/upgrade-core.sh <tag | commit>`, rồi làm
 # tiếp theo docs/UPGRADING-CORE.md.
 autoxide = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.7.0" }
@@ -27,6 +27,9 @@ autoxide-files = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.7
 modules-common = { path = "modules-common" }
 # Module `notifications` của core: `catalog` (báo hàng bị ngừng bán) và `moderation` (báo có thứ cần xem lại) dùng `autoxide_notifications::api`. Cùng mốc.
 autoxide-notifications = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.7.0" }
+# Module `address` của core: `customers` kiểm địa chỉ bằng `autoxide_address::api::AdministrativeUnits`. Trait này CHƯA thuộc phần ổn định của core
+# (`docs/CORE-REQUESTS.md`): nâng core thì xem lại chỗ dùng nó (`modules/customers/src/addresses.rs`). Cùng mốc.
+autoxide-address = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.7.0" }
 
 # A module reaches the database, HTTP, OpenAPI and input checks only through `autoxide-kernel`
 # (`autoxide_kernel::db`, `autoxide_kernel::http`…), never through the libraries underneath: the
