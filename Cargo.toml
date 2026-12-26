@@ -1,8 +1,8 @@
 # Workspace các module nghiệp vụ xây trên core Autoxide, và chương trình chạy (server) ghép core + module.
-# Mỗi module một crate trong `modules/<tên>`; code dùng chung (không phải module) ở `modules-common/`; server ở `server/`. Luật: CLAUDE.md.
+# Mỗi module một crate trong `modules/<tên>`; code dùng chung (không phải module) ở `modules-common/`, phép tính tiền ở `modules-money/`; server ở `server/`. Luật: CLAUDE.md.
 [workspace]
 resolver = "3"
-members = ["modules/*", "modules-common", "server"]
+members = ["modules/*", "modules-common", "modules-money", "server"]
 
 [workspace.package]
 version = "0.1.0"

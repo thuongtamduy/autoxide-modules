@@ -15,6 +15,7 @@ Rules for AI agents of any tool. The full rules (Vietnamese) are in [`CLAUDE.md`
 - **Shared code** lives in `modules-common/` (a plain crate, not a module): only what two or more modules need under the
   same rule (slugs, accent folding, language settings, unit scope). No tables, routes, permissions, events, migrations,
   error codes or client messages there, and no dependency on a module.
+- **Money arithmetic** (rounding, splitting, tax, discounts, exchange, unit prices) lives in `modules-money/`; modules call it and never write their own (`docs/MONEY.md`).
 - **Core rules apply** (see the core's `CLAUDE.md` and `docs/MODULE_GUIDE.md` at the pinned revision): a module owns
   its `<module>_…` tables, talks to other modules only through their `api` traits, records events in the same
   transaction, keeps logic in the service, documents every route (`#[endpoint]`), checks permissions (never role

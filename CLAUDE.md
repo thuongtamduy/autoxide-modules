@@ -46,6 +46,7 @@ của core (đúng mốc đang ghim).
   dấu, khai ngôn ngữ, phạm vi theo nút), dựa trên phần ổn định của kernel. Có sẵn ở đó thì dùng, không chép. Không cho vào:
   bảng, route, permission, event, migration, khái niệm của một ngành, mã lỗi / câu gửi client; không phụ thuộc module
   nào. Trông giống mà khác luật thì để nguyên ở module (`docs/DECISIONS.md`, mục "Crate dùng chung").
+- **Phép tính tiền ở `modules-money/`:** làm tròn, chia, thuế, giảm giá, quy đổi, giá theo đơn vị đều gọi thư viện này, không tự viết ở module (`docs/MONEY.md`).
 
 ## Luật của core áp cho module
 

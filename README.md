@@ -12,6 +12,7 @@ modules. Rust, REST + OpenAPI and MCP, on SQLite or PostgreSQL 19. Version 0.x: 
 | `modules/customers`  | Customers, addresses, groups, buyers' own profile (`/api/v1/customers`) |
 | `modules/moderation` | Scans content by keyword or with your own AI key (`/api/v1/moderation`) |
 | `modules-common/`    | Code shared by the modules (not a module)                               |
+| `modules-money/`     | Money arithmetic: rounding, tax, discounts ([guide](docs/MONEY.md))     |
 | `server/`            | The program: the official modules of the core plus the modules here     |
 | `docs/`              | Decisions, module coverage, core upgrades (Vietnamese)                  |
 

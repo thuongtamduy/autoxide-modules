@@ -14,8 +14,9 @@ use crate::tests::{app, id, ok, pan};
 async fn khai_du_moi_truong_nhap() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
+        let declared = app.api::<Declared>().unwrap();
         let document = serde_json::to_value(app.openapi()).unwrap();
-        assert_eq!(undeclared(&document, "catalog", &[&Declared]), Vec::<String>::new());
+        assert_eq!(undeclared(&document, "catalog", &[declared.as_ref()]), Vec::<String>::new());
     })
     .await
     .unwrap();
@@ -25,6 +26,7 @@ async fn khai_du_moi_truong_nhap() {
 async fn nap_du_moi_truong_da_khai() {
     TestDatabase::run(async |test| {
         let app = with_files(test).await;
+        let declared = app.api::<Declared>().unwrap();
         let image = upload(&app, "ada", "image/png", PNG).await;
         set_public(&app, &image, true).await;
         let names = |name: &str| json!({"vi": name});
@@ -64,8 +66,8 @@ async fn nap_du_moi_truong_da_khai() {
         ok(&app, "POST", "/collections", Some(collection)).await;
 
         let tenant = app.default_tenant();
-        let all = load_all(&Declared, &tenant).await.unwrap();
-        assert_eq!(never_loaded(&Declared, &all), Vec::<String>::new());
+        let all = load_all(declared.as_ref(), &tenant).await.unwrap();
+        assert_eq!(never_loaded(declared.as_ref(), &all), Vec::<String>::new());
         let (_, products) = &all[0];
         assert_eq!((products[0].title.as_str(), products[0].public), ("Chảo gang", false));
         // Cả giá trị của tuỳ chọn, và mọi ngôn ngữ.
@@ -75,12 +77,12 @@ async fn nap_du_moi_truong_da_khai() {
         }
         // Chỉ cần chữ thì không nạp ảnh.
         let product = Uuid::try_parse(&product).unwrap();
-        let only = Declared.load(&tenant, "catalog.product", &[product], Want::Texts).await.unwrap();
+        let only = declared.load(&tenant, "catalog.product", &[product], Want::Texts).await.unwrap();
         assert!(only[0].pictures.is_empty());
 
         // Thùng rác: không nạp ra nữa, nên mục cần xem lại của nó đóng.
         ok(&app, "DELETE", &format!("/products/{product}"), None).await;
-        let gone = Declared.load(&tenant, "catalog.product", &[product], Want::Texts).await.unwrap();
+        let gone = declared.load(&tenant, "catalog.product", &[product], Want::Texts).await.unwrap();
         assert_eq!(gone, Vec::new());
     })
     .await

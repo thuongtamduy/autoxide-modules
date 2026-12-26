@@ -8,12 +8,14 @@ use std::collections::{HashMap, HashSet};
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
 use moderation::api::{Field, Kind, Record, Source, Want};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::banners::Banner;
 use crate::body::images_in;
+use crate::config::{LocaleResolver, Locales};
 use crate::entity::Entry;
 use crate::held_files::BODY_KIND;
 use crate::permissions::CONTENT_READ;
@@ -21,9 +23,13 @@ use crate::placements::Placement;
 use crate::publish::{PUBLISHED, Published};
 use crate::seo::{RECORD_KIND as SEO_IMAGES, STAGE_DRAFT, SeoRow};
 use crate::terms_model::{Term, TermText};
+use crate::terms_read::shown_in;
 use crate::terms_seo::{RECORD_KIND as TERM_IMAGES, TermSeoRow};
 
-pub(crate) struct Declared;
+pub(crate) struct Declared {
+    /// Ngôn ngữ khách đang bật: website không phục vụ ngôn ngữ nào khác.
+    pub locales: LocaleResolver,
+}
 
 const ENTRY: &str = "content.entry";
 const TERM: &str = "content.term";
@@ -190,12 +196,22 @@ impl Source for Declared {
         want: Want,
     ) -> Result<Vec<Record>, Error> {
         let pictures = want == Want::TextsAndPictures;
-        match kind {
-            ENTRY => entries(tenant, ids, pictures).await,
-            TERM => terms(tenant, ids, pictures).await,
-            BANNER => banners(tenant, ids, pictures).await,
-            _ => Ok(Vec::new()),
+        let locales = self.locales.for_tenant(tenant).await?;
+        let mut records = match kind {
+            ENTRY => entries(tenant, ids, pictures).await?,
+            TERM => terms(tenant, &locales, ids, pictures).await?,
+            BANNER => banners(tenant, ids, pictures).await?,
+            _ => Vec::new(),
+        };
+        for record in &mut records {
+            let texts = record.texts.iter_mut();
+            texts
+                .filter(|text| text.locale.as_ref().is_some_and(|locale| !locales.allows(locale)))
+                .for_each(|text| text.public = false);
+            // Bài và banner chỉ có một ngôn ngữ; trang của chuyên mục chỉ có ở ngôn ngữ mà nó có tên.
+            record.public &= record.texts.iter().any(|text| text.public);
         }
+        Ok(records)
     }
 
     async fn ids_after(
@@ -365,29 +381,49 @@ fn plain(body: &Value) -> String {
     text
 }
 
-async fn terms(tenant: &TenantContext, ids: &[Uuid], pictures: bool) -> Result<Vec<Record>, Error> {
+async fn terms(
+    tenant: &TenantContext,
+    enabled: &Locales,
+    ids: &[Uuid],
+    pictures: bool,
+) -> Result<Vec<Record>, Error> {
     let read = tenant.db().read_latest();
-    let ids = || ids.iter().copied();
-    let rows = read.find::<Term>().filter(Term::ID.is_in(ids())).all().await?;
-    let texts = read.find::<TermText>().filter(TermText::TERM_ID.is_in(ids()));
+    let all = || ids.iter().copied();
+    let rows = read.find::<Term>().filter(Term::ID.is_in(all())).all().await?;
+    let texts = read.find::<TermText>().filter(TermText::TERM_ID.is_in(all()));
     let texts = texts.order_asc(TermText::LOCALE).all().await?;
-    let seo = read.find::<TermSeoRow>().filter(TermSeoRow::TERM_ID.is_in(ids()));
+    let seo = read.find::<TermSeoRow>().filter(TermSeoRow::TERM_ID.is_in(all()));
     let seo = seo.order_asc(TermSeoRow::LOCALE).all().await?;
+    let locales = texts.iter().map(|text| &text.locale);
+    let locales = locales.filter(|locale| enabled.allows(locale)).cloned().collect();
+    let shown: HashSet<(Uuid, String)> = shown_in(&read, ids, &locales).await?;
     let records = rows.into_iter().map(|row| {
         let names = || texts.iter().filter(|text| text.term_id == row.id);
         let name = names().find(|text| text.locale == "vi").or(names().next());
         let name = name.map(|text| text.name.clone()).unwrap_or_default();
-        // Chuyên mục không có bản nháp: có tên là hiện được.
-        let mut record = Record::new(row.id, row.org_id, name, true);
+        // Trang của nó chỉ mở ở ngôn ngữ có bài đang đăng.
+        let on = |locale: &str| shown.contains(&(row.id, locale.to_owned()));
+        let mut record =
+            Record::new(row.id, row.org_id, name, names().any(|text| on(&text.locale)));
         for text in names() {
+            let from = record.texts.len();
             record.text("name", Some(&text.locale), text.name.as_str());
             record.text("description", Some(&text.locale), text.description.as_str());
+            record.texts[from..].iter_mut().for_each(|one| one.public = on(&text.locale));
         }
         for seo in seo.iter().filter(|seo| seo.term_id == row.id) {
+            let from = record.texts.len();
             record.text("meta_title", Some(&seo.locale), seo.meta_title.as_str());
             record.text("meta_description", Some(&seo.locale), seo.meta_description.as_str());
+            record.texts[from..].iter_mut().for_each(|one| one.public = on(&seo.locale));
             if let (true, Some(file)) = (pictures, seo.og_file_id) {
                 record.picture_held_by("images", file, TERM_IMAGES);
+                record
+                    .pictures
+                    .iter_mut()
+                    .rev()
+                    .take(1)
+                    .for_each(|one| one.public = on(&seo.locale));
             }
         }
         record
@@ -407,9 +443,10 @@ async fn banners(
     let places = places.filter(Placement::ID.is_in(rows.iter().map(|row| row.placement_id)));
     let units: HashMap<Uuid, Uuid> =
         places.all().await?.into_iter().map(|place| (place.id, place.org_id)).collect();
+    let now = Timestamp::now();
     let records = rows.into_iter().filter_map(|row| {
         let org = *units.get(&row.placement_id)?;
-        let mut record = Record::new(row.id, org, row.title.as_str(), row.enabled);
+        let mut record = Record::new(row.id, org, row.title.as_str(), row.shows_at(now));
         let files: Vec<Uuid> = row.images().collect();
         record.text("title", Some(&row.locale), row.title);
         record.text("subtitle", Some(&row.locale), row.subtitle);
@@ -421,5 +458,7 @@ async fn banners(
     Ok(records.collect())
 }
 
+#[cfg(test)]
+mod public_tests;
 #[cfg(test)]
 mod tests;
