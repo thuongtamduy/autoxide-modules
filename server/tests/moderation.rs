@@ -56,6 +56,7 @@ fn modules(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
         .module(customers::module())
         .module(inventory::module())
         .module(orders::module())
+        .module(promotions::module())
         .module(moderation::module())
 }
 
@@ -101,6 +102,7 @@ async fn moi_truong_nhap_cua_server_da_duoc_khai() {
             "menus",
             "moderation",
             "orders",
+            "promotions",
         ] {
             assert!(modules.contains(of_repo), "{of_repo}: {modules:?}");
         }

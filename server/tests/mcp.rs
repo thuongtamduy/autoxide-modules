@@ -12,8 +12,17 @@ use std::process::Command;
 use autoxide_testkit::TestDatabase;
 use serde_json::Value;
 
-const MODULES: [&str; 8] =
-    ["catalog", "content", "customers", "engage", "inventory", "menus", "moderation", "orders"];
+const MODULES: [&str; 9] = [
+    "catalog",
+    "content",
+    "customers",
+    "engage",
+    "inventory",
+    "menus",
+    "moderation",
+    "orders",
+    "promotions",
+];
 
 /// Tool mang tên khác endpoint cùng việc, từ `mcp-parity-pairs.txt` của các module: (tool, `METHOD /đường/dẫn`).
 fn pairs() -> Vec<(String, String)> {

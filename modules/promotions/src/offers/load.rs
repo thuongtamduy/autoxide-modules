@@ -1,0 +1,283 @@
+//! Chương trình đang chạy ở một nơi bán, và người mua này được dùng cái nào.
+//!
+//! Đọc bản vừa commit (`read_latest`): câu trả lời dẫn tới một đơn hàng. Lượt còn lại xét ở đây chỉ để nói trước cho người mua; lúc đặt, lệnh lấy lượt (`uses.rs`) mới quyết.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use autoxide_kernel::currency::Currency;
+use autoxide_kernel::db::{AcceptedBy, Cond, Queries, Tenant, count};
+use autoxide_kernel::error::Error;
+use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::{Date, Timestamp};
+use modules_common::scope;
+use uuid::Uuid;
+
+use super::Buyer;
+use crate::codes::normalized;
+use crate::engine::{Reason, Rule};
+use crate::entity::{Code, Program, Switch, Use, status, trigger, use_status};
+use crate::law::{self, Form};
+use crate::programs::input::benefit_of;
+use crate::programs::{Target, from_json, is_live};
+use crate::service::PromotionService;
+use crate::settings::{Sharing, sharing};
+
+/// Một chương trình, và mã đã mở nó.
+#[derive(Debug, Clone)]
+pub(crate) struct Opened {
+    pub program: Program,
+    /// Mã như đã gõ, và dòng của nó.
+    pub code: Option<(String, Code)>,
+}
+
+pub(crate) struct Found {
+    pub programs: Vec<Opened>,
+    pub unknown: Vec<String>,
+    pub sharing: Sharing,
+}
+
+/// Lượt dùng tính cho người mua này: theo hồ sơ khách HAY tài khoản, vì một người có thể mua lúc chưa có hồ sơ.
+pub(crate) fn of_buyer(customer: Option<Uuid>, user: Option<Uuid>) -> Option<Cond<Use>> {
+    let mut same = Cond::any();
+    if customer.is_none() && user.is_none() {
+        return None;
+    }
+    if let Some(customer) = customer {
+        same = same.with(Use::CUSTOMER_ID.eq(Some(customer)));
+    }
+    if let Some(user) = user {
+        same = same.with(Use::USER_ID.eq(Some(user)));
+    }
+    Some(same)
+}
+
+pub(crate) fn counted() -> Cond<Use> {
+    Use::STATUS.ne(use_status::RELEASED.to_owned())
+}
+
+/// Số lượt nhiều nhất của một người: của chương trình, và "đơn đầu tiên" thì không bao giờ quá một.
+pub(crate) fn per_buyer(program: &Program) -> Option<i64> {
+    let own = program.max_uses_per_buyer;
+    if program.first_order { Some(own.unwrap_or(1).min(1)) } else { own }
+}
+
+/// Các chương trình `programs` đang tắt ở nơi bán có chuỗi nút `chain` (từ nơi bán lên gốc): nút gần nhất có đặt thì quyết.
+pub(crate) async fn switched_off<D: Queries>(
+    db: &D,
+    chain: &[Uuid],
+    programs: impl IntoIterator<Item = Uuid>,
+) -> Result<BTreeSet<Uuid>, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
+    let find = db.find::<Switch>().filter(Switch::PROGRAM_ID.is_in(programs));
+    let rows = find.filter(Switch::UNIT_ID.is_in(chain.iter().copied())).all().await?;
+    let distance = |one: &Switch| chain.iter().position(|unit| *unit == one.unit_id);
+    let mut near: BTreeMap<Uuid, &Switch> = BTreeMap::new();
+    for row in &rows {
+        let nearer = near.get(&row.program_id).is_none_or(|one| distance(row) < distance(one));
+        if nearer {
+            near.insert(row.program_id, row);
+        }
+    }
+    Ok(near.into_iter().filter(|(_, row)| !row.enabled).map(|(id, _)| id).collect())
+}
+
+impl PromotionService {
+    /// Chương trình tự áp dụng đang chạy ở nút `org`, và chương trình của các mã gõ vào. Mã nào không mở được gì, vì bất cứ lý do nào, nằm trong `unknown`.
+    pub(crate) async fn live_programs(
+        &self,
+        tenant: &TenantContext,
+        org: Uuid,
+        currency: Currency,
+        codes: &[String],
+        now: Timestamp,
+    ) -> Result<Found, Error> {
+        let read = tenant.db().read_latest();
+        let chain = scope::chain(&read, tenant, org).await?;
+        let sharing = sharing(&read, &chain).await?;
+        let typed: Vec<(&String, String)> =
+            codes.iter().map(|raw| (raw, normalized(raw))).collect();
+        let wanted: BTreeSet<String> =
+            typed.iter().map(|(_, code)| code.clone()).filter(|code| !code.is_empty()).collect();
+        let rows = match wanted.is_empty() {
+            true => Vec::new(),
+            false => read.find::<Code>().filter(Code::CODE.is_in(wanted)).all().await?,
+        };
+        let rows: HashMap<String, Code> =
+            rows.into_iter().map(|row| (row.code.clone(), row)).collect();
+        let by_code: BTreeSet<Uuid> = rows.values().map(|row| row.program_id).collect();
+        let here = Program::ORG_ID.is_in(chain.iter().copied());
+        let open = Cond::any()
+            .with(Program::TRIGGER.eq(trigger::AUTOMATIC.to_owned()))
+            .with(Program::ID.is_in(by_code));
+        let find = read.find::<Program>().filter(Program::STATUS.eq(status::ACTIVE.to_owned()));
+        let find = find.filter(here).filter(open).filter(Program::ENDS_AT.gt(now));
+        let find = find.filter(Program::STARTS_AT.lte(now));
+        let find = find.filter(Program::CURRENCY.eq(currency.code().to_owned()));
+        let programs = find.order_asc(Program::ID).all().await?;
+        let off = switched_off(&read, &chain, programs.iter().map(|one| one.id)).await?;
+        let programs: BTreeMap<Uuid, Program> = programs
+            .into_iter()
+            .filter(|one| is_live(one, now) && !off.contains(&one.id))
+            .map(|one| (one.id, one))
+            .collect();
+
+        let mut opened: BTreeMap<Uuid, Opened> = BTreeMap::new();
+        let mut unknown = Vec::new();
+        for program in programs.values().filter(|one| one.trigger == trigger::AUTOMATIC) {
+            opened.insert(program.id, Opened { program: program.clone(), code: None });
+        }
+        for (raw, code) in typed {
+            let row = rows.get(&code).filter(|row| usable(row, now));
+            let program = row.and_then(|row| programs.get(&row.program_id));
+            let program = program.filter(|one| one.trigger == trigger::CODE);
+            match (row, program) {
+                // Hai mã của cùng một chương trình, hay cùng một mã gõ hai kiểu: chỉ một mã được dùng.
+                (Some(row), Some(program)) if !opened.contains_key(&program.id) => {
+                    let code = Some((raw.clone(), row.clone()));
+                    opened.insert(program.id, Opened { program: program.clone(), code });
+                }
+                _ => unknown.push(raw.clone()),
+            }
+        }
+        Ok(Found { programs: opened.into_values().collect(), unknown, sharing })
+    }
+
+    /// Chương trình thành thứ phép tính đọc được, với phần của người mua đã xét xong.
+    pub(crate) async fn rules(
+        &self,
+        tenant: &TenantContext,
+        buyer: Buyer,
+        opened: Vec<Opened>,
+        day: Date,
+    ) -> Result<Vec<Rule>, Error> {
+        let used = self.uses_of(tenant, buyer, &opened).await?;
+        let mut groups: Option<Option<Uuid>> = None;
+        let mut rules = Vec::with_capacity(opened.len());
+        for Opened { program, code } in opened {
+            let wanted: BTreeSet<Uuid> = from_json(&program.group_ids)?;
+            let mut closed = None;
+            if !wanted.is_empty() {
+                let mine = match groups {
+                    Some(known) => known,
+                    None => {
+                        let found = self.group_of(tenant, buyer).await?;
+                        groups = Some(found);
+                        found
+                    }
+                };
+                if buyer.customer_id.is_none() && buyer.user_id.is_none() {
+                    closed = Some(Reason::SignIn);
+                } else if !mine.is_some_and(|group| wanted.contains(&group)) {
+                    closed = Some(Reason::NotForBuyer);
+                }
+            }
+            if program.first_order && closed.is_none() {
+                closed = match buyer.first_order {
+                    None => Some(Reason::SignIn),
+                    Some(false) => Some(Reason::NotFirstOrder),
+                    Some(true) => None,
+                };
+            }
+            if closed.is_none() {
+                closed = spent(&program, code.as_ref().map(|(_, code)| code), buyer, &used);
+            }
+            let targets = |raw: &str| -> Result<BTreeSet<Uuid>, Error> {
+                Ok(from_json::<Vec<Target>>(raw)?.into_iter().map(|target| target.id).collect())
+            };
+            let benefit = benefit_of(&program)?;
+            let legal_cap = match self.config.law {
+                true => law::cap(Form::of(&benefit), &program.exemption, day)?,
+                false => None,
+            };
+            rules.push(Rule {
+                id: program.id,
+                benefit,
+                cap: program.cap_minor,
+                include: targets(&program.include)?,
+                exclude: targets(&program.exclude)?,
+                gifts: targets(&program.gifts)?,
+                min_amount: program.min_amount_minor,
+                min_quantity: program.min_quantity,
+                priority: program.priority,
+                exclusive: program.exclusive,
+                group: program.exclusion_group.clone(),
+                with_price_lists: program.with_price_lists,
+                code_id: code.as_ref().map(|(_, row)| row.id),
+                code: code.map(|(typed, _)| typed),
+                budget_left: program.budget_minor.map(|most| (most - program.used_minor).max(0)),
+                legal_cap,
+                enforce: self.config.enforce,
+                closed,
+                title: program.title,
+                title_en: program.title_en,
+            });
+        }
+        Ok(rules)
+    }
+
+    async fn group_of(&self, tenant: &TenantContext, buyer: Buyer) -> Result<Option<Uuid>, Error> {
+        let Some(id) = buyer.customer_id else { return Ok(None) };
+        let customer = self.customers.customers(tenant, &[id]).await?.remove(&id);
+        Ok(customer.and_then(|customer| customer.group).map(|group| group.id))
+    }
+
+    /// Lượt người mua này đã dùng: theo chương trình, và theo mã.
+    async fn uses_of(
+        &self,
+        tenant: &TenantContext,
+        buyer: Buyer,
+        opened: &[Opened],
+    ) -> Result<Used, Error> {
+        let mut used = Used::default();
+        let Some(_) = of_buyer(buyer.customer_id, buyer.user_id) else { return Ok(used) };
+        let mine = || of_buyer(buyer.customer_id, buyer.user_id).unwrap_or_else(Cond::any);
+        let read = tenant.db().read_latest();
+        let limited = opened.iter().filter(|one| per_buyer(&one.program).is_some());
+        let programs: Vec<Uuid> = limited.map(|one| one.program.id).collect();
+        if !programs.is_empty() {
+            let find = read.find::<Use>().filter(mine()).filter(counted());
+            let find = find.filter(Use::PROGRAM_ID.is_in(programs));
+            let rows = find.select((Use::PROGRAM_ID, count::<Use>())).group_by(Use::PROGRAM_ID);
+            used.programs = rows.all().await?.into_iter().collect();
+        }
+        let codes = opened.iter().filter_map(|one| one.code.as_ref()).map(|(_, code)| code);
+        for code in codes.filter(|code| code.max_uses_per_buyer.is_some()) {
+            let find = read.find::<Use>().filter(mine()).filter(counted());
+            let count = find.filter(Use::CODE_ID.eq(Some(code.id))).count().await?;
+            used.codes.insert(code.id, count);
+        }
+        Ok(used)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct Used {
+    programs: HashMap<Uuid, i64>,
+    codes: HashMap<Uuid, i64>,
+}
+
+/// Mã còn dùng được, chưa xét ai dùng.
+pub(crate) fn usable(code: &Code, now: Timestamp) -> bool {
+    code.active && code.expires_at.is_none_or(|end| now < end)
+}
+
+/// Hết lượt chưa. Giới hạn mỗi người mà không biết là ai thì phải đăng nhập.
+fn spent(program: &Program, code: Option<&Code>, buyer: Buyer, used: &Used) -> Option<Reason> {
+    let full = |most: Option<i64>, used: i64| most.is_some_and(|most| used >= most);
+    if full(program.max_uses, program.used_count)
+        || full(program.budget_minor, program.used_minor)
+        || code.is_some_and(|code| full(code.max_uses, code.used_count))
+    {
+        return Some(Reason::UsedUp);
+    }
+    let known = buyer.customer_id.is_some() || buyer.user_id.is_some();
+    let mine = |most: Option<i64>, used: Option<&i64>| match most {
+        Some(_) if !known => Some(Reason::SignIn),
+        Some(most) if used.copied().unwrap_or(0) >= most => Some(Reason::UsedUp),
+        _ => None,
+    };
+    mine(per_buyer(program), used.programs.get(&program.id))
+        .or_else(|| code.and_then(|code| mine(code.max_uses_per_buyer, used.codes.get(&code.id))))
+}

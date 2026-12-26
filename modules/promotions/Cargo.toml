@@ -1,0 +1,44 @@
+[package]
+name = "promotions"
+description = "Module promotions: chương trình khuyến mại, mã giảm giá, và khuyến mại tính vào đơn hàng."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The module this crate holds: `#[derive(Record)]` checks that every table is named `promotions_…`.
+[package.metadata.autoxide]
+module = "promotions"
+
+[dependencies]
+# Chỉ dùng `catalog::api`: hàng, danh mục, thương hiệu, giá, nhóm hàng theo luật.
+catalog = { path = "../catalog" }
+# Chỉ dùng `content::api`: website theo `site` / tên miền cho endpoint công khai.
+content = { path = "../content" }
+# Chỉ dùng `customers::api`: nhóm của khách.
+customers = { path = "../customers" }
+# Chỉ dùng `orders::api`: cắm phần giảm giá vào, và hỏi đơn đang ở đâu.
+orders = { path = "../orders" }
+# `api::Notifier` của module `notifications` (core): báo cửa hàng. Dùng "nếu có".
+autoxide-notifications.workspace = true
+# `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
+autoxide-kernel = { workspace = true, features = ["unstable"] }
+modules-common.workspace = true
+modules-money = { path = "../../modules-money" }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# `unstable` (chỉ test): kho file trong bộ nhớ, tách / gộp khách, xuất và xoá dữ liệu của một người (`docs/DECISIONS.md`).
+autoxide-testkit = { workspace = true, features = ["unstable"] }
+autoxide-address.workspace = true
+# `FakeNotifier`.
+autoxide-notifications = { workspace = true, features = ["testing"] }
+inventory = { path = "../inventory" }
+tokio.workspace = true
+
+[lints]
+workspace = true

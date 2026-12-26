@@ -12,6 +12,7 @@ modules. Rust, REST + OpenAPI and MCP, on SQLite or PostgreSQL 19. Version 0.x: 
 | `modules/customers`  | Customers, addresses, groups, buyers' own profile (`/api/v1/customers`) |
 | `modules/inventory`  | Warehouses, stock, holds, lots (`/api/v1/inventory`)                    |
 | `modules/orders`     | Carts, checkout, orders, payments, returns (`/api/v1/orders`)           |
+| `modules/promotions` | Promotions, discount codes, legal limits (`/api/v1/promotions`)         |
 | `modules/moderation` | Scans content by keyword or with your own AI key (`/api/v1/moderation`) |
 | `modules-common/`    | Code shared by the modules (not a module)                               |
 | `modules-money/`     | Money arithmetic: rounding, tax, discounts ([guide](docs/MONEY.md))     |
