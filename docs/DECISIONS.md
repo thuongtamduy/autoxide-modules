@@ -142,6 +142,9 @@ Khung của core đã ổn định; ba module đó chuyển sang khi có file qu
   - **`scripts/same-features.py` chạy trong bước `lint` của `check.sh`** (25/12/2026): so từng bản dựng (tính năng và mọi thứ
     bên dưới) của `test`, `check --all-targets`, `check --lib` (luật `compile-alone` của `cargo autoxide check`). So theo
     tên thư viện thì sót: bản `hashbrown` cho macro trông y hệt bản còn thiếu cho code chạy.
+    Đo trên máy 4 nhân, target lạnh có gói, hai lần mỗi lệnh, trước → sau: `check -p menus --all-targets` 335–340 →
+    96–99 giây; dựng test `-p menus` 768 → 241 giây; `cargo autoxide check` lần đầu 353–362 → 122–123 giây. Thư viện ngoài
+    repo bị dựng lại: 31–32 → 0. Gói dựng sẵn thêm bộ `check --lib` lớn hơn khoảng 6% (716 → 761 MB).
   - **Phiên mới tải thư viện dựng sẵn** (chủ dự án duyệt, 24/12/2026): `.github/workflows/core-libs.yml` dựng core và thư viện ngoài khi chúng đổi, cất một
     gói (~700 MB) ở release `core-libs` của repo này (chỗ chứa, không phải bản phát hành); hook SessionStart gọi `scripts/core-libs.sh fetch`.
     Nhánh `claude/core-*` và workflow chạy tay với một mốc core dựng gói trước khi mốc lên `main` (25/12/2026); `fetch` lấy gói đúng tên, không

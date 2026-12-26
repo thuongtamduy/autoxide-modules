@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lệnh chỉ làm một module (`-p <module>`) có dùng lại được thư viện (cả core) của cả workspace không?
 
-Gói dựng sẵn (`scripts/core-libs.sh`) và lần dựng cả workspace để lại đúng các bản của ba lệnh `--workspace` dưới đây.
+Gói dựng sẵn (`scripts/core-libs.sh`) và lần dựng cả workspace để lại các bản của những lệnh `--workspace` dưới đây.
 Lệnh `-p` cần một bản khác (lệch một tính năng ở đáy) thì cargo dựng lại mọi thứ trên nó. Chỉ đọc kế hoạch của cargo,
 không dựng gì (vài giây). Thoát 1 khi có lệch.
 
@@ -106,15 +106,11 @@ def reasons(unit, scope, shared):
 
 
 def main():
-    shared = {}
-    for _, command in COMMANDS:
-        for code, unit in plan([command[0], "--workspace", *command[1:]]).items():
-            sides = shared.get(code, {}).get("sides", set())
-            shared[code] = dict(unit, sides=unit["sides"] | sides)
-
     modules = sorted(path.parent.name for path in ROOT.glob("modules/*/Cargo.toml"))
     bad = False
-    for command, _ in COMMANDS:
+    for command, whole in COMMANDS:
+        # So với đúng lệnh cả workspace của nó, không gộp ba kế hoạch: máy không có gói dựng sẵn chỉ có thứ lệnh đó để lại.
+        shared = plan([whole[0], "--workspace", *whole[1:]])
         for module in modules:
             scope = plan([*command, "-p", module])
             missing = {code for code in scope if code not in shared}
