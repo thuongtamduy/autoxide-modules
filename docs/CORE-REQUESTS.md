@@ -73,7 +73,7 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 - **Cần gì:** `StartContext::later_contributions` (hay một cách tương đương) vào `xtask/stable-surface.txt`: module nền đọc phần góp của module đứng sau nó.
 - **Vì sao chung:** module nền nào có chỗ cắm cho module sau cũng cần; không có khái niệm ngành; không đụng database.
-- **Module dùng:** `orders` (ngay: cổng thanh toán, phí giao, giảm giá); `finance`, `shipping` (sau).
+- **Module dùng:** `orders` (ngay: cổng thanh toán, phí giao, giảm giá), `promotions` (ngay: cắm vào `orders`); `finance`, `shipping` (sau).
 - **Tạm thời trong module:** `orders::api::Orders` có ba hàm `plug_…` để module sau gọi trong `start` của nó, giữ trong `plugs.rs`.
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
@@ -83,6 +83,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Vì sao chung:** khoá phiên của khách chưa đăng nhập (giỏ hàng, bản nháp form, khảo sát) hợp lẽ nhất là một header; không thuộc ngành nào.
 - **Module dùng:** `orders` (ngay: khoá giỏ); `promotions` (sau).
 - **Tạm thời trong module:** khoá giỏ và mã mở đơn đi trong thân request, nên các lệnh ĐỌC giỏ, đọc đơn của khách vãng lai là `POST`.
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
+### Hỏi giới hạn số lần mà không tính thêm lần nào, trong phần ổn định
+
+- **Cần gì:** `Throttle::check` (nay là API thử nghiệm) vào `xtask/stable-surface.txt`.
+- **Vì sao chung:** luồng hai bước nào cũng gặp: bước một đếm lần thử, bước hai chỉ cần biết đã quá mức chưa. Không có khái niệm ngành; chạy trên cả hai database.
+- **Module dùng:** `promotions` (ngay: hỏi phí giao sau khi đã đếm mã ở bước tiền hàng); `engage`, `orders` (có thể).
+- **Tạm thời trong module:** `promotions/src/guard.rs` đếm một lần rồi trả lại (`hit` + `refund`): đúng, nhưng tốn hai lệnh ghi, và người đang ở đúng mức trần bị khoá sớm một lần.
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
 ## Core đã có, module chưa dùng
