@@ -386,6 +386,8 @@ pub(crate) struct Payment {
     pub created_by_kind: String,
     pub created_at: Timestamp,
     pub settled_at: Option<Timestamp>,
+    /// Kết quả do nhân viên ghi sau khi tra ở đối tác, không phải do cổng báo: cổng báo khác thì tin cổng.
+    pub settled_by_hand: bool,
     pub updated_at: Timestamp,
 }
 

@@ -344,6 +344,7 @@ fn payment() -> Table {
             .column(schema::string_len_null("note", 500)),
     )
     .column(schema::timestamp_with_time_zone_null("settled_at"))
+    .column(schema::boolean("settled_by_hand"))
     .column(schema::timestamp_with_time_zone("updated_at"))
 }
 

@@ -111,7 +111,9 @@ impl OrderService {
         let hash = &sha256(&self.access_secret(tenant, order.id).await?);
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
+            // Mã sắp gửi tới email trên đơn, nên từ nay người có email đó là người mua, như với đơn của khách vãng lai.
             let update = transaction.update::<Order>().set(Order::ACCESS_HASH, Some(hash.clone()));
+            let update = update.set(Order::BY_ACCOUNT, false);
             let update = update.filter(Order::ID.eq(order.id));
             // Đơn đã gỡ tài khoản (họ đòi xoá dữ liệu) thì không mở lại.
             let update = update.filter(Order::USER_ID.eq(Some(user)));

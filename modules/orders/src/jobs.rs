@@ -168,7 +168,7 @@ impl OrderService {
         }
     }
 
-    /// Đơn vừa sang từ khách khác: kho giữ hàng cho nó có sang cùng không thì phải hỏi. Chỉ đánh dấu; job đối soát hỏi từng đơn.
+    /// Đơn vừa sang từ khách khác: kho giữ hàng cho nó có sang cùng không thì phải hỏi; đơn đang thiếu thì kho vừa gộp về có thể có hàng. Chỉ đánh dấu; job đối soát hỏi từng đơn.
     async fn check_holds(&self, tenant: &TenantContext) -> Result<(), Error> {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
@@ -177,6 +177,13 @@ impl OrderService {
                 .set(Order::STOCK, stock::TO_KEEP.to_owned())
                 .set(Order::STOCK_AT, Timestamp::now());
             update.filter(Order::STOCK.eq(stock::HELD.to_owned())).exec().await?;
+            let open = [status::PENDING, status::CONFIRMED, status::PREPARING].map(str::to_owned);
+            let update = transaction.update::<Order>();
+            let update = update
+                .set(Order::STOCK, stock::TO_HOLD.to_owned())
+                .set(Order::STOCK_AT, Timestamp::now());
+            let update = update.filter(Order::STOCK.eq(stock::SHORT.to_owned()));
+            update.filter(Order::STATUS.is_in(open)).exec().await?;
             transaction.commit().await
         };
         tenant.db().write_with_retry(work).await

@@ -17,10 +17,10 @@ use crate::entity::{Cart, CartLine, Counter, History, ReturnLine, Settings, deli
 
 /// Cổng: ghi mọi lệnh kèm khách thuê; `waits` thì khoản hoàn nào cũng "đang chờ".
 #[derive(Default)]
-struct Gateway {
-    started: Mutex<Vec<(Uuid, i64)>>,
-    asked: Mutex<Vec<(Uuid, Uuid)>>,
-    waits: AtomicBool,
+pub(super) struct Gateway {
+    pub(super) started: Mutex<Vec<(Uuid, i64)>>,
+    pub(super) asked: Mutex<Vec<(Uuid, Uuid)>>,
+    pub(super) waits: AtomicBool,
 }
 
 #[autoxide_kernel::async_trait]
@@ -67,11 +67,11 @@ impl Module for GatewayModule {
     }
 }
 
-fn boss() -> Principal {
+pub(super) fn boss() -> Principal {
     Principal::new(Uuid::from_u128(BOSS), everything().into_iter().map(str::to_owned))
 }
 
-fn buyer(user: u128) -> Principal {
+pub(super) fn buyer(user: u128) -> Principal {
     Principal::new(Uuid::from_u128(user), Vec::<String>::new())
 }
 
@@ -86,7 +86,7 @@ macro_rules! force {
     }};
 }
 
-async fn row(tenant: &TenantContext, order: &Value) -> Option<Order> {
+pub(super) async fn row(tenant: &TenantContext, order: &Value) -> Option<Order> {
     let read = tenant.db().read_latest();
     read.find::<Order>().filter(Order::ID.eq(uuid(&id(order)))).one().await.unwrap()
 }
@@ -110,15 +110,15 @@ async fn left(tenant: &TenantContext) -> Vec<(&'static str, i64)> {
     ]
 }
 
-struct World {
-    app: TestApp,
-    gateway: Arc<Gateway>,
-    acme: TenantContext,
-    tree: Tree,
+pub(super) struct World {
+    pub(super) app: TestApp,
+    pub(super) gateway: Arc<Gateway>,
+    pub(super) acme: TenantContext,
+    pub(super) tree: Tree,
     /// Kho, và nút của nó.
-    house: String,
-    pan: String,
-    service: String,
+    pub(super) house: String,
+    pub(super) pan: String,
+    pub(super) service: String,
 }
 
 impl std::ops::Deref for World {
@@ -130,7 +130,7 @@ impl std::ops::Deref for World {
 }
 
 /// `central`: kho ở GỐC, phục vụ mọi nút dưới; không thì kho ở nhánh A.
-async fn world(test: &TestDatabase, central: bool) -> World {
+pub(super) async fn world(test: &TestDatabase, central: bool) -> World {
     let gateway = Arc::new(Gateway::default());
     let app = builder(test)
         .module(GatewayModule(gateway.clone()))
@@ -161,7 +161,7 @@ async fn world(test: &TestDatabase, central: bool) -> World {
 }
 
 /// Kho ở nút `at` có 50 chảo; chảo và dịch vụ của nút `org`.
-async fn shop(
+pub(super) async fn shop(
     app: &TestApp,
     who: &str,
     at: OrgId,
@@ -183,14 +183,19 @@ async fn shop(
     (house, made[0].clone(), made[1].clone())
 }
 
-fn entered(key: &str, org: Uuid, goods: &str, change: Value) -> Value {
+pub(super) fn entered(key: &str, org: Uuid, goods: &str, change: Value) -> Value {
     let mut body = json!({"key": key, "org_id": org, "name": "Ada Example", "phone": "0912345678", "email": "ada@example.com", "shipping_fee_minor": 0,
         "address": {"province_code": "01", "commune_code": "00004", "line": "1"}, "lines": [{"variant_id": goods, "quantity": 1}], "payment_method": "cod"});
     merge(&mut body, change);
     body
 }
 
-async fn stock_in(app: &TestApp, who: &str, house: &str, variant: &str) -> (i64, i64, i64) {
+pub(super) async fn stock_in(
+    app: &TestApp,
+    who: &str,
+    house: &str,
+    variant: &str,
+) -> (i64, i64, i64) {
     let row =
         ok(app, who, "GET", &format!("/inventory/warehouses/{house}/stock/{variant}"), None).await;
     (minor(&row, "on_hand"), minor(&row, "reserved"), minor(&row, "available"))
@@ -399,7 +404,7 @@ async fn dat_do_roi_gop_ve() {
     .unwrap();
 }
 
-async fn goods_shared(world: &World) -> String {
+pub(super) async fn goods_shared(world: &World) -> String {
     goods_at(&world.app, "DV", 100_000, None, None, "service").await
 }
 

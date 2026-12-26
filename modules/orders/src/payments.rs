@@ -8,6 +8,7 @@ use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::{Queries as _, TenantTx, is_unique_violation};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Change;
+use autoxide_kernel::secret::sha256;
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use autoxide_kernel::time::{Duration, Timestamp};
 use uuid::Uuid;
@@ -145,6 +146,7 @@ impl OrderService {
             created_by_kind: who.kind.clone(),
             created_at: now,
             settled_at: None,
+            settled_by_hand: false,
             updated_at: now,
         }
     }
@@ -184,6 +186,7 @@ impl OrderService {
             .set(Payment::DEDUPE, after.dedupe.clone())
             .set(Payment::NOTE, after.note.clone())
             .set(Payment::SETTLED_AT, after.settled_at)
+            .set(Payment::SETTLED_BY_HAND, after.settled_by_hand)
             .set(Payment::UPDATED_AT, after.updated_at);
         update.filter(Payment::ID.eq(after.id)).exec().await?;
         self.payment_event(transaction, tenant, who, Some(before), after).await
@@ -232,8 +235,8 @@ impl OrderService {
         let note = &text::note("note", input.note.as_deref(), NOTE_MAX, &mut problems);
         text::finish(problems)?;
         let dedupe = &match reference {
-            // `#` không có trong tên cổng nào.
-            Some(reference) => format!("#{id}:{}", normal(reference)),
+            // `#` không có trong tên cổng nào. Băm, vì viết hoa có thể làm chữ dài ra quá cột.
+            Some(reference) => format!("#{id}:{}", sha256(&normal(reference))),
             None => format!("{method}:{id}:key:{key}"),
         };
         let request_key = &format!("{id}:{key}");
@@ -642,6 +645,12 @@ impl OrderService {
         };
         let source = source.ok_or_else(payment_not_found)?;
         let order = self.placed_order(tenant, row.order_id).await?;
+        // Job đọc cả loạt rồi hỏi từng khoản: trong lúc chờ các khoản trước, nhân viên có thể đã ghi là khoản này hỏng và hoàn cách khác.
+        let now = tenant.db().read_latest();
+        let now = now.find::<Payment>().filter(Payment::ID.eq(row.id)).one().await?;
+        if now.is_none_or(|now| now.status != payment_state::PENDING) {
+            return Ok(());
+        }
         let request = RefundRequest {
             refund_id: row.id,
             order_id: order.id,
@@ -715,10 +724,12 @@ impl OrderService {
         let done = input.refunded;
         let row = self.close_refund(tenant, who, right, &seen, done, reference, note).await?;
         let wanted = if done { payment_state::SUCCEEDED } else { payment_state::FAILED };
-        if row.status == wanted { Ok(row) } else { Err(conflict()) }
+        let same = !done || same_reference(row.reference.as_deref(), input.reference.as_deref());
+        if row.status == wanted && same { Ok(row) } else { Err(conflict()) }
     }
 
-    /// Khoản hoàn qua cổng đã có kết quả. Trả dòng như nó đang lưu: đã có kết quả từ trước thì không đổi, trừ khi đối tác từ chối rồi lại trả.
+    /// Khoản hoàn qua cổng đã có kết quả. Trả dòng như nó đang lưu: đã có kết quả từ trước thì không đổi, trừ khi đối tác từ chối rồi lại trả, hay "đã hoàn" là do nhân viên ghi.
+    /// Nhân viên đã ghi tay chính lần chuyển đó thì trả dòng ghi tay.
     #[expect(clippy::too_many_arguments)]
     async fn close_refund(
         &self,
@@ -739,8 +750,31 @@ impl OrderService {
             let before = find.one().await?.ok_or_else(payment_not_found)?;
             // Đối tác nói "từ chối" rồi lại nói "đã hoàn": tiền đã đi thật, nên ghi lại.
             let after_all = done && before.status == payment_state::FAILED;
-            if before.status != payment_state::PENDING && !after_all {
+            // Nhân viên ghi "đã hoàn" mà đối tác nói không: người mua chưa nhận gì.
+            let not_after_all =
+                !done && before.status == payment_state::SUCCEEDED && before.settled_by_hand;
+            if before.status != payment_state::PENDING && !after_all && !not_after_all {
                 return Ok(before);
+            }
+            let by_staff = matches!(right, Right::Staff(..));
+            let mut entered = None;
+            if done && let Some(number) = reference {
+                let kind = payment_kind::REFUND;
+                let known = by_reference(&transaction, order.id, kind, number).await?;
+                let known = known.map(|row| (BY_HAND.contains(&row.method.as_str()), row));
+                match known {
+                    Some((true, row)) => {
+                        entered = Some(same(row, order.id, kind, before.amount_minor)?);
+                    }
+                    // Có cổng dùng một số cho nhiều khoản hoàn, nên chỉ người gõ mới bị hỏi lại.
+                    Some((false, _)) if by_staff => return Err(conflict()),
+                    _ => {}
+                }
+            }
+            // Từ đây `sent`: khoản NÀY đã trả tiền. Đã có dòng ghi tay cho chính lần chuyển đó thì khoản này không tính lần nữa.
+            let sent = done && entered.is_none();
+            if after_all && let Some(entered) = entered {
+                return Ok(entered);
             }
             let currency = balance::currency(&order)?;
             let amount = before.amount_minor;
@@ -753,17 +787,20 @@ impl OrderService {
                 }
                 now.refunded_minor = totals::add(currency, [order.refunded_minor, amount])?;
             } else {
-                now.refunding_minor = totals::less(currency, order.refunding_minor, amount)?;
-                if !done {
+                if !not_after_all {
+                    now.refunding_minor = totals::less(currency, order.refunding_minor, amount)?;
+                }
+                if !sent {
                     // Trả lại chỗ đã giữ: số này lại hoàn được bằng cách khác.
                     now.refunded_minor = totals::less(currency, order.refunded_minor, amount)?;
                 }
             }
             balance::refresh(&mut now)?;
             save(&transaction, &now).await?;
-            let state = if done { payment_state::SUCCEEDED } else { payment_state::FAILED };
+            let state = if sent { payment_state::SUCCEEDED } else { payment_state::FAILED };
             let after = Payment {
                 status: state.to_owned(),
+                settled_by_hand: by_staff,
                 reference: reference.clone(),
                 note: note.clone().or_else(|| before.note.clone()),
                 settled_at: Some(Timestamp::now()),
@@ -776,7 +813,7 @@ impl OrderService {
                 self.note(&transaction, who, action, &order.status, &now, None).await?;
             }
             transaction.commit().await?;
-            Ok(after)
+            Ok(entered.unwrap_or(after))
         };
         tenant.db().write_with_retry(work).await
     }

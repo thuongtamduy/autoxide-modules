@@ -38,7 +38,12 @@ pub(super) async fn paid_by_gateway(
     (payment, amount)
 }
 
-async fn reports(store: &Store, payment: Uuid, reference: &str, amount: i64) -> Result<(), Error> {
+pub(super) async fn reports(
+    store: &Store,
+    payment: Uuid,
+    reference: &str,
+    amount: i64,
+) -> Result<(), Error> {
     let outcome = PaymentOutcome::Paid { amount_minor: amount, currency: Currency::VND };
     let orders = store.api::<dyn Orders>().unwrap();
     orders

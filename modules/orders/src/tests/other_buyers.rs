@@ -22,7 +22,7 @@ async fn row(app: &TestApp, order: &Value) -> Order {
     read.find::<Order>().filter(Order::ID.eq(uuid(&id(order)))).one().await.unwrap().unwrap()
 }
 
-async fn user_deleted(app: &TestApp, user: u128) {
+pub(super) async fn user_deleted(app: &TestApp, user: u128) {
     let payload = json!({"before": {"id": Uuid::from_u128(user)}, "after": null});
     let event = Delivered::new(app.default_tenant(), "auth", USER_DELETED, payload);
     People.handle(&event).await.unwrap();

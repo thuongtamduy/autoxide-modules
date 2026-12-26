@@ -213,8 +213,8 @@ impl OrderService {
             && let Err(error) = self.take_out(tenant, who, id).await
         {
             let back = match error.code() {
-                // Hàng còn đang giữ cho đơn, chỉ là chưa về hay vừa bị mất.
-                "inventory.goods_not_here" => stock::HELD,
+                // Hàng còn đang giữ cho đơn, chỉ là chưa về hay vừa bị mất. Lần giữ có thể vừa lập với hạn ngắn: job đối soát nới hạn cho nó.
+                "inventory.goods_not_here" => stock::TO_KEEP,
                 "orders.not_enough_stock" | "orders.goods_not_held" => stock::SHORT,
                 // Lỗi tạm: giữ ý định, bấm lại hay job làm tiếp.
                 _ => return Err(error),

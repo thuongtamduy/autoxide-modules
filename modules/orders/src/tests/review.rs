@@ -334,6 +334,7 @@ async fn khoan_hoan_dung_sau_van_duoc_hoi_lai() {
                 created_by_kind: "system".to_owned(),
                 created_at: now,
                 settled_at: None,
+                settled_by_hand: false,
                 updated_at: now,
             })
             .collect();

@@ -18,9 +18,9 @@ macro_rules! force {
     }};
 }
 
-type Command = (&'static str, &'static str, String, Option<Value>);
+pub(super) type Command = (&'static str, &'static str, String, Option<Value>);
 
-async fn at_once(store: &Arc<Store>, commands: Vec<Command>) -> Vec<(u16, Value)> {
+pub(super) async fn at_once(store: &Arc<Store>, commands: Vec<Command>) -> Vec<(u16, Value)> {
     let tasks: Vec<_> = commands
         .into_iter()
         .map(|(who, method, uri, body)| {
