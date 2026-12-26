@@ -53,6 +53,22 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** sắp theo giá hay ngày thì `catalog` ghép `LIKE '% từ%'` cùng luật (`search::matching`).
 - **Ngày ghi / báo điều phối:** 24/12/2026
 
+### Nhóm dòng phải ghi cùng nhau trong khung nhập
+
+- **Cần gì:** `ImportHandler` khai khoá nhóm của một dòng (vd `fn group(&self, row: &Self::Row) -> Option<String>`); các dòng cùng nhóm luôn ở cùng một lượt ghi, một dòng trong nhóm bị từ chối thì cả nhóm không ghi, và chạy thử đưa cả nhóm.
+- **Vì sao chung:** file nào có nhiều dòng tả MỘT việc cũng cần (các lô của một mặt hàng, các vế của một bút toán); không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `inventory` (ngay: kiểm kê nhiều lô của một mặt hàng); `finance` (sau: bút toán nhiều dòng).
+- **Tạm thời trong module:** xét theo lượt 200 dòng của core; dòng bị từ chối thì nhập lại với cột `take_held`.
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
+### Hỏi một lần nhiều đơn vị có đang khoá không
+
+- **Cần gì:** `OrgTree::ensure_writable_unlocked` cho nhiều nút trong một câu truy vấn, vd `OrgTree::writable_of(db, tenant, &[OrgId]) -> HashSet<OrgId>` (nút có mọi nút trên đều đang mở).
+- **Vì sao chung:** module nào gom dữ liệu của nhiều đơn vị cho một câu trả lời cũng phải bỏ đơn vị đang khoá; không thuộc ngành nào; `OrgTree::ancestors_of` đã làm vậy cho nút trên.
+- **Module dùng:** `inventory` (ngay: kho nào bán được); `orders` (sau).
+- **Tạm thời trong module:** hỏi từng nút có kho (`warehouses.rs`, `usable`): số câu theo số đơn vị có kho phục vụ, không theo số hàng.
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
 ### Dựng lại người làm từ event, giữ dấu MCP
 
 - **Cần gì:** dựng `Principal` không quyền từ `&Actor` (`user_id`, API key, đường vào, loại, `via_mcp`), vd `Principal::from_event(&Actor)`; hay `Attachments::detach` nhận `Actor` như `RecordFiles` đã nhận.

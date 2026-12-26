@@ -1,0 +1,91 @@
+//! Dữ liệu về người mà module giữ: ai lập dòng sổ và chứng từ. Tài khoản bị xoá thì bỏ dấu tên đó, con số của sổ không đổi; chạy cả khi
+//! module đang tắt. Nhật ký của core vẫn giữ ai đã làm gì, theo hạn của nó.
+
+use autoxide_kernel::db::{Cond, Queries as _};
+use autoxide_kernel::error::Error;
+use autoxide_kernel::event::{Delivered, EventHandler};
+use autoxide_kernel::privacy::{PersonalData, deleted_user};
+use autoxide_kernel::tenancy::TenantContext;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::entity::{Count, Entry, Movement, Reservation, Transfer};
+
+pub(crate) struct People;
+
+#[autoxide_kernel::async_trait]
+impl PersonalData for People {
+    /// Chỉ ID, loại và ngày: chữ trong phiếu là của cửa hàng, không phải dữ liệu về người này.
+    async fn export(&self, tenant: &TenantContext, user_id: Uuid) -> Result<Value, Error> {
+        let read = tenant.db().read();
+        let find = read.find::<Movement>().filter(Movement::CREATED_BY.eq(Some(user_id)));
+        let movements = find.order_asc(Movement::ID);
+        let movements = movements.select((Movement::ID, Movement::KIND, Movement::CREATED_AT));
+        let movements = movements.all().await?;
+        let find = read.find::<Transfer>();
+        let find = find.filter(
+            Cond::any()
+                .with(Transfer::CREATED_BY.eq(Some(user_id)))
+                .with(Transfer::CLOSED_BY.eq(Some(user_id))),
+        );
+        let transfers = find.order_asc(Transfer::ID).all().await?;
+        let find = read.find::<Count>();
+        let find = find.filter(
+            Cond::any()
+                .with(Count::CREATED_BY.eq(Some(user_id)))
+                .with(Count::CLOSED_BY.eq(Some(user_id))),
+        );
+        let counts = find.order_asc(Count::ID).all().await?;
+        let find = read.find::<Reservation>().filter(Reservation::CREATED_BY.eq(Some(user_id)));
+        let holds = find.order_asc(Reservation::ID);
+        let holds = holds.select((Reservation::ID, Reservation::CREATED_AT)).all().await?;
+        let mine = |by: Option<Uuid>| by == Some(user_id);
+        Ok(json!({
+            "movements": movements.iter()
+                .map(|(id, kind, at)| json!({"id": id, "kind": kind, "created_at": at}))
+                .collect::<Vec<_>>(),
+            "transfers": transfers.iter()
+                .map(|row| json!({
+                    "id": row.id,
+                    "sent_at": mine(row.created_by).then_some(row.sent_at),
+                    "closed_at": row.closed_at.filter(|_| mine(row.closed_by)),
+                }))
+                .collect::<Vec<_>>(),
+            "stock_counts": counts.iter()
+                .map(|row| json!({
+                    "id": row.id,
+                    "started_at": mine(row.created_by).then_some(row.created_at),
+                    "closed_at": row.closed_at.filter(|_| mine(row.closed_by)),
+                }))
+                .collect::<Vec<_>>(),
+            "holds": holds.iter()
+                .map(|(id, at)| json!({"id": id, "created_at": at}))
+                .collect::<Vec<_>>(),
+        }))
+    }
+}
+
+#[autoxide_kernel::async_trait]
+impl EventHandler for People {
+    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
+        let Some(user) = deleted_user(event) else { return Ok(()) };
+        let transaction = event.tenant.db().begin_write().await?;
+        // Cùng thứ tự khoá như mọi lệnh: chứng từ trước, dòng sổ sau.
+        let update = transaction.update::<Reservation>().set(Reservation::CREATED_BY, None);
+        update.filter(Reservation::CREATED_BY.eq(Some(user))).exec().await?;
+        let update = transaction.update::<Transfer>().set(Transfer::CREATED_BY, None);
+        update.filter(Transfer::CREATED_BY.eq(Some(user))).exec().await?;
+        let update = transaction.update::<Transfer>().set(Transfer::CLOSED_BY, None);
+        update.filter(Transfer::CLOSED_BY.eq(Some(user))).exec().await?;
+        let update = transaction.update::<Count>().set(Count::CREATED_BY, None);
+        update.filter(Count::CREATED_BY.eq(Some(user))).exec().await?;
+        let update = transaction.update::<Count>().set(Count::CLOSED_BY, None);
+        update.filter(Count::CLOSED_BY.eq(Some(user))).exec().await?;
+        let update = transaction.update::<Movement>().set(Movement::CREATED_BY, None);
+        update.filter(Movement::CREATED_BY.eq(Some(user))).exec().await?;
+        // Chỗ duy nhất ngoài `book.rs` chạm vào dòng sổ: bỏ dấu tên, không chạm con số nào.
+        let update = transaction.update::<Entry>().set(Entry::CREATED_BY, None);
+        update.filter(Entry::CREATED_BY.eq(Some(user))).exec().await?;
+        transaction.commit().await
+    }
+}

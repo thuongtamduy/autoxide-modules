@@ -78,6 +78,21 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 - **Mọi lệnh đổi dòng con của một khách khoá dòng khách trước** (`service.rs`), và email, số điện thoại chỉ ghi qua `contacts::hold`: đi đường khác là hỏng chống trùng.
 - Thêm cột chứa dữ liệu của một người thì thêm vào `people.rs` (xuất, xoá) và `merge.rs`. Phần `/me` không bao giờ trả nhóm, nhãn, trạng thái, ghi chú, dấu nghi trùng. Kiểm độc lập trước khi push.
 
+## `inventory`
+
+**Số tồn chỉ đổi qua một cửa (`book.rs`):** dòng tồn, lô và dòng sổ ghi cùng transaction. Thêm lệnh mới thì gọi `Book`, không tự ghi ba bảng đó; test mới
+gọi `audit` ở cuối: nó so lại toàn bộ sổ với số tồn. Thứ tự khoá: chứng từ → kho theo ID → cây tổ chức → dòng tồn theo ID (`DECISIONS.md`).
+Lần giữ còn giữ hay đã đóng do các DÒNG của nó nói: đọc qua `standing.rs`, đừng tin riêng cột `status` của lần giữ.
+
+| Thứ | Ở module này |
+| --- | --- |
+| MCP | Có: mọi endpoint quản trị có tool cùng tên, cùng permission, cùng service |
+| AI | Khai không quét (`moderation.rs`): mã, tên kho, địa chỉ, ghi chú chỉ nhân viên thấy; tên và ảnh hàng quét ở `catalog` |
+| Thông báo | Có (`notice.rs`): hàng sắp hết và đã hết, gộp theo giờ; lô sắp hết hạn và vừa hết hạn, đầu ngày, mỗi lô nhiều nhất hai lần |
+| Nhập / xuất file | Có, CSV qua khung của core: nhập tồn đầu kỳ, nhập kiểm kê; xuất tồn (điền số đếm rồi nhập lại được), xuất sổ kho. Phiếu nhập, chuyển kho: chưa có file, qua API và MCP |
+| Tìm kiếm chung | Có (`find.rs`): kho theo mã và tên, lô theo mã. Hàng: tìm ở `catalog`. Giữ hàng, phiếu: không cần, mở từ đơn hay danh sách của chúng |
+| Số liệu tổng quan | Có (`find.rs`): số dòng tồn sắp hết, đã hết. Giá trị tồn: thuộc `finance` |
+
 ## `moderation`
 
 | Thứ | Ở module này |

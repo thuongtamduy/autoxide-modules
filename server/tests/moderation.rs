@@ -56,6 +56,7 @@ fn modules(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
         .module(catalog::module())
         .provide::<dyn AdministrativeUnits>(Arc::new(NoUnits))
         .module(customers::module())
+        .module(inventory::module())
         .module(moderation::module())
 }
 
@@ -130,7 +131,9 @@ async fn moi_truong_nhap_cua_server_da_duoc_khai() {
         let app = builder(test).build().await.unwrap();
         let document = openapi(test.url());
         let modules = modules_with_input(&document);
-        for of_repo in ["catalog", "content", "customers", "engage", "menus", "moderation"] {
+        for of_repo in
+            ["catalog", "content", "customers", "engage", "inventory", "menus", "moderation"]
+        {
             assert!(modules.contains(of_repo), "{of_repo}: {modules:?}");
         }
         // Module chưa khai gì, hay chưa được thêm vào [`modules`] ở trên, thì `undeclared_content` cũng báo.
