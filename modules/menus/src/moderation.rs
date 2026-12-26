@@ -6,11 +6,13 @@ use std::collections::HashMap;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::unstable::content::{
     ContentField, ContentKind, ContentRecord, ContentSource, Want,
 };
 use uuid::Uuid;
 
+use crate::appearance::Badge;
 use crate::entity::{Item, Menu};
 use crate::permissions::MENUS_READ;
 
@@ -70,12 +72,16 @@ impl ContentSource for Declared {
         for item in items.order_asc(Item::ID).all().await? {
             of.entry(item.menu_id).or_default().push(item);
         }
+        let now = Timestamp::now();
         let records = menus.into_iter().map(|menu| {
             let locale = Some(menu.locale.as_str());
             let mut record = ContentRecord::new(menu.id, menu.org_id, menu.name.as_str(), true);
             for item in of.remove(&menu.id).unwrap_or_default() {
-                record.text("label", locale, item.label);
+                let active = Badge::of(&item).is_some_and(|badge| badge.is_active(now));
+                let from = record.texts.len();
                 record.text("badge", locale, item.badge_text.unwrap_or_default());
+                record.texts[from..].iter_mut().for_each(|text| text.public = active);
+                record.text("label", locale, item.label);
                 record.text("feature_title", locale, item.feature_title.unwrap_or_default());
                 record.text("feature_summary", locale, item.feature_summary.unwrap_or_default());
                 if let (Want::TextsAndPictures, Some(image)) = (want, item.feature_file_id) {

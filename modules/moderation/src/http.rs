@@ -423,7 +423,8 @@ async fn switch_default(
 pub(crate) struct RescanResponse {
     id: Uuid,
     /// `manual` (someone asked), `keywords` (they changed), `defaults` (first use, or new default keywords), `moved` (data arrived from
-    /// another tenant), `missed` (the module was off and came back) or `ai` (checks by an AI service were turned on or deleted).
+    /// another tenant), `missed` (the module was off and came back), `ai` (checks by an AI service were turned on or
+    /// deleted) or `daily` (once a day).
     #[schema(example = "manual")]
     reason: String,
     /// `waiting`, `running`, `done`, `replaced` (a later one took its place) or `failed`.

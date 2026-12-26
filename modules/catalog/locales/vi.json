@@ -122,7 +122,6 @@
   "field:`relevance` needs `q`": "`relevance` chỉ dùng khi có `q`",
   "field:must not be lower than the lowest price asked for": "không được thấp hơn giá thấp nhất đang hỏi",
   "field:must have one number for each of `component_ids`": "phải có đúng một số cho mỗi mục của `component_ids`",
-  "field:must be `products`, `categories` or `brands`": "phải là `products`, `categories` hay `brands`",
   "field:must not be later than today": "không được sau hôm nay",
   "field:must not be lower than `price_from_minor`": "không được thấp hơn `price_from_minor`",
   "field:names an attribute without a filter here": "có thuộc tính không tồn tại ở đây hay không cho lọc",

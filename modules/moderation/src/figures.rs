@@ -29,7 +29,8 @@ impl FigureSource for OpenItems {
     }
 
     async fn read(&self, scope: &CallerScope<'_>) -> Result<FigureValue, Error> {
-        let waiting = listed(&self.0, scope.principal(), &Filter::default())?;
+        let waiting =
+            listed(&self.0, scope.tenant(), scope.principal(), &Filter::default()).await?;
         let read = scope.tenant().db().read();
         let find = read.find::<Item>().filter(waiting).filter(scope.within(Item::ORG_ID));
         Ok(FigureValue::Count(find.count().await?))

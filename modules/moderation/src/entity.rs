@@ -92,7 +92,7 @@ pub(crate) struct Rescan {
     #[record(primary_key)]
     pub id: Uuid,
     pub tenant_id: TenantKey,
-    /// `manual`, `keywords`, `defaults`, `moved`, `missed` hay `ai`.
+    /// `manual`, `keywords`, `defaults`, `moved`, `missed`, `ai` hay `daily`.
     pub reason: String,
     /// `waiting`, `running`, `done`, `replaced` hay `failed`.
     pub status: String,

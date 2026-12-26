@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::unstable::content::{
     ContentField, ContentKind, ContentRecord, ContentSource, Want,
 };
@@ -418,9 +419,10 @@ async fn banners(
     let places = places.filter(Placement::ID.is_in(rows.iter().map(|row| row.placement_id)));
     let units: HashMap<Uuid, Uuid> =
         places.all().await?.into_iter().map(|place| (place.id, place.org_id)).collect();
+    let now = Timestamp::now();
     let records = rows.into_iter().filter_map(|row| {
         let org = *units.get(&row.placement_id)?;
-        let mut record = ContentRecord::new(row.id, org, row.title.as_str(), row.enabled);
+        let mut record = ContentRecord::new(row.id, org, row.title.as_str(), row.shows_at(now));
         let files: Vec<Uuid> = row.images().collect();
         record.text("title", Some(&row.locale), row.title);
         record.text("subtitle", Some(&row.locale), row.subtitle);

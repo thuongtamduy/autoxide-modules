@@ -150,6 +150,28 @@ async fn doi_cong_khai_thi_bo_quet_duoc_bao() {
     .unwrap();
 }
 
+/// Banner chỉ công khai trong khoảng ngày hiện của nó.
+#[tokio::test]
+async fn banner_ngoai_ngay_hien_thi_chua_cong_khai() {
+    use autoxide_kernel::time::{Duration, Timestamp};
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (tenant, contents) = (app.default_tenant(), app.modules().contents());
+        ok(&app, "POST", "/placements", Some(json!({"key": "home.hero", "name": "Đầu trang"})))
+            .await;
+        let later = Timestamp::now() + Duration::from_days(1);
+        for (starts, public) in [(None, true), (Some(later), false)] {
+            let banner = json!({"title": "Khuyến mãi", "starts_at": starts});
+            let banner = ok(&app, "POST", "/placements/home.hero/banners", Some(banner)).await;
+            let ids = [uuid::Uuid::try_parse(&id(&banner)).unwrap()];
+            let found = contents.load(&tenant, "content.banner", &ids, Want::Texts).await.unwrap();
+            assert_eq!(found[0].public, public, "{starts:?}");
+        }
+    })
+    .await
+    .unwrap();
+}
+
 #[test]
 fn chu_cua_than_bai_theo_khoi() {
     let text = |text: &str| json!({"type": "text", "text": text});

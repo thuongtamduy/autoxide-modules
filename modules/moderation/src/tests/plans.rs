@@ -111,9 +111,9 @@ async fn goi_tam_khong_co_module_thi_giu_nguyen_muc() {
 
         plans.without_shop.store(false, Ordering::SeqCst);
         assert_eq!(titles(&app, "ada", "").await, ["Pod"], "mục không bị đóng trong lúc đó");
-        ok(&app, "ada", "POST", "/rescans", None).await;
-        settle(&app).await;
-        app.clock().advance(Duration::from_days(1) + Duration::from_secs(60));
+        // Event đã lỡ của "Món XẤU": lượt mỗi ngày tìm ra nó, không ai phải bấm.
+        assert_eq!(daily(&app, &acme).await, "daily");
+        app.clock().advance(Duration::from_secs(31));
         settle(&app).await;
         let mut now = titles(&app, "ada", "").await;
         now.sort();
@@ -121,4 +121,15 @@ async fn goi_tam_khong_co_module_thi_giu_nguyen_muc() {
     })
     .await
     .unwrap();
+}
+
+/// Chạy lượt mỗi ngày của khách `tenant` như lịch của core; trả lý do của lượt vừa lập.
+async fn daily(app: &TestApp, tenant: &autoxide_kernel::tenancy::TenantContext) -> String {
+    let service = app.api::<ModerationService>().unwrap();
+    let transaction = tenant.db().begin_write().await.unwrap();
+    let run = crate::rescan::start(&service, &transaction, tenant, crate::rescan::Reason::Daily);
+    let run = run.await.unwrap();
+    transaction.commit().await.unwrap();
+    settle(app).await;
+    run.reason
 }

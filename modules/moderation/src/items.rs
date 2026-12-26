@@ -67,15 +67,16 @@ fn snapshot(item: &Item, status: &str) -> ItemSnapshot {
 }
 
 /// Mục mà `principal` thấy trong danh sách, theo nút ghi trên mục: danh sách và số liệu tổng quan cùng dùng, nên không lệch nhau.
-pub(crate) fn listed(
+pub(crate) async fn listed(
     registry: &Registry,
+    tenant: &TenantContext,
     principal: &Principal,
     filter: &Filter,
 ) -> Result<Cond<Item>, Error> {
     let reach = principal.scope(&MODERATION_READ, Item::ORG_ID, NO_OWNER)?;
     // Mỗi loại theo phạm vi quyền đọc của chính nó; không có quyền đó (hay quyền đó đang đòi xác nhận lại) thì loại đó không hiện.
     let mut kinds = Cond::any();
-    for known in registry.kinds() {
+    for known in registry.kinds_for(tenant).await? {
         let key = known.kind.key();
         if filter.kind.as_deref().is_some_and(|wanted| wanted != key) {
             continue;
@@ -97,7 +98,7 @@ impl ModerationService {
         filter: &Filter,
         page: &PageRequest,
     ) -> Result<Page<ItemView>, Error> {
-        let wanted = listed(&self.registry, principal, filter)?;
+        let wanted = listed(&self.registry, tenant, principal, filter).await?;
         let read = tenant.db().read();
         let rows = read
             .find::<Item>()

@@ -127,7 +127,6 @@
   "field:must be `illegal`, `false_information`, `defamation`, `privacy`, `intellectual_property` or `other`": "phải là `illegal`, `false_information`, `defamation`, `privacy`, `intellectual_property` hoặc `other`",
   "field:must be `category` or `tag`": "phải là `category` hoặc `tag`",
   "field:must be `authority`, `complaint` or `self_found`": "phải là `authority`, `complaint` hoặc `self_found`",
-  "field:must be `draft`, `published` or `archived`": "phải là `draft`, `published` hoặc `archived`",
   "field:must be `none`, `ai_assisted` or `ai_generated`": "phải là `none`, `ai_assisted` hoặc `ai_generated`",
   "field:must be `pending`, `done`, `failed` or `canceled`": "phải là `pending`, `done`, `failed` hoặc `canceled`",
   "field:must be `post` or `page`": "phải là `post` hoặc `page`",

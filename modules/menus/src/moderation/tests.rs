@@ -53,3 +53,32 @@ async fn nap_du_moi_truong_da_khai() {
     .await
     .unwrap();
 }
+
+/// Nhãn chưa tới ngày hiện thì chưa công khai, dù menu đang hiện.
+#[tokio::test]
+async fn nhan_chua_toi_ngay_thi_chua_cong_khai() {
+    use autoxide_kernel::time::{Duration, Timestamp};
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let menu = json!({"name": "Menu chính", "location": "header", "locale": "vi"});
+        let made = app.post("/api/v1/menus").token("ada").json(menu).send().await.unwrap();
+        let menu = made.json()["data"]["id"].as_str().unwrap().to_owned();
+        let later = Timestamp::now() + Duration::from_days(1);
+        for (text, from) in [("nay", None), ("mai", Some(later))] {
+            let item = json!({"label": "Bếp", "url": "/bep",
+                "badge": {"text": text, "tone": "sale", "from": from}});
+            let item = app.post(&format!("/api/v1/menus/{menu}/items")).token("ada").json(item);
+            let item = item.header("if-match", "*").send().await.unwrap();
+            assert!(item.status_code().is_success(), "{}", item.text());
+        }
+        let ids = [uuid::Uuid::try_parse(&menu).unwrap()];
+        let contents = app.modules().contents();
+        let found = contents.load(&app.default_tenant(), "menus.menu", &ids, Want::Texts).await;
+        let mut texts = found.unwrap().remove(0).texts;
+        texts.retain(|text| text.field == "badge");
+        let found: Vec<_> = texts.iter().map(|text| (text.text.as_str(), text.public)).collect();
+        assert_eq!(found, [("nay", true), ("mai", false)]);
+    })
+    .await
+    .unwrap();
+}

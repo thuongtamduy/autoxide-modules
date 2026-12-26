@@ -57,7 +57,7 @@ use crate::ai::settings::KEY_PURPOSE;
 use crate::check::{AfterMove, Listener, Reconcile};
 use crate::notice::NoticeHandler;
 use crate::registry::Registry;
-use crate::rescan::{ContinueRescan, RescanHandler};
+use crate::rescan::{ContinueRescan, DAILY, DailyHandler, RescanHandler};
 use crate::service::ModerationService;
 
 /// The `moderation` module, for a server to register: `Autoxide::new().module(moderation::module)`, in any order.
@@ -94,7 +94,7 @@ fn relocation() -> Relocation {
         .ephemeral(&["moderation_ai"])
         .sealed("moderation_ai", "api_key", KEY_PURPOSE, "id")
         .ephemeral(&["moderation_rescan"])
-        .ephemeral_jobs(&[ContinueRescan::KIND, notice::KIND, scan::KIND, alert::KIND])
+        .ephemeral_jobs(&[ContinueRescan::KIND, notice::KIND, scan::KIND, alert::KIND, DAILY])
 }
 
 // Hợp đồng module: `manifest` khai mọi thứ biết trước khi server chạy (kernel có thể gọi nhiều lần, nên phải rẻ);
@@ -107,6 +107,7 @@ impl Module for ModerationModule {
         )
         .optional::<dyn Notifier>()
         .after_missed_events(check::RECONCILE)
+        .schedules([rescan::schedule()])
         .migrations(migration::all)
         .relocation(relocation())
         .records([
@@ -169,6 +170,7 @@ impl Module for ModerationModule {
         context.job(JobRegistration::new(alert::KIND, alert))?;
         let rescan = Arc::new(RescanHandler(service.clone()));
         context.job(JobRegistration::new(ContinueRescan::KIND, rescan))?;
+        context.job(JobRegistration::new(DAILY, Arc::new(DailyHandler(service.clone()))))?;
         context.job(JobRegistration::new(
             notice::KIND,
             Arc::new(NoticeHandler { notifier, jobs: service.jobs.clone() }),

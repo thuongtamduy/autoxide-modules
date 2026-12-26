@@ -13,7 +13,7 @@ use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Cond, Expr, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Actor, Change};
-use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler};
+use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, Schedule};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration as Span, Timestamp};
@@ -59,6 +59,8 @@ pub(crate) enum Reason {
     Missed,
     /// Vừa bật quét bằng AI (hay thêm ảnh), hay vừa xoá nó.
     Ai,
+    /// Lượt mỗi ngày ([`DAILY`]).
+    Daily,
 }
 
 impl Reason {
@@ -70,6 +72,7 @@ impl Reason {
             Reason::Moved => "moved",
             Reason::Missed => "missed",
             Reason::Ai => "ai",
+            Reason::Daily => "daily",
         }
     }
 }
@@ -83,6 +86,28 @@ pub(crate) struct ContinueRescan {
 
 impl Job for ContinueRescan {
     const KIND: &'static str = "moderation.rescan";
+}
+
+/// Lịch của core xếp cho mỗi khách một job mỗi ngày: đi lại mọi bản ghi. Có những thay đổi không event nào nói tới đúng bản ghi: banner, bộ sưu tập,
+/// nhãn menu tới ngày hiện; danh mục cha hiện lại; gói của khách có lại một module; bản mới của chương trình khai trường khác đi. Bản ghi không đổi
+/// thì không ghi gì và không gọi AI.
+pub(crate) const DAILY: &str = "moderation.daily_rescan";
+
+pub(crate) fn schedule() -> Schedule {
+    Schedule::new(DAILY, DAILY, Duration::from_secs(86_400)).for_each_tenant()
+}
+
+pub(crate) struct DailyHandler(pub Arc<ModerationService>);
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for DailyHandler {
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        let tenant = job.tenant.as_ref();
+        let tenant = tenant.ok_or_else(|| Error::internal("a daily check needs its tenant"))?;
+        let transaction = tenant.db().begin_write().await?;
+        start(&self.0, &transaction, tenant, Reason::Daily).await?;
+        transaction.commit().await
+    }
 }
 
 fn active() -> Cond<Rescan> {
@@ -123,7 +148,7 @@ pub(crate) async fn start(
     let current = transaction.find::<Rescan>().filter(active()).order_desc(Rescan::ID);
     let current = current.for_update().all().await?.into_iter().next();
     if let Some(current) = current {
-        if reason == Reason::Manual || current.status == status::WAITING {
+        if matches!(reason, Reason::Manual | Reason::Daily) || current.status == status::WAITING {
             return Ok(current);
         }
         let update = transaction.update::<Rescan>().filter(active());
@@ -151,7 +176,12 @@ pub(crate) async fn start(
     transaction.insert(run.clone()).exec().await?;
     let at = match reason {
         Reason::Keywords => now + Span::from_secs(SETTLE_SECONDS),
-        Reason::Manual | Reason::Defaults | Reason::Moved | Reason::Missed | Reason::Ai => now,
+        Reason::Manual
+        | Reason::Defaults
+        | Reason::Moved
+        | Reason::Missed
+        | Reason::Ai
+        | Reason::Daily => now,
     };
     enqueue(service, transaction, tenant, run.id, 0, at).await?;
     // Chỉ giữ vài lượt gần nhất: đây là tiến độ, không phải sổ (event đã vào nhật ký).

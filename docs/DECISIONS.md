@@ -2164,6 +2164,7 @@ Trong `modules/<module>/src/moderation.rs`:
   quét này không đọc), `ContentField::never` kèm lý do. Lý do và tên loại có bản dịch ở `locales/vi.json`, vì core hiện chúng ở `GET /kernel/modules`.
 - `KINDS`: loại bản ghi, quyền đọc, địa chỉ API, event nào làm nó đổi hay mất. **Mọi event làm bản ghi đổi giữa công khai và không** (mở bán, đăng, ẩn, thôi ẩn) phải có trong `changed_by`: thứ chưa công khai không được gửi cho AI, nên thiếu event lúc nó thành
   công khai thì AI không bao giờ xem nó. `doi_cong_khai_thi_bo_quet_duoc_bao` ở `catalog` và `content` kiểm điều này. `topics` để trống là tìm hàng cấm, hạn chế (`moderation::api::GOODS`).
+- `ContentRecord::public`, `ContentText::public` là điều website ĐANG hiện, không phải cờ của riêng bản ghi: tính cả ngày hiện, danh mục cha, lệnh ẩn, thuộc tính không hiện. Chưa chắc thì khai là không công khai.
 - `load`: nạp chữ (đã bỏ định dạng) và ảnh theo lô; `ids_after`: đi hết dữ liệu đã có. Ảnh phải là file đang GẮN vào bản ghi (`Attachments` của `files`), không thì bộ quét không mở được. Khoá gắn là `<loại>:<id>`; module gắn dưới khoá khác thì dùng
   `ContentRecord::picture_held_by` (`content`: ảnh SEO, ảnh trong bài). `server/tests/moderation.rs` kiểm với `files` thật. Bản nháp và bản đang đăng của `content` cùng được nạp khi chúng khác nhau.
 - **Kiểm tự động:** `khai_du_moi_truong_nhap` ở mỗi module và `server/tests/moderation.rs` so phần khai với OpenAPI thật (`TestApp::undeclared_content`), `nap_du_moi_truong_da_khai` kiểm trường nào khai đọc cũng nạp ra được (`TestApp::unloaded_content`). Module MỚI
@@ -2212,8 +2213,8 @@ Trong `modules/<module>/src/moderation.rs`:
   khác. Người có `moderation.manage` bấm được bất cứ lúc nào. Lô 100, ghi chỗ dở sau mỗi lô. API không trả
   số bản ghi đã quét: đó là tổng số của cả khách, kể cả nhánh mà người hỏi không đọc được; số này nằm trong nhật ký máy chủ.
 - Module bị tắt rồi bật lại, hay gói của khách tạm không có nó: core xếp job `moderation.reconcile`, quét lại toàn bộ dữ liệu của khách đó.
-- **Giới hạn:** Khách không có ai lưu gì sau khi nâng bộ mặc định thì
-  chưa quét lại cho tới lần lưu đầu tiên, vì lịch của core không chạy theo từng khách.
+- **Mỗi ngày một lượt cho mỗi khách** (`moderation.daily_rescan`, 26/12/2026): có thay đổi không event nào nói tới đúng bản ghi, như banner, bộ sưu tập, nhãn menu tới ngày hiện, danh mục cha hiện lại, gói của khách có lại một module, chương trình mới khai
+  trường khác đi. Bản ghi không đổi thì chỉ đọc, không ghi và không gọi AI. Vì vậy AI có thể xem các thứ đó chậm tới một ngày.
 
 ### Thông báo
 

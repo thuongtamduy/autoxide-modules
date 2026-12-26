@@ -151,6 +151,65 @@ async fn doi_cong_khai_thi_bo_quet_duoc_bao() {
     .unwrap();
 }
 
+/// Công khai là website ĐANG hiện: danh mục cha ẩn, bộ sưu tập chưa tới ngày hay đã hết hạn, thuộc tính không hiện thì không.
+#[tokio::test]
+async fn chi_thu_website_dang_hien_la_cong_khai() {
+    use autoxide_kernel::time::{Duration, Timestamp};
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let contents = app.modules().contents();
+        let load = async |kind: &str, record: &str| {
+            let ids = [Uuid::try_parse(record).unwrap()];
+            contents.load(&tenant, kind, &ids, Want::Texts).await.unwrap().remove(0)
+        };
+        let names = |name: &str| json!([{"locale": "vi", "name": name}]);
+        let parent = json!({"translations": names("Cha")});
+        let parent = id(&ok(&app, "POST", "/categories", Some(parent)).await);
+        let child = json!({"translations": names("Con"), "parent_id": parent});
+        let child = id(&ok(&app, "POST", "/categories", Some(child)).await);
+        assert!(load("catalog.category", &child).await.public);
+        let hide = Some(json!({"visible": false}));
+        ok(&app, "PATCH", &format!("/categories/{parent}"), hide).await;
+        assert!(!load("catalog.category", &child).await.public);
+
+        let (past, later) =
+            (Timestamp::now() - Duration::from_days(1), Timestamp::now() + Duration::from_days(1));
+        for (starts, ends, public) in [
+            (None, None, true),
+            (Some(past), Some(later), true),
+            (Some(later), None, false),
+            (Some(past - Duration::from_days(1)), Some(past), false),
+        ] {
+            let set = json!({"translations": names("Tết"), "starts_at": starts, "ends_at": ends});
+            let set = id(&ok(&app, "POST", "/collections", Some(set)).await);
+            assert_eq!(
+                load("catalog.collection", &set).await.public,
+                public,
+                "{starts:?} {ends:?}"
+            );
+        }
+
+        let mut values = serde_json::Map::new();
+        for (code, visible) in [("hien", true), ("noi-bo", false)] {
+            let body =
+                json!({"kind": "text", "code": code, "names": {"vi": code}, "visible": visible});
+            ok(&app, "POST", "/attributes", Some(body)).await;
+            values.insert(code.to_owned(), json!({"vi": format!("chữ {code}")}));
+        }
+        let product = id(&ok(&app, "POST", "/products", Some(pan())).await);
+        let uri = format!("/products/{product}/attributes");
+        ok(&app, "PATCH", &uri, Some(json!({"values": values}))).await;
+        let mut texts: Vec<_> = load("catalog.product", &product).await.texts;
+        texts.retain(|text| text.field == "attributes");
+        let mut found: Vec<_> = texts.into_iter().map(|text| (text.text, text.public)).collect();
+        found.sort();
+        assert_eq!(found, [("chữ hien".to_owned(), true), ("chữ noi-bo".to_owned(), false)]);
+    })
+    .await
+    .unwrap();
+}
+
 /// Đo, không phải kiểm: `cargo test -p catalog --lib -- --ignored --nocapture do_toc_do_quet`. In thời gian quét lại `HANG` sản phẩm có sẵn
 /// (mặc định 30.000), và thời gian lưu một sản phẩm khi có và không có module `moderation`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

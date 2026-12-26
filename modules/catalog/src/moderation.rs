@@ -1,11 +1,12 @@
 //! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `unstable::content` của core; bộ quét là module `moderation`): trường nào được quét, trường nào không và vì sao; và nạp chữ, ảnh của từng
 //! loại bản ghi. Thêm trường nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::unstable::content::{
     ContentField, ContentKind, ContentRecord, ContentSource, Want,
 };
@@ -17,6 +18,7 @@ use crate::entity::{Brand, Category, CategoryText, Product, ProductImage, Produc
 use crate::options::{Names, OptionValue, ProductOption, from_json};
 use crate::permissions::CATALOG_READ;
 use crate::restrictions::Hidden;
+use crate::tree;
 use crate::variants_warranty::Warranty;
 
 pub(crate) struct Declared;
@@ -329,9 +331,11 @@ async fn products(
     // Định nghĩa đã ở lại khách cũ sau một lượt tách: `catalog` không hiện giá trị đó ở đâu, nên ở đây cũng không.
     let known = read.find::<Attribute>();
     let known = known.filter(Attribute::ID.is_in(values.iter().map(|value| value.attribute_id)));
-    let known: Vec<(Uuid,)> = known.select((Attribute::ID,)).all().await?;
-    let known: HashSet<Uuid> = known.into_iter().map(|(id,)| id).collect();
-    let values = values.into_iter().filter(|value| known.contains(&value.attribute_id)).collect();
+    let known: Vec<(Uuid, bool)> = known.select((Attribute::ID, Attribute::VISIBLE)).all().await?;
+    // Thuộc tính → website có hiện nó không.
+    let known: HashMap<Uuid, bool> = known.into_iter().collect();
+    let values =
+        values.into_iter().filter(|value| known.contains_key(&value.attribute_id)).collect();
     let hidden = Hidden::anywhere(&read).await?;
     let mut texts = grouped(texts, |row| row.product_id);
     let mut variants = grouped(variants, |row| row.product_id);
@@ -360,7 +364,10 @@ async fn products(
             }
         }
         for value in values.remove(&row.id).unwrap_or_default() {
+            let from = record.texts.len();
             names(&mut record, "attributes", from_json(&value.value)?);
+            let shown = known.get(&value.attribute_id).copied().unwrap_or_default();
+            record.texts[from..].iter_mut().for_each(|text| text.public = shown);
         }
         if let Some(warranty) = Warranty::read(row.warranty.as_deref())? {
             for (locale, text) in warranty.texts {
@@ -394,11 +401,17 @@ async fn categories(
     let texts = read.find::<CategoryText>().filter(CategoryText::CATEGORY_ID.is_in(ids()));
     let texts = texts.order_asc(CategoryText::LOCALE).all().await?;
     let hidden = Hidden::anywhere(&read).await?;
+    // Website chỉ hiện danh mục khi mọi danh mục trên nó cũng hiện.
+    let tree = tree::with_ancestors(&read, ids()).await?;
+    let shown = |id: Uuid| {
+        let path = tree::path(&tree, id);
+        path.is_some_and(|path| path.iter().all(|row| row.visible && !hidden.category(row.id)))
+    };
     let mut texts = grouped(texts, |row| row.category_id);
     let records = rows.into_iter().map(|row| {
         let texts = texts.remove(&row.id).unwrap_or_default();
         let name = title(texts.iter().map(|text| (text.locale.as_str(), text.name.as_str())));
-        let public = row.visible && !hidden.category(row.id);
+        let public = shown(row.id);
         let mut record = ContentRecord::new(row.id, row.org_id, name, public);
         for text in texts {
             let locale = Some(text.locale.as_str());
@@ -441,10 +454,14 @@ async fn collections(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<Content
     let texts = read.find::<CollectionText>().filter(CollectionText::COLLECTION_ID.is_in(ids()));
     let texts = texts.order_asc(CollectionText::LOCALE).all().await?;
     let mut texts = grouped(texts, |row| row.collection_id);
+    let now = Timestamp::now();
     let records = rows.into_iter().map(|row| {
         let texts = texts.remove(&row.id).unwrap_or_default();
         let name = title(texts.iter().map(|text| (text.locale.as_str(), text.name.as_str())));
-        let mut record = ContentRecord::new(row.id, row.org_id, name, row.visible);
+        let public = row.visible
+            && row.starts_at.is_none_or(|starts| starts <= now)
+            && row.ends_at.is_none_or(|ends| ends > now);
+        let mut record = ContentRecord::new(row.id, row.org_id, name, public);
         for text in texts {
             let locale = Some(text.locale.as_str());
             record.text("name", locale, text.name);
