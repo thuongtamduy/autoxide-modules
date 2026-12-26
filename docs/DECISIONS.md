@@ -2634,6 +2634,7 @@ giao hàng không cần `orders.read`. Người mua không cần permission nào
 
 - Yêu cầu xoá, ba bước: đơn đã đóng thì bỏ ngay email, số điện thoại, mọi ghi chú (cả của nhân viên trong lịch sử, khoản tiền), liên kết tài khoản, mã mở đơn (đơn đang làm thì làm khi nó đóng); tên và địa chỉ giữ đủ 3 năm (dữ liệu hợp đồng); không ai yêu cầu thì mọi thứ riêng tư tự bỏ sau hạn giữ chứng từ 10 năm (tính dư một năm vì luật đếm từ cuối năm kế toán). Con
   số, dòng hàng, tỉnh không bao giờ đổi. Bản xuất nói trước phần nào còn giữ và vì sao.
+- Giới hạn: ghi chú viết SAU khi đơn đã xoá dữ liệu cá nhân thì ở lại tới hết hạn giữ hợp đồng (3 năm từ lúc đặt), yêu cầu xoá lại cũng không bỏ sớm hơn. Đáng để ý nhất là lý do đảo khoản tiền ghi nhầm, vì bắt buộc phải viết: đừng ghi tên, số điện thoại của người mua ở đó.
 - `customers` gộp hai hồ sơ thì đơn chuyển sang hồ sơ ở lại, để lọc, xuất, xoá theo khách không sót.
 - Email, số trên đơn của MỘT TÀI KHOẢN do chủ tài khoản gõ: người nêu địa chỉ đó chỉ được biết có mấy đơn nhắc tới nó, không nhận nội dung; yêu cầu xoá thì gỡ đúng địa chỉ đó khỏi các đơn đã đóng. Giới hạn: đơn của người khác còn đang làm lúc yêu cầu thì giữ số người nhận tới khi đóng, và không tự gỡ sau đó; yêu cầu lại là gỡ. Luật này còn nguyên sau khi tài khoản bị xoá (`by_account`).
 - Event, thông báo không mang tên, liên hệ, địa chỉ, ghi chú: chỉ ID, số đơn, trạng thái, số tiền.
