@@ -857,8 +857,8 @@ async fn tran_moi_don_tinh_ca_mon_trong_combo() {
             lines.map(|line| line["problem"].clone()).collect::<Vec<_>>()
         };
         let (fine, many) = (Value::Null, json!("too_many"));
-        assert_eq!(quote(&[(&pan, 2)]).await, [fine.clone()]);
-        assert_eq!(quote(&[(&pan, 3)]).await, [many.clone()]);
+        assert_eq!(quote(&[(&pan, 2)]).await, std::slice::from_ref(&fine));
+        assert_eq!(quote(&[(&pan, 3)]).await, std::slice::from_ref(&many));
         assert_eq!(quote(&[(&set, 1)]).await, [fine]);
         let both = quote(&[(&pan, 2), (&set, 1)]).await;
         assert!(both.contains(&many), "bốn chảo trong một đơn, trần là hai: {both:?}");
