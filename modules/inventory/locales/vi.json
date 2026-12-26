@@ -47,7 +47,7 @@
   "inventory.held_for_orders": "Lệnh này lấy vào hàng của biến thể `{variant_id}` đang giữ cho đơn. Gửi `take_held: true` nếu vẫn muốn làm; các đơn đó sẽ thiếu hàng.",
   "inventory.hold_closed": "Lần giữ `{key}` đã đóng: đang ở trạng thái `{status}`.",
   "inventory.hold_committed": "Hàng của lần giữ `{key}` đã rời kho; hãy ghi nhận hàng hoàn thay vì nhả.",
-  "inventory.hold_incomplete": "Một phần hàng của lần giữ `{key}` đã được nhả. Hãy nhả nốt, rồi giữ lại phần còn cần bằng khoá mới.",
+  "inventory.hold_incomplete": "Lần giữ `{key}` không còn đủ hàng. Hãy nhả nó, rồi giữ lại phần còn cần bằng khoá mới.",
   "inventory.hold_key_reused": "Khoá `{key}` đang giữ hàng khác; hãy dùng khoá mới.",
   "inventory.hold_not_committed": "Hàng của lần giữ `{key}` chưa từng rời kho nên không có gì để hoàn.",
   "inventory.hold_not_found": "Không có lần giữ hàng này.",

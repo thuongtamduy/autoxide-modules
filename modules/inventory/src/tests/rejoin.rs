@@ -7,7 +7,7 @@ use autoxide_kernel::time::{Duration, Timestamp};
 use super::*;
 use crate::api::{HoldStatus, ReturnRequest};
 use crate::entity::Reservation;
-use crate::standing::{lines_of, standing};
+use crate::standing::{agrees, lines_of};
 
 /// Gốc có kho tổng 4 cái, nhánh A có kho 3 cái; `orders:lon` giữ 5: 3 ở nhánh, 2 ở gốc.
 struct World {
@@ -77,7 +77,7 @@ impl World {
         let read = self.acme.db().read_latest();
         for row in read.find::<Reservation>().all().await.unwrap() {
             let lines = lines_of(&read, row.id).await.unwrap();
-            assert_eq!(standing(row.clone(), &lines), row);
+            assert!(agrees(&row, &lines), "{row:?} {lines:?}");
         }
     }
 
@@ -441,4 +441,114 @@ async fn du_lieu_da_lech_tu_chua() {
         .await
         .unwrap();
     }
+}
+
+/// Đang tách: khách cũ chỉ còn 2 trên 5 cái. Trừ được phần của mình nhưng câu trả lời nói rõ là thiếu; giữ lại cùng khoá không được tưởng là đủ.
+#[tokio::test]
+async fn dang_tach_noi_ro_la_thieu() {
+    TestDatabase::run(async |test| {
+        let world = World::new(test).await;
+        assert!(!world.find(&world.acme, BIG).await.is_incomplete());
+        let north = world.split().await;
+        for tenant in [&north, &world.acme] {
+            let hold = world.find(tenant, BIG).await;
+            assert!((hold.status, hold.is_incomplete()) == (HoldStatus::Held, true), "{hold:?}");
+            let lines = [of(&world.pan, 5)];
+            let request = HoldRequest::new(named(BIG), world.tree.a, &lines);
+            let again = orders(&world.app).hold(tenant, Actor::system(), request).await;
+            assert_eq!(again.unwrap_err().code(), "inventory.hold_incomplete");
+            assert!(world.commit(tenant).await.unwrap().is_incomplete());
+        }
+        world.merge().await;
+        assert!(!world.commit(&world.acme).await.unwrap().is_incomplete());
+    })
+    .await
+    .unwrap();
+}
+
+/// Phần giữ không hạn mà đơn đã sang khách kia: người của kho xem và nhả được, dù do module nào lập. Đơn ở cùng khách thì vẫn không.
+#[tokio::test]
+async fn phan_bi_bo_lai_nha_tay_duoc() {
+    TestDatabase::run(async |test| {
+        let world = World::new(test).await;
+        let app = &world.app;
+        world.keep(&world.acme, None).await.unwrap();
+        let hold = world.find(&world.acme, BIG).await;
+        let own = format!("/holds/{}", hold.id);
+        let release = format!("{own}/release");
+        let owned = (409, "inventory.hold_owned");
+        refused(app, "ada", "POST", &release, None, owned).await;
+        let north = world.split().await;
+        // Nút bán ở nhánh: đơn sang khách mới, ở đó vẫn là việc của `orders`.
+        refused(app, "north", "POST", &release, None, owned).await;
+        app.users().set(
+            "xem",
+            Principal::new(Uuid::from_u128(0xb0b), ["inventory.read".to_owned()])
+                .in_tenant(world.acme.id()),
+        );
+        refused(app, "xem", "POST", &release, None, (403, "permission_denied")).await;
+        assert_eq!(ok(app, "ada", "GET", &own, None).await["incomplete"], true);
+        for _ in 0..2 {
+            assert_eq!(ok(app, "ada", "POST", &release, None).await["status"], "released");
+        }
+        assert_eq!(numbers(app, &world.top, &world.pan).await, (4, 0, 4));
+        world.commit(&north).await.unwrap();
+        world.merge().await;
+        // Khoá còn nguyên: đơn vẫn tìm ra lần giữ của nó.
+        let hold = world.find(&world.acme, BIG).await;
+        assert_eq!(parts(&world, &hold), [(3, HoldStatus::Committed), (2, HoldStatus::Released)]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Đơn bán ở gốc lấy hết hàng ở kho nhánh: lần giữ sang khách mới, đơn ở lại và giữ lại bằng đúng khoá cũ. Hai lần giữ trùng khoá thì không gộp được, tới
+/// khi người của kho nhánh nhả lần bị bỏ lại: khoá của nó được trả.
+#[tokio::test]
+async fn giu_lai_cung_khoa_van_gop_duoc() {
+    TestDatabase::run(async |test| {
+        let world = World::new(test).await;
+        let app = &world.app;
+        world.release(&world.acme).await.unwrap();
+        let lines = [of(&world.pan, 2)];
+        let hold_again = async |from: &str| {
+            let request = HoldRequest::new(named("orders:goc"), world.tree.root, &lines);
+            let answer = orders(app).hold(&world.acme, Actor::system(), request).await.unwrap();
+            let Held::Held(hold) = answer else { panic!("{answer:?}") };
+            assert_eq!(hold.lines[0].warehouse_id, uuid(from));
+            hold
+        };
+        let first = hold_again(&world.branch).await;
+        let north = world.split().await;
+        let error = orders(app).commit(&world.acme, Actor::system(), named("orders:goc")).await;
+        assert_eq!(error.unwrap_err().code(), "inventory.hold_not_found");
+        let second = hold_again(&world.top).await;
+        let refused = app.merge_tenant("acme-a", "acme", world.tree.root).await.unwrap_err();
+        assert!(refused.to_string().contains("inventory_reservation"), "{refused}");
+        ok(app, "north", "POST", &format!("/holds/{}/release", first.id), None).await;
+        audit_tenant(&north).await;
+        world.merge().await;
+        assert_eq!(world.find(&world.acme, "orders:goc").await.id, second.id);
+        assert_eq!(world.both().await, [(3, 0), (4, 2)]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Hai bên gia hạn khác nhau: sau khi gộp mọi dòng còn giữ mang chung hạn xa nhất, kể cả khi tóm tắt đã đúng sẵn.
+#[tokio::test]
+async fn han_cua_tung_dong_cung_duoc_san() {
+    TestDatabase::run(async |test| {
+        let world = World::new(test).await;
+        world.split().await;
+        let later = world.start + Duration::from_hours(24 * 50);
+        world.keep(&world.acme, Some(later)).await.unwrap();
+        world.merge().await;
+        let read = world.acme.db().read_latest();
+        let lines = read.find::<ReservationLine>().all().await.unwrap();
+        let until: Vec<_> = lines.iter().map(|line| line.expires_at.unwrap()).collect();
+        assert_eq!((until.len(), until[0]), (2, until[1]));
+    })
+    .await
+    .unwrap();
 }

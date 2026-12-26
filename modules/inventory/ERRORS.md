@@ -52,7 +52,7 @@ of the column. The codes of `errors`:
 | <a id="inventory.opening_exists"></a>`inventory.opening_exists` | 409 | A row of opening stock names a variant (or lot) that already has a ledger there. | Correct it with a stock count. |
 | <a id="inventory.hold_key_reused"></a>`inventory.hold_key_reused` | 409 | The key already holds other goods. | Use a new key. |
 | <a id="inventory.hold_closed"></a>`inventory.hold_closed` | 409 | The hold was let go or its time ran out. | Hold the goods again under a new key. |
-| <a id="inventory.hold_incomplete"></a>`inventory.hold_incomplete` | 409 | A part of the goods was let go while the rest is still held or already left. Happens when a branch that was a tenant of its own is merged back. Nothing changed. | Release the hold, look at the `status` of its lines, and hold what is still needed under a new key. |
+| <a id="inventory.hold_incomplete"></a>`inventory.hold_incomplete` | 409 | The hold no longer has all its goods: a part was let go while the rest is held or already left, or a part is in a warehouse of a branch that became a tenant of its own. Nothing changed. | Release the hold, look at the `status` of its lines, and hold what is still needed under a new key. |
 | <a id="inventory.hold_committed"></a>`inventory.hold_committed` | 409 | The goods already left the warehouse. | Record a return. |
 | <a id="inventory.hold_not_committed"></a>`inventory.hold_not_committed` | 409 | A return for goods that never left. | Release the hold instead. |
 | <a id="inventory.hold_owned"></a>`inventory.hold_owned` | 409 | The hold belongs to an order of this system. | Change the order. |

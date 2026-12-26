@@ -60,6 +60,7 @@ pub(crate) async fn with_lines(
         Hold {
             lines: lines.collect(),
             status: status_of(&row.status),
+            quantity: row.quantity,
             id: row.id,
             module: row.owner,
             key: row.key,

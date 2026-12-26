@@ -8,14 +8,14 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
 use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, JobQueue};
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::time::{Duration, Timestamp};
+use autoxide_kernel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::entity::{Reservation, hold_status};
 use crate::service::InventoryService;
 
 const MINUTE: i64 = 60;
-const RETRY: Duration = Duration::from_mins(15);
+const RETRY: i64 = 15 * MINUTE;
 
 /// Nhả mọi lần giữ của khách đã quá hạn lúc job chạy.
 #[derive(Debug, Serialize, Deserialize)]
@@ -42,6 +42,12 @@ pub(crate) async fn plan<D: Executor>(
         .run_at(run_at)
         .unique_while_pending(format!("{}:{minute}", LetGoDue::KIND));
     jobs.enqueue(transaction, tenant, &LetGoDue {}, options).await.map(drop)
+}
+
+/// Lúc thử lại các lần vừa lỗi: mốc 15 phút của đồng hồ, để mọi lượt chạy trong khoảng đó xếp cùng MỘT job thay vì mỗi lượt đẻ một chuỗi riêng.
+fn next_try() -> Option<Timestamp> {
+    let now = Timestamp::now().as_unix_seconds();
+    Timestamp::from_unix_seconds((now.div_euclid(RETRY) + 1) * RETRY)
 }
 
 /// Xếp lượt nhả cho lần giữ hết hạn sớm nhất sau `after`, và không muộn hơn `latest`.
@@ -77,7 +83,7 @@ impl JobHandler for LetGo {
         let started = Timestamp::now();
         let failed = self.0.release_due(tenant).await?;
         // Lần vừa lỗi thì thử lại sau, không phải ngay phút kế tiếp: lỗi có thể còn đó mãi.
-        let again = (failed > 0).then(|| Timestamp::now() + RETRY);
+        let again = if failed > 0 { next_try() } else { None };
         plan_next(&self.0.jobs, tenant, Some(started), again).await
     }
 }
@@ -86,7 +92,8 @@ impl JobHandler for LetGo {
 #[autoxide_kernel::async_trait]
 impl EventHandler for LetGo {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        self.0.check_holds(&event.tenant).await?;
-        plan_next(&self.0.jobs, &event.tenant, None, None).await
+        // Đối soát hỏng cũng không được làm mất lượt nhả.
+        let checked = self.0.check_holds(&event.tenant).await;
+        plan_next(&self.0.jobs, &event.tenant, None, None).await.and(checked)
     }
 }
