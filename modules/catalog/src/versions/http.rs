@@ -175,7 +175,7 @@ impl ProductAtResponse {
         let currency = moment.currency;
         let prices = moment.prices.iter().map(|(variant_id, decision)| VariantPriceAt {
             variant_id: *variant_id,
-            price: PriceResponse::charged(currency, decision),
+            price: PriceResponse::charged_then(currency, decision),
         });
         ProductAtResponse {
             at,

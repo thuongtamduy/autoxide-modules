@@ -62,11 +62,30 @@ impl World {
         World::start(test, now, None, |builder| builder).await
     }
 
+    /// Như [`before_tobacco_ban`](Self::before_tobacco_ban), `last` thêm module đứng sau `catalog`.
+    pub(crate) async fn before_tobacco_ban_with<'a>(
+        test: &'a TestDatabase,
+        last: impl FnOnce(TestAppBuilder<'a>) -> TestAppBuilder<'a>,
+    ) -> World {
+        let now = Timestamp::from_utc(2026, 12, 22, 2, 0, 0).unwrap();
+        World::start_with(test, now, None, |builder| builder, last).await
+    }
+
     async fn start<'a>(
         test: &'a TestDatabase,
         now: Timestamp,
         grace_days: Option<&str>,
         extend: impl FnOnce(TestAppBuilder<'a>) -> TestAppBuilder<'a>,
+    ) -> World {
+        World::start_with(test, now, grace_days, extend, |builder| builder).await
+    }
+
+    async fn start_with<'a>(
+        test: &'a TestDatabase,
+        now: Timestamp,
+        grace_days: Option<&str>,
+        extend: impl FnOnce(TestAppBuilder<'a>) -> TestAppBuilder<'a>,
+        last: impl FnOnce(TestAppBuilder<'a>) -> TestAppBuilder<'a>,
     ) -> World {
         test.clock().set(now);
         let tree = Tree::planned(autoxide_kernel::tenancy::OrgId::from_uuid(Uuid::nil()));
@@ -99,9 +118,7 @@ impl World {
             None => builder,
         };
         // Module thêm vào là của core (`notifications`): đứng trước `content`, như ở chương trình thật.
-        let app = extend(builder)
-            .module(content::module())
-            .module(crate::module())
+        let app = last(extend(builder).module(content::module()).module(crate::module()))
             .build()
             .await
             .unwrap();

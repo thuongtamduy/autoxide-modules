@@ -9,7 +9,7 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Actor, Change, Event};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::time::Timestamp;
+use autoxide_kernel::time::{Date, Timestamp};
 use autoxide_kernel::version;
 use uuid::Uuid;
 
@@ -22,6 +22,7 @@ use crate::categories::{NAME_MAX, fail_if};
 use crate::entity::{Price, Product, Variant};
 use crate::permissions::{CATALOG_PRICES_WRITE, CATALOG_READ};
 use crate::products;
+use crate::taxes::{self, Tax};
 use crate::{prices, scope, text};
 
 /// Tình trạng của một giá đặt riêng lúc hỏi.
@@ -77,9 +78,19 @@ pub(crate) struct PriceListChanges {
 /// Giá của một biến thể tại một nút.
 #[derive(Debug, Clone)]
 pub(crate) struct UnitPrice {
-    pub variant_id: Uuid,
-    pub sku: String,
+    pub variant: Variant,
     pub charged: Decision,
+}
+
+/// Giá của một sản phẩm tại một nút, và thuế đã dùng để so.
+#[derive(Debug, Clone)]
+pub(crate) struct UnitPrices {
+    pub currency: Currency,
+    pub tax_category: Option<String>,
+    pub tax: Option<Tax>,
+    /// Ngày (ở Việt Nam) của mức thuế đó.
+    pub tax_on: Date,
+    pub variants: Vec<UnitPrice>,
 }
 
 impl PriceService {
@@ -149,7 +160,7 @@ impl PriceService {
         org: Uuid,
         price_list: Option<Uuid>,
         currency: Option<&str>,
-    ) -> Result<(Currency, Vec<UnitPrice>), Error> {
+    ) -> Result<UnitPrices, Error> {
         let mut problems = Vec::new();
         let selling = self.shops.of(tenant).await?.currency;
         let currency = prices::currency(currency, selling, &mut problems);
@@ -169,15 +180,24 @@ impl PriceService {
         let variants = find.order_asc(Variant::ID).all().await?;
         let of = Price::VARIANT_ID.is_in(variants.iter().map(|variant| variant.id));
         let rows = read.find::<Price>().filter(of).all().await?;
-        let listed: Vec<Listed<'_>> =
-            rows.iter().map(|price| Listed { product_org: product.org_id, price }).collect();
+        let tax_category = product.tax_category.as_deref();
+        let listed = rows.iter();
+        let listed =
+            listed.map(|price| Listed { product_org: product.org_id, tax_category, price });
+        let listed: Vec<Listed<'_>> = listed.collect();
         let (place, now) = (Place::Unit(chain), Timestamp::now());
         let prices = prices_at(&read, &place, currency, price_list, &listed, now).await?;
         let found = variants.into_iter().filter_map(|variant| {
             let charged = prices.of(variant.id)?.clone();
-            Some(UnitPrice { variant_id: variant.id, sku: variant.sku, charged })
+            Some(UnitPrice { variant, charged })
         });
-        Ok((currency, found.collect()))
+        Ok(UnitPrices {
+            variants: found.collect(),
+            currency,
+            tax: Tax::on(currency, tax_category, now),
+            tax_on: taxes::day_of(now)?,
+            tax_category: product.tax_category.clone(),
+        })
     }
 
     pub(crate) async fn lists(

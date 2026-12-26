@@ -107,6 +107,7 @@ pub(crate) async fn exact(tenant: &TenantContext, step: &str) {
             .iter()
             .map(|price| Listed {
                 product_org: products[&variants[&price.variant_id]].org_id,
+                tax_category: None,
                 price,
             })
             .collect();

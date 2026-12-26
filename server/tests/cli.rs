@@ -110,6 +110,11 @@ async fn migrations_openapi_and_mcp_include_the_module() {
             &environment,
         ));
         stdout(&run_server(
+            "down-customers",
+            &["migrate", "down", "customers", "--steps", "10"],
+            &environment,
+        ));
+        stdout(&run_server(
             "down-moderation",
             &["migrate", "down", "moderation", "--steps", "10"],
             &environment,
@@ -132,6 +137,7 @@ async fn migrations_openapi_and_mcp_include_the_module() {
         assert!(openapi["paths"]["/api/v1/menus/public/{location}"]["get"].is_object());
         assert!(openapi["paths"]["/api/v1/engage/public/features"]["get"].is_object());
         assert!(openapi["paths"]["/api/v1/catalog/public/products"]["get"].is_object());
+        assert!(openapi["paths"]["/api/v1/customers/me"]["get"].is_object());
 
         let manifest: Value =
             serde_json::from_str(&stdout(&run_server("mcp", &["mcp-manifest"], &environment)))

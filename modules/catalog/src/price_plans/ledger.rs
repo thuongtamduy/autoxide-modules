@@ -563,8 +563,8 @@ impl Past {
         }
         let mut plans = self.plans.get(&plan.variant_id).cloned().unwrap_or_default();
         plans.retain(|one| one.currency == plan.currency);
-        let listed = Listed { product_org: product.org_id, price };
-        let offers = offers(&place, listed, &plans);
+        let listed = Listed { product_org: product.org_id, tax_category: None, price };
+        let offers = offers(&place, listed, &plans, None);
         let when = When::Before(plan.starts_at);
         // Cao hơn giá lâu dài lúc đó thì không gạch: nâng giá "tạm thời" một phút rồi "giảm" không phải là giảm. Cũng không lấy giá lâu dài
         // thay vào: nó có thể bị giá tạm che nên chưa ai trả.

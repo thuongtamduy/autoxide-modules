@@ -35,7 +35,7 @@ async fn trang_san_pham() {
         let sizes: Vec<&Value> = page["options"][0]["values"].as_array().unwrap().iter().map(|one| &one["code"]).collect();
         assert_eq!(sizes, ["26", "24"]);
         assert_eq!(page["variants"][0]["label"], "26 cm");
-        assert_eq!(page["variants"][0]["price"], json!({"currency": "VND", "amount_minor": 690_000, "compare_at_minor": null, "tax_included": true, "starts_at": null, "ends_at": null}));
+        assert_eq!(page["variants"][0]["price"], json!({"currency": "VND", "amount_minor": 690_000, "compare_at_minor": null, "tax_included": true, "measure_price": null, "starts_at": null, "ends_at": null}));
         assert_eq!(page["translations"], json!([{"locale": "en", "path": "/san-pham/cast-iron-pan", "href": "/en/san-pham/cast-iron-pan"}]));
         // Không lộ thứ nội bộ.
         for inside in ["tax_category", "org_id", "version", "status"] {
@@ -165,7 +165,7 @@ async fn tien_te_ban_theo_khach() {
         let full = ok(&app, "PUT", &price, Some(json!({"amount_minor": 450, "tax_included": false}))).await;
         assert_eq!(full["variants"][0]["prices"].as_array().unwrap().len(), 2);
         let (_, list) = public(&app, "/products?locale=vi").await;
-        assert_eq!(list["data"][0]["price_from"], json!({"currency": "USD", "amount_minor": 450, "compare_at_minor": null, "tax_included": false, "starts_at": null, "ends_at": null}));
+        assert_eq!(list["data"][0]["price_from"], json!({"currency": "USD", "amount_minor": 450, "compare_at_minor": null, "tax_included": false, "measure_price": null, "starts_at": null, "ends_at": null}));
     })
     .await
     .unwrap();

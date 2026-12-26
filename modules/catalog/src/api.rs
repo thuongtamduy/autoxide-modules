@@ -7,7 +7,8 @@
 //! - Permissions are not looked at, except by [`Catalog::linkable_pages`]: the calling module checks what its caller may do.
 //! - Answers come from the primary database, so they may lead to a write. They are still the state of a moment: copy the name,
 //!   SKU, price and tax category into your own document (an order), do not read them again later.
-//! - Nothing here computes money: a price comes as it was typed, with whether it includes tax.
+//! - A price comes as it was set, with whether it includes tax. The tax of a sale is for the module that sells: compute it with
+//!   `modules_money` from [`VariantInfo::tax_category`] and the day the tax arises, which is not always the day of the order.
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::currency::Currency;
@@ -47,8 +48,11 @@ pub trait Catalog: Send + Sync {
     /// price of the nearest unit, a temporary price before a lasting one, the price of the buyer's price list when it is lower.
     /// The website of that unit shows the same prices; a website of the whole tenant sells every product at the price of the
     /// product's own unit ([`VariantInfo::org_id`]), so ask with that one. Read them again when the buyer pays. A variant
-    /// without a price in that currency, with a price a buyer may not be charged (in VND, one without tax), whose product the unit does not have (it belongs to another branch) or that is hidden there for legal reasons, is left
+    /// without a price in that currency, with a list price a buyer may not be charged (in VND, one without tax), whose product the unit does not have (it belongs to another branch) or that is hidden there for legal reasons, is left
     /// out: do not sell it. Whether it is on sale is [`VariantInfo::sellable`].
+    ///
+    /// The price of a price list may come without tax ([`ListPrice::tax_included`]). It is given only while it is lower than the price
+    /// for everyone once the tax of TODAY is added; the tax of the sale may be that of another day.
     async fn list_prices(
         &self,
         tenant: &TenantContext,
@@ -71,6 +75,18 @@ pub trait Catalog: Send + Sync {
         tenant: &TenantContext,
         ids: &[Uuid],
     ) -> Result<Vec<BundleInfo>, Error>;
+
+    /// Shares amounts charged for bundles out to what is in them, for an invoice with several tax rates or the return of one item. Each
+    /// component weighs what it costs alone at that unit at this moment, for everyone, times its quantity; the parts always add up to
+    /// the amount, to the last unit. One answer per entry, in the order asked. An entry is left out when nothing says what its
+    /// parts are: not a bundle, no components, a component without a price there, all of them free, or some priced
+    /// with tax and some without while the tax is not known (another currency than VND). Ask when you sell, and keep the parts in the
+    /// document: prices change.
+    async fn split_bundles(
+        &self,
+        tenant: &TenantContext,
+        query: BundleSplitQuery<'_>,
+    ) -> Result<Vec<BundleParts>, Error>;
 
     /// What the law and the rules of the shop ask before the variants `ids` are sold, ordered by variant id: whether they may be sold
     /// today, the age of the buyer, the most of a product in one order, what to tell the buyer. Computed for this moment, so ask again
@@ -284,7 +300,8 @@ pub struct VariantInfo {
     pub unit: String,
     /// The language of `name`.
     pub locale: String,
-    /// Label of the tax rate group, as typed; `None`: not set.
+    /// Its category in the tax table of `modules_money` (`vat.standard`…); `None`: not set. A server that does not follow Vietnamese law
+    /// takes any label.
     pub tax_category: Option<String>,
     pub weight_grams: Option<i32>,
     pub length_mm: Option<i32>,
@@ -313,7 +330,7 @@ pub struct NetContent {
     /// `mg`, `g`, `kg`, `ml`, `l`, `m3`, `mm`, `cm`, `m`, `cm2`, `m2` or `piece`.
     pub unit: String,
     pub count: i32,
-    /// All of it in `base_unit`. A price per kilogram, litre… divides money by this: that is for the shared money library.
+    /// All of it in `base_unit`.
     pub base_total: i64,
     /// `mg`, `ml`, `mm`, `cm2` or `piece`.
     pub base_unit: String,
@@ -433,7 +450,8 @@ pub struct ListPrice {
     pub tax_included: bool,
     /// The price list it comes from; `None`: the price for everyone (also when the list has none that is lower).
     pub price_list_id: Option<Uuid>,
-    /// For a temporary price: from this moment another price applies.
+    /// For a temporary price: from this moment another price applies. A price without tax can stop applying before, on the day a tax rate
+    /// changes.
     pub ends_at: Option<Timestamp>,
 }
 
@@ -454,6 +472,54 @@ pub struct BundleComponent {
     pub variant_id: Uuid,
     /// How many of it ONE bundle has, 1 to 1000: multiply by the number of bundles.
     pub quantity: i32,
+}
+
+/// Amounts charged for bundles, to share out to their components.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct BundleSplitQuery<'a> {
+    /// The unit that sells.
+    pub org_id: OrgId,
+    pub currency: Currency,
+    /// At most [`MAX_IDS`].
+    pub bundles: &'a [BundleAmount],
+}
+
+impl<'a> BundleSplitQuery<'a> {
+    pub fn new(org_id: OrgId, currency: Currency, bundles: &'a [BundleAmount]) -> Self {
+        BundleSplitQuery { org_id, currency, bundles }
+    }
+}
+
+/// An amount charged for a bundle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BundleAmount {
+    /// The variant of the bundle.
+    pub variant_id: Uuid,
+    /// The whole line: price times number of bundles, after discounts. Negative for a refund.
+    pub amount_minor: i64,
+}
+
+/// An amount shared out to the components of a bundle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BundleParts {
+    /// The variant of the bundle.
+    pub variant_id: Uuid,
+    /// In display order.
+    pub parts: Vec<BundlePart>,
+}
+
+/// The part of one component.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BundlePart {
+    pub variant_id: Uuid,
+    /// How many of it ONE bundle has.
+    pub quantity: i32,
+    /// For all of it in all the bundles of the line, in the basis (with or without tax) of the amount shared out.
+    pub amount_minor: i64,
+    pub tax_category: Option<String>,
 }
 
 /// What must be true, asked or told when a variant is sold.

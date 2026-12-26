@@ -1,10 +1,10 @@
-//! Địa chỉ email và số điện thoại người lạ gõ vào: lưu đúng dạng mà `privacy` của core dùng để tìm một người
+//! Địa chỉ email và số điện thoại người ta gõ vào: lưu đúng dạng mà `privacy` của core dùng để tìm một người
 //! ([`Subject::normalized`]), nên lệnh xuất / xoá theo email hay số điện thoại tìm thấy dòng của module.
 
 use autoxide_kernel::privacy::Subject;
 
 /// Dạng lưu và so khớp: bỏ khoảng trắng hai đầu, viết thường. `None`: không phải một địa chỉ email.
-pub(crate) fn normalized(raw: &str) -> Option<String> {
+pub fn normalized(raw: &str) -> Option<String> {
     match Subject::Email(raw.to_owned()).normalized() {
         Ok(Subject::Email(email)) => Some(email),
         _ => None,
@@ -13,7 +13,7 @@ pub(crate) fn normalized(raw: &str) -> Option<String> {
 
 /// Dạng quốc tế `+84912345678`. Form của website hỏi "số điện thoại" chứ không hỏi mã nước, nên các cách người Việt hay gõ đều coi là số
 /// Việt Nam: `0912…`, `84912…` (quên dấu `+`), `912…` (di động bỏ số 0), `+84 0912…` (thừa số 0). `None`: không đọc được thành một số.
-pub(crate) fn normalized_phone(raw: &str) -> Option<String> {
+pub fn normalized_phone(raw: &str) -> Option<String> {
     let raw = raw.trim();
     // Dấu ngắt có thể đứng trước chữ số đầu: `(028) 1234 5678`.
     let compact: String =

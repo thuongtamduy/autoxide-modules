@@ -34,7 +34,11 @@ pub(crate) struct World {
 impl World {
     /// Đồng hồ đứng ở 08:00.
     pub(crate) async fn new(test: &TestDatabase) -> World {
-        test.clock().set(at(8, 0));
+        World::starting(test, at(8, 0)).await
+    }
+
+    pub(crate) async fn starting(test: &TestDatabase, now: Timestamp) -> World {
+        test.clock().set(now);
         let tree = Tree::planned(autoxide_kernel::tenancy::OrgId::from_uuid(Uuid::nil()));
         let all: Vec<(&str, Scope)> = ALL.iter().map(|name| (*name, Scope::Subtree)).collect();
         let prices = [("catalog.read", Scope::Subtree), ("catalog.prices.write", Scope::Subtree)];
@@ -81,7 +85,7 @@ impl World {
 
     /// Giá người mua trả tại website của nút (`a`, `a1`, `b`; `None`: website cả khách) cho hàng `product`: website và `list_prices` phải
     /// cùng số.
-    pub(super) async fn pays(&self, product: &Value, site: Option<&str>) -> Paid {
+    pub(crate) async fn pays(&self, product: &Value, site: Option<&str>) -> Paid {
         let name = product["translations"][0]["slug"].as_str().unwrap();
         let place = site.map(|site| format!("&site={site}")).unwrap_or_default();
         let (status, page) = public(&self.app, &format!("/products/{name}?locale=vi{place}")).await;
@@ -108,7 +112,7 @@ impl World {
     }
 
     /// `list_prices` tại nút `org`, có thể kèm bảng giá.
-    pub(super) async fn charged(
+    pub(crate) async fn charged(
         &self,
         product: &Value,
         org: autoxide_kernel::tenancy::OrgId,
@@ -138,7 +142,7 @@ impl World {
 
 /// Giá và giá gạch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Paid {
+pub(crate) struct Paid {
     pub amount: i64,
     pub struck: Option<i64>,
 }

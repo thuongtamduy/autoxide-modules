@@ -8,13 +8,14 @@
 //!   combo của mọi nhánh, và không biết lúc nào mở lại.
 //! - Dòng trỏ tới thứ đã mất (xoá hẳn, ở lại khách cũ sau lượt tách) được GIỮ: combo thiếu một món thì không được bán, chứ không lặng lẽ
 //!   thành combo ít món hơn.
-//! - Giá combo là giá niêm yết của nó. Không cộng, không chia tiền ở đây.
+//! - Giá combo là giá niêm yết của nó, không cộng từ các món. Chia tiền đã thu của combo về từng món (hoá đơn, trả một món): `split.rs`.
 
 mod entity;
 mod events;
 mod http;
 pub(crate) mod public;
 mod service;
+pub(crate) mod split;
 #[cfg(test)]
 mod tests;
 mod tools;

@@ -6,6 +6,7 @@ use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::trash::Trashed;
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::time::Timestamp;
+use modules_money::Money;
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
@@ -13,7 +14,7 @@ use crate::attributes::http::AttributeValueResponse;
 use crate::bundles::ComponentResponse;
 use crate::categories_http::version;
 use crate::digital::DownloadTermsResponse;
-use crate::entity::Price;
+use crate::entity::{Price, Variant};
 use crate::options::ProductOption;
 use crate::price_plans::priority::Decision;
 use crate::products::{Kind, ProductFull, Status, VariantFull};
@@ -81,6 +82,28 @@ impl From<StatusParam> for Status {
 
 // ---- trả về ------------------------------------------------------------------------------------------------------------
 
+/// What a larger unit of measure costs at a price, to compare packs of different sizes. For display only: rounded, never multiply it back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Schema)]
+pub(crate) struct MeasurePriceResponse {
+    /// In the smallest unit of the currency, with or without tax like the price.
+    #[schema(example = 22727)]
+    pub amount_minor: i64,
+    /// The price is for one `kg`, `l`, `m3`, `m`, `m2` or `piece`.
+    #[schema(example = "l")]
+    pub per: String,
+}
+
+/// Giá theo đơn vị của biến thể `variant` khi nó giá `amount_minor`.
+pub(crate) fn measure_price(
+    variant: &Variant,
+    currency: Currency,
+    amount_minor: i64,
+) -> Option<MeasurePriceResponse> {
+    let net = Facts::of(variant).net?;
+    let (amount_minor, per) = net.price_per(Money::new(amount_minor, currency))?;
+    Some(MeasurePriceResponse { amount_minor, per: per.to_owned() })
+}
+
 /// A list price: whole numbers in the smallest unit of the currency (`690000` with `VND` is 690,000 VND, `1050` with `USD`
 /// is $10.50).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Schema)]
@@ -94,6 +117,8 @@ pub(crate) struct PriceResponse {
     pub compare_at_minor: Option<i64>,
     /// Whether `amount_minor` includes tax. It never includes delivery.
     pub tax_included: bool,
+    /// The price per kilogram, litre… when the net content of the variant is known; else `null`.
+    pub measure_price: Option<MeasurePriceResponse>,
     /// Only for a temporary price a buyer pays now: when it started. Show it with `ends_at`.
     pub starts_at: Option<Timestamp>,
     /// Only for a temporary price a buyer pays now: from this moment another price applies.
@@ -102,22 +127,33 @@ pub(crate) struct PriceResponse {
 
 impl PriceResponse {
     /// Giá người mua trả tại một nơi bán.
-    pub(crate) fn charged(currency: Currency, decision: &Decision) -> Self {
+    pub(crate) fn charged(variant: &Variant, currency: Currency, decision: &Decision) -> Self {
+        let measure = measure_price(variant, currency, decision.offer.amount_minor);
+        PriceResponse { measure_price: measure, ..Self::charged_then(currency, decision) }
+    }
+
+    /// Giá người mua đã trả ở một lúc đã qua: lượng tịnh lúc đó có thể khác, nên không nói giá theo đơn vị.
+    pub(crate) fn charged_then(currency: Currency, decision: &Decision) -> Self {
         let offer = &decision.offer;
         PriceResponse {
             currency: currency.code().to_owned(),
             amount_minor: offer.amount_minor,
             compare_at_minor: decision.compare_at_minor,
             tax_included: offer.tax_included,
+            measure_price: None,
             starts_at: offer.since.filter(|_| offer.temporary),
             ends_at: offer.until.filter(|_| offer.temporary),
         }
     }
 }
 
-impl From<&Price> for PriceResponse {
-    fn from(price: &Price) -> Self {
+impl PriceResponse {
+    /// Giá niêm yết của biến thể `variant`.
+    fn listed(variant: &Variant, price: &Price) -> Self {
+        let currency = Currency::parse(&price.currency).ok();
         PriceResponse {
+            measure_price: currency
+                .and_then(|currency| measure_price(variant, currency, price.amount_minor)),
             currency: price.currency.clone(),
             amount_minor: price.amount_minor,
             compare_at_minor: price.compare_at_minor,
@@ -263,7 +299,9 @@ pub(crate) struct ProductVariantResponse {
 impl From<VariantFull> for ProductVariantResponse {
     fn from(full: VariantFull) -> Self {
         let facts = Facts::of(&full.row);
+        let prices = full.prices.iter().map(|price| PriceResponse::listed(&full.row, price));
         ProductVariantResponse {
+            prices: prices.collect(),
             net_content: facts.net.map(NetContentResponse::from),
             shelf_life: facts.shelf_life.map(CatalogTermResponse::from),
             tracking: facts.tracking.into(),
@@ -278,7 +316,6 @@ impl From<VariantFull> for ProductVariantResponse {
             length_mm: full.row.length_mm,
             width_mm: full.row.width_mm,
             height_mm: full.row.height_mm,
-            prices: full.prices.iter().map(PriceResponse::from).collect(),
             attributes: Vec::new(),
             components: Vec::new(),
         }

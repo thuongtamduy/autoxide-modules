@@ -4,7 +4,7 @@ One library for every commerce module, so that all of them round, split, tax and
 numbers only: no float, no database, no network, no clock. Vietnamese legal basis and the reasons for each default:
 [`DECISIONS.md`](DECISIONS.md), "Thư viện tiền".
 
-**Status:** the Vietnamese defaults are a proposal and not used by any module yet. They are not legal or tax advice.
+The Vietnamese defaults are not legal or tax advice.
 
 ## Rules of the library
 
@@ -71,6 +71,9 @@ Store the numbers of `OrderTotals` with the order. Do not compute an old order a
 | `discount_timing` | `BeforeTax`: tax on the lowered price. `AfterTax`: tax unchanged, only the amount to pay goes down | `BeforeTax` |
 | `discount_rounding` | a mode and a step | `HalfUp`, 1 dong |
 | `cash_rounding` | a mode and a step | `Down`, 1 dong (no rounding) |
+
+A shop whose e-invoice provider checks tax line by line switches with a setting: `policy.with_tax_method(TaxMethod::PerLine)`, and
+`TaxMethod::parse` reads `per_rate` or `per_line`. The module that totals orders owns that setting.
 
 Discounts before tax come first, then tax, then discounts after tax; inside each group they apply in the order given, each to what the one
 before left. A discount is computed on the total of the lines it covers,

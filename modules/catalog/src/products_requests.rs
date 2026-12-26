@@ -354,6 +354,8 @@ pub(crate) struct ProductListQuery {
     pub(crate) brand_id: Option<Uuid>,
     /// Only products of this category or of one below it.
     pub(crate) category_id: Option<Uuid>,
+    /// Only products with this tax category, e.g. `vat.standard`; empty: only those without one.
+    pub(crate) tax_category: Option<String>,
     /// Only products with this text in a name (in any language), a SKU or a barcode, ignoring case and Vietnamese
     /// diacritics; `%` and `_` match themselves. At most 100 characters.
     pub(crate) q: Option<String>,

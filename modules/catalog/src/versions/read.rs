@@ -273,7 +273,7 @@ async fn prices(
     });
     let listed: Vec<Price> = listed.collect();
     let of_product: Vec<Listed<'_>> =
-        listed.iter().map(|price| Listed { product_org, price }).collect();
+        listed.iter().map(|price| Listed { product_org, tax_category: None, price }).collect();
     let found = prices_at(read, &place, currency, None, &of_product, at).await?;
     let mut prices: Vec<(Uuid, Decision)> = listed
         .iter()

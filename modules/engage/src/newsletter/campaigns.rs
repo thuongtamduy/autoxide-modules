@@ -24,11 +24,11 @@ use super::rules::{campaign_not_found, finish, line, list_not_found, text, wrong
 use super::scope;
 use super::service::{NewsletterService, hold_lists};
 use super::settings::{PURPOSE, Sender};
-use crate::email;
 use crate::find::search_text;
 use crate::limits;
 use crate::permissions::{NEWSLETTER_DELETE, NEWSLETTER_MANAGE, NEWSLETTER_READ, NEWSLETTER_SEND};
 use crate::row_version::next_version;
+use modules_common::contact;
 
 const SUBJECT_MAX: usize = 150;
 /// Thân chữ thuần và thân HTML (byte, trước và sau khi lọc) tối đa. Gmail cắt thư dài hơn khoảng 102 KB và giấu phần sau — đúng chỗ
@@ -340,7 +340,7 @@ impl NewsletterService {
     ) -> Result<(), Error> {
         let campaign = self.readable_campaign(tenant, principal, &NEWSLETTER_SEND, id).await?;
         let sender = self.complete_sender(tenant).await?;
-        let to = email::normalized(to);
+        let to = contact::normalized(to);
         let mut own = self.settings.test_emails(tenant).await?;
         own.push(sender.email);
         let Some(to) = to.filter(|to| own.contains(to)) else {

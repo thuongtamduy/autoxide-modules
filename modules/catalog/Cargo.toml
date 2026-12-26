@@ -22,6 +22,8 @@ autoxide-files.workspace = true
 autoxide-notifications.workspace = true
 autoxide-kernel.workspace = true
 modules-common.workspace = true
+# Mọi phép tính tiền: làm tròn, phần trăm, thuế, chia, giá theo đơn vị (`docs/MONEY.md`).
+modules-money = { path = "../../modules-money" }
 # Đọc `ByteStream` của `files` (file của giấy tờ): core trao luồng byte mà không kèm hàm đọc.
 futures-util.workspace = true
 serde.workspace = true

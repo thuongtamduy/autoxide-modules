@@ -9,6 +9,7 @@ modules. Rust, REST + OpenAPI and MCP, on SQLite or PostgreSQL 19. Version 0.x: 
 | `modules/menus`      | Website menus (`/api/v1/menus`)                                         |
 | `modules/engage`     | Forms, newsletters, comments (`/api/v1/engage`)                         |
 | `modules/catalog`    | Products, variants, prices, brands (`/api/v1/catalog`)                  |
+| `modules/customers`  | Customers, addresses, groups, buyers' own profile (`/api/v1/customers`) |
 | `modules/inventory`  | Warehouses, stock, holds, lots (`/api/v1/inventory`)                    |
 | `modules/moderation` | Scans content by keyword or with your own AI key (`/api/v1/moderation`) |
 | `modules-common/`    | Code shared by the modules (not a module)                               |

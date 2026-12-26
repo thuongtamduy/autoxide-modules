@@ -895,6 +895,7 @@ dependencies = [
  "futures-util",
  "moderation",
  "modules-common",
+ "modules-money",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -1308,6 +1309,23 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "customers"
+version = "0.1.0"
+dependencies = [
+ "autoxide-address",
+ "autoxide-kernel",
+ "autoxide-notifications",
+ "autoxide-testkit",
+ "moderation",
+ "modules-common",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -4476,11 +4494,13 @@ name = "server"
 version = "0.1.0"
 dependencies = [
  "autoxide",
+ "autoxide-address",
  "autoxide-files",
  "autoxide-kernel",
  "autoxide-testkit",
  "catalog",
  "content",
+ "customers",
  "engage",
  "inventory",
  "menus",
