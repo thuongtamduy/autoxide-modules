@@ -71,6 +71,18 @@ pub(crate) fn short(missing: &[Shortage]) -> Error {
     })
 }
 
+/// Kho trả lời lệnh giữ hàng của đơn.
+pub(crate) enum Kept {
+    /// Giữ đủ, đúng tới hạn của đơn.
+    Exact,
+    /// Lần giữ có sẵn từ trước, mang hạn khác: phải gia hạn.
+    Until,
+    /// Không đủ hàng, chưa giữ gì.
+    Short(Vec<Shortage>),
+    /// Khoá này không dùng được nữa, và không còn giữ gì: giữ lại bằng khoá mới.
+    Gone,
+}
+
 impl OrderService {
     pub(crate) async fn read_order(
         &self,
@@ -124,13 +136,13 @@ impl OrderService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Giữ hàng của `order` ở lần hiện tại của nó. `Ok(true)`: giữ đúng tới hạn của đơn; `false`: lần giữ có sẵn từ trước mang hạn khác, phải gia hạn. `Err(thiếu)`: chưa giữ gì.
+    /// Giữ hàng của `order` ở lần hiện tại của nó.
     pub(crate) async fn hold(
         &self,
         tenant: &TenantContext,
         who: &Who,
         order: &Order,
-    ) -> Result<Result<bool, Vec<Shortage>>, Error> {
+    ) -> Result<Kept, Error> {
         let lines = quantities(&self.goods_of(tenant, order.id).await?);
         self.let_go_old(tenant, who, order).await;
         let key = hold_id(order.id, order.hold_attempt);
@@ -139,18 +151,22 @@ impl OrderService {
         let until = order.expires_at.map_or_else(no_end, |at| held_until(Some(at)));
         let key = HoldKey::new(MODULE, &key);
         let request = HoldRequest::new(key, OrgId::from_uuid(order.org_id), &lines).until(until);
-        let held = match self.inventory.hold(tenant, who.actor, request).await {
-            // Chỉ còn một phần: nhả phần đó, rồi bên gọi giữ lại bằng khoá mới.
-            Err(error) if is_partial(&error) => {
-                self.let_go(tenant, who, order.id, order.hold_attempt).await?;
-                return Err(error);
+        match self.inventory.hold(tenant, who.actor, request).await {
+            Ok(Held::Held(hold)) if !is_broken(&hold) => {
+                Ok(if hold.until == Some(until) { Kept::Exact } else { Kept::Until })
             }
-            held => held?,
-        };
-        Ok(match held {
-            Held::Held(hold) => Ok(hold.until == Some(until)),
-            Held::Short(short) => Err(short),
-        })
+            Ok(Held::Short(short)) => Ok(Kept::Short(short)),
+            // Hỏng một phần: nhả phần còn lại trước khi giữ lần mới.
+            Ok(Held::Held(_)) => {
+                self.let_go(tenant, who, order.id, order.hold_attempt).await?;
+                Ok(Kept::Gone)
+            }
+            Err(error) if is_gone(&error) => {
+                self.let_go(tenant, who, order.id, order.hold_attempt).await?;
+                Ok(Kept::Gone)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Làm mọi việc với kho còn dở của đơn `id`, tới khi hết hay cần người quyết. Gọi bao nhiêu lần cũng được.
@@ -172,7 +188,7 @@ impl OrderService {
                 stock::TO_KEEP => {
                     let until = held_until(order.expires_at);
                     match self.inventory.keep(tenant, who.actor, key, Some(until)).await {
-                        Ok(hold) if hold.is_incomplete() => {
+                        Ok(hold) if is_broken(&hold) => {
                             self.let_go(tenant, who, id, attempt).await?;
                             self.stock_moved(tenant, &order, stock::TO_HOLD, attempt + 1).await?;
                         }
@@ -197,18 +213,19 @@ impl OrderService {
                     }
                 }
                 stock::TO_HOLD => match self.hold(tenant, who, &order).await {
-                    Ok(Ok(exact)) => {
+                    Ok(kept @ (Kept::Exact | Kept::Until)) => {
+                        let exact = matches!(kept, Kept::Exact);
                         let next = if exact { after_hold(&order) } else { stock::TO_KEEP };
                         if !self.stock_moved(tenant, &order, next, attempt).await? {
                             self.drop_orphan(tenant, who, id, attempt).await?;
                         }
                     }
-                    Ok(Err(_)) => return self.mark_short(tenant, who, &order).await,
+                    Ok(Kept::Short(_)) => return self.mark_short(tenant, who, &order).await,
+                    Ok(Kept::Gone) => {
+                        self.stock_moved(tenant, &order, stock::TO_HOLD, attempt + 1).await?;
+                    }
                     Err(error) if is_unknown(&error) => {
                         return self.mark_short(tenant, who, &order).await;
-                    }
-                    Err(error) if is_gone(&error) => {
-                        self.stock_moved(tenant, &order, stock::TO_HOLD, attempt + 1).await?;
                     }
                     Err(error) => return Err(error),
                 },
@@ -295,10 +312,14 @@ impl OrderService {
     }
 
     /// Nhả các lần giữ trước lần hiện tại: chúng có thể còn sống ở kho vừa gộp về, và khi đó đơn giữ hai lần, hay tự chắn hàng của mình. Nhả hỏng thì kho tự nhả khi hết hạn;
-    /// không để nó chặn cả đơn.
-    async fn let_go_old(&self, tenant: &TenantContext, who: &Who, order: &Order) {
+    /// không để nó chặn cả đơn. Lần cũ mà kho đã trừ thì hàng chưa rời cửa hàng (đơn đã sang lần khác): nhập lại.
+    pub(crate) async fn let_go_old(&self, tenant: &TenantContext, who: &Who, order: &Order) {
         for old in (order.hold_attempt - OLD_HOLDS).max(1)..order.hold_attempt {
-            if let Err(error) = self.let_go(tenant, who, order.id, old).await {
+            let gone = match self.let_go(tenant, who, order.id, old).await {
+                Err(error) if is_out(&error) => self.bring_back(tenant, who, order.id, old).await,
+                gone => gone,
+            };
+            if let Err(error) = gone {
                 tracing::warn!(code = error.code(), order = %order.id, "an old hold of an order is let go later");
             }
         }
@@ -312,7 +333,7 @@ impl OrderService {
     ) -> Result<bool, Error> {
         let key = hold_id(order.id, order.hold_attempt);
         let hold = self.inventory.find_hold(tenant, HoldKey::new(MODULE, &key)).await?;
-        let out = |hold: Hold| hold.status == HoldStatus::Committed && !hold.is_incomplete();
+        let out = |hold: Hold| hold.status == HoldStatus::Committed && !is_broken(&hold);
         Ok(hold.is_some_and(out))
     }
 
@@ -333,7 +354,7 @@ impl OrderService {
             }
             Err(error) if is_out(&error) => {
                 let hold = self.inventory.find_hold(tenant, key).await?;
-                if !hold.is_some_and(|hold| hold.is_incomplete()) {
+                if !hold.is_some_and(|hold| is_broken(&hold)) {
                     return Err(error);
                 }
                 self.bring_back(tenant, who, id, attempt).await
@@ -417,14 +438,14 @@ impl OrderService {
             let key = hold_id(id, order.hold_attempt);
             let hold = self.inventory.find_hold(tenant, HoldKey::new(MODULE, &key)).await?;
             let mut closed = false;
-            if hold.is_some_and(|hold| hold.is_incomplete()) {
+            if hold.is_some_and(|hold| is_broken(&hold)) {
                 // Trừ kho một phần thì đơn giao thiếu mà không ai biết: nhả, rồi giữ lại cho đủ.
                 self.let_go(tenant, who, id, order.hold_attempt).await?;
                 closed = true;
             }
             if !closed {
                 match self.inventory.commit(tenant, who.actor, HoldKey::new(MODULE, &key)).await {
-                    Ok(hold) if !hold.is_incomplete() => return Ok(order),
+                    Ok(hold) if !is_broken(&hold) => return Ok(order),
                     // Nhánh vừa tách giữa hai lệnh.
                     Ok(_) => {
                         self.let_go(tenant, who, id, order.hold_attempt).await?;
@@ -450,8 +471,9 @@ impl OrderService {
                 }
             }
             match self.hold(tenant, who, &next).await {
-                Ok(Ok(_)) => {}
-                Ok(Err(missing)) => return Err(short(&missing)),
+                // `Gone`: vòng sau thấy lần giữ hỏng và sang khoá mới.
+                Ok(Kept::Exact | Kept::Until | Kept::Gone) => {}
+                Ok(Kept::Short(missing)) => return Err(short(&missing)),
                 Err(error) if is_unknown(&error) => return Err(goods_not_held()),
                 Err(error) => return Err(error),
             }
@@ -532,7 +554,7 @@ fn is_not_here(error: &Error) -> bool {
 }
 
 /// Lần giữ này không dùng được nữa: chưa từng có, đã nhả, đã hết hạn, hay chỉ còn một phần.
-pub(crate) fn is_gone(error: &Error) -> bool {
+fn is_gone(error: &Error) -> bool {
     matches!(error.code(), "inventory.hold_closed" | "inventory.hold_not_found")
         || is_partial(error)
 }
@@ -545,6 +567,11 @@ fn is_partial(error: &Error) -> bool {
 /// Hàng của lần giữ đã xuất kho hết.
 fn is_out(error: &Error) -> bool {
     error.code() == "inventory.hold_committed"
+}
+
+/// Đơn CHƯA giao không giao được theo lần giữ này: thiếu một phần, hay hàng đã trừ mà lại nhập về rồi (đứt giữa lúc nhập lại và lúc đơn sang khoá mới).
+fn is_broken(hold: &Hold) -> bool {
+    hold.is_incomplete() || hold.lines.iter().any(|line| line.returned > 0)
 }
 
 /// Mọi thứ đã xuất ở đây đều quay về rồi.

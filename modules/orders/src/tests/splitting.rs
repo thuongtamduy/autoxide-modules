@@ -85,6 +85,7 @@ macro_rules! force {
         write.commit().await.unwrap();
     }};
 }
+pub(super) use force;
 
 pub(super) async fn row(tenant: &TenantContext, order: &Value) -> Option<Order> {
     let read = tenant.db().read_latest();

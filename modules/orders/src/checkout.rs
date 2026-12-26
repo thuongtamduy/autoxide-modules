@@ -26,7 +26,7 @@ use crate::history::Action;
 use crate::pricing::stocked;
 use crate::purchase::Purchase;
 use crate::service::{OrderService, Who, next_version};
-use crate::stock::{after_hold, is_gone, short};
+use crate::stock::{Kept, after_hold, short};
 use crate::totals::{self, PartTotal, Sums};
 use crate::{balance, jobs, numbers};
 
@@ -205,13 +205,13 @@ impl OrderService {
         }
         if order.stock == stock::TO_HOLD {
             match self.hold(tenant, who, &order).await {
-                Ok(Ok(_)) => {}
-                Ok(Err(missing)) => {
+                Ok(Kept::Exact | Kept::Until) => {}
+                Ok(Kept::Short(missing)) => {
                     self.abandon(tenant, who, &order).await?;
                     return Err(short(&missing));
                 }
                 // Lần giữ của lần đặt dở này đã tự hết hạn.
-                Err(error) if is_gone(&error) => {
+                Ok(Kept::Gone) => {
                     self.abandon(tenant, who, &order).await?;
                     return Ok(Step::Again);
                 }

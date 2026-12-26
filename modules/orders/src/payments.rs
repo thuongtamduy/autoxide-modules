@@ -139,6 +139,7 @@ impl OrderService {
             settled_by_hand: false,
             owed_since: None,
             recorded_as: None,
+            confirmed: false,
             updated_at: now,
         }
     }
@@ -180,9 +181,26 @@ impl OrderService {
             .set(Payment::SETTLED_AT, after.settled_at)
             .set(Payment::SETTLED_BY_HAND, after.settled_by_hand)
             .set(Payment::RECORDED_AS, after.recorded_as)
+            .set(Payment::CONFIRMED, after.confirmed)
             .set(Payment::UPDATED_AT, after.updated_at);
         update.filter(Payment::ID.eq(after.id)).exec().await?;
         self.payment_event(transaction, tenant, who, Some(before), after).await
+    }
+
+    /// Cổng vừa báo đúng lần chuyển mà nhân viên đã ghi tay ở `hand`.
+    pub(crate) async fn confirm_entry(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        who: &Who,
+        hand: &Payment,
+    ) -> Result<(), Error> {
+        if hand.confirmed {
+            return Ok(());
+        }
+        let after =
+            Payment { confirmed: true, updated_at: next_version(hand.updated_at), ..hand.clone() };
+        self.change_payment(transaction, tenant, who, hand, &after).await
     }
 
     /// `amount` vừa vào đơn đang khoá: cộng tiền, đủ thì thôi chờ hạn trả tiền.
@@ -262,7 +280,23 @@ impl OrderService {
             let currency = balance::currency(&before)?;
             // Không bao giờ thấp hơn số còn nợ: đã hoàn phần trả dư rồi mới đảo một khoản thu ghi nhầm thì tổng đã thu cao mà đơn vẫn thiếu tiền.
             let due = balance::of(&before)?.due;
-            let most = totals::less(currency, before.agreed_minor, before.paid_minor)?.max(due);
+            let find = transaction.find::<Payment>().filter(Payment::ORDER_ID.eq(id));
+            let rows = find.order_asc(Payment::ID).all().await?;
+            let received = || {
+                rows.iter().filter(|row| {
+                    row.kind == payment_kind::PAYMENT && row.status == payment_state::SUCCEEDED
+                })
+            };
+            let counted = if received().any(|row| undone.contains(&row.id)) {
+                // Đang sửa một khoản ghi nhầm: người mua có thể đã trả cả qua cổng, nên chỉ xét phần ghi tay. Bình thường thì tính cả, để một lần chuyển không bị ghi tay lần nữa.
+                let by_hand = |row: &&Payment| {
+                    BY_HAND.contains(&row.method.as_str()) && !undone.contains(&row.id)
+                };
+                totals::add(currency, received().filter(by_hand).map(|row| row.amount_minor))?
+            } else {
+                before.paid_minor
+            };
+            let most = totals::less(currency, before.agreed_minor, counted)?.max(due);
             if input.amount_minor > most {
                 return Err(Error::conflict(
                     "orders.more_than_due",
@@ -277,7 +311,8 @@ impl OrderService {
             // Số giao dịch của một dòng đã đảo thì ghi lại được, bằng một dòng mới.
             row.dedupe = Some(match undone.len() {
                 0 => dedupe.clone(),
-                count => format!("{dedupe}:{count}"),
+                // Khoá người dùng chọn không có `#`, nên không đụng khoá nào của họ.
+                count => format!("{dedupe}#{count}"),
             });
             row.request_key = Some(request_key.clone());
             row.note.clone_from(note);
@@ -414,8 +449,10 @@ impl OrderService {
                         ..before.clone()
                     };
                     self.change_payment(&transaction, tenant, who, &before, &after).await?;
-                    transaction.commit().await?;
                 }
+                // Lần trả qua cổng này có thể đã đóng từ trước (đơn huỷ, cổng báo hỏng): dấu phải nằm ở chính dòng ghi tay.
+                self.confirm_entry(&transaction, tenant, who, &entered).await?;
+                transaction.commit().await?;
                 return Ok(None);
             }
             let now = Timestamp::now();

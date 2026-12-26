@@ -13,11 +13,12 @@ use crate::balance;
 use crate::entity::{Payment, Return, payment_kind, payment_state};
 use crate::errors::{payment_not_found, return_not_found};
 use crate::history::Action;
-use crate::lifecycle::next;
+use crate::lifecycle::{next, stop_waiting};
 use crate::payments::{
     BY_HAND, NOTE_MAX, REFERENCE_MAX, amount, by_dedupe, by_reference, conflict, reversed, same,
     same_reference,
 };
+use crate::reversals::earliest;
 use crate::service::{OrderService, Right, Who, lock_order, next_version, save};
 use crate::text;
 use crate::totals;
@@ -196,10 +197,15 @@ impl OrderService {
             ));
         }
         let currency = Currency::parse(&source.currency).map_err(Error::internal)?;
+        // Khoản cổng đã trả lại mà được tính ở một dòng ghi tay không nêu lần trả này thì cũng là đã lấy lại.
+        let elsewhere = |row: &Payment| {
+            let hand = rows.iter().find(|hand| Some(hand.id) == row.recorded_as);
+            hand.is_some_and(|hand| hand.payment_id != Some(payment))
+        };
         let back = rows.iter().filter(|row| {
             row.payment_id == Some(payment)
                 && row.kind == payment_kind::REFUND
-                && row.status != payment_state::FAILED
+                && (row.status != payment_state::FAILED || elsewhere(row))
                 && !undone.contains(&row.id)
         });
         let back = totals::add(currency, back.map(|row| row.amount_minor))?;
@@ -335,7 +341,8 @@ impl OrderService {
             let open = match before.status.as_str() {
                 payment_state::PENDING => true,
                 // Đối tác nói "từ chối" rồi lại nói "đã hoàn": tiền đã đi thật, nên ghi lại.
-                payment_state::FAILED => done,
+                // Người đã nối nó với một dòng ghi tay, giờ biết là không phải: gỡ ra. Dòng ghi tay vẫn tính tới khi có người đảo.
+                payment_state::FAILED => done || before.recorded_as.is_some(),
                 // Người đã ghi "đã hoàn" thì cổng nói sau cùng: xác nhận, hay nói là không. Cổng đã nói thì không ai gỡ được nữa.
                 _ => before.settled_by_hand && !(done && by_staff),
             };
@@ -344,14 +351,20 @@ impl OrderService {
             }
             let refunds = refunds_of(&transaction, order.id).await?;
             let undone = reversed(&transaction, order.id).await?;
+            if let Some(hand) = refunds.iter().find(|row| Some(row.id) == before.recorded_as)
+                && (done || hand.confirmed)
+            {
+                if done && !by_staff {
+                    self.confirm_entry(&transaction, tenant, who, hand).await?;
+                    transaction.commit().await?;
+                }
+                // Cổng đã xác nhận thì người không nói ngược lại được.
+                return if !done && by_staff { Err(conflict()) } else { Ok(hand.clone()) };
+            }
             // Dòng ghi tay của chính lần chuyển này. Một khoản hoàn là một lần tiền đi, và một dòng ghi tay chỉ thay cho một khoản: nối thẳng bằng `recorded_as`, không đoán lại
             // từ số giao dịch, vì có cổng dùng một số cho nhiều khoản và báo lại tin cũ.
             let mut entered = None;
             if done {
-                if let Some(hand) = before.recorded_as {
-                    let hand = refunds.into_iter().find(|row| row.id == hand);
-                    return hand.ok_or_else(payment_not_found);
-                }
                 let twins = refunds.iter().filter(|row| {
                     row.id != before.id
                         && !undone.contains(&row.id)
@@ -393,9 +406,10 @@ impl OrderService {
             } else if counted && !counts {
                 // Trả lại chỗ đã giữ: số này lại hoàn được bằng cách khác, và hạn phải hoàn chạy từ mốc cũ.
                 now.refunded_minor = totals::less(currency, order.refunded_minor, amount)?;
-                now.refund_since = order.refund_since.or(before.owed_since);
+                now.refund_since = earliest(order.refund_since, before.owed_since);
             }
             balance::refresh(&mut now)?;
+            stop_waiting(&mut now)?;
             save(&transaction, &now).await?;
             let state = if counts { payment_state::SUCCEEDED } else { payment_state::FAILED };
             let after = Payment {
@@ -409,6 +423,9 @@ impl OrderService {
                 ..before.clone()
             };
             self.change_payment(&transaction, tenant, who, &before, &after).await?;
+            if !by_staff && let Some(hand) = &entered {
+                self.confirm_entry(&transaction, tenant, who, hand).await?;
+            }
             if who.user_id.is_some() {
                 let action = Action::RefundRecorded;
                 self.note(&transaction, who, action, &order.status, &now, None).await?;

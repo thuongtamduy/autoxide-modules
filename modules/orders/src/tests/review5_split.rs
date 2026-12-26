@@ -1,6 +1,6 @@
 //! Phản ví dụ của lượt kiểm lại phần sửa: tách, gộp khách thuê khi đơn đang giữ hàng.
 
-use super::splitting::{boss, entered, row, stock_in, world};
+use super::splitting::{boss, entered, force, row, stock_in, world};
 use super::*;
 
 pub(super) async fn warehouse(app: &TestApp, who: &str, code: &str, at: OrgId) -> String {
@@ -287,7 +287,8 @@ async fn kho_di_don_o_lai() {
         ok(&world, "boss", "POST", &format!("/orders/{}/confirm", id(order)), None).await;
         let north = world.split_tenant("acme", world.tree.a, "acme-a", "spare").await.unwrap();
         world.users().set("north", boss().in_tenant(north.id()));
-        for _ in 0..8 {
+        // Lượt gia hạn chạy một lần mỗi ngày và cần đủ bảy ngày: đi dư, để không phụ thuộc giờ chạy test.
+        for _ in 0..10 {
             for _ in 0..2 { pass(&world, Duration::from_mins(20)).await; }
             pass(&world, Duration::from_hours(20)).await;
         }
@@ -452,4 +453,86 @@ async fn tru_mot_phan_gop_ve_roi_giao() {
 #[tokio::test]
 async fn tru_mot_phan_gop_ve_roi_huy() {
     half_taken_out("cancel", true).await;
+}
+
+/// Kho trừ ĐỦ hai kho, máy chủ dừng trước khi đơn ghi, rồi nhánh tách. `back`: khách mới nhập lại phần của nó rồi lại dừng. Gộp về thì làm `step`.
+/// Hàng có lúc nào rời cửa hàng đâu: huỷ thì đủ 7 cái, giao thì còn đúng 2.
+async fn died_after_taking(back: bool, jobs: bool, step: &'static str) {
+    TestDatabase::run(async |test| {
+        let world = world(test, false).await;
+        let a = world.tree.a.as_uuid();
+        let (pan, central) = shared_goods(&world, 3, 4).await;
+        let five = json!({"lines": [{"variant_id": pan, "quantity": 5}]});
+        let order = &ok(&world, "boss", "POST", "/orders", Some(entered("1", a, &pan, five))).await;
+        ok(&world, "boss", "POST", &format!("/orders/{}/confirm", id(order)), None).await;
+        drain(&world).await;
+        let inventory = world.api::<dyn Inventory>().unwrap();
+        let key = format!("{}:1", id(order));
+        let key = HoldKey::new("orders", &key);
+        inventory.commit(&world.acme, Actor::system(), key).await.unwrap();
+        force!(world.acme, order, STOCK = "to_commit".to_owned());
+        let north = world.split_tenant("acme", world.tree.a, "acme-a", "spare").await.unwrap();
+        world.users().set("north", boss().in_tenant(north.id()));
+        if back {
+            let three = [inventory::api::Quantity { variant_id: uuid(&pan), quantity: 3 }];
+            let request = inventory::api::ReturnRequest::new("undelivered:0", key, &three);
+            inventory.take_back(&north, Actor::system(), request).await.unwrap();
+        }
+        if jobs {
+            for _ in 0..2 {
+                pass(&world, Duration::from_mins(20)).await;
+            }
+            assert_eq!(row(&north, order).await.unwrap().status, "confirmed");
+        }
+        world.merge_tenant("acme-a", "acme", world.tree.root).await.unwrap();
+        if jobs {
+            for _ in 0..2 {
+                pass(&world, Duration::from_mins(20)).await;
+            }
+        }
+        let uri = format!("/orders/{}/{step}", id(order));
+        if step == "cancel" && !jobs {
+            // Đang giao dở: job làm nốt trước.
+            refused(
+                &world,
+                "boss",
+                "POST",
+                &uri,
+                Some(json!({"reason": "other"})),
+                (409, "orders.being_shipped"),
+            )
+            .await;
+        } else {
+            let body = if step == "cancel" { json!({"reason": "other"}) } else { json!({}) };
+            ok(&world, "boss", "POST", &uri, Some(body)).await;
+        }
+        for _ in 0..3 {
+            pass(&world, Duration::from_mins(20)).await;
+        }
+        let now = row(&world.acme, order).await.unwrap();
+        let (house, rest) = (
+            stock_in(&world, "boss", &world.house, &pan).await,
+            stock_in(&world, "boss", &central, &pan).await,
+        );
+        let left = if now.status == "cancelled" { 7 } else { 2 };
+        assert_eq!((house.0 + rest.0, house.1 + rest.1), (left, 0), "{} {}", now.status, now.stock);
+        assert_eq!(now.status, if step == "cancel" && jobs { "cancelled" } else { "shipped" });
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn dut_sau_khi_tru_roi_tach_roi_huy() {
+    died_after_taking(false, true, "cancel").await;
+}
+
+#[tokio::test]
+async fn dut_sau_khi_tru_roi_tach_roi_giao() {
+    died_after_taking(false, true, "ship").await;
+}
+
+#[tokio::test]
+async fn dut_sau_khi_nhap_lai_roi_gop() {
+    died_after_taking(true, false, "ship").await;
 }

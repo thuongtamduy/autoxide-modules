@@ -270,7 +270,7 @@ async fn dao_sau_khi_da_hoan_phan_du() {
         ok(&store, "boss", "POST", &of("refunds"), Some(pay("r", "cod", total, None))).await;
         ok(&store, "boss", "POST", &reverse_uri(&order, &wrong), why()).await;
         assert_eq!(minor(&store.seen(&order).await["amounts"], "due_minor"), 60_000);
-        let over = Some(pay("2", "cod", 60_001, None));
+        let over = Some(pay("2", "cod", total + 1, None));
         refused(&store, "boss", "POST", &of("payments"), over, (409, "orders.more_than_due")).await;
         ok(&store, "boss", "POST", &of("payments"), Some(pay("2", "cod", 60_000, None))).await;
         store.steps(&order, &["confirm", "ship", "deliver", "complete"]).await;

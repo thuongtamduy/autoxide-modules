@@ -635,7 +635,7 @@ async fn chot_khoan_hoan_o_nut_khac() {
         let tenant = app.default_tenant();
         let row = Payment { id: Uuid::now_v7(), settled_by_hand: false,
  owed_since: None,
- recorded_as: None, tenant_id: autoxide_kernel::db::TenantKey::new(tenant.id()), order_id: uuid(&id(&order)), org_id: a, kind: "payment".into(), method: "fakepay".into(), status: "pending".into(), amount_minor: 50_000, currency: "VND".into(), reference: None, dedupe: None, dedupe_space: tenant.id().as_uuid(), request_key: None, payment_id: None, return_id: None, note: None, created_by: None, created_by_kind: "system".into(), created_at: Timestamp::now(), settled_at: None, updated_at: Timestamp::now() };
+ recorded_as: None, confirmed: false, tenant_id: autoxide_kernel::db::TenantKey::new(tenant.id()), order_id: uuid(&id(&order)), org_id: a, kind: "payment".into(), method: "fakepay".into(), status: "pending".into(), amount_minor: 50_000, currency: "VND".into(), reference: None, dedupe: None, dedupe_space: tenant.id().as_uuid(), request_key: None, payment_id: None, return_id: None, note: None, created_by: None, created_by_kind: "system".into(), created_at: Timestamp::now(), settled_at: None, updated_at: Timestamp::now() };
         let write = tenant.db().begin_write().await.unwrap();
         write.insert(row.clone()).exec().await.unwrap();
         write.commit().await.unwrap();

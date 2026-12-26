@@ -168,6 +168,22 @@ impl OrderService {
         }
     }
 
+    /// Hai khách vừa gộp: phần của một lần giữ cũ ở kho bên kia vừa về, có thể còn giữ hay đã trừ dở. Đơn đã giao hay đã huỷ thì không còn lệnh nào nhìn tới nó, nên nhả ở đây, cho mọi đơn.
+    async fn old_holds(&self, tenant: &TenantContext) -> Result<(), Error> {
+        let (who, mut after) = (&Who::system(), Uuid::nil());
+        loop {
+            let read = tenant.db().read_latest();
+            let find = read.find::<Order>().filter(Order::HOLD_ATTEMPT.gt(1));
+            let rows = find.filter(Order::ID.gt(after)).order_asc(Order::ID).limit(BATCH);
+            let rows = rows.all().await?;
+            let Some(last) = rows.last() else { return Ok(()) };
+            after = last.id;
+            for order in &rows {
+                self.let_go_old(tenant, who, order).await;
+            }
+        }
+    }
+
     /// Đơn vừa sang từ khách khác: kho giữ hàng cho nó có sang cùng không thì phải hỏi; đơn đang thiếu thì kho vừa gộp về có thể có hàng. Chỉ đánh dấu; job đối soát hỏi từng đơn.
     async fn check_holds(&self, tenant: &TenantContext) -> Result<(), Error> {
         let work = move || async move {
@@ -256,6 +272,7 @@ impl JobHandler for Expire {
 impl EventHandler for Expire {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         self.0.plan_next_expiry(&event.tenant).await?;
+        self.0.old_holds(&event.tenant).await?;
         self.0.check_holds(&event.tenant).await
     }
 }

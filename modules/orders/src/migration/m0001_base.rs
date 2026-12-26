@@ -347,6 +347,7 @@ fn payment() -> Table {
     .column(schema::boolean("settled_by_hand"))
     .column(schema::timestamp_with_time_zone_null("owed_since"))
     .column(schema::uuid_null("recorded_as"))
+    .column(schema::boolean("confirmed"))
     .column(schema::timestamp_with_time_zone("updated_at"))
 }
 

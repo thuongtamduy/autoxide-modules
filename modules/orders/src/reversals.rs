@@ -11,11 +11,16 @@ use uuid::Uuid;
 use crate::entity::{Order, Payment, method, payment_kind, payment_state, status, stock};
 use crate::errors::{being_shipped, not_reversible, payment_not_found};
 use crate::history::Action;
-use crate::lifecycle::{intend, is_prepaid, keep_or_hold, next};
+use crate::lifecycle::{intend, is_prepaid, keep_or_hold, next, stop_waiting};
 use crate::payments::{BY_HAND, NOTE_MAX, reversed};
-use crate::service::{OrderService, Right, Who, lock_order, save};
+use crate::service::{OrderService, Right, Who, lock_order, next_version, save};
 use crate::settings::Shop;
 use crate::{balance, jobs, settings, text, totals};
+
+/// Cửa hàng nợ tiền từ lúc nào khi có hai mốc: mốc cũ hơn, vì hạn phải hoàn không được lùi.
+pub(crate) fn earliest(one: Option<Timestamp>, other: Option<Timestamp>) -> Option<Timestamp> {
+    one.into_iter().chain(other).min()
+}
 
 /// Đơn vừa thành chưa trả đủ, hàng chưa ai động tới: chờ tiền (hay chờ cửa hàng trả lời) lại từ đầu, như một đơn mới. Không thì nó giữ hàng mãi mà không ai trả tiền.
 fn wait_again(order: &mut Order, shop: &Shop) -> Result<(), Error> {
@@ -24,7 +29,9 @@ fn wait_again(order: &mut Order, shop: &Shop) -> Result<(), Error> {
         status::PENDING | status::CONFIRMED if is_prepaid(order) => shop.payment_hours,
         _ => return Ok(()),
     };
-    if order.expires_at.is_some() || balance::of(order)?.due == 0 {
+    // Đơn 0 đồng chưa ai nhận cũng có hạn, như lúc mới đặt.
+    let answered = order.paid_minor > 0 || order.status != status::PENDING;
+    if order.expires_at.is_some() || (answered && balance::of(order)?.due == 0) {
         return Ok(());
     }
     order.expires_at = Some(Timestamp::now() + Duration::from_hours(hours.into()));
@@ -66,21 +73,32 @@ impl OrderService {
                 return Ok((known.clone(), before));
             }
             let by_hand = BY_HAND.contains(&wrong.method.as_str());
-            let confirmed = rows.iter().any(|row| row.recorded_as == Some(payment));
             if wrong.kind == payment_kind::REVERSAL
                 || !by_hand
                 || wrong.status != payment_state::SUCCEEDED
-                || confirmed
+                || wrong.confirmed
             {
                 return Err(not_reversible());
             }
             let currency = balance::currency(&before)?;
             let mut after = next(&before);
-            if wrong.kind == payment_kind::REFUND {
+            let linked = rows.iter().find(|row| row.recorded_as == Some(payment));
+            if let Some(refund) = linked.filter(|row| row.kind == payment_kind::REFUND) {
+                // Người ta đã nói cổng cũng đã hoàn chính số này: lời đó còn nguyên, nên tính lại ở khoản của cổng. Không phải vậy thì chốt lại khoản đó là không hoàn.
+                let counted = Payment {
+                    status: payment_state::SUCCEEDED.to_owned(),
+                    recorded_as: None,
+                    updated_at: next_version(refund.updated_at),
+                    ..refund.clone()
+                };
+                self.change_payment(&transaction, tenant, who, refund, &counted).await?;
+            } else if wrong.kind == payment_kind::REFUND {
                 after.refunded_minor =
                     totals::less(currency, before.refunded_minor, wrong.amount_minor)?;
                 // Người mua chưa nhận khoản này, nên hạn phải hoàn chạy từ lúc bắt đầu nợ.
-                after.refund_since = before.refund_since.or(wrong.owed_since);
+                after.refund_since = earliest(before.refund_since, wrong.owed_since);
+                // Tiền này còn ở cửa hàng, nên đơn có thể lại đủ tiền.
+                stop_waiting(&mut after)?;
             } else {
                 if before.stock == stock::TO_COMMIT {
                     return Err(being_shipped());
