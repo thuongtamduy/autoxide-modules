@@ -7,12 +7,12 @@
 
 use std::sync::Arc;
 
-use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler, Subscription};
 use autoxide_kernel::module::{DormantContext, StartContext};
 use autoxide_kernel::privacy::{PersonalData, Subject, SubjectData, USER_DELETED, deleted_user};
 use autoxide_kernel::tenancy::TenantContext;
+pub(crate) use modules_common::caller::own_session;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -38,16 +38,6 @@ pub(crate) trait PersonPart: Send + Sync {
 
     /// Xoá mọi thứ về `subject` trong cả khách, trừ phần luật bắt giữ. Gọi lại khi không còn gì thì vẫn `Ok`.
     async fn forget_subject(&self, tenant: &TenantContext, subject: &Subject) -> Result<(), Error>;
-}
-
-/// Tài khoản của bên gọi khi đó là phiên đăng nhập của CHÍNH người ấy. API key (máy chủ website gọi hộ mọi khách), AI agent,
-/// app và nhân viên nền tảng vào hộ thì `None`: gắn dữ liệu của khách vào chủ key là xuất nhầm, xoá nhầm dữ liệu người khác.
-pub(crate) fn own_session(principal: &Principal) -> Option<Uuid> {
-    let own = principal.actor_kind() == ActorKind::Human
-        && principal.is_session()
-        && principal.api_key_id().is_none()
-        && principal.operator_from().is_none();
-    own.then(|| principal.user_id())
 }
 
 type Parts = Vec<Arc<dyn PersonPart>>;

@@ -42,7 +42,7 @@ Mọi module phải phủ sáu thứ dưới, hay ghi lý do "không cần" ở 
 thì phần AI nằm yên và module vẫn chạy đủ; bật và gắn khoá là dùng được ngay, cả với dữ liệu đã có, không phải viết thêm code. Có test cho cả hai trạng thái. (chủ dự án, 24/12/2026)
 
 Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. Bảng có / không cần / chờ core của từng module ở `MODULES.md`. Tìm kiếm chung (`FinderSource`), số liệu tổng quan
-(`FigureSource`) và khung xuất (`Manifest::exporters`) có chỗ cắm ổn định của core; cả năm module đã dùng thứ mình cần, chỗ nào không thì lý do ở mục của module.
+(`FigureSource`) và khung xuất (`Manifest::exporters`) có chỗ cắm ổn định của core; mọi module đã dùng thứ mình cần, chỗ nào không thì lý do ở mục của module.
 
 **Xuất file qua khung của core** (`POST /api/v1/kernel/exports`, tool `kernel.create_export`; 26/12/2026): `catalog.products`, `catalog.categories`, `catalog.brands`, `content.entries`, `content.terms`, `moderation.keywords`.
 
@@ -60,7 +60,7 @@ Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. B�
 - Thứ tìm được có một cột khoá tìm (`search_text`, `search_key` hay `search_folded`) (`word_key` của core) ghi cùng câu với tên, và chỉ mục chữ (`create_text_index`): gõ không dấu, đầu từ, khác thứ tự đều ra, như nhau trên hai database.
 - Mỗi số một câu đếm trên index: core cho mọi nguồn của một lần hỏi chung 300 ms.
 - `screen` là khoá màn của trang quản trị. Module không khai menu điều hướng (giao diện là repo riêng), nên giao diện phải có các màn: `menus.menus`; `engage.forms`, `engage.form_submissions`, `engage.comments`,
-  `engage.newsletter_lists`, `engage.newsletter_campaigns`, `engage.newsletter_subscribers`; `moderation.items`.
+  `engage.newsletter_lists`, `engage.newsletter_campaigns`, `engage.newsletter_subscribers`; `moderation.items`; `customers.customers`.
 
 **Thông báo dựng sẵn của core (từ 0.7.0) không trùng với module** (đối chiếu 25/12/2026): lượt nhập / xuất qua khung của core đã có `notifications.import_finished`, `notifications.export_finished` (và `_failed`) gửi người bấm, nên `catalog` và
 `moderation` không tự báo hai việc đó. `engage.campaigns_stopped` giữ dù máy chủ thư hỏng thì core cũng báo (`notifications.mail_server_failing`): tin của core cho người giữ cấu hình, để sửa máy chủ; tin của `engage` cho người gửi bản tin, để gửi tiếp hay huỷ đợt.
@@ -68,10 +68,10 @@ Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. B�
 **Lệnh qua MCP trong nhật ký:** event ghi bằng `Actor::from`, nên lệnh một người gửi qua MCP giữ loại người dùng và mang dấu `details.access.via: "mcp"`. Sổ riêng của module (`restricted_by_kind`, `creator_kind`, sổ bình luận) vẫn ghi `agent` (`modules_common::caller::kind`).
 Hai bên khác nhau có chủ đích: nhật ký tách danh tính với kênh gọi, sổ của module chỉ có một cột.
 
-**Tool MCP nhận `version`** khi endpoint cùng việc nhận `If-Match`, và chờ người duyệt khi endpoint chờ duyệt: `server/tests/mcp.rs` kiểm cả năm module, vì `cargo autoxide check` không chạy luật này cho module ngoài repo core.
+**Tool MCP nhận `version`** khi endpoint cùng việc nhận `If-Match`, và chờ người duyệt khi endpoint chờ duyệt: `server/tests/mcp.rs` kiểm mọi module, vì `cargo autoxide check` không chạy luật này cho module ngoài repo core.
 
-**Nhập file có hai cách, chọn theo cỡ:** `catalog` dùng khung nhập của core (`autoxide_kernel::imports`: chạy nền, tới 100.000 dòng); `moderation`, `content`, `engage` nhận CSV ngay trong request (`modules_common::csv`): vài nghìn dòng, trả kết quả và lỗi `lines.<dòng>.<cột>` ngay.
-Khung của core đã ổn định; ba module đó chuyển sang khi có file quá trần hiện nay. (điều phối quyết, 24/12/2026)
+**Nhập file có hai cách, chọn theo cỡ:** `catalog` dùng khung nhập của core (`autoxide_kernel::imports`: chạy nền, tới 100.000 dòng); `moderation`, `content`, `engage`, `customers` nhận CSV ngay trong request (`modules_common::csv`): vài nghìn dòng, trả kết quả và lỗi `lines.<dòng>.<cột>` ngay.
+Khung của core đã ổn định; các module đó chuyển sang khi có file quá trần hiện nay. (điều phối quyết, 24/12/2026)
 
 ## Bộ quét nội dung
 
@@ -102,7 +102,7 @@ Khung của core đã ổn định; ba module đó chuyển sang khi có file qu
   mẫu ở `fill` thì test đỏ. Lùi m0003 đưa mọi mục về nháp: bản trước không có bản đã đăng, để `published` thì nâng lại quản trị thấy
   "đang đăng" mà website 404 (chỉ sửa `down`, `up` và schema không đổi).
 - Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ MỘT chỗ: `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
-  của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả năm module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
+  của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả sáu module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
   thử nghiệm khác: người xem lại phải giữ. Nâng core thì đọc kỹ phần này trước.
   Ngoài ra chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::storage::Storage` (kho file trong bộ nhớ), `unstable::config::ConfigSource` (đọc cấu hình giả),
   `unstable::access::StepUp` (người phải xác nhận lại đăng nhập), `unstable::access::PermissionHolders` (gửi thật qua `notifications`), `unstable::migration::Migrator` (lùi /
@@ -112,8 +112,8 @@ Khung của core đã ổn định; ba module đó chuyển sang khi có file qu
   phải thêm thư viện.
 - Database: chỉ hỗ trợ và chỉ test trên SQLite và PostgreSQL 19 (chủ dự án, 25/12/2026). CI dùng `postgres:19-alpine`. Không dùng thứ chỉ PostgreSQL có.
 - Ghim core theo tag phát hành. **Tạm thời ghim theo commit** `3c77bed1` trên `main` của core (sau `v0.7.0`, chưa có tag): cần bộ lọc khi xuất và chỗ khai trường nội dung. Core có
-  tag mới thì chạy `scripts/upgrade-core.sh <tag>` và bỏ câu này. Năm crate `autoxide`, `autoxide-kernel`, `autoxide-testkit`,
-  `autoxide-files`, `autoxide-notifications` cùng mốc; CI cài `cargo-autoxide` theo mốc đọc từ `Cargo.toml` (`scripts/core-ref.sh`).
+  tag mới thì chạy `scripts/upgrade-core.sh <tag>` và bỏ câu này. Sáu crate `autoxide`, `autoxide-kernel`, `autoxide-testkit`,
+  `autoxide-files`, `autoxide-notifications`, `autoxide-address` cùng mốc; CI cài `cargo-autoxide` theo mốc đọc từ `Cargo.toml` (`scripts/core-ref.sh`).
 - Thread chạy test có stack 8 MiB (`RUST_MIN_STACK` trong `.cargo/config.toml`, như core): bản debug của một request qua
   khoảng 20 lớp middleware dùng quá 2 MiB mặc định nên test dài tràn stack. Chương trình chạy thật không cần: core tự đặt
   cỡ stack cho runtime của nó.
@@ -201,6 +201,8 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 | Danh mục, thương hiệu, thuộc tính ở nút TRÊN | Thứ hàng của nhánh đang dùng (danh mục kèm mọi danh mục trên nó) được chép sang, từ đó mỗi bên sửa bản của mình. Còn lại ở lại |
 | Nhóm hàng theo luật, quy tắc bán ở nút trên; từ đồng nghĩa | Chép sang hết: tách không nới điều kiện bán nào |
 | Sản phẩm, bộ sưu tập, bảng giá, giấy tờ ở nút TRÊN | Ở lại. Combo của nhánh có món ở nút trên thì hết mua được tới khi thay món hay gộp về. Giấy của cơ sở cũ không dùng cho khách mới |
+| Khách của nhánh (`customers`): hồ sơ, sổ địa chỉ, ghi chú, nhãn đang mang, dấu vết hồ sơ đã gộp | Đi. Khách ở nút TRÊN ở lại, kể cả người vẫn mua ở nhánh |
+| Nhóm, nhãn khách ở nút TRÊN | Thứ khách của nhánh đang mang được chép sang, từ đó mỗi bên sửa bản của mình. Bảng giá của nhóm ở nút trên thì ở lại: nhóm mua giá chung tới khi gắn bảng giá khác |
 | Menu, vị trí, trang, bài, chuyển hướng, tiền tố địa chỉ ở nút TRÊN | Ở lại, dù website của nhánh đang hiện nhờ |
 | Tên hiển thị của người bình luận, sổ đồng ý của `privacy`, mọi cài đặt | Ở lại |
 | Mục cần xem lại, kể cả mục đã nói không sao (`moderation`) | Đi theo bản ghi của nó. Bản ghi ở nút gốc được chép sang (danh mục dùng chung…) thì khách mới tự mở mục, không mang theo quyết định "không sao". Từ khoá của cửa hàng, từ mặc định đã tắt: chép sang. Bên nhận tự quét lại một lượt. Điều AI đã báo đi theo bản ghi; khoá và cài đặt AI ở lại (gộp cũng không sang) |
@@ -210,7 +212,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 
 1. Chạy thử (`--dry-run`), sửa hết xung đột và đọc cảnh báo. `taken`: nhánh khác của cùng khách đã tách vào database đó và hai bên dùng chung một ảnh
    hay tài khoản; chọn database khác.
-2. Gói dịch vụ mặc định của khách mới phải có `content`, `menus`, `engage`, `catalog`, `moderation`. Thiếu thì dữ liệu vẫn đi đúng nhưng việc đến giờ không chạy.
+2. Gói dịch vụ mặc định của khách mới phải có `content`, `menus`, `engage`, `catalog`, `customers`, `moderation`. Thiếu thì dữ liệu vẫn đi đúng nhưng việc đến giờ không chạy.
 3. Ghi lại những thứ ở nút trên mà website của nhánh đang hiện nhờ: menu, vị trí và banner, trang chung, chuyển hướng (dòng "ở lại" trong bảng).
 4. Ghi lại tiền tố địa chỉ website của nhánh đang dùng (`GET /content/addresses?site=…`).
 5. Bài, hồ sơ tác giả, menu lưu từ trước bản này: ảnh chỉ đi theo khi đã GẮN vào bản ghi. Người có `files.manage` đăng lại bài có ảnh của người khác,
@@ -237,6 +239,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 8. `catalog`: đặt lại `catalog.*` (tiền tệ bán, tiền tố đã ghi, website), nộp giấy tờ của cơ sở mới (hàng đang bán mà thiếu giấy thì ngừng bán ở lượt kiểm đầu, trong vòng một giờ, trừ khi máy chủ đặt `APP_CATALOG_RULES_GRACE_DAYS`; xem
    `GET /catalog/sale-issues`), thay món ở nút trên trong combo. Danh mục mà cha ở một nhánh KHÁC (nút của nó từng dời chỗ) thì lên cấp một và bị ĐỂ ẨN, vì khách mới không biết cha nó
    có đang ẩn không: xem lại rồi đặt `visible: true`.
+9. `customers`: đặt lại `customers.*` (thu ngày sinh, giới tính), gắn lại bảng giá cho nhóm chép từ nút trên.
 
 ### GỘP: trước
 
@@ -248,6 +251,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 2. Website của khách NHẬN: khai trong `content.sites` của khách nhận và cho website gửi `site`, hay gắn tên miền với nút. Phải làm TRƯỚC, vì website không
    nêu `site` hiện nội dung của CẢ khách, tức cả bài đã đăng vừa gộp vào. Bản nháp không hiện ở đâu.
 3. Ghi lại cài đặt `content.*`, `engage.*`, `catalog.*` của khách SẮP GỘP: chúng không sang. Slug sản phẩm, danh mục, thương hiệu, SKU, mã vạch hai bên cùng có thì cũng báo `unique`.
+   `customers`: một tài khoản có hồ sơ ở cả hai bên cũng báo `unique`; xoá hồ sơ ở một bên trước. Hai bên cùng có một email hay số điện thoại thì không chặn (xem "GỘP: sau").
 4. Như bước 6 của "TÁCH: trước", cho khách sắp gộp.
 
 ### GỘP: sau
@@ -259,6 +263,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
    gộp còn chặn. Cố ý: thà thiếu một thư. Muốn gửi lại thì bỏ chặn lần nữa.
 4. Chuyên mục, tác giả, danh mục, thương hiệu, thuộc tính, quy tắc hai bên cùng có (chép từ một lần tách trước) thì giữ bản của khách nhận. Giá trị thuộc tính của sản phẩm thì theo
    sản phẩm.
+5. `customers`: người có ở cả hai bên thành hai hồ sơ nghi trùng. Lượt kiểm 07:30 sáng hôm sau đánh dấu và báo người gộp được; hồ sơ của khách nhận giữ email và số.
 
 ### Link trong thư cũ
 
@@ -293,7 +298,7 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
   Lý do của điều cuối: bản dịch nằm trong `locales/vi.json` của module, luật `i18n` của core chỉ đọc mã nguồn module (câu dời sang đây thì
   thiếu bản dịch mà không ai báo, còn bản dịch cũ bị báo thừa), và hai module đăng ký cùng mã với chữ khác nhau thì server không khởi động. Hàm ở
   đây trả kết quả, hoặc nhận sẵn lỗi của bên gọi.
-- **Đang có:** `slug` (ký tự, làm từ tiêu đề, đuôi `-2`), `csv` (đọc file CSV gửi trong request, ghi file có chặn công thức, chữ cho một ô của khung xuất của core; câu lỗi ở module), `text` (bỏ dấu), `languages` (mã ngôn ngữ, đọc biến môi trường và cài đặt theo khách), `scope`
+- **Đang có:** `contact` (đưa email, số điện thoại về một dạng), `caller` (ai đang gọi, phiên của chính họ), `slug` (ký tự, làm từ tiêu đề, đuôi `-2`), `csv` (đọc file CSV gửi trong request, ghi file có chặn công thức, chữ cho một ô của khung xuất của core; câu lỗi ở module), `text` (bỏ dấu), `languages` (mã ngôn ngữ, đọc biến môi trường và cài đặt theo khách), `scope`
   (nút nhìn thấy được, 404 / 403 / nút khoá). `scope::Unit` gắn sẵn quyền ĐỌC của loại dữ liệu để chỗ gọi không truyền nhầm nó với quyền
   đang đòi. Module mới khai một hằng `Unit` rồi gọi thẳng; bốn module cũ giữ `scope.rs` mỏng để không phải sửa hơn một trăm chỗ gọi.
 - **Để nguyên vì khác luật, dù trông giống:**
@@ -315,6 +320,56 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
 
 - **Để nguyên vì chỉ một module có:** bộ nhớ đệm trong tiến trình (`menus/src/public_cache.rs`; `catalog/src/transfers/memory.rs` giữ kết quả của một lần nhập, không có
   hạn, không theo khách). Module thứ hai cần thì mới dời.
+
+## Thư viện tiền `modules-money`
+
+Core chỉ giữ bảng mã tiền tệ, không có kiểu tiền chung; phép tính tiền là MỘT thư viện ở repo này để mọi module tính và làm tròn giống hệt nhau; quy tắc làm tròn và thuế là dữ liệu có
+ngày hiệu lực, chủ dự án duyệt trước khi chốt. (chủ dự án) Cách dùng và ví dụ số (mỗi ví dụ là một test): [`MONEY.md`](MONEY.md).
+
+**Trạng thái: mặc định cho Việt Nam là ĐỀ XUẤT, chờ chủ dự án duyệt; chưa module nào dùng.**
+
+- **Chỗ đặt:** crate riêng ở gốc repo, không gộp vào `modules-common`, vì nó không kéo theo gì của module và có thể chuyển lên core. Từ kernel chỉ lấy `currency::Currency` và `time` (đều ổn định).
+- **Lỗi:** kiểu riêng `MoneyError` có `code()` ổn định tiền tố `money.`, không phải `Error` của kernel: mã lỗi gửi client phải mang tên module và bản dịch nằm trong `locales/vi.json` của module
+  (cùng lý do với `modules-common`). Bên gọi đổi sang lỗi của mình.
+- **Số nguyên:** `i64` đơn vị nhỏ nhất, phép giữa chừng bằng `i128` / `u128`, làm tròn một lần ở cuối, tràn thì trả lỗi. Không có `+`, `-`, `<` cho kiểu tiền vì chúng không báo được khác tiền tệ hay tràn.
+- **Chia tiền:** phần dư lớn nhất; dư bằng nhau thì phần nặng hơn trước, rồi phần đứng trước. Tổng các phần luôn bằng số gốc.
+- **Hoàn tiền:** làm tròn đối xứng qua 0 nên hoàn cả đơn ra đúng số đã bán, trái dấu. Trả một phần dòng thì chia số ĐÃ LƯU của dòng bằng `Taxed::split`
+  (chia giá gồm thuế và thuế, chưa thuế là hiệu), không tính lại từ giá và không chia riêng từng số trong ba số: từng món sẽ không còn khớp.
+- **Thuế không có bước làm tròn** (kiểu dữ liệu không cho): tròn tiền thuế tới 100 đồng có thể làm thuế lớn hơn cả tiền hàng.
+- **Ba kiểu không có tiền thuế** để riêng: không chịu thuế, không kê khai tính nộp, thuế suất 0%. Hoá đơn ghi khác nhau (mã `KCT`, `KKKNT`, 0%) và quyền khấu trừ thuế đầu vào của người bán khác nhau.
+- **Mức thuế trong bảng phải có dấu `%`** (hay viết phân số): `8` trần bị từ chối vì sẽ thành 800%.
+- **Đồng lẻ của giảm giá** giữa hai dòng bằng tiền rơi vào mức thuế thấp hơn, để tổng không phụ thuộc thứ tự dòng.
+- **Test thuộc tính tự viết** (`src/tests/random.rs`, vài chục dòng, hạt giống cố định, 20.000 ca mỗi thuộc tính): core có `proptest` nhưng repo này thì chưa, và chỉ cần sinh số nguyên hay rơi vào biên.
+- **Gồm thuế → chưa thuế → gồm thuế** (thuế suất tới 100%) lệch tối đa 1 đơn vị với hai cách "nửa". Cách có hướng cũng tối đa 1 khi chiều về làm tròn ngược chiều đi; làm tròn cùng một hướng cả hai chiều thì tối đa 2. Vì vậy lưu
+  cả ba số, không tính ngược. Chưa thuế → gồm thuế → chưa thuế thì không lệch với hai cách "nửa".
+- **`-p modules-money`** dựng lại khoảng 50 thư viện một lần (đo: clippy 1,5 phút, test 4 phút) vì tính năng khác cả workspace, như `modules-common`; `same-features.py` chỉ xét `modules/`.
+
+### Quy tắc mặc định cho Việt Nam (đề xuất, do AI rà 26/12/2026)
+
+Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ hay suy luận, không phải luật.
+
+| Quy tắc | Mặc định | Căn cứ |
+| --- | --- | --- |
+| Mức thuế | 0%, 5%, 10%, "không chịu thuế", và từ 01/01/2026 "không kê khai, tính nộp" (doanh nghiệp, hợp tác xã mua nông sản chưa chế biến bán cho doanh nghiệp, hợp tác xã khác) | Luật 48/2024/QH15 Điều 5, Điều 9 (01/7/2025), sửa bởi Luật 90/2025/QH15 (01/7/2025), Luật 149/2025/QH15 (01/01/2026) [G] |
+| Giảm thuế tạm thời | `vat.standard_reducible`: 8% tới hết 31/12/2026, từ 01/01/2027 là 10%. `vat.standard`: luôn 10%, cho hàng bị loại (viễn thông, tài chính, ngân hàng, chứng khoán, bảo hiểm, bất động sản, kim loại, khai khoáng trừ than, hàng chịu thuế tiêu thụ đặc biệt trừ xăng) | Nghị quyết 204/2025/QH15 Điều 1, 2; NĐ 174/2025/NĐ-CP Điều 1, 2 (01/7/2025 – 31/12/2026) [G]. Không gia hạn: Công văn 20931/BTC-CST ngày 22/12/2026 (đọc qua báo Nhân Dân 25/12/2026, chưa đọc bản gốc) |
+| Ngày chọn mức thuế | Ngày ở Việt Nam (UTC+7) của lúc phát sinh thuế, không phải ngày đặt đơn. Hàng hoá: lúc giao. Dịch vụ: lúc làm xong, hay lúc thu tiền nếu thu trước (trừ tiền đặt cọc) | Luật 48/2024/QH15 Điều 8 khoản 1; NĐ 254/2026/NĐ-CP Điều 9 khoản 1, 2 (khoản 4: các trường hợp riêng) [G] |
+| Giá trên hàng | Đã gồm thuế | Luật Giá 16/2023/QH15 Điều 29 khoản 1 [G] |
+| Tách thuế khỏi giá đã gồm thuế | Chưa thuế = giá / (1 + thuế suất), làm tròn; thuế = phần còn lại | Công thức: Luật 48/2024/QH15 Điều 7 khoản 1 điểm k, Điều 11 khoản 1 điểm b; NĐ 181/2025/NĐ-CP Điều 9 khoản 2 [G]. Suy luận: dùng cho mọi giá bán lẻ đã gồm thuế, không chỉ hoá đơn ghi giá thanh toán |
+| Tính thuế trên tổng của từng mức, rồi chia xuống dòng | `per_rate` | Lựa chọn: hoá đơn phải có "tổng số tiền thuế theo từng loại thuế suất" (NĐ 254/2026/NĐ-CP Điều 10 khoản 1 điểm đ; Phụ lục mục 5 điểm c) [G], nên con số ai cũng nhân lại được là con số ghi ra. Luật không cấm tính theo dòng |
+| Làm tròn tiền thuế | Nửa lên, tới 1 đồng | Tới đồng: các số TỔNG bằng đồng Việt Nam "làm tròn đến đồng", Quyết định 1233/QĐ-CT của Cục Thuế (27/8/2026) Phần I, định dạng dữ liệu kiểu số [C: bản PDF ở thuvienphapluat.vn]. Nửa lên: lựa chọn, không thấy văn bản nào nêu. Tương tự: khi dùng đơn vị tiền rút gọn, từ 5 trở lên thì thêm 1 (NĐ 174/2016/NĐ-CP Điều 4 khoản 6) [G] |
+| Giảm giá trừ trước thuế | `before_tax` | Chiết khấu thương mại: giá tính thuế là giá đã chiết khấu, NĐ 181/2025/NĐ-CP Điều 14 khoản 2; khuyến mại bằng giảm giá: Điều 6 khoản 2, CHỈ khi đã đăng ký hoặc thông báo đúng luật thương mại; không thì tính thuế như hàng biếu, tặng [G, văn bản hợp nhất 67/2026/VBHN-NĐ-BTC]. `promotions` phải kiểm điều kiện này |
+| Làm tròn giảm giá phần trăm | Nửa lên, tới 1 đồng, tính trên tổng các dòng được giảm | Lựa chọn |
+| Làm tròn tiền mặt | Không làm tròn. Nếu đặt bước thì chỉ xuống | Lựa chọn. Chỉ xuống vì không được bán cao hơn giá niêm yết (Luật Giá Điều 29 khoản 3) [G] |
+
+- **Sau thuế (`after_tax`)** dành cho khoản do bên khác trả (phiếu của sàn, của ngân hàng), khi giá bán của người bán không đổi. Suy luận: `promotions` phải xét từng loại phiếu.
+- **Không làm:** thuế của hộ, cá nhân kinh doanh tính theo tỉ lệ trên doanh thu (và khoản giảm 20% của nó), thuế tiêu thụ đặc biệt, thuế bảo vệ môi trường, giá tính thuế 0 của hàng tặng, mức thuế trước 01/7/2025:
+  chưa module nào cần; `finance` thêm khi cần. Thành tiền từng dòng có số lẻ dưới một đồng (Quyết định 1233/QĐ-CT cho phép ở dòng) cũng không làm: mọi dòng tròn đồng. Trần giảm giá khi khuyến mại (TT 39/2025/TT-BCT): việc của `promotions`.
+- **Tỉ giá** do bên gọi đưa. Hoá đơn ngoại tệ phải ghi tỉ giá theo Luật Quản lý thuế (NĐ 254/2026/NĐ-CP Phụ lục mục 8 điểm c): việc của `finance`.
+- **Chưa kiểm:** TT 89/2026/TT-BTC (khai, nộp thuế) có quy tắc làm tròn riêng cho tờ khai không: việc của `finance`.
+- **Mốc phải tra lại:** đầu tháng 01/2027 (có nghị quyết giảm thuế mới không); khi nối nhà cung cấp hoá đơn điện tử (họ tính lại thuế theo dòng hay theo mức, lệch mấy đồng thì từ chối).
+- **Nguồn đã đọc (bản gốc):** Luật GTGT hợp nhất 12/VBHN-VPQH (có Nghị quyết 204) và 114/VBHN-VPQH (tới Luật 09/2026/QH16; so với bản trước, Điều 7, 8, 9, 11 không đổi, Điều 5 chỉ đổi khoản 25 về mức doanh thu của hộ kinh doanh): congbao.chinhphu.vn/van-ban/`van-ban-hop-nhat-so-114-vbhn-vpqh-469597.htm`,
+  datafiles.chinhphu.vn/cpp/files/vbpq/2026/02/`12-vbhn-vpqh.pdf`; NĐ 174/2025: congbao `nghi-dinh-so-174-2025-nd-cp-45374.htm`; NĐ 181/2025 hợp nhất tới NĐ 421/2026: xaydungchinhsach.chinhphu.vn, 67/2026/VBHN-NĐ-BTC;
+  NĐ 254/2026 (thay NĐ 123/2020, NĐ 70/2025 từ 01/7/2026) và TT 91/2026/TT-BTC: Công báo số 402 và 464 năm 2026; NĐ 174/2016: congbao `nghi-dinh-so-174-2016-nd-cp-21879.htm`; Luật Giá hợp nhất 25/VBHN-VPQH.
 
 ## Module `content`
 
@@ -1698,7 +1753,7 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
 - Số nguyên đơn vị nhỏ nhất + mã tiền tệ ISO 4217. Một dòng một biến thể một tiền tệ: giá niêm yết, đã gồm thuế hay chưa.
   Tiền tệ bán của khách: `catalog.currency` (`APP_CATALOG_CURRENCY`, mặc định `VND`). Trần 999.999.999.999.999: JSON giữ đúng số nguyên tới 2^53.
 - **`tax_category` chỉ là nhãn** (`vat.standard`…), không kiểm nó có thật, không suy ra thuế suất.
-- **KHÔNG làm ở đây, chờ thư viện tiền dùng chung:** tính thuế, đổi giá gồm thuế ↔ chưa thuế, làm tròn, giảm theo phần trăm, quy đổi tiền tệ, chia tiền, giá mỗi kg / lít. Việc nào chạm tới
+- **KHÔNG làm ở đây, thuộc thư viện tiền dùng chung** (`modules-money` đã có, chưa nối: chờ chủ dự án duyệt quy tắc)**:** tính thuế, đổi giá gồm thuế ↔ chưa thuế, làm tròn, giảm theo phần trăm, quy đổi tiền tệ, chia tiền, giá mỗi kg / lít. Việc nào chạm tới
   thì dừng ở đó và báo: đổi giá theo phần trăm, làm tròn, giá sỉ chưa thuế (sau K5), K12 (giá theo đơn vị). Module chỉ SO SÁNH và CỘNG số nguyên cùng tiền tệ, có kiểm tràn.
 - **Quyền giá giữ con số, không giữ món hàng:** người chỉ có `catalog.write` không đặt được giá mới, nhưng đổi được tên, SKU, cỡ của biến thể đang mang giá đó (hoán cỡ hai biến thể là hoán giá
   người mua thấy). Chặn riêng việc đổi cỡ không kín, vì đổi tên giá trị cũng ra kết quả ấy. Người có quyền ghi thấy được cả sản phẩm họ sửa, kể cả giá. Chờ chủ dự án nếu muốn chặt hơn.
@@ -2141,6 +2196,102 @@ NĐ 52/2013, NĐ 85/2021 (thương mại điện tử) hết hiệu lực 01/7/2
 - **Nguồn đã đọc:** congbao.chinhphu.vn/van-ban/ `luat-so-122-2025-qh15-468683.htm`, `nghi-dinh-so-248-2026-nd-cp-469983.htm`, `nghi-dinh-so-37-2026-nd-cp-468865.htm`, `luat-so-78-2025-qh15-45570.htm`,
   `nghi-dinh-so-372-2026-nd-cp-470605.htm`, `thong-tu-so-31-2026-tt-bct-469756.htm`, `nghi-dinh-so-239-2026-nd-cp-469871.htm`, `nghi-quyet-so-6618-2026-nq-cp-469585.htm`; datafiles.chinhphu.vn/cpp/files/vbpq/2026/ `3/25-vbhn-vpqh.pdf`,
   `12/luatso55luatsdbsluatpcthtl_final.signed.pdf`; moit.gov.vn (TT 39/2025); hethongphapluat.com cho các bản [C].
+
+## Module `customers`
+
+Khách mua hàng của cửa hàng: hồ sơ, sổ địa chỉ, nhóm, nhãn, ghi chú nội bộ; và phần chính người mua tự xem, tự sửa. Chưa có: điểm, hạng, tự phân khúc, lịch sử mua (xem "Việc sau phải nhớ").
+
+### Ranh giới
+
+- **Tài khoản đăng nhập** là của core (`auth`, module giữ `user_id`, có thể trống). Khách vãng lai, khách nhân viên nhập tay không có tài khoản. Mỗi tài khoản nhiều nhất một hồ sơ trong một khách thuê (khoá duy nhất).
+- **Tỉnh, xã** là của `address`: module kiểm mã lúc ghi rồi chép mã và TÊN lúc đó vào địa chỉ, nên sổ địa chỉ đọc được mà không gọi lại, và không đổi khi đơn vị hành chính đổi.
+- **Người đăng ký bản tin, người bình luận, người gửi form** là của `engage`, không tự thành khách. Đồng ý nhận quảng cáo ở `engage` và `privacy`: `customers` không giữ, không chép. Có email trong hồ sơ KHÔNG phải là được gửi quảng cáo; nhập file cũng nói rõ điều đó.
+- **Giá** là của `catalog`: nhóm khách chỉ giữ `price_list_id`. `orders` đọc nhóm qua `api::Customers` rồi đưa bảng giá vào `catalog`; bảng giá đã xoá hay tắt thì `catalog` trả giá chung.
+- `api::Customers` chỉ có ba hàm: theo ID (tối đa 500, theo được ID đã gộp), theo tài khoản, một địa chỉ. Không kiểm quyền; `Debug` không in dữ liệu cá nhân.
+
+### Dữ liệu
+
+| Bảng | Giữ gì |
+| --- | --- |
+| `customers_customer` | Hồ sơ, thuộc một nút (`org_id`), nhiều nhất MỘT nhóm |
+| `customers_contact` | Ai đang giữ một email / số. Khoá chính (khách thuê, loại, giá trị) là chỗ duy nhất chống trùng. `self_typed`: chủ tài khoản tự gõ, chưa ai kiểm |
+| `customers_address` | Sổ địa chỉ, tối đa 50; một mặc định giao hàng, một mặc định hoá đơn |
+| `customers_group`, `customers_label`, `customers_customer_label` | Nhóm (một khách một nhóm, vì nhóm quyết giá: hai nhóm là hai giá), nhãn (nhiều, tối đa 50) |
+| `customers_note` | Ghi chú nội bộ, tối đa 500 mỗi khách |
+| `customers_merged` | ID hồ sơ đã gộp → hồ sơ còn lại; luôn một bước |
+
+- **Khoá:** dòng khách (theo ID) → nhóm / nhãn → dòng con. Gộp A vào B và B vào A cùng lúc thì chờ nhau, không kẹt. Ngoại lệ: lấy lại email, số tự gõ (`contacts::suspect`) khoá dòng khách đang giữ SAU dòng giữ, vì chưa đọc dòng giữ thì chưa biết là ai; PostgreSQL có thể báo kẹt, lệnh tự chạy lại.
+- **Nhóm, nhãn ở nút trên hay cùng nút với khách mới gán được.** Câu trả lời chỉ mang ID nhóm, nhãn: đổi tên nhóm không đổi phiên bản của từng khách, nên kèm tên thì `ETag` cũ nói sai.
+- **Hai phiên bản của một hồ sơ:** `updated_at` cho nhân viên, `profile_updated_at` cho người mua (chỉ đổi khi thứ họ thấy đổi). Một phiên bản chung thì người mua đoán được mình vừa bị chặn hay gắn nhãn, và bị 412 vô cớ.
+- **Không giữ** số căn cước, mã số thuế, ảnh, tài khoản ngân hàng: chưa có việc nào ở đây cần.
+
+### Trùng khách
+
+- Email và số điện thoại đưa về một dạng (`modules_common::contact`) rồi mới so. Chống trùng trong cả khách thuê, không theo chi nhánh: người mua là một người dù ghé chi nhánh nào.
+- **Nhân viên** thêm hay sửa trùng thì 409. Vì vậy nhân viên một chi nhánh biết được "email này đã có" dù hồ sơ ở chi nhánh khác; câu lỗi không nói là ai, ở đâu. Đổi lấy: không có hai hồ sơ cho một người mà không ai hay.
+- **Người mua** tự gõ email đã có hồ sơ khác giữ thì vẫn lưu, KHÔNG báo gì (báo là cho người lạ dò ai là khách của cửa hàng), và hồ sơ bị đánh dấu nghi trùng để nhân viên xem.
+- **Email, số tự gõ không chặn được nhân viên:** nhân viên (hay file nhập) ghi cùng số đó cho người khác thì hồ sơ của nhân viên giữ, hồ sơ tự gõ thành nghi trùng. Không vậy thì người lạ gõ trước số của Ada là cửa hàng không thêm được Ada, tìm ra hồ sơ của người lạ rồi ghi địa chỉ nhà
+  Ada vào đó. Đổi lấy: người mua thật tự đăng ký trước rồi nhân viên thêm lại thì có hai hồ sơ, chờ gộp. **Còn lại phần của người dùng:** hồ sơ có `user_id` thì chủ tài khoản đọc được mọi địa chỉ nhân viên thêm vào; trang quản trị phải hiện rõ điều đó.
+- **Không tự nối** tài khoản với hồ sơ có sẵn cùng email: email ở đây do người ta tự gõ, nối theo nó là đưa địa chỉ nhà của người khác cho ai biết email của họ.
+- **Gộp** do người có `customers.merge` làm, không gỡ lại được: đòi đúng phiên bản của cả hai hồ sơ; hai hồ sơ đều có tài khoản thì từ chối; một bên có tài khoản thì phải nói rõ đã kiểm đúng người (`account_verified`). Một trong hai đang bị chặn thì hồ sơ còn lại bị chặn.
+  Hai hồ sơ khác nhóm thì đòi thêm `customers.groups.manage`, dù gộp chiều nào: gộp là đổi giá của một trong hai.
+  Ghi chú, địa chỉ, nhãn dồn về hồ sơ còn lại; nhóm hay nhãn không gắn được ở đó (đơn vị khác), hay quá mức tối đa, thì từ chối chứ không bỏ bớt. Ai giữ ID cũ thì nghe event `customers.customer_merged`, hay cứ hỏi ID cũ.
+
+### Quyền
+
+`customers.read`, `.write`, `.export`, `.merge`, `.delete`, `.groups.manage`, `.notes.read`, `.notes.write`, đều theo nút. Tách như vậy vì: xem từng người khác với mang cả danh sách ra ngoài; nhóm quyết giá; ghi chú có thể nói điều tế nhị; xoá và gộp không gỡ lại được.
+Mỗi lần đọc hồ sơ, địa chỉ, ghi chú, xuất file ghi vào nhật ký đọc dữ liệu nhạy cảm của core. Lệnh sửa và gộp trả cả hồ sơ nên đòi cả `customers.read` và cũng ghi nhật ký.
+
+### Phần của người mua (`/customers/me`)
+
+- Chỉ phiên đăng nhập của chính họ: API key, ứng dụng, AI, nhân viên hỗ trợ vào hộ bị từ chối. Tìm hồ sơ chỉ bằng ID tài khoản của phiên, không nhận ID khách từ ngoài.
+- Không trả nhóm, nhãn, trạng thái, ghi chú, dấu nghi trùng. Không có tool MCP: đường này không dành cho AI.
+- Khách bị chặn vẫn xem, sửa được hồ sơ của mình (quyền của người có dữ liệu); `orders` mới là chỗ từ chối bán.
+
+### Sáu thứ, và vì sao
+
+- **AI: không quét gì.** Hồ sơ, địa chỉ, ghi chú là dữ liệu cá nhân nên không gửi cho nhà cung cấp AI, và không ra trang nào cho người khác đọc. Tên nhóm, nhãn chỉ nhân viên thấy. Vẫn khai đủ từng trường kèm lý do ở `moderation.rs`.
+- **Tìm kiếm chung** chỉ trả lời khi gõ TRỌN một email hay một số điện thoại, và ghi nhật ký đọc. Ô chung hỏi mọi module mỗi lần gõ: tìm theo tên thì gõ tên để tìm bài viết cũng thành đọc dữ liệu của người mang tên đó. Tìm theo tên: `POST /customers/search`, chữ tìm nằm trong
+  thân request để không vào nhật ký truy cập.
+- **Số liệu:** hồ sơ nghi trùng; khách mới trong 7 ngày. Màn `customers.customers`.
+- **Thông báo:** `customers.duplicates_waiting`, mỗi sáng một tin cho người gộp được khi có hồ sơ MỚI nghi trùng; không nêu tên. Trang quản trị phải có trang `/customers?duplicates=true`.
+- **Xuất CSV** dựng ngay trong request, tối đa 20.000 dòng hay 8 MiB, quá thì báo để chia nhỏ. Không qua khung xuất của core vì khung giữ file trên máy chủ (thêm một chỗ phải xoá khi khách đòi xoá) và chưa nhận bộ lọc. Không có địa chỉ, ghi chú trong file. Nhóm, nhãn của đơn vị ngoài phạm vi người xuất thì ghi ID.
+- **Nhập CSV** tối đa 5.000 dòng, chạy thử, lỗi theo dòng, chỉ THÊM: ai đã có thì bỏ qua và đếm. Bắt buộc nói dữ liệu lấy từ đâu, lưu cùng từng hồ sơ. Cột nhóm, trạng thái của file xuất bị từ chối chứ không lờ đi.
+- **MCP:** mọi việc quản trị, trừ nhập / xuất file (cả danh sách khách không đi qua hội thoại AI).
+
+### Dữ liệu cá nhân
+
+- **Theo tài khoản:** xuất hồ sơ và sổ địa chỉ; phần nội bộ (trạng thái, nhóm, nhãn, ghi chú) chỉ được nêu tên (`left_out`, luôn đủ bốn, kể cả khi không có gì); nhân viên xử lý yêu cầu mới thấy, và quyết đưa gì cho người hỏi. Xoá tài khoản thì xoá trọn hồ sơ, bỏ tên người đó khỏi ghi chú họ từng viết.
+- **Theo email / số điện thoại:** hồ sơ không gắn tài khoản LÀ người đó, xuất và xoá trọn. Hồ sơ gắn tài khoản thì email là tự gõ, có thể của người khác: xuất chỉ nói hồ sơ nào ghi địa chỉ đó, xoá chỉ gỡ đúng email hay số đó. Địa chỉ nhận hàng mang số đó trong sổ của người khác cũng được xuất và xoá.
+- **Theo ID hồ sơ** (`contact`): trọn hồ sơ, theo được ID đã gộp.
+- **Giữ tới khi bị xoá.** Tự xoá khách lâu không mua cần biết lần mua cuối, là việc của `orders`.
+- **Module bị tắt** vẫn xuất, xoá được.
+- **Giới hạn:** chữ trong ghi chú và tên người nhận hàng không dò theo email / số; người xử lý yêu cầu tự tìm.
+
+### Căn cứ pháp lý (do AI rà 26/12/2026)
+
+Không phải ý kiến pháp lý. Đọc bản Công báo; "suy luận": luật không viết nguyên câu. Chưa thấy văn bản sửa đổi nào khác tới ngày rà.
+
+| Văn bản, điều (hiệu lực) | Nội dung | Module làm |
+| --- | --- | --- |
+| Luật 91/2025/QH15 Điều 3 (01/01/2026) | Chỉ thu đúng phạm vi, mục đích cụ thể; giữ trong thời gian phù hợp | Bắt buộc mỗi tên; ngày sinh, giới tính tắt sẵn (`customers.collect_birth_date`, `customers.collect_gender`) |
+| Luật 91/2025/QH15 Điều 9, 11, 19 khoản 1 điểm d | Xử lý để thực hiện thoả thuận với chủ thể thì không cần đồng ý; mục đích khác thì cần | Tên, liên hệ, địa chỉ để bán và giao hàng (suy luận). Ngày sinh, giới tính: cửa hàng thông báo và xin đồng ý trước khi bật. Quảng cáo: đồng ý riêng ở `engage` / `privacy` |
+| Luật 91/2025/QH15 Điều 4, 10, 13, 14; NĐ 356/2025/NĐ-CP Điều 5 (01/01/2026) | Quyền xem, sửa, xoá, nhận bản sao; trả lời tiếp nhận trong 02 ngày làm việc, thực hiện trong hạn của từng loại yêu cầu | `/customers/me` cho người có tài khoản; `privacy` của core cho mọi người, hạn do core theo dõi |
+| NĐ 356/2025/NĐ-CP Điều 3, 4 | Tên, ngày sinh, giới tính, địa chỉ liên hệ, số điện thoại là dữ liệu cơ bản. Dữ liệu theo dõi hành vi trên mạng là nhạy cảm | Khai `Basic`. Module chưa giữ hành vi; tự phân khúc sau này phải xét lại |
+| NĐ 356/2025/NĐ-CP Điều 6 khoản 3 | Thiết lập mặc định phải bảo vệ dữ liệu | Trường tuỳ chọn tắt sẵn; ghi chú, xuất file cần quyền riêng |
+| Luật 91/2025/QH15 Điều 24; Luật Trẻ em 102/2016/QH13 Điều 1 (01/6/2017); NĐ 330/2026/NĐ-CP Điều 60 (19/8/2026) | Trẻ em (dưới 16 tuổi): cần người đại diện đồng ý; vi phạm phạt 30–50 triệu đồng | Từ chối ngày sinh dưới 16 tuổi, vì chưa có chỗ ghi lời đồng ý của người đại diện. Không thu ngày sinh thì không biết tuổi: cửa hàng tự lo |
+| NĐ 392/2026/NĐ-CP (15/11/2026) sửa NĐ 356 | Không chạm Điều 5, 6 | Không đổi gì |
+| Luật TMĐT (văn bản hợp nhất 187/2026/VBHN-LQ-VPQH) | Dữ liệu giao kết hợp đồng giữ ít nhất 03 năm | Việc của `orders`: đơn hàng chép tên, địa chỉ của riêng nó, nên xoá khách ở đây không xoá chứng từ |
+
+### Dùng thứ chưa ổn định của core
+
+`autoxide_address::api` (danh sách tỉnh, xã; kiểm địa chỉ) chưa nằm trong phần ổn định của core. Dùng vì nó là đường duy nhất kiểm được địa chỉ, và viết lại danh mục hành chính ở đây thì trùng với module chính thức. Đã xin đưa vào phần ổn định (`CORE-REQUESTS.md`).
+Test của module dùng danh mục giả của riêng nó, không bật feature `testing` của `autoxide-address`: bật ở một module thì lệnh `-p <module khác>` phải dựng lại core.
+
+### Việc sau phải nhớ
+
+- `orders`: giữ ID khách, chép tên / địa chỉ vào đơn; từ chối khách `blocked`; lấy giá theo nhóm; khách vãng lai đặt hàng thì tạo hồ sơ không gắn tài khoản, không tự nối với hồ sơ cùng email.
+- Tự phân khúc, hạng theo hành vi mua là đánh giá con người bằng máy: xét căn cứ pháp lý riêng trước khi làm.
 
 ## Module `moderation`
 

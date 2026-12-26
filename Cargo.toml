@@ -1,8 +1,8 @@
 # Workspace các module nghiệp vụ xây trên core Autoxide, và chương trình chạy (server) ghép core + module.
-# Mỗi module một crate trong `modules/<tên>`; code dùng chung (không phải module) ở `modules-common/`; server ở `server/`. Luật: CLAUDE.md.
+# Mỗi module một crate trong `modules/<tên>`; code dùng chung (không phải module) ở `modules-common/`, phép tính tiền ở `modules-money/`; server ở `server/`. Luật: CLAUDE.md.
 [workspace]
 resolver = "3"
-members = ["modules/*", "modules-common", "server"]
+members = ["modules/*", "modules-common", "modules-money", "server"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,7 +14,7 @@ license = "LicenseRef-PolyForm-Shield-1.0.0"
 publish = false
 
 [workspace.dependencies]
-# Core Autoxide: năm crate luôn cùng MỘT mốc — đây là chỗ ghim DUY NHẤT (CI và scripts đọc từ đây). Thường ghim theo tag phát
+# Core Autoxide: sáu crate luôn cùng MỘT mốc — đây là chỗ ghim DUY NHẤT (CI và scripts đọc từ đây). Thường ghim theo tag phát
 # hành của core. TẠM THỜI ghim theo commit trên `main` của core, sau v0.7.0 (bộ lọc khi xuất, khai trường nội dung): core có tag
 # mới thì chuyển lại sang tag đó. Đổi mốc: `scripts/upgrade-core.sh <tag | commit>`, rồi làm
 # tiếp theo docs/UPGRADING-CORE.md.
@@ -28,6 +28,9 @@ autoxide-files = { git = "https://github.com/thuongtamduy/autoxide", rev = "3c77
 modules-common = { path = "modules-common" }
 # Module `notifications` của core: `catalog` (báo hàng bị ngừng bán) và `moderation` (báo có thứ cần xem lại) dùng `autoxide_notifications::api`. Cùng mốc.
 autoxide-notifications = { git = "https://github.com/thuongtamduy/autoxide", rev = "3c77bed1ff91c07eee6bfc6bc279cf3f1a2c9cf5" }
+# Module `address` của core: `customers` kiểm địa chỉ bằng `autoxide_address::api::AdministrativeUnits`. Trait này CHƯA thuộc phần ổn định của core
+# (`docs/CORE-REQUESTS.md`): nâng core thì xem lại chỗ dùng nó (`modules/customers/src/addresses.rs`). Cùng mốc.
+autoxide-address = { git = "https://github.com/thuongtamduy/autoxide", rev = "3c77bed1ff91c07eee6bfc6bc279cf3f1a2c9cf5" }
 
 # A module reaches the database, HTTP, OpenAPI and input checks only through `autoxide-kernel`
 # (`autoxide_kernel::db`, `autoxide_kernel::http`…), never through the libraries underneath: the

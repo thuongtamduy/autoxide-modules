@@ -11,7 +11,6 @@
 
 pub mod api;
 mod comments;
-mod email;
 mod figures;
 mod find;
 mod forms;

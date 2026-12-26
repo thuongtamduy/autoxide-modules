@@ -25,13 +25,22 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 ## Đang chờ
 
+### Danh mục tỉnh, xã và kiểm địa chỉ trong phần ổn định
+
+- **Cần gì:** đưa `autoxide_address::api` (`AdministrativeUnits`, `Address`, `AddressInput`) vào `xtask/stable-surface.txt`. Kèm theo: đồ giả cho test dùng được mà không bật feature `testing` của crate (bật ở một
+  module thì mọi lệnh `-p <module khác>` phải dựng lại core), vd đặt trong `autoxide-testkit`.
+- **Vì sao chung:** khách, đơn hàng, kho, chi nhánh đều cần địa chỉ đúng danh mục hành chính; không thuộc ngành nào; `address` đã chạy trên hai database.
+- **Module dùng:** `customers` (ngay); `orders`, `inventory` (sau).
+- **Tạm thời trong module:** `customers` dùng thẳng `autoxide_address::api` và chép mã, tên vào địa chỉ, nên API đổi thì chỉ sửa `addresses.rs`; test có danh mục giả riêng (`tests/units.rs`).
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
 ### Đồ thử ổn định: xuất và xoá dữ liệu của một người, tạo người phải xác nhận lại đăng nhập
 
 - **Cần gì:** (1) `TestApp` xuất / xoá dữ liệu cá nhân qua đúng các sổ mà core hỏi (`PersonalData`, `SubjectData`): nay phải đi qua `TestApp::modules` (`unstable`), còn
   `personal_data_modules` / `subject_data_modules` chỉ nói tên module; (2) tạo `Principal` đăng nhập đã lâu ở khách có đánh dấu permission nhạy cảm (nay
   là `unstable::access::StepUp`); (3) lùi rồi nâng lại vài migration trên database đang có dữ liệu (nay là `unstable::migration::Migrator`).
 - **Vì sao chung:** module nào giữ dữ liệu người, có lệnh nhạy cảm hay có bước dữ liệu trong migration đều phải thử; không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** cả năm module đang có (ngay); mọi module sau.
+- **Module dùng:** mọi module đang có (ngay); mọi module sau.
 - **Tạm thời trong module:** chỉ test dùng, trong khối `#[cfg(test)] mod … {}`; feature `unstable` của `autoxide-testkit` chỉ ở `[dev-dependencies]`.
 - **Ngày ghi / báo điều phối:** 24/12/2026
 
@@ -58,8 +67,8 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Cần gì:** (1) `cargo autoxide check` (hay một hàm của testkit) kiểm: endpoint nhận `If-Match` thì tool cùng việc nhận `version`, endpoint chờ duyệt thì tool cũng chờ duyệt; nay chỉ `cargo xtask check` của core có luật này.
   (2) `version::{text, expected, require}` ra hạng ổn định, nay ở `unstable`.
 - **Vì sao chung:** luật áp cho mọi module có tool MCP; không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** cả năm module (ngay).
-- **Tạm thời trong module:** `server/tests/mcp.rs` kiểm luật đó cho năm module; mỗi module tự đọc `version` bằng `IfMatch::from_value`.
+- **Module dùng:** mọi module (ngay).
+- **Tạm thời trong module:** `server/tests/mcp.rs` kiểm luật đó cho mọi module; mỗi module tự đọc `version` bằng `IfMatch::from_value`.
 - **Ngày ghi / báo điều phối:** 25/12/2026
 
 ### Khai trường nội dung ở hạng ổn định
@@ -67,7 +76,7 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Cần gì:** đưa `unstable::content` (`ContentKind`, `ContentField`, `ContentSource`, `ContentRecord`, `ContentText`, `Want`, `ContentChecker`, `Verdict`…, và `Contents` cho bộ quét), `Manifest::unstable(…).content`, cùng `TestApp::undeclared_content`,
   `unloaded_content` ra hạng ổn định.
 - **Vì sao chung:** luật "sáu thứ" bắt mọi module khai, nên mọi module phải bật feature `unstable` cho mã chạy thật; khi đó trình biên dịch không còn chặn thứ thử nghiệm nào khác. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** cả năm module (ngay); mọi module sau.
+- **Module dùng:** cả sáu module (ngay); mọi module sau.
 - **Tạm thời trong module:** dùng bản thử nghiệm, chỉ phần này (`DECISIONS.md`, mục Cách làm).
 - **Ngày ghi / báo điều phối:** 26/12/2026
 

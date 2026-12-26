@@ -12,14 +12,14 @@ use sha2::Sha256;
 use uuid::Uuid;
 
 use super::homes::homes;
-use crate::email;
+use modules_common::contact;
 
 const ADDRESS_PURPOSE: &str = "engage/newsletter-address/v1";
 const TOKEN_PURPOSE: &str = "engage/newsletter-token/v1";
 
 /// Email đã chuẩn hoá (bỏ khoảng trắng, chữ thường), hay lỗi của trường `field`.
 pub(crate) fn checked(raw: &str, field: &str, problems: &mut Vec<FieldError>) -> Option<String> {
-    let email = email::normalized(raw);
+    let email = contact::normalized(raw);
     if email.is_none() {
         problems.push(FieldError::new(
             field.to_owned(),

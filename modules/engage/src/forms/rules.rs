@@ -99,7 +99,7 @@ pub(crate) fn check_notify(raw: &[String], problems: &mut Vec<FieldError>) -> Ve
         return emails;
     }
     for (index, email) in raw.iter().enumerate() {
-        match crate::email::normalized(email) {
+        match modules_common::contact::normalized(email) {
             Some(email) if !emails.contains(&email) => emails.push(email),
             Some(_) => {}
             None => problems.push(FieldError::new(

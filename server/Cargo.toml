@@ -17,6 +17,7 @@ path = "src/main.rs"
 autoxide.workspace = true
 catalog = { path = "../modules/catalog" }
 content = { path = "../modules/content" }
+customers = { path = "../modules/customers" }
 engage = { path = "../modules/engage" }
 menus = { path = "../modules/menus" }
 moderation = { path = "../modules/moderation" }
@@ -24,6 +25,7 @@ moderation = { path = "../modules/moderation" }
 [dev-dependencies]
 # `unstable` (chỉ test): đọc phần khai trường nội dung của mọi module.
 autoxide-testkit = { workspace = true, features = ["unstable"] }
+autoxide-address.workspace = true
 autoxide-files.workspace = true
 autoxide-kernel = { workspace = true, features = ["unstable"] }
 serde_json.workspace = true
