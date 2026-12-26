@@ -14,9 +14,14 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::changes::{NewPrice, NewPrices, PriceService};
-use super::dto::{PriceChangeResponse, PricePlanResponse, PriceRounding, UnitPricesResponse};
-use super::lists::PriceFilter;
+use super::dto::{
+    PriceChangeResponse, PriceHistoryResponse, PriceListResponse, PricePlanResponse, PriceRounding,
+    UnitPricesResponse,
+};
+use super::lists::{PriceFilter, PriceListChanges};
 use crate::permissions::{CATALOG_PRICES_WRITE, CATALOG_READ};
+use crate::tools::expected;
+use crate::tools_manage::{PageOnlyInput, delete_tool};
 
 /// A price for one variant.
 #[derive(Debug, Deserialize, Validate, Schema)]
@@ -77,6 +82,129 @@ pub(crate) struct UnitPricesInput {
     org_id: Uuid,
     /// A price list the buyer may use.
     price_list_id: Option<Uuid>,
+}
+
+/// A new price list, such as one for wholesale buyers.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreatePriceListInput {
+    /// 1 to 200 characters.
+    name: String,
+    /// Unit of the organization tree. Omitted: the only unit where you may set prices.
+    org_id: Option<Uuid>,
+}
+
+/// Changes to a price list; omitted fields stay as they are.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdatePriceListInput {
+    /// Id of the price list.
+    id: Uuid,
+    /// The `version` you read (`list_price_lists`), or `*`.
+    version: String,
+    name: Option<String>,
+    /// `false`: its buyers pay the price for everyone, from now on.
+    active: Option<bool>,
+}
+
+/// Which lines of the price history.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ListPriceHistoryInput {
+    /// Only prices of exactly this unit.
+    org_id: Option<Uuid>,
+    product_id: Option<Uuid>,
+    variant_id: Option<Uuid>,
+    price_list_id: Option<Uuid>,
+    /// Maximum number of items to return, 1 to 200. Defaults to 50.
+    #[schema(minimum = 1, maximum = 200)]
+    limit: Option<u32>,
+    /// `pagination.next_cursor` of the previous page.
+    cursor: Option<String>,
+    /// `desc` (newest first, the default) or `asc`.
+    order: Option<String>,
+}
+
+/// Tool của bảng giá và lịch sử giá.
+pub(super) fn lists(service: &Arc<PriceService>) -> Vec<Tool> {
+    let (list, create, update, history) =
+        (service.clone(), service.clone(), service.clone(), service.clone());
+    vec![
+        Tool::new(
+            "list_price_lists",
+            "List the price lists (such as one for wholesale buyers), newest first; follow `pagination.next_cursor` for more.",
+            move |tenant: TenantContext, principal: Principal, input: PageOnlyInput| {
+                let service = list.clone();
+                async move {
+                    let request = PageInput::new(input.limit, input.cursor, input.order).page()?;
+                    let page = service.lists(&tenant, &principal, &request).await?;
+                    Ok::<Page<PriceListResponse>, Error>(page.map(PriceListResponse::from))
+                }
+            },
+        )
+        .requires(CATALOG_READ)
+        .read_only(),
+        Tool::new(
+            "create_price_list",
+            "Create a price list. It has no price yet: `plan_price` with `price_list_id` sets them.",
+            move |tenant: TenantContext, principal: Principal, input: CreatePriceListInput| {
+                let service = create.clone();
+                async move {
+                    let made = service.create_list(&tenant, &principal, input.org_id, &input.name);
+                    Ok::<_, Error>(PriceListResponse::from(made.await?))
+                }
+            },
+        )
+        .requires(CATALOG_PRICES_WRITE),
+        Tool::new(
+            "update_price_list",
+            "Rename a price list, or turn it off or on: buyers of one that is off pay the price for everyone at once. Send the \
+             `version` you read. Returns the price list with its new `version`.",
+            move |tenant: TenantContext, principal: Principal, input: UpdatePriceListInput| {
+                let service = update.clone();
+                async move {
+                    let (id, expected) = (input.id, expected(&input.version)?);
+                    let changes = PriceListChanges { name: input.name, active: input.active };
+                    let set = service.update_list(&tenant, &principal, id, changes, expected);
+                    Ok::<_, Error>(PriceListResponse::from(set.await?))
+                }
+            },
+        )
+        .idempotent()
+        .requires(CATALOG_PRICES_WRITE),
+        delete_tool(
+            service,
+            "delete_price_list",
+            "Delete a price list that never had a price, for good. Turn off (`update_price_list`) one that had. Send the \
+             `version` you read.",
+            |service: Arc<PriceService>, tenant, principal: Principal, id, expected| async move {
+                service.delete_list(&tenant, &principal, id, expected).await
+            },
+        )
+        .requires(CATALOG_PRICES_WRITE),
+        Tool::new(
+            "list_price_history",
+            "List every price set for a product, a variant, a store or a price list, with who set it and when, newest first; \
+             follow `pagination.next_cursor` for more.",
+            move |tenant: TenantContext, principal: Principal, input: ListPriceHistoryInput| {
+                let service = history.clone();
+                async move {
+                    let request = PageInput::new(input.limit, input.cursor, input.order).page()?;
+                    let filter = PriceFilter {
+                        org_id: input.org_id,
+                        product_id: input.product_id,
+                        variant_id: input.variant_id,
+                        price_list_id: input.price_list_id,
+                        state: None,
+                    };
+                    let page = service.history(&tenant, &principal, filter, &request).await?;
+                    Ok::<Page<PriceHistoryResponse>, Error>(page.map(PriceHistoryResponse::from))
+                }
+            },
+        )
+        .requires(CATALOG_READ)
+        .read_only(),
+    ]
 }
 
 pub(super) fn all(service: &Arc<PriceService>) -> Vec<Tool> {

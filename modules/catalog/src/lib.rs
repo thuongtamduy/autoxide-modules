@@ -59,6 +59,7 @@ mod seo;
 mod taxes;
 mod text;
 mod tools;
+mod tools_manage;
 mod transfers;
 mod tree;
 mod twin_id;
@@ -237,8 +238,10 @@ impl Module for CatalogModule {
             images,
         };
         context.tools(tools::categories(&core.categories))?;
+        context.tools(tools_manage::categories(&core.categories))?;
         context.routes(categories_http::category_routes(core.categories.clone()))?;
         context.tools(tools::brands(&core.brands))?;
+        context.tools(tools_manage::brands(&core.brands))?;
         context.routes(categories_http::brand_routes(core.brands.clone()))?;
         context.job(trash.purge_job::<entity::Product>(
             PURGE_TRASH,
@@ -246,6 +249,7 @@ impl Module for CatalogModule {
             core.products.clone(),
         ))?;
         context.tools(tools::products(&core.products))?;
+        context.tools(tools_manage::products(&core.products))?;
         context.routes(products_http::routes(core.products.clone()))?;
         // Bộ quét có thể khởi động sau module này: chỉ hỏi được nó lúc đang phục vụ.
         let advice = Arc::new(AdviceService(context.later::<dyn ContentChecker>()));

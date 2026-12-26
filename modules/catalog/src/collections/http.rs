@@ -485,10 +485,13 @@ async fn set_collection_products(
 /// Delete a collection.
 ///
 /// Requires `catalog.manage` and the `If-Match` header. Its products stay. Its address answers 410 from then on.
+///
+/// An AI agent's call waits for a person to approve it.
 #[endpoint(
     delete,
     path = "/collections/{id}",
     permission = "catalog.manage",
+    approval = "agent",
     params(("id" = Uuid, Path, description = "Id of the collection."), ("If-Match" = String, Header, description = "The `ETag` you read (`*`: whatever the version). Missing: `428`; someone changed it since: `412`.")),
     responses(
         (status = 204, description = "Deleted."),

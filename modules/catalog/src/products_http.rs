@@ -352,10 +352,13 @@ async fn update_variant(
 /// Requires `catalog.write` (or `catalog.write_own` for a product you created yourself that has never been on sale) and the
 /// `If-Match` header. Only for a product that has never been on sale; otherwise turn the
 /// variant off (`active`).
+///
+/// An AI agent's call waits for a person to approve it.
 #[endpoint(
     delete,
     path = "/products/{id}/variants/{variant_id}",
     permission = ["catalog.write", "catalog.write_own"],
+    approval = "agent",
     params(("id" = Uuid, Path, description = "Id of the product."), ("variant_id" = Uuid, Path, description = "Id of the variant."), ("If-Match" = String, Header, description = "The `ETag` of the product you read (`*`: whatever the version). Missing: `428`; someone changed the product since: `412`.")),
     responses(
         (status = 200, description = "The product after the change.", body = Data<ProductResponse>, etag),

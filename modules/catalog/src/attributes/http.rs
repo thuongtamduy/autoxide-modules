@@ -185,7 +185,7 @@ pub(crate) struct AttributeChoiceRequest {
     names: BTreeMap<String, String>,
 }
 
-fn choices(choices: Vec<AttributeChoiceRequest>) -> Vec<ChoiceInput> {
+pub(super) fn choices(choices: Vec<AttributeChoiceRequest>) -> Vec<ChoiceInput> {
     choices.into_iter().map(|choice| (choice.code, choice.names)).collect()
 }
 
@@ -396,10 +396,13 @@ async fn update_attribute(
 /// Delete an attribute no product has a value of.
 ///
 /// Requires `catalog.manage` and the `If-Match` header. Products in the trash lose their value of it.
+///
+/// An AI agent's call waits for a person to approve it.
 #[endpoint(
     delete,
     path = "/attributes/{id}",
     permission = "catalog.manage",
+    approval = "agent",
     params(("id" = Uuid, Path, description = "Id of the attribute."), ("If-Match" = String, Header, description = "The `ETag` you read (`*`: whatever the version). Missing: `428`; someone changed it since: `412`.")),
     responses(
         (status = 204, description = "Deleted."),

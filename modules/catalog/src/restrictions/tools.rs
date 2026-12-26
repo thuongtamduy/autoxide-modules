@@ -13,12 +13,12 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::http::{
-    CatalogRestrictionResponse, CatalogRestrictionSource, RestrictCatalogRequest,
-    RestrictedCatalogResponse,
+    CatalogRestrictionDetailResponse, CatalogRestrictionResponse, CatalogRestrictionSource,
+    RestrictCatalogRequest, RestrictedCatalogResponse,
 };
 use super::service::{RestrictionFilter, RestrictionService, Target};
 use crate::permissions::{CATALOG_READ, CATALOG_RESTRICTIONS_LIFT, CATALOG_RESTRICTIONS_MANAGE};
-use crate::tools::expected;
+use crate::tools::{IdInput, expected};
 
 /// What to hide, at the version you read, and why.
 #[derive(Debug, Deserialize, Validate, Schema)]
@@ -112,6 +112,16 @@ pub(crate) struct ListCatalogRestrictionsInput {
     cursor: Option<String>,
 }
 
+/// The restriction whose evidence is erased, and why.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EraseCatalogEvidenceInput {
+    /// Id of the restriction.
+    id: Uuid,
+    /// Who asked for it and on what ground, without their personal data, 1 to 1000 characters.
+    erase_reason: String,
+}
+
 fn restrict(
     service: &Arc<RestrictionService>,
     name: &'static str,
@@ -140,7 +150,8 @@ fn restrict(
 }
 
 pub(super) fn all(service: &Arc<RestrictionService>) -> Vec<Tool> {
-    let (lift, list) = (service.clone(), service.clone());
+    let (lift, list, get, erase) =
+        (service.clone(), service.clone(), service.clone(), service.clone());
     vec![
         restrict(
             service,
@@ -211,5 +222,37 @@ pub(super) fn all(service: &Arc<RestrictionService>) -> Vec<Tool> {
         .or_requires(CATALOG_RESTRICTIONS_LIFT)
         .also_requires(CATALOG_READ)
         .read_only(),
+        Tool::new(
+            "get_catalog_restriction",
+            "Get one legal restriction of a product or category, with the copy of what was hidden, kept as evidence.",
+            move |tenant: TenantContext, principal: Principal, input: IdInput| {
+                let service = get.clone();
+                async move {
+                    let found = service.get(&tenant, &principal, input.id).await?;
+                    Ok::<_, Error>(CatalogRestrictionDetailResponse::of(found))
+                }
+            },
+        )
+        .requires(CATALOG_RESTRICTIONS_MANAGE)
+        .or_requires(CATALOG_RESTRICTIONS_LIFT)
+        .also_requires(CATALOG_READ)
+        .read_only(),
+        Tool::new(
+            "erase_catalog_restriction_evidence",
+            "Erase the evidence kept with a lifted legal restriction of a product or category, for good, for someone who has the \
+             right to have it destroyed. The rest of the record stays.",
+            move |tenant: TenantContext, principal: Principal, input: EraseCatalogEvidenceInput| {
+                let service = erase.clone();
+                async move {
+                    let (id, reason) = (input.id, &input.erase_reason);
+                    let erased = service.erase_content(&tenant, &principal, id, reason).await?;
+                    Ok::<_, Error>(CatalogRestrictionResponse::from(erased))
+                }
+            },
+        )
+        .destructive()
+        .requires_approval_for_agent()
+        .requires(CATALOG_RESTRICTIONS_LIFT)
+        .also_requires(CATALOG_READ),
     ]
 }

@@ -266,10 +266,13 @@ async fn update_price_list(
 /// Delete a price list that never had a price.
 ///
 /// Requires `catalog.prices.write` and the `If-Match` header. One that has had prices can only be turned off (`active`).
+///
+/// An AI agent's call waits for a person to approve it.
 #[endpoint(
     delete,
     path = "/price-lists/{id}",
     permission = "catalog.prices.write",
+    approval = "agent",
     params(("id" = Uuid, Path, description = "Id of the price list."), ("If-Match" = String, Header, description = "The `ETag` you read (`*`: whatever the version). Missing: `428`; someone changed it since: `412`.")),
     responses(
         (status = 204, description = "Deleted."),

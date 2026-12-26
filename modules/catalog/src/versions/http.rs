@@ -200,6 +200,17 @@ pub(crate) struct CategoryAtResponse {
     restricted: bool,
 }
 
+impl CategoryAtResponse {
+    pub(super) fn of(at: Timestamp, moment: Moment) -> Self {
+        CategoryAtResponse {
+            at,
+            org_id: moment.org_id,
+            restricted: moment.restricted,
+            shown: moment.version.map(CategoryVersionResponse::from),
+        }
+    }
+}
+
 /// The moment to look at.
 #[derive(Debug, Deserialize, Params)]
 #[into_params(parameter_in = Query)]
@@ -223,7 +234,7 @@ pub(crate) struct EraseHolderRequest {
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub(crate) struct ErasedHolderResponse {
     /// `0`: there was nothing left to erase.
-    erased: u64,
+    pub(super) erased: u64,
 }
 
 /// List the published versions of a product.
@@ -384,13 +395,7 @@ async fn get_category_at(
     principal.may_attempt(&CATALOG_READ)?;
     let target = (TargetKind::Category, id);
     let moment = service.at(&tenant, &principal, target, query.at, query.org_id).await?;
-    let data = CategoryAtResponse {
-        at: query.at,
-        org_id: moment.org_id,
-        restricted: moment.restricted,
-        shown: moment.version.map(CategoryVersionResponse::from),
-    };
-    Ok(Data { data })
+    Ok(Data { data: CategoryAtResponse::of(query.at, moment) })
 }
 
 /// Erase whom a document was issued to from old versions.
