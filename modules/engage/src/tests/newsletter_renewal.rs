@@ -14,7 +14,7 @@ use super::newsletter_purpose::register::Register;
 use super::newsletter_purpose::{signup, site};
 use super::*;
 use crate::newsletter::WithdrawConsent;
-use crate::newsletter::entity::Consent;
+use crate::newsletter::entity::{Blocked, Consent};
 
 impl Site {
     fn later(&self) {
@@ -173,10 +173,9 @@ async fn rut_o_trang_tai_khoan_thi_ngung_ban_tin() {
             },
         });
         join().await;
-        // Core tự vô hiệu, người khác, mục đích khác, một lần đồng ý, hay rút một phần: không phải lời từ chối.
+        // Người khác, mục đích khác, một lần đồng ý, hay rút một phần: không phải lời từ chối.
         for event in [
             partly,
-            by("voided", ada, "newsletter", false),
             answer(other, "newsletter", false),
             answer(ada, "khac", false),
             answer(ada, "newsletter", true),
@@ -192,6 +191,32 @@ async fn rut_o_trang_tai_khoan_thi_ngung_ban_tin() {
         assert_eq!(status().await, "subscribed");
         hear(Heard::Restriction(Restricted { user_id: ada, purpose_key: None })).await;
         assert_eq!(status().await, "unsubscribed");
+
+        // Một hộp thư nhận tối đa ba thư xác nhận mỗi ngày.
+        site.app.clock().advance(Duration::from_days(1));
+        // Core vô hiệu đồng ý (người đại diện vừa được ghi): dừng thư và rút cả đồng ý của địa chỉ, nhưng không phải lời từ chối nên không có thư báo.
+        join().await;
+        assert_eq!(
+            (status().await, register.says(tenant.id(), ADA)),
+            ("subscribed".to_owned(), Some(true))
+        );
+        let blocked = rows::<Blocked>(&site.app).await.len();
+        site.mailer.clear();
+        hear(by("voided", ada, "newsletter", false)).await;
+        assert_eq!(
+            (status().await, register.says(tenant.id(), ADA)),
+            ("unsubscribed".to_owned(), Some(false))
+        );
+        assert!(site.mailer.last().is_none());
+        assert_eq!(rows::<Blocked>(&site.app).await.len(), blocked);
+        let log: Vec<Consent> = rows(&site.app).await;
+        assert!(log.iter().any(|row| row.channel == "voided" && row.action == "unsubscribed"));
+        // Chỉ đăng ký và xác nhận lại mới nhận tiếp; event cũ giao lại không gỡ đồng ý mới.
+        join().await;
+        assert_eq!(
+            (status().await, register.says(tenant.id(), ADA)),
+            ("subscribed".to_owned(), Some(true))
+        );
     })
     .await
     .unwrap();

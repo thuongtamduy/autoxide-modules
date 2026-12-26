@@ -108,7 +108,8 @@ pub(crate) struct ConsentData {
     /// `confirmed`, `imported`, `unsubscribed`, `refusal_acknowledged`, `list_deleted` or `erased`.
     #[schema(example = "confirmed")]
     action: String,
-    /// `website`, `import`, `one_click`, `preferences`, `email`, `phone`, `other` or `erasure`.
+    /// `website`, `import`, `one_click`, `preferences`, `email`, `phone`, `other`, `erasure` or `voided` (the consent stopped
+    /// counting: a legal representative was recorded or changed, or the account was locked out).
     #[schema(example = "website")]
     channel: String,
     /// The words the person agreed to.

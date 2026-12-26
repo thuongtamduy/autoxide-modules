@@ -1435,7 +1435,8 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   bằng chứng trong `engage` như trước. Đã đặt mà mục đích không dùng được thì KHÔNG nhận đăng ký, KHÔNG gửi (409), không âm thầm bỏ qua. Không
   nhập danh sách khi đã đặt: người nhập không đồng ý thay người đọc được. Người đang nhận mà đồng ý ở sổ chung không có hay hết hiệu lực (đăng ký trước
   khi nối, thông báo mới phải xin lại, đã rút) thì đăng ký lại là được hỏi lại qua thư. Rút đồng ý hay phản đối ở trang TÀI KHOẢN, `privacy` ghi cho tài
-  khoản chứ không cho địa chỉ: `engage` nghe hai event của nó và coi là từ chối mọi bản tin. Thư không kèm `withdrawal_token` của `privacy`: link từ chối của `engage`
+  khoản chứ không cho địa chỉ: `engage` nghe hai event của nó và coi là từ chối mọi bản tin. Core VÔ HIỆU đồng ý của tài khoản (kênh `voided`: người đại diện theo pháp luật được ghi hay đổi, tài khoản bị khoá vì có thể đã bị chiếm;
+  điều phối quyết 27/12/2026, theo hướng an toàn): dừng mọi bản tin và rút luôn đồng ý ghi theo địa chỉ email, muốn nhận lại phải đăng ký và xác nhận lại. Không coi là lời từ chối: không vào danh sách không gửi, không có thư báo. Thư không kèm `withdrawal_token` của `privacy`: link từ chối của `engage`
   đã rút cả hai nơi (từ chối mọi bản tin rút luôn ở `privacy`, qua job), thêm link thứ hai chỉ gây nhầm.
 - **Thông báo** (`notice.rs`, 24/12/2026): ba loại, qua `notifications` của core "nếu có", người nhận tắt được từng loại, từng kênh:
 

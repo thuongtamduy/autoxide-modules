@@ -8,6 +8,8 @@
 //!   thông báo đổi phải xin lại đều dừng thư ngay.
 //! - Người có tài khoản rút đồng ý hay phản đối ở trang tài khoản thì `privacy` ghi cho TÀI KHOẢN, là chủ thể khác với địa chỉ: nghe hai
 //!   event của nó ([`AccountRefusal`]) và coi như từ chối mọi bản tin, với địa chỉ đã nối vào tài khoản đó.
+//! - Core VÔ HIỆU đồng ý của tài khoản (người đại diện được ghi hay đổi, tài khoản bị khoá vì có thể đã bị chiếm): không ai từ chối gì, nhưng đồng ý của
+//!   địa chỉ cũng do người đó đưa ra dưới tình trạng cũ, nên dừng thư và rút nó luôn. Muốn nhận lại thì đăng ký và xác nhận lại.
 //! - Từ chối mọi bản tin ở đây cũng rút đồng ý ở sổ chung ([`WithdrawConsent`]). Vì vậy thư không cần kèm `withdrawal_token`: link lựa
 //!   chọn và nút huỷ của thư đã làm đúng việc đó, và làm được cả khi khách không nối mục đích nào.
 //!
@@ -30,7 +32,7 @@ use uuid::Uuid;
 use super::address::AddressKeys;
 use super::consent::CONFIRMED;
 use super::entity::{Consent, Subscriber, Subscription};
-use super::leave::Refusal;
+use super::leave::{Refusal, VOIDED};
 use super::service::NewsletterService;
 
 /// Mục đích khách đã chọn, đang dùng được.
@@ -222,13 +224,12 @@ impl NewsletterService {
             .await
     }
 
-    /// Chủ tài khoản `user` rút đồng ý với mục đích `purpose` (`None`: mọi mục đích) lúc `at`: mọi địa chỉ đã nối vào tài khoản rời mọi bản
-    /// tin. Event giao lại, hay giao trễ sau khi họ đã đăng ký lại, thì không đổi gì.
-    async fn refuse_account(
+    /// Đồng ý của tài khoản `user` với mục đích `purpose` (`None`: mọi mục đích) hết hiệu lực lúc `at`, vì `why`: mọi địa chỉ đã nối vào tài khoản rời
+    /// mọi bản tin. Event giao lại, hay giao trễ sau khi họ đã đăng ký lại, thì không đổi gì.
+    async fn end_account(
         &self,
         tenant: &TenantContext,
-        user: Uuid,
-        purpose: Option<String>,
+        Ended { user, purpose, why }: Ended,
         at: Timestamp,
     ) -> Result<(), Error> {
         if purpose.is_some() && purpose != self.settings.purpose(tenant).await? {
@@ -248,17 +249,31 @@ impl NewsletterService {
             }
             let hashes = AddressKeys::load(&self.secret, tenant).await?.hash(&email)?;
             let sender = self.sender_or_site(tenant).await?;
-            let refusal = Refusal::by_reader(&email, hashes, "other", &sender);
+            let refusal = match why {
+                Why::Refused => Refusal::by_reader(&email, hashes, "other", &sender),
+                Why::Voided => Refusal::voided(&email, hashes, &sender),
+            };
             let refusal = &refusal;
-            tenant.db().write_with_retry(|| self.refuse_address(tenant, refusal)).await?;
+            tenant.db().write_with_retry(|| self.end_address(tenant, refusal, why)).await?;
         }
         Ok(())
     }
 
-    async fn refuse_address(&self, tenant: &TenantContext, refusal: &Refusal) -> Result<(), Error> {
+    async fn end_address(
+        &self,
+        tenant: &TenantContext,
+        refusal: &Refusal,
+        why: Why,
+    ) -> Result<(), Error> {
         let transaction = tenant.db().begin_write().await?;
         let people = self.lock_people(&transaction, &refusal.email, None).await?;
-        self.refuse_everything(&transaction, tenant, &people, None, refusal, |_| true).await?;
+        match why {
+            Why::Refused => {
+                let all = |_: &Subscriber| true;
+                self.refuse_everything(&transaction, tenant, &people, None, refusal, all).await?;
+            }
+            Why::Voided => self.lapse(&transaction, tenant, &people, refusal).await?,
+        }
         transaction.commit().await
     }
 }
@@ -274,28 +289,46 @@ pub(crate) struct AccountRefusal(pub Arc<NewsletterService>);
 #[autoxide_kernel::async_trait]
 impl EventHandler for AccountRefusal {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        let Some((user, purpose)) = refused_by_account(event) else { return Ok(()) };
-        self.0.refuse_account(&event.tenant, user, purpose, event.occurred_at).await
+        let Some(ended) = ended_by_account(event) else { return Ok(()) };
+        self.0.end_account(&event.tenant, ended, event.occurred_at).await
     }
 }
 
-/// Tài khoản và mục đích (`None`: mọi mục đích) của một lần rút hay phản đối; `None` khi event là chuyện khác.
-fn refused_by_account(event: &Delivered) -> Option<(Uuid, Option<String>)> {
+/// Vì sao đồng ý của một tài khoản thôi hiệu lực.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// Người đó rút, hay phản đối.
+    Refused,
+    /// Core vô hiệu nó.
+    Voided,
+}
+
+/// Đồng ý của tài khoản `user` với mục đích `purpose` (`None`: mọi mục đích) thôi hiệu lực.
+struct Ended {
+    user: Uuid,
+    purpose: Option<String>,
+    why: Why,
+}
+
+/// `None` khi event là chuyện khác, hay sau nó đồng ý vẫn còn tính.
+fn ended_by_account(event: &Delivered) -> Option<Ended> {
     let restricted = event.name == PROCESSING_RESTRICTED;
     let about = if restricted { &event.payload } else { event.payload.get("after")? };
-    // `voided`: core tự vô hiệu câu trả lời cũ (tài khoản về lại tay chủ sau khi bị chiếm, người đại diện
-    // được ghi hay đổi), không phải lời từ chối của người đó. Thư vẫn chỉ gửi khi đồng ý ghi theo ĐỊA CHỈ còn hiệu lực.
-    let voided = about.get("channel").and_then(|channel| channel.as_str()) == Some("voided");
-    // `consent_remains`: chỉ một bên (người đó, hay người đại diện) rút phần của mình, đồng ý của bên kia vẫn còn tính. Event cũ không có trường này:
-    // mọi lần rút đều là rút hẳn. `autoxide_privacy::api::withdrawal` cũng tính vậy, nhưng chưa thuộc phần ổn định của core.
-    let remains = about.get("consent_remains").and_then(|remains| remains.as_bool());
-    let answered = voided || remains.unwrap_or(false);
-    if !restricted && (answered || about.get("granted")?.as_bool()?) {
-        return None;
+    let mut why = Why::Refused;
+    if !restricted {
+        // `consent_remains`: chỉ một bên (người đó, hay người đại diện) thôi đồng ý, đồng ý của bên kia vẫn còn tính. Event cũ không có trường này: mọi lần
+        // rút đều là rút hẳn. `autoxide_privacy::api::withdrawal` cũng tính vậy, nhưng chưa thuộc phần ổn định của core.
+        let remains = about.get("consent_remains").and_then(|remains| remains.as_bool());
+        if remains.unwrap_or(false) || about.get("granted")?.as_bool()? {
+            return None;
+        }
+        if about.get("channel").and_then(|channel| channel.as_str()) == Some(VOIDED) {
+            why = Why::Voided;
+        }
     }
     let user = about.get("user_id")?.as_str()?.parse().ok()?;
     let purpose = about.get("purpose_key")?;
-    Some((user, purpose.as_str().map(str::to_owned)))
+    Some(Ended { user, purpose: purpose.as_str().map(str::to_owned), why })
 }
 
 const UNUSABLE: &str = "engage.newsletter_purpose_unusable";

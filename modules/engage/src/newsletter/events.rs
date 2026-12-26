@@ -73,7 +73,8 @@ pub(crate) struct Unsubscribed {
     pub org_id: Uuid,
     pub list_id: Uuid,
     pub subscriber_id: Uuid,
-    /// How: `one_click`, `preferences`, `email`, `phone` or `other`.
+    /// How: `one_click`, `preferences`, `email`, `phone`, `other`, or `voided` (the consent stopped counting: a legal
+    /// representative was recorded or changed, or the account was locked out).
     pub channel: String,
 }
 

@@ -31,6 +31,9 @@ use crate::permissions::NEWSLETTER_MANAGE;
 /// Lý do chặn "người này từ chối mọi bản tin": tự gỡ khi chính họ đăng ký lại và xác nhận.
 pub(crate) const REFUSED_ALL: &str = "refused_all";
 
+/// Kênh của lần dừng thư vì core vô hiệu đồng ý (`purpose.rs`); cũng là tên core đặt cho kênh đó.
+pub(crate) const VOIDED: &str = "voided";
+
 /// Một lần từ chối: ai, bằng cách nào, lúc nào.
 pub(crate) struct Refusal {
     pub email: String,
@@ -61,6 +64,11 @@ impl Refusal {
             received_at: Timestamp::now(),
             sender: sender.to_owned(),
         }
+    }
+
+    /// Không ai từ chối: core vô hiệu đồng ý của người này.
+    pub(crate) fn voided(email: &str, hashes: Hashes, sender: &str) -> Self {
+        Refusal { actor: Actor::system(), ..Refusal::by_reader(email, hashes, VOIDED, sender) }
     }
 
     fn operation(&self, at: Timestamp) -> Operation<'_> {
@@ -222,6 +230,28 @@ impl NewsletterService {
             }
         }
         Ok(outcome)
+    }
+
+    /// Đồng ý của `people` (đã khoá) hết hiệu lực mà họ không từ chối gì: rời mọi danh sách và rút đồng ý của địa chỉ ở sổ chung. Không vào danh sách không
+    /// gửi, không có thư báo: không có yêu cầu nào để báo đã nhận.
+    pub(crate) async fn lapse(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        people: &[Subscriber],
+        voided: &Refusal,
+    ) -> Result<(), Error> {
+        let mut total = 0;
+        for person in people {
+            let theirs = subscriptions_of(transaction, std::slice::from_ref(person)).await?;
+            total += self.leave(transaction, tenant, person, theirs, voided).await?;
+        }
+        // Chưa rời danh sách nào thì sổ chung cũng không có đồng ý nào còn dùng để gửi: đăng ký sau này phải xác nhận lại.
+        if total > 0 {
+            let job = WithdrawConsent { operation_id: voided.operation_id };
+            self.jobs.enqueue(transaction, tenant, &job, EnqueueOptions::default()).await?;
+        }
+        Ok(())
     }
 
     /// Ghi địa chỉ của `by` vào danh sách không gửi ở nút `org` vì `reason`, nếu chưa có dòng cùng lý do ở đó. Trả `true` khi thêm
