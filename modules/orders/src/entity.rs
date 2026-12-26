@@ -229,6 +229,8 @@ pub(crate) struct Order {
 
     pub payment_method: String,
     pub shipping_method: String,
+    /// Mã của cách giao (`api::ShippingRate::code`), để module vận chuyển nhận ra; ở trên là tên người mua đã thấy.
+    pub shipping_code: Option<String>,
     pub pickup: bool,
     /// Người mua đã xác nhận đủ chừng này tuổi.
     pub confirmed_age: Option<i32>,
@@ -254,6 +256,8 @@ pub(crate) struct Order {
     pub placed_at: Option<Timestamp>,
     pub confirmed_at: Option<Timestamp>,
     pub shipped_at: Option<Timestamp>,
+    /// Lúc hàng rời cửa hàng theo lời bên vận chuyển, ghi từ khi bắt đầu trừ kho; thành `shipped_at` khi giao xong. Riêng một cột vì `shipped_at` có giá trị nghĩa là đã giao cho vận chuyển.
+    pub left_at: Option<Timestamp>,
     /// Lúc người mua nhận hàng; quyết mức thuế. Ghi muộn thì sớm hơn `delivery_recorded_at`.
     pub delivered_at: Option<Timestamp>,
     /// Lúc có người ghi là đã giao: từ đây người mua mới xin trả hàng được, nên hạn trả tính từ đây.

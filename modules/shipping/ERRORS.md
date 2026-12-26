@@ -1,0 +1,78 @@
+# Error codes of `shipping`
+
+The `type` of every `shipping.…` problem links to the row of its `code` here (`Manifest::error_docs` in `src/lib.rs`). Branch on
+`code`, never on the text; the message is in the language of `Accept-Language`.
+
+A value that is not valid is a `422` with `errors`, one entry per problem, each with its `field`, a `code` and a message:
+
+| `field` | `code` | Meaning |
+| ------- | ------ | ------- |
+| `name`, `description`, `note`, `line`, `tracking_code`, `carrier_name` and other text | `length`, `characters` | Empty, only spaces, too long; control or invisible characters. |
+| `kind`, `inspection`, `status`, `state`, `reason` | `choice` | Not one of the documented values. |
+| `kind` | `fixed` | The kind of a way to deliver cannot change. |
+| `carrier` | `unknown` | Not the name of a connected carrier. |
+| `carrier`, `carrier_service`, `live_fee` | `only_carrier` | Only for a way to deliver of kind `carrier`. |
+| `*_minor`, `*_grams`, `*_mm`, `position`, `quantity`, `starts_at` | `range` | Outside the documented range. |
+| `areas` | `length`, `unknown` | No or too many places; a province or commune that is not in force. |
+| `rates` | `length`, `pickup` | No or too many lines; a zone in the fees of a way to deliver where buyers fetch the goods. |
+| `rates.<n>.zone_id` | `not_found`, `duplicate` | Not a zone of the unit or a unit above it; the same line twice. |
+| `rates.<n>.max_days` | `days` | Without `min_days`, or less than it. |
+| `rates.<n>.step_grams` | `required` | `step_fee_minor` needs it. |
+| `sender.phone`, `sender.province_code`, `sender.commune_code` | `phone`, `address.…` | Not a phone number; refused by the module `address`. |
+| `service_id` | `no_address` | The order has no address: only a way to deliver where the buyer fetches the goods fits. |
+| `at` | `future`, `before_order`, `before_shipping` | Later than now; before the order was placed; before the goods left. |
+| `reason` | `required`, `only_failed` | A failed delivery needs its reason; nothing else has one. |
+| `restock` | `required`, `lost`, `only_returned` | Say whether goods that came back can be sold again; lost goods cannot. |
+| `collected_minor` | `only_delivered` | Cash is told with a delivery. |
+| `from` | `range` | After `to`, or more than 366 days before it. |
+| `parcel` (imported files) | `not_found`, `ambiguous` | No parcel you may change has this code; several have it. |
+
+| Code | Status | Meaning | What to do |
+| ---- | ------ | ------- | ---------- |
+| <a id="shipping.service_not_found"></a>`shipping.service_not_found` | 404 | No way to deliver with this id where you may look, or none at that unit. | List them again. |
+| <a id="shipping.zone_not_found"></a>`shipping.zone_not_found` | 404 | No delivery zone with this id where you may look. | List them again. |
+| <a id="shipping.tariff_not_found"></a>`shipping.tariff_not_found` | 404 | This way to deliver has no such fee table. | List its fee tables again. |
+| <a id="shipping.parcel_not_found"></a>`shipping.parcel_not_found` | 404 | No parcel with this id where you may look. | List the parcels again. |
+| <a id="shipping.cash_not_found"></a>`shipping.cash_not_found` | 404 | No cash collection with this id where you may look. | List the collections again. |
+| <a id="shipping.order_not_found"></a>`shipping.order_not_found` | 404 | No such order where you may look; for a buyer: no order of theirs, or the number and the key do not belong together. | Check the id. A buyer without an account needs the number and the key of the mail. |
+| <a id="shipping.unit_not_found"></a>`shipping.unit_not_found` | 404 | No unit with this id. | Read the organization tree again. |
+| <a id="shipping.site_not_found"></a>`shipping.site_not_found` | 404 | The tenant setting `content.sites` has no such website. | Check the `site` parameter. |
+| <a id="shipping.webhook_unknown"></a>`shipping.webhook_unknown` | 404 | Carriers only: this address belongs to no shop. | Copy the address of `GET /shipping/carriers` again. |
+| <a id="shipping.webhook_refused"></a>`shipping.webhook_refused` | 403 | Carriers only: the signature is wrong or the message cannot be read. | Check the secret of the account in the settings of the connector. |
+| <a id="shipping.own_session_required"></a>`shipping.own_session_required` | 403 | `/me…` is for the person themselves, signed in: not an API key, app, AI agent or support staff. | Sign the person in. Staff use the endpoints with an id. |
+| <a id="shipping.too_many_requests"></a>`shipping.too_many_requests` | 429 | Too many orders were looked up from one network address. | Wait `Retry-After` seconds. |
+| <a id="shipping.order_not_ready"></a>`shipping.order_not_ready` | 409 | The order was not accepted yet, or is delivered or cancelled. | Accept the order first (`/orders/{id}/confirm`). |
+| <a id="shipping.nothing_to_send"></a>`shipping.nothing_to_send` | 409 | The order has only services or digital goods. | Record its steps in the order. |
+| <a id="shipping.parcel_exists"></a>`shipping.parcel_exists` | 409 | The order already has another parcel; the message has its number. | Cancel that one first. |
+| <a id="shipping.parcel_busy"></a>`shipping.parcel_busy` | 409 | Another step of this parcel is being recorded in its order. | Read the parcel again in a moment. A step that was interrupted is finished by itself within a few minutes. |
+| <a id="shipping.parcel_booked"></a>`shipping.parcel_booked` | 409 | The carrier has the parcel as it is; only its note can change. | Cancel it and make a new one. |
+| <a id="shipping.wrong_status"></a>`shipping.wrong_status` | 409 | Not possible from where the parcel is; the message says where that is. | Read the parcel again. |
+| <a id="shipping.order_cancelled"></a>`shipping.order_cancelled` | 409 | The order of the parcel was cancelled, so it cannot be delivered. Also the `problem` of a parcel that is still on its way for a cancelled order. | Bring the goods back and record `returned`, or cancel the parcel at the carrier. |
+| <a id="shipping.tracking_code_taken"></a>`shipping.tracking_code_taken` | 409 | Another parcel booked with this carrier has the code. Also the `problem` of a parcel the carrier answered such a code for. | Check the code; ask whoever made the connector when the carrier answered it. |
+| <a id="shipping.no_label"></a>`shipping.no_label` | 409 | No connected carrier booked this parcel. | Print a label of your own. |
+| <a id="shipping.address_missing"></a>`shipping.address_missing` | 409 | The order has no address any more (its personal data was erased). | Cancel the parcel. |
+| <a id="shipping.sender_missing"></a>`shipping.sender_missing` | 409 | Neither the unit nor one above it says where it sends from. | `PUT /shipping/senders/{org_id}`, then book again. |
+| <a id="shipping.booked_elsewhere"></a>`shipping.booked_elsewhere` | 409 | Booked with the carrier account the shop had before it was split off or merged. | Settle it on the page of the carrier; then record the result here, or cancel with `cancelled_at_carrier: true`. |
+| <a id="shipping.carrier_not_available"></a>`shipping.carrier_not_available` | 409 | The connector of this carrier is not installed any more. | Install it, or cancel with `cancelled_at_carrier: true`. |
+| <a id="shipping.carrier_unavailable"></a>`shipping.carrier_unavailable` | 503 | The carrier did not answer. | Try again. Bookings and cancellations are asked again by themselves. |
+| <a id="shipping.cash_already_recorded"></a>`shipping.cash_already_recorded` | 409 | Another amount is already recorded. | Reverse the payment in the order and record the right one there. |
+| <a id="shipping.tariff_exists"></a>`shipping.tariff_exists` | 409 | Another fee table starts at the same moment. | Choose another moment, or delete the other one. |
+| <a id="shipping.tariff_started"></a>`shipping.tariff_started` | 409 | The table already applies: it stays as a record. | Add the next one. |
+| <a id="shipping.zone_in_use"></a>`shipping.zone_in_use` | 409 | A fee table, perhaps an old one, names the zone. | Keep it, or delete the ways to deliver that use it. |
+| <a id="shipping.too_many_services"></a>`shipping.too_many_services` | 409 | The unit has the most ways to deliver it can have. | Delete some. |
+| <a id="shipping.too_many_zones"></a>`shipping.too_many_zones` | 409 | The unit has the most zones it can have. | Delete some, or put more places in one. |
+| <a id="shipping.too_many_tariffs"></a>`shipping.too_many_tariffs` | 409 | The way to deliver has the most fee tables it can have. | Add another way to deliver. |
+
+A carrier that refuses answers with a code of its own connector (`409`). `orders.…` codes: the order cannot follow the parcel;
+[`modules/orders/ERRORS.md`](../orders/ERRORS.md) explains them.
+
+## What `problem` says
+
+Parcels, collections and updates carry a `problem` when somebody has to look at them. It is one of the codes above, a code of `orders` or of the
+connector, or one of these:
+
+| `problem` | On | Meaning | What to do |
+| --------- | -- | ------- | ---------- |
+| `shipping.cash_changed` | parcel | The carrier collects another amount than the buyer still owes. | Cancel the parcel and make a new one, or change it at the carrier. |
+| `shipping.cash_reported_twice` | collection | Another amount was reported after one was recorded. | Compare with the carrier, then `POST …/check`. |
+| `shipping.tracking_code_unknown` | update | Nobody knew this tracking code for three days. | Look for a parcel whose code was typed wrong. |

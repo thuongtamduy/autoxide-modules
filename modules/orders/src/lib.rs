@@ -122,7 +122,7 @@ impl Module for OrdersModule {
         // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, đơn vừa sang không tự hết hạn cho tới lượt đầu ngày.
         let moved = Subscription::new(relocation::FINISHED, expire);
         context.subscribe(moved.allowed_while_read_only())?;
-        notice::start(context, &service)?;
+        let teller = notice::start(context, &service)?;
         find::start(context, &service)?;
         context.contribute::<dyn PersonalData>(Arc::new(People))?;
         context.contribute::<dyn SubjectData>(Arc::new(People))?;
@@ -132,7 +132,7 @@ impl Module for OrdersModule {
         context.subscribe(merged.allowed_while_read_only())?;
         context.routes(http::routes(&service)?)?;
         context.tools(tools::all(&service))?;
-        context.provide::<dyn api::Orders>(Arc::new(provided::Provided(service)))
+        context.provide::<dyn api::Orders>(Arc::new(provided::Provided(service, teller)))
     }
 
     // Module bị tắt vẫn phải xuất, xoá dữ liệu cá nhân nó đang giữ.

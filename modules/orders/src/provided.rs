@@ -10,16 +10,19 @@ use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
 use crate::api::{
-    Discounts, MAX_IDS, OrderInfo, Orders, Parcel, PartInfo, PaymentResult, Payments,
-    RefundOutcome, ShipTo, ShippingRates,
+    BuyerMessage, BuyerProof, CollectedCash, Discounts, MAX_IDS, OrderInfo, Orders, Parcel,
+    PartInfo, PaymentResult, Payments, RefundOutcome, ShipTo, ShippingRates,
 };
 use crate::balance;
-use crate::entity::{Order, Part};
+use crate::entity::{Order, Part, method};
+use crate::errors::order_not_found;
 use crate::lifecycle::Carrier;
-use crate::read::{parts_by_order, placed};
+use crate::notice::Teller;
+use crate::payments::{self, Received};
+use crate::read::{Mine, parts_by_order, placed};
 use crate::service::{OrderService, Right, Who};
 
-pub(crate) struct Provided(pub(crate) Arc<OrderService>);
+pub(crate) struct Provided(pub(crate) Arc<OrderService>, pub(crate) Arc<Teller>);
 
 fn part(row: Part) -> PartInfo {
     PartInfo {
@@ -58,6 +61,7 @@ fn ship_to(order: &Order) -> Option<ShipTo> {
 fn info(order: Order, parts: Vec<Part>) -> Result<OrderInfo, Error> {
     let currency = balance::currency(&order)?;
     let ship_to = ship_to(&order);
+    let due_minor = balance::of(&order)?.due;
     Ok(OrderInfo {
         id: order.id,
         number: order.number.unwrap_or_default(),
@@ -79,7 +83,12 @@ fn info(order: Order, parts: Vec<Part>) -> Result<OrderInfo, Error> {
         taxed_on: order.taxed_on,
         tax_final: order.tax_final,
         payment_method: order.payment_method,
+        due_minor,
+        shipping_method: order.shipping_method,
+        shipping_code: order.shipping_code,
+        pickup: order.pickup,
         placed_at: order.placed_at.unwrap_or(order.created_at),
+        shipped_at: order.shipped_at,
         delivered_at: order.delivered_at,
         ship_to,
         parts: parts.into_iter().map(part).collect(),
@@ -130,7 +139,8 @@ impl Orders for Provided {
         order_id: Uuid,
         parcel: Parcel<'_>,
     ) -> Result<(), Error> {
-        let parcel = Carrier::checked(parcel.carrier, parcel.tracking_code)?;
+        let left_at = parcel.left_at;
+        let parcel = Carrier::checked(parcel.carrier, parcel.tracking_code)?.left_at(left_at);
         let who = Who::module(actor);
         self.0.ship(tenant, &who, Right::System, order_id, &parcel).await.map(drop)
     }
@@ -154,6 +164,57 @@ impl Orders for Provided {
     ) -> Result<(), Error> {
         let who = Who::module(actor);
         self.0.undeliver(tenant, &who, Right::System, order_id, restock, None).await.map(drop)
+    }
+
+    async fn order_of_buyer(
+        &self,
+        tenant: &TenantContext,
+        proof: BuyerProof<'_>,
+    ) -> Result<OrderInfo, Error> {
+        let order = match proof {
+            BuyerProof::Account { user_id, order_id } => {
+                self.0.my_order(tenant, &Mine::Account(user_id), order_id).await?
+            }
+            BuyerProof::Key { number, access_key } => {
+                self.0.guest_order(tenant, number, access_key).await?.0
+            }
+        };
+        let mut parts = parts_by_order(&tenant.db().read_latest(), &[order.id]).await?;
+        let own = parts.remove(&order.id).unwrap_or_default();
+        info(order, own)
+    }
+
+    async fn collected(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        order_id: Uuid,
+        cash: CollectedCash<'_>,
+    ) -> Result<Uuid, Error> {
+        let order = self.0.placed_order(tenant, order_id).await?;
+        if cash.currency.code() != order.currency {
+            return Err(payments::conflict());
+        }
+        let input = Received {
+            key: cash.key.to_owned(),
+            method: method::COD.to_owned(),
+            amount_minor: cash.amount_minor,
+            reference: None,
+            note: cash.note.map(str::to_owned),
+        };
+        let who = Who::module(actor);
+        let row = self.0.receive_money(tenant, &who, Right::System, order_id, &input).await?;
+        Ok(row.id)
+    }
+
+    async fn tell_buyer(
+        &self,
+        tenant: &TenantContext,
+        order_id: Uuid,
+        message: BuyerMessage<'_>,
+    ) -> Result<(), Error> {
+        let order = self.0.read_order(tenant, order_id).await?.ok_or_else(order_not_found)?;
+        self.1.tell_buyer(tenant, &order, message.kind, message.mail, message.key).await
     }
 
     fn plug_payments(&self, gateway: Arc<dyn Payments>) -> Result<(), Error> {

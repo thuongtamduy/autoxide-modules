@@ -23,6 +23,7 @@ inventory = { path = "../modules/inventory" }
 menus = { path = "../modules/menus" }
 moderation = { path = "../modules/moderation" }
 orders = { path = "../modules/orders" }
+shipping = { path = "../modules/shipping" }
 
 [dev-dependencies]
 # `unstable` (chỉ test): đọc phần khai trường nội dung của mọi module.

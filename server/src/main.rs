@@ -17,6 +17,7 @@ fn main() -> ExitCode {
         .module(customers::module)
         .module(inventory::module)
         .module(orders::module)
+        .module(shipping::module)
         // Bộ quét nội dung đọc phần khai trường của mọi module, đứng trước hay sau đều được.
         .module(moderation::module)
         .run()

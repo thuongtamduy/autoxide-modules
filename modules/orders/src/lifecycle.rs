@@ -37,13 +37,15 @@ const EXPIRED: &str = "expired";
 const UNDELIVERED: &str = "undelivered";
 
 /// Ngày giao lùi quá chừng này so với lúc ghi thì cần [`ORDERS_BACKDATE`]: bảy ngày đủ cho người giao ghi bù sau kỳ nghỉ, lùi xa hơn là chọn kỳ thuế.
-const LATE: Duration = Duration::from_days(7);
+const LATE: Duration = crate::api::BACKDATE_AFTER;
 
 /// Kiện hàng, đã kiểm.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Carrier {
     pub carrier: Option<String>,
     pub tracking_code: Option<String>,
+    /// Hàng rời cửa hàng lúc nào, khi bên báo biết; `None`: lúc bấm.
+    pub left_at: Option<Timestamp>,
 }
 
 impl Carrier {
@@ -52,7 +54,13 @@ impl Carrier {
         let carrier = text::optional("carrier", carrier, 100, &mut problems);
         let tracking_code = text::optional("tracking_code", code, 100, &mut problems);
         text::finish(problems)?;
-        Ok(Carrier { carrier, tracking_code })
+        Ok(Carrier { carrier, tracking_code, left_at: None })
+    }
+
+    pub(crate) fn left_at(mut self, at: Option<Timestamp>) -> Self {
+        // Cùng lý do cắt như ở `deliver`: database giữ tới micro giây.
+        self.left_at = at.and_then(|at| Timestamp::from_unix_micros(at.as_unix_micros()));
+        self
     }
 }
 
@@ -185,6 +193,9 @@ impl OrderService {
             let mut after = next(&before);
             after.carrier.clone_from(&parcel.carrier);
             after.tracking_code.clone_from(&parcel.tracking_code);
+            // Ghi từ bây giờ, để job làm nốt sau khi máy chủ dừng vẫn biết. Không trước lúc đặt, không ở tương lai.
+            let earliest = before.placed_at.unwrap_or(before.created_at);
+            after.left_at = parcel.left_at.map(|at| at.min(Timestamp::now()).max(earliest));
             if before.stock != stock::NONE {
                 intend(&mut after, stock::TO_COMMIT);
             }
@@ -252,11 +263,11 @@ impl OrderService {
             let mut after = next(&before);
             after.status = status::SHIPPED.to_owned();
             after.delivery_status = delivery_status::IN_TRANSIT.to_owned();
-            after.shipped_at = Some(Timestamp::now());
+            after.shipped_at = before.left_at.or(Some(Timestamp::now()));
             after.expires_at = None;
             if ours || before.stock == stock::TO_COMMIT {
                 // Lúc người ta bấm giao, không phải lúc job làm nốt sau khi máy chủ dừng giữa chừng: ngày giao thật không được trước mốc này.
-                after.shipped_at = Some(before.stock_at.min(Timestamp::now()));
+                after.shipped_at = before.left_at.or(Some(before.stock_at.min(Timestamp::now())));
                 intend(&mut after, stock::COMMITTED);
             }
             save(&transaction, &after).await?;

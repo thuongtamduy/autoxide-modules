@@ -81,7 +81,9 @@ impl OrderService {
         tenant: &TenantContext,
         query: ShippingQuery<'_>,
     ) -> Result<Vec<ShippingRate>, Error> {
-        if let Some(plug) = self.plugs.shipping() {
+        if let Some(plug) = self.plugs.shipping()
+            && plug.ready(tenant, query.org_id).await?
+        {
             let mut rates = plug.rates(tenant, query).await?;
             rates.retain(|rate| (0..=AMOUNT_MAX).contains(&rate.fee_minor));
             // Tên chép vào đơn, cột có hạn: cắt ở đây để hai database cư xử như nhau.
@@ -111,6 +113,7 @@ impl OrderService {
                 name: row.name,
                 fee_minor: if free { 0 } else { row.fee_minor },
                 pickup: row.pickup,
+                days: None,
             }
         });
         Ok(rates.collect())

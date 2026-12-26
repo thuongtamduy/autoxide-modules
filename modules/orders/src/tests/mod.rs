@@ -4,6 +4,7 @@
 //! trait thật. [`audit`] soát lại mọi đồng của mọi đơn và đối chiếu với kho; gọi nó ở cuối mọi kịch bản.
 
 mod buying;
+mod carrier;
 mod carts;
 mod delivered;
 mod files;

@@ -1,0 +1,410 @@
+//! The contract of `shipping` for other modules (connectors to carriers, `finance`): only what is here may be used from outside
+//! (`shipping::api::…`). Another module takes the trait when it starts — `context.require::<dyn shipping::api::Shipping>()?` — and is
+//! registered after this one.
+//!
+//! **Connecting a carrier.** This repository has no connector. Write one as a module of its own that implements [`Carrier`] and plugs itself in,
+//! once, in its `start`:
+//!
+//! ```text
+//! context.require::<dyn shipping::api::Shipping>()?.plug_carrier(Arc::new(MyCarrier { … }))?;
+//! ```
+//!
+//! The account of the shop at the carrier (keys, secrets) belongs to the connector, as settings of the tenant. This module never sees it. It never
+//! holds money of buyers either: cash on delivery stays between the carrier and the shop, only what was collected is written down.
+
+use std::sync::Arc;
+
+use autoxide_kernel::currency::Currency;
+use autoxide_kernel::error::Error;
+use autoxide_kernel::http::Headers;
+use autoxide_kernel::tenancy::{OrgId, TenantContext};
+use autoxide_kernel::time::Timestamp;
+use uuid::Uuid;
+
+/// Most ids per call.
+pub const MAX_IDS: usize = 200;
+
+/// Reads parcels and takes connectors to carriers.
+// `#[async_trait]` (kernel re-export): Rust chưa gọi được `async fn` của trait qua `dyn Trait`.
+#[autoxide_kernel::async_trait]
+pub trait Shipping: Send + Sync {
+    /// Adds a carrier. Only while the server starts; an error when its [`name`](Carrier::name) is taken or not a name.
+    fn plug_carrier(&self, carrier: Arc<dyn Carrier>) -> Result<(), Error>;
+
+    /// The parcels of the orders `order_ids` (at most [`MAX_IDS`]), oldest first. Permissions are not looked at.
+    async fn parcels(
+        &self,
+        tenant: &TenantContext,
+        order_ids: &[Uuid],
+    ) -> Result<Vec<ParcelInfo>, Error>;
+}
+
+/// A parcel. No name, address or phone number: those are in the order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ParcelInfo {
+    pub id: Uuid,
+    pub number: String,
+    pub org_id: Uuid,
+    pub order_id: Uuid,
+    pub status: ParcelStatus,
+    pub carrier: Option<String>,
+    pub tracking_code: Option<String>,
+    pub currency: Currency,
+    /// Cash to collect, and what was reported as collected.
+    pub cash_minor: i64,
+    pub collected_minor: Option<i64>,
+    pub picked_up_at: Option<Timestamp>,
+    pub delivered_at: Option<Timestamp>,
+}
+
+/// Where a parcel is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ParcelStatus {
+    /// Packed or being packed; the shop still has it.
+    Waiting,
+    /// The buyer can fetch it at the shop.
+    Ready,
+    /// The carrier has it.
+    PickedUp,
+    /// On its way to the buyer.
+    InTransit,
+    Delivered,
+    /// An attempt to deliver failed; another may follow.
+    Failed,
+    /// On its way back to the shop.
+    Returning,
+    /// Back at the shop.
+    Returned,
+    Lost,
+    /// Never left.
+    Cancelled,
+}
+
+impl ParcelStatus {
+    /// Every status.
+    pub const ALL: [ParcelStatus; 10] = [
+        ParcelStatus::Waiting,
+        ParcelStatus::Ready,
+        ParcelStatus::PickedUp,
+        ParcelStatus::InTransit,
+        ParcelStatus::Delivered,
+        ParcelStatus::Failed,
+        ParcelStatus::Returning,
+        ParcelStatus::Returned,
+        ParcelStatus::Lost,
+        ParcelStatus::Cancelled,
+    ];
+
+    /// `waiting`, `ready`, `picked_up`, `in_transit`, `delivered`, `failed`, `returning`, `returned`, `lost` or `cancelled`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ParcelStatus::Waiting => "waiting",
+            ParcelStatus::Ready => "ready",
+            ParcelStatus::PickedUp => "picked_up",
+            ParcelStatus::InTransit => "in_transit",
+            ParcelStatus::Delivered => "delivered",
+            ParcelStatus::Failed => "failed",
+            ParcelStatus::Returning => "returning",
+            ParcelStatus::Returned => "returned",
+            ParcelStatus::Lost => "lost",
+            ParcelStatus::Cancelled => "cancelled",
+        }
+    }
+
+    /// Reads what [`as_str`](Self::as_str) wrote; `None`: something else.
+    pub fn parse(raw: &str) -> Option<Self> {
+        ParcelStatus::ALL.into_iter().find(|one| one.as_str() == raw)
+    }
+}
+
+/// A connector to a carrier.
+///
+/// Called outside any transaction. A call that may have reached the carrier without an answer is repeated with the same `parcel_id`: make that id
+/// the carrier's own idempotency reference, so that a parcel is never booked twice.
+///
+/// Errors: a validation error or a conflict of your own means the carrier says no, and is shown to staff as it is; anything else (no answer, a
+/// server error) means nobody knows, and the call is repeated later.
+#[autoxide_kernel::async_trait]
+pub trait Carrier: Send + Sync {
+    /// Its name, such as `ghn`: 1 to 32 lower-case letters, digits and `_`. Parcels keep it; never change it.
+    fn name(&self) -> &'static str;
+
+    /// Shown to buyers.
+    fn title(&self) -> &'static str;
+
+    /// Whether the shop `org_id` can send with it now (an account is set up).
+    async fn ready(&self, tenant: &TenantContext, org_id: OrgId) -> Result<bool, Error>;
+
+    /// What it costs to send `parcel`; `None`: this service does not go there. Buyers wait for the answer: be quick, it is given up after a few
+    /// seconds.
+    async fn quote(
+        &self,
+        tenant: &TenantContext,
+        parcel: QuoteRequest<'_>,
+    ) -> Result<Option<CarrierQuote>, Error>;
+
+    /// Books a parcel. The same `parcel_id` again: the same booking.
+    async fn book(
+        &self,
+        tenant: &TenantContext,
+        parcel: BookRequest<'_>,
+    ) -> Result<CarrierBooking, Error>;
+
+    /// Cancels a booking before the parcel is picked up. Also when you never answered [`book`](Self::book): the reference is then missing, so look
+    /// it up by `parcel_id`; nothing booked under it: `Ok`. Already cancelled: `Ok`. Already picked up: a conflict of your own.
+    async fn cancel(&self, tenant: &TenantContext, booking: BookingRef<'_>) -> Result<(), Error>;
+
+    /// The label to print. It is sent on to the person who asked and kept nowhere: it shows the name and address of the buyer.
+    async fn label(
+        &self,
+        tenant: &TenantContext,
+        booking: BookingRef<'_>,
+    ) -> Result<CarrierLabel, Error>;
+
+    /// Reads what the carrier sent to the address of the shop (`GET /api/v1/shipping/carriers`). **Check its signature first, on the raw body, in
+    /// constant time, with the secret of `tenant`, and answer an error when it is wrong:** the address alone proves nothing. Then answer the
+    /// updates in it; none is fine (a test message).
+    async fn read_webhook(
+        &self,
+        tenant: &TenantContext,
+        message: CarrierMessage<'_>,
+    ) -> Result<Vec<CarrierUpdate>, Error>;
+}
+
+/// The size of a parcel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct ParcelSize {
+    /// What it weighs; 0 when the shop does not know.
+    pub weight_grams: i64,
+    pub length_mm: Option<i32>,
+    pub width_mm: Option<i32>,
+    pub height_mm: Option<i32>,
+}
+
+/// Where the parcel is collected: the sender address of the shop. Its `Debug` output hides it.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ParcelSender {
+    pub name: String,
+    pub phone: String,
+    pub country: String,
+    pub province_code: String,
+    pub province_name: String,
+    pub commune_code: String,
+    pub commune_name: String,
+    pub line: String,
+}
+
+impl std::fmt::Debug for ParcelSender {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ParcelSender").finish_non_exhaustive()
+    }
+}
+
+/// What to price.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct QuoteRequest<'a> {
+    pub org_id: OrgId,
+    /// The service of the carrier the shop chose ([`BookRequest::service`]).
+    pub service: Option<&'a str>,
+    /// `None`: the shop did not say where it sends from.
+    pub from: Option<&'a ParcelSender>,
+    pub to_province_code: &'a str,
+    pub to_commune_code: Option<&'a str>,
+    pub size: ParcelSize,
+    pub currency: Currency,
+    /// What the goods cost.
+    pub goods_minor: i64,
+}
+
+/// What it costs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CarrierQuote {
+    /// What the buyer pays, tax included, in the currency asked for.
+    pub fee_minor: i64,
+    pub days: Option<(i32, i32)>,
+}
+
+impl CarrierQuote {
+    pub fn new(fee_minor: i64) -> Self {
+        CarrierQuote { fee_minor, days: None }
+    }
+
+    /// The buyer gets it in `fewest` to `most` days.
+    #[must_use]
+    pub fn within_days(mut self, fewest: i32, most: i32) -> Self {
+        self.days = Some((fewest, most));
+        self
+    }
+}
+
+/// A parcel to book. The name, phone number and address of the buyer are in `to`, for the delivery only: log none of it.
+#[derive(Clone, Copy)]
+#[non_exhaustive]
+pub struct BookRequest<'a> {
+    pub parcel_id: Uuid,
+    /// The number of the parcel, to print on it.
+    pub number: &'a str,
+    pub org_id: OrgId,
+    /// The code of the carrier's service, as the shop typed it in its way to deliver.
+    pub service: Option<&'a str>,
+    pub from: &'a ParcelSender,
+    pub to: &'a orders::api::ShipTo,
+    pub size: ParcelSize,
+    pub goods: &'a [ParcelGoods],
+    pub currency: Currency,
+    /// What the goods cost, for the declared value.
+    pub goods_minor: i64,
+    /// Cash to collect from the buyer; 0: none.
+    pub cash_minor: i64,
+}
+
+/// Something in a parcel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ParcelGoods {
+    pub sku: String,
+    pub name: String,
+    pub quantity: i64,
+}
+
+/// A booking the carrier accepted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CarrierBooking {
+    /// The code buyers follow the parcel with, 1 to 100 characters. Unique at the carrier.
+    pub tracking_code: String,
+    /// The carrier's own id when it is another one, at most 100 characters.
+    pub reference: Option<String>,
+}
+
+impl CarrierBooking {
+    pub fn new(tracking_code: impl Into<String>) -> Self {
+        CarrierBooking { tracking_code: tracking_code.into(), reference: None }
+    }
+
+    #[must_use]
+    pub fn with_reference(mut self, reference: impl Into<String>) -> Self {
+        self.reference = Some(reference.into());
+        self
+    }
+}
+
+/// Names a booking.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct BookingRef<'a> {
+    pub parcel_id: Uuid,
+    pub org_id: OrgId,
+    pub tracking_code: Option<&'a str>,
+    pub reference: Option<&'a str>,
+}
+
+/// A label.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CarrierLabel {
+    /// `application/pdf`, `image/png` or `text/plain` (a printer language).
+    pub content_type: &'static str,
+    pub content: Vec<u8>,
+}
+
+impl CarrierLabel {
+    pub fn new(content_type: &'static str, content: Vec<u8>) -> Self {
+        CarrierLabel { content_type, content }
+    }
+}
+
+impl std::fmt::Debug for CarrierLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CarrierLabel").field("bytes", &self.content.len()).finish_non_exhaustive()
+    }
+}
+
+/// A request that came to the address of the shop.
+#[derive(Clone, Copy)]
+#[non_exhaustive]
+pub struct CarrierMessage<'a> {
+    pub headers: &'a Headers,
+    /// The body as it came: a signature covers these bytes.
+    pub body: &'a [u8],
+}
+
+/// What the carrier says about a parcel. It may come twice, and in any order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CarrierUpdate {
+    /// Names this one message, 1 to 200 characters: the carrier's own id of it, or a hash of its content. The same id again changes nothing.
+    pub event_id: String,
+    pub tracking_code: String,
+    /// `None`: only the cash is told. [`Waiting`](ParcelStatus::Waiting) and [`Ready`](ParcelStatus::Ready) say nothing and are ignored.
+    pub status: Option<ParcelStatus>,
+    /// When it happened, not when it was sent: the day of a delivery decides its tax rates.
+    pub at: Timestamp,
+    /// Why a delivery failed: one of the reasons of `POST /api/v1/shipping/parcels/{id}/status`; anything else becomes `other`.
+    pub reason: Option<String>,
+    /// Name of a depot or an area, at most 200 characters. Buyers see it, so never a person or a phone number.
+    pub place: Option<String>,
+    /// The cash collected from the buyer so far.
+    pub collected_minor: Option<i64>,
+}
+
+impl CarrierUpdate {
+    pub fn new(
+        event_id: impl Into<String>,
+        tracking_code: impl Into<String>,
+        status: ParcelStatus,
+        at: Timestamp,
+    ) -> Self {
+        CarrierUpdate {
+            event_id: event_id.into(),
+            tracking_code: tracking_code.into(),
+            status: Some(status),
+            at,
+            reason: None,
+            place: None,
+            collected_minor: None,
+        }
+    }
+
+    /// The carrier only tells what it collected.
+    pub fn cash(
+        event_id: impl Into<String>,
+        tracking_code: impl Into<String>,
+        collected_minor: i64,
+        at: Timestamp,
+    ) -> Self {
+        CarrierUpdate {
+            event_id: event_id.into(),
+            tracking_code: tracking_code.into(),
+            status: None,
+            at,
+            reason: None,
+            place: None,
+            collected_minor: Some(collected_minor),
+        }
+    }
+
+    #[must_use]
+    pub fn because(mut self, reason: impl Into<String>) -> Self {
+        self.reason = Some(reason.into());
+        self
+    }
+
+    #[must_use]
+    pub fn at_place(mut self, place: impl Into<String>) -> Self {
+        self.place = Some(place.into());
+        self
+    }
+
+    #[must_use]
+    pub fn collected(mut self, minor: i64) -> Self {
+        self.collected_minor = Some(minor);
+        self
+    }
+}

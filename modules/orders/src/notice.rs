@@ -198,7 +198,7 @@ impl Job for TellNew {
     const KIND: &'static str = "orders.tell_new";
 }
 
-struct Teller {
+pub(crate) struct Teller {
     service: Arc<OrderService>,
     notifier: Option<Arc<dyn Notifier>>,
     mailer: Arc<dyn Mailer>,
@@ -210,7 +210,7 @@ struct Teller {
 pub(crate) fn start(
     context: &mut StartContext<'_>,
     service: &Arc<OrderService>,
-) -> Result<(), Error> {
+) -> Result<Arc<Teller>, Error> {
     let notifier = context.optional::<dyn Notifier>()?;
     if let Some(notifier) = &notifier {
         for kind in KINDS {
@@ -230,7 +230,8 @@ pub(crate) fn start(
     }
     context.subscribe(Subscription::new(SHORT_EVENT, teller.clone()))?;
     context.subscribe(Subscription::new(RETURN_EVENT, teller.clone()))?;
-    context.job(JobRegistration::new(TellNew::KIND, teller))
+    context.job(JobRegistration::new(TellNew::KIND, teller.clone()))?;
+    Ok(teller)
 }
 
 /// ID ở `after` của một event kể trước và sau.
@@ -261,6 +262,10 @@ impl EventHandler for Teller {
         let Some((_, kind, mail)) = STEPS.iter().find(|(name, ..)| *name == event.name) else {
             return Ok(());
         };
+        // Hàng người mua tự tới lấy thì không có vận chuyển nào để báo.
+        if event.name == "orders.order_shipped" && order.pickup {
+            return Ok(());
+        }
         self.tell_buyer(tenant, &order, *kind, *mail, &id.to_string()).await
     }
 }
@@ -323,7 +328,7 @@ impl Teller {
     }
 
     /// Tài khoản thì thông báo, khách vãng lai có email thì thư. Không có đường nào thì thôi: họ vẫn mở được đơn bằng mã đã nhận lúc đặt.
-    async fn tell_buyer(
+    pub(crate) async fn tell_buyer(
         &self,
         tenant: &TenantContext,
         order: &Order,

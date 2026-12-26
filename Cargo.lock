@@ -4547,6 +4547,7 @@ dependencies = [
  "moderation",
  "orders",
  "serde_json",
+ "shipping",
  "tokio",
  "uuid",
 ]
@@ -4591,6 +4592,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
 dependencies = [
  "lazy_static",
+]
+
+[[package]]
+name = "shipping"
+version = "0.1.0"
+dependencies = [
+ "autoxide-address",
+ "autoxide-kernel",
+ "autoxide-notifications",
+ "autoxide-testkit",
+ "catalog",
+ "content",
+ "customers",
+ "hmac 0.13.0",
+ "inventory",
+ "modules-common",
+ "modules-money",
+ "orders",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

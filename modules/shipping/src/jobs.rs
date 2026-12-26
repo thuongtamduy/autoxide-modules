@@ -1,0 +1,247 @@
+//! Job của module. Lệnh nào cũng tự làm hết việc của nó; job chỉ dành cho lúc máy chủ dừng giữa chừng hay hãng không trả lời, và cho việc theo ngày.
+//!
+//! - `shipping.reconcile`: mười lăm phút một lần, cho từng khách: bước đang dở với đơn, vận đơn chưa đặt / chưa huỷ xong, tiền chưa ghi vào đơn, tin chưa làm theo.
+//! - `shipping.start_day`: so lại mọi kiện đang mở với đơn của nó, thử lại kiện đang vướng, báo hàng tới muộn, bỏ chữ tự do và tin cũ.
+//! - `shipping.work_updates`: ngay sau khi một file nhập được ghi.
+
+use std::sync::Arc;
+
+use autoxide_kernel::db::{Cond, Queries as _};
+use autoxide_kernel::error::Error;
+use autoxide_kernel::event::{Change, Delivered, EventHandler};
+use autoxide_kernel::job::{Job, JobContext, JobHandler, Schedule};
+use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::entity::{Cash, Parcel, Update, booking, cash_state, kind, update_state};
+use crate::events::{ParcelLate, ParcelSnapshot, parcel_subject};
+use crate::moves::{Right, STUCK, lock_parcel, next, save};
+use crate::service::{ShippingService, Who, day_of};
+use crate::steps::{is_over, status_of};
+
+pub(crate) const RECONCILE: &str = "shipping.reconcile";
+pub(crate) const START_DAY: &str = "shipping.start_day";
+const BATCH: u64 = 100;
+
+/// Làm theo các tin một file nhập vừa ghi.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct WorkUpdates {}
+
+impl Job for WorkUpdates {
+    const KIND: &'static str = "shipping.work_updates";
+}
+
+pub(crate) fn schedules() -> [Schedule; 2] {
+    [
+        Schedule::new(RECONCILE, RECONCILE, std::time::Duration::from_secs(900)).for_each_tenant(),
+        // Buổi sáng, vì tin "hàng tới muộn" đi từ đây.
+        Schedule::daily(START_DAY, START_DAY, "08:10", "Asia/Ho_Chi_Minh")
+            .for_each_tenant()
+            .spread_over(std::time::Duration::from_secs(1800)),
+    ]
+}
+
+/// Một việc hỏng không chặn việc của kiện khác: ghi log, lượt sau làm lại.
+fn later(result: Result<(), Error>, id: Uuid) {
+    if let Err(error) = result {
+        tracing::warn!(code = error.code(), %id, "unfinished work of a parcel is tried again later");
+    }
+}
+
+impl ShippingService {
+    /// ID các kiện hợp với `wanted`, từng mẻ theo ID: việc không bao giờ xong được không được đứng chắn việc của kiện sau.
+    async fn parcels_after(
+        &self,
+        tenant: &TenantContext,
+        after: Uuid,
+        wanted: impl Fn() -> Cond<Parcel>,
+    ) -> Result<Vec<(Uuid, Uuid)>, Error> {
+        let read = tenant.db().read_latest();
+        let find = read.find::<Parcel>().filter(wanted()).filter(Parcel::ID.gt(after));
+        let find = find.order_asc(Parcel::ID).select((Parcel::ID, Parcel::ORDER_ID));
+        find.limit(BATCH).all().await
+    }
+
+    /// Làm tiếp mọi việc còn dở của khách.
+    pub(crate) async fn reconcile(&self, tenant: &TenantContext) -> Result<(), Error> {
+        let old = Timestamp::now() - STUCK;
+        let mut after = Uuid::nil();
+        loop {
+            let stuck = || Cond::all().with(Parcel::DOING_AT.lte(Some(old)));
+            let rows = self.parcels_after(tenant, after, stuck).await?;
+            let Some((last, _)) = rows.last() else { break };
+            after = *last;
+            for (id, _) in rows {
+                later(self.finish(tenant, id).await.map(drop), id);
+            }
+        }
+        after = Uuid::nil();
+        loop {
+            let open = || {
+                let states = [booking::TO_BOOK, booking::TO_CANCEL].map(str::to_owned);
+                Cond::all().with(Parcel::BOOKING.is_in(states)).with(Parcel::BOOKING_AT.lte(old))
+            };
+            let rows = self.parcels_after(tenant, after, open).await?;
+            let Some((last, _)) = rows.last() else { break };
+            after = *last;
+            for (id, _) in rows {
+                later(self.settle_booking(tenant, id).await, id);
+            }
+        }
+        self.record_all_cash(tenant, old).await?;
+        self.work_updates(tenant).await
+    }
+
+    async fn settle_booking(&self, tenant: &TenantContext, id: Uuid) -> Result<(), Error> {
+        let who = &Who::system();
+        self.book(tenant, who, id).await?;
+        self.unbook(tenant, who, id).await.map(drop)
+    }
+
+    async fn record_all_cash(&self, tenant: &TenantContext, old: Timestamp) -> Result<(), Error> {
+        let mut after = Uuid::nil();
+        loop {
+            let read = tenant.db().read_latest();
+            let find = read.find::<Cash>();
+            let find = find.filter(Cash::STATE.eq(cash_state::TO_RECORD.to_owned()));
+            let find = find.filter(Cash::UPDATED_AT.lte(old)).filter(Cash::ID.gt(after));
+            let rows = find.order_asc(Cash::ID).limit(BATCH).all().await?;
+            let Some(last) = rows.last() else { return Ok(()) };
+            after = last.id;
+            for row in rows {
+                later(self.post_cash(tenant, row.id).await.map(drop), row.parcel_id);
+            }
+        }
+    }
+
+    /// Làm theo mọi tin còn chờ, theo thứ tự nhận.
+    pub(crate) async fn work_updates(&self, tenant: &TenantContext) -> Result<(), Error> {
+        let mut after = Uuid::nil();
+        loop {
+            let read = tenant.db().read_latest();
+            let find = read.find::<Update>();
+            let find = find.filter(Update::STATE.eq(update_state::WAITING.to_owned()));
+            let find = find.filter(Update::ID.gt(after));
+            let rows = find.order_asc(Update::ID).limit(BATCH).all().await?;
+            let Some(last) = rows.last() else { return Ok(()) };
+            after = last.id;
+            for row in rows {
+                later(self.work_on(tenant, row.id).await, row.id);
+            }
+        }
+    }
+
+    /// So mọi kiện đang mở với đơn của nó. `retry`: cũng thử lại kiện đang vướng.
+    pub(crate) async fn compare_all(
+        &self,
+        tenant: &TenantContext,
+        retry: bool,
+    ) -> Result<(), Error> {
+        let mut after = Uuid::nil();
+        loop {
+            let open = || {
+                let vexed = Parcel::PROBLEM.is_not_null();
+                Cond::any().with(Parcel::CLOSED_AT.is_null()).with(vexed)
+            };
+            let rows = self.parcels_after(tenant, after, open).await?;
+            let Some((last, _)) = rows.last() else { return Ok(()) };
+            after = *last;
+            for (id, order) in rows {
+                later(self.follow_order(tenant, order).await, id);
+                if retry {
+                    let who = &Who::system();
+                    match self.retry(tenant, who, Right::System, id).await {
+                        // Vẫn vướng: mã của nó đã ghi ở kiện.
+                        Err(error) if crate::errors::is_refusal(&error) => {}
+                        other => later(other.map(drop), id),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Kiện quá ngày đã hứa: ghi event một lần cho mỗi ngày hứa, để người mua và cửa hàng được báo.
+    async fn tell_late(&self, tenant: &TenantContext) -> Result<(), Error> {
+        let today = day_of(Timestamp::now());
+        let mut after = Uuid::nil();
+        loop {
+            let late = || {
+                Cond::all()
+                    .with(Parcel::CLOSED_AT.is_null())
+                    .with(Parcel::KIND.ne(kind::PICKUP.to_owned()))
+                    .with(Parcel::EXPECTED_TO.lt(Some(today)))
+            };
+            let rows = self.parcels_after(tenant, after, late).await?;
+            let Some((last, _)) = rows.last() else { return Ok(()) };
+            after = *last;
+            for (id, _) in rows {
+                later(self.mark_late(tenant, id).await, id);
+            }
+        }
+    }
+
+    async fn mark_late(&self, tenant: &TenantContext, id: Uuid) -> Result<(), Error> {
+        let who = &Who::system();
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let before = lock_parcel(&transaction, id).await?;
+            use crate::api::ParcelStatus as Status;
+            let coming = [Status::Waiting, Status::PickedUp, Status::InTransit, Status::Failed];
+            let told = before.late_told == before.expected_to;
+            if told || is_over(&before) || !coming.contains(&status_of(&before)) {
+                return Ok(());
+            }
+            let after = Parcel { late_told: before.expected_to, ..next(&before) };
+            save(&transaction, &after).await?;
+            let change = Change::updated(ParcelSnapshot::of(&before), ParcelSnapshot::of(&after));
+            let event = ParcelLate(change);
+            let subject = parcel_subject(id);
+            self.outbox.record(&transaction, tenant, who.actor, subject, &event).await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await
+    }
+}
+
+pub(crate) struct Reconcile(pub(crate) Arc<ShippingService>);
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for Reconcile {
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        let Some(tenant) = &job.tenant else { return Ok(()) };
+        self.0.reconcile(tenant).await
+    }
+}
+
+/// Khách vừa nhận dữ liệu của khách khác (tách, gộp): job chờ không sang cùng, và event của đơn có thể đã bị lỡ.
+#[autoxide_kernel::async_trait]
+impl EventHandler for Reconcile {
+    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
+        self.0.reconcile(&event.tenant).await?;
+        self.0.compare_all(&event.tenant, false).await
+    }
+}
+
+pub(crate) struct Import(pub(crate) Arc<ShippingService>);
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for Import {
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        let Some(tenant) = &job.tenant else { return Ok(()) };
+        self.0.work_updates(tenant).await
+    }
+}
+
+pub(crate) struct StartDay(pub(crate) Arc<ShippingService>);
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for StartDay {
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        let Some(tenant) = &job.tenant else { return Ok(()) };
+        self.0.compare_all(tenant, true).await?;
+        self.0.tell_late(tenant).await?;
+        crate::people::forget_due(tenant).await
+    }
+}

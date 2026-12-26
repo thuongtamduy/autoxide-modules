@@ -283,6 +283,9 @@ pub(crate) struct ShippingOptionResponse {
     fee_minor: i64,
     /// `true`: the buyer fetches the goods; no address is needed.
     pickup: bool,
+    /// Within how many days the buyer gets the goods, fewest and most; `null`: not said.
+    min_days: Option<i32>,
+    max_days: Option<i32>,
 }
 
 /// What the order would be.
@@ -353,6 +356,8 @@ impl QuoteResponse {
                     name: rate.name,
                     fee_minor: rate.fee_minor,
                     pickup: rate.pickup,
+                    min_days: rate.days.map(|(fewest, _)| fewest),
+                    max_days: rate.days.map(|(_, most)| most),
                 })
                 .collect(),
             discounts: quote

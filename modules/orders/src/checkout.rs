@@ -638,6 +638,11 @@ fn rows(
             .as_ref()
             .map(|rate| rate.name.clone())
             .unwrap_or_default(),
+        shipping_code: purchase
+            .shipping
+            .as_ref()
+            .map(|rate| rate.code.clone())
+            .filter(|code| code.len() <= 100),
         pickup: purchase.shipping.as_ref().is_some_and(|rate| rate.pickup),
         confirmed_age: purchase.min_age,
         return_days: purchase.shop.return_days,
@@ -654,6 +659,7 @@ fn rows(
         placed_at: None,
         confirmed_at: None,
         shipped_at: None,
+        left_at: None,
         delivered_at: None,
         delivery_recorded_at: None,
         completed_at: None,

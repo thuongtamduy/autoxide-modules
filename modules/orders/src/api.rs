@@ -25,8 +25,10 @@ use autoxide_kernel::access::{Risk, ScopedPermission};
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
+use autoxide_kernel::mail::MailTemplate;
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
-use autoxide_kernel::time::{Date, Timestamp};
+use autoxide_kernel::time::{Date, Duration, Timestamp};
+use autoxide_notifications::api::NotificationKind;
 use uuid::Uuid;
 
 /// Most ids per call.
@@ -39,6 +41,9 @@ pub const BACKDATE: ScopedPermission = ScopedPermission::new(
     "Record a delivery more than 7 days after it happened: its day decides the tax rates and the tax period.",
 )
 .with_risk(Risk::Money);
+
+/// How late a person may record a delivery without [`BACKDATE`].
+pub const BACKDATE_AFTER: Duration = Duration::from_days(7);
 
 /// Reads orders, moves them along, and takes the plugs of other modules.
 // `#[async_trait]` (kernel re-export): Rust chưa gọi được `async fn` của trait qua `dyn Trait`.
@@ -99,6 +104,36 @@ pub trait Orders: Send + Sync {
         actor: Actor,
         order_id: Uuid,
         restock: bool,
+    ) -> Result<(), Error>;
+
+    /// The order a buyer may see: their own when signed in, or the one its number and key open. Anything else, also an order of somebody else, is
+    /// `orders.order_not_found`. Limit how often a stranger may ask before you call it.
+    async fn order_of_buyer(
+        &self,
+        tenant: &TenantContext,
+        proof: BuyerProof<'_>,
+    ) -> Result<OrderInfo, Error>;
+
+    /// Records cash a carrier or a courier collected from the buyer for this order, as money paid on delivery. Nothing is held: it only says that
+    /// the buyer paid. Safe to repeat with the same `key`; answers the id of the payment.
+    ///
+    /// Errors: `orders.more_than_due` (more than the buyer still owes, for example because staff already recorded the same cash),
+    /// `orders.payment_conflict` (the key was used for another amount, or the currency differs).
+    async fn collected(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        order_id: Uuid,
+        cash: CollectedCash<'_>,
+    ) -> Result<Uuid, Error>;
+
+    /// Tells the buyer of an order something about it: a notification when they have an account, a mail otherwise. Who they are stays in this
+    /// module. Both texts get `{number}`. Never inside a transaction. The same key again: nothing more is sent.
+    async fn tell_buyer(
+        &self,
+        tenant: &TenantContext,
+        order_id: Uuid,
+        message: BuyerMessage<'_>,
     ) -> Result<(), Error>;
 
     /// Adds a payment gateway. Only while the server starts; an error when its [`name`](Payments::name) is taken or not a name.
@@ -235,6 +270,12 @@ pub enum RefundOutcome {
 /// Works out delivery fees.
 #[autoxide_kernel::async_trait]
 pub trait ShippingRates: Send + Sync {
+    /// Whether the shop `org_id` set up ways to deliver in this module; until it does, the fee table of `orders` stays in use, so adding the
+    /// module to a running shop changes nothing by itself.
+    async fn ready(&self, _tenant: &TenantContext, _org_id: OrgId) -> Result<bool, Error> {
+        Ok(true)
+    }
+
     /// The ways to deliver `query`, cheapest or best first; empty: it cannot be delivered there. Asked again when the order is placed, with the
     /// same answer expected for the same goods and place.
     async fn rates(
@@ -269,16 +310,25 @@ pub struct ShippingRate {
     pub fee_minor: i64,
     /// The buyer fetches it: no address is needed.
     pub pickup: bool,
+    /// Within how many days the buyer gets the goods, fewest and most; `None`: not said. Shown before they order.
+    pub days: Option<(i32, i32)>,
 }
 
 impl ShippingRate {
     pub fn new(code: impl Into<String>, name: impl Into<String>, fee_minor: i64) -> Self {
-        ShippingRate { code: code.into(), name: name.into(), fee_minor, pickup: false }
+        ShippingRate { code: code.into(), name: name.into(), fee_minor, pickup: false, days: None }
     }
 
     #[must_use]
     pub fn pickup(mut self) -> Self {
         self.pickup = true;
+        self
+    }
+
+    /// The buyer gets the goods in `fewest` to `most` days.
+    #[must_use]
+    pub fn within_days(mut self, fewest: i32, most: i32) -> Self {
+        self.days = Some((fewest, most));
         self
     }
 }
@@ -373,11 +423,71 @@ impl DiscountOffer {
 pub struct Parcel<'a> {
     pub carrier: Option<&'a str>,
     pub tracking_code: Option<&'a str>,
+    /// When the goods left the shop, for a carrier that says so late; `None`: now. Never before the order was placed nor in the future: such a
+    /// moment is moved to the nearest one that can be true.
+    pub left_at: Option<Timestamp>,
 }
 
 impl<'a> Parcel<'a> {
     pub fn new(carrier: Option<&'a str>, tracking_code: Option<&'a str>) -> Self {
-        Parcel { carrier, tracking_code }
+        Parcel { carrier, tracking_code, left_at: None }
+    }
+
+    #[must_use]
+    pub fn left_at(mut self, at: Timestamp) -> Self {
+        self.left_at = Some(at);
+        self
+    }
+}
+
+/// How a buyer shows that an order is theirs.
+#[derive(Clone, Copy)]
+#[non_exhaustive]
+pub enum BuyerProof<'a> {
+    /// The signed-in person themselves: take the id from their own session, never from the request.
+    Account { user_id: Uuid, order_id: Uuid },
+    /// The number of the order and the key its buyer got.
+    Key { number: &'a str, access_key: &'a str },
+}
+
+/// Cash collected for an order.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct CollectedCash<'a> {
+    /// Your own key of this collection, 1 to 100 letters, digits, `-`, `_`, `.` and `:`.
+    pub key: &'a str,
+    pub amount_minor: i64,
+    pub currency: Currency,
+    /// Shown to staff next to the payment, at most 500 characters.
+    pub note: Option<&'a str>,
+}
+
+impl<'a> CollectedCash<'a> {
+    pub fn new(key: &'a str, amount_minor: i64, currency: Currency) -> Self {
+        CollectedCash { key, amount_minor, currency, note: None }
+    }
+
+    #[must_use]
+    pub fn with_note(mut self, note: &'a str) -> Self {
+        self.note = Some(note);
+        self
+    }
+}
+
+/// What to tell the buyer of an order.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct BuyerMessage<'a> {
+    /// Declared by your module with `Notifier::declare`.
+    pub kind: NotificationKind,
+    pub mail: MailTemplate,
+    /// Names this one message among those of its kind.
+    pub key: &'a str,
+}
+
+impl<'a> BuyerMessage<'a> {
+    pub fn new(kind: NotificationKind, mail: MailTemplate, key: &'a str) -> Self {
+        BuyerMessage { kind, mail, key }
     }
 }
 
@@ -408,7 +518,17 @@ pub struct OrderInfo {
     pub taxed_on: Date,
     pub tax_final: bool,
     pub payment_method: String,
+    /// What the buyer still has to pay now.
+    pub due_minor: i64,
+    /// The way to deliver the buyer chose, by its name and its [`ShippingRate::code`]. No code: nothing has to be delivered, or the order is older
+    /// than this field; `manual`: staff typed the fee.
+    pub shipping_method: String,
+    pub shipping_code: Option<String>,
+    /// The buyer fetches the goods.
+    pub pickup: bool,
     pub placed_at: Timestamp,
+    /// When the goods left the shop.
+    pub shipped_at: Option<Timestamp>,
     /// When the buyer got the goods, not when somebody recorded it.
     pub delivered_at: Option<Timestamp>,
     pub ship_to: Option<ShipTo>,
@@ -463,6 +583,12 @@ impl std::fmt::Debug for OrderInfo {
             .field("number", &self.number)
             .field("status", &self.status)
             .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for BuyerProof<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BuyerProof").finish_non_exhaustive()
     }
 }
 

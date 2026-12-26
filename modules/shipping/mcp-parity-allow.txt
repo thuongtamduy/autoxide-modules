@@ -1,0 +1,6 @@
+# Chỗ lệch có chủ đích giữa REST và tool MCP (luật `mcp-parity` của `cargo autoxide check`). Dòng: `rest-only <METHOD> <đường dẫn> # lý do`
+# hay `permission <tool> # lý do`. Có tool rồi thì xoá dòng.
+
+# Cố ý không có tool (`docs/DECISIONS.md`).
+rest-only GET /api/v1/shipping/me/orders/{order_id} # việc của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
+rest-only GET /api/v1/shipping/parcels/{id}/label # file nhãn có tên, số điện thoại, địa chỉ người mua: không đi qua hội thoại của agent, bản sao ở đó không lệnh xoá nào chạm tới

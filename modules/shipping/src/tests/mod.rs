@@ -1,0 +1,27 @@
+//! Test của module, trên database `TEST_DATABASE_URL` chọn: không đặt là SQLite, URL `postgres://…` là PostgreSQL. Chạy trên cả hai: `./check.sh` làm việc đó.
+//!
+//! `TestApp` dựng module như server cùng `content`, `catalog`, `customers`, `inventory`, `orders` THẬT; chỉ danh mục hành chính, hộp thư, hộp thông báo và hãng vận chuyển
+//! ([`carrier::FakeCarrier`]) là giả. Mọi thứ đi qua REST, MCP và trait thật. [`kit::audit`] đối chiếu mọi kiện với đơn, kho và tiền; gọi nó ở cuối mọi kịch bản.
+
+mod buyers;
+mod carrier;
+mod cash;
+mod fees;
+mod files;
+mod following;
+mod hooks;
+mod interrupted;
+mod isolation;
+pub(crate) mod kit;
+mod moderation;
+mod notices;
+mod overview;
+mod parcels;
+mod people;
+mod races;
+mod relocation;
+mod settings;
+mod tables;
+mod tools;
+
+use kit::*;

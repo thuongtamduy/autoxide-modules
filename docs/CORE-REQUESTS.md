@@ -65,7 +65,7 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Cần gì:** đưa `unstable::content` (`ContentKind`, `ContentField`, `ContentSource`, `ContentRecord`, `ContentText`, `Want`, `ContentChecker`, `Verdict`…, và `Contents` cho bộ quét), `Manifest::unstable(…).content`, cùng `TestApp::undeclared_content`,
   `unloaded_content` ra hạng ổn định.
 - **Vì sao chung:** luật "sáu thứ" bắt mọi module khai, nên mọi module phải bật feature `unstable` cho mã chạy thật; khi đó trình biên dịch không còn chặn thứ thử nghiệm nào khác. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** cả tám module (ngay); mọi module sau.
+- **Module dùng:** cả chín module (ngay); mọi module sau.
 - **Tạm thời trong module:** dùng bản thử nghiệm, chỉ phần này (`DECISIONS.md`, mục Cách làm).
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
@@ -73,7 +73,7 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 - **Cần gì:** `StartContext::later_contributions` (hay một cách tương đương) vào `xtask/stable-surface.txt`: module nền đọc phần góp của module đứng sau nó.
 - **Vì sao chung:** module nền nào có chỗ cắm cho module sau cũng cần; không có khái niệm ngành; không đụng database.
-- **Module dùng:** `orders` (ngay: cổng thanh toán, phí giao, giảm giá); `finance`, `shipping` (sau).
+- **Module dùng:** `orders` (ngay: cổng thanh toán, phí giao, giảm giá); `shipping` (ngay: hãng vận chuyển); `finance` (sau).
 - **Tạm thời trong module:** `orders::api::Orders` có ba hàm `plug_…` để module sau gọi trong `start` của nó, giữ trong `plugs.rs`.
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
@@ -83,6 +83,22 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Vì sao chung:** khoá phiên của khách chưa đăng nhập (giỏ hàng, bản nháp form, khảo sát) hợp lẽ nhất là một header; không thuộc ngành nào.
 - **Module dùng:** `orders` (ngay: khoá giỏ); `promotions` (sau).
 - **Tạm thời trong module:** khoá giỏ và mã mở đơn đi trong thân request, nên các lệnh ĐỌC giỏ, đọc đơn của khách vãng lai là `POST`.
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
+### Nhận webhook của nhà cung cấp ngoài, trong phần ổn định
+
+- **Cần gì:** đưa khung nhận tin của `unstable::provider` (địa chỉ theo khách, thân thô, kiểm chữ ký, theo khách qua lượt tách / gộp) ra hạng ổn định, kèm chỗ để bên nhận tự chọn thân trả lời.
+- **Vì sao chung:** hãng vận chuyển, cổng thanh toán, hoá đơn điện tử, mạng xã hội đều gửi tin tới theo cùng cách; không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `shipping` (ngay); module cổng thanh toán, `finance` (sau).
+- **Tạm thời trong module:** `webhooks.rs` dựng địa chỉ bằng `link_token` + mã dẫn xuất từ `SecretKey`, tìm khách bằng `TenantDirectory::link_tenants`; bộ nối kiểm chữ ký.
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
+### Module tự tạo file trong `files`
+
+- **Cần gì:** một hàm ở `autoxide_files::api::Files` để module lưu byte nó có sẵn thành file (tên, loại, nút, hạn tự xoá), không qua lượt tải lên của người dùng.
+- **Vì sao chung:** nhãn vận chuyển, hoá đơn PDF, ảnh do máy tạo; không thuộc ngành nào.
+- **Module dùng:** `shipping` (nhãn), `finance` (hoá đơn, sau).
+- **Tạm thời trong module:** xin nhãn ở hãng mỗi lần bấm và trả thẳng về, không lưu.
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
 ## Core đã có, module chưa dùng
