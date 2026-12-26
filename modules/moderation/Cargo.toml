@@ -12,10 +12,6 @@ publish.workspace = true
 [package.metadata.autoxide]
 module = "moderation"
 
-[features]
-# `api::testing` cho test của module khai trường. Chỉ bật ở `[dev-dependencies]`.
-testing = []
-
 [dependencies]
 # Chỉ dùng `api::Notifier` của module `notifications` (core), "nếu có": báo có thứ mới cần xem lại.
 autoxide-notifications.workspace = true

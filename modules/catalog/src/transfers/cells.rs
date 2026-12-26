@@ -1,5 +1,5 @@
-//! Ô CSV: ghi file xuất (chặn công thức bảng tính) và đọc ô của file nhập (gỡ dấu chặn, đọc số, đúng / sai, `mã|tên`). Đọc file CSV và gỡ
-//! dấu chặn ở đầu ô là việc của core (khung nhập của kernel); đây chỉ là chữ TRONG một ô.
+//! Ô của file nhập: gỡ dấu chặn công thức, đọc số, đúng / sai, `mã|tên`. Đọc file CSV và gỡ dấu chặn ở đầu ô là việc của core (khung nhập của
+//! kernel); đây chỉ là chữ TRONG một ô. Ô của file xuất: `modules_common::csv::exported`.
 
 use autoxide_kernel::error::FieldError;
 
@@ -20,27 +20,7 @@ fn runs(segment: &str) -> bool {
         .starts_with(TRIGGERS)
 }
 
-/// Ô mở đầu bằng tab hay CR (có thể sau các dấu `'`): bảng tính cũng coi là công thức.
-fn leads_with_tab(text: &str) -> bool {
-    text.trim_start_matches('\'').starts_with(['\t', '\r'])
-}
-
-/// Thêm `'` trước mọi đoạn chạy được. Khung nhập của core và [`unguard`] gỡ lại đúng các dấu này: xuất rồi nhập lại không đổi chữ.
-pub(super) fn guard(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    if leads_with_tab(text) {
-        out.push('\'');
-    }
-    for segment in text.split_inclusive(BREAKS) {
-        if runs(segment) {
-            out.push('\'');
-        }
-        out.push_str(segment);
-    }
-    out
-}
-
-/// Bỏ nốt các dấu `'` của [`guard`] mà khung nhập của core để lại: core chỉ gỡ MỘT dấu ở đầu ô, khi phần sau nó là công thức theo luật của core.
+/// Bỏ nốt các dấu `'` của `modules_common::csv::exported` mà khung nhập của core để lại: core chỉ gỡ MỘT dấu ở đầu ô, khi phần sau nó là công thức theo luật của core.
 pub(super) fn unguard(text: &str) -> String {
     let segments = text.split_inclusive(BREAKS).enumerate();
     let segments = segments.map(|(at, segment)| match segment.strip_prefix('\'') {
@@ -57,19 +37,6 @@ fn core_takes_off(rest: &str) -> bool {
     let bare = rest.trim_start_matches('\'');
     let blank = |c: char| c.is_whitespace() || matches!(c, '\u{200b}' | '\u{feff}');
     bare.trim_start_matches(blank).starts_with(TRIGGERS)
-}
-
-/// Một dòng CSV (RFC 4180, CRLF): mọi ô qua [`guard`] rồi đặt trong ngoặc kép.
-pub(super) fn line<S: AsRef<str>>(file: &mut String, cells: &[S]) {
-    for (index, cell) in cells.iter().enumerate() {
-        if index > 0 {
-            file.push(',');
-        }
-        file.push('"');
-        file.push_str(&guard(cell.as_ref()).replace('"', "\"\""));
-        file.push('"');
-    }
-    file.push_str("\r\n");
 }
 
 /// Excel đổi dãy số dài thành `4.00638E+12` khi lưu; nhận vào là mất mã.
@@ -145,39 +112,30 @@ impl Named {
 mod tests {
     use super::*;
 
+    // Dấu mà core thêm ở đầu ô lúc xuất thì chính core gỡ lúc nhập, nên ở đây không thấy dấu đó.
     #[test]
-    fn chan_cong_thuc_va_go_lai_duoc() {
-        for (raw, written) in [
-            ("=1+1", "'=1+1"),
-            ("+84901", "'+84901"),
-            ("-5", "'-5"),
-            ("@SUM(A1)", "'@SUM(A1)"),
-            ("\tx", "'\tx"),
-            ("\t=x", "'\t'=x"),
-            ("＝1", "'＝1"),
-            ("'=1", "''=1"),
-            ("'\tx", "''\tx"),
-            ("  \"=1", "'  \"=1"),
-            ("a;=1", "a;'=1"),
-            ("a\n  +1", "a\n'  +1"),
-            ("a=b - c", "a=b - c"),
-            ("'nháy đơn", "'nháy đơn"),
-            ("", ""),
+    fn go_dung_dau_chan_cua_file_xuat() {
+        for raw in [
+            "=1+1",
+            "+84901",
+            "-5",
+            "@SUM(A1)",
+            "＝1",
+            "'=1",
+            "\"=1",
+            "'\"=1",
+            "''=1",
+            "a;=1",
+            "a;'=1",
+            "a\n  +1",
+            "a\n'-b",
+            "a=b - c",
+            "'nháy đơn",
+            "x\t=1",
+            "",
         ] {
-            assert_eq!(guard(raw), written, "{raw:?}");
-            // Như khung nhập của core: gỡ một dấu ở đầu ô, cắt khoảng trắng.
-            let given = match written.strip_prefix('\'') {
-                Some(rest) if core_takes_off(rest) || leads_with_tab(rest) => rest,
-                _ => written,
-            };
-            // Chữ của sản phẩm luôn đã cắt khoảng trắng hai đầu, nên chỉ cần đúng tới đó.
-            if raw == raw.trim() {
-                assert_eq!(unguard(given.trim()), raw, "{written:?}");
-            }
+            assert_eq!(unguard(modules_common::csv::exported(raw).trim()), raw, "{raw:?}");
         }
-        let mut file = String::new();
-        line(&mut file, &["=a", "say \"hi\""]);
-        assert_eq!(file, "\"'=a\",\"say \"\"hi\"\"\"\r\n");
     }
 
     #[test]

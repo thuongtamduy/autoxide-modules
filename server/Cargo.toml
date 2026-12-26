@@ -22,10 +22,10 @@ menus = { path = "../modules/menus" }
 moderation = { path = "../modules/moderation" }
 
 [dev-dependencies]
-autoxide-testkit.workspace = true
+# `unstable` (chỉ test): đọc phần khai trường nội dung của mọi module.
+autoxide-testkit = { workspace = true, features = ["unstable"] }
 autoxide-files.workspace = true
-autoxide-kernel.workspace = true
-moderation = { path = "../modules/moderation", features = ["testing"] }
+autoxide-kernel = { workspace = true, features = ["unstable"] }
 serde_json.workspace = true
 tokio.workspace = true
 uuid.workspace = true

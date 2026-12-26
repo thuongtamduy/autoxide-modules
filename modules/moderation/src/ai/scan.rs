@@ -20,6 +20,7 @@ use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, JobQueue
 use autoxide_kernel::secret::sha256;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration as Span, Timestamp};
+use autoxide_kernel::unstable::content::ContentRecord;
 use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -27,11 +28,9 @@ use uuid::Uuid;
 use super::prompt::{Parts, Verdict};
 use super::provider::{Failure, Halt};
 use super::settings::{Asked, lock, same_settings, tomorrow};
-use crate::api::Record;
-use crate::check::load;
 use crate::entity::{AiCheck, AiSettings};
 use crate::ids;
-use crate::registry::Known;
+use crate::registry::{Known, is_not_enabled};
 use crate::service::ModerationService;
 
 /// Vừa lưu xong thì chờ chừng này: người ta hay lưu vài lần liền.
@@ -50,6 +49,8 @@ const TRIES: i32 = 3;
 const BROKEN_MAX: i32 = 10;
 /// Ảnh vừa tải lên còn chờ quét virus.
 const SCAN_WAIT: Span = Span::from_mins(5);
+/// Module của bản ghi tạm không có trong gói của khách.
+const AWAY: Span = Span::from_hours(24);
 const PAUSE_MAX_SECONDS: i64 = 3_600;
 /// Ảnh lớn hơn thế không gửi.
 const PICTURE_MAX: usize = 4 * 1024 * 1024;
@@ -126,7 +127,7 @@ struct Fresh {
 impl Fresh {
     fn of(
         settings: &AiSettings,
-        record: &Record,
+        record: &ContentRecord,
         parts: &Parts<'_>,
         row: Option<&AiCheck>,
     ) -> Self {
@@ -180,7 +181,7 @@ impl ModerationService {
         &self,
         tenant: &TenantContext,
         known: Known<'_>,
-        records: &HashMap<Uuid, Record>,
+        records: &HashMap<Uuid, ContentRecord>,
         rows: &HashMap<Uuid, AiCheck>,
     ) -> Result<(), Error> {
         let Some(settings) = self.ai_settings(tenant).await? else { return Ok(()) };
@@ -189,7 +190,8 @@ impl ModerationService {
         }
         let (mut wanted, mut waiting) = (Vec::new(), false);
         for record in records.values().filter(|record| record.public) {
-            let parts = Parts::of(known, record)?;
+            let sent = known.outside(record);
+            let parts = Parts::of(known, &sent)?;
             let row = rows.get(&record.id);
             let queued = queued(&settings, &parts);
             // Đã chờ đúng nội dung này rồi (hay AI đang xem nó): event lặp lại không đẩy lùi, không bỏ lượt gọi đang chạy, không xoá số lần hỏng.
@@ -249,7 +251,7 @@ impl ModerationService {
     pub(crate) async fn follow_moves(
         &self,
         tenant: &TenantContext,
-        records: &HashMap<Uuid, Record>,
+        records: &HashMap<Uuid, ContentRecord>,
         rows: &HashMap<Uuid, AiCheck>,
     ) -> Result<(), Error> {
         let moved = records.values().filter_map(|record| {
@@ -323,11 +325,19 @@ impl ModerationService {
             return self.drop_row(tenant, &row).await;
         };
         let Some(mut row) = self.claim(tenant, row).await? else { return Ok(Then::Next) };
-        let records = load(tenant, known, &[row.record_id]).await?;
+        let records = match known.load(tenant, &[row.record_id]).await {
+            // Gói của khách tạm không có module đó: giữ kết luận đã có, mai xem lại.
+            Err(error) if is_not_enabled(&error) => {
+                self.give_back(tenant, &row, Timestamp::now() + AWAY).await?;
+                return Ok(Then::Next);
+            }
+            records => records?,
+        };
         let Some(record) = records.get(&row.record_id) else {
             return self.drop_row(tenant, &row).await;
         };
-        let parts = Parts::of(known, record)?;
+        let sent = known.outside(record);
+        let parts = Parts::of(known, &sent)?;
         let fresh = Fresh::of(settings, record, &parts, Some(&row));
         // Ghi lại đúng nội dung ĐANG xem, có thể mới hơn lúc xếp hàng: event so với nó. Không có gì phải xem thì để trống, như sau khi ghi kết quả,
         // để từ đây mọi thay đổi đều xếp hàng lại được.
@@ -583,7 +593,7 @@ impl ModerationService {
         &self,
         tenant: &TenantContext,
         known: Known<'_>,
-        record: &Record,
+        record: &ContentRecord,
         parts: &Parts<'_>,
         last: bool,
     ) -> Result<Vec<(usize, String, Vec<u8>)>, NotYet> {
@@ -644,7 +654,7 @@ impl ModerationService {
             let Some(last) = rows.last() else { return Ok(()) };
             after = last.id;
             let ids: Vec<Uuid> = rows.iter().map(|row| row.record_id).collect();
-            let there = load(tenant, known, &ids).await?;
+            let there = known.load(tenant, &ids).await?;
             rows.retain(|row| !there.contains_key(&row.record_id));
             if rows.is_empty() {
                 continue;

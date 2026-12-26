@@ -32,7 +32,7 @@ Mọi module phải phủ sáu thứ dưới, hay ghi lý do "không cần" ở 
 | Thứ | Module phải có | Áp dụng |
 | --- | --- | --- |
 | MCP | Việc làm được qua REST có tool cùng permission, cùng service | đang áp dụng |
-| AI | Mọi trường người dùng nhập được khai cách quét (`modules/<module>/src/moderation.rs`; cách khai ở mục Module `moderation`) | đang áp dụng |
+| AI | Mọi trường người dùng nhập được khai cách đọc với core (`unstable::content`, ở `modules/<module>/src/moderation.rs`; cách khai ở mục Module `moderation`) | đang áp dụng |
 | Thông báo | Việc quan trọng tự xảy ra hay cần người xử lý thì báo đúng người có quyền, qua module `notifications` của core; "nếu có", không bắt cài | ngay với module mới; làm bù cho module đã xong |
 | Nhập / xuất file | Dữ liệu chính nhập được bằng file (chạy thử, lỗi theo dòng) và xuất ra được, đúng quyền | ngay với module mới; làm bù cho module đã xong |
 | Tìm kiếm chung | Khai thứ tìm được: tên, địa chỉ mở, quyền xem | từ khi có cách khai chung |
@@ -42,7 +42,17 @@ Mọi module phải phủ sáu thứ dưới, hay ghi lý do "không cần" ở 
 thì phần AI nằm yên và module vẫn chạy đủ; bật và gắn khoá là dùng được ngay, cả với dữ liệu đã có, không phải viết thêm code. Có test cho cả hai trạng thái. (chủ dự án, 24/12/2026)
 
 Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. Bảng có / không cần / chờ core của từng module ở `MODULES.md`. Tìm kiếm chung (`FinderSource`), số liệu tổng quan
-(`FigureSource`) và khung xuất (`Manifest::exporters`) có chỗ cắm ổn định từ core 0.6.0; cả năm module đã dùng thứ mình cần, chỗ nào chưa thì lý do ở `CORE-REQUESTS.md` hay mục của module.
+(`FigureSource`) và khung xuất (`Manifest::exporters`) có chỗ cắm ổn định của core; cả năm module đã dùng thứ mình cần, chỗ nào không thì lý do ở mục của module.
+
+**Xuất file qua khung của core** (`POST /api/v1/kernel/exports`, tool `kernel.create_export`; 26/12/2026): `catalog.products`, `catalog.categories`, `catalog.brands`, `content.entries`, `content.terms`, `moderation.keywords`.
+
+- Bộ lọc khai bằng `ExportFilter`, nên REST và tool MCP nhận cùng tham số, core kiểm giá trị. Trong module, bộ lọc là điều kiện THÊM bên cạnh `principal.scope(…)`: đơn vị ngoài phạm vi hay ID lạ ra file không dòng nào, không phải lỗi. Mỗi
+  bộ lọc có test riêng, vì core chỉ thấy bộ lọc không được đọc, không thấy bộ lọc đọc rồi mà không áp. `moderation.keywords` không có bộ lọc: tối đa 500 dòng.
+- File nằm ở kho file 7 ngày, tối đa `AUTOXIDE_EXPORT_MAX_ROWS` dòng, chỉ người tạo tải được và phải còn đủ quyền như lúc tạo. Mỗi người ba lượt đang chờ hay đang chạy. Không có kho file (module `files` tắt) thì 503.
+- **Chặn công thức:** hướng dẫn của core bảo module đừng tự chặn. Core chỉ chặn ở ĐẦU ô, còn Excel tiếng Việt tách cột ở `;`, nên chữ sau dấu đó trong một ô vẫn chạy được. `modules_common::csv::exported` thêm phần còn thiếu, để core thêm
+  dấu đầu ô: ô trong file giống hệt cách xuất cũ, và nhập lại không đổi chữ.
+- Đã gỡ hẳn cách cũ, không giữ hai đường: `/catalog/exports…`, `GET /content/entries/export`, `GET /content/terms/export`, bốn tool `catalog.create_export`, `catalog.get_export`, `content.export_entries`, `content.export_terms`, event
+  `catalog.export_requested`. Giao diện phải đổi sang endpoint của core.
 
 **Khai tìm kiếm và số liệu** (AI quyết, 24/12/2026):
 
@@ -91,8 +101,10 @@ Khung của core đã ổn định; ba module đó chuyển sang khi có file qu
   (`migration_tests.rs`): schema phải đúng y bước trước, dòng và giá trị còn nguyên trừ thứ migration cố ý đổi. Bảng mới mà chưa có dữ liệu
   mẫu ở `fill` thì test đỏ. Lùi m0003 đưa mọi mục về nháp: bản trước không có bản đã đăng, để `published` thì nâng lại quản trị thấy
   "đang đăng" mà website 404 (chỉ sửa `down`, `up` và schema không đổi).
-- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`; không crate nào bật feature đó cho bản chạy thật.
-  Chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::config::ConfigSource` (đọc cấu hình giả),
+- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ MỘT chỗ: `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
+  của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả năm module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
+  thử nghiệm khác: người xem lại phải giữ. Nâng core thì đọc kỹ phần này trước.
+  Ngoài ra chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::storage::Storage` (kho file trong bộ nhớ), `unstable::config::ConfigSource` (đọc cấu hình giả),
   `unstable::access::StepUp` (người phải xác nhận lại đăng nhập), `unstable::access::PermissionHolders` (gửi thật qua `notifications`), `unstable::migration::Migrator` (lùi /
   nâng tay), `unstable::db::SqlQueries` (bảng không có record) và feature `unstable` của `autoxide-testkit` (xuất / xoá dữ liệu của một người). Chúng nằm trong
   khối `#[cfg(test)] mod … {}` (`content/src/support_tests.rs`…), dạng duy nhất luật `unstable-feature` của core nhận là mã test. Bỏ dấu tiếng Việt cho slug và tìm kiếm tự viết
@@ -281,7 +293,7 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
   Lý do của điều cuối: bản dịch nằm trong `locales/vi.json` của module, luật `i18n` của core chỉ đọc mã nguồn module (câu dời sang đây thì
   thiếu bản dịch mà không ai báo, còn bản dịch cũ bị báo thừa), và hai module đăng ký cùng mã với chữ khác nhau thì server không khởi động. Hàm ở
   đây trả kết quả, hoặc nhận sẵn lỗi của bên gọi.
-- **Đang có:** `slug` (ký tự, làm từ tiêu đề, đuôi `-2`), `csv` (đọc file CSV gửi trong request, ghi file có chặn công thức; câu lỗi ở module), `text` (bỏ dấu), `languages` (mã ngôn ngữ, đọc biến môi trường và cài đặt theo khách), `scope`
+- **Đang có:** `slug` (ký tự, làm từ tiêu đề, đuôi `-2`), `csv` (đọc file CSV gửi trong request, ghi file có chặn công thức, chữ cho một ô của khung xuất của core; câu lỗi ở module), `text` (bỏ dấu), `languages` (mã ngôn ngữ, đọc biến môi trường và cài đặt theo khách), `scope`
   (nút nhìn thấy được, 404 / 403 / nút khoá). `scope::Unit` gắn sẵn quyền ĐỌC của loại dữ liệu để chỗ gọi không truyền nhầm nó với quyền
   đang đòi. Module mới khai một hằng `Unit` rồi gọi thẳng; bốn module cũ giữ `scope.rs` mỏng để không phải sửa hơn một trăm chỗ gọi.
 - **Để nguyên vì khác luật, dù trông giống:**
@@ -298,7 +310,7 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
   | Ký tự ẩn bị cấm | Mỗi module một danh sách khác nhau |
   | Đọc form khi không có quyền đọc ở đâu cả | `engage.forms` trả 404, chỗ khác 403. Dùng `Unit::require_at` thay cho `scope::read` |
   | Đọc giấy tờ của `catalog` | Cũng 404 cả hai trường hợp, nhưng không hỏi quyền lần hai |
-  | File CSV | `catalog` đọc bằng khung nhập của core, chỉ giữ phần chữ trong ô (`transfers/cells.rs`, cùng luật chặn công thức); phần xuất của form `engage` có bản ghi riêng từ trước, gom vào `csv` khi có dịp sửa file đó |
+  | File CSV | `catalog` đọc bằng khung nhập của core, chỉ giữ phần chữ trong ô (`transfers/cells.rs`, gỡ đúng dấu mà `csv::exported` thêm); phần xuất của form `engage` có bản ghi riêng từ trước, gom vào `csv` khi có dịp sửa file đó |
   | Quyền `_own` | Điều kiện "của mình" của `content` và `catalog` khác nhau |
 
 - **Để nguyên vì chỉ một module có:** bộ nhớ đệm trong tiến trình (`menus/src/public_cache.rs`; `catalog/src/transfers/memory.rs` giữ kết quả của một lần nhập, không có
@@ -757,7 +769,7 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
   - **Người nhận:** người giữ `content.publish` với tới một nút có việc, mỗi người một tin dù bao nhiêu nút. Ai lúc hẹn không giữ `content.publish` (chỉ có `publish_own`) thì nhận tin riêng khi lịch của mình hỏng.
   - Vẫn báo khi gói của khách chỉ đọc. Tách khách: lượt báo đang chờ ở lại khách cũ.
   - **Trang quản trị phải có** `/content/reviews` và `/content/schedules?status=failed`.
-- **Nhập / xuất CSV** (`sheets.rs`, 24/12/2026): `GET /entries/export`, `POST /entries/import`, `GET /terms/export`, `POST /terms/import`, và bốn tool MCP.
+- **Nhập / xuất CSV** (`sheets.rs`, 24/12/2026): nhập bằng `POST /entries/import`, `POST /terms/import` và hai tool MCP; xuất bằng khung của core, exporter `content.entries`, `content.terms`.
   - Không dùng khung nhập của core (lý do và điều kiện chuyển sang: mục "Sáu thứ phủ đủ"). **Một transaction cho cả file,** tối đa 500 dòng và 10 MiB; có dòng sai thì không ghi gì, lỗi `lines.<dòng>.<cột>`, tối đa 100 lỗi. Chạy thử là ghi thật rồi bỏ.
   - **Khớp dòng:** bài và trang theo (loại, ngôn ngữ, slug); chuyên mục và thẻ theo khoá, mỗi ngôn ngữ một dòng. Khoá là slug ở ngôn ngữ mặc định; thứ chưa có tên ở ngôn ngữ đó thì `en:<slug>`, vì slug chỉ duy nhất trong một ngôn ngữ. Ô trống giữ nguyên, nên file không xoá được giá trị nào. Nhập lại cùng file không đổi gì, không có event.
   - File không đăng, không gỡ, không đổi slug đã có, không dời trang, không chuyển nút; mục mới luôn là nháp, cột `status` bị bỏ qua khi nhập. Dời chuyên mục bằng cột `parent` thì được. Dòng của cha được ghi trước dòng của con dù đứng đâu trong file; chia file thì cha phải ở cùng phần hay phần trước. Chữ của chuyên mục, thẻ và việc gắn chúng vào bài đang đăng có hiệu lực ngay, đúng quyền như REST.
@@ -765,9 +777,8 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
   - Mục của nhánh khác bị từ chối trước mọi so sánh, cùng một câu, để không đoán được nội dung; chuyên mục, thẻ, trang cha của nhánh khác báo y như không có.
   - `body` là JSON như REST, hay chữ thường (mỗi dòng một đoạn); cả hai qua đúng bộ kiểm thân bài. Ô chắc chắn quá trần, dòng quá số cột: từ chối trước khi dựng gì, vì dữ liệu dựng ra tốn bộ nhớ gấp nhiều lần chữ trong file. Bảng tính cắt ô ở 32.767 ký tự: ô JSON bị cắt thì dòng báo lỗi, ô chữ thường bị cắt thì không phát hiện được.
   - Nội dung do agent nhập mang nhãn `ai_generated`. Mỗi mục nhập phát đúng các event mà bộ quét nội dung nghe.
-  - **Xuất:** đọc từng lô 50 mục, tối đa 5.000 dòng và 8 MiB (tool MCP: 200 KiB), quá thì 409 `content.export_too_large`. File xuất quá 500 dòng thì chia nhỏ trước khi nhập lại. SEO, ảnh, tác giả, nhóm bản dịch không vào file.
-    Không chuyển sang khung xuất của core (`Manifest::exporters`): khung đó chưa nhận bộ lọc, mà xuất từng phần theo loại, ngôn ngữ, đơn vị, trạng thái, ngày là cách chia file cho vừa mức nhập 500 dòng.
-    Không khai thêm exporter cạnh đường này, để không có hai đường trùng nghĩa. Chuyển khi khung của core nhận bộ lọc.
+  - **Xuất** (26/12/2026; phần chung ở mục "Sáu thứ phủ đủ"): bộ lọc của bài và trang là loại, ngôn ngữ, trạng thái, đơn vị, ngày tạo (`created_from`, `created_to`: ngày UTC, tính cả hai đầu); của chuyên mục và thẻ là loại, đơn vị. Trang 50 mục, vì mỗi thân bài
+    có thể tới 512 KiB. Dòng theo thứ tự tạo, nên cha có thể đứng sau con khi đã dời: nhập cả file thì không sao, chia file quá 500 dòng thì để cha ở phần trước. SEO, ảnh, tác giả, nhóm bản dịch không vào file.
 
 ## Module `menus`
 
@@ -1876,11 +1887,9 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
 - **Chạy thử** ghi thật từng dòng rồi bỏ, trên dữ liệu đang có: không thấy dòng khác của file (hai dòng trùng SKU / mã vạch / tổ hợp tuỳ chọn chỉ
   lộ khi ghi thật). Sản phẩm mới: `name` ở dòng đầu, các dòng sau cùng `slug` và ngôn ngữ; dòng tạo một SKU bị lỗi thì các dòng sau
   của SKU đó không tạo gì (không sinh sản phẩm thiếu dữ liệu).
-- **Xuất** chạy nền, module tự giữ file (m0020): `POST /api/v1/catalog/exports`, cần `catalog.read`, chỉ thứ trong phạm vi đọc lúc job chạy. Chỉ
-  người tạo tải được, và lúc tải phải còn quyền đọc ở mọi nút có trong file. Giữ 24 giờ, mỗi người 5 lượt; tách / gộp khách không mang theo. Trần
-  100.000 dòng, 20 MiB. Sản phẩm chưa có biến thể nào không vào file.
-- **Chưa dùng khung xuất của core:** khung đó chưa nhận bộ lọc, mà xuất theo đơn vị, trạng thái, thương hiệu, danh mục (gồm danh mục con) vừa là thứ người dùng cần, vừa là cách chia file khi quá
-  100.000 dòng. Core có bộ lọc thì chuyển hẳn, không chạy hai đường (`CORE-REQUESTS.md`). (điều phối quyết, 24/12/2026)
+- **Xuất** (26/12/2026; phần chung ở mục "Sáu thứ phủ đủ"): exporter `catalog.products` (bộ lọc: đúng một đơn vị, trạng thái, thương hiệu, danh mục kèm danh mục con), `catalog.categories`, `catalog.brands` (đơn vị), cần `catalog.read`. Danh mục ra một
+  lượt, cha trước con, vì file nhập ghi từng dòng theo thứ tự; quá 100.000 danh mục thì báo lỗi. Sản phẩm chưa có biến thể nào không vào file. Migration m0028 bỏ hai bảng `catalog_export…` của cách cũ và job còn chờ của nó: file cũ (giữ một ngày) mất
+  khi nâng, người cần thì xuất lại.
 - **File xuất nhập lại được không đổi gì.** Sang khách khác: xoá cột `org_id`; giá trị tuỳ chọn không biến thể nào dùng, ảnh, trạng thái bán, giá so sánh không sang.
 - **Chặn công thức:** ô, và đoạn sau `;`, tab, xuống dòng trong ô, bắt đầu bằng `=`, `+`, `-`, `@` (cả dạng toàn chiều rộng) hay ô mở đầu bằng tab
   được thêm `'`; nhập thì gỡ đúng MỘT dấu đó: core gỡ dấu trước công thức theo luật của core, module gỡ phần luật của mình rộng hơn. Mã mà bảng tính đã đổi thành `4.00638E+12` bị từ chối.
@@ -1889,7 +1898,6 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
   file không tự tạo và không mang định nghĩa: sang khách khác phải tạo định nghĩa cùng mã trước.
 - **SEO:** bốn cột `meta_title`, `meta_description`, `canonical_url`, `noindex` theo ngôn ngữ, ở file sản phẩm và danh mục; canonical trỏ chính trang
   được lưu như REST (đi theo slug). Chữ mô tả ảnh, ảnh danh mục, logo thương hiệu không vào file.
-- **Tool MCP xuất:** `catalog.create_export`, `catalog.get_export` (kèm nội dung khi file tới 200 KiB), cùng quyền với REST.
 - Giá nâng cao (K5: giá hẹn giờ, giá cửa hàng, bảng giá) chưa có trong file: việc sau.
 - **Chưa làm, chờ sau:** importer chỉ cho giá (người có `catalog.prices.write` mà không có `catalog.write`); mở / ngừng bán qua file thì KHÔNG
   làm, việc đó ở màn quản trị.
@@ -2140,23 +2148,26 @@ Bộ quét nội dung: từ khoá (luôn chạy) và AI bằng khoá của cửa
 
 ### Ranh giới, ai phụ thuộc ai
 
-- `catalog`, `content`, `menus`, `engage` phụ thuộc `moderation::api` (trait `Source`), không ngược lại: `moderation` không biết module nào. Mỗi module ĐÓNG GÓP phần
-  khai của mình (`StartContext::contribute`, ổn định); `moderation` đọc các phần đã đóng góp trước nó, nên phải đăng ký CUỐI trong `server/src/main.rs`. Không cài nó thì
-  phần đóng góp không ai đọc và bốn module chạy như cũ.
-- Vì sao không để `moderation` công bố một trait cho module khác gọi: khi đó mỗi module phải tự nghe event và tự gọi, lỗi của bộ quét thành lỗi giao event của module đó.
+- Hợp đồng nằm ở core (`autoxide_kernel::unstable::content`, hướng dẫn `docs/guides/content-scanning.md` của core), thay trait `Source` trước đây của repo này (26/12/2026). Module khai trường và loại bản ghi trong manifest, đóng góp một `ContentSource`;
+  `moderation` đọc mọi module qua `Contents`. Không module nào phụ thuộc `moderation`, và nó đăng ký ở đâu trong server cũng được. Không cài nó thì phần khai không ai đọc và các module chạy như cũ.
+- Core giữ các luật chung, nên `moderation` không tự kiểm nữa: trường không khai thì nạp ra là lỗi, tên trường kiểu mật khẩu hay giấy tờ thì server không khởi động, chỉ thứ công khai được ra ngoài (`Contents::outside`), ai được xem bản ghi nào (`Contents::may_read`).
+- **Không quét loại có chủ hay có dữ liệu cá nhân** (AI quyết, 26/12/2026): core cũng khai phần của nó, trong đó tên file người ta tải lên là dữ liệu cá nhân có chủ. Quét thì phải ghi chủ của từng mục, xoá theo khi tài khoản bị xoá, và giữ đúng phần che
+  tên; đổi lại chỉ báo được tên file, mà ảnh thì đã được xem cùng bản ghi gắn nó. Tên đơn vị, nhóm của core thì quét từ khoá như mọi chữ khác. Quét loại có chủ là một quyết định riêng.
+- Không gọi `Contents::conclude`: module gốc chưa module nào làm gì với kết luận, gọi chỉ tốn thêm một lần nạp. Có module cần thì gọi sau khi ghi mục.
 - CHỈ cảnh báo: không đường nào từ `moderation` ghi được vào module khác.
 
 ### Cách khai một trường
 
 Trong `modules/<module>/src/moderation.rs`:
 
-- `FIELDS`: từng trường đầu vào, gọi tên như OpenAPI (`ProductTextRequest.name`), một trong ba: `Field::ai` (quét từ khoá, và AI khi cửa hàng bật),
-  `Field::keywords` (chỉ từ khoá, không bao giờ ra khỏi máy chủ), `Field::skip` kèm lý do.
-- `KINDS`: loại bản ghi, quyền đọc, địa chỉ API, tìm gì (`Topic`), event nào làm nó đổi hay mất.
-- `load`: nạp chữ (đã bỏ định dạng) và ảnh theo lô; `ids_after`: đi hết dữ liệu đã có. Ảnh phải là file đang GẮN vào bản ghi (`Attachments` của `files`), không thì bộ quét không
-  mở được. Khoá gắn là `<loại>:<id>`; module gắn dưới khoá khác thì dùng `Record::picture_held_by` (`content`: ảnh SEO, ảnh trong bài). `server/tests/moderation.rs` kiểm với `files` thật. Bản nháp và bản đang đăng của `content` cùng được nạp khi chúng khác nhau.
-- **Kiểm tự động:** `khai_du_moi_truong_nhap` ở mỗi module và `server/tests/moderation.rs` so phần khai với OpenAPI thật. Trường mới chưa khai, khai trường không còn, trường
-  khai quét mà `load` không nạp: đỏ, câu báo nêu tên trường và file phải sửa. Module MỚI chưa khai gì cũng đỏ (test của `server` đọc OpenAPI của chính `axm`).
+- `FIELDS`: từng trường đầu vào, gọi tên như OpenAPI (`ProductTextRequest.name`): `ContentField::outside` (quét từ khoá, và AI khi cửa hàng bật), `ContentField::here` (chỉ từ khoá, không bao giờ ra khỏi máy chủ), `ContentField::personal` (dữ liệu cá nhân: bộ
+  quét này không đọc), `ContentField::never` kèm lý do. Lý do và tên loại có bản dịch ở `locales/vi.json`, vì core hiện chúng ở `GET /kernel/modules`.
+- `KINDS`: loại bản ghi, quyền đọc, địa chỉ API, event nào làm nó đổi hay mất. **Mọi event làm bản ghi đổi giữa công khai và không** (mở bán, đăng, ẩn, thôi ẩn) phải có trong `changed_by`: thứ chưa công khai không được gửi cho AI, nên thiếu event lúc nó thành
+  công khai thì AI không bao giờ xem nó. `doi_cong_khai_thi_bo_quet_duoc_bao` ở `catalog` và `content` kiểm điều này. `topics` để trống là tìm hàng cấm, hạn chế (`moderation::api::GOODS`).
+- `load`: nạp chữ (đã bỏ định dạng) và ảnh theo lô; `ids_after`: đi hết dữ liệu đã có. Ảnh phải là file đang GẮN vào bản ghi (`Attachments` của `files`), không thì bộ quét không mở được. Khoá gắn là `<loại>:<id>`; module gắn dưới khoá khác thì dùng
+  `ContentRecord::picture_held_by` (`content`: ảnh SEO, ảnh trong bài). `server/tests/moderation.rs` kiểm với `files` thật. Bản nháp và bản đang đăng của `content` cùng được nạp khi chúng khác nhau.
+- **Kiểm tự động:** `khai_du_moi_truong_nhap` ở mỗi module và `server/tests/moderation.rs` so phần khai với OpenAPI thật (`TestApp::undeclared_content`), `nap_du_moi_truong_da_khai` kiểm trường nào khai đọc cũng nạp ra được (`TestApp::unloaded_content`). Module MỚI
+  chưa khai gì cũng đỏ (test của `server` đọc OpenAPI của chính `axm`).
 - Phải khai: chuỗi chữ tự do, ID file, và chỗ OpenAPI không nói bên trong có gì. Không phải khai: số, đúng / sai, ngày, ID bản ghi khác, danh sách giá trị cố định trong OpenAPI, trường
   `writeOnly`. Tham số địa chỉ không được lưu nên không tính.
 - **Không khai quét được** (server không khởi động): trường có tên kiểu mật khẩu, OTP, PIN, secret, token, thẻ, CVV, CCCD, CMND, hộ chiếu, danh tính. Trường email, số điện thoại,
@@ -2183,7 +2194,7 @@ Trong `modules/<module>/src/moderation.rs`:
   bỏ mọi mục của bản ghi không nạp ra được, để dấu băm không sống lâu hơn bản ghi). Người bấm gửi phiên bản đã đọc mà từ lúc đó có chỗ khớp mới thì bị 412.
 - **Không lưu chữ nào của bản ghi:** bảng chỉ có ID, nút, dấu băm. Tên, đoạn trích tính lại từ dữ liệu gốc mỗi lần đọc, nên gốc bị xoá hay người xem hết quyền là mất ngay, và bản sao
   lưu, nhật ký, event không có gì để lộ. Giá phải trả: đọc danh sách phải nạp bản ghi (theo lô), và một trang có thể ít mục hơn `limit`.
-- **Quyền:** `moderation.read` VÀ quyền đọc của loại bản ghi (`Kind::read`), cùng ở nút của nó; kiểm lại trên nút hiện tại của bản ghi, vì nó có thể vừa chuyển nút. Từ khoá, quét lại
+- **Quyền:** `moderation.read` VÀ quyền đọc của loại bản ghi (`ContentKind::read`), cùng ở nút của nó; kiểm lại trên nút hiện tại của bản ghi, vì nó có thể vừa chuyển nút. Từ khoá, quét lại
   toàn bộ: `moderation.manage` ở nút gốc.
 - ID của mục suy ra từ (loại, bản ghi), không sinh ngẫu nhiên: danh mục dùng chung được chép khi tách khách giữ nguyên ID, nên hai bên cùng mở mục cho nó; khác ID thì lượt
   gộp lại bị chặn vì trùng. Dấu băm là SHA-256 không khoá (khoá theo khách thì tách khách là mất mọi quyết định): ai đọc được database có thể thử đoán một dòng ngắn.
@@ -2225,12 +2236,12 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
   báo lỗi của nhà cung cấp chỉ đọc để xếp loại rồi bỏ, vì nó có thể nhắc lại khoá. Đổi nhà cung cấp thì phải nhập khoá mới.
 - **Quyền `moderation.ai`**, chỉ ở nút gốc, tách khỏi `moderation.manage`: người này tiêu tiền và quyết định gửi dữ liệu ra ngoài. Đặt và bật chỉ NGƯỜI làm được, chỉ qua REST: khoá đi qua một cuộc trò
   chuyện với AI là đã lộ. MCP xem, thử, tắt được.
-- **Gửi gì:** chỉ trường khai `Field::ai`, của bản ghi đang CÔNG KHAI (`Record::public`): hàng nháp, bài chưa đăng, phần sửa
-  chưa đăng của bài đang đăng (`Text::public`), hàng hay danh mục đang có lệnh ẩn không ra khỏi máy chủ. Che email và dãy từ 9 chữ số: chỉ GIẢM rủi ro,
+- **Gửi gì:** chỉ trường khai `ContentField::outside`, của bản ghi đang CÔNG KHAI (`ContentRecord::public`): hàng nháp, bài chưa đăng, phần sửa
+  chưa đăng của bài đang đăng (`ContentText::public`), hàng hay danh mục đang có lệnh ẩn không ra khỏi máy chủ. Che email và dãy từ 9 chữ số: chỉ GIẢM rủi ro,
   tên người, địa chỉ, ảnh có người trong chữ và ảnh công khai vẫn đi; không được coi là đã hết dữ liệu cá nhân. Tối đa 24.000 ký tự, 400
   dòng, 3 ảnh đầu, mỗi ảnh 4 MB (PNG, JPEG, WebP, GIF); phần quá trần AI không xem. Không gửi ID, giá, tên cửa hàng.
 - **Gợi ý lúc nhập** (`POST /catalog/products/group-suggestions`, tool `catalog.suggest_product_groups`; quyền sửa hàng): đặt ở `catalog` vì quyền là của `catalog`; phần tìm ở
-  `moderation`, qua trait `Advisor` mà `catalog` hỏi "nếu có". Từ khoá luôn trả lời; AI thêm vào khi cửa hàng bật phần chữ, hạn 8 giây, 10 lần mỗi phút mỗi người, tính vào trần của ngày. AI tắt, chậm,
+  `moderation`, qua `ContentChecker` của core mà `catalog` hỏi "nếu có". Từ khoá luôn trả lời; AI thêm vào khi cửa hàng bật phần chữ, hạn 8 giây, 10 lần mỗi phút mỗi người, tính vào trần của ngày. AI tắt, chậm,
   hỏng, hết lượt thì câu trả lời nói rõ (`ai`), không phải lỗi. Không lưu gì. Đây là chỗ duy nhất chữ CHƯA công khai được gửi, và chỉ khi có người bấm.
 - **Khi nào:** sau khi lưu 30 giây, bằng job riêng; chỉ phần chữ hay phần ảnh nào đổi so với lần AI xem trước (so dấu băm). Bật lên thì lượt quét lại xếp mọi dữ liệu đã có vào hàng chờ. Mỗi
   lượt gọi một bản ghi: chữ của món này không đổi được kết quả của món khác. Đổi model thì không tự hỏi lại thứ đã xem.

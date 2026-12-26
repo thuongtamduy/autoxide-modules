@@ -22,7 +22,6 @@ use crate::restrictions::clean::CLEAN as CLEAN_RESTRICTIONS;
 use crate::restrictions::entity::{Restriction, TargetKind};
 use crate::search::finder;
 use crate::search::refresh::RefreshLists;
-use crate::transfers::export::{ExpireExport, RunExport};
 use crate::versions::clean::CLEAN as CLEAN_VERSIONS;
 use crate::versions::job::KeepVersions;
 use crate::{PURGE_TRASH, categories, tree, versions};
@@ -87,8 +86,6 @@ pub(crate) fn relocation() -> Relocation {
         // Lệnh ẩn đi theo thứ bị ẩn, và được CHÉP khi danh mục dùng chung được chép: tách không làm hiện lại thứ nào. Theo thứ bị ẩn chứ không
         // theo nút, vì lệnh của một chi nhánh trên hàng chung phải ở lại cùng hàng đó. Nút trong các dòng ấy sửa lại sau (`FixAfter`).
         .by_record("catalog_restriction", "target_id")
-        // File xuất chờ tải: tạm, của người đã xuất ở khách cũ.
-        .ephemeral(&["catalog_export", "catalog_export_part"])
         .follow_jobs(SettleProduct::KIND, "product_id", "catalog_product")
         .follow_jobs(ReleaseDocumentFiles::KIND, "document_id", "catalog_document")
         // Dòng đã xoá nên không đi đâu nữa: file của nó ở lại khách cũ.
@@ -107,8 +104,8 @@ pub(crate) fn relocation() -> Relocation {
         ])
         // Lượt báo đã tính hàng lúc còn ở khách cũ. Dòng `catalog_sale_issue` chưa báo thì mang dấu chờ theo, khách mới tự báo.
         .stay_jobs(&[TellShops::KIND])
-        // Xuất file: xem trên. Còn lại là job của cả database, không của khách nào.
-        .ephemeral_jobs(&[RunExport::KIND, ExpireExport::KIND, PURGE_TRASH])
+        // Job của cả database, không của khách nào.
+        .ephemeral_jobs(&[PURGE_TRASH])
         .ephemeral_jobs(&[CLEAN_RESTRICTIONS, CLEAN_VERSIONS])
 }
 

@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use autoxide_kernel::error::Error;
 use serde::Deserialize;
 
-use crate::api::Topic;
+use crate::api::GOODS;
 use crate::matcher::Keyword;
 
 /// Theo ngôn ngữ; luôn có `vi` và `en`.
@@ -58,9 +58,9 @@ pub(crate) struct PackKeyword {
 }
 
 impl Group {
-    pub(crate) fn topic(&self) -> Topic {
+    pub(crate) fn topic(&self) -> &'static str {
         match self.topic {
-            PackTopic::Goods => Topic::Goods,
+            PackTopic::Goods => GOODS,
         }
     }
 

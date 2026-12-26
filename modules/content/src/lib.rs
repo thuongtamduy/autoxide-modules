@@ -242,6 +242,7 @@ use autoxide_kernel::job::JobRegistration;
 use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, Keep, PersonalData, RetentionPolicy, SubjectData};
 use autoxide_kernel::tenancy::SettingGuard;
+use autoxide_kernel::unstable::content::ContentSource;
 
 use crate::addresses::AddressBook;
 use crate::addresses_view::AddressViews;
@@ -348,6 +349,11 @@ impl Module for ContentModule {
             .events(placements::events().into_iter().chain(banners_events::events()))
             .translation("vi", include_str!("../locales/vi.json"))
             .error_docs(ERROR_DOCS)
+            .exporters(sheets::EXPORTERS)
+            .unstable(|unstable| {
+                let (kinds, fields) = (moderation::KINDS, moderation::FIELDS);
+                unstable.content(kinds.iter().copied(), fields.iter().copied())
+            })
             // Hồ sơ tác giả là dữ liệu cá nhân (tên, giới thiệu, ảnh, tài khoản liên kết): khai loại và thời hạn lưu để
             // bản xuất dữ liệu và danh mục lưu trữ của kernel nói đúng.
             .retention([RetentionPolicy::new(
@@ -399,7 +405,7 @@ impl Module for ContentModule {
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
         // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
-        context.contribute::<dyn ::moderation::api::Source>(Arc::new(moderation::Declared))?;
+        context.contribute::<dyn ContentSource>(Arc::new(moderation::Declared))?;
         // `context.kernel()?` trao một handle của kernel; kiểu service cần (`Outbox`) cho compiler biết handle nào.
         // Cài đặt theo khách do kernel công bố; thiếu (chương trình rút gọn) thì chỉ dùng cấu hình chung.
         let settings = context.require::<dyn autoxide_kernel::tenancy::TenantSettings>().ok();

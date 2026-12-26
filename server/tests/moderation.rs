@@ -3,20 +3,20 @@
 // Cả file dưới `tests/` là mã test: hỏng thì dừng ngay và nói rõ chỗ, như `cli.rs`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeSet;
 use std::process::Command;
 use std::sync::Arc;
 
 use autoxide_kernel::access::AccountVerification;
 use autoxide_kernel::mail::Mailer;
+use autoxide_kernel::unstable::content::Want;
 use autoxide_testkit::http::{Method, StatusCode};
 use autoxide_testkit::{
     FakeAccountVerification, FakeMailer, TestApp, TestAppBuilder, TestDatabase,
 };
-use moderation::api::Source;
-use moderation::api::testing::{Sources, modules_with_input, undeclared};
 use serde_json::{Value, json};
 
-/// Module của core: trường nhập của chúng (tài khoản, mật khẩu, địa chỉ…) không do repo này khai và không bao giờ được quét ở đây.
+/// Phần của core trong tài liệu OpenAPI: trường nhập của chúng do core khai và core tự kiểm.
 const CORE: [&str; 14] = [
     "address",
     "antispam",
@@ -53,6 +53,18 @@ fn modules(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
         .module(moderation::module())
 }
 
+/// Các module có endpoint nhận thân request (phần đầu của địa chỉ sau `/api/v1/`).
+fn modules_with_input(openapi: &Value) -> BTreeSet<String> {
+    let paths = openapi["paths"].as_object().unwrap().iter();
+    let with_body = paths.filter(|(_, item)| {
+        let mut operations = item.as_object().unwrap().values();
+        operations.any(|operation| operation.get("requestBody").is_some())
+    });
+    let module =
+        |path: &String| path.strip_prefix("/api/v1/")?.split('/').next().map(str::to_owned);
+    with_body.filter_map(|(path, _)| module(path)).collect()
+}
+
 /// Tài liệu OpenAPI của chính chương trình `axm`, tức là mọi module trong `main.rs`, kể cả module mà test này chưa biết.
 fn openapi(database: &str) -> Value {
     let place = std::env::temp_dir().join(format!("axm-moderation-{}", std::process::id()));
@@ -72,22 +84,18 @@ fn openapi(database: &str) -> Value {
 async fn moi_truong_nhap_cua_server_da_duoc_khai() {
     TestDatabase::run(async |test| {
         let app = builder(test).build().await.unwrap();
-        let sources = app.api::<Sources>().unwrap();
-        let sources: Vec<&dyn Source> = sources.0.iter().map(AsRef::as_ref).collect();
         let document = openapi(test.url());
         let modules = modules_with_input(&document);
         for of_repo in ["catalog", "content", "engage", "menus", "moderation"] {
             assert!(modules.contains(of_repo), "{of_repo}: {modules:?}");
         }
+        // Module chưa khai gì, hay chưa được thêm vào [`modules`] ở trên, thì `undeclared_content` cũng báo.
         let mut found = Vec::new();
         for module in modules.iter().filter(|module| !CORE.contains(&module.as_str())) {
-            found.extend(undeclared(&document, module, &sources));
+            found.extend(app.undeclared_content(module));
         }
         assert_eq!(found, Vec::<String>::new());
-        // Module chưa khai gì thì đỏ, và câu báo chỉ đúng file phải sửa.
-        let silent = undeclared(&document, "catalog", &[]);
-        let name = silent.iter().find(|line| line.contains("`ProductTextRequest.name`")).unwrap();
-        assert!(name.contains("modules/catalog/src/moderation.rs"), "{name}");
+        assert!(!app.undeclared_content("khong-co").is_empty());
     })
     .await
     .unwrap();
@@ -251,7 +259,6 @@ async fn upload(app: &TestApp) -> String {
 #[tokio::test]
 async fn anh_cua_moi_module_mo_duoc() {
     use autoxide_files::api::{Attachments, RecordKey};
-    use moderation::api::Want;
     TestDatabase::run(async |test| {
         let all = [
             "catalog.read", "catalog.write", "catalog.manage", "catalog.publish", "content.read", "content.write", "content.publish",
@@ -286,20 +293,17 @@ async fn anh_cua_moi_module_mo_duoc() {
         call(&app, "POST", &format!("/menus/{menu}/items"), Some(item)).await;
         settle(&app).await;
 
-        let (sources, open) = (app.api::<Sources>().unwrap(), app.api::<dyn Attachments>().unwrap());
+        let (contents, open) = (app.modules().contents(), app.api::<dyn Attachments>().unwrap());
         let tenant = app.default_tenant();
         let mut opened = Vec::new();
-        for source in &sources.0 {
-            for kind in source.kinds() {
-                let ids = source.ids_after(&tenant, kind.key(), uuid::Uuid::nil(), 100).await.unwrap();
-                let records = source.load(&tenant, kind.key(), &ids, Want::TextsAndPictures).await.unwrap();
-                for record in records {
-                    for picture in &record.pictures {
-                        let key = RecordKey::new(picture.held_by.unwrap_or(kind.key()), record.id).unwrap();
-                        let file = open.open(&tenant, &key, picture.file_id).await;
-                        let file = file.unwrap_or_else(|error| panic!("{} {}: {error}", kind.key(), picture.field));
-                        opened.push(file.info.id.to_string());
-                    }
+        for kind in contents.kinds() {
+            let ids = contents.ids_after(&tenant, kind.key(), uuid::Uuid::nil(), 100).await.unwrap();
+            for record in contents.load(&tenant, kind.key(), &ids, Want::TextsAndPictures).await.unwrap() {
+                for picture in &record.pictures {
+                    let key = RecordKey::new(picture.held_by.unwrap_or(kind.key()), record.id).unwrap();
+                    let file = open.open(&tenant, &key, picture.file_id).await;
+                    let file = file.unwrap_or_else(|error| panic!("{} {}: {error}", kind.key(), picture.field));
+                    opened.push(file.info.id.to_string());
                 }
             }
         }

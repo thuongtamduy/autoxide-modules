@@ -46,7 +46,7 @@ pub(crate) enum EntryKind {
 }
 
 impl EntryKind {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             EntryKind::Post => "post",
             EntryKind::Page => "page",

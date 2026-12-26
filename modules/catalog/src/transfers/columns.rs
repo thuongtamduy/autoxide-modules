@@ -97,7 +97,3 @@ pub(super) const BRAND: [ImportColumn; 3] = [
     column!("name", "Name; needed for a new brand."),
     column!("org_id", "Organization unit of a new brand; empty: your only unit."),
 ];
-
-pub(super) fn names(columns: &[ImportColumn]) -> Vec<&'static str> {
-    columns.iter().map(ImportColumn::name).collect()
-}

@@ -15,13 +15,13 @@ use autoxide_kernel::event::{Delivered, EventHandler};
 use autoxide_kernel::job::{JobContext, JobHandler};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
+use autoxide_kernel::unstable::content::MAX_IDS;
 use uuid::Uuid;
 
 use crate::ai::prompt::Verdict;
 use crate::ai::scan::{row_id, rows as ai_rows};
-use crate::api::{MAX_IDS, Record, Want};
 use crate::entity::{AiCheck, Item, status};
-use crate::registry::Known;
+use crate::registry::{Known, is_not_enabled};
 use crate::rescan::Reason;
 use crate::service::{Found, ModerationService, marks};
 use crate::{ids, notice, rescan};
@@ -115,7 +115,7 @@ impl ModerationService {
         let key = known.kind.key();
         // Kết luận của AI đọc TRƯỚC bản ghi, và so lại sau khi ghi, như từ khoá.
         let seen = ai_rows(tenant, key, ids).await?;
-        let records = load(tenant, known, ids).await?;
+        let records = known.load(tenant, ids).await?;
         if first {
             self.follow_moves(tenant, &records, &seen).await?;
             self.queue_for_ai(tenant, known, &records, &seen).await?;
@@ -165,7 +165,7 @@ impl ModerationService {
             return Ok(written);
         }
         let looked = ai_rows(tenant, key, &written).await?;
-        let now = load(tenant, known, &written).await?;
+        let now = known.load(tenant, &written).await?;
         let said =
             |rows: &HashMap<Uuid, AiCheck>, id: &Uuid| rows.get(id).map(|row| row.verdicts.clone());
         let same =
@@ -180,16 +180,6 @@ impl ModerationService {
 /// Kết luận của AI trong dòng `row`; không có dòng thì chưa có kết luận nào.
 pub(crate) fn verdicts(row: Option<&AiCheck>) -> Result<Vec<Verdict>, Error> {
     row.map_or(Ok(Vec::new()), AiCheck::verdicts)
-}
-
-/// Các bản ghi `ids`, theo ID, cùng ảnh của chúng: một kết luận về ảnh chỉ còn đúng khi ảnh đó còn trong bản ghi.
-pub(crate) async fn load(
-    tenant: &TenantContext,
-    known: Known<'_>,
-    ids: &[Uuid],
-) -> Result<HashMap<Uuid, Record>, Error> {
-    let records = known.source.load(tenant, known.kind.key(), ids, Want::TextsAndPictures).await?;
-    Ok(records.into_iter().map(|record| (record.id, record)).collect())
 }
 
 /// `false`: dòng đã bị một lượt khác đổi trước, phải làm lại.
@@ -286,7 +276,11 @@ impl EventHandler for Listener {
         }
         // Lần đầu có việc ở khách này, hay vừa lên bộ từ khoá mới: quét cả dữ liệu đã có, trong nền.
         self.0.catch_up(tenant, Reason::Defaults).await?;
-        self.0.check(tenant, known, &[id]).await
+        match self.0.check(tenant, known, &[id]).await {
+            // Gói của khách vừa bỏ module đó: không đọc được nữa, giao lại event bao nhiêu lần cũng vậy.
+            Err(error) if is_not_enabled(&error) => Ok(()),
+            done => done,
+        }
     }
 }
 

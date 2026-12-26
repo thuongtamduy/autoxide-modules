@@ -1,0 +1,124 @@
+//! Thứ không đọc được: loại có chủ hay có dữ liệu cá nhân (không bao giờ quét), và module mà gói của khách tạm không có.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use autoxide_kernel::access::Principal;
+use autoxide_kernel::error::Error;
+use autoxide_kernel::tenancy::TenantId;
+use autoxide_kernel::time::{Duration, Timestamp};
+use autoxide_kernel::unstable::content::Contents;
+use autoxide_kernel::unstable::entitlement::{
+    Entitlements, Limit, TenantAccess, TenantEntitlements,
+};
+
+use super::ai_scan::{Robot, settings};
+use super::*;
+use crate::service::ModerationService;
+
+/// Gói của mọi khách: có mọi module, hay thiếu `shop`.
+#[derive(Default)]
+struct Plans {
+    without_shop: AtomicBool,
+}
+
+#[autoxide_kernel::async_trait]
+impl Entitlements for Plans {
+    async fn snapshot(&self, _: TenantId) -> Result<Arc<TenantEntitlements>, Error> {
+        if !self.without_shop.load(Ordering::SeqCst) {
+            return Ok(Arc::new(TenantEntitlements::unrestricted()));
+        }
+        let modules = ["moderation".to_owned()].into();
+        let access = TenantAccess::Full;
+        let limited =
+            TenantEntitlements::limited(access, modules, Default::default(), Default::default());
+        Ok(Arc::new(limited))
+    }
+
+    async fn reserve(&self, _: TenantId, _: &Limit, _: i64, _: &str) -> Result<(), Error> {
+        Ok(())
+    }
+
+    async fn confirm(&self, _: TenantId, _: &Limit, _: &str) -> Result<(), Error> {
+        Ok(())
+    }
+
+    async fn release(&self, _: TenantId, _: &Limit, _: &str) -> Result<(), Error> {
+        Ok(())
+    }
+
+    async fn record_usage(&self, _: TenantId, _: &Limit, _: i64, _: &str) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn loai_co_chu_hay_co_du_lieu_ca_nhan_khong_bao_gio_quet() {
+    TestDatabase::run(async |test| {
+        let (app, _) = app(test).await;
+        let contents: Contents = app.modules().contents();
+        for key in ["shop.item", "shop.wish", "shop.buyer"] {
+            assert!(contents.kind(key).is_some(), "{key}: module `shop` có khai");
+        }
+        let service = app.api::<ModerationService>().unwrap();
+        let of_shop = |key: &&str| key.starts_with("shop.");
+        let kinds: Vec<&str> =
+            service.registry.kinds().map(|known| known.kind.key()).filter(of_shop).collect();
+        assert_eq!(kinds, ["shop.item"]);
+        for key in ["shop.wish", "shop.buyer"] {
+            assert!(service.registry.kind(key).is_none(), "{key}");
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// Gói bỏ module `shop` rồi có lại: trong lúc đó không gì hỏng, không mục nào hiện, không mục nào mất; có lại thì như cũ, AI xem nốt việc còn chờ.
+#[tokio::test]
+async fn goi_tam_khong_co_module_thi_giu_nguyen_muc() {
+    TestDatabase::run(async |test| {
+        let (shelf, robot) = (Arc::new(Shelf::default()), Arc::new(Robot::default()));
+        let plans = Arc::new(Plans::default());
+        let names = ALL.iter().map(|name| (*name).to_owned());
+        let app = TestApp::builder(test)
+            .tenant("acme")
+            .principal_in("acme", "ada", Principal::new(Uuid::from_u128(0xada), names))
+            .provide::<dyn Entitlements>(plans.clone())
+            .module(Shop(shelf.clone()))
+            .module(crate::module_with(robot.clone()))
+            .build()
+            .await
+            .unwrap();
+        app.clock().set(Timestamp::now());
+        let acme = app.tenant("acme").await.unwrap();
+        let org = autoxide_kernel::tenancy::root_of(acme.id()).as_uuid();
+        ok(&app, "ada", "PUT", "/ai", Some(settings(json!({})))).await;
+        let pod = shelf.put(&acme, org, "Pod");
+        saved(&acme, pod).await;
+        settle(&app).await;
+        assert_eq!(titles(&app, "ada", "").await, ["Pod"]);
+
+        // Còn một việc chờ AI, một event chờ giao, và một lượt quét lại, đúng lúc gói bỏ module.
+        let bad = shelf.put(&acme, org, "Món XẤU");
+        saved(&acme, bad).await;
+        plans.without_shop.store(true, Ordering::SeqCst);
+        ok(&app, "ada", "POST", "/rescans", None).await;
+        app.clock().advance(Duration::from_secs(31));
+        settle(&app).await;
+        assert_eq!(titles(&app, "ada", "").await, Vec::<String>::new());
+        assert!(robot.take().is_empty(), "không gửi gì của module mà khách không có");
+        let runs = ok(&app, "ada", "GET", "/rescans", None).await;
+        assert_eq!(runs["data"][0]["status"], "done", "{runs}");
+
+        plans.without_shop.store(false, Ordering::SeqCst);
+        assert_eq!(titles(&app, "ada", "").await, ["Pod"], "mục không bị đóng trong lúc đó");
+        ok(&app, "ada", "POST", "/rescans", None).await;
+        settle(&app).await;
+        app.clock().advance(Duration::from_days(1) + Duration::from_secs(60));
+        settle(&app).await;
+        let mut now = titles(&app, "ada", "").await;
+        now.sort();
+        assert_eq!(now, ["Món XẤU", "Pod"]);
+    })
+    .await
+    .unwrap();
+}

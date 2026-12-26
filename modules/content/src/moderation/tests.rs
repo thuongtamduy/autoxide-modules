@@ -1,10 +1,10 @@
-//! Khai trường cho `moderation`: đủ mọi trường nhập thật, và mọi trường khai là quét đều nạp ra được.
+//! Khai trường cho bộ quét nội dung: đủ mọi trường nhập thật, và mọi trường khai là quét đều nạp ra được.
 
+use autoxide_kernel::unstable::content::{ContentRecord, Want};
 use autoxide_testkit::{TestApp, TestDatabase};
-use moderation::api::testing::{load_all, never_loaded, undeclared};
 use serde_json::{Value, json};
 
-use super::{Declared, plain};
+use super::plain;
 use crate::images_tests::{app, image, set_public};
 
 async fn ok(app: &TestApp, method: &str, uri: &str, body: Option<Value>) -> Value {
@@ -34,8 +34,7 @@ fn body(text: &str, file: &str) -> Value {
 async fn khai_du_moi_truong_nhap() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
-        let document = serde_json::to_value(app.openapi()).unwrap();
-        assert_eq!(undeclared(&document, "content", &[&Declared]), Vec::<String>::new());
+        assert_eq!(app.undeclared_content("content"), Vec::<String>::new());
     })
     .await
     .unwrap();
@@ -60,23 +59,29 @@ async fn nap_du_moi_truong_da_khai() {
         ok(&app, "POST", "/placements/home.hero/banners", Some(banner)).await;
 
         let tenant = app.default_tenant();
-        let all = load_all(&Declared, &tenant).await.unwrap();
-        assert_eq!(never_loaded(&Declared, &all), Vec::<String>::new());
+        let missing = app.unloaded_content(&tenant, "content").await.unwrap();
+        assert_eq!(missing, Vec::<String>::new());
 
         // Đang đăng mà bản nháp đã sửa: người đọc vẫn thấy chữ cũ, nên nạp cả hai bản. Đăng lại thì chỉ còn bản mới.
         ok(&app, "POST", &format!("/entries/{post}/publish"), None).await;
         let change = json!({"title": "Tiêu đề mới", "body": body("Thân mới", &file)});
         ok(&app, "PATCH", &format!("/entries/{post}"), Some(change)).await;
+        let contents = app.modules().contents();
+        let entry = uuid::Uuid::try_parse(&post).unwrap();
+        let load = async || -> ContentRecord {
+            let ids = [entry];
+            let found = contents.load(&tenant, "content.entry", &ids, Want::TextsAndPictures).await;
+            found.unwrap().remove(0)
+        };
         let texts = async |field: &str| -> Vec<String> {
-            let all = load_all(&Declared, &tenant).await.unwrap();
-            let texts = all[0].1[0].texts.iter().filter(|text| text.field == field);
+            let of = load().await;
+            let texts = of.texts.iter().filter(|text| text.field == field);
             texts.map(|text| text.text.trim().to_owned()).collect()
         };
         assert_eq!(texts("title").await, ["Tiêu đề", "Tiêu đề mới"]);
         assert_eq!(texts("body").await.len(), 2);
         // Chỉ phần người đọc đang thấy là công khai; phần chưa đăng không được ra khỏi máy chủ.
-        let all = load_all(&Declared, &tenant).await.unwrap();
-        let of = &all[0].1[0];
+        let of = load().await;
         let hidden = of.texts.iter().filter(|text| !text.public).map(|text| text.text.trim());
         assert_eq!(hidden.map(|text| text.lines().next().unwrap()).collect::<Vec<_>>(), ["Tiêu đề mới", "Thân mới"]);
         // Ảnh có ở cả hai bản: công khai.
@@ -86,6 +91,60 @@ async fn nap_du_moi_truong_da_khai() {
         assert_eq!(texts("meta_title").await, ["SEO cũ"]);
         ok(&app, "POST", &format!("/entries/{post}/publish"), None).await;
         assert_eq!(texts("title").await, ["Tiêu đề mới"]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Event của module, phần test cần đọc.
+#[derive(autoxide_kernel::db::Record, Clone, Debug)]
+#[record(table = "content_events", scope = tenant)]
+struct Told {
+    #[record(primary_key)]
+    id: uuid::Uuid,
+    tenant_id: autoxide_kernel::db::TenantKey,
+    name: String,
+    subject: Option<String>,
+}
+
+/// Mỗi lần bài đổi giữa công khai và không, một event mà bộ quét nghe phải nói tới đúng bài đó: thứ chưa công khai không được gửi ra ngoài, nên
+/// thiếu event lúc nó thành công khai thì không ai xem nó nữa.
+#[tokio::test]
+async fn doi_cong_khai_thi_bo_quet_duoc_bao() {
+    use crate::restrictions_public_tests::{app, lift, restrict};
+    use autoxide_kernel::db::Queries as _;
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let contents = app.modules().contents();
+        let post = json!({"kind": "post", "locale": "vi", "title": "Tiêu đề", "slug": "bai"});
+        let post = id(&ok(&app, "POST", "/entries", Some(post)).await);
+        let ids = [uuid::Uuid::try_parse(&post).unwrap()];
+        let state = async || {
+            let kind = "content.entry";
+            let public = contents.load(&tenant, kind, &ids, Want::Texts).await.unwrap()[0].public;
+            let heard = contents.kind(kind).unwrap().changed();
+            let told = tenant.db().read_latest().find::<Told>().all().await.unwrap();
+            let subject = Some(format!("{kind}:{post}"));
+            let about = |row: &&Told| row.subject == subject && heard.contains(&row.name.as_str());
+            (public, told.iter().filter(about).count())
+        };
+        let mut before = state().await;
+        assert!(!before.0);
+        let mut hidden = String::new();
+        for (step, public) in
+            [("publish", true), ("restrict", false), ("lift", true), ("unpublish", false)]
+        {
+            match step {
+                "restrict" => hidden = restrict(&app, "ada", &post).await,
+                "lift" => drop(lift(&app, "ada", &hidden).await),
+                _ => drop(ok(&app, "POST", &format!("/entries/{post}/{step}"), None).await),
+            }
+            let after = state().await;
+            assert_eq!(after.0, public, "{step}");
+            assert!(after.1 > before.1, "{step}: không event nào báo bài vừa đổi");
+            before = after;
+        }
     })
     .await
     .unwrap();

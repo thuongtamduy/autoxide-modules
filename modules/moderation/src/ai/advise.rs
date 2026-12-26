@@ -1,4 +1,4 @@
-//! Gợi ý ngay lúc nhập: chữ đang gõ, chưa lưu, có vẻ thuộc nhóm hàng cấm hay hạn chế nào (`api::Advisor`, module khác gọi).
+//! Gợi ý ngay lúc nhập: chữ đang gõ, chưa lưu, có vẻ thuộc nhóm hàng cấm hay hạn chế nào (`ContentChecker` của core, module khác gọi).
 //!
 //! - Từ khoá luôn trả lời. AI chỉ thêm vào khi cửa hàng đã bật phần chữ, còn lượt trong ngày, và người này chưa hỏi quá dày; không có AI thì câu
 //!   trả lời nói rõ vì sao. Không trường hợp nào là lỗi: người nhập hàng vẫn lưu được.
@@ -16,11 +16,13 @@ use autoxide_kernel::i18n::Language;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::throttle::{Outcome, Throttle};
 use autoxide_kernel::time::Timestamp;
+use autoxide_kernel::unstable::content::{
+    ContentChecker, ContentRecord, Finding, OutsideUse, Place, Verdict,
+};
 
-use super::prompt::{Parts, Verdict};
+use super::prompt::{Parts, Verdict as Said};
 use super::provider::Failure;
 use super::settings::Asked;
-use crate::api::{Advice, Advisor, AiUse, GroupAdvice, Place, Record};
 use crate::pack::pack;
 use crate::registry::Known;
 use crate::service::{Found, ModerationService};
@@ -34,105 +36,100 @@ const REASON_MAX: usize = 200;
 pub(crate) struct Adviser(pub Arc<ModerationService>);
 
 #[autoxide_kernel::async_trait]
-impl Advisor for Adviser {
-    async fn advise(
+impl ContentChecker for Adviser {
+    async fn check(
         &self,
         tenant: &TenantContext,
         principal: &Principal,
         kind: &str,
-        record: &Record,
+        record: &ContentRecord,
         language: Language,
-    ) -> Result<Advice, Error> {
+    ) -> Result<Verdict, Error> {
         let known = self.0.registry.kind(kind);
-        let known =
-            known.ok_or_else(|| Error::internal(format!("no kind `{kind}` is declared")))?;
+        let known = known.ok_or_else(|| Error::internal(format!("no kind `{kind}` is scanned")))?;
+        known.contents.only_declared(kind, record)?;
         let rules = self.0.rules(tenant).await?;
         let (used, said) = self.0.ask_now(tenant, principal, known, record, language).await?;
-        let verdicts: Vec<Verdict> = said.iter().map(|(verdict, _)| verdict.clone()).collect();
+        let verdicts: Vec<Said> = said.iter().map(|(verdict, _)| verdict.clone()).collect();
         let reasons: HashMap<&str, &String> = said
             .iter()
             .filter_map(|(verdict, reason)| Some((verdict.mark.as_str(), reason.as_ref()?)))
             .collect();
         let found = Found::of(known, record, &rules, &verdicts)?;
-        let mut groups: Vec<GroupAdvice> = Vec::new();
+        let mut findings: Vec<Finding> = Vec::new();
         for finding in found.words {
-            let place = Place {
-                field: finding.field,
-                locale: finding.locale,
-                excerpt: finding.excerpt,
-                keyword: Some(finding.matched),
-                reason: None,
-            };
-            put(&mut groups, finding.group, place)?;
+            let mut place = Place::new(finding.field, finding.excerpt);
+            place.locale = finding.locale;
+            place.words = Some(finding.matched);
+            put(&mut findings, finding.group, place)?;
         }
         for finding in found.ai {
-            let place = Place {
-                field: finding.field,
-                locale: finding.locale,
-                excerpt: finding.excerpt.unwrap_or_default(),
-                keyword: None,
-                reason: reasons.get(finding.mark.as_str()).map(|reason| (*reason).clone()),
-            };
-            put(&mut groups, Some(finding.group), place)?;
+            let mut place = Place::new(finding.field, finding.excerpt.unwrap_or_default());
+            place.locale = finding.locale;
+            place.reason = reasons.get(finding.mark.as_str()).map(|reason| (*reason).clone());
+            put(&mut findings, Some(finding.group), place)?;
         }
-        Ok(Advice { groups, ai: used })
+        Ok(Verdict::new(findings, used))
     }
 }
 
-fn put(groups: &mut Vec<GroupAdvice>, code: Option<String>, place: Place) -> Result<(), Error> {
-    if let Some(there) = groups.iter_mut().find(|group| group.code == code) {
+fn put(findings: &mut Vec<Finding>, code: Option<String>, place: Place) -> Result<(), Error> {
+    if let Some(there) = findings.iter_mut().find(|finding| finding.code == code) {
         there.places.push(place);
         return Ok(());
     }
     let (names, suggestion) = crate::service::advice(pack()?, code.as_deref());
-    groups.push(GroupAdvice { code, names, suggestion, places: vec![place] });
+    let mut finding = Finding::new(code, vec![place]);
+    (finding.names, finding.advice) = (names, suggestion);
+    findings.push(finding);
     Ok(())
 }
 
 impl ModerationService {
-    /// Hỏi AI về chữ chưa lưu. Mọi trục trặc thành một [`AiUse`], không thành lỗi.
+    /// Hỏi AI về chữ chưa lưu. Mọi trục trặc thành một [`OutsideUse`], không thành lỗi.
     async fn ask_now(
         &self,
         tenant: &TenantContext,
         principal: &Principal,
         known: Known<'_>,
-        record: &Record,
+        record: &ContentRecord,
         language: Language,
-    ) -> Result<(AiUse, Vec<(Verdict, Option<String>)>), Error> {
+    ) -> Result<(OutsideUse, Vec<(Said, Option<String>)>), Error> {
         let nothing = |used| Ok((used, Vec::new()));
         let settings = self.ai_settings(tenant).await?;
         let Some(settings) = settings.filter(|settings| settings.texts) else {
-            return nothing(AiUse::Off);
+            return nothing(OutsideUse::Off);
         };
         if settings.stopped.is_some() {
-            return nothing(AiUse::Unavailable);
+            return nothing(OutsideUse::Unavailable);
         }
         if settings.paused_until.is_some_and(|until| until > Timestamp::now()) {
-            return nothing(AiUse::Busy);
+            return nothing(OutsideUse::Busy);
         }
-        let parts = Parts::of(known, record)?;
+        let sent = known.outside(record);
+        let parts = Parts::of(known, &sent)?;
         if !parts.has_texts() {
-            return nothing(AiUse::Used);
+            return nothing(OutsideUse::NotSent);
         }
         let throttle = Throttle::new("moderation", PER_MINUTE, Duration::from_secs(60))?;
         let who = format!("advise:{}", principal.user_id());
         if matches!(throttle.hit(tenant, &who).await?, Outcome::Limited { .. }) {
-            return nothing(AiUse::Busy);
+            return nothing(OutsideUse::Busy);
         }
         let question = parts.question(known, true, Vec::new(), Some(language));
         match self.ask(tenant, &settings, &question, TIMEOUT).await? {
-            Asked::Limit => nothing(AiUse::LimitReached),
-            Asked::Changed => nothing(AiUse::Busy),
-            Asked::Failed(Failure::Busy(_) | Failure::Slow) => nothing(AiUse::Busy),
-            Asked::Failed(_) => nothing(AiUse::Unavailable),
+            Asked::Limit => nothing(OutsideUse::LimitReached),
+            Asked::Changed => nothing(OutsideUse::Busy),
+            Asked::Failed(Failure::Busy(_) | Failure::Slow) => nothing(OutsideUse::Busy),
+            Asked::Failed(_) => nothing(OutsideUse::Unavailable),
             Asked::Answer(answer) => match parts.read_reasons(&answer) {
                 Ok(said) => Ok((
-                    AiUse::Used,
+                    OutsideUse::Used,
                     said.into_iter()
                         .map(|(verdict, said)| (verdict, said.as_deref().and_then(reason)))
                         .collect(),
                 )),
-                Err(_) => nothing(AiUse::Unavailable),
+                Err(_) => nothing(OutsideUse::Unavailable),
             },
         }
     }

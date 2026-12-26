@@ -83,6 +83,7 @@ use autoxide_kernel::event::Subscription;
 use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, Keep, PersonalData, RetentionPolicy, USER_DELETED};
 use autoxide_kernel::tenancy::{CrossTenant, TenantSettings};
+use autoxide_kernel::unstable::content::{ContentChecker, ContentSource};
 
 use crate::advice::AdviceService;
 use crate::brands::BrandService;
@@ -160,6 +161,10 @@ impl Module for CatalogModule {
             .cross_tenant([PURGE_TRASH_REASON])
             .translation("vi", include_str!("../locales/vi.json"))
             .error_docs(ERROR_DOCS)
+            .unstable(|unstable| {
+                let (kinds, fields) = (moderation::KINDS, moderation::FIELDS);
+                unstable.content(kinds.iter().copied(), fields.iter().copied())
+            })
             .retention([RetentionPolicy::new(
                 "catalog.trash",
                 "The account that moved a product to the trash: kept with the product until it is restored or deleted for \
@@ -189,7 +194,7 @@ impl Module for CatalogModule {
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
         // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
-        context.contribute::<dyn ::moderation::api::Source>(Arc::new(moderation::Declared))?;
+        context.contribute::<dyn ContentSource>(Arc::new(moderation::Declared))?;
         let content = context.require::<dyn content::api::Content>()?;
         // Cài đặt theo khách do kernel công bố; thiếu (chương trình rút gọn) thì chỉ dùng cấu hình chung.
         let settings = context.require::<dyn TenantSettings>().ok();
@@ -240,8 +245,8 @@ impl Module for CatalogModule {
         ))?;
         context.tools(tools::products(&core.products))?;
         context.routes(products_http::routes(core.products.clone()))?;
-        // `moderation` khởi động sau cùng (nó đọc phần khai của mọi module), nên chỉ hỏi được nó lúc đang phục vụ.
-        let advice = Arc::new(AdviceService(context.later::<dyn ::moderation::api::Advisor>()));
+        // Bộ quét có thể khởi động sau module này: chỉ hỏi được nó lúc đang phục vụ.
+        let advice = Arc::new(AdviceService(context.later::<dyn ContentChecker>()));
         context.tools(vec![advice::tool(&advice)])?;
         context.routes(advice::routes(advice))?;
         let public = public::PublicService::new(

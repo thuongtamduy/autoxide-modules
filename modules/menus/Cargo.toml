@@ -13,8 +13,6 @@ publish.workspace = true
 module = "menus"
 
 [dependencies]
-# Chỉ dùng `moderation::api` (trait `Source`): khai trường nhập nào được quét. Server không có module đó thì vẫn chạy như thường.
-moderation = { path = "../moderation" }
 # Chỉ dùng `content::api` (trait `Content`): mục menu trỏ tới bài viết / trang bằng ID, không đọc bảng của `content`.
 content = { path = "../content" }
 # Chỉ dùng `catalog::api` (trait `Catalog`), "nếu có": mục menu trỏ tới sản phẩm, danh mục, thương hiệu, bộ sưu tập.
@@ -32,7 +30,6 @@ uuid.workspace = true
 [dev-dependencies]
 # `testing` như các module khác: thiếu thì `-p menus` dựng core `notifications` thành một bản riêng (`scripts/same-features.py`).
 autoxide-notifications = { workspace = true, features = ["testing"] }
-moderation = { path = "../moderation", features = ["testing"] }
 # `unstable` (chỉ test): lùi / nâng migration, cấu hình giả, người phải xác nhận lại đăng nhập (`docs/DECISIONS.md`).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true

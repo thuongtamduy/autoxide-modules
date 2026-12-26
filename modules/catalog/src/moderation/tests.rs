@@ -1,12 +1,10 @@
-//! Khai trường cho `moderation`: đủ mọi trường nhập thật, và mọi trường khai là quét đều nạp ra được.
+//! Khai trường cho bộ quét nội dung: đủ mọi trường nhập thật, và mọi trường khai là quét đều nạp ra được.
 
+use autoxide_kernel::unstable::content::Want;
 use autoxide_testkit::TestDatabase;
-use moderation::api::testing::{load_all, never_loaded, undeclared};
-use moderation::api::{Source as _, Want};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::Declared;
 use crate::tests::images::{PNG, app as with_files, set_public, upload};
 use crate::tests::{app, id, ok, pan};
 
@@ -14,8 +12,7 @@ use crate::tests::{app, id, ok, pan};
 async fn khai_du_moi_truong_nhap() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
-        let document = serde_json::to_value(app.openapi()).unwrap();
-        assert_eq!(undeclared(&document, "catalog", &[&Declared]), Vec::<String>::new());
+        assert_eq!(app.undeclared_content("catalog"), Vec::<String>::new());
     })
     .await
     .unwrap();
@@ -64,9 +61,12 @@ async fn nap_du_moi_truong_da_khai() {
         ok(&app, "POST", "/collections", Some(collection)).await;
 
         let tenant = app.default_tenant();
-        let all = load_all(&Declared, &tenant).await.unwrap();
-        assert_eq!(never_loaded(&Declared, &all), Vec::<String>::new());
-        let (_, products) = &all[0];
+        let missing = app.unloaded_content(&tenant, "catalog").await.unwrap();
+        assert_eq!(missing, Vec::<String>::new());
+        let contents = app.modules().contents();
+        let product = Uuid::try_parse(&product).unwrap();
+        let load = async |want| contents.load(&tenant, "catalog.product", &[product], want).await.unwrap();
+        let products = load(Want::TextsAndPictures).await;
         assert_eq!((products[0].title.as_str(), products[0].public), ("Chảo gang", false));
         // Cả giá trị của tuỳ chọn, và mọi ngôn ngữ.
         let texts: Vec<&str> = products[0].texts.iter().map(|text| text.text.as_str()).collect();
@@ -74,14 +74,78 @@ async fn nap_du_moi_truong_da_khai() {
             assert!(texts.contains(&expected), "{expected}: {texts:?}");
         }
         // Chỉ cần chữ thì không nạp ảnh.
-        let product = Uuid::try_parse(&product).unwrap();
-        let only = Declared.load(&tenant, "catalog.product", &[product], Want::Texts).await.unwrap();
+        let only = load(Want::Texts).await;
         assert!(only[0].pictures.is_empty());
 
         // Thùng rác: không nạp ra nữa, nên mục cần xem lại của nó đóng.
         ok(&app, "DELETE", &format!("/products/{product}"), None).await;
-        let gone = Declared.load(&tenant, "catalog.product", &[product], Want::Texts).await.unwrap();
-        assert_eq!(gone, Vec::new());
+        assert_eq!(load(Want::Texts).await, Vec::new());
+    })
+    .await
+    .unwrap();
+}
+
+/// Event của module, phần test cần đọc.
+#[derive(autoxide_kernel::db::Record, Clone, Debug)]
+#[record(table = "catalog_events", scope = tenant)]
+struct Told {
+    #[record(primary_key)]
+    id: Uuid,
+    tenant_id: autoxide_kernel::db::TenantKey,
+    name: String,
+    subject: Option<String>,
+}
+
+/// Mỗi lần bản ghi đổi giữa công khai và không, một event mà bộ quét nghe phải nói tới đúng bản ghi đó: thứ chưa công khai không được gửi ra ngoài,
+/// nên thiếu event lúc nó thành công khai thì không ai xem nó nữa.
+#[tokio::test]
+async fn doi_cong_khai_thi_bo_quet_duoc_bao() {
+    use crate::restrictions::tests::{lift, restrict};
+    use autoxide_kernel::db::Queries as _;
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let contents = app.modules().contents();
+        let product = id(&ok(&app, "POST", "/products", Some(pan())).await);
+        let category = json!({"translations": [{"locale": "vi", "name": "Bếp"}]});
+        let category = id(&ok(&app, "POST", "/categories", Some(category)).await);
+        let state = async |kind: &str, record: &str| {
+            let ids = [Uuid::try_parse(record).unwrap()];
+            let public = contents.load(&tenant, kind, &ids, Want::Texts).await.unwrap()[0].public;
+            let heard = contents.kind(kind).unwrap().changed();
+            let told = tenant.db().read_latest().find::<Told>().all().await.unwrap();
+            let subject = Some(format!("{kind}:{record}"));
+            let about = |row: &&Told| row.subject == subject && heard.contains(&row.name.as_str());
+            (public, told.iter().filter(about).count())
+        };
+        let order = || json!({"source": "self_found", "reason": "other", "basis": "x"});
+        let (kind, uri) = ("catalog.product", format!("/products/{product}"));
+        let mut before = state(kind, &product).await;
+        assert!(!before.0);
+        let mut turned = async |step: &str, kind: &str, record: &str, public: bool| {
+            let after = state(kind, record).await;
+            assert_eq!(after.0, public, "{step}");
+            assert!(after.1 > before.1, "{step}: không event nào báo {kind} vừa đổi");
+            before = after;
+        };
+        ok(&app, "POST", &format!("{uri}/put-on-sale"), None).await;
+        turned("mở bán", kind, &product, true).await;
+        let hidden = restrict(&app, &uri, order()).await;
+        turned("ẩn", kind, &product, false).await;
+        lift(&app, &hidden).await;
+        turned("thôi ẩn", kind, &product, true).await;
+        ok(&app, "POST", &format!("{uri}/stop-selling"), None).await;
+        turned("ngừng bán", kind, &product, false).await;
+
+        let (kind, uri) = ("catalog.category", format!("/categories/{category}"));
+        let start = state(kind, &category).await;
+        assert!(start.0);
+        let hidden = restrict(&app, &uri, order()).await;
+        let then = state(kind, &category).await;
+        assert!(!then.0 && then.1 > start.1, "ẩn danh mục");
+        lift(&app, &hidden).await;
+        let last = state(kind, &category).await;
+        assert!(last.0 && last.1 > then.1, "thôi ẩn danh mục");
     })
     .await
     .unwrap();

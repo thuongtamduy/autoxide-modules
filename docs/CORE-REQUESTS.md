@@ -44,16 +44,6 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** sắp theo giá hay ngày thì `catalog` ghép `LIKE '% từ%'` cùng luật (`search::matching`).
 - **Ngày ghi / báo điều phối:** 24/12/2026
 
-### Bộ lọc cho khung xuất
-
-- **Cần gì:** `Exporter` khai tham số lọc (tên, kiểu, mô tả), `POST /kernel/exports` và tool `create_export` nhận và kiểm chúng, `ExportContext` đưa lại cho module; lượt xuất cho xem đã lọc gì.
-  Ít nhất: chọn đơn vị (`org_id`, `scope`) như tìm kiếm chung và số liệu tổng quan đã có.
-- **Vì sao chung:** module nào có nhiều dòng cũng cần xuất một phần (một chi nhánh, một trạng thái, một khoảng ngày); không thuộc ngành nào; không phụ thuộc database. Chia file bằng bộ lọc cũng là cách duy nhất
-  người dùng tự làm được khi quá `AUTOXIDE_EXPORT_MAX_ROWS`, và để file không quá trần của lượt nhập.
-- **Module dùng:** `catalog` (ngay: đơn vị, trạng thái, thương hiệu, danh mục kèm danh mục con); `content` (ngay: ngôn ngữ, trạng thái, đơn vị, ngày); `engage` (sau).
-- **Tạm thời trong module:** `catalog` giữ phần xuất của mình (`transfers/export.rs`, `files.rs`), `content` giữ `sheets/export.rs`; chuyển hẳn sang khung của core khi có bộ lọc, không chạy hai đường.
-- **Ngày ghi / báo điều phối:** 24/12/2026
-
 ### Dựng lại người làm từ event, giữ dấu MCP
 
 - **Cần gì:** dựng `Principal` không quyền từ `&Actor` (`user_id`, API key, đường vào, loại, `via_mcp`), vd `Principal::from_event(&Actor)`; hay `Attachments::detach` nhận `Actor` như `RecordFiles` đã nhận.
@@ -72,13 +62,29 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** `server/tests/mcp.rs` kiểm luật đó cho năm module; mỗi module tự đọc `version` bằng `IfMatch::from_value`.
 - **Ngày ghi / báo điều phối:** 25/12/2026
 
+### Khai trường nội dung ở hạng ổn định
+
+- **Cần gì:** đưa `unstable::content` (`ContentKind`, `ContentField`, `ContentSource`, `ContentRecord`, `ContentText`, `Want`, `ContentChecker`, `Verdict`…, và `Contents` cho bộ quét), `Manifest::unstable(…).content`, cùng `TestApp::undeclared_content`,
+  `unloaded_content` ra hạng ổn định.
+- **Vì sao chung:** luật "sáu thứ" bắt mọi module khai, nên mọi module phải bật feature `unstable` cho mã chạy thật; khi đó trình biên dịch không còn chặn thứ thử nghiệm nào khác. Không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** cả năm module (ngay); mọi module sau.
+- **Tạm thời trong module:** dùng bản thử nghiệm, chỉ phần này (`DECISIONS.md`, mục Cách làm).
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
+### Khung xuất chặn công thức sau dấu `;` trong một ô
+
+- **Cần gì:** ô chữ của khung xuất có đoạn sau `;`, tab hay xuống dòng chạy như công thức thì cũng được thêm `'`, và khung nhập gỡ đúng các dấu đó. Nay core chỉ chặn ở đầu ô và dặn mở file bằng dấu phẩy, nhưng Excel cài tiếng Việt mặc định tách cột ở `;`.
+- **Vì sao chung:** bộ xuất nào có chữ người dùng gõ cũng gặp, kể cả của core; không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `catalog`, `content` (ngay); mọi module có exporter.
+- **Tạm thời trong module:** `modules_common::csv::exported` lúc xuất; `catalog` gỡ ở `transfers/cells.rs`, `content` gỡ khi đọc file.
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.
 
-- **Nguồn tìm kiếm chung** (`autoxide_kernel::find::FinderSource`), **số liệu tổng quan** (`autoxide_kernel::figures::FigureSource`) và **khung xuất** (`Manifest::exporters`): bản core 0.6.0 mới
-  đưa ra hạng ổn định. Cả năm module đã dùng tìm kiếm và số liệu ở chỗ mình cần; `moderation` dùng khung xuất. `content`, `catalog` chưa dùng khung xuất vì khung chưa nhận bộ lọc: xuất file bằng cách của mình
-  (`modules/catalog/src/transfers/`, `modules_common::csv`). `engage` không dùng khung xuất vì file là dữ liệu cá nhân (`DECISIONS.md`).
+- **Khung xuất** (`Manifest::exporters`): `catalog`, `content`, `moderation` đã dùng. `engage` không dùng vì file là dữ liệu cá nhân (`DECISIONS.md`).
+- **Kết luận của bộ quét** (`Contents::conclude`, `ContentSource::concluded`): chưa module nào làm gì với kết luận (`DECISIONS.md`, mục Module `moderation`).
 - **Giữ file làm chứng cứ** (`RecordFiles::hold_evidence…`): giữ thêm bản sao của file mà chưa có chỗ xem lại nó và chưa có hạn huỷ thì chỉ là giữ thêm dữ liệu, có khi là dữ liệu cá nhân.
   Dùng khi sổ lệnh ẩn và bản đã đăng có endpoint đọc file được giữ và ngày hết hạn. Tới lúc đó sổ chỉ giữ ID file.
 

@@ -44,6 +44,7 @@ use autoxide_kernel::event::Subscription;
 use autoxide_kernel::find::FinderSource;
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_kernel::tenancy::{Relocation, SettingGuard};
+use autoxide_kernel::unstable::content::ContentSource;
 
 use crate::config::{Config, LocaleResolver};
 use crate::service::MenuService;
@@ -88,6 +89,10 @@ impl Module for MenusModule {
             .events(events::all())
             .translation("vi", include_str!("../locales/vi.json"))
             .error_docs(ERROR_DOCS)
+            .unstable(|unstable| {
+                let (kinds, fields) = (moderation::KINDS, moderation::FIELDS);
+                unstable.content(kinds.iter().copied(), fields.iter().copied())
+            })
     }
 
     // `configure` chạy trước `start`: biến cấu hình sai thì khởi động báo nêu tên biến.
@@ -98,7 +103,7 @@ impl Module for MenusModule {
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
         // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
-        context.contribute::<dyn ::moderation::api::Source>(Arc::new(moderation::Declared))?;
+        context.contribute::<dyn ContentSource>(Arc::new(moderation::Declared))?;
         context.contribute::<dyn FinderSource>(Arc::new(find::Menus))?;
         // Module khác chỉ thấy trait: lấy `dyn Content`, không biết gì về bảng của `content`.
         let content = context.require::<dyn content::api::Content>()?;

@@ -1,4 +1,4 @@
-//! Khai trường nhập của module cho module `moderation` ("nếu có"): trường nào được quét, trường nào không và vì sao; và nạp chữ, ảnh của từng
+//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `unstable::content` của core; bộ quét là module `moderation`): trường nào được quét, trường nào không và vì sao; và nạp chữ, ảnh của từng
 //! loại bản ghi. Thêm trường nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 
 use std::collections::{HashMap, HashSet};
@@ -6,7 +6,9 @@ use std::collections::{HashMap, HashSet};
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
-use moderation::api::{Field, Kind, Record, Source, Want};
+use autoxide_kernel::unstable::content::{
+    ContentField, ContentKind, ContentRecord, ContentSource, Want,
+};
 use uuid::Uuid;
 
 use crate::attributes::entity::{Attribute, AttributeValue};
@@ -25,49 +27,73 @@ const BRAND: &str = "catalog.brand";
 const COLLECTION: &str = "catalog.collection";
 const ATTRIBUTE: &str = "catalog.attribute";
 
-const KINDS: &[Kind] = &[
+pub(crate) const KINDS: &[ContentKind] = &[
     // Vào thùng rác thì `load` không trả sản phẩm nữa, nên mục đóng; lấy ra thì quét lại.
-    Kind::new(PRODUCT, "product", "/api/v1/catalog/products/{id}", &CATALOG_READ)
-        .changed_by(&[
-            "catalog.product_created",
-            "catalog.product_updated",
-            "catalog.product_deleted",
-            "catalog.product_restored",
-            "catalog.variant_created",
-            "catalog.variant_updated",
-            "catalog.variant_deleted",
-            "catalog.attribute_values_changed",
-            "catalog.product_restriction_lifted",
-        ])
-        .removed_by(&["catalog.product_purged"]),
-    Kind::new(CATEGORY, "category", "/api/v1/catalog/categories/{id}", &CATALOG_READ)
-        .changed_by(&[
-            "catalog.category_created",
-            "catalog.category_updated",
-            "catalog.category_restriction_lifted",
-        ])
-        .removed_by(&["catalog.category_deleted"]),
-    Kind::new(BRAND, "brand", "/api/v1/catalog/brands/{id}", &CATALOG_READ)
+    ContentKind::new(
+        PRODUCT,
+        "product",
+        "/api/v1/catalog/products/{id}",
+        CATALOG_READ.permission(),
+    )
+    .changed_by(&[
+        "catalog.product_created",
+        "catalog.product_updated",
+        // Mở bán, ngừng bán, ẩn, bỏ ẩn: đổi điều ai cũng thấy hay không, tức là được gửi ra ngoài hay không.
+        "catalog.product_status_changed",
+        "catalog.product_restricted",
+        "catalog.product_deleted",
+        "catalog.product_restored",
+        "catalog.variant_created",
+        "catalog.variant_updated",
+        "catalog.variant_deleted",
+        "catalog.attribute_values_changed",
+        "catalog.product_restriction_lifted",
+    ])
+    .removed_by(&["catalog.product_purged"]),
+    ContentKind::new(
+        CATEGORY,
+        "category",
+        "/api/v1/catalog/categories/{id}",
+        CATALOG_READ.permission(),
+    )
+    .changed_by(&[
+        "catalog.category_created",
+        "catalog.category_updated",
+        "catalog.category_restricted",
+        "catalog.category_restriction_lifted",
+    ])
+    .removed_by(&["catalog.category_deleted"]),
+    ContentKind::new(BRAND, "brand", "/api/v1/catalog/brands/{id}", CATALOG_READ.permission())
         .changed_by(&["catalog.brand_created", "catalog.brand_updated"])
         .removed_by(&["catalog.brand_deleted"]),
-    Kind::new(COLLECTION, "collection", "/api/v1/catalog/collections/{id}", &CATALOG_READ)
-        .changed_by(&["catalog.collection_created", "catalog.collection_updated"])
-        .removed_by(&["catalog.collection_deleted"]),
-    Kind::new(ATTRIBUTE, "attribute", "/api/v1/catalog/attributes/{id}", &CATALOG_READ)
-        .changed_by(&["catalog.attribute_created", "catalog.attribute_updated"])
-        .removed_by(&["catalog.attribute_deleted"]),
+    ContentKind::new(
+        COLLECTION,
+        "collection",
+        "/api/v1/catalog/collections/{id}",
+        CATALOG_READ.permission(),
+    )
+    .changed_by(&["catalog.collection_created", "catalog.collection_updated"])
+    .removed_by(&["catalog.collection_deleted"]),
+    ContentKind::new(
+        ATTRIBUTE,
+        "attribute",
+        "/api/v1/catalog/attributes/{id}",
+        CATALOG_READ.permission(),
+    )
+    .changed_by(&["catalog.attribute_created", "catalog.attribute_updated"])
+    .removed_by(&["catalog.attribute_deleted"]),
 ];
 
-const FIELDS: &[Field] = &[
-    Field::ai(PRODUCT, "name", &["ProductTextRequest.name"]),
-    Field::ai(PRODUCT, "summary", &["ProductTextRequest.summary"]),
-    Field::ai(PRODUCT, "description", &["ProductTextRequest.description"]),
-    Field::ai(PRODUCT, "unit", &["ProductTextRequest.unit"]),
-    Field::ai(PRODUCT, "meta_title", &["SetCatalogSeoRequest.meta_title"]),
-    Field::ai(PRODUCT, "meta_description", &["SetCatalogSeoRequest.meta_description"]),
-    Field::ai(PRODUCT, "options", &["OptionRequest.names", "OptionValueRequest.names"]),
-    Field::ai(PRODUCT, "attributes", &["SetAttributesRequest.values"]),
-    Field::ai(
+pub(crate) const FIELDS: &[ContentField] = &[
+    ContentField::outside(PRODUCT, "name", &["ProductTextRequest.name"]),
+    ContentField::outside(PRODUCT, "summary", &["ProductTextRequest.summary"]),
+    ContentField::outside(PRODUCT, "description", &["ProductTextRequest.description"]),
+    ContentField::outside(PRODUCT, "unit", &["ProductTextRequest.unit"]),
+    ContentField::outside(PRODUCT, "meta_title", &["SetCatalogSeoRequest.meta_title"]),
+    ContentField::outside(PRODUCT, "meta_description", &["SetCatalogSeoRequest.meta_description"]),
+    ContentField::outside(PRODUCT, "options", &["OptionRequest.names", "OptionValueRequest.names"]),
+    ContentField::outside(PRODUCT, "attributes", &["SetAttributesRequest.values"]),
+    ContentField::outside(
         PRODUCT,
         "warranty",
         &[
@@ -76,33 +102,37 @@ const FIELDS: &[Field] = &[
             "WarrantyTextRequest.exclusions",
         ],
     ),
-    Field::ai(PRODUCT, "images", &["SetImagesRequest.file_ids"]),
-    Field::ai(PRODUCT, "image_alts", &["SetImageAltsRequest.alts"]),
-    Field::keywords(PRODUCT, "sku", &["VariantRequest.sku", "UpdateVariantRequest.sku"]),
-    Field::ai(CATEGORY, "name", &["CategoryTextRequest.name"]),
-    Field::ai(CATEGORY, "description", &["CategoryTextRequest.description"]),
-    Field::ai(CATEGORY, "meta_title", &["SetCatalogSeoRequest.meta_title"]),
-    Field::ai(CATEGORY, "meta_description", &["SetCatalogSeoRequest.meta_description"]),
-    Field::ai(CATEGORY, "image", &["SetCategoryImageRequest.file_id"]),
-    Field::ai(CATEGORY, "image_alts", &["SetCategoryImageRequest.alts"]),
-    Field::ai(BRAND, "name", &["CreateBrandRequest.name", "UpdateBrandRequest.name"]),
-    Field::ai(BRAND, "logo", &["SetBrandLogoRequest.file_id"]),
-    Field::ai(COLLECTION, "name", &["CollectionTextRequest.name"]),
-    Field::ai(COLLECTION, "description", &["CollectionTextRequest.description"]),
-    Field::ai(COLLECTION, "meta_title", &["CollectionTextRequest.meta_title"]),
-    Field::ai(COLLECTION, "meta_description", &["CollectionTextRequest.meta_description"]),
-    Field::ai(
+    ContentField::outside(PRODUCT, "images", &["SetImagesRequest.file_ids"]),
+    ContentField::outside(PRODUCT, "image_alts", &["SetImageAltsRequest.alts"]),
+    ContentField::here(PRODUCT, "sku", &["VariantRequest.sku", "UpdateVariantRequest.sku"]),
+    ContentField::outside(CATEGORY, "name", &["CategoryTextRequest.name"]),
+    ContentField::outside(CATEGORY, "description", &["CategoryTextRequest.description"]),
+    ContentField::outside(CATEGORY, "meta_title", &["SetCatalogSeoRequest.meta_title"]),
+    ContentField::outside(CATEGORY, "meta_description", &["SetCatalogSeoRequest.meta_description"]),
+    ContentField::outside(CATEGORY, "image", &["SetCategoryImageRequest.file_id"]),
+    ContentField::outside(CATEGORY, "image_alts", &["SetCategoryImageRequest.alts"]),
+    ContentField::outside(BRAND, "name", &["CreateBrandRequest.name", "UpdateBrandRequest.name"]),
+    ContentField::outside(BRAND, "logo", &["SetBrandLogoRequest.file_id"]),
+    ContentField::outside(COLLECTION, "name", &["CollectionTextRequest.name"]),
+    ContentField::outside(COLLECTION, "description", &["CollectionTextRequest.description"]),
+    ContentField::outside(COLLECTION, "meta_title", &["CollectionTextRequest.meta_title"]),
+    ContentField::outside(
+        COLLECTION,
+        "meta_description",
+        &["CollectionTextRequest.meta_description"],
+    ),
+    ContentField::outside(
         ATTRIBUTE,
         "names",
         &["CreateAttributeRequest.names", "UpdateAttributeRequest.names"],
     ),
-    Field::ai(
+    ContentField::outside(
         ATTRIBUTE,
         "units",
         &["CreateAttributeRequest.units", "UpdateAttributeRequest.units"],
     ),
-    Field::ai(ATTRIBUTE, "choices", &["AttributeChoiceRequest.names"]),
-    Field::skip(
+    ContentField::outside(ATTRIBUTE, "choices", &["AttributeChoiceRequest.names"]),
+    ContentField::never(
         "Typed but not saved: looked through when someone asks what it seems to be, by `POST /catalog/products/group-suggestions`.",
         &[
             "ProductDraftText.description",
@@ -111,7 +141,7 @@ const FIELDS: &[Field] = &[
             "ProductDraftText.summary",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "A code, a language, a currency, a unit of measure or a fixed choice: not text people write.",
         &[
             "AttributeChoiceRequest.code",
@@ -152,7 +182,7 @@ const FIELDS: &[Field] = &[
         ],
     ),
     // Địa chỉ không dấu: `qua-sung` không phân biệt được với `súng`. Tên bên cạnh nó đã được quét.
-    Field::skip(
+    ContentField::never(
         "An address, often made from the name next to it, which is read: it has no accents, so words in it cannot be told apart.",
         &[
             "CategoryTextRequest.slug",
@@ -167,7 +197,7 @@ const FIELDS: &[Field] = &[
             "UpdateBrandRequest.slug",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "Papers of the business and of people: numbers, holders and scans may be personal data.",
         &[
             "CreateDocumentRequest.file_id",
@@ -182,7 +212,7 @@ const FIELDS: &[Field] = &[
             "UpdateDocumentRequest.number",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "The record of a legal duty: it names banned goods and quotes authorities and people on purpose.",
         &[
             "CreateRuleRequest.reason",
@@ -198,41 +228,29 @@ const FIELDS: &[Field] = &[
             "RestrictCatalogRequest.reference",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "For staff only, never shown to buyers: names of price lists and words that help the search.",
         &["CreatePriceListRequest.name", "SynonymsRequest.terms", "UpdatePriceListRequest.name"],
     ),
-    Field::skip(
+    ContentField::never(
         "One of the pictures of the product, which are read already.",
         &["UpdateVariantRequest.image_file_id"],
     ),
-    Field::skip(
+    ContentField::never(
         "A file sold to buyers (a book, a program): neither text nor a picture on a page.",
         &["AddDigitalFileRequest.file_id"],
     ),
 ];
 
 #[autoxide_kernel::async_trait]
-impl Source for Declared {
-    fn module(&self) -> &'static str {
-        "catalog"
-    }
-
-    fn kinds(&self) -> &'static [Kind] {
-        KINDS
-    }
-
-    fn fields(&self) -> &'static [Field] {
-        FIELDS
-    }
-
+impl ContentSource for Declared {
     async fn load(
         &self,
         tenant: &TenantContext,
         kind: &str,
         ids: &[Uuid],
         want: Want,
-    ) -> Result<Vec<Record>, Error> {
+    ) -> Result<Vec<ContentRecord>, Error> {
         let pictures = want == Want::TextsAndPictures;
         match kind {
             PRODUCT => products(tenant, ids, pictures).await,
@@ -277,7 +295,7 @@ impl Source for Declared {
 }
 
 /// Tên theo ngôn ngữ, mỗi ngôn ngữ một đoạn.
-fn names(record: &mut Record, field: &'static str, names: Names) {
+fn names(record: &mut ContentRecord, field: &'static str, names: Names) {
     for (locale, name) in names {
         record.text(field, Some(&locale), name);
     }
@@ -294,7 +312,7 @@ async fn products(
     tenant: &TenantContext,
     ids: &[Uuid],
     pictures: bool,
-) -> Result<Vec<Record>, Error> {
+) -> Result<Vec<ContentRecord>, Error> {
     let read = tenant.db().read_latest();
     let ids = || ids.iter().copied();
     let rows = read.find::<Product>().filter(Product::ID.is_in(ids())).all().await?;
@@ -325,7 +343,7 @@ async fn products(
         let name = title(texts.iter().map(|text| (text.locale.as_str(), text.name.as_str())));
         // Có lệnh ẩn (kể cả chỉ ở một website) thì không coi là công khai: không gửi đi đâu.
         let public = row.status == "active" && !hidden.ordered(row.id);
-        let mut record = Record::new(row.id, row.org_id, name, public);
+        let mut record = ContentRecord::new(row.id, row.org_id, name, public);
         for text in texts {
             let locale = Some(text.locale.as_str());
             record.text("name", locale, text.name);
@@ -369,7 +387,7 @@ async fn categories(
     tenant: &TenantContext,
     ids: &[Uuid],
     pictures: bool,
-) -> Result<Vec<Record>, Error> {
+) -> Result<Vec<ContentRecord>, Error> {
     let read = tenant.db().read_latest();
     let ids = || ids.iter().copied();
     let rows = read.find::<Category>().filter(Category::ID.is_in(ids())).all().await?;
@@ -381,7 +399,7 @@ async fn categories(
         let texts = texts.remove(&row.id).unwrap_or_default();
         let name = title(texts.iter().map(|text| (text.locale.as_str(), text.name.as_str())));
         let public = row.visible && !hidden.category(row.id);
-        let mut record = Record::new(row.id, row.org_id, name, public);
+        let mut record = ContentRecord::new(row.id, row.org_id, name, public);
         for text in texts {
             let locale = Some(text.locale.as_str());
             record.text("name", locale, text.name);
@@ -402,11 +420,11 @@ async fn brands(
     tenant: &TenantContext,
     ids: &[Uuid],
     pictures: bool,
-) -> Result<Vec<Record>, Error> {
+) -> Result<Vec<ContentRecord>, Error> {
     let read = tenant.db().read_latest();
     let rows = read.find::<Brand>().filter(Brand::ID.is_in(ids.iter().copied())).all().await?;
     let records = rows.into_iter().map(|row| {
-        let mut record = Record::new(row.id, row.org_id, row.name.as_str(), true);
+        let mut record = ContentRecord::new(row.id, row.org_id, row.name.as_str(), true);
         record.text("name", None, row.name);
         if let (true, Some(logo)) = (pictures, row.logo_file_id) {
             record.picture("logo", logo);
@@ -416,7 +434,7 @@ async fn brands(
     Ok(records.collect())
 }
 
-async fn collections(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<Record>, Error> {
+async fn collections(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<ContentRecord>, Error> {
     let read = tenant.db().read_latest();
     let ids = || ids.iter().copied();
     let rows = read.find::<Collection>().filter(Collection::ID.is_in(ids())).all().await?;
@@ -426,7 +444,7 @@ async fn collections(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<Record>
     let records = rows.into_iter().map(|row| {
         let texts = texts.remove(&row.id).unwrap_or_default();
         let name = title(texts.iter().map(|text| (text.locale.as_str(), text.name.as_str())));
-        let mut record = Record::new(row.id, row.org_id, name, row.visible);
+        let mut record = ContentRecord::new(row.id, row.org_id, name, row.visible);
         for text in texts {
             let locale = Some(text.locale.as_str());
             record.text("name", locale, text.name);
@@ -439,7 +457,7 @@ async fn collections(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<Record>
     Ok(records.collect())
 }
 
-async fn attributes(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<Record>, Error> {
+async fn attributes(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<ContentRecord>, Error> {
     let read = tenant.db().read_latest();
     let ids = ids.iter().copied();
     let rows = read.find::<Attribute>().filter(Attribute::ID.is_in(ids)).all().await?;
@@ -447,7 +465,7 @@ async fn attributes(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<Record>,
     for row in rows {
         let of: Names = from_json(&row.names)?;
         let name = title(of.iter().map(|(locale, name)| (locale.as_str(), name.as_str())));
-        let mut record = Record::new(row.id, row.org_id, name, row.visible);
+        let mut record = ContentRecord::new(row.id, row.org_id, name, row.visible);
         names(&mut record, "names", of);
         names(&mut record, "units", from_json(&row.units)?);
         for choice in from_json::<Vec<OptionValue>>(&row.choices)? {

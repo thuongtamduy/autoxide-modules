@@ -80,7 +80,7 @@ async fn tool_lam_nhu_rest() {
         let bob = app.mcp("bob").await.unwrap();
         let mut names: Vec<String> = bob.list_all_tools().await.unwrap().iter().map(|tool| tool.name.to_string()).filter(|name| name.starts_with("catalog.")).collect();
         names.sort();
-        assert_eq!(names, ["catalog.check_product_sale", "catalog.create_export", "catalog.get_addresses", "catalog.get_attribute", "catalog.get_category", "catalog.get_category_rules", "catalog.get_collection", "catalog.get_export", "catalog.get_product", "catalog.get_product_at", "catalog.get_sale_law", "catalog.get_unit_prices", "catalog.list_attributes", "catalog.list_brands", "catalog.list_bundles", "catalog.list_categories", "catalog.list_collections", "catalog.list_price_plans", "catalog.list_product_versions", "catalog.list_products", "catalog.list_sale_issues", "catalog.list_synonyms"]);
+        assert_eq!(names, ["catalog.check_product_sale", "catalog.get_addresses", "catalog.get_attribute", "catalog.get_category", "catalog.get_category_rules", "catalog.get_collection", "catalog.get_product", "catalog.get_product_at", "catalog.get_sale_law", "catalog.get_unit_prices", "catalog.list_attributes", "catalog.list_brands", "catalog.list_bundles", "catalog.list_categories", "catalog.list_collections", "catalog.list_price_plans", "catalog.list_product_versions", "catalog.list_products", "catalog.list_sale_issues", "catalog.list_synonyms"]);
         let denied = bob.call_tool(tool("catalog.set_price", price(json!("*")))).await;
         assert!(denied.map(|answer| answer.is_error == Some(true)).unwrap_or(true));
         for client in [ada, bob] {

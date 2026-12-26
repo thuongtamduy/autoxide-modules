@@ -170,6 +170,7 @@
   "field:opens a quote that is never closed": "mở ngoặc kép mà không đóng",
   "field:the `processing` consent must be required": "ô đồng ý `processing` phải bắt buộc",
   "field:this form has no such field": "form này không có trường này",
+  "text:A code, a language, an address of a page or a fixed choice: not text people write.": "Mã, ngôn ngữ, địa chỉ trang hay lựa chọn cố định: không phải chữ người dùng viết.",
   "text:A comment was deleted by its author, or for good by a moderator. Deleting an account deletes its comments too, with only the event `auth.user_deleted`.": "Một bình luận bị xoá: người viết xoá, hay người duyệt xoá hẳn. Xoá tài khoản cũng xoá bình luận của họ, chỉ có event `auth.user_deleted`.",
   "text:A comment was reported, or the authorities asked to take it down: `due_at` is the legal deadline.": "Một bình luận bị báo vi phạm, hay cơ quan có thẩm quyền yêu cầu gỡ: `due_at` là hạn luật đặt.",
   "text:A form submission was marked as new, read, archived or spam.": "Một bài gửi được đánh dấu là mới, đã đọc, lưu trữ hay spam.",
@@ -182,6 +183,7 @@
   "text:A person deleted a form submission. Submissions deleted at the end of their retention time, or together with their form, send no event of their own.": "Có người xoá một bài gửi. Bài xoá do hết hạn lưu, hay xoá cùng form, không có sự kiện riêng.",
   "text:A person left a newsletter list.": "Một người đã rời danh sách bản tin.",
   "text:A reader wrote a comment.": "Người đọc viết một bình luận.",
+  "text:A trap for robots: people never see it, and what it holds is not kept.": "Bẫy cho robot: người thật không thấy, và nội dung trong đó không được giữ.",
   "text:A visitor sent a website form.": "Người xem gửi một form của website.",
   "text:A website form was changed, opened or closed.": "Một form của website được sửa, mở hay đóng.",
   "text:A website form was created.": "Một form của website được tạo.",
@@ -202,6 +204,7 @@
   "text:Manage newsletter lists, subscribers and the do-not-send list; write campaign drafts.": "Quản lý danh sách bản tin, người đăng ký và danh sách không gửi; soạn thư nháp.",
   "text:Mark submissions as read, archived or spam.": "Đánh dấu bài gửi là đã đọc, lưu trữ hay spam.",
   "text:Newsletter subscribers": "Người đang đăng ký bản tin",
+  "text:Personal data: the name or address of a person, or a note about one.": "Dữ liệu cá nhân: tên hay địa chỉ của một người, hoặc ghi chú về họ.",
   "text:Read comments in every status, with their author, reports and moderation log (personal data).": "Đọc bình luận ở mọi trạng thái, kèm người viết, báo cáo vi phạm và nhật ký duyệt (dữ liệu cá nhân).",
   "text:Read forms and what visitors sent through them (personal data).": "Đọc form và bài người xem gửi (dữ liệu cá nhân).",
   "text:Read newsletter lists, subscribers (personal data) and campaigns with their progress.": "Đọc danh sách bản tin, người đăng ký (dữ liệu cá nhân) và các đợt gửi kèm tiến độ.",
@@ -211,5 +214,11 @@
   "text:The block of a commenter was lifted.": "Một tài khoản được bỏ chặn bình luận.",
   "text:The comments of a post were closed or opened again.": "Bình luận của một bài bị đóng hay được mở lại.",
   "text:The data of a newsletter subscriber was deleted.": "Dữ liệu của một người đăng ký bản tin đã được xoá.",
-  "text:The status of a comment changed: a moderator decided, or enough reports hid it until one decides.": "Trạng thái của một bình luận đổi: người duyệt đã quyết, hay đủ số báo cáo nên bị ẩn chờ duyệt."
+  "text:The exact words a person agreed to: kept as proof, about the use of personal data.": "Đúng nguyên văn điều một người đã đồng ý: giữ làm bằng chứng, về việc dùng dữ liệu cá nhân.",
+  "text:The questions of a form and the words around them, written by staff: read together with the answers, from a later step on.": "Câu hỏi của form và chữ quanh nó, do nhân viên viết: được đọc cùng câu trả lời, từ bước sau.",
+  "text:The record of a legal duty or of a decision about a person: it quotes what was wrong on purpose.": "Sổ ghi một nghĩa vụ pháp lý hay một quyết định về một người: cố ý trích điều sai.",
+  "text:The status of a comment changed: a moderator decided, or enough reports hid it until one decides.": "Trạng thái của một bình luận đổi: người duyệt đã quyết, hay đủ số báo cáo nên bị ẩn chờ duyệt.",
+  "text:What visitors write (comments, answers of a form): it may hold personal data, and is read only from a later step on.": "Chữ khách viết (bình luận, câu trả lời của form): có thể có dữ liệu cá nhân, chỉ được đọc từ bước sau.",
+  "text:newsletter campaign": "đợt gửi bản tin",
+  "text:newsletter list": "danh sách bản tin"
 }

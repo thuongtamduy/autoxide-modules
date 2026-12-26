@@ -6,7 +6,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use ::moderation::api::{Advice, Advisor, AiUse, Record};
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::http::{Routes, Schema, State, ValidJson, Validate, endpoint};
@@ -16,8 +15,8 @@ use autoxide_kernel::module::Later;
 use autoxide_kernel::response::{Data, Problem};
 use autoxide_kernel::routes;
 use autoxide_kernel::tenancy::{TenantContext, root_of};
+use autoxide_kernel::unstable::content::{ContentChecker, ContentRecord, OutsideUse, Verdict};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::ai_label;
 use crate::moderation::PRODUCT;
@@ -31,7 +30,7 @@ const DESCRIPTION_MAX: usize = 20_000;
 /// Chỗ nhiều nhất kể cho mỗi nhóm.
 const PLACES_MAX: usize = 10;
 
-pub(crate) struct AdviceService(pub Later<dyn Advisor>);
+pub(crate) struct AdviceService(pub Later<dyn ContentChecker>);
 
 /// The texts of a product in one language as they are being typed. Plain text.
 #[derive(Debug, Deserialize, Validate, Schema)]
@@ -98,31 +97,31 @@ pub(crate) struct GroupSuggestionsResponse {
     /// Empty when nothing was found.
     groups: Vec<GroupSuggestionResponse>,
     /// `used`: the AI service answered too. Otherwise only keywords were looked for: `off` (the shop did not turn it on),
-    /// `limit_reached` (the calls of today are used), `busy` (slow, or asked too often: try again in a minute) or `unavailable` (it does
-    /// not work now).
+    /// `not_sent` (there was no text to send), `limit_reached` (the calls of today are used), `busy` (slow, or asked too often: try again
+    /// in a minute) or `unavailable` (it does not work now).
     #[schema(example = "used")]
     ai: String,
 }
 
-impl From<Option<Advice>> for GroupSuggestionsResponse {
-    fn from(advice: Option<Advice>) -> Self {
-        let checked = advice.is_some();
-        let (groups, ai) =
-            advice.map_or((Vec::new(), AiUse::Off), |advice| (advice.groups, advice.ai));
-        let groups = groups.into_iter().map(|group| {
-            let places = group.places.into_iter().take(PLACES_MAX);
+impl From<Option<Verdict>> for GroupSuggestionsResponse {
+    fn from(verdict: Option<Verdict>) -> Self {
+        let checked = verdict.is_some();
+        let (findings, ai) = verdict
+            .map_or((Vec::new(), OutsideUse::Off), |verdict| (verdict.findings, verdict.outside));
+        let groups = findings.into_iter().map(|finding| {
+            let places = finding.places.into_iter().take(PLACES_MAX);
             let places = places.map(|place| SuggestionPlaceResponse {
-                field: place.field.to_owned(),
+                field: place.field,
                 locale: place.locale,
-                source: if place.keyword.is_some() { "keyword" } else { "ai" }.to_owned(),
-                matched: place.keyword,
+                source: if place.words.is_some() { "keyword" } else { "ai" }.to_owned(),
+                matched: place.words,
                 excerpt: place.excerpt,
                 reason: place.reason,
             });
             GroupSuggestionResponse {
-                group: group.code,
-                names: group.names,
-                suggestion: group.suggestion,
+                group: finding.code,
+                names: finding.names,
+                suggestion: finding.advice,
                 places: places.collect(),
             }
         });
@@ -162,19 +161,19 @@ impl AdviceService {
         principal: &Principal,
         texts: &[ProductDraftText],
         language: Language,
-    ) -> Result<Option<Advice>, Error> {
+    ) -> Result<Option<Verdict>, Error> {
         // Không đọc hàng nào, nên không xét nút: ai nhập được hàng ở đâu đó thì hỏi được.
         ai_label::may_attempt(principal, &CATALOG_WRITE, &CATALOG_WRITE_OWN)?;
         check(texts)?;
-        let Some(advisor) = self.0.get()? else { return Ok(None) };
-        let mut record = Record::new(Uuid::nil(), root_of(tenant.id()).as_uuid(), "", false);
+        let Some(checker) = self.0.get()? else { return Ok(None) };
+        let mut record = ContentRecord::draft(root_of(tenant.id()));
         for text in texts {
             let locale = Some(text.locale.as_str());
             record.text("name", locale, text.name.as_str());
             record.text("summary", locale, text.summary.as_deref().unwrap_or_default());
             record.text("description", locale, text.description.as_deref().unwrap_or_default());
         }
-        advisor.advise(tenant, principal, PRODUCT, &record, language).await.map(Some)
+        checker.check(tenant, principal, PRODUCT, &record, language).await.map(Some)
     }
 }
 
@@ -206,8 +205,8 @@ async fn suggest_groups(
     ValidJson(input): ValidJson<SuggestGroupsRequest>,
 ) -> Result<Data<GroupSuggestionsResponse>, Error> {
     ai_label::may_attempt(&principal, &CATALOG_WRITE, &CATALOG_WRITE_OWN)?;
-    let advice = service.suggest(&tenant, &principal, &input.texts, language).await?;
-    Ok(Data { data: advice.into() })
+    let verdict = service.suggest(&tenant, &principal, &input.texts, language).await?;
+    Ok(Data { data: verdict.into() })
 }
 
 /// The texts of a product in one language, to look at before it is saved.
@@ -237,8 +236,8 @@ pub(crate) fn tool(service: &Arc<AdviceService>) -> Tool {
                 let SuggestGroupsInput { locale, name, summary, description } = input;
                 let texts = [ProductDraftText { locale, name, summary, description }];
                 let language = autoxide_kernel::mcp::language();
-                let advice = service.suggest(&tenant, &principal, &texts, language).await?;
-                Ok::<_, Error>(GroupSuggestionsResponse::from(advice))
+                let verdict = service.suggest(&tenant, &principal, &texts, language).await?;
+                Ok::<_, Error>(GroupSuggestionsResponse::from(verdict))
             }
         },
     )

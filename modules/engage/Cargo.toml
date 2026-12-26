@@ -13,8 +13,6 @@ publish.workspace = true
 module = "engage"
 
 [dependencies]
-# Chỉ dùng `moderation::api` (trait `Source`): khai trường nhập nào được quét. Server không có module đó thì vẫn chạy như thường.
-moderation = { path = "../moderation" }
 # `api::Notifier` của module `notifications` (core): báo có việc chờ. Dùng "nếu có".
 autoxide-notifications.workspace = true
 # `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
@@ -33,7 +31,6 @@ unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-moderation = { path = "../moderation", features = ["testing"] }
 # `unstable` (chỉ test): `TestApp::modules`, để xuất / xoá qua đúng sổ dữ liệu cá nhân mà module `auth`, `privacy` của
 # core hỏi. Chưa có bản ổn định; mã chạy thật không dùng gì ở tầng này.
 autoxide-testkit = { workspace = true, features = ["unstable"] }

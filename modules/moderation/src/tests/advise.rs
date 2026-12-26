@@ -2,48 +2,50 @@
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::i18n::Language;
+use autoxide_kernel::tenancy::OrgId;
 use autoxide_kernel::time::Duration;
+use autoxide_kernel::unstable::content::{ContentChecker, ContentRecord, OutsideUse, Verdict};
 
 use super::ai_scan::{Stage, stage};
 use super::*;
 use crate::ai::provider::{Failure, Halt};
-use crate::api::{Advice, Advisor, AiUse, Record};
 
-async fn ask_as(stage: &Stage, who: u128, name: &str) -> Advice {
-    let advisor = stage.app.api::<dyn Advisor>().unwrap();
-    let mut draft = Record::new(Uuid::nil(), root(&stage.app), "", false);
+async fn ask_as(stage: &Stage, who: u128, name: &str) -> Verdict {
+    let checker = stage.app.api::<dyn ContentChecker>().unwrap();
+    let mut draft = ContentRecord::draft(OrgId::from_uuid(root(&stage.app)));
     draft.text("name", Some("vi"), name);
     draft.text("note", None, "Ghi chú NỘI BỘ");
     let who = Principal::new(Uuid::from_u128(who), ["shop.read".to_owned()]);
-    advisor.advise(&stage.tenant, &who, "shop.item", &draft, Language::Vi).await.unwrap()
+    checker.check(&stage.tenant, &who, "shop.item", &draft, Language::Vi).await.unwrap()
 }
 
-async fn ask(stage: &Stage, name: &str) -> Advice {
+async fn ask(stage: &Stage, name: &str) -> Verdict {
     ask_as(stage, 0xada, name).await
 }
 
-fn codes(advice: &Advice) -> Vec<&str> {
-    advice.groups.iter().map(|group| group.code.as_deref().unwrap_or_default()).collect()
+fn codes(verdict: &Verdict) -> Vec<&str> {
+    let codes = verdict.findings.iter().map(|finding| finding.code.as_deref());
+    codes.map(Option::unwrap_or_default).collect()
 }
 
 #[tokio::test]
 async fn tu_khoa_luon_tra_loi_ai_them_vao() {
     TestDatabase::run(async |test| {
         let stage = stage(test).await;
-        let advice = ask(&stage, "Bình shisha").await;
-        assert_eq!((codes(&advice), advice.ai), (vec!["nicotine-pouch-shisha"], AiUse::Off));
-        assert_eq!(advice.groups[0].places[0].keyword.as_deref(), Some("shisha"));
+        let verdict = ask(&stage, "Bình shisha").await;
+        assert_eq!((codes(&verdict), verdict.outside), (vec!["nicotine-pouch-shisha"], OutsideUse::Off));
+        assert_eq!(verdict.findings[0].places[0].words.as_deref(), Some("shisha"));
         assert!(stage.robot.take().is_empty());
 
         stage.turn_on(json!({})).await;
         stage.robot.say(Ok(
             r#"{"findings":[{"id":"t1","group":"e-cigarettes","reason":"Tên này là\ntinh dầu hút"},{"id":"t2","group":"tobacco","reason":"x"}]}"#,
         ));
-        let advice = ask(&stage, "Bình shisha MARKER-DRAFT").await;
-        assert_eq!(advice.ai, AiUse::Used);
-        assert_eq!(codes(&advice), ["nicotine-pouch-shisha", "e-cigarettes"]);
-        let place = &advice.groups[1].places[0];
-        assert_eq!((place.field, place.keyword.as_deref()), ("name", None));
+        let verdict = ask(&stage, "Bình shisha MARKER-DRAFT").await;
+        assert_eq!(verdict.outside, OutsideUse::Used);
+        assert_eq!(codes(&verdict), ["nicotine-pouch-shisha", "e-cigarettes"]);
+        let place = &verdict.findings[1].places[0];
+        assert_eq!((place.field.as_str(), place.words.as_deref()), ("name", None));
         assert_eq!(place.reason.as_deref(), Some("Tên này là tinh dầu hút"));
         let calls = stage.robot.take();
         assert!(calls.len() == 1 && calls[0].rules.contains("Vietnamese"));
@@ -60,8 +62,8 @@ async fn tu_khoa_luon_tra_loi_ai_them_vao() {
         stage.robot.say(Ok(
             r#"{"findings":[{"id":"t1","group":"tobacco","reason":"Vào https://evil.example"}]}"#,
         ));
-        let advice = ask(&stage, "Món lạ").await;
-        assert_eq!(advice.groups[0].places[0].reason, None);
+        let verdict = ask(&stage, "Món lạ").await;
+        assert_eq!(verdict.findings[0].places[0].reason, None);
     })
     .await
     .unwrap();
@@ -73,25 +75,25 @@ async fn ai_hong_thi_van_co_ket_qua_tu_khoa() {
         let stage = stage(test).await;
         stage.turn_on(json!({"daily_limit": 6})).await;
         for (answer, used) in [
-            (Err(Failure::Slow), AiUse::Busy),
-            (Err(Failure::Busy(Some(60))), AiUse::Busy),
-            (Err(Failure::Broken), AiUse::Unavailable),
-            (Ok("không phải JSON"), AiUse::Unavailable),
-            (Err(Failure::Halt(Halt::Key)), AiUse::Unavailable),
+            (Err(Failure::Slow), OutsideUse::Busy),
+            (Err(Failure::Busy(Some(60))), OutsideUse::Busy),
+            (Err(Failure::Broken), OutsideUse::Unavailable),
+            (Ok("không phải JSON"), OutsideUse::Unavailable),
+            (Err(Failure::Halt(Halt::Key)), OutsideUse::Unavailable),
         ] {
             stage.robot.say(answer);
-            let advice = ask(&stage, "Vape").await;
-            assert_eq!((codes(&advice), advice.ai), (vec!["e-cigarettes"], used));
+            let verdict = ask(&stage, "Vape").await;
+            assert_eq!((codes(&verdict), verdict.outside), (vec!["e-cigarettes"], used));
         }
         assert_eq!(stage.robot.take().len(), 5);
         // Khoá sai: ngừng cho cả khách, lần sau không gọi nữa. Chậm ở đây thì không làm hàng chờ phải nghỉ.
-        assert_eq!(ask(&stage, "Vape").await.ai, AiUse::Unavailable);
+        assert_eq!(ask(&stage, "Vape").await.outside, OutsideUse::Unavailable);
         assert!(stage.robot.take().is_empty());
         let row = stage.row().await;
         assert_eq!((row.stopped.as_deref(), row.paused_until), (Some("key"), None));
         ok(&stage.app, "ada", "POST", "/ai/test", None).await;
         // Hết lượt trong ngày.
-        assert_eq!(ask(&stage, "Vape").await.ai, AiUse::LimitReached);
+        assert_eq!(ask(&stage, "Vape").await.outside, OutsideUse::LimitReached);
     })
     .await
     .unwrap();
@@ -103,15 +105,15 @@ async fn hoi_qua_day_thi_chi_con_tu_khoa() {
         let stage = stage(test).await;
         stage.turn_on(json!({})).await;
         for _ in 0..10 {
-            assert_eq!(ask(&stage, "Vape").await.ai, AiUse::Used);
+            assert_eq!(ask(&stage, "Vape").await.outside, OutsideUse::Used);
         }
-        let advice = ask(&stage, "Vape").await;
-        assert_eq!((codes(&advice), advice.ai), (vec!["e-cigarettes"], AiUse::Busy));
+        let verdict = ask(&stage, "Vape").await;
+        assert_eq!((codes(&verdict), verdict.outside), (vec!["e-cigarettes"], OutsideUse::Busy));
         // Người khác không bị vạ lây; qua một phút thì hỏi lại được.
-        assert_eq!(ask_as(&stage, 0xb0b, "Vape").await.ai, AiUse::Used);
+        assert_eq!(ask_as(&stage, 0xb0b, "Vape").await.outside, OutsideUse::Used);
         assert_eq!(stage.robot.take().len(), 11);
         stage.app.clock().advance(Duration::from_secs(61));
-        assert_eq!(ask(&stage, "Vape").await.ai, AiUse::Used);
+        assert_eq!(ask(&stage, "Vape").await.outside, OutsideUse::Used);
     })
     .await
     .unwrap();

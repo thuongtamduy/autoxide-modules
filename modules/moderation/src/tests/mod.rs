@@ -11,6 +11,7 @@ mod ai_settings;
 mod flow;
 mod keywords;
 mod notices;
+mod plans;
 mod rescans;
 mod rules;
 mod units;
@@ -156,27 +157,39 @@ mod kit {
     };
     use autoxide_kernel::module::{Manifest, Module, StartContext};
     use autoxide_kernel::tenancy::TenantContext;
+    use autoxide_kernel::unstable::content::{
+        ContentField, ContentKind, ContentRecord, ContentSource, Want,
+    };
     use autoxide_kernel::unstable::migration::Migrator;
     pub(crate) use autoxide_kernel::unstable::storage::Storage;
     use autoxide_testkit::TestApp;
     use uuid::Uuid;
 
-    use crate::api::{Field, Kind, Record, Source, Want};
-
     const SHOP_READ: ScopedPermission = ScopedPermission::new("shop.read", "Read goods.");
 
-    const KINDS: &[Kind] = &[Kind::new("shop.item", "item", "/api/v1/shop/items/{id}", &SHOP_READ)
-        .changed_by(&["shop.item_saved"])
-        .removed_by(&["shop.item_deleted"])];
-
-    const FIELDS: &[Field] = &[
-        Field::ai("shop.item", "name", &["ItemRequest.name"]),
-        Field::ai("shop.item", "photo", &["ItemRequest.photo"]),
-        Field::keywords("shop.item", "note", &["ItemRequest.note"]),
-        Field::skip("Numbers and codes only.", &["ItemRequest.code"]),
+    const KINDS: &[ContentKind] = &[
+        ContentKind::new("shop.item", "item", "/api/v1/shop/items/{id}", SHOP_READ.permission())
+            .changed_by(&["shop.item_saved"])
+            .removed_by(&["shop.item_deleted"]),
+        // Của riêng một người, và có dữ liệu cá nhân: bộ quét này không đụng tới.
+        ContentKind::new("shop.wish", "wish", "/api/v1/shop/wishes/{id}", SHOP_READ.permission())
+            .owned()
+            .changed_by(&["shop.item_saved"]),
+        ContentKind::new("shop.buyer", "buyer", "/api/v1/shop/buyers/{id}", SHOP_READ.permission())
+            .personal_with(SHOP_READ.permission())
+            .changed_by(&["shop.item_saved"]),
     ];
 
-    type Goods = BTreeMap<(Uuid, Uuid), Record>;
+    const FIELDS: &[ContentField] = &[
+        ContentField::outside("shop.item", "name", &["ItemRequest.name"]),
+        ContentField::outside("shop.item", "photo", &["ItemRequest.photo"]),
+        ContentField::here("shop.item", "note", &["ItemRequest.note"]),
+        ContentField::here("shop.wish", "name", &["WishRequest.name"]),
+        ContentField::personal("shop.buyer", "name", &["BuyerRequest.name"]),
+        ContentField::never("Numbers and codes only.", &["ItemRequest.code"]),
+    ];
+
+    type Goods = BTreeMap<(Uuid, Uuid), ContentRecord>;
     type Once = Box<dyn FnOnce(&Shelf) + Send>;
 
     /// Hàng của mọi khách, trong bộ nhớ.
@@ -184,7 +197,7 @@ mod kit {
     pub(crate) struct Shelf {
         goods: Mutex<Goods>,
         /// Hàng đang trên đường sang khách có slug này; tới nơi khi khách đó được hỏi lần đầu.
-        arriving: Mutex<Vec<(String, Record)>>,
+        arriving: Mutex<Vec<(String, ContentRecord)>>,
         /// Số lần còn báo lỗi khi nạp.
         failures: AtomicUsize,
         /// Chạy một lần ngay SAU lần nạp tới: giả một người sửa hàng trong lúc đang quét.
@@ -212,11 +225,9 @@ mod kit {
             name: &str,
             note: &str,
         ) {
-            let mut record = Record::new(id, org, name, true);
+            let mut record = ContentRecord::new(id, org, name, true);
             record.text("name", Some("vi"), name);
             record.text("note", None, note);
-            // Nạp ra mà không khai: không bao giờ được quét.
-            record.text("code", None, "pod");
             self.goods().insert((tenant.id().as_uuid(), id), record);
         }
 
@@ -225,7 +236,7 @@ mod kit {
             &self,
             tenant: &TenantContext,
             id: Uuid,
-            edit: impl FnOnce(&mut Record),
+            edit: impl FnOnce(&mut ContentRecord),
         ) {
             edit(self.goods().get_mut(&(tenant.id().as_uuid(), id)).unwrap());
         }
@@ -240,7 +251,7 @@ mod kit {
             let from = from.id().as_uuid();
             let mut goods = self.goods();
             let moved = moved.iter().filter_map(|id| goods.remove(&(from, *id)));
-            let mut leaving: Vec<Record> = moved.collect();
+            let mut leaving: Vec<ContentRecord> = moved.collect();
             leaving.extend(copied.iter().filter_map(|id| goods.get(&(from, *id)).cloned()));
             let mut arriving = self.arriving.lock().unwrap();
             arriving.extend(leaving.into_iter().map(|record| (to.to_owned(), record)));
@@ -273,32 +284,20 @@ mod kit {
     pub(crate) struct Goodies(pub Arc<Shelf>);
 
     #[autoxide_kernel::async_trait]
-    impl Source for Goodies {
-        fn module(&self) -> &'static str {
-            "shop"
-        }
-
-        fn kinds(&self) -> &'static [Kind] {
-            KINDS
-        }
-
-        fn fields(&self) -> &'static [Field] {
-            FIELDS
-        }
-
+    impl ContentSource for Goodies {
         async fn load(
             &self,
             tenant: &TenantContext,
             _: &str,
             ids: &[Uuid],
             _: Want,
-        ) -> Result<Vec<Record>, Error> {
+        ) -> Result<Vec<ContentRecord>, Error> {
             self.0.loads.fetch_add(1, Ordering::SeqCst);
             let left = |left: usize| left.checked_sub(1);
             if self.0.failures.try_update(Ordering::SeqCst, Ordering::SeqCst, left).is_ok() {
                 return Err(Error::internal("the shop is closed"));
             }
-            let found: Vec<Record> = {
+            let found: Vec<ContentRecord> = {
                 let goods = self.0.goods_of(tenant);
                 let tenant = tenant.id().as_uuid();
                 ids.iter().filter_map(|id| goods.get(&(tenant, *id)).cloned()).collect()
@@ -340,10 +339,13 @@ mod kit {
                 .migrations(|| vec![Box::new(ShopEvents)])
                 .permissions([permission()])
                 .events([SAVED, DELETED])
+                .unstable(|unstable| {
+                    unstable.content(KINDS.iter().copied(), FIELDS.iter().copied())
+                })
         }
 
         fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-            context.contribute::<dyn Source>(Arc::new(Goodies(self.0.clone())))
+            context.contribute::<dyn ContentSource>(Arc::new(Goodies(self.0.clone())))
         }
     }
 

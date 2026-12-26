@@ -1,221 +1,257 @@
-//! Xuất bài, trang, chuyên mục, thẻ: cùng cột với file nhập, nên xuất rồi nhập lại không đổi gì. Chỉ lấy thứ trong phạm vi đọc của người
-//! xuất. Đọc từng lô, dừng ngay khi quá trần: không bao giờ giữ quá một file trong bộ nhớ.
+//! Xuất bài, trang, chuyên mục, thẻ qua khung xuất của core (`POST /api/v1/kernel/exports`, tool `kernel.create_export`): `content.entries`,
+//! `content.terms`. Core lo job, kiểm lại người xuất trước mỗi trang, giữ và xoá file, chỉ người tạo tải được. Ở đây chỉ dựng dòng.
+//!
+//! - Cùng cột với file nhập, nên xuất rồi nhập lại không đổi gì.
+//! - Chỉ lấy thứ trong phạm vi đọc của người xuất; bộ lọc là điều kiện THÊM bên cạnh phạm vi đó, không bao giờ thay nó. ID lạ hay của chi nhánh
+//!   khác thì ra file không dòng nào, không phải lỗi.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Col, Handle, InTenant, Queries as _};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::time::Timestamp;
+use autoxide_kernel::exports::{
+    ExportColumn, ExportContext, ExportFilter, ExportHandler, ExportRow, Exporter,
+};
+use autoxide_kernel::pagination::{Order, Page, PageRequest};
 use modules_common::csv;
 use uuid::Uuid;
 
+use super::Sheets;
 use super::terms::key_of;
-use super::{ENTRY_COLUMNS, Sheets, TERM_COLUMNS};
 use crate::entity::{Entry, EntryListing};
 use crate::http::version;
 use crate::permissions::CONTENT_READ;
+use crate::publish::{ARCHIVED, DRAFT, PUBLISHED};
 use crate::service::EntryKind;
-use crate::terms::{EntryTerm, MAX_DEPTH, Term, TermKind, TermText};
+use crate::terms::{EntryTerm, Term, TermKind, TermText};
 
-/// Trần của một file tải về.
-pub(super) const ROWS_MAX: usize = 5_000;
-pub(super) const BYTES_MAX: usize = 8 * 1024 * 1024;
 /// Đứng trước phiên bản trong ô: chỉ có số thì bảng tính lưu lại thành `1.79E+15` và mất phiên bản.
 pub(super) const VERSION_PREFIX: &str = "v";
-/// Số mục đọc mỗi lượt: mỗi thân bài có thể tới 512 KiB.
-const BATCH: u64 = 50;
+/// Số mục đọc mỗi trang: mỗi thân bài có thể tới 512 KiB.
+const BATCH: u32 = 50;
 
-/// Bài nào vào file.
-#[derive(Debug, Clone, Default)]
-pub(super) struct EntryExport {
-    pub kind: Option<EntryKind>,
-    pub locale: Option<String>,
-    pub status: Option<&'static str>,
-    /// Chỉ mục của đúng nút này.
-    pub org_id: Option<Uuid>,
-    /// Tạo từ lúc này (kể cả).
-    pub from: Option<Timestamp>,
-    /// Tạo trước lúc này (không kể).
-    pub to: Option<Timestamp>,
+/// Cột của file bài và trang; file nhập (`entries.rs`) đọc đúng các tên này.
+pub(super) const ENTRY_COLUMNS: [ExportColumn; 12] = [
+    ExportColumn::text("kind", "`post` or `page`."),
+    ExportColumn::text("locale", "Language."),
+    ExportColumn::text(
+        "slug",
+        "Last part of the address: with the kind and the language, what a row is matched by.",
+    ),
+    ExportColumn::text("parent", "Slug of the page above it; for pages only."),
+    ExportColumn::text("title", "Title of the draft."),
+    ExportColumn::text("excerpt", "Short text of the draft."),
+    ExportColumn::text("body", "Body of the draft: the JSON document of the REST API."),
+    ExportColumn::text(
+        "categories",
+        "Keys of its categories, separated by `|`: the slug in the default language, or `en:slug` for one without a name in it.",
+    ),
+    ExportColumn::text("tags", "Keys of its tags, as in `categories`."),
+    ExportColumn::text("org_id", "Organization unit it belongs to."),
+    ExportColumn::text(
+        "status",
+        "`draft`, `published` or `archived`; ignored when the file is read back.",
+    ),
+    ExportColumn::text(
+        "version",
+        "Version when exported: reading the file back refuses a row changed since then.",
+    ),
+];
+
+/// Cột của file chuyên mục và thẻ; file nhập (`terms.rs`) đọc đúng các tên này.
+pub(super) const TERM_COLUMNS: [ExportColumn; 8] = [
+    ExportColumn::text("kind", "`category` or `tag`."),
+    ExportColumn::text(
+        "term",
+        "Its key, what a row is matched by: the slug in the default language, or `en:slug` for one without a name in it.",
+    ),
+    ExportColumn::text("locale", "Language of the texts of the row."),
+    ExportColumn::text("name", "Name."),
+    ExportColumn::text("slug", "Last part of the address."),
+    ExportColumn::text("description", "Description."),
+    ExportColumn::text(
+        "parent",
+        "Key of the category above it; on the first row of a category only.",
+    ),
+    ExportColumn::text(
+        "org_id",
+        "Organization unit it belongs to; on the first row of a category or tag only.",
+    ),
+];
+
+const KINDS: [&str; 2] = [EntryKind::Post.as_str(), EntryKind::Page.as_str()];
+const STATUSES: [&str; 3] = [DRAFT, PUBLISHED, ARCHIVED];
+const TERM_KINDS: [&str; 2] = [TermKind::Category.as_str(), TermKind::Tag.as_str()];
+
+const ORG: ExportFilter = ExportFilter::uuid(
+    "org_id",
+    "Only what belongs to exactly this unit, not to the ones below it.",
+);
+const ENTRY_FILTERS: [ExportFilter; 6] = [
+    ExportFilter::choice("kind", &KINDS, "Only posts, or only pages."),
+    ExportFilter::text("locale", "Only this language, such as `vi`.").max_length(35),
+    ExportFilter::choice("status", &STATUSES, "Only entries in this status."),
+    ORG,
+    ExportFilter::date("created_from", "Only entries created on this day (UTC) or later."),
+    ExportFilter::date("created_to", "Only entries created on this day (UTC) or earlier.")
+        .not_before("created_from"),
+];
+const TERM_FILTERS: [ExportFilter; 2] =
+    [ExportFilter::choice("kind", &TERM_KINDS, "Only categories, or only tags."), ORG];
+
+pub(super) const ENTRIES: Exporter = Exporter::new(
+    "content.entries",
+    "The posts and pages you may read, with the bodies of their drafts, one per row. SEO fields, images and authors are not in the file. `POST /content/entries/import` reads it back, at most 500 rows at a time.",
+    CONTENT_READ.permission(),
+    &ENTRY_COLUMNS,
+)
+.filters(&ENTRY_FILTERS);
+
+pub(super) const TERMS: Exporter = Exporter::new(
+    "content.terms",
+    "The categories and tags you may read, one row for each language. `POST /content/terms/import` reads the file back, at most 500 rows at a time.",
+    CONTENT_READ.permission(),
+    &TERM_COLUMNS,
+)
+.filters(&TERM_FILTERS);
+
+/// Tên các cột của `columns`.
+pub(super) fn names(columns: &[ExportColumn]) -> Vec<&'static str> {
+    columns.iter().map(ExportColumn::name).collect()
 }
 
-/// Các dòng đang dựng, kèm khoá sắp, và trần của file.
-struct Lines {
-    lines: Vec<(String, String)>,
-    bytes: usize,
-    bytes_max: usize,
+/// Các ô `cells`, theo thứ tự cột, thành một dòng.
+fn row(columns: &[ExportColumn], cells: Vec<String>) -> ExportRow {
+    let cells = columns.iter().zip(cells).filter(|(_, cell)| !cell.is_empty());
+    cells
+        .fold(ExportRow::new(), |row, (column, cell)| row.with(column.name(), csv::exported(&cell)))
 }
 
-impl Lines {
-    fn new(bytes_max: usize) -> Lines {
-        Lines { lines: Vec::new(), bytes: 0, bytes_max }
-    }
-
-    fn push(&mut self, order: String, cells: &[String]) -> Result<(), Error> {
-        let mut line = String::new();
-        csv::line(&mut line, cells);
-        self.bytes += line.len();
-        self.lines.push((order, line));
-        if self.lines.len() > ROWS_MAX || self.bytes > self.bytes_max {
-            return Err(Error::conflict(
-                "content.export_too_large",
-                "There is too much for one file (at most {rows} rows and {kib} KiB). Export in parts, by kind, language, \
-                 unit, status or date.",
-            )
-            .with_param("rows", ROWS_MAX)
-            .with_param("kib", self.bytes_max / 1024));
-        }
-        Ok(())
-    }
-
-    fn file(mut self, columns: &[&str]) -> String {
-        // Sắp giữ thứ tự: các dòng cùng khoá vẫn theo thứ tự đã đọc.
-        self.lines.sort_by(|one, other| one.0.cmp(&other.0));
-        let mut file = csv::start(columns);
-        for (_, line) in self.lines {
-            file.push_str(&line);
-        }
-        file
+/// Trang core xin, nhưng ngắn hơn: con trỏ của trang theo ID không phụ thuộc cỡ trang.
+fn smaller(page: &PageRequest) -> PageRequest {
+    let request = PageRequest::first(BATCH, Order::Asc);
+    match page.cursor() {
+        Some(cursor) => request.after(cursor),
+        None => request,
     }
 }
 
-impl Sheets {
-    /// File CSV các bài và trang người gọi đọc được, tối đa `bytes_max` byte.
-    pub(super) async fn export_entries(
+pub(super) struct EntriesExport(pub(super) Arc<Sheets>);
+
+#[autoxide_kernel::async_trait]
+impl ExportHandler for EntriesExport {
+    async fn page(
         &self,
-        tenant: &TenantContext,
-        principal: &Principal,
-        filter: &EntryExport,
-        bytes_max: usize,
-    ) -> Result<String, Error> {
+        context: &ExportContext,
+        page: &PageRequest,
+    ) -> Result<Page<ExportRow>, Error> {
         const NO_OWNER: Option<Col<Entry, Uuid>> = None;
+        let principal: &Principal = context.principal();
         let scope = principal.scope(&CONTENT_READ, Entry::ORG_ID, NO_OWNER)?;
-        let locales = self.entries.locales().for_tenant(tenant).await?;
+        let locales = self.0.entries.locales().for_tenant(context.tenant()).await?;
         // `read_latest`: phiên bản trong file dẫn tới lệnh ghi lúc nhập lại.
-        let read = tenant.db().read_latest();
-        let mut lines = Lines::new(bytes_max);
-        let mut after = Uuid::nil();
-        loop {
-            let mut find = read.find::<Entry>().filter(scope.clone()).filter(Entry::ID.gt(after));
-            if let Some(org) = filter.org_id {
-                find = find.filter(Entry::ORG_ID.eq(org));
-            }
-            if let Some(kind) = filter.kind {
-                find = find.filter(Entry::KIND.eq(kind.as_str().to_owned()));
-            }
-            if let Some(locale) = &filter.locale {
-                find = find.filter(Entry::LOCALE.eq(locale.clone()));
-            }
-            if let Some(status) = filter.status {
-                find = find.filter(Entry::STATUS.eq(status.to_owned()));
-            }
-            if let Some(from) = filter.from {
-                find = find.filter(Entry::CREATED_AT.gte(from));
-            }
-            if let Some(to) = filter.to {
-                find = find.filter(Entry::CREATED_AT.lt(to));
-            }
-            let rows = find.order_asc(Entry::ID).limit(BATCH).all().await?;
-            let Some(last) = rows.last() else { break };
-            after = last.id;
-            let parents = parent_slugs(&read, &rows).await?;
-            let mut terms = entry_terms(&read, &rows, locales.default_locale()).await?;
-            for entry in rows {
-                let (categories, tags) = terms.remove(&entry.id).unwrap_or_default();
-                let parent = entry.parent_id.and_then(|id| parents.get(&id)).cloned();
-                // Trang cha đứng trước trang con: địa chỉ của nó là đầu địa chỉ của con. Bài đứng trước mọi trang.
-                let order = if entry.kind == EntryKind::Page.as_str() {
-                    entry.path.clone()
-                } else {
-                    String::new()
-                };
-                let cells = [
-                    entry.kind,
-                    entry.locale,
-                    entry.slug,
-                    parent.unwrap_or_default(),
-                    entry.title,
-                    entry.excerpt,
-                    entry.body,
-                    categories.join("|"),
-                    tags.join("|"),
-                    entry.org_id.to_string(),
-                    entry.status,
-                    format!("{VERSION_PREFIX}{}", version(entry.updated_at)),
-                ];
-                lines.push(order, &cells)?;
-            }
+        let read = context.tenant().db().read_latest();
+        let filters = context.filters();
+        let mut find = read.find::<Entry>().filter(scope);
+        if let Some(org) = filters.uuid("org_id")? {
+            find = find.filter(Entry::ORG_ID.eq(org));
         }
-        Ok(lines.file(&ENTRY_COLUMNS))
+        if let Some(kind) = filters.text("kind")? {
+            find = find.filter(Entry::KIND.eq(kind.to_owned()));
+        }
+        if let Some(locale) = filters.text("locale")? {
+            find = find.filter(Entry::LOCALE.eq(locale.to_owned()));
+        }
+        if let Some(status) = filters.text("status")? {
+            find = find.filter(Entry::STATUS.eq(status.to_owned()));
+        }
+        if let Some(from) = filters.date("created_from")? {
+            find = find.filter(Entry::CREATED_AT.gte(from.start_of_day_utc()));
+        }
+        // Cả ngày cuối. Không có ngày sau nó (năm 9999) thì mọi mục đều trước ngày đó.
+        if let Some(after) = filters.date("created_to")?.and_then(|to| to.succ()) {
+            find = find.filter(Entry::CREATED_AT.lt(after.start_of_day_utc()));
+        }
+        let Page { data: rows, pagination } = find.page(Entry::ID, &smaller(page)).await?;
+        let parents = parent_slugs(&read, &rows).await?;
+        let mut terms = entry_terms(&read, &rows, locales.default_locale()).await?;
+        let rows = rows.into_iter().map(|entry| {
+            let (categories, tags) = terms.remove(&entry.id).unwrap_or_default();
+            let parent = entry.parent_id.and_then(|id| parents.get(&id)).cloned();
+            let cells = vec![
+                entry.kind,
+                entry.locale,
+                entry.slug,
+                parent.unwrap_or_default(),
+                entry.title,
+                entry.excerpt,
+                entry.body,
+                categories.join("|"),
+                tags.join("|"),
+                entry.org_id.to_string(),
+                entry.status,
+                format!("{VERSION_PREFIX}{}", version(entry.updated_at)),
+            ];
+            row(&ENTRY_COLUMNS, cells)
+        });
+        Ok(Page { data: rows.collect(), pagination })
     }
+}
 
-    /// File CSV các chuyên mục và thẻ người gọi đọc được, mỗi ngôn ngữ một dòng, cha trước con.
-    pub(super) async fn export_terms(
+pub(super) struct TermsExport(pub(super) Arc<Sheets>);
+
+#[autoxide_kernel::async_trait]
+impl ExportHandler for TermsExport {
+    async fn page(
         &self,
-        tenant: &TenantContext,
-        principal: &Principal,
-        kind: Option<TermKind>,
-        org_id: Option<Uuid>,
-        bytes_max: usize,
-    ) -> Result<String, Error> {
+        context: &ExportContext,
+        page: &PageRequest,
+    ) -> Result<Page<ExportRow>, Error> {
         const NO_OWNER: Option<Col<Term, Uuid>> = None;
+        let principal: &Principal = context.principal();
         let scope = principal.scope(&CONTENT_READ, Term::ORG_ID, NO_OWNER)?;
-        let locales = self.terms.book().locales().for_tenant(tenant).await?;
+        let locales = self.0.terms.book().locales().for_tenant(context.tenant()).await?;
         let default = locales.default_locale();
-        let read = tenant.db().read_latest();
-        let mut lines = Lines::new(bytes_max);
-        // Cả cây (chỉ ID và cha) để xếp cha trước con, kể cả khi cha ở ngoài phạm vi đọc.
-        let find = read.find::<Term>().filter(Term::PARENT_ID.is_not_null());
-        let tree: Vec<(Uuid, Option<Uuid>)> =
-            find.select((Term::ID, Term::PARENT_ID)).all().await?;
-        let parents: HashMap<Uuid, Uuid> =
-            tree.into_iter().filter_map(|(id, parent)| Some((id, parent?))).collect();
-        let depth = |id: Uuid| {
-            let up = std::iter::successors(Some(id), |id| parents.get(id).copied());
-            up.take(MAX_DEPTH + 1).count()
-        };
-        let mut after = Uuid::nil();
-        loop {
-            let mut find = read.find::<Term>().filter(scope.clone()).filter(Term::ID.gt(after));
-            if let Some(org) = org_id {
-                find = find.filter(Term::ORG_ID.eq(org));
-            }
-            if let Some(kind) = kind {
-                find = find.filter(Term::KIND.eq(kind.as_str().to_owned()));
-            }
-            let rows = find.order_asc(Term::ID).limit(BATCH).all().await?;
-            let Some(last) = rows.last() else { break };
-            after = last.id;
-            let ids = rows.iter().flat_map(|term| [Some(term.id), term.parent_id]).flatten();
-            let mut texts = texts_of(&read, ids.collect(), default).await?;
-            let keys: HashMap<Uuid, String> = texts
-                .iter()
-                .filter_map(|(id, texts)| Some((*id, key_of(texts.first()?, default))))
-                .collect();
-            for term in rows {
-                let own = texts.remove(&term.id).unwrap_or_default();
-                let key = keys.get(&term.id).cloned().unwrap_or_default();
-                let parent = term.parent_id.and_then(|id| keys.get(&id)).cloned();
-                for (at, text) in own.into_iter().enumerate() {
-                    // Thứ của cả chuyên mục chỉ ở dòng đầu: sửa một ô thì không dòng nào phía sau nói khác.
-                    let once = |value: String| if at == 0 { value } else { String::new() };
-                    let cells = [
-                        term.kind.clone(),
-                        key.clone(),
-                        text.locale,
-                        text.name,
-                        text.slug,
-                        text.description,
-                        once(parent.clone().unwrap_or_default()),
-                        once(term.org_id.to_string()),
-                    ];
-                    lines.push(format!("{} {}", term.kind, depth(term.id)), &cells)?;
-                }
+        let read = context.tenant().db().read_latest();
+        let filters = context.filters();
+        let mut find = read.find::<Term>().filter(scope);
+        if let Some(org) = filters.uuid("org_id")? {
+            find = find.filter(Term::ORG_ID.eq(org));
+        }
+        if let Some(kind) = filters.text("kind")? {
+            find = find.filter(Term::KIND.eq(kind.to_owned()));
+        }
+        let Page { data: terms, pagination } = find.page(Term::ID, page).await?;
+        let ids = terms.iter().flat_map(|term| [Some(term.id), term.parent_id]).flatten();
+        let mut texts = texts_of(&read, ids.collect(), default).await?;
+        let keys: HashMap<Uuid, String> = texts
+            .iter()
+            .filter_map(|(id, texts)| Some((*id, key_of(texts.first()?, default))))
+            .collect();
+        let mut data = Vec::new();
+        for term in terms {
+            let own = texts.remove(&term.id).unwrap_or_default();
+            let key = keys.get(&term.id).cloned().unwrap_or_default();
+            let parent = term.parent_id.and_then(|id| keys.get(&id)).cloned();
+            for (at, text) in own.into_iter().enumerate() {
+                // Thứ của cả chuyên mục chỉ ở dòng đầu: sửa một ô thì không dòng nào phía sau nói khác.
+                let once = |value: String| if at == 0 { value } else { String::new() };
+                let cells = vec![
+                    term.kind.clone(),
+                    key.clone(),
+                    text.locale,
+                    text.name,
+                    text.slug,
+                    text.description,
+                    once(parent.clone().unwrap_or_default()),
+                    once(term.org_id.to_string()),
+                ];
+                data.push(row(&TERM_COLUMNS, cells));
             }
         }
-        Ok(lines.file(&TERM_COLUMNS))
+        Ok(Page { data, pagination })
     }
 }
 

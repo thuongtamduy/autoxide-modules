@@ -45,10 +45,14 @@
   "menus.public_menu_not_found": "Không có menu cho vị trí `{location}` ở ngôn ngữ `{locale}`.",
   "menus.site_invalid": "`site` phải là khoá website: chữ thường a-z, số và `-`, tối đa 40 ký tự.",
   "menus.site_not_found": "Không có website `{site}`: cài đặt `content.sites` của khách không khai website này, hoặc nút tổ chức của nó không còn.",
+  "text:A code, a language, a place on the page or a fixed choice: not text people write.": "Mã, ngôn ngữ, vị trí trên trang hay lựa chọn cố định: không phải chữ người dùng viết.",
   "text:A menu or one of its items was changed.": "Một menu hay một mục của nó được sửa.",
   "text:A menu was created.": "Một menu được tạo.",
   "text:A menu was deleted.": "Một menu bị xoá.",
+  "text:An address: what it shows is read where that page is kept.": "Địa chỉ: thứ nó hiện ra được đọc ở nơi giữ trang đó.",
   "text:Create and change menus and their items.": "Tạo và sửa menu, mục menu.",
   "text:Delete menus for good.": "Xoá hẳn menu.",
-  "text:Read menus and their items as they are saved.": "Xem menu và mục menu như đã lưu."
+  "text:For staff only: the name of the menu in the admin screens, never shown to readers.": "Chỉ nhân viên thấy: tên của menu ở trang quản trị, người đọc không thấy.",
+  "text:Read menus and their items as they are saved.": "Xem menu và mục menu như đã lưu.",
+  "text:menu": "menu"
 }

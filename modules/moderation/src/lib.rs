@@ -1,8 +1,8 @@
 //! Module `moderation`: quét chữ, ảnh người dùng nhập ở mọi module, đưa thứ có vẻ sai hay vi phạm vào danh sách cần xem lại. CHỈ cảnh báo: không
 //! ẩn, không khoá, không đổi gì của bản ghi. Từ khoá luôn chạy; AI chỉ chạy khi cửa hàng bật bằng khoá của họ (`ai.rs`).
 //!
-//! Module khác khai trường của mình qua `api::Source`; module này không biết module nào, chỉ đọc các bản khai đã đóng góp trước nó. Vì vậy
-//! nó phải đăng ký CUỐI trong server.
+//! Module khác khai trường của mình với core (`unstable::content`); module này không biết module nào, chỉ đọc qua `Contents` của core. Thứ tự đăng
+//! ký trong server không quan trọng.
 //!
 //! A module crate shows two things to the outside: `pub mod api` (what other modules may use) and `pub fn module()`
 //! (for the server). Everything else stays private.
@@ -45,6 +45,7 @@ use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, DataProcessors, Keep, RetentionPolicy};
 use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::{OnSplit, Relocation};
+use autoxide_kernel::unstable::content::{ContentChecker, Contents};
 use autoxide_notifications::api::Notifier;
 
 use crate::ai::Ai;
@@ -53,15 +54,13 @@ use crate::ai::alert::{self, AlertHandler};
 use crate::ai::provider::{Provider, Wire};
 use crate::ai::scan::{self, ScanHandler};
 use crate::ai::settings::KEY_PURPOSE;
-use crate::api::{Advisor, Source};
 use crate::check::{AfterMove, Listener, Reconcile};
 use crate::notice::NoticeHandler;
 use crate::registry::Registry;
 use crate::rescan::{ContinueRescan, RescanHandler};
 use crate::service::ModerationService;
 
-/// The `moderation` module, for a server to register: `Autoxide::new().module(moderation::module)`. Register it LAST: it checks what the
-/// modules before it declared (`api::Source`).
+/// The `moderation` module, for a server to register: `Autoxide::new().module(moderation::module)`, in any order.
 pub fn module() -> impl Module {
     ModerationModule(None)
 }
@@ -130,14 +129,11 @@ impl Module for ModerationModule {
             Keep::Days(2),
         )])
         .error_docs(ERROR_DOCS)
+        .unstable(|unstable| unstable.content([], declared::FIELDS.iter().copied()))
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.contribute::<dyn Source>(Arc::new(declared::Declared))?;
-        let sources = context.contributions::<dyn Source>();
-        #[cfg(any(test, feature = "testing"))]
-        context.provide(Arc::new(api::testing::Sources(sources.clone())))?;
-        let registry = Arc::new(Registry::new(sources)?);
+        let registry = Arc::new(Registry::new(context.kernel::<Contents>()?));
         let service = Arc::new(ModerationService {
             registry: registry.clone(),
             outbox: context.kernel()?,
@@ -184,8 +180,8 @@ impl Module for ModerationModule {
         context.routes(http::routes(service.clone()))?;
         context.routes(items_http::routes(service.clone()))?;
         context.routes(ai::http::routes(service.clone()))?;
-        // Module dùng nó khởi động TRƯỚC module này, nên hỏi bằng `context.later`.
-        context.provide::<dyn Advisor>(Arc::new(Adviser(service.clone())))?;
+        // Module dùng nó hỏi bằng `context.later`, nên thứ tự khởi động không quan trọng.
+        context.provide::<dyn ContentChecker>(Arc::new(Adviser(service.clone())))?;
         context.tools(tools::all(&service))
     }
 }

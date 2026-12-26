@@ -9,10 +9,10 @@ use autoxide_kernel::event::Outbox;
 use autoxide_kernel::job::JobQueue;
 use autoxide_kernel::secret::sha256;
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::unstable::content::ContentRecord;
 
 use crate::ai::Ai;
 use crate::ai::prompt::{self, AiFinding, Verdict, matching};
-use crate::api::Record;
 use crate::entity::{KeywordRow, State, SwitchedOff};
 use crate::matcher::{self, Keyword, Matcher, excerpt};
 use crate::pack::{Names, Pack, pack};
@@ -96,12 +96,12 @@ impl ModerationService {
 /// Mọi chỗ khớp của `record`, theo thứ tự các đoạn chữ của nó.
 pub(crate) fn findings(
     known: Known<'_>,
-    record: &Record,
+    record: &ContentRecord,
     matcher: &Matcher,
 ) -> Result<Vec<Finding>, Error> {
     let pack = pack()?;
     let mut found = Vec::new();
-    for text in record.texts.iter().filter(|text| known.reads(text)) {
+    for text in record.texts.iter().filter(|text| known.reads(text.field)) {
         for hit in matcher.hits(&text.text, |keyword| looked_for(known, pack, keyword)) {
             if found.len() == FINDINGS_MAX {
                 return Ok(found);
@@ -151,7 +151,7 @@ pub(crate) fn advice(pack: &Pack, code: Option<&str>) -> (Names, Names) {
 /// Loại bản ghi này có tìm thứ mà từ khoá nói tới không. Từ của cửa hàng không xếp nhóm thì tìm ở mọi nơi.
 fn looked_for(known: Known<'_>, pack: &Pack, keyword: &Keyword) -> bool {
     match keyword.group.as_deref().and_then(|code| pack.group(code)) {
-        Some(group) => known.kind.topics().contains(&group.topic()),
+        Some(group) => known.looks_for(group.topic()),
         None => true,
     }
 }
@@ -166,7 +166,7 @@ pub(crate) struct Found {
 impl Found {
     pub(crate) fn of(
         known: Known<'_>,
-        record: &Record,
+        record: &ContentRecord,
         rules: &Rules,
         verdicts: &[Verdict],
     ) -> Result<Self, Error> {

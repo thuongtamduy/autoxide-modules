@@ -38,9 +38,7 @@ The `type` of every `catalog.…` problem links to the row of its `code` here (`
 | <a id="catalog.document_in_use"></a>`catalog.document_in_use` | 409 | Taking the product off the document would leave a product on sale without a paper it needs. | Stop selling the product first, link another valid document, or withdraw this one. |
 | <a id="catalog.document_not_found"></a>`catalog.document_not_found` | 404 | No document with this id in your tenant and units. | List the documents again to find the right id. |
 | <a id="catalog.document_withdrawn"></a>`catalog.document_withdrawn` | 409 | A withdrawn document no longer counts and is kept as it was. | Add a new document. |
-| <a id="catalog.export_not_found"></a>`catalog.export_not_found` | 404 | You have no export with this id (only the person who asked for one sees it, for a day), or you may no longer read the data in it. | Make a new export. |
-| <a id="catalog.export_not_ready"></a>`catalog.export_not_ready` | 409 | The export is still queued, or it failed (`error_code`). | Wait for `ready`, or make a new one. |
-| <a id="catalog.export_too_large"></a>`catalog.export_too_large` | – | The `error_code` of a failed export: more than 100000 rows or 20 MiB. | Export in parts: one unit, brand or category. |
+| <a id="catalog.export_too_large"></a>`catalog.export_too_large` | – | The error of a failed export of categories (`GET /kernel/exports/{id}`): more than 100000 of them. | Export unit by unit (filter `org_id`). |
 | <a id="catalog.files_unavailable"></a>`catalog.files_unavailable` | 503 | The `files` module is turned off on this server. | Ask the operator to turn it on; everything but pictures works. |
 | <a id="catalog.has_digital_files"></a>`catalog.has_digital_files` | 409 | A digital product with files or download limits cannot become another kind; versions that were on sale stay for their buyers. | Remove the files and limits while it has never been on sale, or create another product. |
 | <a id="catalog.locale_not_allowed"></a>`catalog.locale_not_allowed` | 400 | The language is not one of the tenant setting `catalog.locales`. | Use an allowed language, or have an administrator add it. |

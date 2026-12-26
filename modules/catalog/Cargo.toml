@@ -12,8 +12,6 @@ publish.workspace = true
 module = "catalog"
 
 [dependencies]
-# Chỉ dùng `moderation::api` (trait `Source`): khai trường nhập nào được quét. Server không có module đó thì vẫn chạy như thường.
-moderation = { path = "../moderation" }
 # Chỉ dùng `content::api` (trait `Content`): website theo `site` / tên miền, khai một chỗ ở `content.sites`.
 content = { path = "../content" }
 # `api::{Files, Attachments}` của module `files` (core): ảnh sản phẩm.
@@ -32,7 +30,8 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-moderation = { path = "../moderation", features = ["testing"] }
+# Phép đo `do_toc_do_quet` ghép với bộ quét thật.
+moderation = { path = "../moderation" }
 # `unstable` (chỉ test): lùi / nâng migration, cấu hình giả, `PermissionHolders` giả (`docs/DECISIONS.md`).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true

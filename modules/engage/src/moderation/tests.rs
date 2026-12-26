@@ -1,10 +1,10 @@
-//! Khai trường cho `moderation`: đủ mọi trường nhập thật, và mọi trường khai là quét đều nạp ra được.
+//! Khai trường cho bộ quét nội dung: đủ mọi trường nhập thật, và mọi trường khai là quét đều nạp ra được.
 
+use autoxide_kernel::unstable::content::Want;
 use autoxide_testkit::{TestApp, TestDatabase};
-use moderation::api::testing::{load_all, never_loaded, undeclared};
 use serde_json::{Value, json};
 
-use super::{Declared, plain};
+use super::plain;
 
 async fn app(test: &TestDatabase) -> TestApp {
     let ada = ["engage.newsletter.read", "engage.newsletter.manage"];
@@ -22,8 +22,7 @@ async fn made(app: &TestApp, uri: &str, body: Value) -> String {
 async fn khai_du_moi_truong_nhap() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
-        let document = serde_json::to_value(app.openapi()).unwrap();
-        assert_eq!(undeclared(&document, "engage", &[&Declared]), Vec::<String>::new());
+        assert_eq!(app.undeclared_content("engage"), Vec::<String>::new());
     })
     .await
     .unwrap();
@@ -38,10 +37,14 @@ async fn nap_du_moi_truong_da_khai() {
         let list = made(&app, "lists", list).await;
         let campaign = json!({"list_id": list, "subject": "Hàng mới", "body_text": "Chữ thuần",
             "body_html": "<p>Chữ <b>đậm</b></p>"});
-        made(&app, "campaigns", campaign).await;
-        let all = load_all(&Declared, &app.default_tenant()).await.unwrap();
-        assert_eq!(never_loaded(&Declared, &all), Vec::<String>::new());
-        let texts: Vec<&str> = all[0].1[0].texts.iter().map(|text| text.text.trim()).collect();
+        let campaign = made(&app, "campaigns", campaign).await;
+        let tenant = app.default_tenant();
+        let missing = app.unloaded_content(&tenant, "engage").await.unwrap();
+        assert_eq!(missing, Vec::<String>::new());
+        let ids = [uuid::Uuid::try_parse(&campaign).unwrap()];
+        let contents = app.modules().contents();
+        let found = contents.load(&tenant, "engage.newsletter_campaign", &ids, Want::Texts).await;
+        let texts: Vec<&str> = found.as_ref().unwrap()[0].texts.iter().map(|text| text.text.trim()).collect();
         assert_eq!(texts, ["Hàng mới", "Chữ thuần", "Chữ đậm"]);
     })
     .await

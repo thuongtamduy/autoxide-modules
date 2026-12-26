@@ -15,17 +15,17 @@ use autoxide_kernel::event::{Actor, Change};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
+use autoxide_kernel::unstable::content::{ContentKind, ContentRecord, MAX_IDS};
 use autoxide_kernel::version;
 use modules_common::scope::{Unit, allows};
 use uuid::Uuid;
 
 use crate::ai::scan::rows as ai_rows;
-use crate::api::{Kind, MAX_IDS, Record};
-use crate::check::{load, tokio_yield, verdicts};
+use crate::check::{tokio_yield, verdicts};
 use crate::entity::{AiCheck, Item, status};
 use crate::events::{ItemReviewed, ItemSnapshot};
 use crate::permissions::{MODERATION_READ, MODERATION_REVIEW};
-use crate::registry::{Known, Registry};
+use crate::registry::{Known, Registry, is_not_enabled};
 use crate::service::{Found, ModerationService, Rules, accepted, marks};
 
 const UNIT: Unit = Unit::read_with(&MODERATION_READ);
@@ -35,8 +35,8 @@ const NO_OWNER: Option<Col<Item, Uuid>> = None;
 /// Một mục cùng bản ghi của nó như đang được lưu.
 pub(crate) struct ItemView {
     pub item: Item,
-    pub kind: &'static Kind,
-    pub record: Record,
+    pub kind: ContentKind,
+    pub record: ContentRecord,
     pub found: Found,
 }
 
@@ -80,7 +80,7 @@ pub(crate) fn listed(
         if filter.kind.as_deref().is_some_and(|wanted| wanted != key) {
             continue;
         }
-        if let Ok(readable) = principal.scope(known.kind.read(), Item::ORG_ID, NO_OWNER) {
+        if let Ok(readable) = principal.scope(&known.kind.read(), Item::ORG_ID, NO_OWNER) {
             let of_kind = Cond::all().with(Item::KIND.eq(key.to_owned())).with(readable);
             kinds = kinds.with(of_kind);
         }
@@ -192,16 +192,20 @@ impl ModerationService {
         for item in &items {
             wanted.entry(item.kind.as_str()).or_default().push(item.record_id);
         }
-        let mut records: HashMap<Uuid, Record> = HashMap::new();
+        let mut records: HashMap<Uuid, ContentRecord> = HashMap::new();
         let mut checks: HashMap<(&str, Uuid), AiCheck> = HashMap::new();
         for (key, ids) in wanted {
             // Loại của module không còn cài: không hỏi được ai, nên không hiện.
             let Some(known) = self.registry.kind(key) else { continue };
             let key = known.kind.key();
             for ids in ids.chunks(MAX_IDS) {
+                match known.load(tenant, ids).await {
+                    // Gói của khách tạm không có module đó: cũng không hiện.
+                    Err(error) if is_not_enabled(&error) => break,
+                    loaded => records.extend(loaded?),
+                }
                 let rows = ai_rows(tenant, key, ids).await?;
                 checks.extend(rows.into_iter().map(|(id, row)| ((key, id), row)));
-                records.extend(load(tenant, known, ids).await?);
             }
         }
         let read = tenant.db().read_latest();
@@ -217,7 +221,7 @@ impl ModerationService {
             let may = match readable.get(&place) {
                 Some(may) => *may,
                 None => {
-                    let may = may_read(principal, &read, known, record.org_id).await?;
+                    let may = may_read(tenant, principal, &read, known, &record).await?;
                     readable.insert(place, may);
                     may
                 }
@@ -237,13 +241,15 @@ impl ModerationService {
     }
 }
 
-/// Người gọi thấy được bản ghi loại này ở nút `org`: cả quyền xem danh sách lẫn quyền đọc của loại đó.
+/// Người gọi thấy được bản ghi này ở nút hiện tại của nó: cả quyền xem danh sách lẫn quyền đọc của loại đó. Lỗi 401 của core (phải xác nhận lại
+/// đăng nhập) được trả nguyên, để không ai tưởng là không có gì.
 async fn may_read<D: Executor>(
+    tenant: &TenantContext,
     principal: &Principal,
     read: &D,
     known: Known<'_>,
-    org: Uuid,
+    record: &ContentRecord,
 ) -> Result<bool, Error> {
-    Ok(allows(principal, read, &MODERATION_READ, org).await?
-        && allows(principal, read, known.kind.read(), org).await?)
+    Ok(allows(principal, read, &MODERATION_READ, record.org_id).await?
+        && known.contents.may_read(tenant, principal, known.kind.key(), record).await?)
 }

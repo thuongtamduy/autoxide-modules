@@ -1,4 +1,4 @@
-//! Khai trường nhập của module cho module `moderation` ("nếu có"): trường nào được quét, trường nào không và vì sao; và nạp chữ của thư bản
+//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `unstable::content` của core; bộ quét là module `moderation`): trường nào được quét, trường nào không và vì sao; và nạp chữ của thư bản
 //! tin, danh sách bản tin. Thêm trường nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 //!
 //! Bình luận, form và bài gửi: bước sau của bộ quét, vì chúng mang dữ liệu cá nhân của khách.
@@ -6,7 +6,9 @@
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
-use moderation::api::{Field, Kind, Record, Source, Want};
+use autoxide_kernel::unstable::content::{
+    ContentField, ContentKind, ContentRecord, ContentSource, Want,
+};
 use uuid::Uuid;
 
 use crate::newsletter::entity::{Campaign, List};
@@ -17,28 +19,33 @@ pub(crate) struct Declared;
 const CAMPAIGN: &str = "engage.newsletter_campaign";
 const LIST: &str = "engage.newsletter_list";
 
-const KINDS: &[Kind] = &[
-    Kind::new(
+pub(crate) const KINDS: &[ContentKind] = &[
+    ContentKind::new(
         CAMPAIGN,
         "newsletter campaign",
         "/api/v1/engage/newsletter/campaigns/{id}",
-        &NEWSLETTER_READ,
+        NEWSLETTER_READ.permission(),
     )
     .changed_by(&["engage.newsletter_campaign_changed"])
     .removed_by(&["engage.newsletter_campaign_deleted"]),
-    Kind::new(LIST, "newsletter list", "/api/v1/engage/newsletter/lists/{id}", &NEWSLETTER_READ)
-        .changed_by(&["engage.newsletter_list_created", "engage.newsletter_list_updated"])
-        .removed_by(&["engage.newsletter_list_deleted"]),
+    ContentKind::new(
+        LIST,
+        "newsletter list",
+        "/api/v1/engage/newsletter/lists/{id}",
+        NEWSLETTER_READ.permission(),
+    )
+    .changed_by(&["engage.newsletter_list_created", "engage.newsletter_list_updated"])
+    .removed_by(&["engage.newsletter_list_deleted"]),
 ];
 
-const FIELDS: &[Field] = &[
-    Field::ai(
+pub(crate) const FIELDS: &[ContentField] = &[
+    ContentField::outside(
         CAMPAIGN,
         "subject",
         &["CreateCampaignRequest.subject", "UpdateCampaignRequest.subject"],
     ),
     // Ảnh trong thư là địa chỉ ngoài, không phải file của hệ thống: chỉ quét chữ.
-    Field::ai(
+    ContentField::outside(
         CAMPAIGN,
         "body",
         &[
@@ -48,13 +55,13 @@ const FIELDS: &[Field] = &[
             "UpdateCampaignRequest.body_text",
         ],
     ),
-    Field::ai(LIST, "name", &["CreateListRequest.name", "UpdateListRequest.name"]),
-    Field::ai(
+    ContentField::outside(LIST, "name", &["CreateListRequest.name", "UpdateListRequest.name"]),
+    ContentField::outside(
         LIST,
         "description",
         &["CreateListRequest.description", "UpdateListRequest.description"],
     ),
-    Field::skip(
+    ContentField::never(
         "What visitors write (comments, answers of a form): it may hold personal data, and is read only from a later step on.",
         &[
             "EditCommentRequest.body",
@@ -64,7 +71,7 @@ const FIELDS: &[Field] = &[
             "WriteCommentRequest.body",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "The questions of a form and the words around them, written by staff: read together with the answers, from a later step on.",
         &[
             "CreateFormRequest.name",
@@ -77,7 +84,7 @@ const FIELDS: &[Field] = &[
             "UpdateFormRequest.success_message",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "Personal data: the name or address of a person, or a note about one.",
         &[
             "AddressRequest.email",
@@ -96,7 +103,7 @@ const FIELDS: &[Field] = &[
             "UpdateFormRequest.notify_emails",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "The record of a legal duty or of a decision about a person: it quotes what was wrong on purpose.",
         &[
             "CommentBlockRequest.reason",
@@ -108,7 +115,7 @@ const FIELDS: &[Field] = &[
             "ModerateCommentRequest.reason",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "The exact words a person agreed to: kept as proof, about the use of personal data.",
         &[
             "CreateListRequest.consent_text",
@@ -119,7 +126,7 @@ const FIELDS: &[Field] = &[
             "UpdateListRequest.consent_text",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "A trap for robots: people never see it, and what it holds is not kept.",
         &[
             "ReportCommentRequest.website",
@@ -128,7 +135,7 @@ const FIELDS: &[Field] = &[
             "WriteCommentRequest.website",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "A code, a language, an address of a page or a fixed choice: not text people write.",
         &[
             "ChoiceRequest.key",
@@ -156,32 +163,21 @@ const FIELDS: &[Field] = &[
 ];
 
 #[autoxide_kernel::async_trait]
-impl Source for Declared {
-    fn module(&self) -> &'static str {
-        "engage"
-    }
-
-    fn kinds(&self) -> &'static [Kind] {
-        KINDS
-    }
-
-    fn fields(&self) -> &'static [Field] {
-        FIELDS
-    }
-
+impl ContentSource for Declared {
     async fn load(
         &self,
         tenant: &TenantContext,
         kind: &str,
         ids: &[Uuid],
         _: Want,
-    ) -> Result<Vec<Record>, Error> {
+    ) -> Result<Vec<ContentRecord>, Error> {
         let read = tenant.db().read_latest();
         let ids = ids.iter().copied();
         if kind == LIST {
             let rows = read.find::<List>().filter(List::ID.is_in(ids)).all().await?;
             let records = rows.into_iter().map(|row| {
-                let mut record = Record::new(row.id, row.org_id, row.name.as_str(), row.public);
+                let mut record =
+                    ContentRecord::new(row.id, row.org_id, row.name.as_str(), row.public);
                 record.text("name", Some(&row.locale), row.name);
                 record.text("description", Some(&row.locale), row.description);
                 record
@@ -192,7 +188,7 @@ impl Source for Declared {
         let records = rows.into_iter().map(|row| {
             // Đã bắt đầu gửi thì người nhận đã đọc.
             let sent = row.started_at.is_some();
-            let mut record = Record::new(row.id, row.org_id, row.subject.as_str(), sent);
+            let mut record = ContentRecord::new(row.id, row.org_id, row.subject.as_str(), sent);
             record.text("subject", None, row.subject);
             record.text("body", None, row.body_text);
             record.text("body", None, plain(&row.body_html.unwrap_or_default()));

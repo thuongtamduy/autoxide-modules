@@ -8,19 +8,19 @@
 //!   thẳng cho người đang gõ.
 //! - Mỗi lượt gọi chỉ có MỘT bản ghi: chữ của món này không đổi được kết quả của món khác.
 //!
-//! **Chỉ gửi thứ cần:** trường khai `Field::ai`, bỏ email và dãy số dài ([`mask`]), có trần chữ và số ảnh. Không gửi tên cửa hàng, ID, giá, địa chỉ.
+//! **Chỉ gửi thứ cần:** trường khai `ContentField::outside`, bỏ email và dãy số dài ([`mask`]), có trần chữ và số ảnh. Không gửi tên cửa hàng, ID, giá, địa chỉ.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use autoxide_kernel::error::Error;
 use autoxide_kernel::i18n::Language;
 use autoxide_kernel::secret::sha256;
+use autoxide_kernel::unstable::content::{ContentPicture, ContentRecord, ContentText};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::provider::{Failure, Image, Question};
-use crate::api::{Picture, Record, Text};
 use crate::matcher::excerpt;
 use crate::pack::{Group, pack};
 use crate::registry::Known;
@@ -39,13 +39,12 @@ const EXAMPLES: usize = 6;
 
 /// Các nhóm mà loại bản ghi này được tìm. Gồm cả nhóm cửa hàng đã tắt: tắt chỉ là không hiện ([`matching`]), nên bật lại không phải hỏi lại.
 pub(crate) fn groups(known: Known<'_>) -> Result<Vec<&'static Group>, Error> {
-    let topics = known.kind.topics();
-    Ok(pack()?.groups.iter().filter(|group| topics.contains(&group.topic())).collect())
+    Ok(pack()?.groups.iter().filter(|group| known.looks_for(group.topic())).collect())
 }
 
 /// Một dòng chữ gửi đi.
 struct Line<'a> {
-    text: &'a Text,
+    text: &'a ContentText,
     /// Nguyên dòng, để tính dấu.
     line: &'a str,
     sent: String,
@@ -53,25 +52,26 @@ struct Line<'a> {
 
 /// Mọi thứ của một bản ghi mà AI được xem.
 pub(crate) struct Parts<'a> {
-    record: &'a Record,
+    record: &'a ContentRecord,
     groups: Vec<&'static Group>,
     lines: Vec<Line<'a>>,
-    pictures: Vec<&'a Picture>,
+    pictures: Vec<&'a ContentPicture>,
     /// Dấu băm của phần chữ, phần ảnh; rỗng khi phần đó không có gì.
     pub text_hash: String,
     pub picture_hash: String,
 }
 
-fn lines(text: &Text) -> impl Iterator<Item = &str> {
+fn lines(text: &ContentText) -> impl Iterator<Item = &str> {
     text.text.split('\n').map(str::trim).filter(|line| !line.is_empty())
 }
 
 impl<'a> Parts<'a> {
-    pub(crate) fn of(known: Known<'_>, record: &'a Record) -> Result<Self, Error> {
+    /// `record`: phần được phép ra khỏi máy chủ của bản ghi ([`Known::outside`]), không phải cả bản ghi.
+    pub(crate) fn of(known: Known<'_>, record: &'a ContentRecord) -> Result<Self, Error> {
         let groups = groups(known)?;
         let (mut sent, mut left) = (Vec::new(), CHARACTERS_MAX);
-        let readable = record.texts.iter().filter(|text| text.public && known.sends(text.field));
-        for (text, line) in readable.flat_map(|text| lines(text).map(move |line| (text, line))) {
+        let texts = record.texts.iter();
+        for (text, line) in texts.flat_map(|text| lines(text).map(move |line| (text, line))) {
             if left == 0 || sent.len() == LINES_MAX {
                 break;
             }
@@ -79,9 +79,7 @@ impl<'a> Parts<'a> {
             left -= short.chars().count();
             sent.push(Line { text, line, sent: short });
         }
-        let pictures = record.pictures.iter();
-        let pictures = pictures.filter(|picture| picture.public && known.sends(picture.field));
-        let pictures: Vec<&Picture> = pictures.take(PICTURES_MAX).collect();
+        let pictures: Vec<&ContentPicture> = record.pictures.iter().take(PICTURES_MAX).collect();
         let mut parts = Parts {
             record,
             groups,
@@ -108,7 +106,7 @@ impl<'a> Parts<'a> {
         !self.lines.is_empty()
     }
 
-    pub(crate) fn pictures(&self) -> &[&'a Picture] {
+    pub(crate) fn pictures(&self) -> &[&'a ContentPicture] {
         &self.pictures
     }
 
@@ -240,8 +238,8 @@ pub(crate) fn mark(
     sha256(&format!("{record}\nai\n{field}\n{locale}\n{group}\n{line}"))
 }
 
-fn picture_mark(record: Uuid, picture: &Picture, group: &str) -> String {
-    let Picture { field, file_id, .. } = picture;
+fn picture_mark(record: Uuid, picture: &ContentPicture, group: &str) -> String {
+    let ContentPicture { field, file_id, .. } = picture;
     sha256(&format!("{record}\nai-picture\n{field}\n{group}\n{file_id}"))
 }
 
@@ -261,7 +259,7 @@ pub(crate) struct AiFinding {
 /// người ta đã nói không sao không bị báo lại lần nữa dưới tên khác.
 pub(crate) fn matching(
     known: Known<'_>,
-    record: &Record,
+    record: &ContentRecord,
     verdicts: &[Verdict],
     off: &HashSet<String>,
     by_words: &[Finding],

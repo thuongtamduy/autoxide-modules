@@ -28,14 +28,7 @@ pub(crate) type Dump = BTreeMap<String, BTreeSet<String>>;
 pub(crate) async fn dump(tenant: &TenantContext, without: &[&str]) -> Dump {
     let own = |name: &str| {
         name.starts_with("catalog_")
-            && ![
-                "catalog_migrations",
-                "catalog_events",
-                "catalog_jobs",
-                "catalog_export",
-                "catalog_export_part",
-            ]
-            .contains(&name)
+            && !["catalog_migrations", "catalog_events", "catalog_jobs"].contains(&name)
             && !name.contains("_fts")
             && !name.contains("_search")
             && !name.contains("_text_index")

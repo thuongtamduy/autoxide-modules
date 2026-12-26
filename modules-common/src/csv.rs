@@ -1,4 +1,5 @@
-//! File CSV trong một request: đọc (RFC 4180, dấu `,` hay `;`, có hay không có BOM) và ghi (chặn công thức bảng tính).
+//! File CSV trong một request: đọc (RFC 4180, dấu `,` hay `;`, có hay không có BOM) và ghi (chặn công thức bảng tính). Chữ của một ô trong file xuất
+//! qua khung của core: [`exported`].
 //!
 //! Câu lỗi ở lại module: [`Table::read`] trả [`Problem`], module đổi thành `FieldError` với bản dịch của nó.
 
@@ -37,6 +38,23 @@ fn guard(text: &str) -> String {
         out.push_str(segment);
     }
     out
+}
+
+/// Core có coi `text` là công thức ở đầu ô không (`autoxide_kernel`, `ops/imports/csv.rs`): hẹp hơn [`runs`], không nhìn qua dấu ngoặc kép.
+fn guarded_by_core(text: &str) -> bool {
+    let bare = text.trim_start_matches('\'');
+    let blank = |c: char| c.is_whitespace() || matches!(c, '\u{200b}' | BOM);
+    bare.starts_with(['\t', '\r']) || bare.trim_start_matches(blank).starts_with(TRIGGERS)
+}
+
+/// Chữ `text` để đưa vào một ô của khung xuất của core (`ExportRow::with`). Core chỉ chặn công thức ở ĐẦU ô; ở đây chặn thêm đoạn sau `;`, tab, xuống dòng:
+/// Excel tiếng Việt tách cột ở `;`. Dấu mà core sẽ tự thêm thì để core thêm, nên ô trong file giống hệt ô của [`line`] và nhập lại không đổi chữ.
+pub fn exported(text: &str) -> String {
+    let guarded = guard(text);
+    match guarded.strip_prefix('\'') {
+        Some(rest) if guarded_by_core(rest) => rest.to_owned(),
+        _ => guarded,
+    }
 }
 
 /// Bỏ đúng các dấu `'` mà [`guard`] thêm vào.
@@ -260,6 +278,8 @@ mod tests {
             ("＝1", "'＝1"),
             ("'=1", "''=1"),
             ("  \"=1", "'  \"=1"),
+            ("'\"=1", "''\"=1"),
+            ("''=1", "'''=1"),
             ("a;=1", "a;'=1"),
             ("a\n  +1", "a\n'  +1"),
             ("a=b - c", "a=b - c"),
@@ -268,6 +288,10 @@ mod tests {
         ] {
             assert_eq!(guard(raw), written, "{raw:?}");
             assert_eq!(unguard(written), raw, "{written:?}");
+            // Qua khung xuất của core (thêm một dấu khi đầu ô là công thức): đúng ô đó, không thừa không thiếu dấu nào.
+            let cell = exported(raw);
+            let cell = if guarded_by_core(&cell) { format!("'{cell}") } else { cell };
+            assert_eq!(cell, written, "{raw:?}");
         }
     }
 

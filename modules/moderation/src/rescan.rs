@@ -17,12 +17,11 @@ use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration as Span, Timestamp};
+use autoxide_kernel::unstable::content::MAX_IDS;
 use modules_common::scope::{self, target};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::api::MAX_IDS;
-use crate::check::load;
 use crate::entity::{Item, Rescan, State};
 use crate::events::{RescanRequested, RescanSnapshot};
 use crate::pack::pack;
@@ -243,7 +242,8 @@ impl ModerationService {
         if !self.progress(tenant, job, &run.kind, run.after_id, 0).await? {
             return Ok(());
         }
-        let kinds: Vec<_> = self.registry.kinds().collect();
+        // Module mà gói của khách tạm không có thì để yên: mục đã có của nó không bị đóng.
+        let kinds = self.registry.kinds_for(tenant).await?;
         // Loại đang dở không còn (module vừa bị tắt): quét lại từ đầu, không bỏ sót.
         let at = kinds.iter().position(|known| known.kind.key() == run.kind);
         let mut after = if at.is_some() { run.after_id } else { Uuid::nil() };
@@ -255,8 +255,7 @@ impl ModerationService {
                     return self.hand_over(tenant, job).await;
                 }
                 batches += 1;
-                let limit = u64::try_from(BATCH).map_err(Error::internal)?;
-                let ids = known.source.ids_after(tenant, key, after, limit).await?;
+                let ids = known.contents.ids_after(tenant, key, after, BATCH).await?;
                 let Some(last) = ids.last().copied() else { break };
                 self.check(tenant, *known, &ids).await?;
                 let count = i64::try_from(ids.len()).map_err(Error::internal)?;
@@ -335,7 +334,7 @@ impl ModerationService {
             let Some((last, ..)) = rows.last() else { return Ok(()) };
             after = *last;
             let ids: Vec<Uuid> = rows.iter().map(|(_, record, _)| *record).collect();
-            let there = load(tenant, known, &ids).await?;
+            let there = known.load(tenant, &ids).await?;
             rows.retain(|(_, record, _)| !there.contains_key(record));
             if rows.is_empty() {
                 continue;
