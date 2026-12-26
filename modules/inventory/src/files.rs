@@ -195,6 +195,12 @@ pub(crate) struct Place {
     info: VariantInfo,
 }
 
+impl Place {
+    fn slot(&self) -> Slot {
+        Slot { variant_id: self.info.id, warehouse_id: self.warehouse_id }
+    }
+}
+
 impl InventoryService {
     async fn place(&self, context: &ImportContext, row: &ImportRow) -> Result<Place, Error> {
         let (tenant, principal) = (context.tenant(), context.principal());
@@ -264,26 +270,32 @@ fn lot_cells(
     (lot, text("reference", reference, REFERENCE_MAX, problems))
 }
 
-/// Khoá trước mọi kho, mọi dòng tồn của một lượt ghi, theo đúng thứ tự của các lệnh khác: khoá dần theo thứ tự dòng trong file thì có thể chờ vòng
-/// tròn với một đơn đang giữ hàng.
-async fn lock(
-    service: &InventoryService,
+/// Các kho của `slots`, đã khoá theo thứ tự ID và đã kiểm quyền.
+async fn lock_houses(
     context: &ImportContext,
     transaction: &TenantTx,
-    places: impl Iterator<Item = &Place> + Send,
-) -> Result<(), Error> {
-    let slots = places
-        .map(|place| Slot { variant_id: place.info.id, warehouse_id: place.warehouse_id })
-        .collect::<BTreeSet<Slot>>();
+    slots: &BTreeSet<Slot>,
+) -> Result<Vec<Warehouse>, Error> {
     let mut houses = Vec::new();
     for id in slots.iter().map(|slot| slot.warehouse_id).collect::<BTreeSet<Uuid>>() {
         houses.push(house_for(transaction, context.principal(), &INVENTORY_ADJUST, id).await?);
     }
+    Ok(houses)
+}
+
+/// Khoá mọi dòng tồn của một lượt ghi cùng lúc, theo thứ tự của các lệnh khác: khoá dần theo thứ tự dòng trong file thì có thể chờ vòng tròn với một
+/// đơn đang giữ hàng.
+async fn open<'a>(
+    service: &'a InventoryService,
+    tenant: &'a TenantContext,
+    transaction: &'a TenantTx,
+    who: &'a Who,
+    houses: &[Warehouse],
+    slots: &BTreeSet<Slot>,
+) -> Result<Book<'a>, Error> {
     let variants = slots.iter().map(|slot| slot.variant_id).collect();
-    let (who, missing) = (Who::of(context.principal()), Missing::CreateOnly(&slots));
-    let (tenant, outbox) = (context.tenant(), &service.outbox);
-    // Chỉ cần khoá; khoá còn tới hết transaction dù `Book` này bỏ đi.
-    Book::open(transaction, tenant, outbox, &who, &houses, &variants, missing).await.map(drop)
+    let missing = Missing::CreateOnly(slots);
+    Book::open(transaction, tenant, &service.outbox, who, houses, &variants, missing).await
 }
 
 struct OpeningImport(Arc<InventoryService>);
@@ -357,8 +369,11 @@ impl ImportHandler for OpeningImport {
         transaction: &TenantTx,
         rows: Vec<OpeningRow>,
     ) -> Result<(), Error> {
-        let places = rows.iter().map(|row| &row.place);
-        lock(&self.0, context, transaction, places).await?;
+        let slots: BTreeSet<Slot> = rows.iter().map(|row| row.place.slot()).collect();
+        let who = Who::of(context.principal());
+        let houses = lock_houses(context, transaction, &slots).await?;
+        // Chỉ cần khoá: nó còn tới hết transaction dù `Book` này bỏ đi, và mỗi dòng mở lại `Book` của riêng nó.
+        open(&self.0, context.tenant(), transaction, &who, &houses, &slots).await.map(drop)?;
         for row in &rows {
             self.apply(context.tenant(), context, transaction, row).await?;
         }
@@ -379,20 +394,40 @@ pub(crate) struct CountRow {
 }
 
 impl CountImport {
+    /// Ghi `rows` như MỘT phiếu: hàng của đơn xét sau dòng cuối, nên hàng nằm nhầm lô sửa được dù hai lô ở hai dòng.
     async fn apply(
         &self,
         context: &ImportContext,
         transaction: &TenantTx,
-        row: &CountRow,
+        rows: &[CountRow],
     ) -> Result<(), Error> {
-        let Some(line) = row.line.clone() else { return Ok(()) };
-        let (tenant, principal) = (context.tenant(), context.principal());
-        let house =
-            house_for(transaction, principal, &INVENTORY_ADJUST, row.place.warehouse_id).await?;
-        let (info, reference) = (&row.place.info, row.reference.clone());
-        self.0
-            .count_one(transaction, tenant, principal, &house, info, line, row.seen, reference)
-            .await
+        let tenant = context.tenant();
+        let who = Who::of(context.principal());
+        let places = rows.iter().filter(|row| row.line.is_some()).map(|row| &row.place);
+        let slots: BTreeSet<Slot> = places.map(Place::slot).collect();
+        let houses = lock_houses(context, transaction, &slots).await?;
+        let mut book = open(&self.0, tenant, transaction, &who, &houses, &slots).await?;
+        for row in rows {
+            let Some(line) = row.line.clone() else { continue };
+            let house = houses.iter().find(|house| house.id == row.place.warehouse_id);
+            let house = house.ok_or_else(|| Error::internal("a warehouse was not locked"))?;
+            let (info, reference) = (&row.place.info, row.reference.clone());
+            self.0
+                .count_one(
+                    transaction,
+                    tenant,
+                    &who,
+                    &mut book,
+                    house,
+                    info,
+                    line,
+                    row.seen,
+                    reference,
+                )
+                .await?;
+        }
+        book.spares_orders()?;
+        book.close().await
     }
 }
 
@@ -427,7 +462,7 @@ impl ImportHandler for CountImport {
         let row = CountRow { place, line, seen: expected.zip(sequence), reference };
         if context.dry_run() {
             let transaction = context.tenant().db().begin_write().await?;
-            let tried = self.apply(context, &transaction, &row).await;
+            let tried = self.apply(context, &transaction, std::slice::from_ref(&row)).await;
             transaction.rollback().await?;
             tried?;
         }
@@ -440,12 +475,7 @@ impl ImportHandler for CountImport {
         transaction: &TenantTx,
         rows: Vec<CountRow>,
     ) -> Result<(), Error> {
-        let places = rows.iter().filter(|row| row.line.is_some()).map(|row| &row.place);
-        lock(&self.0, context, transaction, places).await?;
-        for row in &rows {
-            self.apply(context, transaction, row).await?;
-        }
-        Ok(())
+        self.apply(context, transaction, &rows).await
     }
 }
 

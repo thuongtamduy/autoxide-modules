@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::book::{Book, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
 use crate::entity::{Count, CountLine, Lot, Stock, Warehouse, count_status, kind};
-use crate::errors::{count_not_found, held_for_orders, refuse, text};
+use crate::errors::{count_not_found, refuse, text};
 use crate::events::{CountChanged, CountSnapshot};
 use crate::movements::{
     LOT_COLUMNS, LotFields, LotInput, MovementInput, NOTE_MAX, REFERENCE_MAX, check_line_count,
@@ -93,12 +93,8 @@ fn lot_required(field: &str) -> FieldError {
 }
 
 /// Đưa lô của một dòng về đúng số đếm: cộng `counted - expected` vào số hiện tại. Không đủ để bớt thì báo, không cắt bớt cho vừa.
-fn correct(
-    book: &mut Book<'_>,
-    line: &Counted<'_>,
-    take_held: bool,
-    paper: &Paper,
-) -> Result<(), Error> {
+/// Bên gọi xét hàng của đơn sau khi ghi hết các dòng ([`Book::spares_orders`]): hàng nằm nhầm lô thì tổng không đổi.
+fn correct(book: &mut Book<'_>, line: &Counted<'_>, paper: &Paper) -> Result<(), Error> {
     let (slot, info, lot, fields) = (line.slot, line.info, line.lot, line.fields);
     let difference = line.difference();
     let code = lot.map(|lot| lot.code.as_str()).unwrap_or_default();
@@ -139,13 +135,7 @@ fn correct(
         return book.apply(slot, lot_id, Delta::on_hand(difference), paper, None);
     }
     let lot_id = known.ok_or_else(|| crate::errors::not_on_hand(slot.variant_id))?;
-    let before = book.available(slot);
-    book.apply(slot, lot_id, Delta::on_hand(difference), paper, None)?;
-    let after = book.available(slot);
-    if !take_held && after < before && after < 0 {
-        return Err(held_for_orders(slot.variant_id));
-    }
-    Ok(())
+    book.apply(slot, lot_id, Delta::on_hand(difference), paper, None)
 }
 
 impl InventoryService {
@@ -377,10 +367,7 @@ impl InventoryService {
                 reference: before.reference.clone(),
                 source_id: id,
             };
-            // Dòng thừa trước dòng thiếu: hàng nằm nhầm lô thì tổng không đổi, không bị báo là chạm vào hàng của đơn.
-            let (more, less): (Vec<_>, Vec<_>) =
-                lines.iter().enumerate().partition(|(_, line)| line.counted > line.expected);
-            for (at, line) in more.into_iter().chain(less) {
+            for (at, line) in lines.iter().enumerate() {
                 let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };
                 let lot = (!line.lot_code.is_empty()).then(|| LotInput {
                     code: line.lot_code.clone(),
@@ -400,7 +387,10 @@ impl InventoryService {
                     sequence: line.sequence,
                     fields,
                 };
-                correct(&mut book, &line, take_held, &paper)?;
+                correct(&mut book, &line, &paper)?;
+            }
+            if !take_held {
+                book.spares_orders()?;
             }
             let row =
                 self.close_count(&transaction, tenant, who, before, count_status::POSTED).await?;
@@ -431,25 +421,20 @@ impl InventoryService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Một dòng của file kiểm kê: đếm và chốt ngay. `seen`: số sổ mà người đếm nhìn thấy, và số thứ tự sổ lúc đó; không nêu thì lấy số hiện tại.
+    /// Một dòng của file kiểm kê: đếm và ghi vào `book` (đã khoá dòng tồn của nó); bên gọi đóng `book`. `seen`: số sổ mà người đếm nhìn thấy, và số thứ tự sổ lúc đó; không nêu thì lấy số hiện tại.
     #[expect(clippy::too_many_arguments)]
     pub(crate) async fn count_one(
         &self,
         transaction: &TenantTx,
         tenant: &TenantContext,
-        principal: &Principal,
+        who: &Who,
+        book: &mut Book<'_>,
         house: &Warehouse,
         info: &VariantInfo,
         line: CountLineInput,
         seen: Option<(i64, i64)>,
         reference: Option<String>,
     ) -> Result<(), Error> {
-        let who = Who::of(principal);
-        let variants = BTreeSet::from([line.variant_id]);
-        let houses = std::slice::from_ref(house);
-        let mut book =
-            Book::open(transaction, tenant, &self.outbox, &who, houses, &variants, Missing::Create)
-                .await?;
         let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };
         let code = line.lot.as_ref().map(|lot| lot.code.as_str()).unwrap_or_default();
         let latest = book.stock(slot).map_or(0, |stock| stock.sequence);
@@ -472,7 +457,7 @@ impl InventoryService {
             take_held: false,
             lines: Vec::new(),
         };
-        let movement = movement(tenant, &who, house, kind::COUNT, &input);
+        let movement = movement(tenant, who, house, kind::COUNT, &input);
         let paper = Paper {
             kind: kind::COUNT,
             reason: input.reason,
@@ -488,11 +473,11 @@ impl InventoryService {
             sequence,
             fields: LOT_COLUMNS,
         };
-        correct(&mut book, &line, false, &paper)?;
+        correct(book, &line, &paper)?;
         if line.difference() != 0 {
-            self.record_movement(transaction, tenant, &who, movement, 1).await?;
+            self.record_movement(transaction, tenant, who, movement, 1).await?;
         }
-        book.close().await
+        Ok(())
     }
 
     /// Phiếu còn mở, đã khoá, để sửa.

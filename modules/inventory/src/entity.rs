@@ -231,6 +231,8 @@ pub(crate) struct ReservationLine {
     pub quantity: i64,
     /// Đã hoàn lại sau khi trừ.
     pub returned: i64,
+    /// `Stock::sequence` lúc ghi dòng này: đơn đặt trước nào tới sớm hơn.
+    pub sequence: i64,
 }
 
 pub(crate) mod transfer_status {

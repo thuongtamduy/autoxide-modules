@@ -339,6 +339,18 @@ impl<'a> Book<'a> {
         self.pick_from(slot, quantity, |lot| lot.on_hand - lot.reserved)
     }
 
+    /// Hàng còn nợ các đơn đã giữ THẬT mà lô của họ nay hết hạn hay bị mất: họ sẽ lấy từ những lô còn lại. [`pick`](Self::pick) không thấy khoản này, vì nó
+    /// xét từng lô.
+    pub(crate) fn owed(&self, slot: Slot) -> i64 {
+        let Some(shelf) = self.shelves.get(&slot) else { return 0 };
+        let firm = shelf.lots.iter().filter(|lot| !lot.promise);
+        let owed = firm.map(|lot| {
+            let usable = if is_expired(lot.expires_on, self.today) { 0 } else { lot.on_hand };
+            (lot.reserved - usable).max(0)
+        });
+        owed.sum()
+    }
+
     /// Như [`pick`](Self::pick) nhưng lấy cả phần đang giữ cho đơn (hàng hỏng, mất).
     pub(crate) fn pick_all(&self, slot: Slot, quantity: i64) -> (Vec<(Uuid, i64)>, i64) {
         self.pick_from(slot, quantity, |lot| lot.on_hand)

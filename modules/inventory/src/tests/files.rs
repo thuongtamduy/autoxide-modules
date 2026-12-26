@@ -203,3 +203,34 @@ async fn xuat_dien_so_dem_roi_nhap_lai() {
     .await
     .unwrap();
 }
+
+/// Hàng nằm nhầm lô, tất cả đang giữ cho đơn, có cả đơn đặt trước: sửa bằng file hay bằng phiếu đều được, dòng bớt viết trước hay sau cũng vậy.
+#[tokio::test]
+async fn nham_lo_khi_dang_giu_het() {
+    TestDatabase::run(async |test| {
+        let (app, _) = world(test).await;
+        let house = warehouse(&app, "K1", json!({"allow_backorder": true})).await;
+        let milk = milk(&app, "SUA").await;
+        for lot in ["A", "B"] {
+            post(&app, lot_receipt(&house, &milk, 5, lot, "2099-01-01")).await;
+        }
+        hold(&app, "orders:1", &[of(&milk, 15)]).await;
+        for rows in ["K1,SUA,A,3\nK1,SUA,B,7\n", "K1,SUA,B,5\nK1,SUA,A,5\n"] {
+            let csv = format!("warehouse,sku,lot,counted\n{rows}");
+            let answer = import(&app, "ada", "inventory.stock_count", &csv, false).await;
+            assert_eq!(answer, (2, vec![]));
+            assert_eq!(numbers(&app, &house, &milk).await, (10, 15, -5));
+        }
+        let own = id(&ok(&app, "ada", "POST", "/counts", Some(json!({"warehouse_id": house}))).await);
+        let line = |lot: &str, counted: i64| json!({"variant_id": milk, "counted": counted, "lot": {"code": lot}});
+        let lines = |a: i64, b: i64| Some(json!({"lines": [line("A", a), line("B", b)]}));
+        let post = format!("/counts/{own}/post");
+        ok(&app, "ada", "PUT", &format!("/counts/{own}/lines"), lines(3, 6)).await;
+        refused(&app, "ada", "POST", &post, Some(json!({})), (409, "inventory.held_for_orders")).await;
+        ok(&app, "ada", "PUT", &format!("/counts/{own}/lines"), lines(3, 7)).await;
+        ok(&app, "ada", "POST", &post, Some(json!({}))).await;
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

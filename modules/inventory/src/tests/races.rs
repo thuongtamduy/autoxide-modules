@@ -452,3 +452,40 @@ async fn nhap_file_khoa_theo_thu_tu() {
     .await
     .unwrap();
 }
+
+/// Đơn vị có kho ưu tiên bị khoá ĐÚNG LÚC đang chờ giữ: chọn lại ở kho khác, không hỏng cả lệnh.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn khoa_don_vi_dung_luc_giu() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let tree = Tree::planned().plant(&tenant).await;
+        let pan = goods(&app, "CHAO").await;
+        let mut houses = Vec::new();
+        for (code, unit, priority) in [("A", tree.a, 1), ("B", tree.b, 2)] {
+            let more =
+                json!({"org_id": unit.as_uuid(), "serves": "everyone", "priority": priority});
+            let house = warehouse(&app, code, more).await;
+            post(&app, receipt(&house, &pan, 5)).await;
+            houses.push(house);
+        }
+        let all = autoxide_testkit::all_tenants(tenant.database());
+        let admin = all.begin_write().await.unwrap();
+        OrgTree::set_writable(&admin, tenant.id(), tree.a, false).await.unwrap();
+        let (inventory, shop, lines) = (orders(&app), tenant.clone(), [of(&pan, 1)]);
+        let holding = tokio::spawn(async move {
+            let request = HoldRequest::new(HoldKey::new("orders", "late"), tree.root, &lines);
+            inventory.hold(&shop, Actor::system(), request).await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        admin.commit().await.unwrap();
+        let Held::Held(held) = holding.await.unwrap().unwrap() else {
+            panic!("phải giữ được ở B")
+        };
+        assert_eq!(held.lines[0].warehouse_id, uuid(&houses[1]));
+        assert_eq!(numbers(&app, &houses[0], &pan).await, (5, 0, 5));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

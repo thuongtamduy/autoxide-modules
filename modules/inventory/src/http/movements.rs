@@ -57,7 +57,7 @@ pub(crate) struct PostMovementRequest {
     note: Option<String>,
     /// `true`: may take goods that are held for orders, which will then lack them (needs `inventory.adjust`). Default `false`.
     take_held: Option<bool>,
-    /// 1 to 200 lines: all are written, or none.
+    /// 1 to 200 lines: all are written, or none, in this order: a line without a lot takes what the lines before it left.
     #[schema(inline, min_items = 1, max_items = 200)]
     lines: Vec<MovementLineRequest>,
 }

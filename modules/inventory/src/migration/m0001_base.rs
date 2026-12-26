@@ -76,7 +76,7 @@ const INDEXES: &[(&str, &str, &[&str])] = &[
     (
         "inventory_reservation_line",
         "inventory_reservation_line_lot_idx",
-        &["tenant_id", "lot_id", "id"],
+        &["tenant_id", "lot_id", "sequence"],
     ),
     ("inventory_transfer", "inventory_transfer_list_idx", &["tenant_id", "id"]),
     ("inventory_transfer", "inventory_transfer_org_idx", &["tenant_id", "org_id", "id"]),
@@ -284,6 +284,7 @@ fn reservation_line() -> Table {
         .column(schema::uuid("lot_id"))
         .column(quantity("quantity"))
         .column(quantity("returned"))
+        .column(quantity("sequence"))
 }
 
 fn transfer() -> Table {

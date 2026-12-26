@@ -2472,10 +2472,11 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để l�
 
 ### Giữ hàng
 
-- **Khoá ngoài** duy nhất theo (khách, bên giữ, chỗ đặt khoá): module khác nêu tên nó và khoá (`HoldKey`), REST và MCP thì theo từng nút bán. Hai cửa hàng, hay cửa hàng và `orders`, chọn trùng khoá thì là hai lần giữ; không ai dò được khoá của nơi khác. Gọi lại cùng khoá, cùng hàng: trả lần giữ đang có hay đã trừ, không giữ thêm. Cùng khoá mà khác hàng, hay lần giữ đã nhả, đã hết hạn: 409; bên gọi dùng khoá mới. Nhả, xác nhận, hoàn gọi lại cũng ra cùng kết quả; khoá hoàn riêng của từng lần giữ, dùng lại cho hàng khác của cùng lần giữ là 409.
+- **Khoá ngoài** duy nhất theo (khách, bên giữ, chỗ đặt khoá): module khác nêu tên nó và khoá (`HoldKey`), REST và MCP thì theo từng nút bán. Hai cửa hàng, hay cửa hàng và `orders`, chọn trùng khoá thì là hai lần giữ; không ai dò được khoá của nơi khác. Sổ của một kho thì ghi số chứng từ của mọi đơn đã lấy hàng ở kho đó, kể cả đơn của nơi khác. Gọi lại cùng khoá, cùng hàng: trả lần giữ đang có hay đã trừ, không giữ thêm. Cùng khoá mà khác hàng, hay lần giữ đã nhả, đã hết hạn: 409; bên gọi dùng khoá mới. Nhả, xác nhận, hoàn gọi lại cũng ra cùng kết quả; khoá hoàn riêng của từng lần giữ, dùng lại cho hàng khác của cùng lần giữ là 409.
 - **Không bán âm:** giữ quá số bán được là 409, trừ khi biến thể ở kho đó (hay cả kho) cho đặt trước. Đặt trước làm số bán được âm, nhưng có sẵn không bao giờ âm: xác nhận trừ khi hàng chưa về là 409 `inventory.goods_not_here`.
   Phần đặt trước ghi ở một chỗ riêng của dòng tồn (`Lot::promise`), không lẫn với hàng đã giữ thật: đơn đặt trước xác nhận sớm không lấy được hàng của đơn đã giữ.
   Hàng vừa về thuộc về các đơn đặt trước đang chờ: đơn sau chỉ giữ được phần vượt quá số đó, phần còn lại của nó cũng là đặt trước. Đơn đặt trước nào tới sớm hơn thì lấy hàng trước: đơn sau xác nhận khi chưa đủ cho cả hai là 409; muốn giao đơn sau thì nhả đơn trước.
+  Đơn đã giữ hàng thật luôn đứng trước mọi đơn đặt trước, kể cả khi lô của nó hết hạn hay bị mất và nó phải lấy hàng mới về.
 - **Chọn lô lúc giữ** theo hạn gần nhất trước (FEFO), không lấy lô hết hạn. Xác nhận trừ lấy đúng lô đã giữ; lô đó hết hạn trong lúc giữ, hay hàng đặt trước vừa về, thì chọn lại lúc trừ.
 - **Hạn giữ** do bên gọi đặt; không đặt là giữ tới khi nhả. Job theo phút nhả các lần quá hạn, mỗi lần một transaction. Xác nhận tới trước job thì vẫn được, dù quá hạn vài giây: hàng còn đang giữ cho chính nó; ai khoá trước thì thắng, bên kia thấy lần giữ đã đóng.
 - Lần giữ của module khác (`orders`) không nhả hay trừ tay qua REST được: chỉ module đó biết đơn đang ở đâu. REST chỉ đụng lần giữ do REST lập (bên giữ `api`).
@@ -2487,6 +2488,8 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để l�
 - **Kiểm kê:** chênh lệch = số đếm − số sổ LÚC ĐẾM dòng đó, cộng vào số hiện tại lúc chốt: bán hàng giữa lúc đếm và lúc chốt không làm sai. Nhưng lô đã được sửa số SAU lúc đếm (kiểm kê, điều chỉnh tay, tồn đầu kỳ, phiếu nhập / xuất với lý do mất, tìm thấy, ghi sai)
   thì dòng đó là 409 `inventory.corrected_since_counted`, phải đếm lại: không biết hai lần sửa có phải cùng một chỗ lệch hay không, đoán thì có thể trừ hai lần. File kiểm kê cũng vậy, nhờ cột `sequence` (số thứ tự sổ lúc
   xuất): nhập lại cùng file không trừ hai lần.
+  Hàng của đơn xét một lần cho cả phiếu (hay cả lượt ghi của file), nên hàng nằm nhầm lô sửa được. Riêng chạy thử file xét từng dòng: dòng bớt của một cặp nhầm lô có thể bị báo trước là chạm hàng của đơn; và khi file có dòng
+  hỏng, core ghi lại từng dòng một, dòng bớt đó có thể bị từ chối: nhập lại file là qua, vì dòng thêm đã ghi.
 - **Chuyển kho hai bước:** gửi là trừ ở kho đi; hàng nằm ở phiếu (đang đi đường) tới khi kho đến nhận. Nhận thiếu thì phần thiếu ghi ở phiếu, không vào kho nào. Huỷ là hàng về kho đi. "Đang tới" của một kho tính từ phiếu, không giữ số riêng.
   Gửi được tới kho mình thấy hay kho ở nút trên (cửa hàng trả hàng về kho tổng).
 

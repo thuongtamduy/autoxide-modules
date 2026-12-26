@@ -468,3 +468,45 @@ async fn dat_truoc_theo_thu_tu() {
     .await
     .unwrap();
 }
+
+/// Đơn đã giữ thật đứng trước đơn đặt trước, cả khi lô của nó hết hạn hay bị mất và cả hai cùng chờ hàng mới về.
+#[tokio::test]
+async fn giu_that_dung_truoc_dat_truoc() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        for lost in [false, true] {
+            app.clock().set(Timestamp::parse_rfc3339("2026-06-01T03:00:00Z").unwrap());
+            let more = json!({"allow_backorder": true, "active": true});
+            let house = warehouse(&app, &format!("K-{lost}"), more).await;
+            let milk = milk(&app, &format!("SUA-{lost}")).await;
+            let (firm, late) = (format!("orders:firm-{lost}"), format!("orders:late-{lost}"));
+            let keep = async |key: &str| {
+                let lines = [of(&milk, 5)];
+                let request = HoldRequest::new(named(key), root(&app), &lines);
+                let request = request.from_warehouse(uuid(&house));
+                try_hold(&app, request).await.unwrap()
+            };
+            post(&app, lot_receipt(&house, &milk, 5, "CU", "2026-06-02")).await;
+            keep(&firm).await;
+            keep(&late).await;
+            if lost {
+                let mut gone = adjustment(&house, &milk, -5);
+                gone["take_held"] = json!(true);
+                post(&app, gone).await;
+            } else {
+                app.clock().set(Timestamp::parse_rfc3339("2026-06-03T03:00:00Z").unwrap());
+            }
+            post(&app, lot_receipt(&house, &milk, 5, "MOI", "2026-12-01")).await;
+            let error = orders(&app).commit(&tenant, system(), named(&late)).await.unwrap_err();
+            assert_eq!(error.code(), "inventory.goods_not_here", "{lost}");
+            orders(&app).commit(&tenant, system(), named(&firm)).await.unwrap();
+            post(&app, lot_receipt(&house, &milk, 5, "NUA", "2026-12-01")).await;
+            orders(&app).commit(&tenant, system(), named(&late)).await.unwrap();
+            assert_eq!(numbers(&app, &house, &milk).await.1, 0);
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
