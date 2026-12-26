@@ -434,3 +434,33 @@ async fn khoa_hoan_dung_lai() {
     .await
     .unwrap();
 }
+
+/// Hàng về thuộc về đơn đặt trước tới sớm nhất; nhả đơn đó thì tới lượt đơn sau.
+#[tokio::test]
+async fn dat_truoc_theo_thu_tu() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let house = warehouse(&app, "K1", json!({"allow_backorder": true})).await;
+        let pan = goods(&app, "CHAO").await;
+        for (key, quantity) in [("orders:p", 4), ("orders:q", 3), ("orders:r", 1)] {
+            hold(&app, key, &[of(&pan, quantity)]).await;
+        }
+        post(&app, receipt(&house, &pan, 5)).await;
+        let commit = async |key: &str| {
+            let answer = orders(&app).commit(&tenant, system(), key).await;
+            answer.map(drop).map_err(|error| error.code().to_owned())
+        };
+        let early = Err("inventory.goods_not_here".to_owned());
+        assert_eq!(commit("orders:q").await, early);
+        assert_eq!(commit("orders:r").await, early);
+        orders(&app).release(&tenant, system(), "orders:p").await.unwrap();
+        // Còn 5 cho q (3) rồi r (1): đủ cả hai, ai trước cũng được.
+        assert_eq!(commit("orders:r").await, Ok(()));
+        assert_eq!(commit("orders:q").await, Ok(()));
+        assert_eq!(numbers(&app, &house, &pan).await, (1, 0, 1));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

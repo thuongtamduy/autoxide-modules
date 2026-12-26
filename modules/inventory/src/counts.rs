@@ -101,10 +101,8 @@ fn correct(
 ) -> Result<(), Error> {
     let (slot, info, lot, fields) = (line.slot, line.info, line.lot, line.fields);
     let difference = line.difference();
-    if difference == 0 {
-        return Ok(());
-    }
     let code = lot.map(|lot| lot.code.as_str()).unwrap_or_default();
+    // Cả khi dòng khớp: chốt nó là nói "số sổ đúng", mà số sổ nay đã khác.
     if book.lot_by_code(slot, code).is_some_and(|lot| lot.corrected > line.sequence) {
         return Err(Error::conflict(
             "inventory.corrected_since_counted",
@@ -112,6 +110,9 @@ fn correct(
         )
         .with_param("sku", &info.sku)
         .with_param("lot", code));
+    }
+    if difference == 0 {
+        return Ok(());
     }
     if info.track_lots && code.is_empty() && difference > 0 && line.expected == 0 {
         // Lô rỗng của hàng theo lô chỉ để dùng nốt hàng nhập từ trước khi bật theo lô, không nhận hàng mới.

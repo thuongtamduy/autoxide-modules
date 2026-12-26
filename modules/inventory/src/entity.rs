@@ -112,7 +112,7 @@ pub(crate) struct Lot {
     /// Chỗ ghi hàng ĐẶT TRƯỚC, chưa biết sẽ lấy lô nào: không bao giờ có hàng (`on_hand` luôn 0). Tách khỏi lô thật để đơn đặt trước không lấy được
     /// hàng đã giữ cho đơn khác.
     pub promise: bool,
-    /// `Stock::sequence` của lần kiểm kê hay điều chỉnh tay gần nhất của lô; 0: chưa có. Số đếm có từ trước lần đó thì không dùng được nữa.
+    /// `Stock::sequence` của lần sửa số gần nhất của lô: kiểm kê, điều chỉnh tay, hay phiếu mang lý do ở `reason::CORRECTIONS`; 0: chưa có. Số đếm có từ trước lần đó thì không dùng được nữa.
     pub corrected: i64,
     /// Đã báo tới đâu: 0 chưa, 1 sắp hết hạn, 2 đã hết hạn (`daily.rs`).
     pub told: i32,

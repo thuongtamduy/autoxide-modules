@@ -72,6 +72,12 @@ const INDEXES: &[(&str, &str, &[&str])] = &[
         "inventory_reservation_line_org_idx",
         &["tenant_id", "org_id", "reservation_id"],
     ),
+    // Đơn đặt trước nào tới sớm hơn (`holds.rs`).
+    (
+        "inventory_reservation_line",
+        "inventory_reservation_line_lot_idx",
+        &["tenant_id", "lot_id", "id"],
+    ),
     ("inventory_transfer", "inventory_transfer_list_idx", &["tenant_id", "id"]),
     ("inventory_transfer", "inventory_transfer_org_idx", &["tenant_id", "org_id", "id"]),
     ("inventory_transfer", "inventory_transfer_to_idx", &["tenant_id", "to_org_id", "id"]),

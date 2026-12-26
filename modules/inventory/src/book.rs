@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::entity::{Entry, Lot, Stock, Warehouse, kind, level};
 use crate::errors::{held_for_orders, not_on_hand, too_large};
 use crate::events::{StockBack, StockChanged, StockLow, StockOut, StockSnapshot};
+use crate::movements::reason;
 
 /// Số lượng lớn nhất của một dòng lệnh, và của cả một dòng tồn: tổng của nhiều dòng tồn vẫn xa `i64::MAX` và dưới 2^53 (JSON).
 pub(crate) const QUANTITY_MAX: i64 = 1_000_000_000;
@@ -88,6 +89,7 @@ struct Shelf {
     stock: Stock,
     /// Như lúc đọc: để biết có đổi không, và làm điều kiện lúc ghi.
     before: Stock,
+    before_available: i64,
     /// Cho đặt trước: của biến thể, không có thì của kho.
     backorder: bool,
     lots: Vec<Lot>,
@@ -225,7 +227,8 @@ impl<'a> Book<'a> {
         }
         let shelves = stocks.into_iter().map(|stock| {
             let house = houses.get(&stock.warehouse_id);
-            let shelf = Shelf {
+            let mut shelf = Shelf {
+                before_available: 0,
                 backorder: stock
                     .allow_backorder
                     .unwrap_or_else(|| house.is_some_and(|house| house.allow_backorder)),
@@ -235,6 +238,7 @@ impl<'a> Book<'a> {
                 changed: BTreeSet::new(),
                 stock,
             };
+            shelf.before_available = shelf.available(today(now));
             let slot =
                 Slot { variant_id: shelf.stock.variant_id, warehouse_id: shelf.stock.warehouse_id };
             (slot, shelf)
@@ -398,7 +402,9 @@ impl<'a> Book<'a> {
         (lot.on_hand, lot.reserved) = (on_hand, reserved);
         (shelf.stock.on_hand, shelf.stock.reserved) = (total, held);
         shelf.stock.sequence += 1;
-        if matches!(paper.kind, kind::COUNT | kind::ADJUSTMENT) {
+        if matches!(paper.kind, kind::COUNT | kind::ADJUSTMENT)
+            || reason::CORRECTIONS.contains(&paper.reason.as_str())
+        {
             lot.corrected = shelf.stock.sequence;
         }
         shelf.changed.insert(lot_id);
@@ -429,6 +435,7 @@ impl<'a> Book<'a> {
     }
 
     /// Lấy `quantity` ra khỏi kho, ở lô `lot_id` hay theo hạn gần nhất. `take_held`: được lấy vào hàng đang giữ cho đơn. Trả đúng các lô đã lấy.
+    /// Lô nêu tên thì lấy cả khi đụng hàng của đơn: bên gọi xét lại bằng [`spares_orders`](Self::spares_orders) sau khi ghi hết các dòng.
     pub(crate) fn take(
         &mut self,
         slot: Slot,
@@ -437,7 +444,6 @@ impl<'a> Book<'a> {
         take_held: bool,
         paper: &Paper,
     ) -> Result<Vec<(Uuid, i64)>, Error> {
-        let before = self.available(slot);
         let (parts, left) = match lot_id {
             Some(lot_id) => (vec![(lot_id, quantity)], 0),
             None => {
@@ -457,12 +463,19 @@ impl<'a> Book<'a> {
         for (lot_id, part) in &parts {
             self.apply(slot, *lot_id, Delta::on_hand(-part), paper, None)?;
         }
-        // Bỏ một lô đã hết hạn không làm giảm số bán được, nên không chạm vào hàng của đơn nào.
-        let after = self.available(slot);
-        if !take_held && after < before && after < 0 {
-            return Err(held_for_orders(slot.variant_id));
-        }
         Ok(parts)
+    }
+
+    /// Những gì đã ghi từ lúc mở có chừa đủ hàng đang giữ cho đơn không. Xét MỘT lần cho cả phiếu, nên chuyển số từ lô này sang lô kia thì qua, dù
+    /// viết theo thứ tự nào. Bỏ một lô đã hết hạn không làm giảm số bán được, nên không chạm vào hàng của đơn nào.
+    pub(crate) fn spares_orders(&self) -> Result<(), Error> {
+        for (slot, shelf) in &self.shelves {
+            let after = shelf.available(self.today);
+            if after < 0 && after < shelf.before_available {
+                return Err(held_for_orders(slot.variant_id));
+            }
+        }
+        Ok(())
     }
 
     /// Ghi mọi thay đổi, tính lại mức tồn của MỌI dòng đã mở (lô có thể vừa hết hạn), phát event.

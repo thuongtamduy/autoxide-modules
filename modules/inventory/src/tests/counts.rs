@@ -200,6 +200,19 @@ async fn khong_sua_hai_lan() {
         post(&app, receipt(&house, &pan, 4)).await;
         ok(&app, "ada", "POST", &format!("{two}/post"), done()).await;
         assert_eq!(numbers(&app, &house, &pan).await, (9, 0, 9));
+
+        // Phiếu xuất ghi "mất" cũng là sửa số; dòng đếm khớp cũng không được chốt khi sổ đã bị sửa.
+        for counted_now in [6, 9] {
+            let own = start(&app, &house).await;
+            ok(&app, "ada", "PUT", &format!("{own}/lines"), counted(&[(&pan, counted_now)])).await;
+            for (kind, reason) in [("issue", "loss"), ("receipt", "found")] {
+                let mut body = receipt(&house, &pan, 3);
+                (body["kind"], body["reason"]) = (json!(kind), json!(reason));
+                post(&app, body).await;
+                refused(&app, "ada", "POST", &format!("{own}/post"), done(), stale).await;
+            }
+            assert_eq!(numbers(&app, &house, &pan).await, (9, 0, 9));
+        }
         audit(&app).await;
     })
     .await

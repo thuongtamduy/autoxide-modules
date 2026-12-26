@@ -200,6 +200,7 @@ impl InventoryService {
                     *gone.entry((line.variant_id, lot_id)).or_default() += part;
                 }
             }
+            book.spares_orders()?;
             let mut lines = Vec::new();
             for ((variant_id, lot_id), quantity) in gone {
                 let slot = Slot { variant_id, warehouse_id: from.id };

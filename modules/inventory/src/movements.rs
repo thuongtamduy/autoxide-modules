@@ -52,6 +52,8 @@ pub(crate) mod reason {
     pub(crate) const TRANSFER_CANCELLED: &str = "transfer_cancelled";
     pub(crate) const STOCK_COUNT: &str = "stock_count";
     pub(crate) const CUSTOMER_RETURN: &str = "customer_return";
+    /// Lý do nói rằng SỔ sai so với hàng thật, dù ghi bằng phiếu nào: số đếm có từ trước đó không dùng được nữa (`Lot::corrected`).
+    pub(crate) const CORRECTIONS: [&str; 4] = [OPENING, "loss", "found", "correction"];
 }
 
 /// Lô người ta nêu ở một dòng, chưa kiểm.
@@ -355,10 +357,7 @@ impl InventoryService {
         let missing = if input.lines.iter().any(grows) { Missing::Create } else { Missing::Skip };
         let mut book =
             Book::open(transaction, tenant, &self.outbox, who, houses, &variants, missing).await?;
-        // Dòng tăng trước dòng giảm: chuyển số từ lô này sang lô kia không bị báo là chạm vào hàng của đơn, dù viết theo thứ tự nào.
-        let (more, less): (Vec<_>, Vec<_>) =
-            input.lines.iter().enumerate().partition(|(_, line)| grows(line));
-        for (at, line) in more.into_iter().chain(less) {
+        for (at, line) in input.lines.iter().enumerate() {
             let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };
             let lot = line.lot.as_ref();
             if grows(line) {
@@ -374,6 +373,9 @@ impl InventoryService {
                 let quantity = line.quantity.saturating_abs();
                 book.take(slot, lot_id, quantity, input.take_held, &paper)?;
             }
+        }
+        if !input.take_held {
+            book.spares_orders()?;
         }
         self.record_movement(transaction, tenant, who, movement.clone(), input.lines.len()).await?;
         book.close().await?;

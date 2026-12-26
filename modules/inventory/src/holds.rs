@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx};
+use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx, sum};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Change;
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
@@ -489,7 +489,8 @@ impl InventoryService {
             let lines = lines_of(&transaction, row.id).await?;
             let stocks = lines.iter().map(|line| line.stock_id);
             let mut book = Book::open_rows(&transaction, tenant, &self.outbox, who, stocks).await?;
-            let gone = take_out(&mut book, &row, &lines)?;
+            let earlier = promised_before(&transaction, &book, &row, &lines).await?;
+            let gone = take_out(&mut book, &row, &lines, &earlier)?;
             transaction
                 .delete::<ReservationLine>()
                 .filter(ReservationLine::RESERVATION_ID.eq(row.id))
@@ -703,17 +704,47 @@ fn line(
     })
 }
 
-/// Lấy hàng đã giữ ra: đúng lô đã giữ khi nó còn hạn và còn đủ, không thì đổi sang lô khác. Trả thứ thật sự đã đi.
+/// Số đã đặt trước ở cùng chỗ TRƯỚC lần giữ này mà còn chờ, theo ID chỗ đặt trước. Đọc sau khi đã khoá dòng tồn, và các dòng giữ được lập khi đang
+/// giữ khoá đó, nên thứ tự ID (UUIDv7) là thứ tự đặt.
+async fn promised_before(
+    transaction: &TenantTx,
+    book: &Book<'_>,
+    row: &Reservation,
+    lines: &[ReservationLine],
+) -> Result<HashMap<Uuid, i64>, Error> {
+    let own = lines.iter().filter(|line| is_promise(book, line));
+    let own: Vec<(Uuid, Uuid)> = own.map(|line| (line.lot_id, line.id)).collect();
+    let Some(first) = own.iter().map(|(_, id)| *id).min() else { return Ok(HashMap::new()) };
+    let held = transaction.sub(Reservation::ID);
+    let held = held.filter(Reservation::STATUS.eq(hold_status::HELD.to_owned()));
+    let find = transaction.find::<ReservationLine>();
+    let find = find
+        .filter(ReservationLine::LOT_ID.is_in(own.iter().map(|(lot, _)| *lot)))
+        .filter(ReservationLine::ID.lt(first))
+        .filter(ReservationLine::RESERVATION_ID.ne(row.id))
+        .filter(ReservationLine::RESERVATION_ID.in_sub(held));
+    let rows = find.select((ReservationLine::LOT_ID, sum(ReservationLine::QUANTITY)));
+    Ok(rows.group_by(ReservationLine::LOT_ID).all().await?.into_iter().collect())
+}
+
+fn is_promise(book: &Book<'_>, line: &ReservationLine) -> bool {
+    book.lot(slot_of(line), line.lot_id).is_some_and(|lot| lot.promise)
+}
+
+/// Lấy hàng đã giữ ra: đúng lô đã giữ khi nó còn hạn và còn đủ, không thì đổi sang lô khác. Phần đặt trước chỉ lấy được hàng còn lại sau khi chừa đủ
+/// cho các đơn đặt trước tới sớm hơn (`earlier`). Trả thứ thật sự đã đi.
 fn take_out(
     book: &mut Book<'_>,
     row: &Reservation,
     lines: &[ReservationLine],
+    earlier: &HashMap<Uuid, i64>,
 ) -> Result<BTreeMap<(Slot, Uuid), i64>, Error> {
     let today = today(Timestamp::now());
     let sale = paper(kind::SALE, reason::ORDER, row);
     let swap = paper(kind::RELEASE, reason::LOT_REPLACED, row);
     let mut gone: BTreeMap<(Slot, Uuid), i64> = BTreeMap::new();
-    let mut homeless: Vec<(Slot, i64)> = Vec::new();
+    // (chỗ, số lượng, số phải chừa lại, có phải phần đặt trước không)
+    let mut homeless: Vec<(Slot, i64, i64, bool)> = Vec::new();
     for line in lines {
         let slot = slot_of(line);
         let lot = book.lot(slot, line.lot_id);
@@ -725,11 +756,16 @@ fn take_out(
             *gone.entry((slot, line.lot_id)).or_default() += line.quantity;
         } else {
             book.apply(slot, line.lot_id, Delta::reserved(-line.quantity), &swap, None)?;
-            homeless.push((slot, line.quantity));
+            let kept = earlier.get(&line.lot_id).copied().unwrap_or(0);
+            homeless.push((slot, line.quantity, kept, is_promise(book, line)));
         }
     }
-    for (slot, quantity) in homeless {
-        let (parts, left) = book.pick(slot, quantity);
+    // Phần đã giữ thật (phải đổi lô) lấy trước phần đặt trước.
+    homeless.sort_by_key(|(.., promise)| *promise);
+    for (slot, quantity, kept, _) in homeless {
+        let (_, left) = book.pick(slot, quantity.saturating_add(kept));
+        let left = left.min(quantity);
+        let (parts, _) = book.pick(slot, quantity);
         if left > 0 {
             return Err(Error::conflict(
                 "inventory.goods_not_here",

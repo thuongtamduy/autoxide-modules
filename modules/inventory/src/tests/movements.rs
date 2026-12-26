@@ -199,3 +199,38 @@ async fn khong_lay_nham_hang_cua_don() {
     .await
     .unwrap();
 }
+
+/// Phiếu điều chỉnh ghi đúng thứ tự người lập viết, và xét hàng của đơn một lần cho cả phiếu: chuyển số giữa hai lô thì qua, giảm thật thì không.
+#[tokio::test]
+async fn dieu_chinh_giua_hai_lo() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (house, milk) = (warehouse(&app, "K1", json!({})).await, milk(&app, "SUA").await);
+        post(&app, lot_receipt(&house, &milk, 10, "L1", "2099-01-01")).await;
+        let lots = async || {
+            let page = ok(&app, "ada", "GET", "/lots?order=asc", None).await;
+            let lots = page.as_array().unwrap().iter();
+            lots.map(|lot| (lot["code"].as_str().unwrap().to_owned(), lot["on_hand"].as_i64().unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let line = |quantity: i64, lot: Value| json!({"variant_id": milk, "quantity": quantity, "lot": lot});
+        let change = |lines: Value| {
+            let mut body = adjustment(&house, &milk, 1);
+            body["lines"] = lines;
+            body
+        };
+        // Bớt theo hạn trước, rồi mới thêm lô gần hạn hơn: không được bớt vào chính lô vừa thêm.
+        let near = json!({"code": "L0", "expires_on": "2098-01-01"});
+        post(&app, change(json!([line(-5, Value::Null), line(5, near)]))).await;
+        let named = |a: i64, b: i64| vec![("L1".to_owned(), a), ("L0".to_owned(), b)];
+        assert_eq!(lots().await, named(5, 5));
+        hold(&app, "orders:1", &[of(&milk, 9)]).await;
+        let swap = |lost: i64| change(json!([line(-lost, json!({"code": "L1"})), line(3, json!({"code": "L0"}))]));
+        post(&app, swap(4)).await;
+        assert_eq!(lots().await, named(1, 8));
+        refused(&app, "ada", "POST", "/movements", Some(change(json!([line(-1, json!({"code": "L1"}))]))), (409, "inventory.held_for_orders")).await;
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
