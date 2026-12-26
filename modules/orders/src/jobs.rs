@@ -141,7 +141,8 @@ impl OrderService {
             for order in rows {
                 let Some(delivered) = order.delivered_at else { continue };
                 let shop = settings::shop(&read, tenant, order.org_id).await?;
-                let days = shop.return_days.max(law::termination_days(delivered));
+                let days =
+                    shop.return_days.max(order.return_days).max(law::termination_days(delivered));
                 if delivered + Duration::from_days(days.into()) > Timestamp::now() {
                     continue;
                 }

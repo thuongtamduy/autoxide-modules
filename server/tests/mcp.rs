@@ -14,8 +14,8 @@ use std::process::Command;
 use autoxide_testkit::TestDatabase;
 use serde_json::Value;
 
-const MODULES: [&str; 7] =
-    ["catalog", "content", "customers", "engage", "inventory", "menus", "moderation"];
+const MODULES: [&str; 8] =
+    ["catalog", "content", "customers", "engage", "inventory", "menus", "moderation", "orders"];
 
 /// Tool mang tên khác endpoint cùng việc: `<tool>`, `<operationId>`. Tool trùng tên (`content.get_entry` ↔ `content_get_entry`) thì không ghi ở đây.
 /// Một tool làm việc của hai endpoint thì có hai dòng.

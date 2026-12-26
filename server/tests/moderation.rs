@@ -57,6 +57,7 @@ fn modules(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
         .provide::<dyn AdministrativeUnits>(Arc::new(NoUnits))
         .module(customers::module())
         .module(inventory::module())
+        .module(orders::module())
         .module(moderation::module())
 }
 
@@ -121,9 +122,16 @@ async fn moi_truong_nhap_cua_server_da_duoc_khai() {
         let sources: Vec<&dyn Source> = sources.0.iter().map(AsRef::as_ref).collect();
         let document = openapi(test.url());
         let modules = modules_with_input(&document);
-        for of_repo in
-            ["catalog", "content", "customers", "engage", "inventory", "menus", "moderation"]
-        {
+        for of_repo in [
+            "catalog",
+            "content",
+            "customers",
+            "engage",
+            "inventory",
+            "menus",
+            "moderation",
+            "orders",
+        ] {
             assert!(modules.contains(of_repo), "{of_repo}: {modules:?}");
         }
         let mut found = Vec::new();

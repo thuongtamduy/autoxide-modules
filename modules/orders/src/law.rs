@@ -17,6 +17,10 @@ const CONTRACT_YEARS: &[Term] = &[Term { from: "2026-07-01", length: 3 }];
 /// Chứng từ kế toán ghi sổ giữ ít nhất chừng này NĂM từ cuối năm kế toán (Luật 88/2015/QH13 Điều 41, NĐ 174/2016/NĐ-CP Điều 13).
 const BOOKS_YEARS: &[Term] = &[Term { from: "2017-01-01", length: 10 }];
 
+/// Hàng chỉ bán cho người từ chừng này tuổi thì đơn đặt trên website không nhận tiền mặt: luật cấm với rượu, bia (Luật 44/2019/QH14 Điều 16 khoản 4, NĐ 24/2020/NĐ-CP Điều 6).
+/// `catalog` chỉ nói tuổi, không nói vì sao, nên áp cho mọi hàng 18 tuổi trở lên.
+pub(crate) const NO_CASH_AGE: i32 = 18;
+
 /// Dòng đang áp dụng vào ngày `day`; trước dòng đầu tiên thì lấy dòng đầu tiên.
 fn term(terms: &[Term], day: Date) -> i32 {
     let day = day.format("%Y-%m-%d");

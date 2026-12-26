@@ -51,7 +51,7 @@ Store the numbers of `OrderTotals` with the order. Do not compute an old order a
 | Round to a step (100 or 500 dong) | `rounded` with `Rounding::to_step` |
 | Split by weight, split equally | `allocate`, `split` |
 | Price with tax ↔ without tax | `Taxed::from_gross`, `Taxed::from_net` |
-| Return part of a line | `Taxed::split` on the stored totals |
+| Return part of a line | `Taxed::from_parts` with the stored totals, then `Taxed::split` |
 | Whole order: discounts, tax, totals | `Policy::total` |
 | Cash to collect | `Policy::cash_due` |
 | Price per kilogram, price of a weighed quantity | `unit_price`, `price_of_quantity` |

@@ -30,8 +30,8 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Cần gì:** đưa `autoxide_address::api` (`AdministrativeUnits`, `Address`, `AddressInput`) vào `xtask/stable-surface.txt`. Kèm theo: đồ giả cho test dùng được mà không bật feature `testing` của crate (bật ở một
   module thì mọi lệnh `-p <module khác>` phải dựng lại core), vd đặt trong `autoxide-testkit`.
 - **Vì sao chung:** khách, đơn hàng, kho, chi nhánh đều cần địa chỉ đúng danh mục hành chính; không thuộc ngành nào; `address` đã chạy trên hai database.
-- **Module dùng:** `customers` (ngay); `orders`, `inventory` (sau).
-- **Tạm thời trong module:** `customers` dùng thẳng `autoxide_address::api` và chép mã, tên vào địa chỉ, nên API đổi thì chỉ sửa `addresses.rs`; test có danh mục giả riêng (`tests/units.rs`).
+- **Module dùng:** `customers`, `orders` (ngay); `inventory` (sau).
+- **Tạm thời trong module:** `customers`, `orders` dùng thẳng `autoxide_address::api` và chép mã, tên vào địa chỉ, nên API đổi thì chỉ sửa `addresses.rs`, `purchase.rs`; mỗi bên có danh mục giả riêng cho test (`tests/units.rs`).
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
 ### Đồ thử ổn định: xuất và xoá dữ liệu của một người, tạo người phải xác nhận lại đăng nhập
@@ -96,6 +96,22 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Module dùng:** mọi module (ngay).
 - **Tạm thời trong module:** `server/tests/mcp.rs` kiểm luật đó cho mọi module; mỗi module tự đọc `version` bằng `IfMatch::from_value`.
 - **Ngày ghi / báo điều phối:** 25/12/2026
+
+### Đọc phần góp của module khởi động sau, trong phần ổn định
+
+- **Cần gì:** `StartContext::later_contributions` (hay một cách tương đương) vào `xtask/stable-surface.txt`: module nền đọc phần góp của module đứng sau nó.
+- **Vì sao chung:** module nền nào có chỗ cắm cho module sau cũng cần; không có khái niệm ngành; không đụng database.
+- **Module dùng:** `orders` (ngay: cổng thanh toán, phí giao, giảm giá); `finance`, `shipping` (sau).
+- **Tạm thời trong module:** `orders::api::Orders` có ba hàm `plug_…` để module sau gọi trong `start` của nó, giữ trong `plugs.rs`.
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
+### Cài đặt danh sách header mà trình duyệt được gửi từ tên miền khác
+
+- **Cần gì:** module khai được header riêng của nó cho CORS (nay danh sách cố định trong core).
+- **Vì sao chung:** khoá phiên của khách chưa đăng nhập (giỏ hàng, bản nháp form, khảo sát) hợp lẽ nhất là một header; không thuộc ngành nào.
+- **Module dùng:** `orders` (ngay: khoá giỏ); `promotions` (sau).
+- **Tạm thời trong module:** khoá giỏ và mã mở đơn đi trong thân request, nên các lệnh ĐỌC giỏ, đọc đơn của khách vãng lai là `POST`.
+- **Ngày ghi / báo điều phối:** 26/12/2026
 
 ## Core đã có, module chưa dùng
 

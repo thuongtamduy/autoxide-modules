@@ -201,6 +201,8 @@ pub(crate) struct CartLineResponse {
     problem: Option<String>,
     /// The buyer has to be at least this old.
     min_age: Option<i32>,
+    /// Sentences the law wants the buyer to see.
+    statements: Vec<String>,
 }
 
 /// Dòng cùng tiền của nó. `totals.lines` chỉ có các dòng mua được, theo đúng thứ tự.
@@ -234,6 +236,11 @@ fn cart_lines(lines: &[PricedLine], totals: Option<&Totals>) -> Vec<CartLineResp
             total_minor: sum(|part| part.total_minor),
             problem: line.obstacle.map(|obstacle| obstacle.as_str().to_owned()),
             min_age: line.conditions.as_ref().and_then(|rules| rules.min_age),
+            statements: line
+                .conditions
+                .as_ref()
+                .map(|rules| rules.statements.clone())
+                .unwrap_or_default(),
         }
     });
     rows.collect()
@@ -301,8 +308,15 @@ pub(crate) struct QuoteResponse {
     tax_rates: Vec<OrderTaxRateResponse>,
     /// What the buyer pays. Send it as `expected_total_minor`.
     total_minor: i64,
-    /// The buyer has to confirm to be at least this old (`confirm_age`).
+    /// The buyer has to confirm to be at least this old (`confirm_age`). From 18 on, cash is not among the `payment_methods`.
     min_age: Option<i32>,
+    /// Terms to show before the buyer orders. Within how many hours the shop accepts an order that is paid on delivery; after that it cancels itself.
+    answer_hours: i32,
+    /// Within how many hours an order has to be paid when it is not paid on delivery; after that it cancels itself.
+    payment_hours: i32,
+    /// Within how many days after the delivery goods can be returned because the buyer changed their mind; 0: not. The order keeps this promise.
+    /// Goods that are not as promised can always be returned.
+    return_days: i32,
 }
 
 /// A discount of the quote.
@@ -353,6 +367,9 @@ impl QuoteResponse {
             payment_methods: quote.payment_methods,
             bank_instructions: quote.shop.bank_instructions.filter(|_| transfer),
             min_age: quote.min_age,
+            answer_hours: quote.shop.answer_hours,
+            payment_hours: quote.shop.payment_hours,
+            return_days: quote.shop.return_days,
         })
     }
 }

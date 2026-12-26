@@ -22,6 +22,7 @@ engage = { path = "../modules/engage" }
 inventory = { path = "../modules/inventory" }
 menus = { path = "../modules/menus" }
 moderation = { path = "../modules/moderation" }
+orders = { path = "../modules/orders" }
 
 [dev-dependencies]
 autoxide-testkit.workspace = true

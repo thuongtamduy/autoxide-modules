@@ -576,6 +576,7 @@ fn rows(
             .unwrap_or_default(),
         pickup: purchase.shipping.as_ref().is_some_and(|rate| rate.pickup),
         confirmed_age: purchase.min_age,
+        return_days: purchase.shop.return_days,
         checkout_key: ticket.key.clone(),
         checkout_space: ticket.space.clone(),
         asked: ticket.asked.clone(),

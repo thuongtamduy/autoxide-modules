@@ -304,7 +304,12 @@ impl OrderService {
         let discounts = discounts.collect();
 
         let note = text::note("note", choices.note.as_deref(), NOTE_MAX, &mut problems);
-        let payment_methods = self.payment_methods(tenant, place.org_id, &shop).await?;
+        let ages = lines.iter().filter_map(|line| line.conditions.as_ref()?.min_age);
+        let min_age = ages.max();
+        let mut payment_methods = self.payment_methods(tenant, place.org_id, &shop).await?;
+        if order.by_hand.is_none() && min_age.is_some_and(|age| age >= law::NO_CASH_AGE) {
+            payment_methods.retain(|one| one != method::COD);
+        }
         let payment_method = choices.payment_method.clone();
         match &payment_method {
             Some(chosen) if !payment_methods.contains(chosen) => problems.push(FieldError::new(
@@ -317,8 +322,6 @@ impl OrderService {
             }
             _ => {}
         }
-        let ages = lines.iter().filter_map(|line| line.conditions.as_ref()?.min_age);
-        let min_age = ages.max();
         text::finish(problems)?;
         if let (false, Some(age), false) = (order.preview, min_age, choices.confirm_age) {
             return Err(Error::conflict(

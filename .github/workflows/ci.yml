@@ -84,7 +84,7 @@ jobs:
           # sót): thêm tên nó vào `exclude` của `postgres-catalog` ngay khi tạo module.
           - part: postgres-catalog
             steps: postgres
-            exclude: content customers engage inventory menus moderation
+            exclude: content customers engage inventory menus moderation orders
             cache: test-o1
             save: true
           # Dựng đúng những thứ phần `postgres-catalog` dựng: dùng chung cache, chỉ một bên ghi.

@@ -4529,6 +4529,7 @@ dependencies = [
  "inventory",
  "menus",
  "moderation",
+ "orders",
  "serde_json",
  "tokio",
  "uuid",

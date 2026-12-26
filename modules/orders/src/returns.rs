@@ -81,9 +81,11 @@ pub(crate) struct ReturnView {
 pub(crate) fn deadline(order: &Order, shop: &Shop, reason: &str) -> Option<Timestamp> {
     let delivered = order.delivered_at?;
     let days = |from: Timestamp, days: i32| from + Duration::from_days(days.into());
-    let policy = days(delivered, shop.return_days);
+    // Lời hứa lúc đặt, hay cài đặt hôm nay nếu rộng hơn.
+    let promised = order.return_days.max(shop.return_days);
+    let policy = days(delivered, promised);
     if reason == reason::CHANGED_MIND {
-        return (shop.return_days > 0).then_some(policy);
+        return (promised > 0).then_some(policy);
     }
     let made = order.confirmed_at.unwrap_or(delivered);
     // Hàng sai, hỏng: luật buộc nhận lại mà không nêu hạn, nên tính từ lúc NHẬN hàng với cùng số ngày. Thông tin sai: luật tính từ lúc giao kết.
@@ -156,6 +158,9 @@ impl OrderService {
             }
         }
         text::finish(problems)?;
+        let mut sorted = wanted.lines.clone();
+        sorted.sort_unstable();
+        let asked = &crate::buy::asked(&(by_buyer, reason, sorted))?;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let order = lock_order(&transaction, id).await?;
@@ -164,12 +169,8 @@ impl OrderService {
             let earlier = find.order_asc(Return::ID).all().await?;
             if let Some(known) = earlier.iter().find(|one| one.key == *key) {
                 let lines = lines_of(&transaction, known.id).await?;
-                let mut asked: Vec<_> =
-                    lines.iter().map(|line| (line.part_id, line.quantity)).collect();
-                let mut again = wanted.lines.clone();
-                asked.sort_unstable();
-                again.sort_unstable();
-                if asked != again && known.status == return_status::REQUESTED {
+                // So với thứ đã XIN: số lượng ở các dòng có thể đã đổi theo hàng thật sự về.
+                if known.asked != *asked {
                     return Err(Error::conflict(
                         "orders.return_key_reused",
                         "This `key` already asked for another return. Use a new key.",
@@ -267,6 +268,7 @@ impl OrderService {
                 answer: None,
                 by_buyer,
                 key: key.clone(),
+                asked: asked.clone(),
                 stock: stock::NONE.to_owned(),
                 stock_at: now,
                 total_minor: totals::add(currency, lines.iter().map(|line| line.total_minor))?,

@@ -206,9 +206,14 @@ async fn khach_bi_chan_va_tuoi() {
         let cart = store.guest_cart(&[(&pan, 1)]).await;
         let quote = json!({"cart_key": cart});
         let quote = ok(&store, "", "POST", "/orders/checkout/quote", Some(quote)).await;
-        assert_eq!(quote["min_age"], json!(18));
+        assert_eq!((&quote["min_age"], &quote["payment_methods"]), (&json!(18), &json!(["bank_transfer"])));
         let mut order = store.order("k", 138_000);
         order["cart_key"] = json!(cart);
+        // Hàng 18 tuổi trở lên bán trên mạng: không tiền mặt.
+        let invalid = (422, "validation_failed");
+        let answer = refused(&store, "", "POST", "/orders/checkout", Some(order.clone()), invalid).await;
+        assert_eq!(problems(&answer), ["payment_method:not_offered"]);
+        order["payment_method"] = json!("bank_transfer");
         let expected = (409, "orders.age_not_confirmed");
         refused(&store, "", "POST", "/orders/checkout", Some(order.clone()), expected).await;
         order["confirm_age"] = json!(true);
@@ -221,7 +226,7 @@ async fn khach_bi_chan_va_tuoi() {
         ok(&store, "boss", "PATCH", &format!("/customers/{}", id(&me)), block).await;
         ok(&store, "lan", "POST", "/orders/cart/lines", Some(json!({"variant_id": pan, "quantity": 1}))).await;
         let mut order = store.order("k", 138_000);
-        order["confirm_age"] = json!(true);
+        merge(&mut order, json!({"confirm_age": true, "payment_method": "bank_transfer"}));
         let expected = (403, "orders.not_accepted");
         refused(&store, "lan", "POST", "/orders/checkout", Some(order), expected).await;
         audit(&store).await;

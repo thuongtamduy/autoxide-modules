@@ -226,6 +226,8 @@ pub(crate) struct Order {
     pub pickup: bool,
     /// Người mua đã xác nhận đủ chừng này tuổi.
     pub confirmed_age: Option<i32>,
+    /// Số ngày được trả vì đổi ý mà cửa hàng hứa lúc đặt: đổi cài đặt sau đó không lấy mất của người mua.
+    pub return_days: i32,
 
     /// Khoá chống đặt hai lần, và chỗ đặt khoá (tài khoản, giỏ, nút của nhân viên).
     pub checkout_key: String,
@@ -391,6 +393,8 @@ pub(crate) struct Return {
     pub by_buyer: bool,
     /// Khoá chống gửi hai lần, riêng của từng đơn.
     pub key: String,
+    /// Băm của thứ đã xin: cùng khoá mà khác thứ này là lỗi.
+    pub asked: String,
     /// Việc với kho: `none`, `to_take_back`, `taken_back`.
     pub stock: String,
     pub stock_at: Timestamp,

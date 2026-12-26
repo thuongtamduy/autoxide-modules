@@ -92,6 +92,21 @@ gọi `audit` ở cuối: nó so lại toàn bộ sổ với số tồn. Thứ t
 | Tìm kiếm chung | Có (`find.rs`): kho theo mã và tên, lô theo mã. Hàng: tìm ở `catalog`. Giữ hàng, phiếu: không cần, mở từ đơn hay danh sách của chúng |
 | Số liệu tổng quan | Có (`find.rs`): số dòng tồn sắp hết, đã hết. Giá trị tồn: thuộc `finance` |
 
+## `orders`
+
+**Mọi số tiền đi qua `totals.rs`** (nó gọi `modules-money`), mọi trạng thái tiền suy ra ở `balance.rs`: không cộng trừ ở chỗ khác. Đơn chỉ ghi qua `service::save`, lịch sử và event chỉ qua
+`history::moved`. Việc với kho chỉ ghi Ý ĐỊNH trong transaction của đơn, `stock.rs` làm sau; không gọi module khác trong transaction ghi. Test mới gọi `audit` ở cuối: nó soát từng đồng của mọi đơn và đối
+chiếu với kho. Thêm cột dữ liệu cá nhân thì thêm vào `people.rs`. Thứ tự khoá: đơn → cây tổ chức → trả hàng, khoản tiền → giỏ → bộ đếm số đơn (`DECISIONS.md`).
+
+| Thứ | Ở module này |
+| --- | --- |
+| MCP | Có: mọi endpoint của nhân viên có tool cùng tên, cùng permission, cùng service; lệnh nhập đơn, ghi tiền, hoàn tiền, huỷ gọi lại không làm hai lần. Không cần: xuất file (dữ liệu cá nhân hàng loạt), phần của người mua (chỉ phiên của chính họ) |
+| AI | Khai không quét (`moderation.rs`): chữ trong đơn là dữ liệu cá nhân, chỉ người mua và nhân viên đọc |
+| Thông báo | Có (`notice.rs`): đơn mới (gộp 5 phút), đơn thiếu hàng, yêu cầu trả hàng cho cửa hàng; nhận đơn, chấp nhận, đang giao, đã giao, huỷ, trả lời trả hàng cho người mua (thông báo khi có tài khoản, thư khi không) |
+| Nhập / xuất file | Xuất có, CSV có lọc: đơn, dòng đơn (dòng cộng lại đúng tổng đơn). Nhập: không cần, đơn là chứng từ ra đời từ một lần bán có giữ hàng và tính thuế |
+| Tìm kiếm chung | Có (`find.rs`): số đơn gõ đủ; email, số điện thoại chỉ khi gõ trọn |
+| Số liệu tổng quan | Có (`find.rs`): đơn chờ trả lời, doanh số hôm nay và 7 ngày, theo đơn vị được xem |
+
 ## `moderation`
 
 | Thứ | Ở module này |

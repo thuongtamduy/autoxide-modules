@@ -41,6 +41,10 @@ async fn xin_duyet_nhan_hoan() {
         // Gửi lại cùng khoá: không thành hai yêu cầu.
         let (_, again) = asks(&store, &order, "1", "damaged", one).await;
         assert_eq!(again["data"]["returns"].as_array().unwrap().len(), 1);
+        // Cùng khoá mà xin thứ khác: lỗi, không lặng lẽ trả về yêu cầu cũ.
+        let other = json!([{"part_id": part(&order, 1), "quantity": 1}]);
+        let (_, answer) = asks(&store, &order, "1", "damaged", other).await;
+        assert_eq!(answer["code"], "orders.return_key_reused");
         // Đang xin hai thì chỉ còn một để xin.
         let (status, answer) =
             asks(&store, &order, "2", "damaged", json!([{"part_id": part(&order, 0), "quantity": 2}])).await;
@@ -163,6 +167,26 @@ async fn han_tra_theo_ly_do() {
             (&after["status"], &after["answer"]),
             (&json!("rejected"), &json!("Hàng đã qua sử dụng"))
         );
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Cửa hàng hứa bảy ngày lúc đặt rồi đổi ý: lời hứa vẫn còn trên đơn.
+#[tokio::test]
+async fn hua_luc_dat_thi_giu() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 108_000, 9).await;
+        let uri = format!("/orders/settings/{}", root(&store).as_uuid());
+        ok(&store, "boss", "PUT", &uri, Some(json!({"return_days": 7}))).await;
+        let order = store.buys("lan", &[(&pan, 2)], json!({})).await;
+        ok(&store, "boss", "PUT", &uri, Some(json!({"return_days": 0}))).await;
+        store.steps(&order, &["confirm", "ship", "deliver"]).await;
+        let one = json!([{"part_id": part(&order, 0), "quantity": 1}]);
+        let (status, answer) = asks(&store, &order, "y", "changed_mind", one).await;
+        assert_eq!(status, 200, "{answer}");
         audit(&store).await;
     })
     .await
