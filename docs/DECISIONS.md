@@ -2238,7 +2238,9 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
 - **Quyền `moderation.ai`**, chỉ ở nút gốc, tách khỏi `moderation.manage`: người này tiêu tiền và quyết định gửi dữ liệu ra ngoài. Đặt và bật chỉ NGƯỜI làm được, chỉ qua REST: khoá đi qua một cuộc trò
   chuyện với AI là đã lộ. MCP xem, thử, tắt được.
 - **Gửi gì:** chỉ trường khai `ContentField::outside`, của bản ghi đang CÔNG KHAI (`ContentRecord::public`): hàng nháp, bài chưa đăng, phần sửa
-  chưa đăng của bài đang đăng (`ContentText::public`), hàng hay danh mục đang có lệnh ẩn không ra khỏi máy chủ. Che email và dãy từ 9 chữ số: chỉ GIẢM rủi ro,
+  chưa đăng của bài đang đăng (`ContentText::public`), hàng hay danh mục đang có lệnh ẩn không ra khỏi máy chủ. "Công khai" là điều website đang hiện: tính cả
+  danh mục cha, ngày hiện, luật cấm trưng bày, thuộc tính không hiện, biến thể đang tắt, chuyên mục chưa có bài, đích của mục menu, ngôn ngữ đang bật và
+  file ảnh đã công khai hay chưa. Thứ thành công khai mà không có lần lưu nào của chính nó (tới ngày, đích vừa đăng) được xem ở lần lưu hay lượt quét hằng ngày sau đó. Che email và dãy từ 9 chữ số: chỉ GIẢM rủi ro,
   tên người, địa chỉ, ảnh có người trong chữ và ảnh công khai vẫn đi; không được coi là đã hết dữ liệu cá nhân. Tối đa 24.000 ký tự, 400
   dòng, 3 ảnh đầu, mỗi ảnh 4 MB (PNG, JPEG, WebP, GIF); phần quá trần AI không xem. Không gửi ID, giá, tên cửa hàng.
 - **Gợi ý lúc nhập** (`POST /catalog/products/group-suggestions`, tool `catalog.suggest_product_groups`; quyền sửa hàng): đặt ở `catalog` vì quyền là của `catalog`; phần tìm ở
@@ -2256,7 +2258,7 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
   gì. "Không sao", quyền xem, tắt nhóm: cùng luật với từ khoá. Dòng mà từ khoá cùng nhóm đã báo thì không báo lần nữa.
 - **Tắt** thì ngừng gửi ngay (lượt đang chuẩn bị cũng bỏ; lượt đã gửi đi rồi thì không rút lại được), giữ khoá và kết quả; bật lại phải xác nhận lưu ý lần nữa. **Xoá** (`DELETE /moderation/ai`) bỏ cả khoá lẫn kết quả, trở lại như chưa từng bật.
 - **Tách, gộp khách:** khoá và cài đặt không bao giờ sang khách khác, kể cả khi gộp vào một khách chưa đặt gì: bên đó chưa ai đồng ý gửi dữ liệu đi. Kết quả đi theo bản ghi.
-- **Giới hạn:** AI nhầm cả hai chiều. File đang chờ quét virus thì ảnh chờ tới khi quét xong. Ảnh không đọc được thì thử ba lần rồi bỏ qua ảnh,
+- **Giới hạn:** AI nhầm cả hai chiều. Ảnh chưa quét virus xong hay chưa công khai thì chưa gửi, xem ở lần lưu hay lượt quét hằng ngày sau đó. Ảnh không đọc được thì thử ba lần rồi bỏ qua ảnh,
   phần chữ vẫn được xem. Chưa thử với nhà cung cấp thật (test dùng bên giả và máy chủ HTTP giả).
 
 ### Căn cứ pháp lý của phần AI (do AI rà 24/12/2026)

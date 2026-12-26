@@ -14,14 +14,19 @@ use uuid::Uuid;
 
 use crate::attributes::entity::{Attribute, AttributeValue};
 use crate::collections::entity::{Collection, CollectionText};
+use crate::config::{Shop, Shops};
 use crate::entity::{Brand, Category, CategoryText, Product, ProductImage, ProductText, Variant};
-use crate::options::{Names, OptionValue, ProductOption, from_json};
+use crate::options::{Choice, Names, OptionValue, ProductOption, from_json};
 use crate::permissions::CATALOG_READ;
 use crate::restrictions::Hidden;
+use crate::rules::display::undisplayed;
 use crate::tree;
 use crate::variants_warranty::Warranty;
 
-pub(crate) struct Declared;
+pub(crate) struct Declared {
+    /// Gói luật của cửa hàng: thứ luật cấm trưng bày thì website không hiện.
+    pub shops: Shops,
+}
 
 pub(crate) const PRODUCT: &str = "catalog.product";
 const CATEGORY: &str = "catalog.category";
@@ -254,14 +259,28 @@ impl ContentSource for Declared {
         want: Want,
     ) -> Result<Vec<ContentRecord>, Error> {
         let pictures = want == Want::TextsAndPictures;
-        match kind {
-            PRODUCT => products(tenant, ids, pictures).await,
-            CATEGORY => categories(tenant, ids, pictures).await,
-            BRAND => brands(tenant, ids, pictures).await,
-            COLLECTION => collections(tenant, ids).await,
-            ATTRIBUTE => attributes(tenant, ids).await,
-            _ => Ok(Vec::new()),
+        let shop = self.shops.of(tenant).await?;
+        let mut records = match kind {
+            PRODUCT => products(tenant, &shop, ids, pictures).await?,
+            CATEGORY => categories(tenant, &shop, ids, pictures).await?,
+            BRAND => brands(tenant, ids, pictures).await?,
+            COLLECTION => collections(tenant, ids).await?,
+            ATTRIBUTE => attributes(tenant, ids).await?,
+            _ => Vec::new(),
+        };
+        // Website chỉ phục vụ các ngôn ngữ đang bật; chữ của ngôn ngữ đã tắt vẫn còn trong database.
+        for record in &mut records {
+            let texts = record.texts.iter_mut();
+            texts
+                .filter(|text| text.locale.as_ref().is_some_and(|locale| !shop.allows(locale)))
+                .for_each(|text| text.public = false);
+            // Trang của ba loại này chỉ có ở ngôn ngữ mà nó có tên.
+            if [PRODUCT, CATEGORY, COLLECTION].contains(&kind) {
+                record.public &=
+                    record.texts.iter().any(|text| text.field == "name" && text.public);
+            }
         }
+        Ok(records)
     }
 
     async fn ids_after(
@@ -310,8 +329,16 @@ fn title<'a>(names: impl Iterator<Item = (&'a str, &'a str)>) -> String {
     vietnamese.or(names.first()).map(|(_, name)| (*name).to_owned()).unwrap_or_default()
 }
 
+/// Thứ không hiện ở website của cả khách, hay đang có lệnh ẩn ở một website nào đó.
+async fn hidden(tenant: &TenantContext, shop: &Shop) -> Result<Hidden, Error> {
+    let read = tenant.db().read_latest();
+    let law = undisplayed(&read, tenant, shop, None).await?;
+    Ok(Hidden::anywhere(&read).await?.and(law))
+}
+
 async fn products(
     tenant: &TenantContext,
+    shop: &Shop,
     ids: &[Uuid],
     pictures: bool,
 ) -> Result<Vec<ContentRecord>, Error> {
@@ -336,7 +363,8 @@ async fn products(
     let known: HashMap<Uuid, bool> = known.into_iter().collect();
     let values =
         values.into_iter().filter(|value| known.contains_key(&value.attribute_id)).collect();
-    let hidden = Hidden::anywhere(&read).await?;
+    // Có lệnh ẩn (kể cả chỉ ở một website) hay bị luật cấm trưng bày.
+    let hidden = hidden(tenant, shop).await?.among(&read, ids()).await?;
     let mut texts = grouped(texts, |row| row.product_id);
     let mut variants = grouped(variants, |row| row.product_id);
     let mut images = grouped(images, |row| row.product_id);
@@ -345,8 +373,7 @@ async fn products(
     for row in rows {
         let texts = texts.remove(&row.id).unwrap_or_default();
         let name = title(texts.iter().map(|text| (text.locale.as_str(), text.name.as_str())));
-        // Có lệnh ẩn (kể cả chỉ ở một website) thì không coi là công khai: không gửi đi đâu.
-        let public = row.status == "active" && !hidden.ordered(row.id);
+        let public = row.status == "active" && !hidden.contains(&row.id);
         let mut record = ContentRecord::new(row.id, row.org_id, name, public);
         for text in texts {
             let locale = Some(text.locale.as_str());
@@ -357,16 +384,26 @@ async fn products(
             record.text("meta_title", locale, text.meta_title);
             record.text("meta_description", locale, text.meta_description);
         }
+        // Website chỉ hiện biến thể đang bật, nên chỉ hiện giá trị tuỳ chọn và thuộc tính của chúng.
+        let variants = variants.remove(&row.id).unwrap_or_default();
+        let active: Vec<&Variant> = variants.iter().filter(|variant| variant.active).collect();
+        let choices = active.iter().map(|variant| from_json::<Choice>(&variant.options));
+        let choices = choices.collect::<Result<Vec<_>, _>>()?;
         for option in from_json::<Vec<ProductOption>>(&row.options)? {
             names(&mut record, "options", option.names);
             for value in option.values {
+                let from = record.texts.len();
                 names(&mut record, "options", value.names);
+                let used = choices.iter().any(|one| one.get(&option.code) == Some(&value.code));
+                record.texts[from..].iter_mut().for_each(|text| text.public = used);
             }
         }
         for value in values.remove(&row.id).unwrap_or_default() {
             let from = record.texts.len();
             names(&mut record, "attributes", from_json(&value.value)?);
-            let shown = known.get(&value.attribute_id).copied().unwrap_or_default();
+            let sold = value.owner_id == row.id
+                || active.iter().any(|variant| variant.id == value.owner_id);
+            let shown = sold && known.get(&value.attribute_id).copied().unwrap_or_default();
             record.texts[from..].iter_mut().for_each(|text| text.public = shown);
         }
         if let Some(warranty) = Warranty::read(row.warranty.as_deref())? {
@@ -382,7 +419,7 @@ async fn products(
                 record.picture("images", image.file_id);
             }
         }
-        for variant in variants.remove(&row.id).unwrap_or_default() {
+        for variant in variants {
             record.text("sku", None, variant.sku);
         }
         records.push(record);
@@ -392,6 +429,7 @@ async fn products(
 
 async fn categories(
     tenant: &TenantContext,
+    shop: &Shop,
     ids: &[Uuid],
     pictures: bool,
 ) -> Result<Vec<ContentRecord>, Error> {
@@ -400,11 +438,11 @@ async fn categories(
     let rows = read.find::<Category>().filter(Category::ID.is_in(ids())).all().await?;
     let texts = read.find::<CategoryText>().filter(CategoryText::CATEGORY_ID.is_in(ids()));
     let texts = texts.order_asc(CategoryText::LOCALE).all().await?;
-    let hidden = Hidden::anywhere(&read).await?;
+    let hidden = hidden(tenant, shop).await?;
     // Website chỉ hiện danh mục khi mọi danh mục trên nó cũng hiện.
-    let tree = tree::with_ancestors(&read, ids()).await?;
+    let known = tree::with_ancestors(&read, ids()).await?;
     let shown = |id: Uuid| {
-        let path = tree::path(&tree, id);
+        let path = tree::path(&known, id);
         path.is_some_and(|path| path.iter().all(|row| row.visible && !hidden.category(row.id)))
     };
     let mut texts = grouped(texts, |row| row.category_id);
@@ -501,5 +539,7 @@ fn grouped<T>(rows: Vec<T>, of: impl Fn(&T) -> Uuid) -> HashMap<Uuid, Vec<T>> {
     groups
 }
 
+#[cfg(test)]
+mod public_tests;
 #[cfg(test)]
 mod tests;

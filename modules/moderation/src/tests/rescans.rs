@@ -17,6 +17,12 @@ async fn counted(app: &TestApp) -> Vec<i64> {
     runs.iter().map(|run| run.checked).collect()
 }
 
+/// Lượt mỗi ngày của hôm nay chạy xong khi kệ còn trống, để không xen vào kịch bản đếm từng job.
+async fn today_done(app: &TestApp) {
+    settle(app).await;
+    assert_eq!(text(&runs(app).await[0], "reason"), "daily");
+}
+
 #[tokio::test]
 async fn quet_lai_du_lieu_da_co() {
     TestDatabase::run(async |test| {
@@ -52,6 +58,7 @@ async fn dut_giua_chung_thi_lam_tiep() {
         let (app, shelf) = app(test).await;
         let tenant = app.default_tenant();
         app.clock().set(Timestamp::now());
+        today_done(&app).await;
         for n in 0..8 {
             shelf.put(&tenant, root(&app), &format!("Ấm {n}"));
         }
@@ -65,8 +72,8 @@ async fn dut_giua_chung_thi_lam_tiep() {
         app.clock().advance(Duration::from_mins(5));
         settle(&app).await;
         let done = runs(&app).await;
-        // Quét lại từ đầu thì số này đã quá 8.
-        assert_eq!((text(&done[0], "status"), counted(&app).await), ("done", vec![8]));
+        // Quét lại từ đầu thì số này đã quá 8. Số 0 là lượt mỗi ngày, trước khi có hàng.
+        assert_eq!((text(&done[0], "status"), counted(&app).await), ("done", vec![8, 0]));
     })
     .await
     .unwrap();
@@ -78,11 +85,16 @@ async fn hong_han_thi_noi_ro_va_bam_lai_duoc() {
         let (app, shelf) = app(test).await;
         let tenant = app.default_tenant();
         app.clock().set(Timestamp::now());
+        today_done(&app).await;
         shelf.put(&tenant, root(&app), "Pod nho");
         ok(&app, "ada", "POST", "/rescans", None).await;
         shelf.fail(1_000);
+        // Dừng khi đã hỏng hẳn: đi tiếp thì tới lượt mỗi ngày kế tiếp, nó lập lượt mới.
         for _ in 0..40 {
             app.run_jobs().await.unwrap();
+            if text(&runs(&app).await[0], "status") == "failed" {
+                break;
+            }
             app.clock().advance(Duration::from_hours(2));
         }
         assert_eq!(text(&runs(&app).await[0], "status"), "failed");
@@ -103,12 +115,13 @@ async fn doi_tu_khoa_thi_quet_lai_mot_luot() {
         let (app, shelf) = app(test).await;
         let tenant = app.default_tenant();
         app.clock().set(Timestamp::now());
+        today_done(&app).await;
         for n in 0..8 {
             shelf.put(&tenant, root(&app), &format!("Chổi lúa {n}"));
         }
         add_keyword(&app, "abc").await;
         add_keyword(&app, "xyz").await;
-        assert_eq!(runs(&app).await.len(), 1);
+        assert_eq!(runs(&app).await.len(), 2);
         // Chờ thêm một chút rồi mới chạy.
         assert_eq!(app.run_jobs().await.unwrap(), 0);
         app.clock().advance(Duration::from_mins(1));
@@ -117,7 +130,7 @@ async fn doi_tu_khoa_thi_quet_lai_mot_luot() {
         add_keyword(&app, "chổi lúa").await;
         let two = runs(&app).await;
         let statuses: Vec<&str> = two.iter().map(|run| text(run, "status")).collect();
-        assert_eq!(statuses, ["waiting", "replaced"]);
+        assert_eq!(statuses, ["waiting", "replaced", "done"]);
         app.clock().advance(Duration::from_mins(1));
         settle(&app).await;
         assert_ne!(counted(&app).await[1], 8);

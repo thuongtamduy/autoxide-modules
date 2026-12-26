@@ -1,0 +1,224 @@
+//! Trạng thái công khai mà bộ quét nhận được là điều website đang hiện, tính cả ngày hiện, danh mục cha, lệnh ẩn, thuộc tính và luật cấm trưng bày.
+
+use autoxide_kernel::time::{Duration, Timestamp};
+use autoxide_kernel::unstable::content::{ContentRecord, Want};
+use autoxide_testkit::{TestApp, TestDatabase};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::restrictions::tests::restrict;
+use crate::rules::tests::{World, tobacco_banned};
+use crate::tests::{ALL, id, ok, pan};
+
+async fn app(test: &TestDatabase) -> TestApp {
+    TestApp::builder(test)
+        .user("ada", 0xada, &ALL)
+        .user("sam", 0x5a3, &["kernel.settings.manage"])
+        .module(content::module())
+        .setting("APP_CATALOG_LAW_PACK", "none")
+        .module(crate::module())
+        .module(::moderation::module())
+        .build()
+        .await
+        .unwrap()
+}
+
+async fn load(app: &TestApp, kind: &str, id: &str) -> ContentRecord {
+    let contents = app.modules().contents();
+    let ids = [Uuid::try_parse(id).unwrap()];
+    let found = contents.load(&app.default_tenant(), kind, &ids, Want::TextsAndPictures).await;
+    found.unwrap().remove(0)
+}
+
+async fn public(app: &TestApp, kind: &str, id: &str) -> bool {
+    load(app, kind, id).await.public
+}
+
+fn names(name: &str) -> Value {
+    json!([{"locale": "vi", "name": name}])
+}
+
+/// Danh mục cha và danh mục con của nó.
+async fn family(app: &TestApp) -> (String, String) {
+    let parent = json!({"translations": names("Cha")});
+    let parent = id(&ok(app, "POST", "/categories", Some(parent)).await);
+    let child = json!({"translations": names("Con"), "parent_id": parent});
+    let child = id(&ok(app, "POST", "/categories", Some(child)).await);
+    assert!(public(app, "catalog.category", &child).await);
+    (parent, child)
+}
+
+#[tokio::test]
+async fn danh_muc_duoi_danh_muc_dang_tat() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (parent, child) = family(&app).await;
+        let hide = Some(json!({"visible": false}));
+        ok(&app, "PATCH", &format!("/categories/{parent}"), hide).await;
+        assert!(!public(&app, "catalog.category", &child).await);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn danh_muc_duoi_danh_muc_co_lenh_an() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (parent, child) = family(&app).await;
+        let order = json!({"source": "self_found", "reason": "other", "basis": "x"});
+        restrict(&app, &format!("/categories/{parent}"), order).await;
+        assert!(!public(&app, "catalog.category", &child).await);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn bo_suu_tap_theo_ngay_hien() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let day = Duration::from_days(1);
+        let (past, later) = (Timestamp::now() - day, Timestamp::now() + day);
+        for (at, (starts, ends, expected)) in [
+            (None, None, true),
+            (Some(past), Some(later), true),
+            (Some(later), None, false),
+            (Some(past - day), Some(past), false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let set = json!({"translations": names(&format!("Tết {at}")), "starts_at": starts, "ends_at": ends});
+            let set = id(&ok(&app, "POST", "/collections", Some(set)).await);
+            let found = public(&app, "catalog.collection", &set).await;
+            assert_eq!(found, expected, "{starts:?} {ends:?}");
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn gia_tri_cua_thuoc_tinh_khong_hien() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let mut values = serde_json::Map::new();
+        for (code, visible) in [("hien", true), ("noi-bo", false)] {
+            let body =
+                json!({"kind": "text", "code": code, "names": {"vi": code}, "visible": visible});
+            ok(&app, "POST", "/attributes", Some(body)).await;
+            values.insert(code.to_owned(), json!({"vi": format!("chữ {code}")}));
+        }
+        let product = id(&ok(&app, "POST", "/products", Some(pan())).await);
+        let uri = format!("/products/{product}/attributes");
+        ok(&app, "PATCH", &uri, Some(json!({"values": values}))).await;
+        let mut texts = load(&app, "catalog.product", &product).await.texts;
+        texts.retain(|text| text.field == "attributes");
+        let mut found: Vec<_> = texts.into_iter().map(|text| (text.text, text.public)).collect();
+        found.sort();
+        assert_eq!(found, [("chữ hien".to_owned(), true), ("chữ noi-bo".to_owned(), false)]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Nhóm hàng mà luật cấm trưng bày: từ ngày cấm, hàng và danh mục của nó không còn trang nào, trước cả khi có job ngừng bán.
+#[tokio::test]
+async fn hang_luat_cam_trung_bay() {
+    TestDatabase::run(async |test| {
+        let world =
+            World::before_tobacco_ban_with(test, |builder| builder.module(::moderation::module()))
+                .await;
+        let app = &world.app;
+        let tobacco = world.grouped("Thuốc lá", &["label-08"]).await;
+        let made = world.draft("Bao", &[&tobacco]).await;
+        let lacking = world.blocked(&made).await;
+        let label = lacking
+            .iter()
+            .filter_map(|one| one.strip_prefix("attributes.")?.split([':', '|']).next());
+        world.fill(&made, &label.collect::<Vec<_>>()).await;
+        world.open(&made).await;
+        let both = async || {
+            (
+                public(app, "catalog.category", &tobacco).await,
+                public(app, "catalog.product", &id(&made)).await,
+            )
+        };
+        assert_eq!(both().await, (true, true));
+        world.go(tobacco_banned());
+        assert_eq!(both().await, (false, false));
+    })
+    .await
+    .unwrap();
+}
+
+/// Chữ → công khai hay không, của trường `field`.
+async fn told(app: &TestApp, product: &str, field: &str) -> Vec<(String, bool)> {
+    let texts = load(app, "catalog.product", product).await.texts.into_iter();
+    let texts = texts.filter(|text| text.field == field);
+    let mut found: Vec<_> = texts.map(|text| (text.text, text.public)).collect();
+    found.sort();
+    found
+}
+
+fn pairs(rows: &[(&str, bool)]) -> Vec<(String, bool)> {
+    rows.iter().map(|(text, public)| ((*text).to_owned(), *public)).collect()
+}
+
+/// Website chỉ hiện giá trị tuỳ chọn và thuộc tính của biến thể đang bán.
+#[tokio::test]
+async fn bien_the_khong_ban() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let body = json!({"kind": "text", "code": "men", "names": {"vi": "Men"}, "visible": true});
+        ok(&app, "POST", "/attributes", Some(body)).await;
+        let made = ok(&app, "POST", "/products", Some(pan())).await;
+        let product = id(&made);
+        let variant = |sku: &str| {
+            let mut all = made["variants"].as_array().unwrap().iter();
+            id(all.find(|one| one["sku"] == sku).unwrap())
+        };
+        for (sku, text) in [("CG24", "men 24"), ("CG26", "men 26")] {
+            let variant = variant(sku);
+            let uri = format!("/products/{product}/variants/{variant}/attributes");
+            ok(&app, "PATCH", &uri, Some(json!({"values": {"men": {"vi": text}}}))).await;
+        }
+        ok(&app, "POST", &format!("/products/{product}/put-on-sale"), None).await;
+        let uri = format!("/products/{product}/variants/{}", variant("CG26"));
+        ok(&app, "PATCH", &uri, Some(json!({"active": false}))).await;
+        let options = told(&app, &product, "options").await;
+        let shown =
+            [("24 cm", true), ("26 cm", false), ("28 cm", false), ("Cỡ", true), ("Size", true)];
+        let mut shown = pairs(&shown);
+        shown.sort();
+        assert_eq!(options, shown);
+        let values = told(&app, &product, "attributes").await;
+        assert_eq!(values, pairs(&[("men 24", true), ("men 26", false)]));
+    })
+    .await
+    .unwrap();
+}
+
+/// Khách chỉ còn bật tiếng Việt.
+async fn only_vietnamese(app: &TestApp, name: &str) {
+    let uri = format!("/api/v1/kernel/settings/{name}");
+    let answer = app.put(&uri).token("sam").json(json!({"value": "vi"})).send().await.unwrap();
+    assert!(answer.status_code().is_success(), "{}", answer.text());
+}
+
+/// Ngôn ngữ khách đã tắt thì website không phục vụ, dù chữ còn đó.
+#[tokio::test]
+async fn ngon_ngu_da_tat() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let product = id(&crate::tests::on_sale(&app, "ada", pan()).await);
+        let names = [("Cast iron pan", true), ("Chảo gang", true)];
+        assert_eq!(told(&app, &product, "name").await, pairs(&names));
+        only_vietnamese(&app, "catalog.locales").await;
+        let names = [("Cast iron pan", false), ("Chảo gang", true)];
+        assert_eq!(told(&app, &product, "name").await, pairs(&names));
+    })
+    .await
+    .unwrap();
+}

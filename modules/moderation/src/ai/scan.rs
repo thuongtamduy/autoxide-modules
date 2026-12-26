@@ -9,7 +9,7 @@
 //! - **Bản ghi đổi trong lúc AI đang xem:** bên lưu đổi `stamp`, nên câu trả lời về chữ cũ bị bỏ và bản ghi được xem lại.
 //! - Việc mới lưu được xem trước dữ liệu cũ.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -54,6 +54,8 @@ const AWAY: Span = Span::from_hours(24);
 const PAUSE_MAX_SECONDS: i64 = 3_600;
 /// Ảnh lớn hơn thế không gửi.
 const PICTURE_MAX: usize = 4 * 1024 * 1024;
+/// Số ID mỗi lần hỏi: giới hạn của `Files::public_files`.
+const FILES_PER_CALL: usize = 200;
 const PICTURE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 /// `at`: giờ hẹn (micro giây). Job mà giờ không còn đúng với `moderation_ai.job_at` là job cũ, đã có job khác thay.
@@ -188,6 +190,9 @@ impl ModerationService {
         if !(settings.texts || settings.pictures) || super::prompt::groups(known)?.is_empty() {
             return Ok(());
         }
+        // Bản riêng: bên gọi còn so `records` với lần nạp sau.
+        let mut records = records.clone();
+        self.only_shown_pictures(tenant, &settings, &mut records).await?;
         let (mut wanted, mut waiting) = (Vec::new(), false);
         for record in records.values().filter(|record| record.public) {
             let sent = known.outside(record);
@@ -245,6 +250,31 @@ impl ModerationService {
         }
         plan(&self.jobs, &transaction, tenant, at).await?;
         transaction.commit().await
+    }
+
+    /// Ảnh mà file của nó chưa công khai thì không website nào hiện: bỏ dấu công khai của nó. Phần ảnh đang tắt thì không cần hỏi.
+    async fn only_shown_pictures(
+        &self,
+        tenant: &TenantContext,
+        settings: &AiSettings,
+        records: &mut HashMap<Uuid, ContentRecord>,
+    ) -> Result<(), Error> {
+        if !settings.pictures {
+            return Ok(());
+        }
+        let public = records.values().filter(|record| record.public);
+        let ids = public.flat_map(|record| &record.pictures).filter(|picture| picture.public);
+        let ids: BTreeSet<Uuid> = ids.map(|picture| picture.file_id).collect();
+        let ids: Vec<Uuid> = ids.into_iter().collect();
+        let mut shown = HashSet::new();
+        if let Some(files) = &self.ai.shown {
+            for some in ids.chunks(FILES_PER_CALL) {
+                shown.extend(files.public_files(tenant, some).await?.into_keys());
+            }
+        }
+        let pictures = records.values_mut().flat_map(|record| &mut record.pictures);
+        pictures.for_each(|picture| picture.public &= shown.contains(&picture.file_id));
+        Ok(())
     }
 
     /// Bản ghi đã sang nút khác thì dòng của nó đi theo, cả khi AI đang tắt: lượt tách khách chọn dòng theo nút.
@@ -325,7 +355,7 @@ impl ModerationService {
             return self.drop_row(tenant, &row).await;
         };
         let Some(mut row) = self.claim(tenant, row).await? else { return Ok(Then::Next) };
-        let records = match known.load(tenant, &[row.record_id]).await {
+        let mut records = match known.load(tenant, &[row.record_id]).await {
             // Gói của khách tạm không có module đó: giữ kết luận đã có, mai xem lại.
             Err(error) if is_not_enabled(&error) => {
                 self.give_back(tenant, &row, Timestamp::now() + AWAY).await?;
@@ -333,6 +363,7 @@ impl ModerationService {
             }
             records => records?,
         };
+        self.only_shown_pictures(tenant, settings, &mut records).await?;
         let Some(record) = records.get(&row.record_id) else {
             return self.drop_row(tenant, &row).await;
         };

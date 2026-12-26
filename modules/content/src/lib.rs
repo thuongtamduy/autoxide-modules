@@ -404,12 +404,13 @@ impl Module for ContentModule {
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
-        context.contribute::<dyn ContentSource>(Arc::new(moderation::Declared))?;
         // `context.kernel()?` trao một handle của kernel; kiểu service cần (`Outbox`) cho compiler biết handle nào.
         // Cài đặt theo khách do kernel công bố; thiếu (chương trình rút gọn) thì chỉ dùng cấu hình chung.
         let settings = context.require::<dyn autoxide_kernel::tenancy::TenantSettings>().ok();
         let locales = LocaleResolver::new(self.config.clone(), settings.clone());
+        // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
+        let declared = Arc::new(moderation::Declared { locales: locales.clone() });
+        context.contribute::<dyn ContentSource>(declared)?;
         // Quy ước địa chỉ của các website: ngôn ngữ và tiền tố của bài viết, chuyên mục, thẻ.
         let book = AddressBook::new(locales, self.prefixes.clone(), settings.clone());
         // Tiền tố vừa đổi: nhớ lại để địa chỉ cũ chuyển hướng, cả khi gói của khách đang chỉ đọc.

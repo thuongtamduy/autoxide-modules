@@ -288,6 +288,47 @@ fn auto_node(term: &LiveTerm) -> PublicNode {
 // `impl MenuService` ở file khác file khai struct (Rust cho phép nhiều khối `impl` trong cùng crate): dựng menu công
 // khai nằm cạnh phần lọc mục của nó.
 impl MenuService {
+    /// ID các mục mà website của cả khách đang hiện, trong các menu `menus` với mục của chúng (`items`, theo menu). Cùng phép tính với
+    /// [`public_menu`](Self::public_menu). Mỗi ngôn ngữ hỏi `content`, `catalog` một lần, bao nhiêu menu cũng vậy.
+    pub(crate) async fn shown_now(
+        &self,
+        tenant: &TenantContext,
+        menus: &[Menu],
+        items: &HashMap<Uuid, Vec<Item>>,
+    ) -> Result<HashSet<Uuid>, Error> {
+        let mut by_locale: HashMap<&str, Vec<&Menu>> = HashMap::new();
+        for menu in menus {
+            by_locale.entry(&menu.locale).or_default().push(menu);
+        }
+        let of = |menu: &Menu| items.get(&menu.id).map(Vec::as_slice).unwrap_or_default();
+        let addresses = SiteAddresses::default();
+        let mut shown = HashSet::new();
+        for (locale, menus) in by_locale {
+            let all: Vec<Item> = menus.iter().flat_map(|menu| of(menu)).cloned().collect();
+            let content = self.content.as_ref();
+            let mut live = load_live(content, tenant, &all, locale, None, &addresses).await?;
+            self.load_catalog(&mut live, tenant, SiteChoice::Tenant, &all, locale).await?;
+            for menu in menus {
+                let items = of(menu);
+                let on: Vec<&Item> =
+                    items.iter().filter(|item| live.reaches(item, items)).collect();
+                // Mục nhóm chỉ hiện khi dưới nó còn một mục có đích đang hiện.
+                let mut kept: HashSet<Uuid> =
+                    on.iter().filter(|item| !item.is_heading()).map(|item| item.id).collect();
+                for _ in 0..MAX_DEPTH {
+                    let above: Vec<Uuid> = on
+                        .iter()
+                        .filter(|item| kept.contains(&item.id))
+                        .filter_map(|item| item.parent_id)
+                        .collect();
+                    kept.extend(above);
+                }
+                shown.extend(kept);
+            }
+        }
+        Ok(shown)
+    }
+
     /// Menu công khai cho website: chỉ những mục còn hợp lệ. Mục trỏ tới bài viết / trang đã bị xoá thì bỏ, kèm cả
     /// các mục con (như mục cha bị xoá). Thiếu menu ở `locale` thì rơi về ngôn ngữ mặc định; không có cả hai:
     /// `menus.public_menu_not_found`.
