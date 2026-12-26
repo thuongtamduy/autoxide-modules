@@ -19,6 +19,13 @@ async fn counted(app: &TestApp) -> Vec<i64> {
 
 /// Lượt mỗi ngày của hôm nay chạy xong khi kệ còn trống, để không xen vào kịch bản đếm từng job.
 async fn today_done(app: &TestApp) {
+    // Giữa trưa (giờ Việt Nam) ngày mai: qua giờ chạy của lượt đêm, và còn xa lượt kế tiếp dù test chạy lúc nào.
+    let day = 86_400_000_000;
+    let noon = (Timestamp::now().as_unix_micros() / day + 1) * day + 5 * 3_600_000_000;
+    app.clock().set(Timestamp::from_unix_micros(noon).unwrap());
+    settle(app).await;
+    // Lượt đã qua giờ thì core cũng rải ra, tính từ lúc này.
+    app.clock().advance(Duration::from_hours(3));
     settle(app).await;
     assert_eq!(text(&runs(app).await[0], "reason"), "daily");
 }
@@ -57,7 +64,6 @@ async fn dut_giua_chung_thi_lam_tiep() {
     TestDatabase::run(async |test| {
         let (app, shelf) = app(test).await;
         let tenant = app.default_tenant();
-        app.clock().set(Timestamp::now());
         today_done(&app).await;
         for n in 0..8 {
             shelf.put(&tenant, root(&app), &format!("Ấm {n}"));
@@ -84,7 +90,6 @@ async fn hong_han_thi_noi_ro_va_bam_lai_duoc() {
     TestDatabase::run(async |test| {
         let (app, shelf) = app(test).await;
         let tenant = app.default_tenant();
-        app.clock().set(Timestamp::now());
         today_done(&app).await;
         shelf.put(&tenant, root(&app), "Pod nho");
         ok(&app, "ada", "POST", "/rescans", None).await;
@@ -114,7 +119,6 @@ async fn doi_tu_khoa_thi_quet_lai_mot_luot() {
     TestDatabase::run(async |test| {
         let (app, shelf) = app(test).await;
         let tenant = app.default_tenant();
-        app.clock().set(Timestamp::now());
         today_done(&app).await;
         for n in 0..8 {
             shelf.put(&tenant, root(&app), &format!("Chổi lúa {n}"));
@@ -269,6 +273,70 @@ async fn lay_ra_khoi_thung_rac_luc_dang_don() {
         shelf.after_next_load(move |shelf| shelf.set(&of, id, org, "Pod", ""));
         settle(&app).await;
         assert_eq!(titles(&app, "ada", "").await, ["Pod"]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Job của một lượt đã mất (máy chủ dừng đúng lúc job bị bỏ): lượt đứng yên quá lâu thì lần sau lập lượt mới, không chờ nó mãi.
+#[tokio::test]
+async fn luot_mat_job_thi_lap_luot_moi() {
+    use autoxide_kernel::db::Queries as _;
+    TestDatabase::run(async |test| {
+        let (app, shelf) = app(test).await;
+        let tenant = app.default_tenant();
+        today_done(&app).await;
+        shelf.put(&tenant, root(&app), "Pod nho");
+        for status in ["waiting", "running"] {
+            let now = Timestamp::now();
+            let write = tenant.db().begin_write().await.unwrap();
+            let last = write.find::<Rescan>().order_desc(Rescan::ID).limit(1).one().await.unwrap();
+            let dead = Rescan {
+                id: Uuid::now_v7(),
+                status: status.to_owned(),
+                finished_at: None,
+                updated_at: now,
+                ..last.unwrap()
+            };
+            let id = dead.id.to_string();
+            write.insert(dead).exec().await.unwrap();
+            write.commit().await.unwrap();
+            // Còn mới: có thể job của nó đang chờ thử lại.
+            assert_eq!(ok(&app, "ada", "POST", "/rescans", None).await["data"]["id"], json!(id));
+            app.clock().advance(Duration::from_hours(6));
+            let new = ok(&app, "ada", "POST", "/rescans", None).await["data"].clone();
+            assert_ne!(new["id"], json!(id));
+            settle(&app).await;
+            let two = runs(&app).await;
+            assert_eq!((text(&two[0], "status"), text(&two[1], "status")), ("done", "replaced"));
+        }
+        assert_eq!(titles(&app, "ada", "").await, ["Pod nho"]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Phần dọn cũng chia lô: nhiều mục của hàng không còn thì dọn hết qua nhiều phần nối tiếp.
+#[tokio::test]
+async fn don_nhieu_muc_qua_nhieu_phan() {
+    use autoxide_kernel::db::Queries as _;
+    TestDatabase::run(async |test| {
+        let (app, shelf) = app(test).await;
+        let tenant = app.default_tenant();
+        today_done(&app).await;
+        let items: Vec<Uuid> =
+            (0..9).map(|n| shelf.put(&tenant, root(&app), &format!("Pod {n}"))).collect();
+        ok(&app, "ada", "POST", "/rescans", None).await;
+        settle(&app).await;
+        assert_eq!(super::flow::rows(&app).await, 9);
+        items.iter().take(8).for_each(|id| shelf.remove(&tenant, *id));
+        ok(&app, "ada", "POST", "/rescans", None).await;
+        settle(&app).await;
+        assert_eq!(super::flow::rows(&app).await, 1);
+        // Một phần làm hai lô, mỗi lô hai mục.
+        let read = tenant.db().read_latest();
+        let run = read.find::<Rescan>().order_desc(Rescan::ID).limit(1).one().await.unwrap();
+        assert!(run.unwrap().part >= 2);
     })
     .await
     .unwrap();

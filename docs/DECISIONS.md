@@ -2365,7 +2365,8 @@ Trong `modules/<module>/src/moderation.rs`:
   số bản ghi đã quét: đó là tổng số của cả khách, kể cả nhánh mà người hỏi không đọc được; số này nằm trong nhật ký máy chủ.
 - Module bị tắt rồi bật lại, hay gói của khách tạm không có nó: core xếp job `moderation.reconcile`, quét lại toàn bộ dữ liệu của khách đó.
 - **Mỗi ngày một lượt cho mỗi khách** (`moderation.daily_rescan`, 26/12/2026): có thay đổi không event nào nói tới đúng bản ghi, như banner, bộ sưu tập, nhãn menu tới ngày hiện, danh mục cha hiện lại, gói của khách có lại một module, chương trình mới khai
-  trường khác đi. Bản ghi không đổi thì chỉ đọc, không ghi và không gọi AI. Vì vậy AI có thể xem các thứ đó chậm tới một ngày.
+  trường khác đi. Bản ghi không đổi thì chỉ đọc, không ghi và không gọi AI. Chạy từ 01:30 tới 04:30 giờ Việt Nam, mỗi khách một giờ cố định. Vì vậy AI có thể xem các thứ đó chậm tới một ngày,
+  và thứ chỉ hiện chưa đầy một ngày (bộ sưu tập giờ vàng) thì có thể không bao giờ được AI xem; từ khoá vẫn quét nó ngay lúc lưu. Lượt đứng yên quá 6 giờ coi như mất job, lần sau lập lượt mới.
 
 ### Thông báo
 
@@ -2409,7 +2410,7 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
   gì. "Không sao", quyền xem, tắt nhóm: cùng luật với từ khoá. Dòng mà từ khoá cùng nhóm đã báo thì không báo lần nữa.
 - **Tắt** thì ngừng gửi ngay (lượt đang chuẩn bị cũng bỏ; lượt đã gửi đi rồi thì không rút lại được), giữ khoá và kết quả; bật lại phải xác nhận lưu ý lần nữa. **Xoá** (`DELETE /moderation/ai`) bỏ cả khoá lẫn kết quả, trở lại như chưa từng bật.
 - **Tách, gộp khách:** khoá và cài đặt không bao giờ sang khách khác, kể cả khi gộp vào một khách chưa đặt gì: bên đó chưa ai đồng ý gửi dữ liệu đi. Kết quả đi theo bản ghi.
-- **Giới hạn:** AI nhầm cả hai chiều. Ảnh chưa quét virus xong hay chưa công khai thì chưa gửi, xem ở lần lưu hay lượt quét hằng ngày sau đó. Ảnh không đọc được thì thử ba lần rồi bỏ qua ảnh,
+- **Giới hạn:** AI nhầm cả hai chiều. `files` trả lời ảnh nào công khai từ database bản sao, có thể trễ một chút: ảnh vừa thôi công khai vài giây trước vẫn có thể được gửi. Ảnh chưa quét virus xong hay chưa công khai thì chưa gửi, xem ở lần lưu hay lượt quét hằng ngày sau đó. Ảnh không đọc được thì thử ba lần rồi bỏ qua ảnh,
   phần chữ vẫn được xem. Chưa thử với nhà cung cấp thật (test dùng bên giả và máy chủ HTTP giả).
 
 ### Căn cứ pháp lý của phần AI (do AI rà 24/12/2026)

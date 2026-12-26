@@ -35,6 +35,8 @@ const BATCHES: usize = if cfg!(test) { 2 } else { 100 };
 const SLICE: Duration = Duration::from_secs(60);
 /// Từ khoá đổi thì chờ chừng này rồi mới quét: thêm một loạt từ khoá chỉ quét một lượt.
 const SETTLE_SECONDS: i64 = 30;
+/// Lượt chưa xong mà chừng này không nhúc nhích là job của nó đã mất (máy chủ dừng đúng lúc job bị bỏ): lần chờ thử lại dài nhất chỉ một giờ.
+const LOST: Span = Span::from_hours(6);
 /// Số lượt đã xong giữ lại mỗi khách.
 const KEEP: u64 = 20;
 
@@ -90,11 +92,13 @@ impl Job for ContinueRescan {
 
 /// Lịch của core xếp cho mỗi khách một job mỗi ngày: đi lại mọi bản ghi. Có những thay đổi không event nào nói tới đúng bản ghi: banner, bộ sưu tập,
 /// nhãn menu tới ngày hiện; danh mục cha hiện lại; gói của khách có lại một module; bản mới của chương trình khai trường khác đi. Bản ghi không đổi
-/// thì không ghi gì và không gọi AI.
+/// thì không ghi gì và không gọi AI. Chạy ban đêm, rải ra để nhiều khách không cùng chiếm chỗ của các job khác.
 pub(crate) const DAILY: &str = "moderation.daily_rescan";
 
 pub(crate) fn schedule() -> Schedule {
-    Schedule::new(DAILY, DAILY, Duration::from_secs(86_400)).for_each_tenant()
+    Schedule::daily(DAILY, DAILY, "01:30", "Asia/Ho_Chi_Minh")
+        .for_each_tenant()
+        .spread_over(Duration::from_secs(3 * 3_600))
 }
 
 pub(crate) struct DailyHandler(pub Arc<ModerationService>);
@@ -107,6 +111,30 @@ impl JobHandler for DailyHandler {
         let transaction = tenant.db().begin_write().await?;
         start(&self.0, &transaction, tenant, Reason::Daily).await?;
         transaction.commit().await
+    }
+}
+
+/// Ba phần của một loại, theo thứ tự. Phần dọn cũng chia lô và nhớ chỗ dở như phần quét: nó nạp lại từng bản ghi nên lâu không kém.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Records,
+    /// Mục của bản ghi không còn.
+    Items,
+    /// Dòng AI của bản ghi không còn.
+    Ai,
+}
+
+impl Phase {
+    const ALL: [Phase; 3] = [Phase::Records, Phase::Items, Phase::Ai];
+
+    /// Tên của phần này trong `Rescan::kind`.
+    fn of(self, known: Known<'_>) -> String {
+        let key = known.kind.key();
+        match self {
+            Phase::Records => key.to_owned(),
+            Phase::Items => format!("items:{key}"),
+            Phase::Ai => format!("ai:{key}"),
+        }
     }
 }
 
@@ -148,8 +176,13 @@ pub(crate) async fn start(
     let current = transaction.find::<Rescan>().filter(active()).order_desc(Rescan::ID);
     let current = current.for_update().all().await?.into_iter().next();
     if let Some(current) = current {
-        if matches!(reason, Reason::Manual | Reason::Daily) || current.status == status::WAITING {
+        let lost = current.updated_at + LOST <= now;
+        let same = matches!(reason, Reason::Manual | Reason::Daily);
+        if !lost && (same || current.status == status::WAITING) {
             return Ok(current);
+        }
+        if lost {
+            tracing::warn!(run = %current.id, "a check of old records stopped moving; a new one takes its place");
         }
         let update = transaction.update::<Rescan>().filter(active());
         let update = update.set(Rescan::STATUS, status::REPLACED.to_owned());
@@ -274,29 +307,41 @@ impl ModerationService {
         }
         // Module mà gói của khách tạm không có thì để yên: mục đã có của nó không bị đóng.
         let kinds = self.registry.kinds_for(tenant).await?;
+        let steps: Vec<(Known<'_>, Phase)> =
+            kinds.iter().flat_map(|known| Phase::ALL.map(|phase| (*known, phase))).collect();
         // Loại đang dở không còn (module vừa bị tắt): quét lại từ đầu, không bỏ sót.
-        let at = kinds.iter().position(|known| known.kind.key() == run.kind);
+        let at = steps.iter().position(|(known, phase)| phase.of(*known) == run.kind);
         let mut after = if at.is_some() { run.after_id } else { Uuid::nil() };
         let (started, mut batches) = (Instant::now(), 0);
-        for known in kinds.iter().skip(at.unwrap_or(0)) {
-            let key = known.kind.key();
+        for (known, phase) in steps.into_iter().skip(at.unwrap_or(0)) {
             loop {
                 if batches == BATCHES || started.elapsed() > SLICE {
-                    return self.hand_over(tenant, job).await;
+                    return self.hand_over(tenant, job, &phase.of(known), after).await;
                 }
                 batches += 1;
-                let ids = known.contents.ids_after(tenant, key, after, BATCH).await?;
-                let Some(last) = ids.last().copied() else { break };
-                self.check(tenant, *known, &ids).await?;
-                let count = i64::try_from(ids.len()).map_err(Error::internal)?;
-                if !self.progress(tenant, job, key, last, count).await? {
+                let mut count = 0;
+                let last = match phase {
+                    Phase::Records => {
+                        let ids = known.contents.ids_after(tenant, known.kind.key(), after, BATCH);
+                        let ids = ids.await?;
+                        if !ids.is_empty() {
+                            self.check(tenant, known, &ids).await?;
+                        }
+                        count = i64::try_from(ids.len()).map_err(Error::internal)?;
+                        ids.last().copied()
+                    }
+                    Phase::Items => self.close_gone(tenant, known, after).await?,
+                    Phase::Ai => {
+                        let limit = u64::try_from(BATCH).map_err(Error::internal)?;
+                        self.forget_gone(tenant, known, after, limit).await?
+                    }
+                };
+                let Some(last) = last else { break };
+                if !self.progress(tenant, job, &phase.of(known), last, count).await? {
                     return Ok(());
                 }
                 after = last;
             }
-            self.close_gone(tenant, *known).await?;
-            self.forget_gone(tenant, *known, u64::try_from(BATCH).map_err(Error::internal)?)
-                .await?;
             after = Uuid::nil();
         }
         let now = Timestamp::now();
@@ -334,10 +379,19 @@ impl ModerationService {
         Ok(written == 1)
     }
 
-    async fn hand_over(&self, tenant: &TenantContext, job: &ContinueRescan) -> Result<(), Error> {
+    /// Xếp phần nối tiếp, bắt đầu từ sau `after` của `kind`. Ghi chỗ đó ở đây nữa: phần trống không qua `progress`, thiếu nó thì phần nối tiếp quay
+    /// lại chỗ cũ mãi.
+    async fn hand_over(
+        &self,
+        tenant: &TenantContext,
+        job: &ContinueRescan,
+        kind: &str,
+        after: Uuid,
+    ) -> Result<(), Error> {
         let part = job.part + 1;
         let transaction = tenant.db().begin_write().await?;
         let update = transaction.update::<Rescan>().filter(active_part(job));
+        let update = update.set(Rescan::KIND, kind.to_owned()).set(Rescan::AFTER_ID, after);
         if update.set(Rescan::PART, part).exec().await? == 0 {
             return transaction.rollback().await;
         }
@@ -349,35 +403,39 @@ impl ModerationService {
     /// sống mãi hơn bản ghi. Bản ghi đang trong thùng rác cũng không nạp ra được, nên lấy ra sau lượt này thì phải xem lại.
     ///
     /// Chỉ xoá dòng đúng như vừa đọc, rồi quét lại chính các bản ghi đó: bản ghi có thể vừa được lấy ra khỏi thùng rác giữa lúc nạp và lúc xoá.
-    async fn close_gone(&self, tenant: &TenantContext, known: Known<'_>) -> Result<(), Error> {
-        let mut after = Uuid::nil();
+    ///
+    /// Một lô sau `after`; trả mục cuối đã xem, `None`: hết.
+    async fn close_gone(
+        &self,
+        tenant: &TenantContext,
+        known: Known<'_>,
+        after: Uuid,
+    ) -> Result<Option<Uuid>, Error> {
         let read = tenant.db().read_latest();
-        loop {
-            let find = read
-                .find::<Item>()
-                .filter(Item::KIND.eq(known.kind.key().to_owned()))
-                .filter(Item::ID.gt(after))
-                .order_asc(Item::ID)
-                .limit(u64::try_from(BATCH).map_err(Error::internal)?);
-            let columns = (Item::ID, Item::RECORD_ID, Item::UPDATED_AT);
-            let mut rows: Vec<(Uuid, Uuid, Timestamp)> = find.select(columns).all().await?;
-            let Some((last, ..)) = rows.last() else { return Ok(()) };
-            after = *last;
-            let ids: Vec<Uuid> = rows.iter().map(|(_, record, _)| *record).collect();
-            let there = known.load(tenant, &ids).await?;
-            rows.retain(|(_, record, _)| !there.contains_key(record));
-            if rows.is_empty() {
-                continue;
-            }
-            let transaction = tenant.db().begin_write().await?;
-            for (id, _, read_at) in &rows {
-                let same = Item::UPDATED_AT.eq(*read_at);
-                transaction.delete::<Item>().filter(Item::ID.eq(*id)).filter(same).exec().await?;
-            }
-            transaction.commit().await?;
-            let ids: Vec<Uuid> = rows.iter().map(|(_, record, _)| *record).collect();
-            self.check(tenant, known, &ids).await?;
+        let find = read
+            .find::<Item>()
+            .filter(Item::KIND.eq(known.kind.key().to_owned()))
+            .filter(Item::ID.gt(after))
+            .order_asc(Item::ID)
+            .limit(u64::try_from(BATCH).map_err(Error::internal)?);
+        let columns = (Item::ID, Item::RECORD_ID, Item::UPDATED_AT);
+        let mut rows: Vec<(Uuid, Uuid, Timestamp)> = find.select(columns).all().await?;
+        let Some(last) = rows.last().map(|(id, ..)| *id) else { return Ok(None) };
+        let ids: Vec<Uuid> = rows.iter().map(|(_, record, _)| *record).collect();
+        let there = known.load(tenant, &ids).await?;
+        rows.retain(|(_, record, _)| !there.contains_key(record));
+        if rows.is_empty() {
+            return Ok(Some(last));
         }
+        let transaction = tenant.db().begin_write().await?;
+        for (id, _, read_at) in &rows {
+            let same = Item::UPDATED_AT.eq(*read_at);
+            transaction.delete::<Item>().filter(Item::ID.eq(*id)).filter(same).exec().await?;
+        }
+        transaction.commit().await?;
+        let ids: Vec<Uuid> = rows.iter().map(|(_, record, _)| *record).collect();
+        self.check(tenant, known, &ids).await?;
+        Ok(Some(last))
     }
 }
 

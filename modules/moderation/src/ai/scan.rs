@@ -358,7 +358,7 @@ impl ModerationService {
         let mut records = match known.load(tenant, &[row.record_id]).await {
             // Gói của khách tạm không có module đó: giữ kết luận đã có, mai xem lại.
             Err(error) if is_not_enabled(&error) => {
-                self.give_back(tenant, &row, Timestamp::now() + AWAY).await?;
+                self.put_off(tenant, &row).await?;
                 return Ok(Then::Next);
             }
             records => records?,
@@ -494,6 +494,19 @@ impl ModerationService {
     ) -> Result<(), Error> {
         let transaction = tenant.db().begin_write().await?;
         let update = transaction.update::<AiCheck>().filter(mine(row));
+        update.set(AiCheck::DUE_AT, Some(at)).exec().await?;
+        transaction.commit().await
+    }
+
+    /// Module của `row` tạm không có trong gói: mọi dòng cùng loại đang đến lượt cũng chờ, bằng một câu, thay vì nhận rồi trả từng dòng.
+    async fn put_off(&self, tenant: &TenantContext, row: &AiCheck) -> Result<(), Error> {
+        let at = Timestamp::now() + AWAY;
+        let due = AiCheck::DUE_AT.lte(Some(Timestamp::now()));
+        let transaction = tenant.db().begin_write().await?;
+        let update = transaction.update::<AiCheck>().filter(mine(row));
+        update.set(AiCheck::DUE_AT, Some(at)).exec().await?;
+        let update = transaction.update::<AiCheck>();
+        let update = update.filter(AiCheck::KIND.eq(row.kind.clone())).filter(due);
         update.set(AiCheck::DUE_AT, Some(at)).exec().await?;
         transaction.commit().await
     }
@@ -668,34 +681,32 @@ impl ModerationService {
         Ok(images)
     }
 
-    /// Bỏ dòng AI của bản ghi không còn, trong lượt quét lại: dấu băm không được sống lâu hơn bản ghi.
+    /// Bỏ dòng AI của bản ghi không còn, trong lượt quét lại: dấu băm không được sống lâu hơn bản ghi. Một lô sau `after`; trả dòng cuối đã xem,
+    /// `None`: hết.
     pub(crate) async fn forget_gone(
         &self,
         tenant: &TenantContext,
         known: Known<'_>,
+        after: Uuid,
         limit: u64,
-    ) -> Result<(), Error> {
-        let mut after = Uuid::nil();
+    ) -> Result<Option<Uuid>, Error> {
         let read = tenant.db().read_latest();
-        loop {
-            let find = read.find::<AiCheck>();
-            let find = find.filter(AiCheck::KIND.eq(known.kind.key().to_owned()));
-            let find = find.filter(AiCheck::ID.gt(after)).order_asc(AiCheck::ID).limit(limit);
-            let mut rows = find.all().await?;
-            let Some(last) = rows.last() else { return Ok(()) };
-            after = last.id;
-            let ids: Vec<Uuid> = rows.iter().map(|row| row.record_id).collect();
-            let there = known.load(tenant, &ids).await?;
-            rows.retain(|row| !there.contains_key(&row.record_id));
-            if rows.is_empty() {
-                continue;
-            }
+        let find = read.find::<AiCheck>();
+        let find = find.filter(AiCheck::KIND.eq(known.kind.key().to_owned()));
+        let find = find.filter(AiCheck::ID.gt(after)).order_asc(AiCheck::ID).limit(limit);
+        let mut rows = find.all().await?;
+        let Some(last) = rows.last().map(|row| row.id) else { return Ok(None) };
+        let ids: Vec<Uuid> = rows.iter().map(|row| row.record_id).collect();
+        let there = known.load(tenant, &ids).await?;
+        rows.retain(|row| !there.contains_key(&row.record_id));
+        if !rows.is_empty() {
             let transaction = tenant.db().begin_write().await?;
             for row in &rows {
                 transaction.delete::<AiCheck>().filter(mine(row)).exec().await?;
             }
             transaction.commit().await?;
         }
+        Ok(Some(last))
     }
 }
 
