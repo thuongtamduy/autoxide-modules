@@ -43,6 +43,13 @@
       "effective_from": "2025-07-01",
       "effective_to": null,
       "basis": "Luật 48/2024/QH15 Điều 5"
+    },
+    {
+      "category": "vat.not_declared",
+      "treatment": "not_declared",
+      "effective_from": "2026-01-01",
+      "effective_to": null,
+      "basis": "Luật 48/2024/QH15 Điều 5 khoản 1 (Luật 149/2025/QH15 bổ sung)"
     }
   ],
   "policies": [
@@ -58,8 +65,8 @@
       "basis": {
         "prices": "Luật Giá 16/2023/QH15 Điều 29 khoản 1; công thức tách thuế: Luật 48/2024/QH15 Điều 7 khoản 1 điểm k, Điều 11 khoản 1 điểm b",
         "tax_method": "Lựa chọn, dựa trên nội dung hoá đơn: Nghị định 254/2026/NĐ-CP Điều 10 khoản 1 điểm đ (tổng tiền thuế theo từng loại thuế suất)",
-        "tax_rounding": "Lựa chọn: luật không nêu cách làm tròn tiền thuế trên hoá đơn; tương tự Nghị định 174/2016/NĐ-CP Điều 4 khoản 6",
-        "discount_timing": "Nghị định 181/2025/NĐ-CP Điều 6 khoản 2, Điều 14 khoản 2",
+        "tax_rounding": "Tới đồng: Quyết định 1233/QĐ-CT Phần I, định dạng dữ liệu kiểu số. Nửa lên: lựa chọn, tương tự Nghị định 174/2016/NĐ-CP Điều 4 khoản 6",
+        "discount_timing": "Nghị định 181/2025/NĐ-CP Điều 14 khoản 2 (chiết khấu thương mại), Điều 6 khoản 2 (giảm giá khuyến mại đã đăng ký hoặc thông báo đúng luật)",
         "discount_rounding": "Lựa chọn, cùng cách với thuế",
         "cash_rounding": "Lựa chọn: không làm tròn; nếu đặt bước thì chỉ làm tròn xuống, vì không được bán cao hơn giá niêm yết (Luật Giá 16/2023/QH15 Điều 29 khoản 3)"
       }

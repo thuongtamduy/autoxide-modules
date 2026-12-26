@@ -196,8 +196,17 @@ fn thue_hai_chieu() {
 }
 
 #[test]
+fn chia_mot_dong_da_tinh_thue() {
+    // Chia riêng từng số thì món thứ hai ra 309 + 25 ≠ 333.
+    let line = Taxed::from_gross(vnd(1_000), ratio("8%"), RoundingMode::HalfUp).unwrap();
+    let pieces: Vec<_> = line.split(3).unwrap().into_iter().map(parts).collect();
+    assert_eq!(pieces, [(309, 25, 334), (308, 25, 333), (309, 24, 333)]);
+    assert_eq!(line.split(0), Err(MoneyError::InvalidParts));
+}
+
+#[test]
 fn doc_va_viet_muc_thue() {
-    for text in ["not_subject", "0%", "5%", "8%", "10%", "8.875%", "1/3"] {
+    for text in ["not_subject", "not_declared", "0%", "5%", "8%", "10%", "8.875%", "1/3"] {
         assert_eq!(text.parse::<TaxTreatment>().unwrap().to_string(), text);
     }
     // Không chịu thuế khác thuế suất 0%, dù tiền thuế bằng nhau.
@@ -205,6 +214,12 @@ fn doc_va_viet_muc_thue() {
     assert_ne!(outside, zero);
     assert!(outside < zero && zero < TaxTreatment::Rate(ratio("5%")));
     assert_eq!(outside.rate(), Ratio::ZERO);
+    let undeclared = TaxTreatment::NotDeclared;
+    assert!(outside < undeclared && undeclared < zero && undeclared.rate() == Ratio::ZERO);
+    // Quên dấu phần trăm thì từ chối, không hiểu là 800%.
+    for bad in ["8", "0.08", "", "kct"] {
+        assert_eq!(bad.parse::<TaxTreatment>(), Err(MoneyError::InvalidRatio), "{bad}");
+    }
 }
 
 #[test]

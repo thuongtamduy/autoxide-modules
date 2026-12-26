@@ -129,10 +129,10 @@ fn gom_thue_chua_thue_gom_thue_lech_toi_da_mot_don_vi() {
         assert!((0..=1).contains(&there_and_back(Up, Down)), "{amount:?} {rate}");
         assert!((-2..=0).contains(&there_and_back(Down, Down)), "{amount:?} {rate}");
         assert!((0..=2).contains(&there_and_back(Up, Up)), "{amount:?} {rate}");
-        // Chiều ngược lại không lệch: giá chưa thuế → gồm thuế → chưa thuế ra đúng số đầu.
-        let sale = Taxed::from_net(amount, rate, HalfUp).unwrap();
-        if rate > Ratio::ZERO {
-            assert_eq!(Taxed::from_gross(sale.gross(), rate, HalfUp).unwrap().net(), amount);
+        // Chiều ngược lại không lệch với hai cách "nửa": giá chưa thuế → gồm thuế → chưa thuế ra đúng số đầu.
+        for mode in [HalfUp, HalfEven] {
+            let gross = Taxed::from_net(amount, rate, mode).unwrap().gross();
+            assert_eq!(Taxed::from_gross(gross, rate, mode).unwrap().net(), amount);
         }
         for mode in MODES {
             for taxed in [
@@ -168,7 +168,10 @@ fn any_order(random: &mut Random) -> Case {
     let lines = (0..random.between(1, 9))
         .map(|_| {
             let amount = vnd(random.between(0, top));
-            line(amount, random.one_of(&["not_subject", "0%", "5%", "8%", "10%", "8.875%"]))
+            line(
+                amount,
+                random.one_of(&["not_subject", "not_declared", "0%", "5%", "8%", "10%", "8.875%"]),
+            )
         })
         .collect();
     let discounts = (0..random.between(0, 3))
@@ -187,6 +190,52 @@ fn any_order(random: &mut Random) -> Case {
         })
         .collect();
     Case { policy, lines, discounts }
+}
+
+/// Đơn này với mọi số tiền đổi dấu. Liệt kê đủ từng trường: thư viện quên đổi dấu trường nào thì phép so đỏ.
+fn mirror(total: OrderTotals) -> OrderTotals {
+    let minus = |amount: Money| vnd(-amount.minor());
+    let taxed = |one: Taxed| Taxed::from_parts(minus(one.net()), minus(one.tax())).unwrap();
+    OrderTotals {
+        lines: total
+            .lines
+            .into_iter()
+            .map(|one| LineTotals {
+                amount: minus(one.amount),
+                discount: minus(one.discount),
+                tax: one.tax,
+                taxed: taxed(one.taxed),
+                discount_after_tax: minus(one.discount_after_tax),
+                payable: minus(one.payable),
+            })
+            .collect(),
+        rates: total
+            .rates
+            .into_iter()
+            .map(|one| RateTotals { tax: one.tax, taxed: taxed(one.taxed) })
+            .collect(),
+        discounts: total.discounts.into_iter().map(minus).collect(),
+        taxed: taxed(total.taxed),
+        discount_after_tax: minus(total.discount_after_tax),
+        payable: minus(total.payable),
+    }
+}
+
+#[test]
+fn chia_dong_thi_tung_phan_van_khop() {
+    cases(|random| {
+        let gross = vnd(random.between(-LIMIT, LIMIT));
+        let line = Taxed::from_gross(gross, tax_rate(random), random.one_of(&MODES)).unwrap();
+        let pieces = line.split(random.between(1, 12) as usize).unwrap();
+        for part in [Taxed::net, Taxed::tax, Taxed::gross] {
+            let total = Money::sum(Currency::VND, pieces.iter().map(|one| part(*one)));
+            assert_eq!(total, Ok(part(line)));
+        }
+        for one in pieces {
+            assert_eq!(one.net().plus(one.tax()), Ok(one.gross()));
+            assert!(one.net().is_zero() || one.net().is_negative() == gross.is_negative());
+        }
+    });
 }
 
 #[test]
@@ -250,8 +299,7 @@ fn don_hang_khong_mat_dong_nao() {
             .map(|one| Line { amount: one.amount.negated().unwrap(), ..*one })
             .collect();
         let refund = policy.total(&back, &discounts).unwrap();
-        assert_eq!(refund.payable.minor(), -total.payable.minor());
-        assert_eq!(refund.taxed.tax().minor(), -total.taxed.tax().minor());
+        assert_eq!(refund, mirror(total));
     });
 }
 

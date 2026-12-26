@@ -18,6 +18,7 @@ fn muc_thue_viet_nam_theo_ngay() {
         assert_eq!(on("vat.zero", day).unwrap(), "0%");
         assert_eq!(on("vat.not_subject", day).unwrap(), "not_subject");
     }
+    assert_eq!(on("vat.not_declared", "2026-01-01").unwrap(), "not_declared");
     // Không đoán: nhãn lạ, hay ngày trước khi có luật trong bảng, là lỗi.
     for (category, day) in
         [("vat.standard", "2025-06-30"), ("vat.other", "2026-12-26"), ("", "2026-12-26")]
@@ -93,6 +94,7 @@ fn bang_tu_mau_thuan_thi_khong_nhan() {
         ),
         ("ngược", vec![rate("a", "1%", "2026-07-01", "2026-06-30")]),
         ("không tên", vec![rate("", "1%", "2026-07-01", "")]),
+        ("quên phần trăm", vec![rate("a", "8", "2026-07-01", "")]),
         ("mức sai", vec![rate("a", "-1%", "2026-07-01", "")]),
         ("ngày sai", vec![rate("a", "1%", "2026-02-30", "")]),
         ("trường lạ", vec![rate("a", "1%", "2026-01-01", "").replace("basis", "bases")]),

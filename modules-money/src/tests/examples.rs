@@ -87,9 +87,9 @@ fn vi_du_3_hoan_tien_la_guong_cua_ban() {
         assert_eq!(returned.taxed.tax(), sold.taxed.tax().negated().unwrap());
     }
     // Trả một trong ba hộp trà: chia số đã ghi của dòng, ba lần trả cộng lại đúng bằng dòng.
-    let tea = sale.lines[2].taxed;
-    assert_eq!(minors(&tea.gross().split(3).unwrap()), [41_743, 41_743, 41_742]);
-    assert_eq!(minors(&tea.tax().split(3).unwrap()), [3_092, 3_092, 3_092]);
+    let tea = sale.lines[2].taxed.split(3).unwrap();
+    let tea: Vec<_> = tea.into_iter().map(parts).collect();
+    assert_eq!(tea, [(38_651, 3_092, 41_743), (38_651, 3_092, 41_743), (38_650, 3_092, 41_742)]);
 }
 
 #[test]

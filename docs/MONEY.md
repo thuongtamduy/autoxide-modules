@@ -39,8 +39,8 @@ fn total(taxed_at: Timestamp) -> Result<OrderTotals, MoneyError> {
 }
 ```
 
-`taxed_at` is the moment VAT arises (delivery, or the invoice), which can be later than the order: an order placed on 31 December and
-delivered on 2 January is taxed at the rate of January.
+`taxed_at` is the moment VAT arises, not the moment of the order. For goods it is delivery: ordered on 31 December and delivered on
+2 January means the rate of January. For a service it is completion, or the payment when the buyer pays earlier.
 
 Store the numbers of `OrderTotals` with the order. Do not compute an old order again: rules change.
 
@@ -51,6 +51,7 @@ Store the numbers of `OrderTotals` with the order. Do not compute an old order a
 | Round to a step (100 or 500 dong) | `rounded` with `Rounding::to_step` |
 | Split by weight, split equally | `allocate`, `split` |
 | Price with tax ↔ without tax | `Taxed::from_gross`, `Taxed::from_net` |
+| Return part of a line | `Taxed::split` on the stored totals |
 | Whole order: discounts, tax, totals | `Policy::total` |
 | Cash to collect | `Policy::cash_due` |
 | Price per kilogram, price of a weighed quantity | `unit_price`, `price_of_quantity` |
@@ -71,14 +72,15 @@ Store the numbers of `OrderTotals` with the order. Do not compute an old order a
 | `discount_rounding` | a mode and a step | `HalfUp`, 1 dong |
 | `cash_rounding` | a mode and a step | `Down`, 1 dong (no rounding) |
 
-Discounts apply in the order given, each to what the one before left. A discount is computed on the total of the lines it covers,
+Discounts before tax come first, then tax, then discounts after tax; inside each group they apply in the order given, each to what the one
+before left. A discount is computed on the total of the lines it covers,
 then shared out by amount. A unit left over goes to the line with the largest remainder, then to the larger line, then
 to the lower tax rate, then to the earlier line. With prices that include tax, the buyer always pays the sum of the prices
 minus the discounts, to the last dong.
 
 With prices that include tax, the amount before tax is `price / (1 + rate)` rounded, and tax is the rest. Going back
-(`net × (1 + rate)`) can differ from the price by one unit, so keep all three numbers. With a directed mode the difference has a known sign:
-`Down` then `Up` is never above the price, `Up` then `Down` never below it.
+(`net × (1 + rate)`) can differ from the price by one unit (rates up to 100%), so keep all three numbers. With a directed mode the
+difference has a known sign: `Down` then `Up` is never above the price, `Up` then `Down` never below it.
 
 ## Rule data
 
@@ -93,6 +95,9 @@ refused when the file is read; a day or category without a rule is an error, nev
 | `vat.reduced` | 5% |
 | `vat.zero` | 0% (exports) |
 | `vat.not_subject` | Not subject to VAT; not the same as 0% |
+| `vat.not_declared` | Neither declared nor paid by the seller: unprocessed farm products traded between companies; from 1 January 2026 |
+
+In the data a rate needs its `%` sign: a bare `8` is refused, because it would mean 800%.
 
 Which category a product belongs to is the seller's decision; the library does not check it.
 
@@ -120,7 +125,8 @@ On 1 January 2027 the 8% lines are at 10%. The buyer still pays 555,500; the 10%
 ### 3. Refund
 
 The same lines with negative amounts give the same table with minus signs: −555,500, tax −38,745. Returning the three boxes of tea one at a time
-splits the stored line: 41,743 + 41,743 + 41,742 = 125,228, tax 3,092 each time.
+splits the stored line (`Taxed::split`): 41,743 + 41,743 + 41,742 = 125,228, tax 3,092 each time, the rest is the amount before tax. Do not split the
+three numbers one by one: a piece would no longer add up.
 
 ### 4. Tax per rate or per line
 

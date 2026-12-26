@@ -7,30 +7,35 @@ use serde::{Deserialize, Deserializer};
 use crate::rounding::divide;
 use crate::{Money, MoneyError, Ratio, RoundingMode};
 
-/// How a line is taxed. "Not subject to tax" is not a rate of 0%: an invoice shows them apart, and only 0% lets the
-/// seller deduct input tax.
+/// How a line is taxed. Three ways to have no tax that an invoice shows apart, because the seller's input tax differs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TaxTreatment {
-    /// Outside the tax (`không chịu thuế`).
+    /// Outside the tax (`không chịu thuế`, `KCT` on an invoice).
     NotSubject,
+    /// Taxable, but the seller neither declares nor pays (`không kê khai, tính nộp thuế`, `KKKNT` on an invoice).
+    NotDeclared,
     /// Taxed at this rate, 0% included.
     Rate(Ratio),
 }
 
 impl TaxTreatment {
-    /// The rate to compute with; zero when not subject.
+    /// The rate to compute with; zero when there is none.
     pub fn rate(self) -> Ratio {
         match self {
-            TaxTreatment::NotSubject => Ratio::ZERO,
+            TaxTreatment::NotSubject | TaxTreatment::NotDeclared => Ratio::ZERO,
             TaxTreatment::Rate(rate) => rate,
         }
     }
 }
 
-/// Not subject first, then by rate.
+/// Not subject, then not declared, then by rate.
 impl Ord for TaxTreatment {
     fn cmp(&self, other: &Self) -> Ordering {
-        let key = |one: &Self| (matches!(one, TaxTreatment::Rate(_)), one.rate());
+        let key = |one: &Self| match one {
+            TaxTreatment::NotSubject => (0, Ratio::ZERO),
+            TaxTreatment::NotDeclared => (1, Ratio::ZERO),
+            TaxTreatment::Rate(rate) => (2, *rate),
+        };
         key(self).cmp(&key(other))
     }
 }
@@ -41,21 +46,28 @@ impl PartialOrd for TaxTreatment {
     }
 }
 
-/// `not_subject` or a rate (`8%`), the form the rule data uses.
+/// `not_subject`, `not_declared` or a rate (`8%`, `1/3`), the form the rule data uses. A bare number is refused: `8` would
+/// be 800%.
 impl FromStr for TaxTreatment {
     type Err = MoneyError;
 
     fn from_str(text: &str) -> Result<Self, MoneyError> {
-        if text == "not_subject" {
-            return Ok(TaxTreatment::NotSubject);
+        match text {
+            "not_subject" => Ok(TaxTreatment::NotSubject),
+            "not_declared" => Ok(TaxTreatment::NotDeclared),
+            _ if text.ends_with('%') || text.contains('/') => text.parse().map(TaxTreatment::Rate),
+            _ => Err(MoneyError::InvalidRatio),
         }
-        text.parse().map(TaxTreatment::Rate)
     }
 }
 
 impl fmt::Display for TaxTreatment {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let TaxTreatment::Rate(rate) = self else { return f.write_str("not_subject") };
+        let rate = match self {
+            TaxTreatment::NotSubject => return f.write_str("not_subject"),
+            TaxTreatment::NotDeclared => return f.write_str("not_declared"),
+            TaxTreatment::Rate(rate) => rate,
+        };
         // Ba chữ số lẻ của phần trăm là đủ cho mọi mức thuế đã gặp; mức khác thì viết phân số, không làm tròn.
         let thousandths = i128::from(rate.numerator()) * 100_000;
         let denominator = i128::from(rate.denominator());
@@ -107,6 +119,20 @@ impl Taxed {
     /// Từ hai số đã biết là một phần của nhau (phân bổ thuế xuống dòng).
     pub(crate) fn from_parts(net: Money, tax: Money) -> Result<Taxed, MoneyError> {
         Ok(Taxed { net, tax, gross: net.plus(tax)? })
+    }
+
+    /// Splits into equal parts that each still satisfy `net + tax = gross`, for returning a line piece by piece.
+    ///
+    /// The price with tax and the tax are split, the rest is the amount before tax. Splitting the three numbers one by one
+    /// would leave parts that do not add up.
+    pub fn split(self, parts: usize) -> Result<Vec<Taxed>, MoneyError> {
+        let gross = self.gross.split(parts)?;
+        let tax = self.tax.split(parts)?;
+        gross
+            .into_iter()
+            .zip(tax)
+            .map(|(gross, tax)| Ok(Taxed { net: gross.minus(tax)?, tax, gross }))
+            .collect()
     }
 
     pub fn net(self) -> Money {

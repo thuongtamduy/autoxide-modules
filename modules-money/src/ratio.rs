@@ -80,7 +80,8 @@ impl fmt::Display for Ratio {
     }
 }
 
-/// Reads `8%`, `8.875%`, `0.08`, `26345.5` or `1/3`, exactly: the text never becomes a float.
+/// Reads `8%`, `8.875%`, `0.08`, `26345.5` or `1/3`, exactly: the text never becomes a float. At most 18 decimal
+/// places (16 with `%`).
 impl FromStr for Ratio {
     type Err = MoneyError;
 

@@ -76,7 +76,7 @@ pub struct RateTotals {
 #[non_exhaustive]
 pub struct OrderTotals {
     pub lines: Vec<LineTotals>,
-    /// One entry per tax treatment: not subject first, then by rate.
+    /// One entry per tax treatment, in the order of [`TaxTreatment`].
     pub rates: Vec<RateTotals>,
     /// What each discount took off, in the order the discounts were given.
     pub discounts: Vec<Money>,
@@ -101,7 +101,9 @@ impl Policy {
     /// as long as every discount covers all of them.
     ///
     /// All lines have the same sign. A refund of whole lines is the same call with negative amounts and gives the
-    /// same numbers with a minus sign; for part of a line, split its stored totals ([`Money::split`]) instead.
+    /// same numbers with a minus sign; for part of a line, split its stored totals ([`Taxed::split`]) instead.
+    ///
+    /// At most [`crate::MAX_PARTS`] lines; a module that takes lines from a client sets a far lower limit.
     pub fn total(&self, lines: &[Line], discounts: &[Discount]) -> Result<OrderTotals, MoneyError> {
         let first = lines.first().ok_or(MoneyError::EmptyOrder)?;
         if lines.iter().any(|line| line.amount.is_negative()) {
@@ -207,18 +209,17 @@ impl Policy {
         lines: &[Line],
         amounts: &[Money],
     ) -> Result<(Vec<Taxed>, Vec<RateTotals>), MoneyError> {
-        let mut treatments: Vec<TaxTreatment> = lines.iter().map(|line| line.tax).collect();
-        treatments.sort_unstable();
-        treatments.dedup();
+        // Xếp dòng theo mức thuế rồi cắt thành từng nhóm; trong nhóm, dòng giữ thứ tự cũ.
+        let mut order: Vec<usize> = (0..lines.len()).collect();
+        order.sort_by_key(|index| lines[*index].tax);
 
         let zero = Taxed::from_parts(Money::zero(currency), Money::zero(currency))?;
         let mut taxed = vec![zero; lines.len()];
-        let mut rates = Vec::with_capacity(treatments.len());
-        for treatment in treatments {
-            let members: Vec<usize> =
-                (0..lines.len()).filter(|index| lines[*index].tax == treatment).collect();
+        let mut rates = Vec::new();
+        for members in order.chunk_by(|one, next| lines[*one].tax == lines[*next].tax) {
+            let treatment = lines[members[0]].tax;
             if self.tax_method == TaxMethod::PerLine {
-                for index in &members {
+                for index in members {
                     taxed[*index] = self.taxed(amounts[*index], treatment)?;
                 }
             } else {
