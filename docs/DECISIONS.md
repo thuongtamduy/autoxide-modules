@@ -2609,7 +2609,10 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 - Cột `stock` là Ý ĐỊNH với kho (`to_hold`, `to_keep`, `to_release`, `to_commit`, `to_take_back`), ghi cùng transaction với đơn; làm xong thì đổi thành kết quả. Lệnh vừa ghi làm luôn; đứt giữa chừng thì job mỗi 15 phút làm nốt. Đổi kết quả bằng so-rồi-ghi trên cả giá trị lẫn giờ của nó. Hai lệnh đổi hạn giữ chạy song song thì lệnh gọi kho sau đọc lại đơn và sửa hạn cho khớp. Job đi hết mọi việc dở bằng con trỏ, việc không bao giờ xong được không chắn việc sau.
 - Khoá giữ hàng là `<ID đơn>:<lần>`: khoá đã nhả không dùng lại được nên giữ lại là lần mới. Lần giữ nào cũng có hạn: theo hạn của đơn cộng một giờ, đơn không có hạn thì 30 ngày và job đầu ngày gia hạn mỗi tuần. Đơn sang khách thuê khác thì không ai nhả hộ được, nên hàng phải tự về.
 - Hàng mất giữa chừng (vỡ, thất lạc): đơn thành `short`, báo cửa hàng; người quyết giữ lại khi hàng về, hay huỷ. Không tự huỷ đơn đã nhận.
-- Giới hạn: đơn nhiều món mà một món đổi thành loại không cần kho trong lúc đơn đang thiếu hàng, thì hàng quay về không tự nhập lại món còn lại: nhập kho bằng tay.
+- **Lần giữ thiếu** (một phần ở kho của khách khác, hay đã mất lúc tách rồi gộp; `Hold::is_incomplete`): đơn không bao giờ giao theo nó. Nhả phần còn giữ, nhập lại phần kho đã trừ vì hàng chưa rời cửa hàng, rồi giữ lại đủ cả đơn bằng khoá mới; không đủ thì đơn `short`. Huỷ đơn cũng nhập lại phần đã trừ.
+  Số phải nhập lại đọc từ các dòng của lần giữ, mỗi dòng chỉ ở một khách, nên làm lại qua lượt tách, gộp không nhập hai lần.
+- Đơn đã giao từ kho của hai khách mà hàng quay về (không giao được, hay trả hàng): nhân viên nhập kho bằng tay. Phiếu nhập lần trước có thể nằm ở khách kia nên không gọi lại được.
+- Giới hạn: bấm giao ngay sau lượt tách, trước khi có lượt hỏi lại kho, mà cả lần giữ đã đi theo kho sang khách kia thì đơn giữ lại bằng đúng khoá cũ, và lượt gộp sau này báo trùng khoá. Chỉ khi đó mới trả khoá ở khách kia (mục Module `inventory`, Tách, gộp khách).
 - **Thứ tự khoá:** đơn → cây tổ chức → trả hàng, khoản tiền → giỏ → bộ đếm số đơn.
 
 ### Thanh toán, trả hàng

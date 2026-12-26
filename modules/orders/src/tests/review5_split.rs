@@ -313,11 +313,24 @@ async fn merged_then_due(count: i64, step: &'static str) {
         for _ in 0..2 {
             pass(&world, Duration::from_mins(20)).await;
         }
+        let uri = format!("/orders/{}/{step}", id(order));
         let body = if step == "cancel" { json!({"reason": "other"}) } else { json!({}) };
-        ok(&world, "north", "POST", &format!("/orders/{}/{step}", id(order)), Some(body)).await;
+        // Phần ở kho tổng không theo sang, và hàng chung ở lại khách cũ: không giao được cho tới khi gộp về.
+        let waits = count > 3 && step == "ship";
+        if waits {
+            let error = (409, "orders.goods_not_held");
+            refused(&world, "north", "POST", &uri, Some(body.clone()), error).await;
+        } else {
+            ok(&world, "north", "POST", &uri, Some(body.clone())).await;
+        }
         world.merge_tenant("acme-a", "acme", world.tree.root).await.unwrap();
         for _ in 0..2 {
             pass(&world, Duration::from_mins(20)).await;
+        }
+        if waits {
+            ok(&world, "boss", "POST", &uri, Some(body)).await;
+            assert_eq!(stock_in(&world, "boss", &world.house, &pan).await.0, 0);
+            assert_eq!(stock_in(&world, "boss", &central, &pan).await, (2, 0, 2));
         }
         // Lần giữ khác, không liên quan, hết hạn sau.
         let inventory = world.api::<dyn Inventory>().unwrap();
@@ -350,4 +363,93 @@ async fn merged_then_due(count: i64, step: &'static str) {
 #[tokio::test]
 async fn gop_ve_het_han_mot_kho() {
     merged_then_due(2, "ship").await;
+}
+
+/// Giữ ở hai kho, một kho ở lại khách cũ.
+#[tokio::test]
+async fn gop_ve_het_han_da_giao() {
+    merged_then_due(5, "ship").await;
+}
+
+#[tokio::test]
+async fn gop_ve_het_han_da_huy() {
+    merged_then_due(5, "cancel").await;
+}
+
+/// Nhánh tách đúng lúc lệnh giao đang chạy: kho chỉ trừ phần ở nhánh. Không bao giờ coi là đã giao, và phần đã trừ quay về đúng một lần.
+/// `merge`: gộp về rồi mới làm tiếp.
+async fn half_taken_out(step: &'static str, merge: bool) {
+    TestDatabase::run(async |test| {
+        let world = world(test, false).await;
+        let a = world.tree.a.as_uuid();
+        let (pan, central) = shared_goods(&world, 3, 4).await;
+        let five = json!({"lines": [{"variant_id": pan, "quantity": 5}]});
+        let order = &ok(&world, "boss", "POST", "/orders", Some(entered("1", a, &pan, five))).await;
+        ok(&world, "boss", "POST", &format!("/orders/{}/confirm", id(order)), None).await;
+        drain(&world).await;
+        let north = world.split_tenant("acme", world.tree.a, "acme-a", "spare").await.unwrap();
+        world.users().set("north", boss().in_tenant(north.id()));
+        let inventory = world.api::<dyn Inventory>().unwrap();
+        let key = format!("{}:1", id(order));
+        let out = inventory.commit(&north, Actor::system(), HoldKey::new("orders", &key)).await;
+        assert!(out.unwrap().is_incomplete());
+        assert_eq!(stock_in(&world, "north", &world.house, &pan).await, (0, 0, 0));
+        let (who, tenant) = if merge { ("boss", &world.acme) } else { ("north", &north) };
+        if merge {
+            world.merge_tenant("acme-a", "acme", world.tree.root).await.unwrap();
+        }
+        let uri = format!("/orders/{}/{step}", id(order));
+        if step == "cancel" {
+            ok(&world, who, "POST", &uri, Some(json!({"reason": "other"}))).await;
+        } else if merge {
+            // Kho nhánh đã trừ 3, kho tổng còn giữ 2: đủ cả lần, trừ nốt.
+            ok(&world, who, "POST", &uri, Some(json!({}))).await;
+        } else {
+            refused(&world, who, "POST", &uri, Some(json!({})), (409, "orders.goods_not_held"))
+                .await;
+        }
+        for _ in 0..3 {
+            pass(&world, Duration::from_mins(20)).await;
+        }
+        let now = row(tenant, order).await.unwrap();
+        let house = stock_in(&world, who, &world.house, &pan).await;
+        let rest = stock_in(&world, "boss", &central, &pan).await;
+        match (step, merge) {
+            ("ship", true) => {
+                assert_eq!((now.status.as_str(), now.stock.as_str()), ("shipped", "committed"));
+                assert_eq!((house, rest), ((0, 0, 0), (2, 0, 2)));
+            }
+            ("ship", false) => {
+                assert_eq!((now.status.as_str(), now.stock.as_str()), ("confirmed", "short"));
+                assert_eq!((house, rest), ((3, 0, 3), (4, 2, 2)));
+            }
+            (_, merge) => {
+                assert_eq!(now.status, "cancelled");
+                let kept = if merge { (4, 0, 4) } else { (4, 2, 2) };
+                assert_eq!((house, rest), ((3, 0, 3), kept));
+            }
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn tru_mot_phan_roi_bam_giao() {
+    half_taken_out("ship", false).await;
+}
+
+#[tokio::test]
+async fn tru_mot_phan_roi_huy() {
+    half_taken_out("cancel", false).await;
+}
+
+#[tokio::test]
+async fn tru_mot_phan_gop_ve_roi_giao() {
+    half_taken_out("ship", true).await;
+}
+
+#[tokio::test]
+async fn tru_mot_phan_gop_ve_roi_huy() {
+    half_taken_out("cancel", true).await;
 }
