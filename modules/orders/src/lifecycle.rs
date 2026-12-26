@@ -246,6 +246,8 @@ impl OrderService {
             after.shipped_at = Some(Timestamp::now());
             after.expires_at = None;
             if before.stock == stock::TO_COMMIT {
+                // Lúc người ta bấm giao, không phải lúc job làm nốt sau khi máy chủ dừng giữa chừng: ngày giao thật không được trước mốc này.
+                after.shipped_at = Some(before.stock_at.min(Timestamp::now()));
                 intend(&mut after, stock::COMMITTED);
             }
             save(&transaction, &after).await?;
@@ -270,6 +272,8 @@ impl OrderService {
         // Hàng chưa có nhãn thuế lúc đặt thì hỏi lại, trước transaction.
         let labels = self.missing_tax_labels(tenant, id).await?;
         let labels = &labels;
+        // Database giữ tới micro giây: cắt trước, để báo lại cùng thời điểm vẫn là cùng thời điểm.
+        let received = received.and_then(|at| Timestamp::from_unix_micros(at.as_unix_micros()));
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_order(&transaction, id).await?;
@@ -287,7 +291,8 @@ impl OrderService {
                 }
                 _ => return Err(wrong_status(&before)),
             }
-            let now = Timestamp::now();
+            // Đồng hồ máy này có thể chậm hơn máy đã ghi lúc hàng rời cửa hàng.
+            let now = Timestamp::now().max(before.shipped_at.unwrap_or(Timestamp::MIN));
             let received = received.unwrap_or(now);
             check_received(&before, received, now)?;
             if received < now - LATE
@@ -333,7 +338,7 @@ impl OrderService {
             if balance::of(&before)?.due > 0 {
                 return Err(not_paid());
             }
-            if balance::of(&before)?.refundable > 0 {
+            if balance::of(&before)?.refundable > 0 || before.refunding_minor > 0 {
                 return Err(Error::conflict(
                     "orders.refund_due",
                     "The buyer still has to get money of this order back: refund it first.",

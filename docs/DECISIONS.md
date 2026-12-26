@@ -2563,7 +2563,7 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
   cả mức và số thuế dự tính (`quoted_…`) để đối chiếu. Cách làm tròn lúc chốt là cài đặt của ngày chốt.
 - **Ghi "đã giao" muộn thì nêu ngày giao thật** (`delivered_at`, mặc định bây giờ; cả ở `Orders::delivered` cho module vận chuyển): thuế chốt theo ngày đó. Không ở tương lai, không trước lúc hàng rời cửa hàng. Lùi quá 7 ngày cần thêm quyền `orders.deliveries.backdate`, vì chọn ngày là chọn mức thuế và kỳ kê khai; con số
   7 là lựa chọn. Lịch sử giữ người ghi và lúc ghi. Đã ghi rồi thì ngày không đổi được nữa (`orders.already_delivered`). Module khác tự kiểm quyền này (`orders::api::BACKDATE`) khi ngày do người gõ.
-  Giới hạn: lúc rời cửa hàng là lúc bấm "giao cho vận chuyển"; bấm cả bước đó muộn thì không lùi được tới trước nó.
+  Giới hạn: lúc rời cửa hàng là lúc bấm "giao cho vận chuyển" (kể cả khi máy chủ dừng giữa chừng và job làm nốt sau); bấm cả bước đó muộn thì không lùi được tới trước nó.
 - **Hạn trả hàng tính từ lúc GHI là đã giao** (`delivery_recorded_at`), không từ ngày giao thật: trước lúc ghi thì người mua chưa xin trả được, ghi muộn không được ăn mất hạn của họ.
 - Giá sỉ chưa thuế: cộng thuế chung một lần, rồi hạ xuống giá mọi người trả nếu làm tròn khiến nó cao hơn. Hàng chưa có nhãn thuế: đơn ghi rõ "chưa biết" (`tax_known`, mức rỗng), không tự coi là 0%; có nhãn trước lúc giao thì chốt theo nhãn đó.
 - Phí giao chịu mức của `shipping_tax_category`, mặc định `vat.standard_reducible`. Đơn có nhiều mức thuế: phí giao tính theo mức của chính nó, không chia theo hàng. Đây là lựa chọn; chưa thấy văn bản nói riêng.
@@ -2582,8 +2582,8 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 
 - Trạng thái thanh toán và giao hàng là hai cột riêng. Mỗi bước có quyền riêng, một dòng lịch sử chỉ ghi thêm, một event cùng transaction; làm lại bước đã xong thì không thêm gì.
 - Đơn không phải tiền mặt khi nhận thì phải trả đủ mới chuẩn bị, giao được. Quá hạn trả tiền (`payment_hours`, 24 giờ), hay cửa hàng quá hạn trả lời đơn trả tiền khi nhận (`answer_hours`, 72 giờ) thì đơn tự huỷ. Đã trả đủ (kể cả vì cửa hàng giảm nốt phần còn nợ) thì không tự huỷ. Đơn 0 đồng thì chờ cửa hàng nhận; nhận rồi thì không tự huỷ.
-- Tiền tới sau khi đơn đã huỷ, hay sau khi một phần hàng đã trả về (người giao thu hộ rồi mới chuyển lại), vẫn được ghi, và thành tiền phải hoàn: tiền thật thì không được làm như không thấy. Trần ghi tay là tổng đơn trừ số đã trả.
-- Còn nợ tiền hoàn thì chưa đóng được đơn.
+- Tiền tới sau khi đơn đã huỷ, hay sau khi một phần hàng đã trả về (người giao thu hộ rồi mới chuyển lại), vẫn được ghi, và thành tiền phải hoàn: tiền thật thì không được làm như không thấy. Trần ghi tay là số người mua đã đồng ý trả (`agreed_minor`) trừ số đã trả, nên chuyển đủ rồi cửa hàng mới giảm giá thì vẫn ghi đủ, phần thừa thành tiền phải hoàn.
+- Còn nợ tiền hoàn, hay khoản hoàn qua cổng chưa có kết quả, thì chưa đóng được đơn; hạn phải hoàn vẫn chạy trong lúc chờ (`refunding_minor`).
 
 ### Đơn và kho
 
@@ -2595,8 +2595,8 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 ### Thanh toán, trả hàng
 
 - **Không giữ tiền người mua**, không ví, không số dư. Chỉ ghi: số tiền, cách trả, trạng thái, số giao dịch của ngân hàng hay đối tác. Không trường nào nhận số thẻ; có test soát tài liệu API.
-- Số giao dịch chỉ ghi được một lần (duy nhất trong khách thuê với cổng, trong đơn với ghi tay), và khoá của lệnh ghi tay cũng vậy: cùng khoá mà đổi số giao dịch là 409. Giới hạn: khoá mới gửi kèm số giao dịch ĐÃ ghi thì nhận lại khoản cũ, và khoá đó không được nhớ. Cổng báo nhiều lần, báo sai thứ tự, người mua trả hai lần, trả thiếu: ghi đúng tiền thật, phần thừa thành tiền phải hoàn.
-- Hoàn qua cổng: giữ chỗ số tiền trước rồi mới gọi; không rõ kết quả thì hỏi lại bằng đúng ID đó, không bao giờ hoàn hai lần. Đối tác nói từ chối rồi lại báo đã hoàn: ghi là đã hoàn; nếu trong lúc đó đã hoàn cách khác thì báo lỗi, phải có người xử lý với đối tác. Ghi tiền vào và hoàn tiền là hai quyền khác nhau.
+- **Một số giao dịch là một lần tiền đi**, trong một đơn: ghi tay hai lần, viết hoa thường hay cách khoảng khác nhau, ghi khác cách trả, ghi tay rồi cổng báo hay ngược lại đều ra một khoản; khác số tiền là 409. Hoàn tay cũng vậy. Giữa các đơn: số của cổng duy nhất trong khách thuê. Khoá của lệnh ghi tay cũng chỉ dùng được một lần: cùng khoá mà đổi số giao dịch là 409. Giới hạn: khoá mới gửi kèm số giao dịch ĐÃ ghi thì nhận lại khoản cũ, và khoá đó không được nhớ. Cổng báo nhiều lần, báo sai thứ tự, người mua trả hai lần, trả thiếu: ghi đúng tiền thật, phần thừa thành tiền phải hoàn.
+- Hoàn qua cổng: giữ chỗ số tiền trước rồi mới gọi; không rõ kết quả thì hỏi lại bằng đúng ID đó, không bao giờ hoàn hai lần. Đối tác nói từ chối rồi lại báo đã hoàn: ghi là đã hoàn; nếu trong lúc đó đã hoàn cách khác thì báo lỗi, phải có người xử lý với đối tác. Cổng đã gỡ hay không trả lời nữa: nhân viên tra ở đối tác rồi ghi kết quả (`/refunds/{refund_id}/settle`, quyền `orders.refund`), từ đó mới hoàn cách khác được. Giới hạn: ghi tay nhầm số tiền thì chưa có lệnh sửa. Ghi tiền vào và hoàn tiền là hai quyền khác nhau.
 - Trả hàng: người mua xin (có hạn theo lý do) → cửa hàng duyệt / từ chối kèm lý do → nhận hàng, đếm, chọn cái nào bán lại được → tiền phải hoàn. Hàng đã tới tay thì nhận luôn được, không bắt duyệt trước. Hàng sai cam kết: 30 ngày từ lúc đơn được ghi là đã giao, cửa hàng không tắt được. Đổi ý: theo `return_days` đã hứa trên đơn, mặc
   định 0 (luật không cho quyền này). Nhân viên nhập hộ thì không bị hạn. Luật không nêu hạn cho hàng sai cam kết: 30 ngày là lựa chọn, bằng hạn của thông tin sai.
 
@@ -2656,4 +2656,4 @@ Nguồn: Công báo và chinhphu.vn (các bản hợp nhất 187, 180, 154/2026/
 
 ### Phần 2
 
-Giao một phần và nhiều kiện (mỗi kiện một mốc thuế); hàng số (giao file sau khi trả tiền); đổi hàng; thông tin xuất hoá đơn; lưu phiên bản chính sách cửa hàng mà người mua đã đồng ý; đặt cọc; lúc rời cửa hàng thật khi bấm muộn; đơn tại quầy.
+Giao một phần và nhiều kiện (mỗi kiện một mốc thuế); hàng số (giao file sau khi trả tiền); đổi hàng; thông tin xuất hoá đơn; lưu phiên bản chính sách cửa hàng mà người mua đã đồng ý; đặt cọc; lúc rời cửa hàng thật khi bấm muộn; huỷ một khoản ghi tay nhầm; nhân viên nhánh thấy cách giao của nút trên khi nhập đơn; đơn tại quầy.

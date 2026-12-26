@@ -217,6 +217,8 @@ pub(crate) struct Order {
     pub paid_minor: i64,
     /// Đã hoàn hay đang hoàn (chưa hỏng).
     pub refunded_minor: i64,
+    /// Phần của `refunded_minor` đã nhờ cổng hoàn mà chưa biết kết quả.
+    pub refunding_minor: i64,
     /// Giá trị hàng đã nhận lại, đã gồm thuế.
     pub returned_minor: i64,
 

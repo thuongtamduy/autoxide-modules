@@ -99,10 +99,16 @@ impl OrderService {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let update = transaction.update::<Order>();
+            // Cùng việc, lần giữ khác: giữ mốc lúc việc bắt đầu, vì đó là lúc người ta bấm giao (`finish_shipping`).
+            let at = if to == seen.stock {
+                seen.stock_at + Duration::from_micros(1)
+            } else {
+                next_version(seen.stock_at)
+            };
             let update = update
                 .set(Order::STOCK, to.to_owned())
                 .set(Order::HOLD_ATTEMPT, attempt)
-                .set(Order::STOCK_AT, next_version(seen.stock_at))
+                .set(Order::STOCK_AT, at)
                 .filter(Order::ID.eq(seen.id))
                 .filter(Order::STOCK.eq(seen.stock.clone()))
                 // Cùng ý định mà ghi lại sau (đổi hạn hai lần liền) thì lần này đã làm theo hạn cũ: phải làm nữa.
@@ -319,10 +325,14 @@ impl OrderService {
             match self.inventory.commit(tenant, who.actor, HoldKey::new(MODULE, &key)).await {
                 Ok(_) => return Ok(order),
                 Err(error) if is_gone(&error) => {
-                    let next = Order { hold_attempt: order.hold_attempt + 1, ..order.clone() };
-                    let same = stock::TO_COMMIT;
-                    if !self.stock_moved(tenant, &order, same, next.hold_attempt).await? {
-                        continue;
+                    let mut next = order.clone();
+                    // Chỉ khoá đã ĐÓNG mới cần khoá khác. Khoá chưa có gì là của lệnh bấm cùng lúc vừa chuyển sang mà chưa kịp giữ: nhảy tiếp thì đơn có hai lần giữ.
+                    if error.code() == "inventory.hold_closed" {
+                        next.hold_attempt += 1;
+                        let same = stock::TO_COMMIT;
+                        if !self.stock_moved(tenant, &order, same, next.hold_attempt).await? {
+                            continue;
+                        }
                     }
                     match self.hold(tenant, who, &next).await {
                         Ok(Ok(_)) => {}

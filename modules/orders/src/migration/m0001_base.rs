@@ -238,6 +238,9 @@ fn order() -> Table {
         .column(schema::big_integer("refunded_minor").extra(
             "CHECK (\"refunded_minor\" >= 0 AND \"refunded_minor\" <= \"paid_minor\")".to_owned(),
         ))
+        .column(schema::big_integer("refunding_minor").extra(
+            "CHECK (\"refunding_minor\" >= 0 AND \"refunding_minor\" <= \"refunded_minor\")".to_owned(),
+        ))
         .column(schema::big_integer("returned_minor").extra(
             "CHECK (\"returned_minor\" >= 0 AND \"returned_minor\" <= \"total_minor\")".to_owned(),
         ))

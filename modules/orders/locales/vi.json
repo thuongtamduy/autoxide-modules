@@ -74,7 +74,7 @@
   "orders.mail.order_shipped.text": "Xin chào,\n\nĐơn hàng {number} của bạn đã được giao cho bên vận chuyển. Thư gửi lúc bạn đặt hàng có hướng dẫn xem đơn.\n",
   "orders.mail.return_answered.subject": "Đã trả lời yêu cầu trả hàng của đơn {number}",
   "orders.mail.return_answered.text": "Xin chào,\n\nCửa hàng đã trả lời yêu cầu trả hàng của đơn {number}. Thư gửi lúc bạn đặt hàng có hướng dẫn mở đơn và đọc câu trả lời.\n",
-  "orders.more_than_due": "Chỉ ghi thêm được tối đa {due} cho đơn này: tổng tiền của đơn trừ số đã trả.",
+  "orders.more_than_due": "Chỉ ghi thêm được tối đa {due} cho đơn này: số người mua đã đồng ý trả trừ số đã trả.",
   "orders.more_than_refundable": "Lúc này chỉ hoàn được tối đa {refundable} của đơn này. Hãy huỷ đơn hoặc nhận hàng trả về trước.",
   "orders.new_orders.body": "Có {count} đơn mới đang chờ cửa hàng. Mở danh sách đơn để nhận hoặc từ chối.",
   "orders.new_orders.short": "Đơn mới: {count}",

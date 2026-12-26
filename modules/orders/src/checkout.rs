@@ -629,6 +629,7 @@ fn rows(
         tax_method: purchase.shop.tax_method.as_str().to_owned(),
         paid_minor: 0,
         refunded_minor: 0,
+        refunding_minor: 0,
         returned_minor: 0,
         refund_since: None,
         payment_method,

@@ -177,6 +177,8 @@ pub(crate) struct OrderAmountsResponse {
     paid_minor: i64,
     /// Given back, or on its way back.
     refunded_minor: i64,
+    /// The part of `refunded_minor` the payment gateway was asked to give back and has not confirmed.
+    refunding_minor: i64,
     /// What returned goods were sold for.
     returned_minor: i64,
     /// Still to pay.
@@ -204,6 +206,7 @@ fn amounts(view: &OrderView) -> Result<OrderAmountsResponse, Error> {
         tax_rates: by_rate(currency, rows)?,
         paid_minor: order.paid_minor,
         refunded_minor: order.refunded_minor,
+        refunding_minor: order.refunding_minor,
         returned_minor: order.returned_minor,
         due_minor: balance.due,
         refund_due_minor: balance.refundable,

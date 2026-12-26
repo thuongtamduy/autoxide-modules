@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::{IdInput, newest_first};
 use crate::entity::return_status;
-use crate::http::money::{RecordPaymentRequest, RefundOrderRequest};
+use crate::http::money::{RecordPaymentRequest, RefundOrderRequest, SettleRefundRequest};
 use crate::http::returns::{
     ArrivedLineRequest, CreateReturnRequest, ReceiveReturnRequest, ReturnListQuery,
 };
@@ -101,6 +101,18 @@ pub(crate) struct RefundOrderInput {
     id: Uuid,
     #[schema(inline)]
     refund: RefundOrderRequest,
+}
+
+/// What became of a refund, as the payment partner says.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SettleRefundInput {
+    /// Id of the order.
+    id: Uuid,
+    /// Id of the refund.
+    refund_id: Uuid,
+    #[schema(inline)]
+    outcome: SettleRefundRequest,
 }
 
 /// Which returns to list.
@@ -306,7 +318,7 @@ pub(super) fn steps(service: &Arc<OrderService>) -> Vec<Tool> {
 }
 
 pub(super) fn money(service: &Arc<OrderService>) -> Vec<Tool> {
-    let (record, refund) = (service.clone(), service.clone());
+    let (record, refund, settle) = (service.clone(), service.clone(), service.clone());
     vec![
         Tool::new(
             "record_payment",
@@ -336,6 +348,28 @@ pub(super) fn money(service: &Arc<OrderService>) -> Vec<Tool> {
                     let right = Right::Staff(&principal, &ORDERS_REFUND);
                     let back = input.refund.into();
                     let row = service.refund(&tenant, &who, right, input.id, &back).await?;
+                    Ok::<PaymentResponse, Error>((&row).into())
+                }
+            },
+        )
+        .requires(ORDERS_REFUND)
+        .destructive()
+        .idempotent()
+        .requires_approval_for_agent(),
+        Tool::new(
+            "settle_refund",
+            "Record what became of a refund that stays `pending` because its payment gateway never answers. Look it up at the payment partner first. An \
+             agent needs a person to approve it.",
+            move |tenant: TenantContext, principal: Principal, input: SettleRefundInput| {
+                let service = settle.clone();
+                async move {
+                    let who = Who::staff(&principal);
+                    let right = Right::Staff(&principal, &ORDERS_REFUND);
+                    let SettleRefundInput { id, refund_id, outcome } = input;
+                    let outcome = outcome.into();
+                    let row = service
+                        .settle_refund(&tenant, &who, right, id, refund_id, &outcome)
+                        .await?;
                     Ok::<PaymentResponse, Error>((&row).into())
                 }
             },

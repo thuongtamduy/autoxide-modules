@@ -54,7 +54,9 @@ pub(crate) fn payment_status_of(order: &Order) -> Result<&'static str, Error> {
 /// Cập nhật trạng thái thanh toán và mốc nợ tiền hoàn sau khi các con số của `order` đổi.
 pub(crate) fn refresh(order: &mut Order) -> Result<(), Error> {
     order.payment_status = payment_status_of(order)?.to_owned();
-    order.refund_since = match (of(order)?.refundable > 0, order.refund_since) {
+    // Khoản đang nhờ cổng hoàn thì người mua chưa nhận được gì: hạn phải hoàn vẫn chạy từ mốc cũ.
+    let owes = of(order)?.refundable > 0 || order.refunding_minor > 0;
+    order.refund_since = match (owes, order.refund_since) {
         (true, None) => Some(autoxide_kernel::time::Timestamp::now()),
         (true, since) => since,
         (false, _) => None,

@@ -153,6 +153,7 @@ pub(crate) async fn save(transaction: &TenantTx, after: &Order) -> Result<(), Er
         .set(Order::TAX_METHOD, after.tax_method.clone())
         .set(Order::PAID_MINOR, after.paid_minor)
         .set(Order::REFUNDED_MINOR, after.refunded_minor)
+        .set(Order::REFUNDING_MINOR, after.refunding_minor)
         .set(Order::RETURNED_MINOR, after.returned_minor)
         .set(Order::REFUND_SINCE, after.refund_since)
         .set(Order::EXPIRES_AT, after.expires_at)

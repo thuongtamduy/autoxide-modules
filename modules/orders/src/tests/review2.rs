@@ -432,10 +432,10 @@ async fn r2_ghi_tien_tay() {
         for body in [pay("k", 50_000, "cod", None), pay("k", 1, "bank_transfer", Some("GD1"))] {
             refused(&store, "boss", "POST", uri, Some(body), (409, "orders.payment_conflict")).await;
         }
-        // Giảm xuống dưới số đã trả: không ghi thêm được gì, và không phải lỗi máy chủ.
+        // Giảm xuống dưới số đã trả: trần vẫn là số người mua đã đồng ý trả, và không phải lỗi máy chủ.
         let less = json!({"discount": {"amount_minor": 60_000, "label": "Bớt"}});
         ok(&store, "boss", "POST", &format!("/orders/{}/lower-price", id(&order)), Some(less)).await;
-        refused(&store, "boss", "POST", uri, Some(pay("z", 1, "cod", None)), (409, "orders.more_than_due")).await;
+        refused(&store, "boss", "POST", uri, Some(pay("z", 38_001, "cod", None)), (409, "orders.more_than_due")).await;
         // Khoá của khoản hoàn là một dãy khác.
         let back = json!({"key": "k", "method": "cod", "amount_minor": 22_000});
         let back = ok(&store, "boss", "POST", &format!("/orders/{}/refunds", id(&order)), Some(back)).await;
