@@ -23,7 +23,9 @@ use crate::goods::{self, Needs};
 use crate::keys::{Key, reference};
 use crate::movements::{check_line_count, check_quantity, reason};
 use crate::service::{InventoryService, skipped};
-use crate::standing::{Locked, is_due, lines_of, lost_a_part, refuse_incomplete, standing};
+use crate::standing::{
+    Locked, incomplete, is_due, is_elsewhere, lines_of, lost_a_part, refuse_incomplete, standing,
+};
 use crate::warehouses::usable_locked;
 
 /// Thứ đã xin giữ, để biết lệnh gọi lại có đúng là lệnh cũ không.
@@ -140,6 +142,14 @@ fn allocate(
     Ok(parts)
 }
 
+/// Đổi khoá của lần giữ thành khoá không ai đặt được (`~` không có trong khoá hợp lệ, `keys.rs`). Sổ kho vẫn ghi khoá cũ ở số chứng từ.
+async fn free_key_of(transaction: &TenantTx, row: Reservation) -> Result<Reservation, Error> {
+    let row = Reservation { key: format!("~{}", row.id), ..row };
+    let update = transaction.update::<Reservation>().set(Reservation::KEY, row.key.clone());
+    update.filter(Reservation::ID.eq(row.id)).exec().await?;
+    Ok(row)
+}
+
 /// Các dòng còn giữ của lần giữ `id`.
 fn held_lines_of(id: Uuid) -> Cond<ReservationLine> {
     let own = Cond::all().with(ReservationLine::RESERVATION_ID.eq(id));
@@ -186,6 +196,7 @@ impl InventoryService {
                 owner: key.owner.clone(),
                 space: key.space,
                 status: hold_status::HELD.to_owned(),
+                quantity: needs.stocked.values().sum(),
                 asked: asked.clone(),
                 expires_at: request.until,
                 created_by: who.user_id,
@@ -304,9 +315,22 @@ impl InventoryService {
         who: &Who,
         key: &Key,
     ) -> Result<Reservation, Error> {
+        self.release_as(tenant, who, key, false).await
+    }
+
+    /// `free_key`: đơn của lần giữ ở khách khác rồi, nên trả luôn khoá. Đơn đó có thể đã giữ lại hàng bằng đúng khoá này ở khách của nó, và hai lần giữ trùng
+    /// khoá thì không gộp về được. Lần giữ có phần ở cả hai khách thì không: hai bên là cùng một lần giữ, gộp về đơn còn tìm nó bằng khoá.
+    pub(crate) async fn release_as(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        key: &Key,
+        free_key: bool,
+    ) -> Result<Reservation, Error> {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let hold = self.locked_hold(&transaction, key).await?;
+            let free = free_key && !is_elsewhere(&hold.row, &hold.lines);
             match hold.row.status.as_str() {
                 hold_status::HELD => {}
                 // Phần đã giao thì đã đi, phần kia nhả rồi: không còn gì để nhả, gọi lại cũng ra như lần đầu.
@@ -318,9 +342,18 @@ impl InventoryService {
                     )
                     .with_param("key", &key.key));
                 }
+                _ if free => {
+                    let row = free_key_of(&transaction, hold.row).await?;
+                    transaction.commit().await?;
+                    return Ok(row);
+                }
                 _ => return Ok(hold.row),
             }
-            let row = self.let_go(&transaction, tenant, who, hold, hold_status::RELEASED).await?;
+            let mut row =
+                self.let_go(&transaction, tenant, who, hold, hold_status::RELEASED).await?;
+            if free {
+                row = free_key_of(&transaction, row).await?;
+            }
             transaction.commit().await?;
             Ok(row)
         };
@@ -384,8 +417,23 @@ impl InventoryService {
         let why = if expired { reason::HOLD_EXPIRED } else { reason::ORDER };
         let paper = paper(kind::RELEASE, why, &row);
         for line in lines.iter_mut().filter(held()) {
-            book.apply(slot_of(line), line.lot_id, Delta::reserved(-line.quantity), &paper, None)?;
             line.status = status.to_owned();
+            // Lô còn giữ ít hơn phần này là chuyện chỉ có ở dữ liệu đã hỏng. Nhả đúng số còn lại: báo lỗi mãi thì lần giữ này không bao giờ đóng được.
+            let kept = book.lot(slot_of(line), line.lot_id).map_or(0, |lot| lot.reserved);
+            if kept < line.quantity {
+                metrics::counter!("inventory_holds_adrift_total").increment(1);
+                tracing::error!(
+                    hold_id = %row.id,
+                    lot_id = %line.lot_id,
+                    held = line.quantity,
+                    reserved = kept,
+                    "a hold was let go that its lot no longer held in full"
+                );
+            }
+            let part = kept.min(line.quantity);
+            if part > 0 {
+                book.apply(slot_of(line), line.lot_id, Delta::reserved(-part), &paper, None)?;
+            }
         }
         let update = transaction.update::<ReservationLine>();
         let update = update.set(ReservationLine::STATUS, status.to_owned());
@@ -449,7 +497,11 @@ where
         let known = standing(known, &lines);
         return match known.status.as_str() {
             hold_status::HELD | hold_status::COMMITTED => {
-                refuse_incomplete(&known, &lines).map(|()| known)
+                // Lệnh gọi lại phải biết mình KHÔNG còn giữ đủ, kể cả khi phần kia đang ở khách đã tách ra.
+                if lost_a_part(&lines) || is_elsewhere(&known, &lines) {
+                    return Err(incomplete(&known));
+                }
+                Ok(known)
             }
             _ => Err(closed(&known)),
         };

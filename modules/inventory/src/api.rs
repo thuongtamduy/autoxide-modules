@@ -38,7 +38,8 @@ pub trait Inventory: Send + Sync {
     /// there and holds nothing more: [`Hold::status`] is `Held`, or `Committed` when the goods already left. `Ok(Held::Short)`: nothing was
     /// held, this is what is missing.
     ///
-    /// Errors: `inventory.hold_closed` (this hold was let go or ran out: hold again under a new key), `inventory.hold_key_reused` (the key
+    /// Errors: `inventory.hold_closed` (this hold was let go or ran out: hold again under a new key), `inventory.hold_incomplete`
+    /// ([`Hold::is_incomplete`]: release it, then hold again under a new key), `inventory.hold_key_reused` (the key
     /// holds other goods: use a new key), `inventory.variant_not_found`.
     async fn hold(
         &self,
@@ -48,7 +49,7 @@ pub trait Inventory: Send + Sync {
     ) -> Result<Held, Error>;
 
     /// Changes until when the goods are held; `None`: until they are let go or taken out. For an order that was just paid.
-    /// `inventory.hold_closed`: the hold is over, hold again under a new key.
+    /// `inventory.hold_closed`: the hold is over, hold again under a new key. `inventory.hold_incomplete`: a part of it was let go.
     async fn keep(
         &self,
         tenant: &TenantContext,
@@ -57,8 +58,9 @@ pub trait Inventory: Send + Sync {
         until: Option<Timestamp>,
     ) -> Result<Hold, Error>;
 
-    /// Lets the goods go. Already over without being taken out: nothing happens. `inventory.hold_committed`: they left the warehouse, use
-    /// [`take_back`](Self::take_back).
+    /// Lets go what is still held. Already over without being taken out: nothing happens. `inventory.hold_committed`: everything left the
+    /// warehouse, use [`take_back`](Self::take_back). When only a part had left, the rest is let go and the answer is `Committed`: the lines
+    /// that are `Committed` still have to come back, if the order is cancelled.
     async fn release(
         &self,
         tenant: &TenantContext,
@@ -70,7 +72,10 @@ pub trait Inventory: Send + Sync {
     /// first held when one has expired since; the answer has those that really went. A hold whose time ran out moments ago, but whose goods
     /// were not let go yet, is taken out like any other.
     ///
-    /// Errors: `inventory.hold_closed` (it was let go), `inventory.goods_not_here` (sold before they arrived, or lost).
+    /// While a branch is a tenant of its own, only the goods in warehouses of `tenant` are taken out: the answer is then
+    /// [incomplete](Hold::is_incomplete), and the order is not fully delivered.
+    ///
+    /// Errors: `inventory.hold_closed` (it was let go), `inventory.hold_incomplete` (a part of it was let go), `inventory.goods_not_here` (sold before they arrived, or lost).
     async fn commit(
         &self,
         tenant: &TenantContext,
@@ -293,20 +298,25 @@ pub struct Hold {
     pub module: String,
     pub key: String,
     pub org_id: Uuid,
-    /// `Held` while any part is held; else `Committed` when any part went out. When another part was let go
-    /// ([`is_incomplete`](Self::is_incomplete)), [`Inventory::commit`], [`Inventory::keep`] and holding again under the key are the error
-    /// `inventory.hold_incomplete`: release it, and hold what is still needed under a new key.
+    /// `Held` while any part is held; else `Committed` when any part went out. It does not say that ALL goods are there: ask
+    /// [`is_incomplete`](Self::is_incomplete).
     pub status: HoldStatus,
     pub until: Option<Timestamp>,
+    /// How many pieces were held when it was made, all variants together. The lines add up to less while a part is in a warehouse of
+    /// another tenant (a branch that was split off).
+    pub quantity: i64,
     /// What is held, or went out, by warehouse and lot. Empty when nothing of it needs stock.
     pub lines: Vec<HoldLine>,
 }
 
 impl Hold {
-    /// Whether some of its goods were let go while others are still held or went out.
+    /// Whether it is held or went out WITHOUT all its goods: some were let go, or are in a warehouse of another tenant. Only after a branch was
+    /// split off into a tenant of its own, or merged back. Ask it after [`Inventory::commit`] before calling an order complete.
     pub fn is_incomplete(&self) -> bool {
         let gone = |status| matches!(status, HoldStatus::Released | HoldStatus::Expired);
-        !gone(self.status) && self.lines.iter().any(|line| gone(line.status))
+        let here: i64 = self.lines.iter().map(|line| line.quantity).sum();
+        !gone(self.status)
+            && (here < self.quantity || self.lines.iter().any(|line| gone(line.status)))
     }
 }
 

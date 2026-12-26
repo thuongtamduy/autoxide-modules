@@ -5,7 +5,7 @@
 //! `Reservation::status`, `expires_at` chỉ là tóm tắt; mọi lệnh tính lại từ các dòng sau khi khoá ([`Locked`]).
 //!
 //! Lần giữ có phần đã trừ và phần còn giữ thì vẫn là đang giữ: trừ hay nhả nốt phần còn lại được. Có phần đã bị nhả thì không trừ được nữa
-//! ([`refuse_incomplete`]): đơn sẽ thiếu hàng mà không ai biết.
+//! ([`refuse_incomplete`]): đơn sẽ thiếu hàng mà không ai biết. Có phần đang nằm ở khách khác ([`is_elsewhere`]) thì trừ được phần ở đây, và câu trả lời nói rõ là thiếu.
 
 use autoxide_kernel::db::{AcceptedBy, Queries, Tenant, TenantTx};
 use autoxide_kernel::error::Error;
@@ -48,16 +48,32 @@ pub(crate) fn lost_a_part(lines: &[ReservationLine]) -> bool {
     lines.iter().any(gone)
 }
 
+/// Có phần nằm ở khách khác không: nhánh có kho đó đã tách ra.
+pub(crate) fn is_elsewhere(row: &Reservation, lines: &[ReservationLine]) -> bool {
+    lines.iter().map(|line| line.quantity).sum::<i64>() < row.quantity
+}
+
+/// Tóm tắt ở `row`, và hạn ghi ở từng dòng còn giữ, có đúng theo các dòng không.
+pub(crate) fn agrees(row: &Reservation, lines: &[ReservationLine]) -> bool {
+    let held = |line: &&ReservationLine| line.status == hold_status::HELD;
+    standing(row.clone(), lines) == *row
+        && lines.iter().filter(held).all(|line| line.expires_at == row.expires_at)
+}
+
 /// Lần giữ đã mất một phần thì không được coi là còn đủ hàng cho đơn.
 pub(crate) fn refuse_incomplete(row: &Reservation, lines: &[ReservationLine]) -> Result<(), Error> {
     if !lost_a_part(lines) {
         return Ok(());
     }
-    Err(Error::conflict(
+    Err(incomplete(row))
+}
+
+pub(crate) fn incomplete(row: &Reservation) -> Error {
+    Error::conflict(
         "inventory.hold_incomplete",
-        "A part of the goods of the hold `{key}` was already let go. Release it, then hold what is still needed under a new key.",
+        "The hold `{key}` no longer has all its goods. Release it, then hold what is still needed under a new key.",
     )
-    .with_param("key", &row.key))
+    .with_param("key", &row.key)
 }
 
 /// Các dòng của một lần giữ, theo ID.

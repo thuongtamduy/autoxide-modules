@@ -15,7 +15,7 @@ use crate::book::Who;
 use crate::entity::{Lot, Reservation, ReservationLine, Stock, hold_status};
 use crate::keys::Key;
 use crate::service::{InventoryService, skipped};
-use crate::standing::{Locked, standing};
+use crate::standing::{Locked, agrees};
 
 const PAGE: u64 = 200;
 
@@ -63,14 +63,14 @@ impl InventoryService {
             }
             for row in rows {
                 let own = lines.remove(&row.id).unwrap_or_default();
-                if standing(row.clone(), &own) == row {
+                if agrees(&row, &own) {
                     continue;
                 }
                 let key = &Key::of(&row);
                 let work = move || async move {
                     let transaction = tenant.db().begin_write().await?;
-                    let Locked { row, stored, .. } = self.locked_hold(&transaction, key).await?;
-                    if row == stored {
+                    let Locked { row, stored, lines } = self.locked_hold(&transaction, key).await?;
+                    if agrees(&stored, &lines) {
                         return Ok(());
                     }
                     self.settle(&transaction, tenant, who, &stored, row).await?;
@@ -141,9 +141,10 @@ fn in_question(read: &TenantLatest<'_>) -> Cond<Reservation> {
     let closed = [hold_status::COMMITTED, hold_status::RELEASED, hold_status::EXPIRED];
     let held = Cond::any().with(Reservation::STATUS.eq(hold_status::HELD.to_owned()));
     closed.into_iter().fold(held, |rows, status| {
-        let other = read.sub(ReservationLine::RESERVATION_ID);
+        let other = read.sub(ReservationLine::ID);
         let other = other.filter(ReservationLine::STATUS.ne(status.to_owned()));
         let own = Cond::all().with(Reservation::STATUS.eq(status.to_owned()));
-        rows.with(own.with(Reservation::ID.in_sub(other)))
+        // `EXISTS`, không `IN`: `IN` nằm trong `OR` thì PostgreSQL chỉ nhanh khi cả câu con vừa bộ nhớ; quá cỡ đó nó quét lại câu con cho TỪNG lần giữ.
+        rows.with(own.with(Reservation::ID.exists_in(other, ReservationLine::RESERVATION_ID)))
     })
 }

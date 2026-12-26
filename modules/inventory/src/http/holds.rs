@@ -145,11 +145,14 @@ pub(crate) struct HoldResponse {
     /// `held` while any line is held, else `committed` when the goods of any line left, else `released` or `expired`.
     status: String,
     until: Option<Timestamp>,
+    /// `true`: it is held or went out without all its goods. Some were let go, or are in a warehouse of a branch that became a tenant of its own.
+    incomplete: bool,
     lines: Vec<HoldLineResponse>,
 }
 
 impl From<Hold> for HoldResponse {
     fn from(hold: Hold) -> Self {
+        let incomplete = hold.is_incomplete();
         let lines = hold.lines.into_iter().map(|line| HoldLineResponse {
             variant_id: line.variant_id,
             warehouse_id: line.warehouse_id,
@@ -165,6 +168,7 @@ impl From<Hold> for HoldResponse {
             org_id: hold.org_id,
             status: hold.status.as_str().to_owned(),
             until: hold.until,
+            incomplete,
             lines: lines.collect(),
         }
     }
@@ -294,7 +298,8 @@ async fn keep_hold(
 
 /// Let held goods go.
 ///
-/// Requires `inventory.write` at the unit that sells. Again: nothing more happens.
+/// Requires `inventory.write` at the unit that sells. Again: nothing more happens. A hold left behind when a branch became a tenant of its own (the unit
+/// that sells is not here any more) is let go by who has `inventory.write` at its warehouses, whoever made it; its key is then free again.
 #[endpoint(
     post,
     path = "/holds/{id}/release",

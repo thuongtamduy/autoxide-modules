@@ -206,6 +206,8 @@ pub(crate) struct Reservation {
     pub space: Uuid,
     /// `hold_status`, tóm tắt của các dòng để lọc và tìm lần quá hạn; đúng hay sai do các DÒNG nói (`standing.rs`).
     pub status: String,
+    /// Tổng số đã giữ lúc lập, mọi dòng cộng lại. Các dòng ở đây cộng lại ít hơn: phần kia nằm ở khách khác (nhánh đã tách ra).
+    pub quantity: i64,
     /// Thứ đã xin giữ, JSON đã sắp: gọi lại cùng khoá mà khác thứ này là lỗi.
     pub asked: String,
     /// `None`: giữ tới khi nhả. Như `status`: tóm tắt của các dòng.
