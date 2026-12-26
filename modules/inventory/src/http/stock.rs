@@ -1,0 +1,511 @@
+//! Endpoint đọc tồn, lô, sổ kho, số bán được, và đặt ngưỡng.
+
+use std::sync::Arc;
+
+use autoxide_kernel::access::Principal;
+use autoxide_kernel::error::{Error, FieldError};
+use autoxide_kernel::http::{
+    Params, Path, Query, Routes, Schema, State, ValidJson, Validate, endpoint,
+};
+use autoxide_kernel::pagination::{Page, PageQuery, PageRequest};
+use autoxide_kernel::response::{Data, Problem};
+use autoxide_kernel::routes;
+use autoxide_kernel::tenancy::{OrgId, TenantContext};
+use autoxide_kernel::time::{Date, Timestamp};
+use autoxide_kernel::version::{IfMatch, Tagged};
+use modules_common::scope;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::{UnitCost, choice, version};
+use crate::api::{Availability, StockQuery};
+use crate::availability::too_many;
+use crate::book::available;
+use crate::entity::{Lot, kind, level};
+use crate::goods::GoodsName;
+use crate::permissions::{INVENTORY_MANAGE, INVENTORY_READ};
+use crate::service::InventoryService;
+use crate::stock::{EntryFilter, EntryView, LotFilter, StockFilter, StockView};
+
+pub(super) fn routes(service: Arc<InventoryService>) -> Routes {
+    routes![list_stock, get_stock, set_stock_settings, get_availability, list_lots, list_ledger,]
+        .with_state(service)
+}
+
+/// The stock of a variant in a warehouse. Quantities are whole numbers of the unit the variant is sold in.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct StockResponse {
+    id: Uuid,
+    /// Unit of the warehouse.
+    org_id: Uuid,
+    warehouse_id: Uuid,
+    variant_id: Uuid,
+    /// What the catalog calls it; `null` when it is no longer there.
+    goods: Option<GoodsName>,
+    /// Goods in the warehouse, expired lots included.
+    on_hand: i64,
+    /// Held for orders.
+    reserved: i64,
+    /// In lots that have expired: not sold.
+    expired: i64,
+    /// `on_hand - expired - reserved`: what may still be sold. Below zero when more was promised than is there.
+    available: i64,
+    /// On its way from another warehouse.
+    incoming: i64,
+    /// `in_stock`, `low_stock` or `out_of_stock`.
+    level: String,
+    /// At or below this many `available` it is `low_stock`; `null`: never.
+    low_threshold: Option<i64>,
+    /// Whether it may be sold before it arrives; `null`: as the warehouse says.
+    allow_backorder: Option<bool>,
+    updated_at: Timestamp,
+    /// Version of `low_threshold` and `allow_backorder`; it does not change when goods move.
+    #[schema(example = "1796112000000000")]
+    version: String,
+}
+
+impl From<StockView> for StockResponse {
+    fn from(view: StockView) -> Self {
+        let StockView { stock, expired, incoming, goods } = view;
+        StockResponse {
+            available: available(&stock, expired),
+            version: version(stock.settings_at),
+            id: stock.id,
+            org_id: stock.org_id,
+            warehouse_id: stock.warehouse_id,
+            variant_id: stock.variant_id,
+            goods,
+            on_hand: stock.on_hand,
+            reserved: stock.reserved,
+            expired,
+            incoming,
+            level: stock.level,
+            low_threshold: stock.low_threshold,
+            allow_backorder: stock.allow_backorder,
+            updated_at: stock.updated_at,
+        }
+    }
+}
+
+/// A lot in a warehouse.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct LotResponse {
+    id: Uuid,
+    org_id: Uuid,
+    warehouse_id: Uuid,
+    variant_id: Uuid,
+    goods: Option<GoodsName>,
+    #[schema(example = "L2026-041")]
+    code: String,
+    manufactured_on: Option<Date>,
+    /// Last day it may be sold.
+    expires_on: Option<Date>,
+    on_hand: i64,
+    reserved: i64,
+    created_at: Timestamp,
+}
+
+impl From<(Lot, Option<GoodsName>)> for LotResponse {
+    fn from((lot, goods): (Lot, Option<GoodsName>)) -> Self {
+        LotResponse {
+            id: lot.id,
+            org_id: lot.org_id,
+            warehouse_id: lot.warehouse_id,
+            variant_id: lot.variant_id,
+            goods,
+            code: lot.code,
+            manufactured_on: lot.manufactured_on,
+            expires_on: lot.expires_on,
+            on_hand: lot.on_hand,
+            reserved: lot.reserved,
+            created_at: lot.created_at,
+        }
+    }
+}
+
+/// A line of the stock ledger. Lines are never changed or deleted: a mistake is corrected by another line.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct LedgerEntryResponse {
+    id: Uuid,
+    org_id: Uuid,
+    warehouse_id: Uuid,
+    variant_id: Uuid,
+    goods: Option<GoodsName>,
+    /// Number of the lot; `null`: not tracked by lot.
+    lot: Option<String>,
+    /// 1, 2, 3… for each variant in each warehouse, without gaps.
+    sequence: i64,
+    /// `receipt`, `issue`, `adjustment`, `count`, `transfer_out`, `transfer_in`, `hold`, `release`, `sale` or `return`.
+    kind: String,
+    /// Change of the goods in the warehouse.
+    on_hand_change: i64,
+    /// Change of the goods held for orders.
+    reserved_change: i64,
+    /// Goods of the variant in the warehouse after this line.
+    on_hand_after: i64,
+    reserved_after: i64,
+    /// Code of the reason, such as `purchase`, `damage`, `order`.
+    reason: String,
+    /// Number of a document elsewhere, or the key of the order that holds the goods.
+    reference: Option<String>,
+    /// Id of what wrote the line: the movement, hold, transfer or stock count.
+    source_id: Uuid,
+    /// What one unit cost, on receipts that say so. Only for those with `inventory.costs.read`.
+    unit_cost: Option<UnitCost>,
+    /// The account that did it; `null`: the system, or an account that was deleted.
+    created_by: Option<Uuid>,
+    /// `user`, `agent`, `service`, `app` or `system`.
+    created_by_kind: String,
+    created_at: Timestamp,
+}
+
+impl From<EntryView> for LedgerEntryResponse {
+    fn from(view: EntryView) -> Self {
+        let EntryView { entry, lot_code, goods } = view;
+        LedgerEntryResponse {
+            id: entry.id,
+            org_id: entry.org_id,
+            warehouse_id: entry.warehouse_id,
+            variant_id: entry.variant_id,
+            goods,
+            lot: lot_code,
+            sequence: entry.sequence,
+            kind: entry.kind,
+            on_hand_change: entry.on_hand_delta,
+            reserved_change: entry.reserved_delta,
+            on_hand_after: entry.on_hand_after,
+            reserved_after: entry.reserved_after,
+            reason: entry.reason,
+            reference: entry.reference,
+            source_id: entry.source_id,
+            unit_cost: UnitCost::of(entry.unit_cost_minor, entry.unit_cost_currency),
+            created_by: entry.created_by,
+            created_by_kind: entry.created_by_kind,
+            created_at: entry.created_at,
+        }
+    }
+}
+
+/// What a unit can sell of a variant now.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct AvailabilityResponse {
+    variant_id: Uuid,
+    /// `false`: a service or digital goods, which need no stock and can always be sold.
+    tracked: bool,
+    /// How many can be sold, all warehouses that serve the unit together. For a bundle: how many whole ones.
+    available: i64,
+    /// It may be sold beyond `available`, before it arrives.
+    backorder: bool,
+    /// `in_stock`, `low_stock` or `out_of_stock`.
+    level: String,
+}
+
+impl From<Availability> for AvailabilityResponse {
+    fn from(one: Availability) -> Self {
+        AvailabilityResponse {
+            variant_id: one.variant_id,
+            tracked: one.tracked,
+            available: one.available,
+            backorder: one.backorder,
+            level: one.level.as_str().to_owned(),
+        }
+    }
+}
+
+/// When a variant is low in a warehouse, and whether it may be sold before it arrives: it replaces what is set.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StockSettingsRequest {
+    /// At or below this many left to sell, the variant is low and the shop is told; `null`: never.
+    #[schema(minimum = 0)]
+    low_threshold: Option<i64>,
+    /// `null`: as the warehouse says.
+    allow_backorder: Option<bool>,
+}
+
+/// Which stock to list.
+#[derive(Debug, Deserialize, Params)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct StockListQuery {
+    warehouse_id: Option<Uuid>,
+    variant_id: Option<Uuid>,
+    /// `in_stock`, `low_stock` or `out_of_stock`.
+    level: Option<String>,
+    /// Only warehouses of this unit of the organization tree, not of the units below it.
+    org_id: Option<Uuid>,
+}
+
+impl StockListQuery {
+    fn filter(self) -> Result<StockFilter, Error> {
+        stock_filter(self.warehouse_id, self.variant_id, self.level, self.org_id)
+    }
+}
+
+pub(crate) fn stock_filter(
+    warehouse_id: Option<Uuid>,
+    variant_id: Option<Uuid>,
+    raw_level: Option<String>,
+    org_id: Option<Uuid>,
+) -> Result<StockFilter, Error> {
+    let level = choice("level", raw_level, &level::ALL)?;
+    Ok(StockFilter { org_id, warehouse_id, variant_id, level })
+}
+
+/// Which lots to list.
+#[derive(Debug, Deserialize, Params)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct LotListQuery {
+    warehouse_id: Option<Uuid>,
+    variant_id: Option<Uuid>,
+    /// Only lots whose last day of sale is before this day. Today gives those that have expired.
+    expires_before: Option<Date>,
+    /// `true`: only lots with goods left.
+    in_stock: Option<bool>,
+    /// Only warehouses of this unit of the organization tree, not of the units below it.
+    org_id: Option<Uuid>,
+}
+
+/// Which lines of the ledger to list.
+#[derive(Debug, Deserialize, Params)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct LedgerListQuery {
+    warehouse_id: Option<Uuid>,
+    variant_id: Option<Uuid>,
+    /// `receipt`, `issue`, `adjustment`, `count`, `transfer_out`, `transfer_in`, `hold`, `release`, `sale` or `return`.
+    kind: Option<String>,
+    /// Exactly this reference, such as the key of an order.
+    reference: Option<String>,
+    /// Id of a movement, hold, transfer or stock count: the lines it wrote.
+    source_id: Option<Uuid>,
+}
+
+impl LedgerListQuery {
+    fn filter(self) -> Result<EntryFilter, Error> {
+        let LedgerListQuery { warehouse_id, variant_id, kind, reference, source_id } = self;
+        entry_filter(EntryFilter { warehouse_id, variant_id, kind, reference, source_id })
+    }
+}
+
+pub(crate) fn entry_filter(filter: EntryFilter) -> Result<EntryFilter, Error> {
+    let kind = choice("kind", filter.kind, &kind::ALL)?;
+    Ok(EntryFilter { kind, ..filter })
+}
+
+/// Whose stock to ask for.
+#[derive(Debug, Deserialize, Params)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct AvailabilityQuery {
+    /// Ids of variants, separated by commas, at most 500.
+    #[param(example = "01981f6e-7a00-7000-8000-000000000001")]
+    variant_ids: String,
+    /// The unit that sells; omitted: the whole tenant.
+    org_id: Option<Uuid>,
+    /// Only from this warehouse.
+    warehouse_id: Option<Uuid>,
+}
+
+/// Các ID cách nhau bằng dấu phẩy.
+pub(crate) fn ids(raw: &str) -> Result<Vec<Uuid>, Error> {
+    let parts = raw.split(',').map(str::trim).filter(|part| !part.is_empty());
+    let ids: Vec<Option<Uuid>> =
+        parts.take(crate::api::MAX_IDS + 1).map(|part| Uuid::parse_str(part).ok()).collect();
+    if ids.len() > crate::api::MAX_IDS {
+        return Err(too_many());
+    }
+    let ids: Option<Vec<Uuid>> = ids.into_iter().collect();
+    ids.filter(|ids| !ids.is_empty()).ok_or_else(|| {
+        Error::validation(vec![FieldError::new(
+            "variant_ids",
+            "invalid",
+            "must be ids of variants separated by commas",
+        )])
+    })
+}
+
+pub(crate) async fn availability(
+    service: &InventoryService,
+    tenant: &TenantContext,
+    principal: &Principal,
+    variant_ids: &[Uuid],
+    org_id: Option<Uuid>,
+    warehouse_id: Option<Uuid>,
+) -> Result<Vec<AvailabilityResponse>, Error> {
+    let org_id = org_id.unwrap_or_else(|| scope::root(tenant));
+    principal.require_at(&tenant.db().read(), &INVENTORY_READ, scope::target(org_id)).await?;
+    let mut query = StockQuery::new(OrgId::from_uuid(org_id), variant_ids);
+    query.warehouse_id = warehouse_id;
+    let found = service.available_at(tenant, query).await?;
+    Ok(found.into_iter().map(Into::into).collect())
+}
+
+/// List stock.
+///
+/// Requires `inventory.read`. One line for each variant in each warehouse. Newest first unless `order=asc`.
+#[endpoint(
+    get,
+    path = "/stock",
+    permission = "inventory.read",
+    params(StockListQuery, PageQuery),
+    responses(
+        (status = 200, description = "One page of stock.", body = Page<StockResponse>),
+        (status = 422, description = "A paging or filter parameter is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn list_stock(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Query(filter): Query<StockListQuery>,
+    Query(page): Query<PageQuery>,
+) -> Result<Page<StockResponse>, Error> {
+    principal.may_attempt(&INVENTORY_READ)?;
+    let request = PageRequest::try_from(page)?;
+    let page = service.list_stock(&tenant, &principal, &filter.filter()?, &request).await?;
+    Ok(page.map(Into::into))
+}
+
+/// Get the stock of a variant in a warehouse.
+///
+/// Requires `inventory.read` at the unit of the warehouse. The `ETag` is the version of its settings.
+#[endpoint(
+    get,
+    path = "/warehouses/{id}/stock/{variant_id}",
+    permission = "inventory.read",
+    params(("id" = Uuid, Path, description = "Id of the warehouse."), ("variant_id" = Uuid, Path, description = "Id of the variant.")),
+    responses(
+        (status = 200, description = "The stock.", body = Data<StockResponse>),
+        (status = 404, description = "No warehouse with this id (`inventory.warehouse_not_found`), or it never had the variant (`inventory.stock_not_found`).", body = Problem),
+    )
+)]
+async fn get_stock(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path((id, variant_id)): Path<(Uuid, Uuid)>,
+) -> Result<Data<StockResponse>, Error> {
+    principal.may_attempt(&INVENTORY_READ)?;
+    let view = service.get_stock(&tenant, &principal, id, variant_id).await?;
+    Ok(Data { data: view.into() })
+}
+
+/// Set when a variant is low in a warehouse.
+///
+/// Requires `inventory.manage` at the unit of the warehouse and the `If-Match` header with the `version` of the stock (`*` when the warehouse
+/// never had the variant).
+#[endpoint(
+    put,
+    path = "/warehouses/{id}/stock/{variant_id}/settings",
+    permission = "inventory.manage",
+    params(("id" = Uuid, Path, description = "Id of the warehouse."), ("variant_id" = Uuid, Path, description = "Id of the variant."), ("If-Match" = String, Header, description = "The `version` you read (`*`: whatever the version). Missing: `428`; someone changed the settings since: `412`.")),
+    request_body = StockSettingsRequest,
+    responses(
+        (status = 200, description = "The stock with its new settings.", body = Data<StockResponse>, etag),
+        (status = 404, description = "No warehouse (`inventory.warehouse_not_found`) or variant (`inventory.variant_not_found`) with this id.", body = Problem),
+        (status = 409, description = "The variant has no stock of its own, such as a service or a bundle; code `inventory.not_stocked`.", body = Problem),
+        (status = 412, description = "The settings changed since you read them; code `precondition_failed`.", body = Problem),
+        (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
+        (status = 428, description = "`If-Match` is missing; code `precondition_required`.", body = Problem),
+    )
+)]
+async fn set_stock_settings(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path((id, variant_id)): Path<(Uuid, Uuid)>,
+    if_match: IfMatch,
+    ValidJson(input): ValidJson<StockSettingsRequest>,
+) -> Result<Tagged<StockResponse>, Error> {
+    principal.may_attempt(&INVENTORY_MANAGE)?;
+    let expected = if_match.required()?;
+    let StockSettingsRequest { low_threshold, allow_backorder } = input;
+    let slot = (id, variant_id);
+    let view = service
+        .set_stock_settings(&tenant, &principal, slot, low_threshold, allow_backorder, expected)
+        .await?;
+    Ok(Tagged { version: view.stock.settings_at, data: view.into() })
+}
+
+/// Get what a unit can sell.
+///
+/// Requires `inventory.read` at that unit. Counts its own warehouses, those above it that serve the units below, and those that serve everyone.
+/// Unknown variants are left out.
+#[endpoint(
+    get,
+    path = "/availability",
+    permission = "inventory.read",
+    params(AvailabilityQuery),
+    responses(
+        (status = 200, description = "One entry for each variant, by id.", body = Data<Vec<AvailabilityResponse>>),
+        (status = 422, description = "A parameter is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn get_availability(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Query(query): Query<AvailabilityQuery>,
+) -> Result<Data<Vec<AvailabilityResponse>>, Error> {
+    principal.may_attempt(&INVENTORY_READ)?;
+    let ids = ids(&query.variant_ids)?;
+    let (org, house) = (query.org_id, query.warehouse_id);
+    Ok(Data { data: availability(&service, &tenant, &principal, &ids, org, house).await? })
+}
+
+/// List lots.
+///
+/// Requires `inventory.read`. Only goods tracked by lot. Newest first unless `order=asc`.
+#[endpoint(
+    get,
+    path = "/lots",
+    permission = "inventory.read",
+    params(LotListQuery, PageQuery),
+    responses(
+        (status = 200, description = "One page of lots.", body = Page<LotResponse>),
+        (status = 422, description = "A paging or filter parameter is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn list_lots(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Query(filter): Query<LotListQuery>,
+    Query(page): Query<PageQuery>,
+) -> Result<Page<LotResponse>, Error> {
+    principal.may_attempt(&INVENTORY_READ)?;
+    let request = PageRequest::try_from(page)?;
+    let filter = LotFilter {
+        org_id: filter.org_id,
+        warehouse_id: filter.warehouse_id,
+        variant_id: filter.variant_id,
+        expires_before: filter.expires_before,
+        in_stock: filter.in_stock.unwrap_or(false),
+    };
+    let page = service.list_lots(&tenant, &principal, &filter, &request).await?;
+    Ok(page.map(Into::into))
+}
+
+/// List the stock ledger.
+///
+/// Requires `inventory.read`. Every change of every stock, who made it and why. Newest first unless `order=asc`.
+#[endpoint(
+    get,
+    path = "/ledger",
+    permission = "inventory.read",
+    params(LedgerListQuery, PageQuery),
+    responses(
+        (status = 200, description = "One page of the ledger.", body = Page<LedgerEntryResponse>),
+        (status = 422, description = "A paging or filter parameter is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn list_ledger(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Query(filter): Query<LedgerListQuery>,
+    Query(page): Query<PageQuery>,
+) -> Result<Page<LedgerEntryResponse>, Error> {
+    principal.may_attempt(&INVENTORY_READ)?;
+    let request = PageRequest::try_from(page)?;
+    let page = service.list_entries(&tenant, &principal, &filter.filter()?, &request).await?;
+    Ok(page.map(Into::into))
+}

@@ -18,6 +18,7 @@ autoxide.workspace = true
 catalog = { path = "../modules/catalog" }
 content = { path = "../modules/content" }
 engage = { path = "../modules/engage" }
+inventory = { path = "../modules/inventory" }
 menus = { path = "../modules/menus" }
 moderation = { path = "../modules/moderation" }
 

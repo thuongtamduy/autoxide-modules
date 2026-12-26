@@ -14,6 +14,7 @@ fn main() -> ExitCode {
         .module(menus::module)
         .module(engage::module)
         .module(catalog::module)
+        .module(inventory::module)
         // CUỐI CÙNG: đọc phần khai trường của mọi module đứng trước nó. Module mới thì chèn lên trên dòng này.
         .module(moderation::module)
         .run()

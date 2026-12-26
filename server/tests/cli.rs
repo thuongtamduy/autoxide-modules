@@ -56,8 +56,8 @@ fn the_module_can_be_turned_off_and_on_by_configuration() {
         stdout(&output).contains("m0001_create_entry")
     };
     assert!(listed("official"));
-    // `menus`, `engage`, `catalog` cần `content`: tắt `content` thì phải tắt cả ba, tắt một mình `content` bị từ chối.
-    assert!(!listed("official,-content,-menus,-engage,-catalog"));
+    // `menus`, `engage`, `catalog` cần `content`, `inventory` cần `catalog`: tắt `content` thì phải tắt cả bốn, tắt một mình `content` bị từ chối.
+    assert!(!listed("official,-content,-menus,-engage,-catalog,-inventory"));
     let alone = run_server("alone", &["config"], &[("AUTOXIDE_MODULES", "official,-content")]);
     assert_eq!(alone.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&alone.stderr).contains("menus"));
@@ -97,6 +97,11 @@ async fn migrations_openapi_and_mcp_include_the_module() {
         stdout(&run_server(
             "down-engage",
             &["migrate", "down", "engage", "--steps", "10"],
+            &environment,
+        ));
+        stdout(&run_server(
+            "down-inventory",
+            &["migrate", "down", "inventory", "--steps", "10"],
             &environment,
         ));
         stdout(&run_server(

@@ -1,4 +1,4 @@
-//! Bộ quét nội dung ghép với bốn module thật: mọi trường nhập của server đều đã khai, và lưu ở module nào cũng ra mục cần xem lại.
+//! Bộ quét nội dung ghép với mọi module thật khác: mọi trường nhập của server đều đã khai, và lưu ở module nào cũng ra mục cần xem lại.
 
 // Cả file dưới `tests/` là mã test: hỏng thì dừng ngay và nói rõ chỗ, như `cli.rs`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -50,6 +50,7 @@ fn modules(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
         .module(menus::module())
         .module(engage::module())
         .module(catalog::module())
+        .module(inventory::module())
         .module(moderation::module())
 }
 
@@ -76,7 +77,7 @@ async fn moi_truong_nhap_cua_server_da_duoc_khai() {
         let sources: Vec<&dyn Source> = sources.0.iter().map(AsRef::as_ref).collect();
         let document = openapi(test.url());
         let modules = modules_with_input(&document);
-        for of_repo in ["catalog", "content", "engage", "menus", "moderation"] {
+        for of_repo in ["catalog", "content", "engage", "inventory", "menus", "moderation"] {
             assert!(modules.contains(of_repo), "{of_repo}: {modules:?}");
         }
         let mut found = Vec::new();

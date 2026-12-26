@@ -1,0 +1,450 @@
+//! Chuyển kho hai bước: gửi (trừ ở kho đi) rồi nhận (vào kho đến) hay huỷ (về kho đi). Đang đi đường thì hàng ở phiếu, không ở kho nào.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use autoxide_kernel::access::Principal;
+use autoxide_kernel::db::{Col, Executor, Queries as _, TenantKey, TenantLatest, TenantTx};
+use autoxide_kernel::error::{Error, FieldError};
+use autoxide_kernel::event::Change;
+use autoxide_kernel::pagination::{Page, PageRequest};
+use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
+use modules_common::scope;
+use uuid::Uuid;
+
+use crate::book::{Book, Delta, LotFacts, Paper, Slot, Who};
+use crate::entity::{Transfer, TransferLine, Warehouse, kind, transfer_status};
+use crate::errors::{refuse, text, transfer_not_found, warehouse_not_found};
+use crate::events::{TransferChanged, TransferSnapshot};
+use crate::movements::{
+    LotInput, NOTE_MAX, REFERENCE_MAX, check_line_count, check_lot, check_quantity, outgoing,
+    reason,
+};
+use crate::permissions::{INVENTORY_READ, INVENTORY_WRITE};
+use crate::service::{InventoryService, house_for, next_version, unchanged};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TransferLineInput {
+    pub variant_id: Uuid,
+    pub quantity: i64,
+    /// Mã lô; không nêu thì lô gần hết hạn nhất đi trước.
+    pub lot: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TransferInput {
+    pub from_warehouse_id: Uuid,
+    pub to_warehouse_id: Uuid,
+    pub reference: Option<String>,
+    pub note: Option<String>,
+    pub lines: Vec<TransferLineInput>,
+}
+
+/// Số thật nhận được của một dòng phiếu; dòng không nêu là nhận đủ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReceivedLine {
+    pub line_id: Uuid,
+    pub received: i64,
+}
+
+/// Phiếu nhìn từ phía nào.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Direction {
+    /// Hàng tới kho mình.
+    Incoming,
+    /// Hàng rời kho mình.
+    Outgoing,
+}
+
+fn check(input: TransferInput) -> Result<(TransferInput, Vec<Option<LotInput>>), Error> {
+    let mut problems = Vec::new();
+    let reference = text("reference", input.reference, REFERENCE_MAX, &mut problems);
+    let note = text("note", input.note, NOTE_MAX, &mut problems);
+    if input.from_warehouse_id == input.to_warehouse_id {
+        problems.push(FieldError::new(
+            "to_warehouse_id",
+            "same",
+            "must be another warehouse than the one the goods leave",
+        ));
+    }
+    check_line_count(input.lines.len(), &mut problems);
+    let mut lots = Vec::new();
+    for (at, line) in input.lines.iter().enumerate() {
+        check_quantity(format!("lines.{at}.quantity"), line.quantity, &mut problems);
+        let lot = line.lot.clone().map(|code| LotInput { code, ..LotInput::default() });
+        lots.push(check_lot(&format!("lines.{at}.lot"), lot, &mut problems));
+    }
+    refuse(problems)?;
+    Ok((TransferInput { reference, note, ..input }, lots))
+}
+
+/// Các dòng của những phiếu `ids`, theo ID.
+pub(crate) async fn lines_of(
+    read: &TenantLatest<'_>,
+    ids: impl IntoIterator<Item = Uuid>,
+) -> Result<HashMap<Uuid, Vec<TransferLine>>, Error> {
+    let find = read.find::<TransferLine>().filter(TransferLine::TRANSFER_ID.is_in(ids));
+    let mut lines: HashMap<Uuid, Vec<TransferLine>> = HashMap::new();
+    for line in find.order_asc(TransferLine::ID).all().await? {
+        lines.entry(line.transfer_id).or_default().push(line);
+    }
+    Ok(lines)
+}
+
+impl InventoryService {
+    pub(crate) async fn list_transfers(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        direction: Direction,
+        status: Option<&str>,
+        page: &PageRequest,
+    ) -> Result<Page<Transfer>, Error> {
+        let no_owner: Option<Col<Transfer, Uuid>> = None;
+        let unit = match direction {
+            Direction::Incoming => Transfer::TO_ORG_ID,
+            Direction::Outgoing => Transfer::ORG_ID,
+        };
+        let allowed = principal.scope(&INVENTORY_READ, unit, no_owner)?;
+        let read = tenant.db().read();
+        let mut find = read.find::<Transfer>().filter(allowed);
+        if let Some(status) = status {
+            find = find.filter(Transfer::STATUS.eq(status.to_owned()));
+        }
+        find.page(Transfer::ID, page).await
+    }
+
+    /// Phiếu `id`: người đọc được một trong hai kho thì đọc được phiếu.
+    pub(crate) async fn get_transfer(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<Transfer, Error> {
+        let read = tenant.db().read_latest();
+        let find = read.find::<Transfer>().filter(Transfer::ID.eq(id));
+        let row = find.one().await?.ok_or_else(|| transfer_not_found(id))?;
+        if !scope::allows(principal, &read, &INVENTORY_READ, row.org_id).await? {
+            let hidden = || transfer_not_found(id);
+            scope::read(principal, &read, &INVENTORY_READ, row.to_org_id, hidden).await?;
+        }
+        Ok(row)
+    }
+
+    /// Gửi hàng đi: trừ ở kho đi ngay.
+    pub(crate) async fn send_transfer(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        input: TransferInput,
+    ) -> Result<Transfer, Error> {
+        let (input, lots) = check(input)?;
+        let goods = self.goods(tenant, input.lines.iter().map(|line| line.variant_id)).await?;
+        let from_org = self
+            .unit_of_house(tenant, principal, &INVENTORY_WRITE, input.from_warehouse_id)
+            .await?;
+        let read = tenant.db().read_latest();
+        let to = input.to_warehouse_id;
+        let find = read.find::<Warehouse>().filter(Warehouse::ID.eq(to));
+        let house = find.one().await?.ok_or_else(|| warehouse_not_found(to))?;
+        destination(&read, tenant, principal, from_org, &house).await?;
+        // Kho đến phải thấy được hàng: không thì hàng tới nơi mà không ai ở đó bán hay đếm được.
+        goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, house.org_id).await?;
+        let who = Who::of(principal);
+        let (input, lots, who) = (&input, &lots, &who);
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let from =
+                house_for(&transaction, principal, &INVENTORY_WRITE, input.from_warehouse_id)
+                    .await?;
+            let to = input.to_warehouse_id;
+            let find = transaction.find::<Warehouse>().filter(Warehouse::ID.eq(to));
+            let to = find.for_share().one().await?.ok_or_else(|| warehouse_not_found(to))?;
+            destination(&transaction, tenant, principal, from.org_id, &to).await?;
+            let now = Timestamp::now();
+            let row = Transfer {
+                id: Uuid::now_v7(),
+                tenant_id: TenantKey::new(tenant.id()),
+                org_id: from.org_id,
+                from_warehouse_id: from.id,
+                to_warehouse_id: to.id,
+                to_org_id: to.org_id,
+                status: transfer_status::IN_TRANSIT.to_owned(),
+                reference: input.reference.clone(),
+                note: input.note.clone(),
+                created_by: who.user_id,
+                created_by_kind: who.kind.clone(),
+                sent_at: now,
+                closed_at: None,
+                closed_by: None,
+                updated_at: now,
+            };
+            let variants = input.lines.iter().map(|line| line.variant_id).collect();
+            let houses = std::slice::from_ref(&from);
+            let mut book =
+                Book::open(&transaction, tenant, &self.outbox, who, houses, &variants, |_| false)
+                    .await?;
+            let paper = paper(kind::TRANSFER_OUT, reason::TRANSFER, &row);
+            let mut gone: BTreeMap<(Uuid, Uuid), i64> = BTreeMap::new();
+            for (line, lot) in input.lines.iter().zip(lots) {
+                let slot = Slot { variant_id: line.variant_id, warehouse_id: from.id };
+                let lot_id = outgoing(&book, slot, lot.as_ref())?;
+                for (lot_id, part) in book.take(slot, lot_id, line.quantity, false, &paper)? {
+                    *gone.entry((line.variant_id, lot_id)).or_default() += part;
+                }
+            }
+            let mut lines = Vec::new();
+            for ((variant_id, lot_id), quantity) in gone {
+                let slot = Slot { variant_id, warehouse_id: from.id };
+                let lot = book.lot(slot, lot_id);
+                let lot = lot.ok_or_else(|| Error::internal("a lot that was sent vanished"))?;
+                lines.push(TransferLine {
+                    id: Uuid::now_v7(),
+                    tenant_id: row.tenant_id,
+                    transfer_id: row.id,
+                    to_warehouse_id: to.id,
+                    variant_id,
+                    lot_id,
+                    lot_code: lot.code.clone(),
+                    manufactured_on: lot.manufactured_on,
+                    expires_on: lot.expires_on,
+                    quantity,
+                    received: None,
+                    open: true,
+                });
+            }
+            transaction.insert(row.clone()).exec().await?;
+            transaction.insert_many(lines).exec().await?;
+            let change = Change::created(TransferSnapshot::of(&row));
+            self.transfer_event(&transaction, tenant, who, &row, change).await?;
+            book.close().await?;
+            transaction.commit().await?;
+            Ok(row)
+        };
+        tenant.db().write_with_retry(work).await
+    }
+
+    /// Nhận hàng vào kho đến. Dòng nhận thiếu thì phần thiếu ghi ở phiếu; không nhận nhiều hơn số đã gửi.
+    pub(crate) async fn receive_transfer(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+        received: Vec<ReceivedLine>,
+        expected: Option<Timestamp>,
+    ) -> Result<Transfer, Error> {
+        let who = Who::of(principal);
+        let (received, who) = (&received, &who);
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let (row, lines) = self.transfer_to_close(&transaction, principal, id, true).await?;
+            unchanged(expected, row.updated_at)?;
+            let counted = counted(&lines, received)?;
+            let find = transaction.find::<Warehouse>();
+            let house = find.filter(Warehouse::ID.eq(row.to_warehouse_id)).for_share().one();
+            let house = house.await?.ok_or_else(|| warehouse_not_found(row.to_warehouse_id))?;
+            let variants: BTreeSet<Uuid> = lines.iter().map(|line| line.variant_id).collect();
+            let houses = std::slice::from_ref(&house);
+            let mut book =
+                Book::open(&transaction, tenant, &self.outbox, who, houses, &variants, |_| true)
+                    .await?;
+            let paper = paper(kind::TRANSFER_IN, reason::TRANSFER, &row);
+            for line in &lines {
+                let quantity = counted.get(&line.id).copied().unwrap_or(line.quantity);
+                if quantity > 0 {
+                    let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };
+                    let facts = LotFacts {
+                        code: line.lot_code.clone(),
+                        manufactured_on: line.manufactured_on,
+                        expires_on: line.expires_on,
+                    };
+                    let lot_id = book.lot_for(slot, &facts)?;
+                    book.apply(slot, lot_id, Delta::on_hand(quantity), &paper, None)?;
+                }
+                let update = transaction
+                    .update::<TransferLine>()
+                    .set(TransferLine::RECEIVED, Some(quantity))
+                    .set(TransferLine::OPEN, false);
+                update.filter(TransferLine::ID.eq(line.id)).exec().await?;
+            }
+            let row = self
+                .close_transfer(&transaction, tenant, who, row, transfer_status::RECEIVED)
+                .await?;
+            book.close().await?;
+            transaction.commit().await?;
+            Ok(row)
+        };
+        tenant.db().write_with_retry(work).await
+    }
+
+    /// Huỷ phiếu đang đi đường: mọi thứ về đúng lô ở kho đi.
+    pub(crate) async fn cancel_transfer(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+        expected: Option<Timestamp>,
+    ) -> Result<Transfer, Error> {
+        let who = Who::of(principal);
+        let who = &who;
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let (row, lines) = self.transfer_to_close(&transaction, principal, id, false).await?;
+            unchanged(expected, row.updated_at)?;
+            let find = transaction.find::<Warehouse>();
+            let house = find.filter(Warehouse::ID.eq(row.from_warehouse_id)).for_share().one();
+            let house = house.await?.ok_or_else(|| warehouse_not_found(row.from_warehouse_id))?;
+            let variants: BTreeSet<Uuid> = lines.iter().map(|line| line.variant_id).collect();
+            let houses = std::slice::from_ref(&house);
+            let mut book =
+                Book::open(&transaction, tenant, &self.outbox, who, houses, &variants, |_| false)
+                    .await?;
+            let paper = paper(kind::TRANSFER_IN, reason::TRANSFER_CANCELLED, &row);
+            for line in &lines {
+                let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };
+                book.apply(slot, line.lot_id, Delta::on_hand(line.quantity), &paper, None)?;
+            }
+            let update = transaction.update::<TransferLine>().set(TransferLine::OPEN, false);
+            update.filter(TransferLine::TRANSFER_ID.eq(row.id)).exec().await?;
+            let row = self
+                .close_transfer(&transaction, tenant, who, row, transfer_status::CANCELLED)
+                .await?;
+            book.close().await?;
+            transaction.commit().await?;
+            Ok(row)
+        };
+        tenant.db().write_with_retry(work).await
+    }
+
+    /// Phiếu đang đi đường, đã khoá, kèm dòng của nó. Nhận cần quyền ở kho đến, huỷ cần quyền ở kho đi; người đọc được một trong hai kho thì
+    /// thấy phiếu có thật.
+    async fn transfer_to_close(
+        &self,
+        transaction: &TenantTx,
+        principal: &Principal,
+        id: Uuid,
+        receiving: bool,
+    ) -> Result<(Transfer, Vec<TransferLine>), Error> {
+        let find = transaction.find::<Transfer>().filter(Transfer::ID.eq(id));
+        let row = find.for_update().one().await?.ok_or_else(|| transfer_not_found(id))?;
+        let unit = if receiving { row.to_org_id } else { row.org_id };
+        let target = scope::target(unit);
+        if let Err(error) = principal.require_write_at(transaction, &INVENTORY_WRITE, target).await
+        {
+            let seen = scope::allows(principal, transaction, &INVENTORY_READ, row.org_id).await?
+                || scope::allows(principal, transaction, &INVENTORY_READ, row.to_org_id).await?;
+            let hide = scope::is_scope_error(&error) && !seen;
+            return Err(if hide { transfer_not_found(id) } else { error });
+        }
+        if row.status != transfer_status::IN_TRANSIT {
+            return Err(Error::conflict(
+                "inventory.transfer_closed",
+                "The transfer is over: it is `{status}`.",
+            )
+            .with_param("status", &row.status));
+        }
+        let find = transaction.find::<TransferLine>().filter(TransferLine::TRANSFER_ID.eq(id));
+        Ok((row, find.order_asc(TransferLine::ID).all().await?))
+    }
+
+    async fn close_transfer(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        who: &Who,
+        before: Transfer,
+        status: &str,
+    ) -> Result<Transfer, Error> {
+        let after = Transfer {
+            status: status.to_owned(),
+            closed_at: Some(Timestamp::now()),
+            closed_by: who.user_id,
+            updated_at: next_version(before.updated_at),
+            ..before.clone()
+        };
+        let update = transaction
+            .update::<Transfer>()
+            .set(Transfer::STATUS, after.status.clone())
+            .set(Transfer::CLOSED_AT, after.closed_at)
+            .set(Transfer::CLOSED_BY, after.closed_by)
+            .set(Transfer::UPDATED_AT, after.updated_at);
+        update.filter(Transfer::ID.eq(after.id)).exec().await?;
+        let change = Change::updated(TransferSnapshot::of(&before), TransferSnapshot::of(&after));
+        self.transfer_event(transaction, tenant, who, &after, change).await?;
+        Ok(after)
+    }
+
+    async fn transfer_event(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        who: &Who,
+        row: &Transfer,
+        change: Change<TransferSnapshot>,
+    ) -> Result<(), Error> {
+        let subject = Some(format!("inventory.transfer:{}", row.id));
+        self.outbox.record(transaction, tenant, who.actor, subject, &TransferChanged(change)).await
+    }
+}
+
+/// Kho đến phải đang bật, và người gửi đọc được nó hay nó ở nút trên của kho đi (`list_transfer_destinations`). Còn lại như không có.
+async fn destination<D: Executor>(
+    db: &D,
+    tenant: &TenantContext,
+    principal: &Principal,
+    from_org: Uuid,
+    house: &Warehouse,
+) -> Result<(), Error> {
+    let above = scope::chain(db, tenant, from_org).await?;
+    if !above.contains(&house.org_id)
+        && !scope::allows(principal, db, &INVENTORY_READ, house.org_id).await?
+    {
+        return Err(warehouse_not_found(house.id));
+    }
+    if !house.active {
+        return Err(Error::conflict(
+            "inventory.warehouse_off",
+            "The warehouse `{code}` is turned off, so nothing can be sent to it.",
+        )
+        .with_param("code", &house.code));
+    }
+    Ok(())
+}
+
+fn counted(lines: &[TransferLine], received: &[ReceivedLine]) -> Result<HashMap<Uuid, i64>, Error> {
+    let mut problems = Vec::new();
+    let mut counted = HashMap::new();
+    for (at, one) in received.iter().enumerate() {
+        let sent = lines.iter().find(|line| line.id == one.line_id).map(|line| line.quantity);
+        let field = format!("lines.{at}");
+        match sent {
+            None => problems.push(FieldError::new(
+                format!("{field}.line_id"),
+                "not_found",
+                "must be a line of this transfer",
+            )),
+            Some(sent) if !(0..=sent).contains(&one.received) => problems.push(
+                FieldError::new(
+                    format!("{field}.received"),
+                    "range",
+                    "must be between 0 and the {sent} that were sent",
+                )
+                .with_param("sent", sent),
+            ),
+            Some(_) if counted.insert(one.line_id, one.received).is_some() => {
+                problems.push(FieldError::new(
+                    format!("{field}.line_id"),
+                    "repeated",
+                    "must be named once",
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    refuse(problems)?;
+    Ok(counted)
+}
+
+fn paper(kind: &'static str, reason: &str, row: &Transfer) -> Paper {
+    Paper { kind, reason: reason.to_owned(), reference: row.reference.clone(), source_id: row.id }
+}

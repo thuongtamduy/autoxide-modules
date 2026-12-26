@@ -1,0 +1,178 @@
+//! Kiểm kê: chênh lệch so với số sổ lúc đếm, hàng bán ra trong lúc đếm không bị tính là mất, hàng của đơn không mất lặng lẽ.
+
+use super::*;
+
+async fn start(app: &TestApp, house: &str) -> String {
+    let count = ok(
+        app,
+        "ada",
+        "POST",
+        "/counts",
+        Some(json!({"warehouse_id": house, "reference": "KK-1"})),
+    )
+    .await;
+    format!("/counts/{}", id(&count))
+}
+
+fn counted(lines: &[(&str, i64)]) -> Option<Value> {
+    let lines: Vec<Value> = lines
+        .iter()
+        .map(|(variant, counted)| json!({"variant_id": variant, "counted": counted}))
+        .collect();
+    Some(json!({"lines": lines}))
+}
+
+#[tokio::test]
+async fn chenh_lech_tinh_theo_luc_dem() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let house = warehouse(&app, "K1", json!({})).await;
+        let (pan, lid, pot) =
+            (goods(&app, "CHAO").await, goods(&app, "VUNG").await, goods(&app, "NOI").await);
+        post(&app, receipt(&house, &pan, 10)).await;
+        post(&app, receipt(&house, &lid, 4)).await;
+        let own = start(&app, &house).await;
+        refused(
+            &app,
+            "ada",
+            "POST",
+            &format!("{own}/post"),
+            Some(json!({})),
+            (409, "inventory.count_empty"),
+        )
+        .await;
+        refused(
+            &app,
+            "kim",
+            "PUT",
+            &format!("{own}/lines"),
+            counted(&[(&pan, 9)]),
+            (403, "permission_denied"),
+        )
+        .await;
+        ok(&app, "ada", "PUT", &format!("{own}/lines"), counted(&[(&pan, 3), (&lid, 4)])).await;
+        // Đếm lại thì thay; thấy cả thứ chưa có trong sổ.
+        let row =
+            ok(&app, "ada", "PUT", &format!("{own}/lines"), counted(&[(&pan, 9), (&pot, 2)])).await;
+        // Bán 3 cái và nhập 5 cái giữa lúc đếm và lúc chốt.
+        hold(&app, "orders:1", &[of(&pan, 3)]).await;
+        orders(&app).commit(&app.default_tenant(), Actor::system(), "orders:1").await.unwrap();
+        post(&app, receipt(&house, &pan, 5)).await;
+        let (_, page) =
+            call(&app, "ada", "GET", &format!("/inventory{own}/lines?order=asc"), "*", None).await;
+        let lines = page["data"].as_array().unwrap().iter();
+        let lines: Vec<(&str, i64)> = lines
+            .map(|line| {
+                (line["goods"]["sku"].as_str().unwrap(), line["difference"].as_i64().unwrap())
+            })
+            .collect();
+        assert_eq!(lines, [("CHAO", -1), ("VUNG", 0), ("NOI", 2)]);
+        let version = row["version"].as_str().unwrap();
+        let (status, posted) =
+            call(&app, "ada", "POST", &format!("/inventory{own}/post"), version, Some(json!({})))
+                .await;
+        assert!(status.is_success(), "{posted}");
+        assert_eq!(posted["data"]["status"], "posted");
+        assert_eq!(numbers(&app, &house, &pan).await, (11, 0, 11));
+        assert_eq!(numbers(&app, &house, &pot).await, (2, 0, 2));
+        let (_, page) =
+            call(&app, "ada", "GET", "/inventory/ledger?kind=count&count=true", "*", None).await;
+        // Dòng khớp thì không sinh dòng sổ.
+        assert_eq!(
+            (&page["pagination"]["total"], &page["data"][0]["reference"]),
+            (&json!(2), &json!("KK-1"))
+        );
+        for (method, uri, body) in [
+            ("POST", format!("{own}/post"), Some(json!({}))),
+            ("PUT", format!("{own}/lines"), counted(&[(&pan, 1)])),
+            ("POST", format!("{own}/cancel"), None),
+        ] {
+            refused(&app, "ada", method, &uri, body, (409, "inventory.count_closed")).await;
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn hang_cua_don_va_lo() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let house = warehouse(&app, "K1", json!({})).await;
+        let (pan, milk) = (goods(&app, "CHAO").await, milk(&app, "SUA").await);
+        post(&app, receipt(&house, &pan, 5)).await;
+        hold(&app, "orders:1", &[of(&pan, 4)]).await;
+        let own = start(&app, &house).await;
+        ok(&app, "ada", "PUT", &format!("{own}/lines"), counted(&[(&pan, 2)])).await;
+        refused(
+            &app,
+            "ada",
+            "POST",
+            &format!("{own}/post"),
+            Some(json!({})),
+            (409, "inventory.held_for_orders"),
+        )
+        .await;
+        assert_eq!(numbers(&app, &house, &pan).await, (5, 4, 1));
+        ok(&app, "ada", "POST", &format!("{own}/post"), Some(json!({"take_held": true}))).await;
+        assert_eq!(numbers(&app, &house, &pan).await, (2, 4, -2));
+
+        let own = start(&app, &house).await;
+        let answer = refused(
+            &app,
+            "ada",
+            "PUT",
+            &format!("{own}/lines"),
+            counted(&[(&milk, 1)]),
+            (422, "validation_failed"),
+        )
+        .await;
+        assert_eq!(problems(&answer), ["lines.0.lot:required"]);
+        let line =
+            |lot: Value| Some(json!({"lines": [{"variant_id": milk, "counted": 3, "lot": lot}]}));
+        ok(&app, "ada", "PUT", &format!("{own}/lines"), line(json!({"code": "L1"}))).await;
+        // Lô mới phải có hạn: biết lúc chốt, không ghi gì.
+        let answer = refused(
+            &app,
+            "ada",
+            "POST",
+            &format!("{own}/post"),
+            Some(json!({})),
+            (422, "validation_failed"),
+        )
+        .await;
+        assert_eq!(problems(&answer), ["lines.0.lot.expires_on:required"]);
+        ok(
+            &app,
+            "ada",
+            "PUT",
+            &format!("{own}/lines"),
+            line(json!({"code": "l1", "expires_on": "2099-01-01"})),
+        )
+        .await;
+        ok(&app, "ada", "POST", &format!("{own}/post"), Some(json!({}))).await;
+        assert_eq!(numbers(&app, &house, &milk).await, (3, 0, 3));
+
+        // Huỷ thì không đổi gì.
+        let own = start(&app, &house).await;
+        ok(&app, "ada", "PUT", &format!("{own}/lines"), counted(&[(&pan, 100)])).await;
+        ok(&app, "ada", "POST", &format!("{own}/cancel"), None).await;
+        assert_eq!(numbers(&app, &house, &pan).await, (2, 4, -2));
+        // Một dòng nêu hai lần, số âm.
+        let own = start(&app, &house).await;
+        let answer = refused(
+            &app,
+            "ada",
+            "PUT",
+            &format!("{own}/lines"),
+            counted(&[(&pan, 1), (&pan, -1)]),
+            (422, "validation_failed"),
+        )
+        .await;
+        assert_eq!(problems(&answer), ["lines.1.counted:range", "lines.1:repeated"]);
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

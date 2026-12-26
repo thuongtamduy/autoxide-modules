@@ -50,7 +50,7 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
   Ít nhất: chọn đơn vị (`org_id`, `scope`) như tìm kiếm chung và số liệu tổng quan đã có.
 - **Vì sao chung:** module nào có nhiều dòng cũng cần xuất một phần (một chi nhánh, một trạng thái, một khoảng ngày); không thuộc ngành nào; không phụ thuộc database. Chia file bằng bộ lọc cũng là cách duy nhất
   người dùng tự làm được khi quá `AUTOXIDE_EXPORT_MAX_ROWS`, và để file không quá trần của lượt nhập.
-- **Module dùng:** `catalog` (ngay: đơn vị, trạng thái, thương hiệu, danh mục kèm danh mục con); `content` (ngay: ngôn ngữ, trạng thái, đơn vị, ngày); `engage` (sau).
+- **Module dùng:** `catalog` (ngay: đơn vị, trạng thái, thương hiệu, danh mục kèm danh mục con); `content` (ngay: ngôn ngữ, trạng thái, đơn vị, ngày); `inventory` (ngay: kho, ngày của sổ kho); `engage` (sau).
 - **Tạm thời trong module:** `catalog` giữ phần xuất của mình (`transfers/export.rs`, `files.rs`), `content` giữ `sheets/export.rs`; chuyển hẳn sang khung của core khi có bộ lọc, không chạy hai đường.
 - **Ngày ghi / báo điều phối:** 24/12/2026
 

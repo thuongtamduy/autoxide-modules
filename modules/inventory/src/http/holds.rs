@@ -1,0 +1,362 @@
+//! Endpoint giữ hàng.
+
+use std::sync::Arc;
+
+use autoxide_kernel::access::Principal;
+use autoxide_kernel::error::Error;
+use autoxide_kernel::http::{
+    Params, Path, Query, Routes, Schema, State, ValidJson, Validate, endpoint,
+};
+use autoxide_kernel::pagination::{Page, PageQuery, PageRequest};
+use autoxide_kernel::response::{Created, Data, Problem};
+use autoxide_kernel::routes;
+use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::choice;
+use crate::api::{Hold, Quantity};
+use crate::entity::hold_status;
+use crate::permissions::{INVENTORY_READ, INVENTORY_WRITE};
+use crate::service::InventoryService;
+use crate::staff_holds::{HoldFilter, StaffHold, StaffReturn};
+
+pub(super) fn routes(service: Arc<InventoryService>) -> Routes {
+    routes![list_holds, create_hold, get_hold, keep_hold, release_hold, commit_hold, return_hold]
+        .with_state(service)
+}
+
+/// How many of a variant.
+#[derive(Debug, Deserialize, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HoldLineRequest {
+    /// A bundle is held as what it contains; a service or digital goods need no stock and are skipped.
+    variant_id: Uuid,
+    #[schema(minimum = 1, example = 2)]
+    quantity: i64,
+}
+
+fn quantities(lines: Vec<HoldLineRequest>) -> Vec<Quantity> {
+    let lines = lines.into_iter();
+    lines.map(|line| Quantity { variant_id: line.variant_id, quantity: line.quantity }).collect()
+}
+
+/// Goods to hold for an order.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreateHoldRequest {
+    /// Your own key of the order, at most 96 letters, digits, `-`, `_`, `.` and `:`. The same key with the same lines answers the hold that is
+    /// there and holds nothing more.
+    #[schema(example = "pos-0041")]
+    key: String,
+    /// The unit that sells; omitted: your only unit.
+    org_id: Option<Uuid>,
+    /// 1 to 200 lines: all are held, or none.
+    #[schema(inline, min_items = 1, max_items = 200)]
+    lines: Vec<HoldLineRequest>,
+    /// When the goods are let go by themselves; omitted: never.
+    until: Option<Timestamp>,
+    /// Only from this warehouse.
+    warehouse_id: Option<Uuid>,
+    /// Whether the lines may come from several warehouses when no single one has them all. Default `true`.
+    split: Option<bool>,
+}
+
+impl From<CreateHoldRequest> for StaffHold {
+    fn from(input: CreateHoldRequest) -> Self {
+        StaffHold {
+            key: input.key,
+            org_id: input.org_id,
+            lines: quantities(input.lines),
+            until: input.until,
+            warehouse_id: input.warehouse_id,
+            split: input.split.unwrap_or(true),
+        }
+    }
+}
+
+/// Until when to hold.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct KeepHoldRequest {
+    /// A moment in the future; `null` or omitted: until the goods are let go or taken out.
+    until: Option<Timestamp>,
+}
+
+/// Goods that came back and can be sold again.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReturnHoldRequest {
+    /// Your own key of this return: the same key again changes nothing.
+    #[schema(example = "pos-0041-return-1")]
+    key: String,
+    /// Variants as in the `lines` of the hold: what a bundle contains, not the bundle.
+    #[schema(inline, min_items = 1, max_items = 200)]
+    lines: Vec<HoldLineRequest>,
+    /// Where the goods are now; omitted: the warehouse they came from.
+    warehouse_id: Option<Uuid>,
+}
+
+impl ReturnHoldRequest {
+    pub(crate) fn new(
+        key: String,
+        lines: Vec<HoldLineRequest>,
+        warehouse_id: Option<Uuid>,
+    ) -> Self {
+        ReturnHoldRequest { key, lines, warehouse_id }
+    }
+}
+
+impl From<ReturnHoldRequest> for StaffReturn {
+    fn from(input: ReturnHoldRequest) -> Self {
+        let ReturnHoldRequest { key, lines, warehouse_id } = input;
+        StaffReturn { key, lines: quantities(lines), warehouse_id }
+    }
+}
+
+/// A part of a hold, in one warehouse and lot.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct HoldLineResponse {
+    variant_id: Uuid,
+    warehouse_id: Uuid,
+    /// Number of the lot; `null`: not tracked by lot, or sold before it arrived.
+    lot: Option<String>,
+    quantity: i64,
+    /// How many of them came back after they went out.
+    returned: i64,
+}
+
+/// Goods held for an order.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct HoldResponse {
+    id: Uuid,
+    /// Who holds and for what: `api:<your key>`, or `<module>:<id>` for an order of this system.
+    #[schema(example = "api:pos-0041")]
+    key: String,
+    /// The unit that sells.
+    org_id: Uuid,
+    /// `held`, `committed` (the goods left), `released` or `expired`.
+    status: String,
+    until: Option<Timestamp>,
+    lines: Vec<HoldLineResponse>,
+}
+
+impl From<Hold> for HoldResponse {
+    fn from(hold: Hold) -> Self {
+        let lines = hold.lines.into_iter().map(|line| HoldLineResponse {
+            variant_id: line.variant_id,
+            warehouse_id: line.warehouse_id,
+            lot: line.lot,
+            quantity: line.quantity,
+            returned: line.returned,
+        });
+        HoldResponse {
+            id: hold.id,
+            key: hold.key,
+            org_id: hold.org_id,
+            status: hold.status.as_str().to_owned(),
+            until: hold.until,
+            lines: lines.collect(),
+        }
+    }
+}
+
+/// Which holds to list.
+#[derive(Debug, Deserialize, Params)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct HoldListQuery {
+    /// `held`, `committed`, `released` or `expired`.
+    status: Option<String>,
+    /// Exactly this key, prefix included: `api:pos-0041`.
+    key: Option<String>,
+}
+
+pub(crate) fn hold_filter(
+    status: Option<String>,
+    key: Option<String>,
+) -> Result<HoldFilter, Error> {
+    Ok(HoldFilter { status: choice("status", status, &hold_status::ALL)?, key })
+}
+
+/// List goods held for orders.
+///
+/// Requires `inventory.read` at the unit that sells. Newest first unless `order=asc`.
+#[endpoint(
+    get,
+    path = "/holds",
+    permission = "inventory.read",
+    params(HoldListQuery, PageQuery),
+    responses(
+        (status = 200, description = "One page of holds.", body = Page<HoldResponse>),
+        (status = 422, description = "A paging or filter parameter is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn list_holds(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Query(filter): Query<HoldListQuery>,
+    Query(page): Query<PageQuery>,
+) -> Result<Page<HoldResponse>, Error> {
+    principal.may_attempt(&INVENTORY_READ)?;
+    let request = PageRequest::try_from(page)?;
+    let filter = hold_filter(filter.status, filter.key)?;
+    let page = service.list_holds(&tenant, &principal, &filter, &request).await?;
+    Ok(page.map(Into::into))
+}
+
+/// Hold goods for an order.
+///
+/// Requires `inventory.write` at the unit that sells. For a till or a shop system of your own: orders of this system hold their goods by
+/// themselves. One warehouse is preferred when it has everything, by `priority`; the lot that expires first goes first.
+#[endpoint(
+    post,
+    path = "/holds",
+    permission = "inventory.write",
+    request_body = CreateHoldRequest,
+    responses(
+        (status = 201, description = "Held, now or by an earlier call with the same key: look at `status`.", body = Data<HoldResponse>),
+        (status = 404, description = "No variant (`inventory.variant_not_found`), or no warehouse that serves the unit (`inventory.warehouse_not_found`), like that.", body = Problem),
+        (status = 409, description = "Not enough stock: nothing is held, `errors` has an entry for each variant that is short (`inventory.not_enough_stock`). The key holds other goods (`inventory.hold_key_reused`), or held these and was let go or ran out (`inventory.hold_closed`). A bundle contains nothing (`inventory.bundle_empty`).", body = Problem),
+        (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn create_hold(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    ValidJson(input): ValidJson<CreateHoldRequest>,
+) -> Result<Created<HoldResponse>, Error> {
+    principal.may_attempt(&INVENTORY_WRITE)?;
+    let hold = service.create_staff_hold(&tenant, &principal, input.into()).await?;
+    Ok(Created::new(format!("/inventory/holds/{}", hold.id), hold.into()))
+}
+
+/// Get a hold.
+///
+/// Requires `inventory.read` at the unit that sells.
+#[endpoint(
+    get,
+    path = "/holds/{id}",
+    permission = "inventory.read",
+    params(("id" = Uuid, Path, description = "Id of the hold.")),
+    responses(
+        (status = 200, description = "The hold.", body = Data<HoldResponse>),
+        (status = 404, description = "No hold with this id; code `inventory.hold_not_found`.", body = Problem),
+    )
+)]
+async fn get_hold(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+) -> Result<Data<HoldResponse>, Error> {
+    principal.may_attempt(&INVENTORY_READ)?;
+    Ok(Data { data: service.get_hold(&tenant, &principal, id).await?.into() })
+}
+
+/// Change until when goods are held.
+///
+/// Requires `inventory.write` at the unit that sells. Only holds made here, not those of an order of this system.
+#[endpoint(
+    post,
+    path = "/holds/{id}/keep",
+    permission = "inventory.write",
+    params(("id" = Uuid, Path, description = "Id of the hold.")),
+    request_body = KeepHoldRequest,
+    responses(
+        (status = 200, description = "The hold.", body = Data<HoldResponse>),
+        (status = 404, description = "No hold with this id; code `inventory.hold_not_found`.", body = Problem),
+        (status = 409, description = "The hold is over (`inventory.hold_closed`) or belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
+        (status = 422, description = "The moment is not in the future; see `errors`.", body = Problem),
+    )
+)]
+async fn keep_hold(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+    ValidJson(input): ValidJson<KeepHoldRequest>,
+) -> Result<Data<HoldResponse>, Error> {
+    principal.may_attempt(&INVENTORY_WRITE)?;
+    let hold = service.keep_staff_hold(&tenant, &principal, id, input.until).await?;
+    Ok(Data { data: hold.into() })
+}
+
+/// Let held goods go.
+///
+/// Requires `inventory.write` at the unit that sells. Again: nothing more happens.
+#[endpoint(
+    post,
+    path = "/holds/{id}/release",
+    permission = "inventory.write",
+    params(("id" = Uuid, Path, description = "Id of the hold.")),
+    responses(
+        (status = 200, description = "The hold.", body = Data<HoldResponse>),
+        (status = 404, description = "No hold with this id; code `inventory.hold_not_found`.", body = Problem),
+        (status = 409, description = "The goods already left (`inventory.hold_committed`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
+    )
+)]
+async fn release_hold(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+) -> Result<Data<HoldResponse>, Error> {
+    principal.may_attempt(&INVENTORY_WRITE)?;
+    Ok(Data { data: service.release_staff_hold(&tenant, &principal, id).await?.into() })
+}
+
+/// Take held goods out of the warehouse.
+///
+/// Requires `inventory.write` at the unit that sells. When the goods are handed over. Again: nothing more happens.
+#[endpoint(
+    post,
+    path = "/holds/{id}/commit",
+    permission = "inventory.write",
+    params(("id" = Uuid, Path, description = "Id of the hold.")),
+    responses(
+        (status = 200, description = "The hold, with the lots that really went out.", body = Data<HoldResponse>),
+        (status = 404, description = "No hold with this id; code `inventory.hold_not_found`.", body = Problem),
+        (status = 409, description = "The hold was let go (`inventory.hold_closed`), the goods are not in the warehouse yet or any more (`inventory.goods_not_here`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
+    )
+)]
+async fn commit_hold(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+) -> Result<Data<HoldResponse>, Error> {
+    principal.may_attempt(&INVENTORY_WRITE)?;
+    Ok(Data { data: service.commit_staff_hold(&tenant, &principal, id).await?.into() })
+}
+
+/// Take back goods that went out.
+///
+/// Requires `inventory.write` at the unit that sells, and at the warehouse named. Only goods that can be sold again: they return to the lots
+/// they came from.
+#[endpoint(
+    post,
+    path = "/holds/{id}/returns",
+    permission = "inventory.write",
+    params(("id" = Uuid, Path, description = "Id of the hold.")),
+    request_body = ReturnHoldRequest,
+    responses(
+        (status = 200, description = "The hold, with how many came back.", body = Data<HoldResponse>),
+        (status = 404, description = "No hold (`inventory.hold_not_found`) or warehouse (`inventory.warehouse_not_found`) with this id.", body = Problem),
+        (status = 409, description = "The goods never left (`inventory.hold_not_committed`), more comes back than went out (`inventory.returned_too_much`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
+        (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn return_hold(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+    ValidJson(input): ValidJson<ReturnHoldRequest>,
+) -> Result<Data<HoldResponse>, Error> {
+    principal.may_attempt(&INVENTORY_WRITE)?;
+    let hold = service.return_staff_hold(&tenant, &principal, id, input.into()).await?;
+    Ok(Data { data: hold.into() })
+}

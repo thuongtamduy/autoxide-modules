@@ -1,0 +1,86 @@
+//! Lỗi dùng ở nhiều chỗ của module. Mã nào cũng có bản dịch ở `locales/vi.json` và một mục ở `ERRORS.md`.
+
+use autoxide_kernel::error::{Error, FieldError};
+use uuid::Uuid;
+
+pub(crate) fn warehouse_not_found(id: Uuid) -> Error {
+    Error::not_found("inventory.warehouse_not_found", "There is no warehouse `{id}`.")
+        .with_param("id", id)
+}
+
+pub(crate) fn variant_not_found(id: Uuid) -> Error {
+    Error::not_found("inventory.variant_not_found", "There is no variant `{id}`.")
+        .with_param("id", id)
+}
+
+pub(crate) fn hold_not_found() -> Error {
+    Error::not_found("inventory.hold_not_found", "There is no such hold.")
+}
+
+pub(crate) fn transfer_not_found(id: Uuid) -> Error {
+    Error::not_found("inventory.transfer_not_found", "There is no transfer `{id}`.")
+        .with_param("id", id)
+}
+
+pub(crate) fn count_not_found(id: Uuid) -> Error {
+    Error::not_found("inventory.count_not_found", "There is no stock count `{id}`.")
+        .with_param("id", id)
+}
+
+/// Không đủ hàng bán được.
+pub(crate) fn not_enough(variant_id: Uuid, requested: i64, available: i64) -> Error {
+    Error::conflict(
+        "inventory.not_enough_stock",
+        "Not enough stock of the variant `{variant_id}`: {requested} asked for, {available} can be sold.",
+    )
+    .with_param("variant_id", variant_id)
+    .with_param("requested", requested)
+    .with_param("available", available.max(0))
+}
+
+/// Lấy ra nhiều hơn số đang nằm trong kho (hay trong lô).
+pub(crate) fn not_on_hand(variant_id: Uuid) -> Error {
+    Error::conflict(
+        "inventory.not_on_hand",
+        "There is less of the variant `{variant_id}` in the warehouse than this takes out.",
+    )
+    .with_param("variant_id", variant_id)
+}
+
+/// Lấy vào hàng đang giữ cho đơn mà không nói rõ.
+pub(crate) fn held_for_orders(variant_id: Uuid) -> Error {
+    Error::conflict(
+        "inventory.held_for_orders",
+        "This takes goods of the variant `{variant_id}` that are held for orders. Send `take_held: true` to do it anyway; those orders \
+         will then lack goods.",
+    )
+    .with_param("variant_id", variant_id)
+}
+
+pub(crate) fn too_large() -> Error {
+    Error::conflict(
+        "inventory.quantity_too_large",
+        "The stock would become larger than this system counts.",
+    )
+}
+
+pub(crate) fn refuse(problems: Vec<FieldError>) -> Result<(), Error> {
+    if problems.is_empty() { Ok(()) } else { Err(Error::validation(problems)) }
+}
+
+/// Chữ tự do tuỳ chọn: bỏ khoảng trắng thừa, rỗng là không có; quá dài thì lỗi ở `field`.
+pub(crate) fn text(
+    field: &str,
+    raw: Option<String>,
+    max: usize,
+    problems: &mut Vec<FieldError>,
+) -> Option<String> {
+    let text = raw.map(|raw| raw.trim().to_owned()).filter(|text| !text.is_empty())?;
+    if text.chars().count() > max || text.contains('\0') {
+        problems.push(
+            FieldError::new(field, "length", "must be at most {max} characters")
+                .with_param("max", max),
+        );
+    }
+    Some(text)
+}

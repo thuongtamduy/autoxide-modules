@@ -50,7 +50,7 @@ Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. B�
 - Thứ tìm được có một cột khoá tìm (`search_text`, `search_key` hay `search_folded`) (`word_key` của core) ghi cùng câu với tên, và chỉ mục chữ (`create_text_index`): gõ không dấu, đầu từ, khác thứ tự đều ra, như nhau trên hai database.
 - Mỗi số một câu đếm trên index: core cho mọi nguồn của một lần hỏi chung 300 ms.
 - `screen` là khoá màn của trang quản trị. Module không khai menu điều hướng (giao diện là repo riêng), nên giao diện phải có các màn: `menus.menus`; `engage.forms`, `engage.form_submissions`, `engage.comments`,
-  `engage.newsletter_lists`, `engage.newsletter_campaigns`, `engage.newsletter_subscribers`; `moderation.items`.
+  `engage.newsletter_lists`, `engage.newsletter_campaigns`, `engage.newsletter_subscribers`; `inventory.warehouses`, `inventory.stock`, `inventory.lots`; `moderation.items`.
 
 **Thông báo dựng sẵn của core (từ 0.7.0) không trùng với module** (đối chiếu 25/12/2026): lượt nhập / xuất qua khung của core đã có `notifications.import_finished`, `notifications.export_finished` (và `_failed`) gửi người bấm, nên `catalog` và
 `moderation` không tự báo hai việc đó. `engage.campaigns_stopped` giữ dù máy chủ thư hỏng thì core cũng báo (`notifications.mail_server_failing`): tin của core cho người giữ cấu hình, để sửa máy chủ; tin của `engage` cho người gửi bản tin, để gửi tiếp hay huỷ đợt.
@@ -58,7 +58,7 @@ Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. B�
 **Lệnh qua MCP trong nhật ký:** event ghi bằng `Actor::from`, nên lệnh một người gửi qua MCP giữ loại người dùng và mang dấu `details.access.via: "mcp"`. Sổ riêng của module (`restricted_by_kind`, `creator_kind`, sổ bình luận) vẫn ghi `agent` (`modules_common::caller::kind`).
 Hai bên khác nhau có chủ đích: nhật ký tách danh tính với kênh gọi, sổ của module chỉ có một cột.
 
-**Tool MCP nhận `version`** khi endpoint cùng việc nhận `If-Match`, và chờ người duyệt khi endpoint chờ duyệt: `server/tests/mcp.rs` kiểm cả năm module, vì `cargo autoxide check` không chạy luật này cho module ngoài repo core.
+**Tool MCP nhận `version`** khi endpoint cùng việc nhận `If-Match`, và chờ người duyệt khi endpoint chờ duyệt: `server/tests/mcp.rs` kiểm mọi module, vì `cargo autoxide check` không chạy luật này cho module ngoài repo core.
 
 **Nhập file có hai cách, chọn theo cỡ:** `catalog` dùng khung nhập của core (`autoxide_kernel::imports`: chạy nền, tới 100.000 dòng); `moderation`, `content`, `engage` nhận CSV ngay trong request (`modules_common::csv`): vài nghìn dòng, trả kết quả và lỗi `lines.<dòng>.<cột>` ngay.
 Khung của core đã ổn định; ba module đó chuyển sang khi có file quá trần hiện nay. (điều phối quyết, 24/12/2026)
@@ -185,6 +185,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 | Lệnh chặn người bình luận, địa chỉ không gửi bản tin ở nút trên | Chép sang hết: tách không gỡ lệnh chặn nào. Bản chép của địa chỉ không gửi chỉ giữ HMAC (nhận ra địa chỉ khi gặp lại, không đọc ra được) |
 | Ảnh | Theo bài, tác giả, banner, chuyên mục, menu giữ nó. Hai bên cùng dùng thì mỗi bên một bản. Địa chỉ đã phát ra vẫn mở được; ảnh đang bị đóng vẫn đóng |
 | Hàng hoá của nhánh (`catalog`): sản phẩm, biến thể, giá niêm yết, giá đặt riêng, sổ giá, combo, gợi ý, bộ sưu tập, giấy tờ, địa chỉ cũ | Đi. Bảng giá theo giờ và khoá tìm tính lại ở khách mới |
+| Kho của nhánh (`inventory`): số tồn, lô, sổ kho, phiếu, hàng đang giữ | Đi theo kho. Lần giữ lấy hàng ở cả hai bên thì mỗi bên giữ phần của kho mình; phiếu đang đi đường giữa hai bên xem mục Module `inventory` |
 | Danh mục, thương hiệu, thuộc tính ở nút TRÊN | Thứ hàng của nhánh đang dùng (danh mục kèm mọi danh mục trên nó) được chép sang, từ đó mỗi bên sửa bản của mình. Còn lại ở lại |
 | Nhóm hàng theo luật, quy tắc bán ở nút trên; từ đồng nghĩa | Chép sang hết: tách không nới điều kiện bán nào |
 | Sản phẩm, bộ sưu tập, bảng giá, giấy tờ ở nút TRÊN | Ở lại. Combo của nhánh có món ở nút trên thì hết mua được tới khi thay món hay gộp về. Giấy của cơ sở cũ không dùng cho khách mới |
@@ -197,7 +198,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 
 1. Chạy thử (`--dry-run`), sửa hết xung đột và đọc cảnh báo. `taken`: nhánh khác của cùng khách đã tách vào database đó và hai bên dùng chung một ảnh
    hay tài khoản; chọn database khác.
-2. Gói dịch vụ mặc định của khách mới phải có `content`, `menus`, `engage`, `catalog`, `moderation`. Thiếu thì dữ liệu vẫn đi đúng nhưng việc đến giờ không chạy.
+2. Gói dịch vụ mặc định của khách mới phải có `content`, `menus`, `engage`, `catalog`, `inventory`, `moderation`. Thiếu thì dữ liệu vẫn đi đúng nhưng việc đến giờ không chạy.
 3. Ghi lại những thứ ở nút trên mà website của nhánh đang hiện nhờ: menu, vị trí và banner, trang chung, chuyển hướng (dòng "ở lại" trong bảng).
 4. Ghi lại tiền tố địa chỉ website của nhánh đang dùng (`GET /content/addresses?site=…`).
 5. Bài, hồ sơ tác giả, menu lưu từ trước bản này: ảnh chỉ đi theo khi đã GẮN vào bản ghi. Người có `files.manage` đăng lại bài có ảnh của người khác,
@@ -2319,3 +2320,75 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
 - FPT là công ty Việt Nam nhưng chưa thấy văn bản nào nói cổng này chạy ở Việt Nam hay Nhật: khai "chưa biết nước" nên core vẫn nhắc như chuyển ra nước ngoài, cửa hàng phải hỏi họ.
 - **Rủi ro của người vận hành, chưa kết luận:** NĐ 356 Điều 21 khoản 8 kể "dịch vụ xử lý dữ liệu cá nhân tự động dựa trên … trí tuệ nhân tạo" là dịch vụ phải có giấy chứng nhận (Điều 22). AI hiểu là không
   thuộc, vì mục đích là soát hàng hoá, dữ liệu cá nhân chỉ lẫn vào. CẦN LUẬT SƯ XEM trước khi bán rộng.
+
+## Module `inventory`
+
+Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để lại cho phần 2 ở cuối mục.
+
+### Ranh giới
+
+| Thuộc `inventory` | Thuộc module khác |
+| --- | --- |
+| Kho, số có sẵn, số đang giữ, lô và hạn dùng của từng lô, sổ kho, giữ hàng cho đơn, chuyển kho, kiểm kê, ngưỡng sắp hết | Hàng, biến thể, SKU, đơn vị, combo, cờ "theo lô / theo hạn": `catalog`. Đơn, khi nào giữ và giữ bao lâu: `orders`. Giá vốn, giá trị tồn, bút toán: `finance` |
+
+- **Chỉ giữ ID biến thể,** không foreign key, không đọc bảng của `catalog`: tên, SKU, cờ theo dõi lấy qua `catalog::api::Catalog` theo lô ID, trước khi mở transaction ghi.
+- **`catalog` không hỏi ngược `inventory`.** Website hỏi còn hàng ở `GET /inventory/public/availability` theo lô ID biến thể; muốn LỌC hay SẮP danh sách hàng theo tồn thì `catalog` nghe event
+  `inventory.stock_out`, `inventory.stock_back` và giữ cột dẫn xuất (việc của `catalog`, chưa làm).
+- **Số lượng là số nguyên đơn vị bán của biến thể** (`VariantInfo::unit`: cái, hộp). Không số lẻ: hàng bán theo cân thì biến thể khai đơn vị nhỏ (gam). `net_content` là lượng tịnh in trên nhãn, không phải đơn vị kho.
+- **Chỉ hàng `physical` có tồn.** Combo không có tồn: giữ, trừ, hỏi tồn của combo là của từng món trong nó. Hàng số, dịch vụ: bỏ qua khi giữ, luôn coi là còn.
+
+### Kho và ai bán được từ kho nào
+
+- Kho thuộc một nút của cây tổ chức (`org_id`): kho của cửa hàng ở nút cửa hàng, kho tổng ở nút trên. Kho không dời nút: sổ của nó thuộc nút cũ, lập kho mới rồi chuyển hàng.
+- **`serves`** nói nơi bán nào lấy được hàng của kho: `own_unit` (chỉ nút của nó), `units_below` (nút của nó và các nút dưới; mặc định), `everyone` (mọi nút của khách: cho website cả khách bán từ kho cửa hàng). Người của kho tự
+  mở, không nút nào tự lấy được hàng của nút khác.
+- Đơn lấy hàng theo `priority` (nhỏ trước). Ưu tiên MỘT kho đủ cả đơn; không kho nào đủ thì chia theo thứ tự (bên gọi cấm chia được). Kho tắt, kho của nút đang khoá thì không bán, nhưng vẫn nhập, trừ hàng đã giữ, chuyển đi được.
+- Xoá kho chỉ khi nó chưa có dòng sổ nào; đã có thì tắt.
+
+### Số tồn và sổ kho
+
+- **Ba tầng:** `inventory_stock` (một dòng mỗi kho × biến thể), `inventory_lot` (một dòng mỗi lô trong dòng trên; hàng không theo lô có đúng một lô mã rỗng), `inventory_entry` (sổ). Bất biến, có test so lại toàn bộ sau mỗi kịch bản: tổng dòng sổ = số của lô
+  = phần của số tồn; số thứ tự dòng sổ của một dòng tồn liền mạch từ 1; số dư ghi ở dòng cuối đúng bằng số tồn.
+- **Một cửa ghi:** chỉ `book.rs` đổi được ba bảng này, luôn cùng lúc, cùng transaction. Không có lệnh sửa, xoá dòng sổ; ghi sai thì ghi dòng ngược lại. Ngoại lệ duy nhất: người làm xoá tài khoản thì dấu tên họ trên dòng sổ được bỏ (dữ liệu cá nhân), số không đổi. Không
+  dùng trigger chặn ở database: core cần chép và xoá dòng khi tách, gộp, xoá khách.
+- **Bán được = có sẵn trong lô còn hạn − đang giữ.** Tính lúc hỏi, theo ngày Việt Nam, nên lô hết hạn lúc nửa đêm là thôi bán ngay, không chờ job.
+- **Khoá:** mọi lệnh khoá chứng từ (lần giữ, phiếu chuyển, phiếu kiểm), rồi các dòng tồn theo thứ tự ID (`FOR UPDATE` trên PostgreSQL; SQLite một transaction ghi đã giữ cả database), rồi mới đọc lô. Lúc ghi còn kiểm lại số thứ tự sổ, và cột có `CHECK … >= 0`: sai ở đâu thì
+  transaction hỏng, không có số âm.
+- **Dòng sổ:** `receipt`, `issue`, `adjustment`, `count`, `transfer_out`, `transfer_in`, `hold`, `release`, `sale`, `return`; mang lý do (mã), người làm và loại (người, agent, hệ thống), tham chiếu chứng từ ngoài (chữ tự do), ID chứng từ trong kho, đơn giá nhập nếu có. Đơn giá chỉ ghi lại cho `finance`,
+  không tính gì; chỉ người có `inventory.costs.read` thấy.
+
+### Giữ hàng
+
+- **Khoá ngoài** (`orders:<id>`) duy nhất trong khách. Gọi lại cùng khoá, cùng hàng: trả lần giữ đang có hay đã trừ, không giữ thêm. Cùng khoá mà khác hàng, hay lần giữ đã nhả, đã hết hạn: 409; bên gọi dùng khoá mới. Nhả, xác nhận gọi lại cũng ra cùng kết quả.
+- **Không bán âm:** giữ quá số bán được là 409, trừ khi biến thể ở kho đó (hay cả kho) cho đặt trước. Đặt trước làm số bán được âm, nhưng có sẵn không bao giờ âm: xác nhận trừ khi hàng chưa về là 409 `inventory.goods_not_here`.
+  Hàng vừa về thuộc về các đơn đặt trước đang chờ: đơn sau chỉ giữ được phần vượt quá số đó, phần còn lại của nó cũng là đặt trước.
+- **Chọn lô lúc giữ** theo hạn gần nhất trước (FEFO), không lấy lô hết hạn. Xác nhận trừ lấy đúng lô đã giữ; lô đó hết hạn trong lúc giữ, hay hàng đặt trước vừa về, thì chọn lại lúc trừ.
+- **Hạn giữ** do bên gọi đặt; không đặt là giữ tới khi nhả. Job theo phút nhả các lần quá hạn, mỗi lần một transaction. Xác nhận tới trước job thì vẫn được, dù quá hạn vài giây: hàng còn đang giữ cho chính nó; ai khoá trước thì thắng, bên kia thấy lần giữ đã đóng.
+- Lần giữ của module khác (`orders:…`) không nhả hay trừ tay qua REST được: chỉ module đó biết đơn đang ở đâu. REST chỉ đụng lần giữ do REST lập (`api:…`).
+- `orders` không giữ hàng trong transaction của mình được (khác module): ghi đơn kèm khoá trước, gọi giữ, rồi xác nhận; đứt giữa chừng thì gọi lại cùng khoá, hay để lần giữ tự hết hạn.
+
+### Điều chỉnh, kiểm kê, chuyển kho
+
+- Xuất, điều chỉnh giảm, kiểm kê thiếu mà chạm vào hàng đang giữ cho đơn: 409, trừ khi nói rõ `take_held: true` (hàng vỡ, mất là chuyện có thật). Khi đó số bán được âm và đơn sẽ báo thiếu lúc trừ. Có sẵn thì không bao giờ xuống dưới 0.
+- **Kiểm kê:** chênh lệch = số đếm − số sổ LÚC ĐẾM dòng đó, cộng vào số hiện tại lúc chốt: bán hàng giữa lúc đếm và lúc chốt không làm sai.
+- **Chuyển kho hai bước:** gửi là trừ ở kho đi; hàng nằm ở phiếu (đang đi đường) tới khi kho đến nhận. Nhận thiếu thì phần thiếu ghi ở phiếu, không vào kho nào. Huỷ là hàng về kho đi. "Đang tới" của một kho tính từ phiếu, không giữ số riêng.
+  Gửi được tới kho mình thấy hay kho ở nút trên (cửa hàng trả hàng về kho tổng).
+
+### Quyền
+
+Theo nút của KHO: `inventory.read`, `inventory.write` (nhập, xuất, chuyển, giữ hàng), `inventory.adjust` (điều chỉnh, kiểm kê, lấy vào hàng đang giữ), `inventory.manage` (kho, ngưỡng, đặt trước), `inventory.costs.read` (đơn giá nhập). Riêng giữ hàng tay (REST, MCP) và số bán được hỏi theo nút BÁN. Điều chỉnh tách khỏi nhập / xuất vì đó là chỗ che được mất hàng.
+
+### Hợp đồng cho module khác
+
+`inventory::api::Inventory`: `availability` (tối đa 500 biến thể, số câu truy vấn không theo số biến thể), `hold`, `keep` (đổi hạn giữ), `release`, `commit`, `take_back` (hoàn, theo lần giữ đã trừ, có khoá riêng chống trùng). Không kiểm quyền: bên gọi tự kiểm.
+Event, cùng transaction: `inventory.stock_changed` (kèm số thứ tự để bên nhận xếp đúng), `inventory.stock_low`, `inventory.stock_out`, `inventory.stock_back`, và event của kho, giữ hàng, chuyển kho, kiểm kê.
+
+### Tách, gộp khách, giao diện cần có
+
+- Kho đi theo nút của nó, cùng tồn, lô, sổ, phiếu, phần hàng đang giữ: sổ ở hai bên vẫn khớp. Lần giữ lấy hàng ở cả hai bên thì mỗi bên một bản, mỗi bản giữ phần của kho mình; đơn chỉ trừ được phần ở khách của nó, phần kia hết hạn hay nhả tay.
+  Phiếu chuyển đang đi đường giữa hai bên đi theo kho gửi và không nhận được nữa: nhận hay huỷ hết TRƯỚC khi tách; đã lỡ thì huỷ, hàng về kho gửi.
+- Trang quản trị phải có `/inventory/stock` và `/inventory/lots` (nhận `org_id`), là chỗ thông báo mở tới.
+
+### Phần 2
+
+Số serial từng chiếc; giao một phần của lần giữ, đổi hàng trong lần giữ; phiếu nhập theo đơn mua và nhà cung cấp; vị trí kệ trong kho; đề xuất nhập thêm; bắt buộc còn ít nhất N ngày hạn mới bán.

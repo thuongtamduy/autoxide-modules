@@ -1,0 +1,153 @@
+//! Module `inventory`: warehouses, stock, lots with expiry dates, the stock ledger, goods held for orders, transfers and stock counts. API
+//! only; the admin screens and the website call it.
+//!
+//! A module crate shows two things to the outside: `pub mod api` (what other modules may use) and `pub fn module()`
+//! (for the server). Everything else stays private.
+//!
+//! Đọc theo thứ tự: `entity.rs` (bảng) → `book.rs` (chỗ duy nhất ghi số tồn và sổ) → `holds.rs`, `movements.rs`, `transfers.rs`, `counts.rs` (các
+//! lệnh dùng nó) → `availability.rs` (bán được bao nhiêu).
+
+pub mod api;
+mod availability;
+mod book;
+mod counts;
+mod daily;
+mod entity;
+mod errors;
+mod events;
+mod expiry;
+mod files;
+mod find;
+mod goods;
+mod holds;
+mod http;
+mod migration;
+mod moderation;
+mod movements;
+mod notice;
+mod people;
+mod permissions;
+mod provided;
+mod relocation;
+mod service;
+mod staff_holds;
+mod stock;
+mod tools;
+mod transfers;
+mod warehouses;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+
+use autoxide_kernel::config::{ConfigReader, Invalid, parse_in_range};
+use autoxide_kernel::db::RecordInfo;
+use autoxide_kernel::error::Error;
+use autoxide_kernel::event::Subscription;
+use autoxide_kernel::job::{Job as _, JobRegistration};
+use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
+use autoxide_kernel::privacy::{DataCategory, Keep, PersonalData, RetentionPolicy, USER_DELETED};
+
+use crate::daily::StartDay;
+use crate::expiry::{LetGo, LetGoDue};
+use crate::people::People;
+use crate::service::InventoryService;
+
+/// The `inventory` module, for a server to register: `Autoxide::new().module(inventory::module)`. Register it AFTER `content` and `catalog`.
+pub fn module() -> impl Module {
+    InventoryModule { notice_days: 30 }
+}
+
+struct InventoryModule {
+    /// Báo trước bao nhiêu ngày khi một lô sắp hết hạn: đọc ở `configure`, dùng ở `start`.
+    notice_days: i64,
+}
+
+/// Trang mô tả mã lỗi của module (`ERRORS.md`, mỗi mã một anchor): `type` của lỗi `inventory.…` trỏ tới đây.
+const ERROR_DOCS: &str =
+    "https://github.com/thuongtamduy/autoxide-modules/blob/main/modules/inventory/ERRORS.md";
+
+// Hợp đồng module: `manifest` khai mọi thứ biết trước khi server chạy (kernel có thể gọi nhiều lần, nên phải rẻ);
+// `start` dựng service và đăng ký thứ cần nó.
+impl Module for InventoryModule {
+    fn manifest(&self) -> Manifest {
+        let manifest = Manifest::new(
+            "inventory",
+            "Inventory: warehouses, stock with lots and expiry dates, a stock ledger, goods held for orders, transfers, stock counts.",
+        )
+        .depends_on(["content", "catalog"])
+        .migrations(migration::all)
+        .relocation(relocation::relocation())
+        .provides::<dyn api::Inventory>()
+        // "Nếu có": báo sắp hết hàng, lô sắp hết hạn. Khai ở đây thì kernel khởi động `notifications` trước module này.
+        .optional::<dyn autoxide_notifications::api::Notifier>()
+        .records([
+            RecordInfo::of::<entity::Warehouse>(),
+            RecordInfo::of::<entity::Stock>(),
+            RecordInfo::of::<entity::Lot>(),
+            RecordInfo::of::<entity::Entry>(),
+            RecordInfo::of::<entity::Movement>(),
+            RecordInfo::of::<entity::Reservation>(),
+            RecordInfo::of::<entity::ReservationLine>(),
+            RecordInfo::of::<entity::Transfer>(),
+            RecordInfo::of::<entity::TransferLine>(),
+            RecordInfo::of::<entity::Count>(),
+            RecordInfo::of::<entity::CountLine>(),
+        ])
+        .permissions(permissions::all())
+        .events(events::all())
+        .schedules([daily::schedule()])
+        .translation("vi", include_str!("../locales/vi.json"))
+        .error_docs(ERROR_DOCS)
+        .retention([RetentionPolicy::new(
+            "inventory.doers",
+            "The account that wrote a line of the stock ledger, or made or closed a movement, a hold, a transfer or a stock count: kept with it \
+             until that account is deleted. The quantities stay: they are the books of the shop.",
+            DataCategory::Basic,
+            Keep::UntilDeleted,
+        )]);
+        files::declare(manifest)
+    }
+
+    fn configure(&mut self, reader: &mut ConfigReader<'_>) -> Result<(), Invalid> {
+        self.notice_days =
+            reader.get_with(&daily::EXPIRY_NOTICE_DAYS, |raw| parse_in_range(raw, 1, 365))?;
+        Ok(())
+    }
+
+    fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
+        // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
+        context.contribute::<dyn ::moderation::api::Source>(Arc::new(moderation::Declared))?;
+        let content = context.require::<dyn content::api::Content>()?;
+        let service = Arc::new(InventoryService {
+            catalog: context.require::<dyn catalog::api::Catalog>()?,
+            outbox: context.kernel()?,
+            jobs: context.kernel()?,
+        });
+        let notices = notice::start(context)?;
+        let let_go = Arc::new(LetGo(service.clone()));
+        context.job(JobRegistration::new(LetGoDue::KIND, let_go.clone()))?;
+        // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, lần giữ vừa sang nằm lại tới lượt đầu ngày.
+        let moved = Subscription::new(relocation::FINISHED, let_go);
+        context.subscribe(moved.allowed_while_read_only())?;
+        let start_day =
+            StartDay { service: service.clone(), notices, notice_days: self.notice_days };
+        context.job(JobRegistration::new(daily::START_DAY, Arc::new(start_day)))?;
+        find::start(context)?;
+        files::start(context, &service)?;
+        context.contribute::<dyn PersonalData>(Arc::new(People))?;
+        context.subscribe(Subscription::new(USER_DELETED, Arc::new(People)))?;
+        context.routes(http::routes(service.clone()))?;
+        let public = http::public::PublicStock { service: service.clone(), content };
+        context.routes(http::public::routes(Arc::new(public)))?;
+        context.tools(tools::all(&service))?;
+        context.provide::<dyn api::Inventory>(Arc::new(provided::Provided(service)))
+    }
+
+    // Module bị tắt vẫn phải bỏ dấu người dùng đã xoá tài khoản, và vẫn xuất được dữ liệu về họ.
+    fn dormant(&self, context: &mut DormantContext<'_>) -> Result<(), Error> {
+        context.personal_data(Arc::new(People))?;
+        context.on_user_deleted(Arc::new(People))
+    }
+}

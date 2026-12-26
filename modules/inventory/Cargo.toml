@@ -1,0 +1,41 @@
+[package]
+name = "inventory"
+description = "Module inventory: kho, số tồn, lô và hạn dùng, sổ kho, giữ hàng cho đơn, chuyển kho, kiểm kê."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The module this crate holds: `#[derive(Record)]` checks that every table is named `inventory_…`.
+[package.metadata.autoxide]
+module = "inventory"
+
+[dependencies]
+# Chỉ dùng `moderation::api` (trait `Source`): khai trường nhập nào được quét. Server không có module đó thì vẫn chạy như thường.
+moderation = { path = "../moderation" }
+# Chỉ dùng `catalog::api` (trait `Catalog`): biến thể nào có thật, có theo lô không, tên và SKU của nó.
+catalog = { path = "../catalog" }
+# Chỉ dùng `content::api` (trait `Content`): website theo `site` / tên miền cho endpoint công khai.
+content = { path = "../content" }
+# `api::Notifier` của module `notifications` (core): báo sắp hết hàng, lô sắp hết hạn. Dùng "nếu có".
+autoxide-notifications.workspace = true
+autoxide-kernel.workspace = true
+modules-common.workspace = true
+# Đơn giá nhập ghi trên dòng sổ: số nguyên kèm mã tiền tệ. Không tính gì.
+modules-money = { path = "../../modules-money" }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+moderation = { path = "../moderation", features = ["testing"] }
+# `unstable` (chỉ test): kho file trong bộ nhớ, tách / gộp khách, xuất và xoá dữ liệu của một người (`docs/DECISIONS.md`).
+autoxide-testkit = { workspace = true, features = ["unstable"] }
+tokio.workspace = true
+# `FakeNotifier`.
+autoxide-notifications = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

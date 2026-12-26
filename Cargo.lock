@@ -2441,6 +2441,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "inventory"
+version = "0.1.0"
+dependencies = [
+ "autoxide-kernel",
+ "autoxide-notifications",
+ "autoxide-testkit",
+ "catalog",
+ "content",
+ "moderation",
+ "modules-common",
+ "modules-money",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "ipconfig"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4463,6 +4482,7 @@ dependencies = [
  "catalog",
  "content",
  "engage",
+ "inventory",
  "menus",
  "moderation",
  "serde_json",

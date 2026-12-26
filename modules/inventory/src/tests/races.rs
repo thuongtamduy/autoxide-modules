@@ -1,0 +1,325 @@
+//! Ghi đồng thời, trên cả hai database: nhiều bên giành món cuối, giữ và điều chỉnh cùng lúc, nhả hết hạn cùng lúc với trừ, cùng một khoá gọi nhiều lần,
+//! nhiều đơn nhiều món khoá chéo nhau. Sau mỗi vòng soát lại cả sổ.
+
+use std::future::Future;
+
+use autoxide_kernel::error::Error;
+use autoxide_kernel::time::{Duration, Timestamp};
+use autoxide_testkit::http::StatusCode;
+
+use super::*;
+use crate::api::{HoldStatus, ReturnRequest};
+
+/// Chạy mọi việc cùng lúc trên nhiều luồng thật.
+async fn together<T: Send + 'static>(
+    works: impl IntoIterator<Item = impl Future<Output = T> + Send + 'static>,
+) -> Vec<T> {
+    let tasks: Vec<_> = works.into_iter().map(tokio::spawn).collect();
+    let mut answers = Vec::new();
+    for task in tasks {
+        answers.push(task.await.unwrap());
+    }
+    answers
+}
+
+/// Một lệnh giữ, sở hữu mọi thứ nó cần.
+fn holding(
+    app: &TestApp,
+    key: String,
+    lines: Vec<Quantity>,
+    until: Option<Timestamp>,
+) -> impl Future<Output = Result<Held, Error>> + Send + use<> {
+    let (inventory, tenant, org) = (orders(app), app.default_tenant(), root(app));
+    let clock = app.clock().clone();
+    async move {
+        let mut request = HoldRequest::new(&key, org, &lines);
+        request.until = until;
+        clock.run(inventory.hold(&tenant, Actor::system(), request)).await
+    }
+}
+
+fn won(answers: &[Result<Held, Error>]) -> usize {
+    let held = answers.iter().filter(|one| matches!(one.as_ref().unwrap(), Held::Held(_)));
+    held.count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mon_cuoi_chi_mot_ben_duoc() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        for round in 0..5 {
+            post(&app, receipt(&house, &pan, 1)).await;
+            let works = (0..12)
+                .map(|n| holding(&app, format!("orders:{round}-{n}"), vec![of(&pan, 1)], None));
+            let answers = together(works).await;
+            assert_eq!(won(&answers), 1, "vòng {round}: {answers:?}");
+            assert_eq!(numbers(&app, &house, &pan).await, (round + 1, round + 1, 0));
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Nhiều hơn một món, số lượng khác nhau, có lô: tổng giữ được không bao giờ quá số có.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nhieu_don_khong_qua_so_co() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let near = warehouse(&app, "GAN", json!({"priority": 1})).await;
+        let far = warehouse(&app, "XA", json!({"priority": 2})).await;
+        let (pan, milk) = (goods(&app, "CHAO").await, milk(&app, "SUA").await);
+        for house in [&near, &far] {
+            post(&app, receipt(house, &pan, 7)).await;
+            post(&app, lot_receipt(house, &milk, 4, "A", "2098-01-01")).await;
+            post(&app, lot_receipt(house, &milk, 4, "B", "2099-01-01")).await;
+        }
+        // Thứ tự dòng ngược nhau giữa đơn chẵn và lẻ: không được khoá chéo thành deadlock.
+        let works = (0..16).map(|n| {
+            let mut lines = vec![of(&pan, 1 + n % 3), of(&milk, 1 + n % 4)];
+            if n % 2 == 1 {
+                lines.reverse();
+            }
+            holding(&app, format!("orders:{n}"), lines, None)
+        });
+        let answers = together(works).await;
+        assert!(won(&answers) >= 3, "{answers:?}");
+        for (variant, total) in [(&pan, 14), (&milk, 16)] {
+            let (a, b) = (numbers(&app, &near, variant).await, numbers(&app, &far, variant).await);
+            assert!(a.2 >= 0 && b.2 >= 0 && a.0 + b.0 == total, "{a:?} {b:?}");
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cung_khoa_goi_nhieu_lan() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        post(&app, receipt(&house, &pan, 50)).await;
+        for round in 0..3 {
+            let key = format!("orders:{round}");
+            let works = (0..8).map(|_| holding(&app, key.clone(), vec![of(&pan, 3)], None));
+            let answers = together(works).await;
+            assert_eq!(won(&answers), 8);
+            assert_eq!(numbers(&app, &house, &pan).await.1, 3);
+            // Trừ nhiều lần cùng lúc, rồi hoàn nhiều lần cùng một khoá: mỗi thứ đúng một lần.
+            let commit = || {
+                let (inventory, tenant, key) = (orders(&app), tenant.clone(), key.clone());
+                async move { inventory.commit(&tenant, Actor::system(), &key).await.unwrap().status }
+            };
+            let answers = together((0..6).map(|_| commit())).await;
+            assert!(answers.iter().all(|status| *status == HoldStatus::Committed));
+            let back = || {
+                let (inventory, tenant, key) = (orders(&app), tenant.clone(), key.clone());
+                let lines = [of(&pan, 2)];
+                async move {
+                    let own = format!("{key}:back");
+                    let request = ReturnRequest::new(&own, &key, &lines);
+                    inventory.take_back(&tenant, Actor::system(), request).await.unwrap()
+                }
+            };
+            together((0..6).map(|_| back())).await;
+            assert_eq!(numbers(&app, &house, &pan).await, (50 - i64::from(round + 1), 0, 50 - i64::from(round + 1)));
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Hoàn bằng nhiều khoá khác nhau cùng lúc: tổng không quá số đã xuất.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hoan_khong_qua_so_da_xuat() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        post(&app, receipt(&house, &pan, 5)).await;
+        hold(&app, "orders:1", &[of(&pan, 5)]).await;
+        orders(&app).commit(&tenant, Actor::system(), "orders:1").await.unwrap();
+        let works = (0..8).map(|n| {
+            let (inventory, tenant, lines) = (orders(&app), tenant.clone(), [of(&pan, 2)]);
+            async move {
+                let key = format!("orders:1:{n}");
+                let request = ReturnRequest::new(&key, "orders:1", &lines);
+                inventory.take_back(&tenant, Actor::system(), request).await.is_ok()
+            }
+        });
+        assert_eq!(together(works).await.into_iter().filter(|ok| *ok).count(), 2);
+        assert_eq!(numbers(&app, &house, &pan).await, (4, 0, 4));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Giữ và điều chỉnh giảm cùng lúc: hoặc đơn giữ được, hoặc phiếu điều chỉnh qua, không bao giờ cả hai khi hàng không đủ.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn giu_va_dieu_chinh_cung_luc() {
+    TestDatabase::run(async |test| {
+        let app = Arc::new(app(test).await);
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        for round in 0..6 {
+            let (on_hand, reserved, _) =
+                if round == 0 { (0, 0, 0) } else { numbers(&app, &house, &pan).await };
+            // Đưa về đúng 5 bán được.
+            post(&app, receipt(&house, &pan, 5 - (on_hand - reserved))).await;
+            let holds = (0..4).map(|n| {
+                let work = holding(&app, format!("orders:{round}-{n}"), vec![of(&pan, 2)], None);
+                tokio::spawn(
+                    async move { usize::from(matches!(work.await.unwrap(), Held::Held(_))) },
+                )
+            });
+            let cuts = (0..4).map(|_| {
+                let (app, body) = (app.clone(), adjustment(&house, &pan, -2));
+                tokio::spawn(async move {
+                    let (status, answer) =
+                        call(&app, "ada", "POST", "/inventory/movements", "*", Some(body)).await;
+                    if status != StatusCode::CREATED {
+                        // Phiếu khác vừa lấy hết hàng, hay đơn vừa giữ phần còn lại.
+                        let known = ["inventory.held_for_orders", "inventory.not_on_hand"];
+                        assert!(known.contains(&answer["code"].as_str().unwrap()), "{answer}");
+                    }
+                    usize::from(status == StatusCode::CREATED)
+                })
+            });
+            let tasks: Vec<_> = holds.chain(cuts).collect();
+            let mut passed = 0;
+            for task in tasks {
+                passed += task.await.unwrap();
+            }
+            assert_eq!(passed, 2, "vòng {round}");
+            assert_eq!(numbers(&app, &house, &pan).await.2, 1);
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Lượt nhả hết hạn chạy song song với lệnh trừ: mỗi lần giữ đi đúng một đường.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nha_het_han_va_tru_cung_luc() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let start = Timestamp::parse_rfc3339("2026-06-01T03:00:00Z").unwrap();
+        app.clock().set(start);
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        post(&app, receipt(&house, &pan, 200)).await;
+        let mut gone = 0;
+        for round in 0..4 {
+            let now = start + Duration::from_mins(round * 20);
+            app.clock().set(now);
+            let until = Some(now + Duration::from_mins(5));
+            for n in 0..8 {
+                let held =
+                    holding(&app, format!("orders:{round}-{n}"), vec![of(&pan, 1)], until).await;
+                assert_eq!(won(&[held]), 1);
+            }
+            app.clock().set(now + Duration::from_mins(10));
+            let commits = (0..8).map(|n| {
+                let (inventory, tenant) = (orders(&app), tenant.clone());
+                let clock = app.clock().clone();
+                async move {
+                    let key = format!("orders:{round}-{n}");
+                    clock.run(inventory.commit(&tenant, Actor::system(), &key)).await
+                }
+            });
+            let commits: Vec<_> = commits.map(tokio::spawn).collect();
+            // Hai lượt nhả cùng lúc, như hai máy.
+            let (first, second) = tokio::join!(app.run_jobs(), app.run_jobs());
+            first.unwrap();
+            second.unwrap();
+            for commit in commits {
+                match commit.await.unwrap() {
+                    Ok(hold) => {
+                        assert_eq!(hold.status, HoldStatus::Committed);
+                        gone += 1;
+                    }
+                    Err(error) => assert_eq!(error.code(), "inventory.hold_closed"),
+                }
+            }
+            drain(&app).await;
+            assert_eq!(numbers(&app, &house, &pan).await, (200 - gone, 0, 200 - gone));
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Nhận và huỷ một phiếu chuyển cùng lúc: hàng về đúng một nơi, đúng một lần.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nhan_va_huy_phieu_chuyen_cung_luc() {
+    TestDatabase::run(async |test| {
+        let app = Arc::new(app(test).await);
+        let (from, to) = (warehouse(&app, "A", json!({})).await, warehouse(&app, "B", json!({})).await);
+        let pan = goods(&app, "CHAO").await;
+        post(&app, receipt(&from, &pan, 40)).await;
+        for round in 0..5 {
+            let body = json!({"from_warehouse_id": from, "to_warehouse_id": to, "lines": [{"variant_id": pan, "quantity": 2}]});
+            let sent = id(&ok(&app, "ada", "POST", "/transfers", Some(body)).await);
+            let works = (0..6).map(|n| {
+                let (app, sent) = (app.clone(), sent.clone());
+                async move {
+                    let (command, body) = if n % 2 == 0 { ("receive", Some(json!({}))) } else { ("cancel", None) };
+                    let uri = format!("/inventory/transfers/{sent}/{command}");
+                    call(&app, "ada", "POST", &uri, "*", body).await.0 == StatusCode::OK
+                }
+            });
+            assert_eq!(together(works).await.into_iter().filter(|ok| *ok).count(), 1, "vòng {round}");
+            let there = call(&app, "ada", "GET", &format!("/inventory/warehouses/{to}/stock/{pan}"), "*", None).await.1;
+            let there = there["data"]["on_hand"].as_i64().unwrap_or(0);
+            assert_eq!(numbers(&app, &from, &pan).await.0 + there, 40);
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Hai lệnh cùng lập dòng tồn đầu tiên, và hai kho cùng xin một mã.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dong_dau_tien_va_ma_kho() {
+    TestDatabase::run(async |test| {
+        let app = Arc::new(app(test).await);
+        let house = warehouse(&app, "K1", json!({})).await;
+        for round in 0..4 {
+            let (pan, lid) =
+                (goods(&app, &format!("C{round}")).await, goods(&app, &format!("V{round}")).await);
+            let works =
+                (0..6).map(|n| {
+                    let mut body = receipt(&house, &pan, 1);
+                    let other = json!({"variant_id": lid, "quantity": 1});
+                    body["lines"].as_array_mut().unwrap().insert(n % 2, other);
+                    let app = app.clone();
+                    async move {
+                        call(&app, "ada", "POST", "/inventory/movements", "*", Some(body)).await.0
+                    }
+                });
+            assert!(together(works).await.iter().all(|status| *status == StatusCode::CREATED));
+            assert_eq!(numbers(&app, &house, &pan).await.0, 6);
+            assert_eq!(numbers(&app, &house, &lid).await.0, 6);
+            let root = root(&app).as_uuid();
+            let works = (0..4).map(|_| {
+                let body = json!({"code": format!("m{round}"), "name": "x", "org_id": root});
+                let app = app.clone();
+                async move {
+                    call(&app, "ada", "POST", "/inventory/warehouses", "*", Some(body)).await.0
+                }
+            });
+            let made = together(works).await;
+            assert_eq!(made.iter().filter(|status| **status == StatusCode::CREATED).count(), 1);
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

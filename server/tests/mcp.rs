@@ -1,4 +1,4 @@
-//! Tool MCP đi cùng endpoint của nó, ở cả năm module: đọc tài liệu OpenAPI và danh sách tool của chính chương trình `axm`.
+//! Tool MCP đi cùng endpoint của nó, ở mọi module của repo: đọc tài liệu OpenAPI và danh sách tool của chính chương trình `axm`.
 //!
 //! - endpoint nhận `If-Match` thì tool nhận `version`: thiếu thì agent ghi đè lên thay đổi của người khác mà không có cách nào nói đã đọc bản nào;
 //! - endpoint chờ người duyệt lệnh của agent thì tool cũng chờ, và ngược lại.
@@ -14,7 +14,7 @@ use std::process::Command;
 use autoxide_testkit::TestDatabase;
 use serde_json::Value;
 
-const MODULES: [&str; 5] = ["catalog", "content", "engage", "menus", "moderation"];
+const MODULES: [&str; 6] = ["catalog", "content", "engage", "inventory", "menus", "moderation"];
 
 /// Tool mang tên khác endpoint cùng việc: `<tool>`, `<operationId>`. Tool trùng tên (`content.get_entry` ↔ `content_get_entry`) thì không ghi ở đây.
 /// Một tool làm việc của hai endpoint thì có hai dòng.

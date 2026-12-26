@@ -1,0 +1,94 @@
+//! Service của module: MỌI luật nằm ở các khối `impl` của [`InventoryService`], mỗi file một việc. REST, tool MCP, file nhập và trait cho module
+//! khác gọi chung.
+//!
+//! Thứ tự khoá trong mọi transaction ghi, để hai lệnh không chờ nhau vòng tròn: chứng từ (lần giữ, phiếu chuyển, phiếu kiểm) → kho (khoá chia
+//! sẻ) → dòng tồn theo ID (`book.rs`) → phần còn lại.
+
+use std::sync::Arc;
+
+use autoxide_kernel::access::{Principal, ScopedPermission};
+use autoxide_kernel::db::{Queries as _, TenantTx};
+use autoxide_kernel::error::Error;
+use autoxide_kernel::event::Outbox;
+use autoxide_kernel::job::JobQueue;
+use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
+use autoxide_kernel::version;
+use catalog::api::Catalog;
+use modules_common::scope;
+use uuid::Uuid;
+
+use crate::entity::Warehouse;
+use crate::errors::warehouse_not_found;
+use crate::permissions::INVENTORY_READ;
+
+/// Ngoài phạm vi đọc thì 404, đọc được mà không làm được thì 403.
+pub(crate) const UNIT: scope::Unit = scope::Unit::read_with(&INVENTORY_READ);
+
+pub(crate) struct InventoryService {
+    pub(crate) catalog: Arc<dyn Catalog>,
+    pub(crate) outbox: Outbox,
+    pub(crate) jobs: JobQueue,
+}
+
+/// Kho `id` để ghi trong transaction: giữ khoá chia sẻ (không ai xoá hay đổi nó giữa chừng) và kiểm quyền ở nút của nó.
+pub(crate) async fn house_for(
+    transaction: &TenantTx,
+    principal: &Principal,
+    permission: &ScopedPermission,
+    id: Uuid,
+) -> Result<Warehouse, Error> {
+    let find = transaction.find::<Warehouse>().filter(Warehouse::ID.eq(id));
+    let house = find.for_share().one().await?.ok_or_else(|| warehouse_not_found(id))?;
+    let hidden = || warehouse_not_found(id);
+    UNIT.require_write_at(principal, transaction, permission, house.org_id, hidden).await?;
+    Ok(house)
+}
+
+/// Phiên bản bên gọi đã đọc phải còn là bản hiện tại; `None` (`*`): bản nào cũng được.
+pub(crate) fn unchanged(expected: Option<Timestamp>, current: Timestamp) -> Result<(), Error> {
+    match expected {
+        Some(expected) if expected != current => Err(version::changed()),
+        _ => Ok(()),
+    }
+}
+
+/// Phiên bản kế tiếp của một dòng: luôn lớn hơn bản trước, kể cả khi đồng hồ đứng yên hay lùi.
+pub(crate) fn next_version(before: Timestamp) -> Timestamp {
+    let now = Timestamp::now();
+    if now > before { now } else { before + autoxide_kernel::time::Duration::from_micros(1) }
+}
+
+impl InventoryService {
+    /// Nút của kho `id`, sau khi kiểm sớm `permission` ở đó: cho việc phải làm trước transaction (hỏi `catalog`). Lệnh ghi kiểm lại bằng
+    /// [`house_for`]; nút của kho không bao giờ đổi.
+    pub(crate) async fn unit_of_house(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        permission: &ScopedPermission,
+        id: Uuid,
+    ) -> Result<Uuid, Error> {
+        let read = tenant.db().read_latest();
+        let find = read.find::<Warehouse>().filter(Warehouse::ID.eq(id));
+        let house = find.one().await?.ok_or_else(|| warehouse_not_found(id))?;
+        let hidden = || warehouse_not_found(id);
+        UNIT.require_at(principal, &read, permission, house.org_id, hidden).await?;
+        Ok(house.org_id)
+    }
+
+    /// Kho `id` để đọc.
+    pub(crate) async fn house_to_read(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<Warehouse, Error> {
+        let read = tenant.db().read_latest();
+        let find = read.find::<Warehouse>().filter(Warehouse::ID.eq(id));
+        let house = find.one().await?.ok_or_else(|| warehouse_not_found(id))?;
+        let hidden = || warehouse_not_found(id);
+        scope::read(principal, &read, &INVENTORY_READ, house.org_id, hidden).await?;
+        Ok(house)
+    }
+}

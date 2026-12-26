@@ -1,0 +1,129 @@
+//! Trait `api::Inventory` cho module khác, dựng trên cùng service với REST.
+
+use std::sync::Arc;
+
+use autoxide_kernel::db::{Queries as _, TenantLatest};
+use autoxide_kernel::error::Error;
+use autoxide_kernel::event::Actor;
+use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
+use uuid::Uuid;
+
+use crate::api::{
+    Availability, Held, Hold, HoldLine, HoldRequest, HoldStatus, Inventory, ReturnRequest,
+    StockQuery,
+};
+use crate::book::Who;
+use crate::entity::{Lot, Reservation, ReservationLine, hold_status};
+use crate::service::InventoryService;
+
+pub(crate) struct Provided(pub(crate) Arc<InventoryService>);
+
+/// Các lần giữ `rows` kèm dòng của chúng, đúng thứ tự đưa vào. Hai câu truy vấn, dù bao nhiêu lần giữ.
+pub(crate) async fn with_lines(
+    read: &TenantLatest<'_>,
+    rows: Vec<Reservation>,
+) -> Result<Vec<Hold>, Error> {
+    let find = read.find::<ReservationLine>();
+    let find = find.filter(ReservationLine::RESERVATION_ID.is_in(rows.iter().map(|row| row.id)));
+    let lines = find.order_asc(ReservationLine::ID).all().await?;
+    let find = read.find::<Lot>().filter(Lot::ID.is_in(lines.iter().map(|line| line.lot_id)));
+    let codes = find.select((Lot::ID, Lot::CODE)).all().await?;
+    let codes: std::collections::HashMap<Uuid, String> = codes.into_iter().collect();
+    let holds = rows.into_iter().map(|row| {
+        let lines =
+            lines.iter().filter(|line| line.reservation_id == row.id).map(|line| HoldLine {
+                variant_id: line.variant_id,
+                warehouse_id: line.warehouse_id,
+                lot: codes.get(&line.lot_id).filter(|code| !code.is_empty()).cloned(),
+                quantity: line.quantity,
+                returned: line.returned,
+            });
+        Hold {
+            lines: lines.collect(),
+            status: match row.status.as_str() {
+                hold_status::COMMITTED => HoldStatus::Committed,
+                hold_status::RELEASED => HoldStatus::Released,
+                hold_status::EXPIRED => HoldStatus::Expired,
+                _ => HoldStatus::Held,
+            },
+            id: row.id,
+            key: row.key,
+            org_id: row.org_id,
+            until: row.expires_at,
+        }
+    });
+    Ok(holds.collect())
+}
+
+/// Một lần giữ kèm dòng của nó.
+pub(crate) async fn one(tenant: &TenantContext, row: Reservation) -> Result<Hold, Error> {
+    let read = tenant.db().read_latest();
+    let mut holds = with_lines(&read, vec![row]).await?;
+    holds.pop().ok_or_else(|| Error::internal("a hold lost its answer"))
+}
+
+#[autoxide_kernel::async_trait]
+impl Inventory for Provided {
+    async fn availability(
+        &self,
+        tenant: &TenantContext,
+        query: StockQuery<'_>,
+    ) -> Result<Vec<Availability>, Error> {
+        self.0.available_at(tenant, query).await
+    }
+
+    async fn hold(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        request: HoldRequest<'_>,
+    ) -> Result<Held, Error> {
+        let outcome = self.0.hold_goods(tenant, &Who::new(actor), request).await?;
+        Ok(match outcome {
+            Ok(row) => Held::Held(one(tenant, row).await?),
+            Err(short) => Held::Short(short),
+        })
+    }
+
+    async fn keep(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        key: &str,
+        until: Option<Timestamp>,
+    ) -> Result<Hold, Error> {
+        one(tenant, self.0.keep_hold(tenant, &Who::new(actor), key, until).await?).await
+    }
+
+    async fn release(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        key: &str,
+    ) -> Result<Hold, Error> {
+        one(tenant, self.0.release_hold(tenant, &Who::new(actor), key).await?).await
+    }
+
+    async fn commit(&self, tenant: &TenantContext, actor: Actor, key: &str) -> Result<Hold, Error> {
+        one(tenant, self.0.commit_hold(tenant, &Who::new(actor), key).await?).await
+    }
+
+    async fn take_back(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        request: ReturnRequest<'_>,
+    ) -> Result<Hold, Error> {
+        one(tenant, self.0.take_back_goods(tenant, &Who::new(actor), request).await?).await
+    }
+
+    async fn find_hold(&self, tenant: &TenantContext, key: &str) -> Result<Option<Hold>, Error> {
+        let read = tenant.db().read_latest();
+        let find = read.find::<Reservation>().filter(Reservation::KEY.eq(key.to_owned()));
+        match find.one().await? {
+            Some(row) => one(tenant, row).await.map(Some),
+            None => Ok(None),
+        }
+    }
+}

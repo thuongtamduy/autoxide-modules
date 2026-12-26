@@ -64,6 +64,20 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 | Tìm kiếm chung | Có (`search/finder.rs`): hàng hoá (tên, SKU, mã vạch), danh mục, thương hiệu (tên). Bộ sưu tập, bảng giá, thuộc tính: không cần, vài chục cái một và có danh sách riêng. Giấy tờ: không khai, cần quyền riêng và mở từ sản phẩm của nó |
 | Số liệu tổng quan | Có (`readiness/figures.rs`): số hàng đã bị ngừng bán, sắp bị ngừng bán vì thiếu điều kiện |
 
+## `inventory`
+
+**Số tồn chỉ đổi qua một cửa (`book.rs`):** dòng tồn, lô và dòng sổ ghi cùng transaction. Thêm lệnh mới thì gọi `Book`, không tự ghi ba bảng đó; test mới
+gọi `audit` ở cuối: nó so lại toàn bộ sổ với số tồn. Thứ tự khoá: chứng từ → kho → dòng tồn theo ID (`DECISIONS.md`).
+
+| Thứ | Ở module này |
+| --- | --- |
+| MCP | Có: mọi endpoint quản trị có tool cùng tên, cùng permission, cùng service |
+| AI | Khai không quét (`moderation.rs`): mã, tên kho, địa chỉ, ghi chú chỉ nhân viên thấy; tên và ảnh hàng quét ở `catalog` |
+| Thông báo | Có (`notice.rs`): hàng sắp hết và đã hết, gộp theo giờ; lô sắp hết hạn và vừa hết hạn, đầu ngày, mỗi lô nhiều nhất hai lần |
+| Nhập / xuất file | Có, CSV qua khung của core: nhập tồn đầu kỳ, nhập kiểm kê; xuất tồn (điền số đếm rồi nhập lại được), xuất sổ kho. Phiếu nhập, chuyển kho: chưa có file, qua API và MCP |
+| Tìm kiếm chung | Có (`find.rs`): kho theo mã và tên, lô theo mã. Hàng: tìm ở `catalog`. Giữ hàng, phiếu: không cần, mở từ đơn hay danh sách của chúng |
+| Số liệu tổng quan | Có (`find.rs`): số dòng tồn sắp hết, đã hết. Giá trị tồn: thuộc `finance` |
+
 ## `moderation`
 
 | Thứ | Ở module này |
