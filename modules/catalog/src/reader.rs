@@ -388,6 +388,7 @@ impl Catalog for Reader {
                 responsible_name: label(RESPONSIBLE_NAME),
                 responsible_address: label(RESPONSIBLE_ADDRESS),
                 prohibited_from: shown.prohibited_from,
+                groups: shown.groups.iter().cloned().collect(),
             })
         });
         Ok(infos.collect())

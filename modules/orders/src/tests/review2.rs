@@ -12,7 +12,8 @@ use tokio::sync::oneshot;
 use super::plugs::{Fakes, plugged};
 use super::*;
 use crate::api::{
-    DiscountOffer, DiscountQuery, Discounts, Orders, PaymentOutcome, PaymentResult, RefundOutcome,
+    AppliedDiscount, DiscountAnswer, DiscountOffer, DiscountQuery, DiscountUse, Discounts, Orders,
+    PaymentOutcome, PaymentResult, RefundOutcome,
 };
 
 async fn rows(store: &Store) -> Vec<Order> {
@@ -39,16 +40,28 @@ impl Discounts for Gate {
         &self,
         _: &TenantContext,
         query: DiscountQuery<'_>,
-    ) -> Result<Vec<DiscountOffer>, Error> {
+    ) -> Result<DiscountAnswer, Error> {
         let amount = modules_money::Money::new(1_000, query.currency);
         let discount = Discount::amount(amount).map_err(Error::internal)?;
         let codes = query.codes.iter();
-        Ok(codes
-            .map(|code| DiscountOffer::new("Giảm", discount.clone()).with_code(code.clone()))
-            .collect())
+        Ok(DiscountAnswer::new(
+            codes
+                .map(|code| DiscountOffer::new("Giảm", discount.clone()).with_code(code.clone()))
+                .collect(),
+        ))
     }
 
-    async fn take(&self, _: &TenantContext, id: Uuid, _: DiscountQuery<'_>) -> Result<(), Error> {
+    async fn shipping(
+        &self,
+        _: &TenantContext,
+        _: DiscountQuery<'_>,
+        _: &[AppliedDiscount],
+        _: i64,
+    ) -> Result<DiscountAnswer, Error> {
+        Ok(DiscountAnswer::default())
+    }
+
+    async fn take(&self, _: &TenantContext, id: Uuid, _: DiscountUse<'_>) -> Result<(), Error> {
         if self.closed.load(Ordering::SeqCst) {
             let (open, opened) = oneshot::channel();
             self.waiting.lock().unwrap().push(open);

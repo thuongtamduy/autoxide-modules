@@ -15,9 +15,10 @@ use uuid::Uuid;
 
 use super::Shopfront;
 use super::views::{MyOrderResponse, OrderTaxRateResponse, by_rate, my_view};
+use crate::api::Guesser;
 use crate::buy::{Checkout, asked};
 use crate::cart::{CartView, owner};
-use crate::limits::Limited;
+use crate::limits::{Limited, caller};
 use crate::pricing::{Place, PricedLine};
 use crate::purchase::{Choices, Destination, Purchase};
 use crate::read::account;
@@ -292,6 +293,8 @@ pub(crate) struct QuoteResponse {
     currency: String,
     lines: Vec<CartLineResponse>,
     discounts: Vec<QuoteDiscountResponse>,
+    /// Codes of the request that give nothing. An order with one of them is refused: take them out.
+    refused_codes: Vec<RefusedCodeResponse>,
     /// Ways to deliver to the address; empty when nothing has to be delivered, or when the shop does not deliver there.
     shipping_methods: Vec<ShippingOptionResponse>,
     /// The chosen one; its fee is in the total. `null`: not chosen yet, so the total has no delivery fee.
@@ -301,6 +304,7 @@ pub(crate) struct QuoteResponse {
     bank_instructions: Option<String>,
     goods_minor: i64,
     discount_minor: i64,
+    /// Delivery fee after its discounts.
     shipping_minor: i64,
     net_minor: i64,
     /// An estimate with the rates of today: it becomes final on the day of the delivery. `total_minor` does not change.
@@ -325,6 +329,19 @@ pub(crate) struct QuoteDiscountResponse {
     code: Option<String>,
     label: String,
     amount_minor: i64,
+    /// `true`: it lowers the delivery fee and is already off `shipping_minor`. `false`: it is part of `discount_minor`.
+    on_shipping: bool,
+    /// How it was worked out, in the language asked for when there is one.
+    explanation: Option<String>,
+}
+
+/// A code that gives nothing here.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct RefusedCodeResponse {
+    code: String,
+    /// Why, as a code of the module that gives discounts, such as `not_usable`.
+    #[schema(example = "not_usable")]
+    reason: String,
 }
 
 impl QuoteResponse {
@@ -362,7 +379,14 @@ impl QuoteResponse {
                     code: one.code,
                     label: one.label,
                     amount_minor: one.amount_minor,
+                    on_shipping: one.on_shipping,
+                    explanation: one.explanation,
                 })
+                .collect(),
+            refused_codes: quote
+                .refused_codes
+                .into_iter()
+                .map(|one| RefusedCodeResponse { code: one.code, reason: one.reason })
                 .collect(),
             payment_methods: quote.payment_methods,
             bank_instructions: quote.shop.bank_instructions.filter(|_| transfer),
@@ -521,6 +545,7 @@ async fn quote_checkout(
     State(state): State<Arc<Shopfront>>,
     tenant: TenantContext,
     principal: Option<Principal>,
+    client: ClientInfo,
     domain: RequestDomain,
     Query(site): Query<SiteQuery>,
     ValidJson(input): ValidJson<QuoteCheckoutRequest>,
@@ -535,7 +560,9 @@ async fn quote_checkout(
         codes: input.discount_codes.unwrap_or_default(),
         ..Choices::default()
     };
-    let quote = state.service.quote(&tenant, &place, mine.as_ref(), &choices).await?;
+    let (key, many) = caller("codes", principal.as_ref(), &client);
+    let guesser = Guesser { key: &key, many };
+    let quote = state.service.quote(&tenant, &place, mine.as_ref(), &choices, guesser).await?;
     Ok(NoStore(Data { data: QuoteResponse::new(quote)? }))
 }
 
@@ -553,7 +580,7 @@ async fn quote_checkout(
         (status = 200, description = "The order. For a repeated request: as it is now.", body = Data<CheckedOutResponse>),
         (status = 403, description = "The shop does not take this order; code `orders.not_accepted`.", body = Problem),
         (status = 404, description = "There is no such website; code `orders.site_not_found`.", body = Problem),
-        (status = 409, description = "Nothing was ordered: the cart is empty (`orders.cart_empty`) or changed meanwhile (`orders.cart_changed`), a line cannot be bought (`orders.lines_not_sellable`), there is not enough stock (`orders.not_enough_stock`), the total is another one (`orders.total_changed`), the shop does not deliver there (`orders.no_shipping_method`), the age is not confirmed (`orders.age_not_confirmed`), there are no discount codes (`orders.no_discount_codes`), the order is too large (`orders.too_many_goods`, `orders.amount_too_large`), the key placed another order (`orders.checkout_key_reused`), or it was interrupted (`orders.checkout_interrupted`: send it again).", body = Problem),
+        (status = 409, description = "Nothing was ordered: the cart is empty (`orders.cart_empty`) or changed meanwhile (`orders.cart_changed`), a line cannot be bought (`orders.lines_not_sellable`), there is not enough stock (`orders.not_enough_stock`), the total is another one (`orders.total_changed`), the shop does not deliver there (`orders.no_shipping_method`), the age is not confirmed (`orders.age_not_confirmed`), there are no discount codes (`orders.no_discount_codes`), a code gives nothing (a code of the module that gives discounts, such as `promotions.code_not_usable`), the order is too large (`orders.too_many_goods`, `orders.amount_too_large`), the key placed another order (`orders.checkout_key_reused`), or it was interrupted (`orders.checkout_interrupted`: send it again).", body = Problem),
         (status = 422, description = "A value is missing or invalid; see `errors`.", body = Problem),
         (status = 429, description = "Too many orders from this address; code `orders.too_many_requests`.", body = Problem),
     )
@@ -588,8 +615,11 @@ async fn check_out(
         },
     };
     let service = &state.service;
-    let placed =
-        service.checkout(&tenant, principal.as_ref(), &place, mine.as_ref(), &checkout).await?;
+    let (key, many) = caller("codes", principal.as_ref(), &client);
+    let guesser = Guesser { key: &key, many };
+    let placed = service
+        .checkout(&tenant, principal.as_ref(), &place, mine.as_ref(), &checkout, guesser)
+        .await?;
     let steps = service.steps(&tenant, placed.order.id).await?;
     let view = service.view(&tenant, placed.order).await?;
     let order = my_view(view, steps)?;

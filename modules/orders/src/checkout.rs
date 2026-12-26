@@ -16,7 +16,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use uuid::Uuid;
 
-use crate::api::{DiscountLine, DiscountQuery};
+use crate::api::{AppliedDiscount, DiscountUse};
 use crate::entity::{
     Cart, CartLine, Line, Order, OrderDiscount, Part, delivery_status, line_kind, method, status,
     stock,
@@ -24,7 +24,7 @@ use crate::entity::{
 use crate::errors::{cart_changed, cart_empty, order_not_found};
 use crate::history::Action;
 use crate::pricing::stocked;
-use crate::purchase::Purchase;
+use crate::purchase::{OFFER, Purchase};
 use crate::service::{OrderService, Who, next_version};
 use crate::stock::{Kept, after_hold, short};
 use crate::totals::{self, PartTotal, Sums};
@@ -243,35 +243,30 @@ impl OrderService {
         let Some(plug) = self.plugs.discounts() else { return Ok(()) };
         let read = tenant.db().read_latest();
         let find = read.find::<OrderDiscount>().filter(OrderDiscount::ORDER_ID.eq(order.id));
-        let find = find.filter(OrderDiscount::SOURCE.eq("offer".to_owned()));
+        let find = find.filter(OrderDiscount::SOURCE.eq(OFFER.to_owned()));
         let offers = find.order_asc(OrderDiscount::POSITION).all().await?;
         if offers.is_empty() {
             return Ok(());
         }
-        let find = read.find::<Line>().filter(Line::ORDER_ID.eq(order.id));
-        let lines = find.order_asc(Line::POSITION).all().await?;
-        let lines: Vec<DiscountLine> = lines
-            .iter()
-            .filter_map(|line| {
-                Some(DiscountLine {
-                    variant_id: line.variant_id?,
-                    product_id: line.product_id?,
-                    quantity: line.quantity,
-                    amount_minor: line.unit_price_minor.saturating_mul(line.quantity),
-                    from_price_list: line.price_list_id.is_some(),
-                })
+        let discounts: Vec<AppliedDiscount> = offers
+            .into_iter()
+            .map(|offer| AppliedDiscount {
+                reference: offer.reference,
+                code: offer.code,
+                amount_minor: offer.amount_minor,
+                base_minor: offer.base_minor,
+                on_shipping: offer.on_shipping,
             })
             .collect();
-        let codes: Vec<String> = offers.into_iter().filter_map(|offer| offer.code).collect();
-        let query = DiscountQuery {
+        let uses = DiscountUse {
             org_id: OrgId::from_uuid(order.org_id),
             currency: balance::currency(order)?,
             customer_id: order.customer_id,
-            lines: &lines,
-            codes: &codes,
-            preview: false,
+            user_id: order.user_id,
+            total_minor: order.total_minor,
+            discounts: &discounts,
         };
-        plug.take(tenant, order.id, query).await
+        plug.take(tenant, order.id, uses).await
     }
 
     /// Bước 3. `None`: lần đặt đã bị bỏ.
@@ -567,6 +562,10 @@ fn rows(
             code: one.code.clone(),
             label: one.label.clone(),
             amount_minor: one.amount_minor,
+            on_shipping: one.on_shipping,
+            reference: one.reference.clone(),
+            base_minor: one.base_minor,
+            explanation: one.explanation.clone(),
         });
     }
     let goods =

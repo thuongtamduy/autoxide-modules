@@ -221,8 +221,7 @@ impl OrderService {
                 let amount = input.shipping_fee_minor.unwrap_or(parts[at].total_minor);
                 draft(&parts[at], amount)
             });
-            let cuts: Vec<Cut> =
-                hand.iter().map(|(_, cut)| Cut { discount: cut.clone(), lines: None }).collect();
+            let cuts: Vec<Cut> = hand.iter().map(|(_, cut)| Cut::on_goods(cut.clone())).collect();
             let shop = settings::shop(&transaction, tenant, before.org_id).await?;
             let rules = Rules { day: law::today(Timestamp::now()), method: shop.tax_method };
             let answer = totals::total(currency, &[left], new_fee.as_ref(), &cuts, rules)?;
@@ -236,7 +235,8 @@ impl OrderService {
             }
             if let (Some(at), Some(sum)) = (fee, answer.shipping) {
                 let part = &mut parts[at];
-                part.amount_minor = sum.amount_minor;
+                // Phần khuyến mại đã trừ vào phí giao thì còn nguyên: phí mới là số người mua trả SAU nó.
+                part.amount_minor = totals::add(currency, [sum.total_minor, part.discount_minor])?;
                 (part.net_minor, part.tax_minor) = (sum.net_minor, sum.tax_minor);
                 (part.total_minor, part.tax_rate) = (sum.total_minor, sum.tax_rate);
             }
@@ -260,6 +260,10 @@ impl OrderService {
                     code: None,
                     label,
                     amount_minor: *taken,
+                    on_shipping: false,
+                    reference: None,
+                    base_minor: None,
+                    explanation: None,
                 };
                 transaction.insert(row).exec().await?;
             }

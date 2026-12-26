@@ -42,7 +42,7 @@ fn vi_du_tinh_tay() {
         line(vec![draft(33_333, REDUCED)]),
         line(vec![draft(50_000, "vat.standard")]),
     ];
-    let cut = Cut { discount: Discount::amount(Money::new(18_333, VND)).unwrap(), lines: None };
+    let cut = Cut::on_goods(Discount::amount(Money::new(18_333, VND)).unwrap());
     let fee = draft(30_000, REDUCED);
     let rules = rules(2026, 12, 20, TaxMethod::PerRate);
     let totals = total(VND, &lines, Some(&fee), &[cut], rules).unwrap();
@@ -148,7 +148,7 @@ fn bat_bien_tren_don_ngau_nhien() {
             let some = i64::try_from(lines.len()).unwrap();
             let lines =
                 (dice.roll(3) == 0).then(|| vec![usize::try_from(dice.roll(some)).unwrap()]);
-            cuts.push(Cut { discount, lines });
+            cuts.push(Cut::Goods { discount, lines });
         }
         let place = format!("vòng {round}: {lines:?} {fee:?} {cuts:?} {method:?}");
         let totals = total(VND, &lines, fee.as_ref(), &cuts, rules).unwrap();

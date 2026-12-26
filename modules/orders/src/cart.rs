@@ -57,6 +57,8 @@ pub(crate) struct CartView {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Buyer {
     pub customer: Option<customers::api::Customer>,
+    /// Tài khoản của người mua; có thể chưa có hồ sơ khách.
+    pub user_id: Option<Uuid>,
 }
 
 impl Buyer {
@@ -110,7 +112,8 @@ impl OrderService {
         owner: Option<&Owner>,
     ) -> Result<Buyer, Error> {
         let Some(Owner::Account(user)) = owner else { return Ok(Buyer::default()) };
-        Ok(Buyer { customer: self.customers.by_account(tenant, *user).await? })
+        let customer = self.customers.by_account(tenant, *user).await?;
+        Ok(Buyer { customer, user_id: Some(*user) })
     }
 
     /// Dòng của giỏ, theo thứ tự thêm vào.

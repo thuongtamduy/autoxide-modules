@@ -353,6 +353,13 @@ pub(crate) struct OrderDiscount {
     pub code: Option<String>,
     pub label: String,
     pub amount_minor: i64,
+    /// Trừ vào phí giao, không phải tiền hàng: không nằm trong `Order::discount_minor`.
+    pub on_shipping: bool,
+    /// Tên của khoản này ở module đã đưa ra nó.
+    pub reference: Option<String>,
+    /// Tính trên số tiền nào, và cách tính viết ra cho người đọc.
+    pub base_minor: Option<i64>,
+    pub explanation: Option<String>,
 }
 
 /// Tiền vào hay tiền hoàn ra. Không giữ số thẻ hay dữ liệu thẻ dưới bất kỳ dạng nào.

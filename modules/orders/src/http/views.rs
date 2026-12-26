@@ -159,7 +159,7 @@ pub(crate) struct OrderAmountsResponse {
     /// Goods before discounts, tax included.
     goods_minor: i64,
     discount_minor: i64,
-    /// Delivery fee, tax included.
+    /// Delivery fee after its discounts, tax included.
     shipping_minor: i64,
     net_minor: i64,
     tax_minor: i64,
@@ -221,6 +221,10 @@ pub(crate) struct OrderDiscountResponse {
     code: Option<String>,
     label: String,
     amount_minor: i64,
+    /// `true`: it lowered the delivery fee and is already off `shipping_minor`. `false`: it is part of `discount_minor`.
+    on_shipping: bool,
+    /// How it was worked out when the order was placed.
+    explanation: Option<String>,
 }
 
 impl From<&OrderDiscount> for OrderDiscountResponse {
@@ -230,6 +234,8 @@ impl From<&OrderDiscount> for OrderDiscountResponse {
             code: row.code.clone(),
             label: row.label.clone(),
             amount_minor: row.amount_minor,
+            on_shipping: row.on_shipping,
+            explanation: row.explanation.clone(),
         }
     }
 }

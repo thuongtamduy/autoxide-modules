@@ -289,24 +289,37 @@ impl ShippingRate {
 /// them checks that.
 #[autoxide_kernel::async_trait]
 pub trait Discounts: Send + Sync {
-    /// The discounts for `query`, in the order they apply. Asked again when the order is placed. A code that gives nothing: say why with an error of
-    /// your own when the order is placed, and leave it out while the buyer is looking.
+    /// The discounts on the goods of `query`, in the order they apply. Asked again when the order is placed, with the same answer expected for the
+    /// same goods, buyer and moment. A code that gives nothing: name it in [`DiscountAnswer::refused`] while the buyer is looking
+    /// ([`DiscountQuery::preview`]), and refuse with an error of your own when the order is placed. A code that lowers the delivery fee only is neither:
+    /// [`shipping`](Self::shipping) follows.
     async fn offers(
         &self,
         tenant: &TenantContext,
         query: DiscountQuery<'_>,
-    ) -> Result<Vec<DiscountOffer>, Error>;
+    ) -> Result<DiscountAnswer, Error>;
 
-    /// The order `order_id` is about to use the codes: count their uses, all or none. The same order again: nothing more happens. When the order is
-    /// not placed after all, [`release`](Self::release) follows; for one that is cancelled later, listen to `orders.order_cancelled`.
+    /// The discounts on the delivery fee, once the buyer chose a way to deliver; `applied` is what [`offers`](Self::offers) took off the goods.
+    /// `fee_minor` is 0 when nothing is delivered or the delivery is free: then only say which codes are left without a use. Every offer is on the fee.
+    async fn shipping(
+        &self,
+        tenant: &TenantContext,
+        query: DiscountQuery<'_>,
+        applied: &[AppliedDiscount],
+        fee_minor: i64,
+    ) -> Result<DiscountAnswer, Error>;
+
+    /// The order `order_id` is about to use these discounts: count their uses, all or none. The same order again: nothing more happens. When the
+    /// order is not placed after all, [`release`](Self::release) follows; for one that is cancelled later, listen to `orders.order_cancelled`.
     async fn take(
         &self,
         tenant: &TenantContext,
         order_id: Uuid,
-        query: DiscountQuery<'_>,
+        uses: DiscountUse<'_>,
     ) -> Result<(), Error>;
 
-    /// Gives the uses of `order_id` back. Again, or when it has none: nothing happens.
+    /// Gives the uses of `order_id` back. Again, or when it has none: nothing happens. It can come before a [`take`](Self::take) of the same order that
+    /// was under way: that one must then not count.
     async fn release(&self, tenant: &TenantContext, order_id: Uuid) -> Result<(), Error>;
 }
 
@@ -316,42 +329,138 @@ pub trait Discounts: Send + Sync {
 pub struct DiscountQuery<'a> {
     pub org_id: OrgId,
     pub currency: Currency,
+    /// The customer and the account that buy; both `None`: a guest.
     pub customer_id: Option<Uuid>,
+    pub user_id: Option<Uuid>,
+    /// Whether these buyers have no order yet that was not cancelled; `None`: a guest, so nobody knows.
+    pub first_order: Option<bool>,
     pub lines: &'a [DiscountLine],
     /// The codes the buyer typed, as typed.
     pub codes: &'a [String],
+    /// Who typed them, to limit guessing.
+    pub guesser: Guesser<'a>,
+    /// Language of the buyer, for labels and explanations.
+    pub locale: Option<&'a str>,
     /// The buyer is only looking: leave out what does not apply instead of refusing.
     pub preview: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Who types codes. Its `Debug` output hides the key.
+#[derive(Clone, Copy)]
+#[non_exhaustive]
+pub struct Guesser<'a> {
+    /// The same for the same account, network address or API key. No address in it can be read back.
+    pub key: &'a str,
+    /// A website server that asks for all its buyers: allow far more.
+    pub many: bool,
+}
+
+impl<'a> Guesser<'a> {
+    /// One person or address, named by `key`.
+    pub fn one(key: &'a str) -> Self {
+        Guesser { key, many: false }
+    }
+}
+
+impl std::fmt::Debug for Guesser<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Guesser").field("many", &self.many).finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DiscountLine {
     pub variant_id: Uuid,
     pub product_id: Uuid,
     pub quantity: i64,
-    /// Price times quantity; without tax for some prices of a price list.
+    /// What the buyer would pay for the line without discounts, tax included.
     pub amount_minor: i64,
+    /// What everyone paid for as many before the temporary price that holds now; `None`: no such price.
+    pub before_minor: Option<i64>,
     /// The price comes from a price list, not the one for everyone.
     pub from_price_list: bool,
+    /// Its category in the tax table; `None`: not known, or a bundle.
+    pub tax_category: Option<String>,
 }
 
-/// A discount. It lowers the goods, never the delivery fee, and never below 0.
+/// The discounts of a query.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DiscountAnswer {
+    pub offers: Vec<DiscountOffer>,
+    /// Codes that give nothing.
+    pub refused: Vec<RefusedCode>,
+}
+
+impl DiscountAnswer {
+    pub fn new(offers: Vec<DiscountOffer>) -> Self {
+        DiscountAnswer { offers, refused: Vec::new() }
+    }
+
+    #[must_use]
+    pub fn refusing(mut self, refused: Vec<RefusedCode>) -> Self {
+        self.refused = refused;
+        self
+    }
+}
+
+/// A code that gives nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RefusedCode {
+    /// As typed.
+    pub code: String,
+    /// A stable code of your own, such as `not_usable`, for the website to translate.
+    pub reason: String,
+}
+
+impl RefusedCode {
+    pub fn new(code: impl Into<String>, reason: impl Into<String>) -> Self {
+        RefusedCode { code: code.into(), reason: reason.into() }
+    }
+}
+
+/// How a discount is taken off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Reduction {
+    /// A percentage or an amount, with a cap, on some lines of the query (from 0; `None`: all), shared out to them by amount.
+    Share { discount: modules_money::Discount, lines: Option<Vec<usize>> },
+    /// Exactly this much off each of these lines, already shared out.
+    Lines(Vec<(usize, i64)>),
+}
+
+/// A discount. Never lowers anything below 0. The order keeps a copy of everything here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DiscountOffer {
     pub code: Option<String>,
     /// Shown to the buyer, at most 200 characters.
     pub label: String,
-    /// How much: percentage or amount, with a cap ([`modules_money::Discount`]).
-    pub discount: modules_money::Discount,
-    /// The lines of the query it lowers, from 0; `None`: all.
-    pub lines: Option<Vec<usize>>,
+    /// Your own name of it, at most 100 characters: it comes back in [`AppliedDiscount`].
+    pub reference: Option<String>,
+    /// How it was worked out, for the buyer and the staff, at most 500 characters.
+    pub explanation: Option<String>,
+    /// What it was worked out on.
+    pub base_minor: Option<i64>,
+    pub reduction: Reduction,
 }
 
 impl DiscountOffer {
     pub fn new(label: impl Into<String>, discount: modules_money::Discount) -> Self {
-        DiscountOffer { code: None, label: label.into(), discount, lines: None }
+        DiscountOffer::reducing(label, Reduction::Share { discount, lines: None })
+    }
+
+    pub fn reducing(label: impl Into<String>, reduction: Reduction) -> Self {
+        DiscountOffer {
+            code: None,
+            label: label.into(),
+            reference: None,
+            explanation: None,
+            base_minor: None,
+            reduction,
+        }
     }
 
     #[must_use]
@@ -361,9 +470,61 @@ impl DiscountOffer {
     }
 
     #[must_use]
-    pub fn on_lines(mut self, lines: impl IntoIterator<Item = usize>) -> Self {
-        self.lines = Some(lines.into_iter().collect());
+    pub fn with_reference(mut self, reference: impl Into<String>) -> Self {
+        self.reference = Some(reference.into());
         self
+    }
+
+    #[must_use]
+    pub fn explained(mut self, explanation: impl Into<String>, base_minor: i64) -> Self {
+        self.explanation = Some(explanation.into());
+        self.base_minor = Some(base_minor);
+        self
+    }
+}
+
+/// A discount an order has, or is about to have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AppliedDiscount {
+    pub reference: Option<String>,
+    pub code: Option<String>,
+    /// What it took off, tax included.
+    pub amount_minor: i64,
+    pub base_minor: Option<i64>,
+    /// It lowered the delivery fee, not the goods.
+    pub on_shipping: bool,
+}
+
+impl AppliedDiscount {
+    /// `amount_minor` off the goods.
+    pub fn new(reference: Option<String>, amount_minor: i64, base_minor: Option<i64>) -> Self {
+        AppliedDiscount { reference, code: None, amount_minor, base_minor, on_shipping: false }
+    }
+}
+
+/// The discounts an order uses.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct DiscountUse<'a> {
+    pub org_id: OrgId,
+    pub currency: Currency,
+    pub customer_id: Option<Uuid>,
+    pub user_id: Option<Uuid>,
+    /// What the buyer pays for the whole order.
+    pub total_minor: i64,
+    pub discounts: &'a [AppliedDiscount],
+}
+
+impl<'a> DiscountUse<'a> {
+    /// Of an order of a guest.
+    pub fn new(
+        org_id: OrgId,
+        currency: Currency,
+        total_minor: i64,
+        discounts: &'a [AppliedDiscount],
+    ) -> Self {
+        DiscountUse { org_id, currency, customer_id: None, user_id: None, total_minor, discounts }
     }
 }
 

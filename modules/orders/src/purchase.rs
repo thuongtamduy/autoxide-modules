@@ -1,8 +1,11 @@
 //! Dựng một lần mua: hỏi giá, giảm giá, phí giao, kiểm liên hệ, địa chỉ, tuổi, cách trả tiền; ra đúng những con số sẽ ghi vào đơn. Không ghi gì. Xem trước
 //! (`preview`) và đặt thật đi cùng một đường, nên số người mua thấy là số họ trả; đặt thật thì chỗ nào không ổn cũng là lỗi.
 
+use std::sync::Arc;
+
 use autoxide_address::api::AddressInput;
 use autoxide_kernel::currency::Currency;
+use autoxide_kernel::db::{Cond, Queries as _};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use autoxide_kernel::time::{Date, Timestamp};
@@ -10,9 +13,12 @@ use customers::api::AddressChoice;
 use modules_money::{Discount, Money, Ratio};
 use uuid::Uuid;
 
-use crate::api::{DiscountLine, DiscountOffer, DiscountQuery, ShippingQuery, ShippingRate};
+use crate::api::{
+    AppliedDiscount, DiscountAnswer, DiscountLine, DiscountOffer, DiscountQuery, Discounts,
+    Guesser, Reduction, RefusedCode, ShippingQuery, ShippingRate,
+};
 use crate::cart::Buyer;
-use crate::entity::method;
+use crate::entity::{self, method, status};
 use crate::law;
 use crate::pricing::{self, Place, PricedLine};
 use crate::service::OrderService;
@@ -23,6 +29,11 @@ use crate::totals::{self, AMOUNT_MAX, Cut, Draft, Rules, Totals};
 const ADDRESS_MAX: usize = 300;
 const CODES_MAX: usize = 10;
 const CODE_MAX: usize = 100;
+const REFERENCE_MAX: usize = 100;
+const EXPLANATION_MAX: usize = 500;
+/// `OrderDiscount::source` của khoản do module khuyến mại đưa ra.
+pub(crate) const OFFER: &str = "offer";
+const MANUAL: &str = "manual";
 
 /// Nơi giao người mua đưa ra.
 #[derive(Clone, PartialEq, Eq)]
@@ -105,6 +116,37 @@ pub(crate) struct Applied {
     pub code: Option<String>,
     pub label: String,
     pub amount_minor: i64,
+    pub on_shipping: bool,
+    pub reference: Option<String>,
+    pub base_minor: Option<i64>,
+    pub explanation: Option<String>,
+}
+
+impl Applied {
+    fn offered(offer: &DiscountOffer, on_shipping: bool) -> Applied {
+        let cut = |raw: &String, max: usize| raw.chars().take(max).collect();
+        Applied {
+            source: OFFER,
+            code: offer.code.as_ref().map(|code| cut(code, CODE_MAX)),
+            label: cut(&offer.label, NAME_MAX),
+            // Phép tính của cả đơn điền sau.
+            amount_minor: 0,
+            on_shipping,
+            reference: offer.reference.as_ref().map(|reference| cut(reference, REFERENCE_MAX)),
+            base_minor: offer.base_minor,
+            explanation: offer.explanation.as_ref().map(|text| cut(text, EXPLANATION_MAX)),
+        }
+    }
+
+    pub(crate) fn told(&self) -> AppliedDiscount {
+        AppliedDiscount {
+            reference: self.reference.clone(),
+            code: self.code.clone(),
+            amount_minor: self.amount_minor,
+            base_minor: self.base_minor,
+            on_shipping: self.on_shipping,
+        }
+    }
 }
 
 /// Một lần mua đã tính xong.
@@ -117,6 +159,8 @@ pub(crate) struct Purchase {
     pub totals: Option<Totals>,
     pub taxed_on: Date,
     pub discounts: Vec<Applied>,
+    /// Mã không giảm được gì (chỉ khi xem trước).
+    pub refused_codes: Vec<RefusedCode>,
     /// Mọi cách giao được; rỗng khi không có gì phải giao.
     pub rates: Vec<ShippingRate>,
     pub shipping: Option<ShippingRate>,
@@ -138,23 +182,48 @@ pub(crate) struct Order<'a> {
     pub choices: &'a Choices,
     pub by_hand: Option<&'a ByHand>,
     pub locale: Option<&'a str>,
+    /// Ai gõ mã giảm giá, để giới hạn việc dò.
+    pub guesser: Guesser<'a>,
     pub preview: bool,
 }
 
-/// Dòng của lần mua như bên giảm giá thấy.
-pub(crate) fn discount_lines(lines: &[PricedLine]) -> Vec<DiscountLine> {
-    let good = lines.iter().filter(|line| line.obstacle.is_none());
-    let rows = good.filter_map(|line| {
+/// Các dòng mua được của lần mua như bên giảm giá thấy. `plain`: tiền từng dòng khi chưa giảm gì.
+fn discount_lines(good: &[PricedLine], plain: &Totals) -> Vec<DiscountLine> {
+    let rows = good.iter().zip(&plain.lines).filter_map(|(line, parts)| {
         let (info, price) = (line.info.as_ref()?, line.price.as_ref()?);
         Some(DiscountLine {
             variant_id: line.variant_id,
             product_id: info.product_id,
             quantity: line.quantity,
-            amount_minor: price.amount_minor.saturating_mul(line.quantity),
+            amount_minor: parts.iter().map(|part| part.amount_minor).sum(),
+            before_minor: price
+                .compare_at_minor
+                .filter(|_| price.tax_included)
+                .and_then(|one| one.checked_mul(line.quantity)),
             from_price_list: price.price_list_id.is_some(),
+            tax_category: info.tax_category.clone(),
         })
     });
     rows.collect()
+}
+
+/// Khoản giảm trên tiền hàng thành phép trừ.
+fn cut_of(offer: &DiscountOffer) -> Cut {
+    match offer.reduction.clone() {
+        Reduction::Share { discount, lines } => Cut::Goods { discount, lines },
+        Reduction::Lines(amounts) => Cut::Lines(amounts),
+    }
+}
+
+/// Khoản giảm trên phí giao: mọi số tiền của nó đều là của phí.
+fn shipping_cut(offer: &DiscountOffer, currency: Currency) -> Result<Cut, Error> {
+    Ok(Cut::Shipping(match offer.reduction.clone() {
+        Reduction::Share { discount, .. } => discount,
+        Reduction::Lines(amounts) => {
+            let off = totals::add(currency, amounts.into_iter().map(|(_, amount)| amount))?;
+            Discount::amount(Money::new(off, currency)).map_err(totals::unexpected)?
+        }
+    }))
 }
 
 pub(crate) fn hand_discount(
@@ -217,14 +286,44 @@ impl OrderService {
         let taxed_on = law::today(Timestamp::now());
         let rules = Rules { day: taxed_on, method: shop.tax_method };
 
-        let offers = self.offers(tenant, &order, currency, &lines).await?;
-        let mut cuts: Vec<Cut> = offers
-            .iter()
-            .map(|offer| Cut { discount: offer.discount.clone(), lines: offer.lines.clone() })
-            .collect();
+        let plain = match drafts.is_empty() {
+            true => None,
+            false => Some(totals::total(currency, &drafts, None, &[], rules)?),
+        };
+        let codes = checked_codes(&choices.codes)?;
+        let plug = self.plugs.discounts();
+        if plug.is_none() && !codes.is_empty() && !order.preview {
+            return Err(Error::conflict(
+                "orders.no_discount_codes",
+                "This shop has no discount codes.",
+            ));
+        }
+        let looked_at = plain.as_ref().map(|plain| discount_lines(&good, plain));
+        let looked_at = looked_at.unwrap_or_default();
+        let plug = plug.filter(|_| !looked_at.is_empty());
+        let query = DiscountQuery {
+            org_id: OrgId::from_uuid(place.org_id),
+            currency,
+            customer_id: buyer.customer.as_ref().map(|customer| customer.id),
+            user_id: buyer.user_id,
+            first_order: match plug {
+                Some(_) => self.is_first_order(tenant, buyer).await?,
+                None => None,
+            },
+            lines: &looked_at,
+            codes: &codes,
+            guesser: order.guesser,
+            locale: order.locale,
+            preview: order.preview,
+        };
+        let DiscountAnswer { offers, mut refused } = match plug {
+            Some(plug) => plug.offers(tenant, query).await?,
+            None => DiscountAnswer::default(),
+        };
+        let mut cuts: Vec<Cut> = offers.iter().map(cut_of).collect();
         let hand = order.by_hand.and_then(|hand| hand.discount.as_ref());
         let hand = hand.map(|hand| hand_discount(hand, currency)).transpose()?;
-        cuts.extend(hand.iter().map(|(_, cut)| Cut { discount: cut.clone(), lines: None }));
+        cuts.extend(hand.iter().map(|(_, cut)| Cut::on_goods(cut.clone())));
 
         let mut problems = Vec::new();
         let goods = pricing::stocked(
@@ -284,24 +383,43 @@ impl OrderService {
             amount_minor: rate.fee_minor,
             tax_category: Some(shop.shipping_tax_category.clone()),
         });
+        let mut discounts: Vec<Applied> =
+            offers.iter().map(|offer| Applied::offered(offer, false)).collect();
+        discounts.extend(hand.map(|(label, _)| Applied {
+            source: MANUAL,
+            code: None,
+            label: label.chars().take(NAME_MAX).collect(),
+            amount_minor: 0,
+            on_shipping: false,
+            reference: None,
+            base_minor: None,
+            explanation: None,
+        }));
+        let taken = before.as_ref().map(|before| before.discounts.clone()).unwrap_or_default();
+        for (one, taken) in discounts.iter_mut().zip(&taken) {
+            one.amount_minor = *taken;
+        }
+        // Chưa chọn cách giao thì chưa biết phí, nên chưa hỏi được khuyến mại phí giao.
+        let settled = goods.is_empty() || shipping.is_some();
+        if let Some(plug) = plug.filter(|_| settled) {
+            let answer =
+                self.shipping_offers(tenant, plug, query, &discounts, fee.as_ref()).await?;
+            for offer in &answer.offers {
+                cuts.push(shipping_cut(offer, currency)?);
+                discounts.push(Applied::offered(offer, true));
+            }
+            refused.extend(answer.refused);
+        }
         let totals = match (before, &fee) {
             (Some(_), Some(fee)) => {
                 Some(totals::total(currency, &drafts, Some(fee), &cuts, rules)?)
             }
             (before, _) => before,
         };
-        let labels = offers
-            .into_iter()
-            .map(|offer| ("offer", offer.code, offer.label))
-            .chain(hand.map(|(label, _)| ("manual", None, label)));
         let taken = totals.as_ref().map(|totals| totals.discounts.clone()).unwrap_or_default();
-        let discounts = labels.zip(taken).map(|((source, code, label), amount_minor)| Applied {
-            source,
-            code: code.map(|code| code.chars().take(CODE_MAX).collect()),
-            label: label.chars().take(NAME_MAX).collect(),
-            amount_minor,
-        });
-        let discounts = discounts.collect();
+        for (one, taken) in discounts.iter_mut().zip(&taken) {
+            one.amount_minor = *taken;
+        }
 
         let note = text::note("note", choices.note.as_deref(), NOTE_MAX, &mut problems);
         let ages = lines.iter().filter_map(|line| line.conditions.as_ref()?.min_age);
@@ -337,6 +455,7 @@ impl OrderService {
             totals,
             taxed_on,
             discounts,
+            refused_codes: refused,
             rates,
             shipping,
             contact,
@@ -348,37 +467,49 @@ impl OrderService {
         })
     }
 
-    /// Các khoản giảm của module đã cắm vào, với số dòng tính theo các dòng mua được.
-    async fn offers(
+    /// Khuyến mại trên phí giao. Không có phí nào để giảm thì vẫn hỏi: mã chỉ giảm phí giao phải có người nói là không dùng được.
+    async fn shipping_offers(
         &self,
         tenant: &TenantContext,
-        order: &Order<'_>,
-        currency: Currency,
-        lines: &[PricedLine],
-    ) -> Result<Vec<DiscountOffer>, Error> {
-        let codes = checked_codes(&order.choices.codes)?;
-        let Some(plug) = self.plugs.discounts() else {
-            if codes.is_empty() || order.preview {
-                return Ok(Vec::new());
-            }
-            return Err(Error::conflict(
-                "orders.no_discount_codes",
-                "This shop has no discount codes.",
-            ));
-        };
-        let lines = discount_lines(lines);
-        if lines.is_empty() {
-            return Ok(Vec::new());
+        plug: &Arc<dyn Discounts>,
+        query: DiscountQuery<'_>,
+        discounts: &[Applied],
+        fee: Option<&Draft>,
+    ) -> Result<DiscountAnswer, Error> {
+        let applied: Vec<AppliedDiscount> =
+            discounts.iter().filter(|one| one.source == OFFER).map(Applied::told).collect();
+        let fee = fee.map_or(0, |fee| fee.amount_minor);
+        let mut answer = plug.shipping(tenant, query, &applied, fee).await?;
+        if fee == 0 {
+            answer.offers.clear();
         }
-        let query = DiscountQuery {
-            org_id: OrgId::from_uuid(order.place.org_id),
-            currency,
-            customer_id: order.buyer.customer.as_ref().map(|customer| customer.id),
-            lines: &lines,
-            codes: &codes,
-            preview: order.preview,
-        };
-        plug.offers(tenant, query).await
+        Ok(answer)
+    }
+
+    /// Người mua này chưa có đơn nào (trừ đơn đã huỷ, và lần đặt đang dở). `None`: khách vãng lai, không biết được.
+    async fn is_first_order(
+        &self,
+        tenant: &TenantContext,
+        buyer: &Buyer,
+    ) -> Result<Option<bool>, Error> {
+        let mut same = Cond::any();
+        let (customer, user) = (buyer.customer.as_ref().map(|one| one.id), buyer.user_id);
+        if customer.is_none() && user.is_none() {
+            return Ok(None);
+        }
+        if let Some(customer) = customer {
+            same = same.with(entity::Order::CUSTOMER_ID.eq(Some(customer)));
+        }
+        if let Some(user) = user {
+            same = same.with(entity::Order::USER_ID.eq(Some(user)));
+        }
+        let read = tenant.db().read_latest();
+        let mut find = read.find::<entity::Order>().filter(same);
+        for gone in [status::PLACING, status::CANCELLED] {
+            find = find.filter(entity::Order::STATUS.ne(gone.to_owned()));
+        }
+        let found = find.exists().await?;
+        Ok(Some(!found))
     }
 
     fn choose_shipping(

@@ -23,6 +23,21 @@ pub(crate) enum Limited {
     NewCart,
 }
 
+/// Ai đang gọi, thành khoá đếm; `true`: máy chủ của website gọi hộ mọi người mua bằng API key.
+pub(crate) fn caller(
+    name: &str,
+    principal: Option<&Principal>,
+    client: &ClientInfo,
+) -> (String, bool) {
+    match (principal.and_then(own_session), principal, client.ip) {
+        (Some(user), _, _) => (format!("{name}:user:{user}"), false),
+        (None, Some(server), _) => (format!("{name}:key:{}", server.user_id()), true),
+        (None, None, Some(ip)) => (address_key(name, ip), false),
+        // Không biết địa chỉ (request không qua socket): chung một khoá, chặn nhầm còn hơn bỏ giới hạn.
+        (None, None, None) => (format!("{name}:unknown"), false),
+    }
+}
+
 pub(crate) struct Limits {
     checkout: Throttle,
     lookup: Throttle,
@@ -52,15 +67,9 @@ impl Limits {
             Limited::Lookup => (&self.lookup, "lookup"),
             Limited::NewCart => (&self.new_cart, "cart"),
         };
-        let person = principal.and_then(own_session);
-        let (throttle, key) = match (person, principal, client.ip) {
-            (Some(user), _, _) => (throttle, format!("{name}:user:{user}")),
-            // Máy chủ của website gọi hộ mọi người mua bằng API key: một trần riêng, rộng hơn.
-            (None, Some(server), _) => (&self.server, format!("{name}:key:{}", server.user_id())),
-            (None, None, Some(ip)) => (throttle, address_key(name, ip)),
-            // Không biết địa chỉ (request không qua socket): chung một khoá, chặn nhầm còn hơn bỏ giới hạn.
-            (None, None, None) => (throttle, format!("{name}:unknown")),
-        };
+        // Máy chủ của website: một trần riêng, rộng hơn.
+        let (key, many) = caller(name, principal, client);
+        let throttle = if many { &self.server } else { throttle };
         match throttle.hit(tenant, &key).await? {
             Outcome::Allowed => Ok(()),
             Outcome::Limited { retry_after } => Err(Error::too_many_requests(

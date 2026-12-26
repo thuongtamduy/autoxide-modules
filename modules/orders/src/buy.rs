@@ -7,6 +7,7 @@ use autoxide_kernel::tenancy::TenantContext;
 use modules_common::{caller::own_session, scope};
 use uuid::Uuid;
 
+use crate::api::Guesser;
 use crate::cart::{Buyer, Owner};
 use crate::checkout::{Placed, Ticket};
 use crate::entity::channel;
@@ -74,14 +75,23 @@ impl OrderService {
         place: &Place,
         owner: Option<&Owner>,
         choices: &Choices,
+        guesser: Guesser<'_>,
     ) -> Result<Purchase, Error> {
         let (_, lines) = self.cart_lines(tenant, place, owner).await?;
         let wanted: Vec<(Uuid, i64)> =
             lines.iter().map(|line| (line.variant_id, line.quantity)).collect();
         let buyer = &self.buyer_of(tenant, owner).await?;
         let (locale, preview) = (choices.locale.as_deref(), true);
-        let order =
-            Order { place, buyer, wanted: &wanted, choices, by_hand: None, locale, preview };
+        let order = Order {
+            place,
+            buyer,
+            wanted: &wanted,
+            choices,
+            by_hand: None,
+            locale,
+            guesser,
+            preview,
+        };
         self.purchase(tenant, order).await
     }
 
@@ -93,6 +103,7 @@ impl OrderService {
         place: &Place,
         owner: Option<&Owner>,
         input: &Checkout,
+        guesser: Guesser<'_>,
     ) -> Result<Placed, Error> {
         let key = checked_key("checkout_key", &input.key)?;
         let owner = owner.ok_or_else(cart_empty)?;
@@ -125,8 +136,16 @@ impl OrderService {
                 lines.iter().map(|line| (line.variant_id, line.quantity)).collect();
             let choices = &input.choices;
             let (locale, preview) = (choices.locale.as_deref(), false);
-            let order =
-                Order { place, buyer, wanted: &wanted, choices, by_hand: None, locale, preview };
+            let order = Order {
+                place,
+                buyer,
+                wanted: &wanted,
+                choices,
+                by_hand: None,
+                locale,
+                guesser,
+                preview,
+            };
             let purchase = self.purchase(tenant, order).await?;
             same_total(&purchase, input.expected_total_minor)?;
             Ok(purchase)
@@ -168,7 +187,7 @@ impl OrderService {
                 if !known {
                     return Err(no_such_customer());
                 }
-                Buyer { customer: Some(customer) }
+                Buyer { user_id: customer.user_id, customer: Some(customer) }
             }
         };
         let units = (org != scope::root(tenant)).then_some(scope::chain(&read, tenant, org).await?);
@@ -177,7 +196,7 @@ impl OrderService {
         let ticket = Ticket {
             org_id: org,
             channel: channel::STAFF,
-            user_id: buyer.customer.as_ref().and_then(|customer| customer.user_id),
+            user_id: buyer.user_id,
             customer_id: buyer.customer.as_ref().map(|customer| customer.id),
             cart_id: None,
             space: format!("staff:{org}"),
@@ -186,6 +205,8 @@ impl OrderService {
             staff_note,
         };
         let who = Who::staff(principal);
+        let typist = format!("user:{}", principal.user_id());
+        let guesser = Guesser { key: &typist, many: false };
         let make = move || async move {
             let choices = &input.choices;
             let order = Order {
@@ -195,6 +216,7 @@ impl OrderService {
                 choices,
                 by_hand: Some(&input.by_hand),
                 locale: choices.locale.as_deref(),
+                guesser,
                 preview: false,
             };
             let purchase = self.purchase(tenant, order).await?;

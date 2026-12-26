@@ -544,6 +544,9 @@ pub struct SaleConditions {
     pub responsible_address: Option<String>,
     /// From this day it may no longer be sold, when a rule already says so.
     pub prohibited_from: Option<Date>,
+    /// Codes of the groups of goods of the law pack it belongs to, in alphabetical order (`label-07`: alcohol); for a bundle, those of everything in
+    /// it. For laws other than those on selling, such as on promotions. Empty when its categories are in no group or the server follows no pack.
+    pub groups: Vec<String>,
 }
 
 /// What the conditions of a promotion look at.
