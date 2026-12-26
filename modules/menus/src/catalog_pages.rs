@@ -102,7 +102,8 @@ impl MenuService {
         ]))
     }
 
-    /// Hỏi `catalog` MỘT lần về mọi trang mà `items` trỏ tới, ghi thứ đang hiện vào `live`.
+    /// Hỏi `catalog` về mọi trang mà `items` trỏ tới, ghi thứ đang hiện vào `live`. Một menu hỏi MỘT lần; nhiều menu cộng lại (`shown_now`) thì mỗi
+    /// lần tối đa số ID mà `catalog` nhận.
     pub(super) async fn load_catalog(
         &self,
         live: &mut Live,
@@ -118,7 +119,11 @@ impl MenuService {
         if wanted.is_empty() {
             return Ok(());
         }
-        for found in catalog.public_pages(tenant, site, locale, &wanted).await? {
+        let mut pages = Vec::new();
+        for some in wanted.chunks(::catalog::api::MAX_IDS) {
+            pages.extend(catalog.public_pages(tenant, site, locale, some).await?);
+        }
+        for found in pages {
             // Bộ sưu tập hết giờ: menu đang giữ trong bộ nhớ đệm phải bỏ nó đúng lúc.
             live.changes_at = [live.changes_at, found.until].into_iter().flatten().min();
             if crate::link::check(&found.href).is_ok() {

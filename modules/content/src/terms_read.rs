@@ -9,7 +9,7 @@
 //! `locales` ở mọi hàm là ngôn ngữ ĐANG BẬT của khách khớp với ngôn ngữ được hỏi (`Locales::matching`): thứ trả ra là để
 //! hiện trên website, nên ngôn ngữ đã tắt không có gì, như ở endpoint công khai.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use autoxide_kernel::db::{AcceptedBy, Cond, Queries, Sub, Tenant, TenantRead};
 use autoxide_kernel::error::Error;
@@ -204,12 +204,62 @@ where
     Ok(found)
 }
 
+/// Những term trong `ids` đang có trang, theo từng ngôn ngữ của `locales`: cây con của nó có ít nhất một bài viết đang đăng ở ngôn ngữ đó (cùng
+/// luật với trang chuyên mục, `public::live_term`). Số truy vấn chỉ phụ thuộc độ sâu của cây và số ngôn ngữ, không theo số term.
+pub(crate) async fn shown_in<D: Queries + Sync>(
+    read: &D,
+    ids: &[Uuid],
+    locales: &BTreeSet<String>,
+) -> Result<HashSet<(Uuid, String)>, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
+    let mut seen: HashSet<Uuid> = ids.iter().copied().collect();
+    let mut parents: HashMap<Uuid, Uuid> = HashMap::new();
+    let mut level: Vec<Uuid> = seen.iter().copied().collect();
+    for _ in 1..MAX_DEPTH {
+        if level.is_empty() {
+            break;
+        }
+        let children = read.find::<Term>().filter(Term::PARENT_ID.is_in(level.drain(..).map(Some)));
+        let children = children.order_asc(Term::ID).limit(SUBTREE_MAX as u64 + 1);
+        for (id, parent) in children.select((Term::ID, Term::PARENT_ID)).all().await? {
+            let Some(parent) = parent else { continue };
+            // Quá trần thì bỏ phần còn lại: term mất phần đó chỉ có thể bị coi là chưa hiện.
+            if seen.len() < SUBTREE_MAX + ids.len() || seen.contains(&id) {
+                parents.insert(id, parent);
+                if seen.insert(id) {
+                    level.push(id);
+                }
+            }
+        }
+    }
+    let mut shown = HashSet::new();
+    for locale in locales {
+        let live = read.find::<Term>().filter(Term::ID.is_in(seen.iter().copied()));
+        let live = live.filter(carries_live_post(read, std::slice::from_ref(locale), None));
+        for (id,) in live.select((Term::ID,)).all().await? {
+            // Có bài thì mọi chuyên mục trên nó cũng có trang. Trần số bước: dữ liệu hỏng thành vòng cũng dừng.
+            let mut at = Some(id);
+            for _ in 0..MAX_DEPTH {
+                let Some(id) = at else { break };
+                shown.insert((id, locale.clone()));
+                at = parents.get(&id).copied();
+            }
+        }
+    }
+    Ok(shown)
+}
+
 /// Term có ít nhất một bài viết đang đăng ở `locales`, thuộc `units`, gắn TRỰC TIẾP vào nó.
-pub(crate) fn carries_live_post(
-    read: &TenantRead<'_>,
+pub(crate) fn carries_live_post<D: Queries>(
+    read: &D,
     locales: &[String],
     units: Option<&[Uuid]>,
-) -> Cond<Term> {
+) -> Cond<Term>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     Term::ID.exists_in(
         read.sub(EntryTerm::ID).filter(
             EntryTerm::ENTRY_ID

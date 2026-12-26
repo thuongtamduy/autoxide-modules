@@ -188,12 +188,16 @@ impl Module for CatalogModule {
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
-        context.contribute::<dyn ::moderation::api::Source>(Arc::new(moderation::Declared))?;
         let content = context.require::<dyn content::api::Content>()?;
         // Cài đặt theo khách do kernel công bố; thiếu (chương trình rút gọn) thì chỉ dùng cấu hình chung.
         let settings = context.require::<dyn TenantSettings>().ok();
         let shops = Shops::new(self.shop.clone(), settings);
+        // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
+        let declared = Arc::new(moderation::Declared { shops: shops.clone() });
+        // Test gọi thẳng phần khai, không cần bộ quét.
+        #[cfg(test)]
+        context.provide(declared.clone())?;
+        context.contribute::<dyn ::moderation::api::Source>(declared)?;
         // `files` dùng "nếu có": thiếu thì không đặt được ảnh, website không có địa chỉ ảnh.
         let images = ProductImages::new(
             context.require::<dyn autoxide_files::api::Files>().ok(),
