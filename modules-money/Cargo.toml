@@ -1,0 +1,17 @@
+[package]
+name = "modules-money"
+description = "Phép tính tiền dùng chung của các module thương mại: làm tròn, chia, thuế, giảm giá, quy đổi. Không phải module: không bảng, route, quyền, event, migration."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Chỉ dùng hai kiểu giá trị ổn định: `currency::Currency` (bảng mã tiền tệ) và `time` (ngày hiệu lực).
+autoxide-kernel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

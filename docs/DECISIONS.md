@@ -303,6 +303,53 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
 - **Để nguyên vì chỉ một module có:** bộ nhớ đệm trong tiến trình (`menus/src/public_cache.rs`; `catalog/src/transfers/memory.rs` giữ kết quả của một lần nhập, không có
   hạn, không theo khách). Module thứ hai cần thì mới dời.
 
+## Thư viện tiền `modules-money`
+
+Core chỉ giữ bảng mã tiền tệ, không có kiểu tiền chung; phép tính tiền là MỘT thư viện ở repo này để mọi module tính và làm tròn giống hệt nhau; quy tắc làm tròn và thuế là dữ liệu có
+ngày hiệu lực, chủ dự án duyệt trước khi chốt. (chủ dự án) Cách dùng và ví dụ số (mỗi ví dụ là một test): [`MONEY.md`](MONEY.md).
+
+**Trạng thái: mặc định cho Việt Nam là ĐỀ XUẤT, chờ chủ dự án duyệt; chưa module nào dùng.**
+
+- **Chỗ đặt:** crate riêng ở gốc repo, không gộp vào `modules-common`, vì nó không kéo theo gì của module và có thể chuyển lên core. Từ kernel chỉ lấy `currency::Currency` và `time` (đều ổn định).
+- **Lỗi:** kiểu riêng `MoneyError` có `code()` ổn định tiền tố `money.`, không phải `Error` của kernel: mã lỗi gửi client phải mang tên module và bản dịch nằm trong `locales/vi.json` của module
+  (cùng lý do với `modules-common`). Bên gọi đổi sang lỗi của mình.
+- **Số nguyên:** `i64` đơn vị nhỏ nhất, phép giữa chừng bằng `i128` / `u128`, làm tròn một lần ở cuối, tràn thì trả lỗi. Không có `+`, `-`, `<` cho kiểu tiền vì chúng không báo được khác tiền tệ hay tràn.
+- **Chia tiền:** phần dư lớn nhất; dư bằng nhau thì phần nặng hơn trước, rồi phần đứng trước. Tổng các phần luôn bằng số gốc.
+- **Hoàn tiền:** làm tròn đối xứng qua 0 nên hoàn cả đơn ra đúng số đã bán, trái dấu. Trả một phần dòng thì chia số ĐÃ LƯU của dòng, không tính lại từ giá.
+- **Thuế không có bước làm tròn** (kiểu dữ liệu không cho): tròn tiền thuế tới 100 đồng có thể làm thuế lớn hơn cả tiền hàng.
+- **Không chịu thuế khác thuế suất 0%:** hoá đơn ghi khác nhau, và chỉ 0% mới được khấu trừ đầu vào.
+- **Đồng lẻ của giảm giá** giữa hai dòng bằng tiền rơi vào mức thuế thấp hơn, để tổng không phụ thuộc thứ tự dòng.
+- **Test thuộc tính tự viết** (`src/tests/random.rs`, vài chục dòng, hạt giống cố định, 20.000 ca mỗi thuộc tính): core có `proptest` nhưng repo này thì chưa, và chỉ cần sinh số nguyên hay rơi vào biên.
+- **Gồm thuế → chưa thuế → gồm thuế** lệch tối đa 1 đơn vị với hai cách "nửa". Cách có hướng cũng tối đa 1 khi chiều về làm tròn ngược chiều đi; làm tròn cùng một hướng cả hai chiều thì tối đa 2. Vì vậy lưu
+  cả ba số, không tính ngược. Chưa thuế → gồm thuế → chưa thuế thì không lệch (thuế suất trên 0, tới 100%).
+- **`-p modules-money`** dựng lại khoảng 50 thư viện một lần (đo: clippy 1,5 phút, test 4 phút) vì tính năng khác cả workspace, như `modules-common`; `same-features.py` chỉ xét `modules/`.
+
+### Quy tắc mặc định cho Việt Nam (đề xuất, do AI rà 26/12/2026)
+
+Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ hay suy luận, không phải luật.
+
+| Quy tắc | Mặc định | Căn cứ |
+| --- | --- | --- |
+| Mức thuế | 0%, 5%, 10%, và "không chịu thuế" | Luật 48/2024/QH15 Điều 5, Điều 9 (01/7/2025) [G] |
+| Giảm thuế tạm thời | `vat.standard_reducible`: 8% tới hết 31/12/2026, từ 01/01/2027 là 10%. `vat.standard`: luôn 10%, cho hàng bị loại (viễn thông, tài chính, ngân hàng, chứng khoán, bảo hiểm, bất động sản, kim loại, khai khoáng trừ than, hàng chịu thuế tiêu thụ đặc biệt trừ xăng) | Nghị quyết 204/2025/QH15 Điều 1, 2; NĐ 174/2025/NĐ-CP Điều 1, 2 (01/7/2025 – 31/12/2026) [G]. Không gia hạn: Công văn 20931/BTC-CST ngày 22/12/2026 (đọc qua báo Nhân Dân 25/12/2026, chưa đọc bản gốc) |
+| Ngày chọn mức thuế | Ngày ở Việt Nam (UTC+7) của lúc phát sinh thuế: giao hàng hay lập hoá đơn, không phải ngày đặt đơn | Luật 48/2024/QH15 Điều 8 khoản 1; NĐ 254/2026/NĐ-CP Điều 9 khoản 1 [G] |
+| Giá trên hàng | Đã gồm thuế | Luật Giá 16/2023/QH15 Điều 29 khoản 1 [G] |
+| Tách thuế khỏi giá đã gồm thuế | Chưa thuế = giá / (1 + thuế suất), làm tròn; thuế = phần còn lại | Công thức: Luật 48/2024/QH15 Điều 7 khoản 1 điểm k, Điều 11 khoản 1 điểm b; NĐ 181/2025/NĐ-CP Điều 9 khoản 2 [G]. Suy luận: dùng cho mọi giá bán lẻ đã gồm thuế, không chỉ hoá đơn ghi giá thanh toán |
+| Tính thuế trên tổng của từng mức, rồi chia xuống dòng | `per_rate` | Lựa chọn: hoá đơn phải có "tổng số tiền thuế theo từng loại thuế suất" (NĐ 254/2026/NĐ-CP Điều 10 khoản 1 điểm đ; Phụ lục mục 5 điểm c) [G], nên con số ai cũng nhân lại được là con số ghi ra. Luật không cấm tính theo dòng |
+| Làm tròn tiền thuế | Nửa lên, tới 1 đồng | Lựa chọn: NĐ 254/2026/NĐ-CP không nêu cách làm tròn tiền thuế (chỉ cho vận tải hàng không tròn tới nghìn, Phụ lục mục 5 điểm e). Tương tự: khi dùng đơn vị tiền rút gọn, từ 5 trở lên thì thêm 1 (NĐ 174/2016/NĐ-CP Điều 4 khoản 6) [G] |
+| Giảm giá trừ trước thuế | `before_tax` | Chiết khấu thương mại: giá tính thuế là giá đã chiết khấu, NĐ 181/2025/NĐ-CP Điều 14 khoản 2; khuyến mại bằng giảm giá: Điều 6 khoản 2 [G, văn bản hợp nhất 67/2026/VBHN-NĐ-BTC] |
+| Làm tròn giảm giá phần trăm | Nửa lên, tới 1 đồng, tính trên tổng các dòng được giảm | Lựa chọn |
+| Làm tròn tiền mặt | Không làm tròn. Nếu đặt bước thì chỉ xuống | Lựa chọn. Chỉ xuống vì không được bán cao hơn giá niêm yết (Luật Giá Điều 29 khoản 3) [G] |
+
+- **Sau thuế (`after_tax`)** dành cho khoản do bên khác trả (phiếu của sàn, của ngân hàng), khi giá bán của người bán không đổi. Suy luận: `promotions` phải xét từng loại phiếu.
+- **Không làm:** thuế của hộ, cá nhân kinh doanh tính theo tỉ lệ trên doanh thu (và khoản giảm 20% của nó), thuế tiêu thụ đặc biệt, thuế bảo vệ môi trường, giá tính thuế 0 của hàng tặng, mức thuế trước 01/7/2025:
+  chưa module nào cần; `finance` thêm khi cần. Trần giảm giá khi khuyến mại (TT 39/2025/TT-BCT): việc của `promotions`.
+- **Tỉ giá** do bên gọi đưa. Hoá đơn ngoại tệ phải ghi tỉ giá theo Luật Quản lý thuế (NĐ 254/2026/NĐ-CP Phụ lục mục 8 điểm c): việc của `finance`.
+- **Mốc phải tra lại:** đầu tháng 01/2027 (có nghị quyết giảm thuế mới không); khi nối nhà cung cấp hoá đơn điện tử (họ tính lại thuế theo dòng hay theo mức, lệch mấy đồng thì từ chối).
+- **Nguồn đã đọc (bản gốc):** Luật GTGT hợp nhất 12/VBHN-VPQH (có Nghị quyết 204) và 114/VBHN-VPQH (tới Luật 09/2026/QH16; không đổi điều nào ở bảng trên): congbao.chinhphu.vn/van-ban/`van-ban-hop-nhat-so-114-vbhn-vpqh-469597.htm`,
+  datafiles.chinhphu.vn/cpp/files/vbpq/2026/02/`12-vbhn-vpqh.pdf`; NĐ 174/2025: congbao `nghi-dinh-so-174-2025-nd-cp-45374.htm`; NĐ 181/2025 hợp nhất tới NĐ 421/2026: xaydungchinhsach.chinhphu.vn, 67/2026/VBHN-NĐ-BTC;
+  NĐ 254/2026 (thay NĐ 123/2020, NĐ 70/2025 từ 01/7/2026) và TT 91/2026/TT-BTC: Công báo số 402 và 464 năm 2026; NĐ 174/2016: congbao `nghi-dinh-so-174-2016-nd-cp-21879.htm`; Luật Giá hợp nhất 25/VBHN-VPQH.
+
 ## Module `content`
 
 - **Địa chỉ chuẩn hoá Unicode NFC** (`redirects_check::normalize_path`, dùng cho nguồn / đích trong site của chuyển
@@ -1686,7 +1733,7 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
 - Số nguyên đơn vị nhỏ nhất + mã tiền tệ ISO 4217. Một dòng một biến thể một tiền tệ: giá niêm yết, đã gồm thuế hay chưa.
   Tiền tệ bán của khách: `catalog.currency` (`APP_CATALOG_CURRENCY`, mặc định `VND`). Trần 999.999.999.999.999: JSON giữ đúng số nguyên tới 2^53.
 - **`tax_category` chỉ là nhãn** (`vat.standard`…), không kiểm nó có thật, không suy ra thuế suất.
-- **KHÔNG làm ở đây, chờ thư viện tiền dùng chung:** tính thuế, đổi giá gồm thuế ↔ chưa thuế, làm tròn, giảm theo phần trăm, quy đổi tiền tệ, chia tiền, giá mỗi kg / lít. Việc nào chạm tới
+- **KHÔNG làm ở đây, thuộc thư viện tiền dùng chung** (`modules-money` đã có, chưa nối: chờ chủ dự án duyệt quy tắc)**:** tính thuế, đổi giá gồm thuế ↔ chưa thuế, làm tròn, giảm theo phần trăm, quy đổi tiền tệ, chia tiền, giá mỗi kg / lít. Việc nào chạm tới
   thì dừng ở đó và báo: đổi giá theo phần trăm, làm tròn, giá sỉ chưa thuế (sau K5), K12 (giá theo đơn vị). Module chỉ SO SÁNH và CỘNG số nguyên cùng tiền tệ, có kiểm tràn.
 - **Quyền giá giữ con số, không giữ món hàng:** người chỉ có `catalog.write` không đặt được giá mới, nhưng đổi được tên, SKU, cỡ của biến thể đang mang giá đó (hoán cỡ hai biến thể là hoán giá
   người mua thấy). Chặn riêng việc đổi cỡ không kín, vì đổi tên giá trị cũng ra kết quả ấy. Người có quyền ghi thấy được cả sản phẩm họ sửa, kể cả giá. Chờ chủ dự án nếu muốn chặt hơn.
