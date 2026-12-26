@@ -21,7 +21,7 @@ pub(crate) mod tools;
 
 use std::sync::Arc;
 
-use autoxide_files::api::Attachments;
+use autoxide_files::api::{Attachments, Files};
 use autoxide_kernel::secret::SecretKey;
 
 use self::provider::Provider;
@@ -32,4 +32,6 @@ pub(crate) struct Ai {
     pub secrets: SecretKey,
     /// `files` thiếu (chương trình rút gọn): chỉ quét chữ.
     pub files: Option<Arc<dyn Attachments>>,
+    /// Nói file nào đang công khai. Thiếu: không ảnh nào được gửi.
+    pub shown: Option<Arc<dyn Files>>,
 }

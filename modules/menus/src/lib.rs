@@ -97,8 +97,6 @@ impl Module for MenusModule {
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
-        context.contribute::<dyn ::moderation::api::Source>(Arc::new(moderation::Declared))?;
         context.contribute::<dyn FinderSource>(Arc::new(find::Menus))?;
         // Module khác chỉ thấy trait: lấy `dyn Content`, không biết gì về bảng của `content`.
         let content = context.require::<dyn content::api::Content>()?;
@@ -129,6 +127,12 @@ impl Module for MenusModule {
         }
         let service = service.with_files(files).with_pictures(pictures).with_catalog(catalog);
         let service = Arc::new(service);
+        // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
+        let declared = Arc::new(moderation::Declared(service.clone()));
+        // Test gọi thẳng phần khai, không cần bộ quét.
+        #[cfg(test)]
+        context.provide(declared.clone())?;
+        context.contribute::<dyn ::moderation::api::Source>(declared)?;
         context.routes(http::routes(service.clone()))?;
         context.tools(tools::all(&service))
     }

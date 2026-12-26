@@ -35,7 +35,7 @@ mod tests;
 
 use std::sync::Arc;
 
-use autoxide_files::api::Attachments;
+use autoxide_files::api::{Attachments, Files};
 use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
@@ -149,6 +149,7 @@ impl Module for ModerationModule {
                 },
                 secrets: (*context.require::<SecretKey>()?).clone(),
                 files: context.require::<dyn Attachments>().ok(),
+                shown: context.require::<dyn Files>().ok(),
             },
         });
         context.contribute::<dyn DataProcessors>(Arc::new(alert::Receivers))?;
