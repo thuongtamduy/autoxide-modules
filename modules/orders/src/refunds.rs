@@ -270,7 +270,9 @@ impl OrderService {
             RefundOutcome::Waiting => return Ok(()),
             RefundOutcome::Refused => (false, None),
             RefundOutcome::Refunded { reference } => {
-                (true, Some(reference.chars().take(REFERENCE_MAX).collect::<String>()))
+                // Cổng không nêu số thì tiền vẫn đã đi: ghi là không có số, đừng coi số trống là một số.
+                let number: String = reference.trim().chars().take(REFERENCE_MAX).collect();
+                (true, Some(number).filter(|number| !number.is_empty()))
             }
         };
         let read = tenant.db().read_latest();
@@ -355,8 +357,11 @@ impl OrderService {
             // Người đã nối nhầm: cổng báo một số KHÁC, nên đây là một lần chuyển khác, tính riêng.
             let other = |hand: &Payment| {
                 let number = same_reference(hand.reference.as_deref(), reference.as_deref());
-                done && !by_staff && !hand.confirmed && !number
+                done && !by_staff && reference.is_some() && !hand.confirmed && !number
             };
+            if linked.is_some_and(other) {
+                tracing::warn!(refund = %seen.id, "a gateway gave another number than the entry its refund was matched with: it is taken as another transfer");
+            }
             if let Some(hand) = linked.filter(|hand| !other(hand))
                 && (done || hand.confirmed)
             {
@@ -422,7 +427,8 @@ impl OrderService {
                 status: state.to_owned(),
                 settled_by_hand: by_staff,
                 recorded_as: entered.as_ref().map(|hand| hand.id),
-                reference: reference.clone().filter(|_| done),
+                // Cổng xác nhận mà không nêu số: giữ số nhân viên đã chốt, để ghi tay lại số đó không thành khoản thứ hai.
+                reference: reference.clone().or_else(|| before.reference.clone()).filter(|_| done),
                 note: note.clone().or_else(|| before.note.clone()),
                 settled_at: Some(Timestamp::now()),
                 updated_at: next_version(before.updated_at),
