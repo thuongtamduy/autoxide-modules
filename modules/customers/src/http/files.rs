@@ -95,7 +95,8 @@ pub(crate) struct ImportCustomersRequest {
 pub(crate) struct ImportCustomersResponse {
     /// Customers added.
     added: usize,
-    /// Lines left out: a customer already has that email address or phone number. Their record is not changed.
+    /// Lines left out: a customer already has that email address or phone number. Their record is not changed. An email or phone that
+    /// only an account owner typed does not count: that person is added, and the profile of the account is marked `possible_duplicate`.
     existing: usize,
 }
 
@@ -118,6 +119,7 @@ impl From<ImportOutcome> for ImportCustomersResponse {
     responses(
         (status = 200, description = "How many customers were added and left out.", body = Data<ImportCustomersResponse>),
         (status = 403, description = "Missing permission `customers.write` (`permission_denied`), `org_id` is outside your scope (`org_out_of_scope`), or the unit is not active (`org_frozen`).", body = Problem),
+        (status = 409, description = "Others are changing the same people right now: send the file again; code `customers.import_conflict`.", body = Problem),
         (status = 422, description = "The file is wrong (see `errors`), or you work in several units and gave no `org_id` (`org_required`).", body = Problem),
     )
 )]

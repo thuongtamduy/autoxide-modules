@@ -2161,7 +2161,7 @@ Khách mua hàng của cửa hàng: hồ sơ, sổ địa chỉ, nhóm, nhãn, g
 | `customers_note` | Ghi chú nội bộ, tối đa 500 mỗi khách |
 | `customers_merged` | ID hồ sơ đã gộp → hồ sơ còn lại; luôn một bước |
 
-- **Khoá:** dòng khách (theo ID) → nhóm / nhãn → dòng con. Gộp A vào B và B vào A cùng lúc thì chờ nhau, không kẹt.
+- **Khoá:** dòng khách (theo ID) → nhóm / nhãn → dòng con. Gộp A vào B và B vào A cùng lúc thì chờ nhau, không kẹt. Ngoại lệ: lấy lại email, số tự gõ (`contacts::suspect`) khoá dòng khách đang giữ SAU dòng giữ, vì chưa đọc dòng giữ thì chưa biết là ai; PostgreSQL có thể báo kẹt, lệnh tự chạy lại.
 - **Nhóm, nhãn ở nút trên hay cùng nút với khách mới gán được.** Câu trả lời chỉ mang ID nhóm, nhãn: đổi tên nhóm không đổi phiên bản của từng khách, nên kèm tên thì `ETag` cũ nói sai.
 - **Hai phiên bản của một hồ sơ:** `updated_at` cho nhân viên, `profile_updated_at` cho người mua (chỉ đổi khi thứ họ thấy đổi). Một phiên bản chung thì người mua đoán được mình vừa bị chặn hay gắn nhãn, và bị 412 vô cớ.
 - **Không giữ** số căn cước, mã số thuế, ảnh, tài khoản ngân hàng: chưa có việc nào ở đây cần.

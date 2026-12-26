@@ -11,6 +11,7 @@
   "customers.group_in_use": "Còn {count} khách trong nhóm này; hãy đưa họ ra trước.",
   "customers.group_name_taken": "Đơn vị này đã có nhóm tên `{name}`.",
   "customers.group_not_found": "Không có nhóm khách `{id}`.",
+  "customers.import_conflict": "Có người khác đang thêm hay sửa đúng những khách này. Hãy gửi lại file: ai đã được thêm thì được bỏ qua.",
   "customers.label_name_taken": "Đơn vị này đã có nhãn tên `{name}`.",
   "customers.label_not_found": "Không có nhãn khách `{id}`.",
   "customers.marks_out_of_reach": "Khách kia có nhóm hay nhãn của một đơn vị không nằm trên đơn vị của khách ở lại. Hãy gộp theo chiều ngược lại, hoặc bỏ nhóm và nhãn đó trước.",

@@ -229,7 +229,7 @@ impl CustomerService {
                 || self.import_chunk(tenant, principal, org, &source_note, chunk, input.dry_run);
             let mut done = tenant.db().write_with_retry(attempt).await;
             // Người khác vừa thêm đúng một email trong lô: đọc lại, lần này thấy họ đã có.
-            for _ in 0..2 {
+            for _ in 0..5 {
                 match &done {
                     Err(error) if is_unique_violation(error) => {
                         done = tenant.db().write_with_retry(attempt).await;
@@ -237,7 +237,7 @@ impl CustomerService {
                     _ => break,
                 }
             }
-            let done = done?;
+            let done = done.map_err(busy)?;
             total.added += done.added;
             total.existing += done.existing;
         }
@@ -377,6 +377,17 @@ fn unreadable(problem: Problem) -> Error {
         }
     };
     Error::validation(vec![problem])
+}
+
+/// Thử lại mãi vẫn đụng người khác đang ghi đúng những email, số này.
+fn busy(error: Error) -> Error {
+    if !is_unique_violation(&error) {
+        return error;
+    }
+    Error::conflict(
+        "customers.import_conflict",
+        "Others are adding or changing the same people right now. Send the file again: people already added are left out.",
+    )
 }
 
 fn too_large() -> Error {

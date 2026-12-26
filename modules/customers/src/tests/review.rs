@@ -133,6 +133,63 @@ async fn sua_ten_khong_xac_nhan_email() {
     .unwrap();
 }
 
+/// Gộp có xác nhận thì số của hồ sơ còn lại là số đã kiểm, dù hồ sơ ở lại là của tài khoản hay của khách.
+#[tokio::test]
+async fn gop_co_xac_nhan_thi_so_da_kiem() {
+    TestDatabase::run(async |test| {
+        let app = shop(test).await;
+        let typed = json!({"name": "Lan", "phone": "0912345678"});
+        let lan = text(&ok(&app, "PATCH", "/me", "lan", Some(typed)).await["id"]);
+        let guest = customer(&app, "boss", json!({"name": "Lan"})).await;
+        let verified = json!({"account_verified": true});
+        assert_eq!(merge(&app, "boss", &lan, &guest, verified).await.0, 200);
+        let other = json!({"name": "X", "phone": "0912345678"});
+        assert_eq!(refused(&app, "POST", "", "boss", Some(other)).await.1, "customers.phone_taken");
+    })
+    .await
+    .unwrap();
+}
+
+/// Đổi tên nhãn trong lúc người khác đang xoá nó với phiên bản cũ: hai lệnh không cùng thành công. Dòng nhãn không còn khách không làm lệnh lặp mãi.
+#[tokio::test]
+async fn xoa_nhan_dang_doi_ten() {
+    TestDatabase::run(async |test| {
+        let app = shop(test).await;
+        let mut marked = Vec::new();
+        for n in 0..12 {
+            marked.push(customer(&app, "boss", json!({"name": format!("K{n}")})).await);
+        }
+        let label = made(&app, "/labels", json!({"name": "V"})).await;
+        put(&app, "labels", &label, &marked.iter().map(String::as_str).collect::<Vec<_>>()).await;
+        let uri = format!("/labels/{label}");
+        let read = text(&version(&app, &uri, "boss").await);
+        let rename = Some(json!({"name": "W"}));
+        let (deleted, renamed) = tokio::join!(
+            call_at(&app, "DELETE", &uri, "boss", None, Some(&read)),
+            call_at(&app, "PATCH", &uri, "boss", rename, Some(&read)),
+        );
+        assert!(!(deleted.0.is_success() && renamed.0.is_success()), "{deleted:?} {renamed:?}");
+        assert!(deleted.0.is_success() || renamed.0.is_success(), "{deleted:?} {renamed:?}");
+
+        let label = made(&app, "/labels", json!({"name": "Z"})).await;
+        let tenant = app.default_tenant();
+        let orphan = CustomerLabel {
+            tenant_id: TenantKey::new(tenant.id()),
+            customer_id: Uuid::now_v7(),
+            label_id: uuid(&label),
+        };
+        let write = tenant.db().begin_write().await.unwrap();
+        write.insert(orphan).exec().await.unwrap();
+        write.commit().await.unwrap();
+        let uri = format!("/labels/{label}");
+        let done = call(&app, "DELETE", &uri, "boss", None);
+        let done = tokio::time::timeout(std::time::Duration::from_secs(20), done).await.unwrap();
+        assert_eq!(done.0, StatusCode::NO_CONTENT);
+    })
+    .await
+    .unwrap();
+}
+
 /// Quyền ghi hay gộp một mình không đọc được hồ sơ qua câu trả lời của lệnh ghi.
 #[tokio::test]
 async fn quyen_ghi_khong_phai_quyen_doc() {

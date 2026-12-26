@@ -139,7 +139,8 @@ impl CustomerService {
             while tenant.db().write_with_retry(attempt).await? {}
             let transaction = tenant.db().begin_write().await?;
             // Như xoá nhóm: ai đang gắn nhãn này thì phải chờ, rồi thấy nhãn không còn.
-            let label = lock_label(&transaction, principal, id, None).await?;
+            // Kiểm lại phiên bản: trong lúc gỡ từng lô có thể ai đó đã đổi tên nó.
+            let label = lock_label(&transaction, principal, id, expected).await?;
             let links = transaction.find::<CustomerLabel>().filter(CustomerLabel::LABEL_ID.eq(id));
             if links.count().await? > 0 {
                 // Vừa có người gắn thêm.
@@ -183,7 +184,8 @@ impl CustomerService {
         transaction
             .delete::<CustomerLabel>()
             .filter(CustomerLabel::LABEL_ID.eq(id))
-            .filter(CustomerLabel::CUSTOMER_ID.is_in(removed.iter().copied()))
+            // Cả lô, không chỉ `removed`: dòng không còn khách nào (nếu có) mà để lại thì lệnh này lặp mãi.
+            .filter(CustomerLabel::CUSTOMER_ID.is_in(marked))
             .exec()
             .await?;
         transaction

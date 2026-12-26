@@ -47,7 +47,7 @@ impl SelfTyped {
 }
 
 /// Cho hồ sơ `customer` (dòng của nó đã khoá, hay vừa tạo trong transaction này) giữ ĐÚNG `email` và `phone`, nhả mọi thứ cũ. Trả loại nào đang do
-/// hồ sơ khác giữ nên không lấy được. Thứ đã giữ sẵn thì giữ nguyên dấu `self_typed` của nó.
+/// hồ sơ khác giữ nên không lấy được. Thứ đã giữ sẵn thì chỉ đổi dấu `self_typed` từ "tự gõ" thành "đã kiểm", không ngược lại.
 pub(crate) async fn hold(
     transaction: &TenantTx,
     tenant: &TenantContext,
@@ -93,6 +93,16 @@ async fn hold_one(
         let holder = transaction.find::<Contact>().filter(of(kind, value)).one().await?;
         let Some(holder) = holder else { continue };
         if holder.customer_id == customer {
+            // Nhân viên vừa xác nhận thứ người này từng tự gõ.
+            if holder.self_typed && !self_typed {
+                transaction
+                    .update::<Contact>()
+                    .set(Contact::SELF_TYPED, false)
+                    .filter(of(kind, value))
+                    .filter(Contact::CUSTOMER_ID.eq(customer))
+                    .exec()
+                    .await?;
+            }
             return Ok(true);
         }
         if self_typed || !holder.self_typed {
