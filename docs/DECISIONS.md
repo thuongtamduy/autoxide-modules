@@ -2554,3 +2554,256 @@ Event, cùng transaction: `inventory.stock_changed` (kèm số thứ tự để 
   Hai bên cùng dùng một khoá hoàn cho cùng một lần giữ thì vẫn gộp được: khoá hoàn duy nhất theo cả kho.
   Phiếu chuyển đang đi đường giữa hai bên đi theo kho gửi và không nhận được nữa: nhận hay huỷ hết TRƯỚC khi tách; đã lỡ thì huỷ, hàng về kho gửi. Để nguyên tới khi gộp về thì lại nhận được.
 - Trang quản trị phải có `/inventory/stock` và `/inventory/lots` (nhận `org_id`), là chỗ thông báo mở tới.
+
+### Phần 2
+
+Số serial từng chiếc; giao một phần của lần giữ, đổi hàng trong lần giữ; phiếu nhập theo đơn mua và nhà cung cấp; vị trí kệ trong kho; đề xuất nhập thêm; bắt buộc còn ít nhất N ngày hạn mới bán.
+
+## Module `orders`
+
+Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại cho phần 2 ở cuối mục.
+
+### Ranh giới
+
+| Thuộc `orders` | Thuộc module khác |
+| --- | --- |
+| Giỏ hàng, đặt hàng, đơn và vòng đời của nó, số đơn, thuế và giảm giá CỦA ĐƠN, bản ghi tiền vào / tiền hoàn, trả hàng, cách bán của một nút (cách trả tiền, hạn, cách làm tròn thuế), phí giao cố định đơn giản | Hàng, giá, nhãn thuế, điều kiện bán, cách chia combo: `catalog`. Khách, nhóm giá, sổ địa chỉ: `customers`. Tồn, giữ, trừ, nhập lại: `inventory`. Tính phí và vận đơn: `shipping`. Chương trình giảm giá, mã: `promotions`. Hoá đơn, sổ, doanh thu thật: `finance`. Nối với đối tác thanh toán: module cổng thanh toán |
+
+- **Đơn là bản chép.** Tên, SKU, đơn vị, giá, nhãn và mức thuế, địa chỉ, liên hệ, cách trả tiền, hạn đổi trả đã hứa đều chép vào đơn lúc đặt. ID của module khác chỉ để dẫn tới. Có test đổi mọi thứ ở `catalog`, `customers` rồi so lại đơn.
+- **Chạy trọn vẹn khi chưa có module sau.** Phí giao: bảng phí cố định theo nút, theo tỉnh, miễn phí từ một mức. Giảm giá: nhân viên có quyền riêng gõ tay. Không có cổng: tiền mặt khi nhận, hay chuyển khoản và nhân viên xác nhận.
+- **Chỗ cắm** (`orders::api`): `Payments` (nhiều cổng, mỗi cổng một tên), `ShippingRates` (một), `Discounts` (một). Module sau `require` `dyn Orders` rồi gọi `plug_…` trong `start` của nó: cắm hai lần là lỗi khởi động. Không dùng `contribute` của kernel vì đọc
+  phần góp của module đứng SAU (`later_contributions`) chưa là API ổn định.
+- **Hợp đồng `Discounts`** (mở rộng 26/12/2026 cho `promotions`): hỏi hai lần, `offers` cho tiền hàng rồi `shipping` cho phí giao, vì phí chỉ biết sau khi người mua chọn cách giao mà bảng phí lại xét tiền hàng SAU giảm. Bên cắm được trả khoản đã chia sẵn theo dòng (`Reduction::Lines`); `orders` trừ đúng
+  số đó rồi mới tính thuế, không chia lại. Mã không dùng được thì lúc xem trả `refused_codes` kèm lý do, lúc đặt là lỗi của bên cắm. Đơn chép tên khoản giảm (`reference`), số tiền tính trên đó và câu giải thích, nên sửa hay xoá chương trình không đổi đơn. Lùi `m0003_discount_copy` xoá các dòng giảm phí
+  giao khỏi sổ khoản giảm của đơn; con số của đơn không đổi.
+- **`orders` gọi module khác, không ai gọi ngược**, và không bao giờ gọi trong transaction ghi.
+
+### Giỏ và đặt hàng
+
+- Giỏ chỉ có biến thể và số lượng. Không lệnh nào nhận giá; tên, giá, còn hàng hỏi lại mỗi lần xem. Người đăng nhập có giỏ của tài khoản; khách vãng lai mở giỏ bằng khoá 256 bit máy chủ cấp một lần, database giữ băm. Mỗi website một giỏ. Gộp giỏ khi đăng nhập chỉ cộng một lần dù gọi nhiều lần.
+- Khoá giỏ, mã mở đơn nằm trong THÂN request: địa chỉ vào nhật ký truy cập, còn header riêng thì core không cho trình duyệt gửi từ tên miền khác. Vì vậy xem giỏ, xem đơn của khách vãng lai là `POST`.
+- **Người mua gửi lại tổng tiền họ đã thấy** (`expected_total_minor`). Tổng tính lúc đặt mà khác thì 409, không đặt gì.
+- **Ba bước**, vì kho là module khác: ghi đơn ở trạng thái `placing` kèm khoá giữ hàng (chưa là đơn: không ai thấy, chưa có số) → giữ hàng → thành đơn thật (cấp số, bỏ hàng khỏi giỏ, lịch sử, event, giờ hết hạn, một transaction). Đứt ở đâu thì gọi lại cùng khoá là làm tiếp từ đó;
+  không ai gọi lại thì sau 10 phút job bỏ lần đặt và nhả hàng: người mua không nhận được câu trả lời thì đơn không được tự mọc lên. Thiếu hàng: không gì được ghi, giỏ còn nguyên.
+- **Khoá đặt hàng** (`checkout_key`) duy nhất theo người đặt (tài khoản, giỏ, nút của nhân viên). Cùng khoá mà lệnh khác là 409. Gửi lại trả đúng đơn cũ, cả mã mở đơn. Một giỏ chỉ thành một đơn dù gửi bằng hai khoá cùng lúc (hai thẻ trình duyệt): lần sau nhận `orders.cart_empty`, hay `orders.cart_changed` khi giỏ không còn đủ hàng của lần đặt đó. Phần người mua thêm vào giỏ trong lúc đang đặt thì ở lại giỏ.
+- **Số đơn** `DH<năm tháng ngày>-<số thứ tự trong ngày>`, ngày Việt Nam, duy nhất trong khách thuê, cấp trong transaction thành đơn nên không thủng. Số dễ đoán nên không mở được gì. Gộp hai khách thuê thì hai đơn có thể cùng số (`number_space` tách hai dãy): tìm theo số ra cả hai.
+- **Khách vãng lai** xem, huỷ, trả tiền, xin trả hàng bằng số đơn + mã 256 bit dẫn xuất từ khoá của máy chủ (`HMAC` trên ID đơn), database chỉ giữ băm. Mã có trong câu trả lời lúc đặt và thư đầu tiên. Mọi cách sai trả lời giống hệt nhau; đếm theo địa chỉ mạng. Khoá máy chủ đổi thì thư
+  mới không dựng lại được mã cũ, nhưng mã người mua đang giữ vẫn dùng được.
+- Khách vãng lai đặt hàng KHÔNG tạo hồ sơ khách: email, số điện thoại họ gõ chưa ai kiểm, tự nối vào hồ sơ có sẵn là đưa đơn của người này cho người kia.
+- Nhân viên nhập đơn hộ chỉ chọn được khách mà họ xem được (`customers.read` ở nút của khách, hay `orders.write` ở đó): đơn cho thấy liên hệ và giá nhóm của khách. Khách khác thì như không có.
+- Trần mỗi đơn của một sản phẩm đếm cả hàng mua lẻ lẫn hàng trong combo.
+- Khách bị chặn bị từ chối với một câu chung, không nói là bị chặn. Trần đơn theo giờ: 30 mỗi địa chỉ mạng hay tài khoản; máy chủ của website gọi hộ bằng API key có trần riêng 6.000.
+
+### Tiền và thuế
+
+- **Đơn → dòng → phần.** Dòng là thứ người mua đặt. Phần là đơn vị tính thuế, giữ kho và trả hàng: hàng thường một phần, combo mỗi món một phần (`split_bundles`, lưu kết quả vào đơn), phí giao một phần. Mọi số của dòng và đơn là TỔNG các phần, một lời gọi `Policy::total` cho cả đơn. Database có `CHECK`
+  cho các đẳng thức; test `audit` soát lại mọi đơn sau mỗi kịch bản, và một test 4.000 đơn ngẫu nhiên.
+- **Cách làm tròn thuế** (`tax_method`) là cài đặt theo nút, nút gần nhất thắng, mặc định `per_rate`. Hai cách chỉ khác phần tách thuế, người mua trả như nhau. Nút chưa đặt gì thì theo mặc định của thư viện tiền.
+- **Thuế dự tính lúc đặt, chốt lúc GIAO cho người mua** (không phải lúc đưa cho vận chuyển): mức của ngày đó theo giờ Việt Nam. Mức đổi giữa hai mốc (8% tới hết 31/12/2026, 10% từ 01/01/2027) thì **số người mua trả giữ nguyên từng phần**, chỉ tách lại chưa thuế / thuế; cửa hàng chịu phần chênh. Đơn giữ
+  cả mức và số thuế dự tính (`quoted_…`) để đối chiếu. Cách làm tròn lúc chốt là cài đặt của ngày chốt.
+- **Ghi "đã giao" muộn thì nêu ngày giao thật** (`delivered_at`, mặc định bây giờ; cả ở `Orders::delivered` cho module vận chuyển): thuế chốt theo ngày đó. Không ở tương lai, không trước lúc hàng rời cửa hàng. Lùi quá 7 ngày cần thêm quyền `orders.deliveries.backdate`, vì chọn ngày là chọn mức thuế và kỳ kê khai; con số
+  7 là lựa chọn. Lịch sử giữ người ghi và lúc ghi. Đã ghi rồi thì ngày không đổi được nữa (`orders.already_delivered`). Module khác tự kiểm quyền này (`orders::api::BACKDATE`) khi ngày do người gõ.
+  Giới hạn: lúc rời cửa hàng là lúc bấm "giao cho vận chuyển" (kể cả khi máy chủ dừng giữa chừng và job làm nốt sau); bấm cả bước đó muộn thì không lùi được tới trước nó.
+- **Hạn trả hàng tính từ lúc GHI là đã giao** (`delivery_recorded_at`), không từ ngày giao thật: trước lúc ghi thì người mua chưa xin trả được, ghi muộn không được ăn mất hạn của họ.
+- Giá sỉ chưa thuế: cộng thuế chung một lần, rồi hạ xuống giá mọi người trả nếu làm tròn khiến nó cao hơn. Hàng chưa có nhãn thuế: đơn ghi rõ "chưa biết" (`tax_known`, mức rỗng), không tự coi là 0%; có nhãn trước lúc giao thì chốt theo nhãn đó.
+- Phí giao chịu mức của `shipping_tax_category`, mặc định `vat.standard_reducible`. Đơn có nhiều mức thuế: phí giao tính theo mức của chính nó, không chia theo hàng. Đây là lựa chọn; chưa thấy văn bản nói riêng.
+- **Tổng tiền chỉ giảm được**, không bao giờ quá số người mua đã đồng ý (`agreed_minor`, có `CHECK`). Đổi hàng, đổi số lượng: huỷ và đặt đơn mới.
+- **Ba con số** `paid`, `refunded`, `returned` quyết mọi thứ về tiền (`balance.rs`): còn nợ, phải hoàn, trạng thái thanh toán đều suy ra từ đó. Không hoàn quá số đã nhận, kể cả khi nhiều lệnh cùng lúc. Trả hàng hoàn đúng số thuế ĐÃ LƯU của lần bán, chia từng cái, nên trả hết thì hoàn đủ từng đồng.
+
+### Vòng đời
+
+| Trạng thái | Đi tiếp | Ai huỷ được |
+| --- | --- | --- |
+| `pending` chờ xác nhận | `confirmed` | người mua, cửa hàng, hết hạn |
+| `confirmed` đã nhận đơn (hợp đồng có từ đây) | `preparing`, `shipped` | người mua, cửa hàng, hết hạn trả tiền |
+| `preparing` đang chuẩn bị | `shipped` | cửa hàng |
+| `shipped` đã đưa cho vận chuyển | `delivered`, hay quay về vì không giao được (thành `cancelled`) | không ai |
+| `delivered` đã giao, thuế chốt | `completed`, tự đóng khi hết hạn trả hàng và không còn nợ gì | không ai |
+
+- Trạng thái thanh toán và giao hàng là hai cột riêng. Mỗi bước có quyền riêng, một dòng lịch sử chỉ ghi thêm, một event cùng transaction; làm lại bước đã xong thì không thêm gì.
+- Đơn không phải tiền mặt khi nhận thì phải trả đủ mới chuẩn bị, giao được. Quá hạn trả tiền (`payment_hours`, 24 giờ), hay cửa hàng quá hạn trả lời đơn trả tiền khi nhận (`answer_hours`, 72 giờ) thì đơn tự huỷ. Đã trả đủ (kể cả vì cửa hàng giảm nốt phần còn nợ) thì không tự huỷ. Đơn 0 đồng thì chờ cửa hàng nhận; nhận rồi thì không tự huỷ.
+- Tiền tới sau khi đơn đã huỷ, hay sau khi một phần hàng đã trả về (người giao thu hộ rồi mới chuyển lại), vẫn được ghi, và thành tiền phải hoàn: tiền thật thì không được làm như không thấy. Trần ghi tay là số người mua đã đồng ý trả (`agreed_minor`) trừ số đã trả, nên chuyển đủ rồi cửa hàng mới giảm giá thì vẫn ghi đủ, phần thừa thành tiền phải hoàn; và không bao giờ thấp hơn số đơn còn nợ, vì hoàn phần trả dư rồi mới đảo một khoản ghi nhầm thì đơn lại thiếu tiền. Đơn có khoản thu đã đảo thì trần chỉ trừ phần ghi tay, để ghi lại được số đúng dù cổng cũng đã báo tiền. Bình thường thì trừ cả tiền cổng báo, để một lần chuyển không bị ghi tay lần nữa.
+- Còn nợ tiền hoàn, hay khoản hoàn qua cổng chưa có kết quả, thì chưa đóng được đơn; hạn phải hoàn vẫn chạy trong lúc chờ (`refunding_minor`).
+
+### Đơn và kho
+
+- Cột `stock` là Ý ĐỊNH với kho (`to_hold`, `to_keep`, `to_release`, `to_commit`, `to_take_back`), ghi cùng transaction với đơn; làm xong thì đổi thành kết quả. Lệnh vừa ghi làm luôn; đứt giữa chừng thì job mỗi 15 phút làm nốt. Đổi kết quả bằng so-rồi-ghi trên cả giá trị lẫn giờ của nó. Hai lệnh đổi hạn giữ chạy song song thì lệnh gọi kho sau đọc lại đơn và sửa hạn cho khớp. Job đi hết mọi việc dở bằng con trỏ, việc không bao giờ xong được không chắn việc sau.
+- Khoá giữ hàng là `<ID đơn>:<lần>`: khoá đã nhả không dùng lại được nên giữ lại là lần mới. Lần giữ nào cũng có hạn: theo hạn của đơn cộng một giờ, đơn không có hạn thì 30 ngày và job đầu ngày gia hạn mỗi tuần. Đơn sang khách thuê khác thì không ai nhả hộ được, nên hàng phải tự về.
+- Hàng mất giữa chừng (vỡ, thất lạc): đơn thành `short`, báo cửa hàng; người quyết giữ lại khi hàng về, hay huỷ. Không tự huỷ đơn đã nhận.
+- **Lần giữ thiếu** (một phần ở kho của khách khác, hay đã mất lúc tách rồi gộp; `Hold::is_incomplete`): đơn không bao giờ giao theo nó. Nhả phần còn giữ, nhập lại phần kho đã trừ vì hàng chưa rời cửa hàng, rồi giữ lại đủ cả đơn bằng khoá mới; không đủ thì đơn `short`. Huỷ đơn cũng nhập lại phần đã trừ. Vừa gộp khách xong thì mọi lần giữ cũ của mọi đơn được nhả hay nhập lại một lượt: phần ở kho bên kia chỉ tới lúc đó mới với tới được.
+  Số phải nhập lại đọc từ các dòng của lần giữ, mỗi dòng chỉ ở một khách, nên làm lại qua lượt tách, gộp không nhập hai lần.
+- Đơn đã giao từ kho của hai khách mà hàng quay về (không giao được, hay trả hàng): nhân viên nhập kho bằng tay. Phiếu nhập lần trước có thể nằm ở khách kia nên không gọi lại được. Xem sổ kho trước khi nhập: máy chủ dừng giữa lúc nhập lại rồi mới tách thì hàng có thể đã nhập rồi.
+- Giới hạn: một món đổi thành loại không cần kho, đơn giữ lại hàng, rồi món đó đổi về hàng phải lấy từ kho: giao đơn không trừ kho món đó.
+- Giới hạn: cả lần giữ đã đi theo kho sang khách kia mà đơn ở lại giữ hàng trước lượt hỏi lại kho (bấm giao ngay sau lượt tách, hay gửi lại lệnh đặt hàng bị đứt) thì nó giữ lại bằng đúng khoá cũ, và lượt gộp sau này báo trùng khoá. Chỉ khi đó mới trả khoá ở khách kia (mục Module `inventory`, Tách, gộp khách).
+- **Thứ tự khoá:** đơn → cây tổ chức → trả hàng, khoản tiền → giỏ → bộ đếm số đơn.
+
+### Thanh toán, trả hàng
+
+- **Không giữ tiền người mua**, không ví, không số dư. Chỉ ghi: số tiền, cách trả, trạng thái, số giao dịch của ngân hàng hay đối tác. Không trường nào nhận số thẻ; có test soát tài liệu API.
+- **Một số giao dịch là một lần tiền đi**, trong một đơn: ghi tay hai lần, viết hoa thường hay cách khoảng khác nhau, ghi khác cách trả, ghi tay rồi cổng báo hay ngược lại đều ra một khoản; khác số tiền là 409. Hoàn tay cũng vậy. Giữa các đơn: số của cổng duy nhất trong khách thuê. Khoá của lệnh ghi tay cũng chỉ dùng được một lần: cùng khoá mà đổi số giao dịch là 409. Giới hạn: khoá mới gửi kèm số giao dịch ĐÃ ghi thì nhận lại khoản cũ, và khoá đó không được nhớ. Cổng báo nhiều lần, báo sai thứ tự, người mua trả hai lần, trả thiếu: ghi đúng tiền thật, phần thừa thành tiền phải hoàn.
+- Hoàn qua cổng: giữ chỗ số tiền trước rồi mới gọi; không rõ kết quả thì hỏi lại bằng đúng ID đó, không bao giờ hoàn hai lần. Đối tác nói từ chối rồi lại báo đã hoàn: ghi là đã hoàn; nếu trong lúc đó đã hoàn cách khác thì báo lỗi, phải có người xử lý với đối tác. Cổng đã gỡ hay không trả lời nữa: nhân viên tra ở đối tác rồi ghi kết quả (`/refunds/{refund_id}/settle`, quyền `orders.refund`), từ đó mới hoàn cách khác được. Người ghi "đã hoàn" mà cổng báo từ chối thì tin cổng: tiền lại thành phải hoàn. Cổng đã xác nhận thì không ai gỡ được nữa. Người nối nhầm với một dòng ghi tay rồi biết là tiền không đi (tự ghi lại, hay cổng báo từ chối) thì khoản đó được gỡ ra, còn dòng ghi tay phải có người đảo. Đảo dòng ghi tay trước thì ngược lại: khoản của cổng được tính trở lại, tới khi có người hay cổng nói là không đi. Hạn phải hoàn không bao giờ lùi: có hai mốc nợ thì lấy mốc cũ hơn. Đã ghi tay chính lần chuyển đó thì khoản chờ đóng lại, không tính hai lần; một dòng ghi tay chỉ thay cho một khoản, nối thẳng bằng `recorded_as`, vì có cổng dùng một số cho nhiều khoản hoàn và báo lại tin cũ. Giới hạn: cổng đang được nhờ đúng lúc nhân viên ghi "không hoàn" thì có thể vẫn trả, và lỗi `orders.payment_conflict` nói ra điều đó. Ghi tiền vào, hoàn tiền và đảo khoản ghi nhầm là ba quyền khác nhau.
+- **Ghi tay nhầm thì đảo, không sửa** (`/payments/{payment_id}/reverse`, quyền `orders.payments.reverse`, bắt buộc ghi lý do): thêm một dòng `reversal` trỏ về dòng sai, dòng sai giữ nguyên, lịch sử đơn ghi ai đảo và vì sao; rồi ghi lại số đúng bằng khoá mới. Đảo được cả khoản thu lẫn khoản hoàn ghi tay, mỗi dòng một lần (gọi lại thì nhận dòng đảo cũ). Không đảo được: khoản cổng báo, dòng ghi tay mà cổng đã báo đúng lần chuyển đó (`confirmed`, tiền có thật), khoản thu đã hoàn một phần (đảo khoản hoàn trước). Đơn chưa giao mà hết tiền thì trở lại chờ trả, có hạn như đơn mới; đang chuẩn bị hàng thì không tự huỷ, cửa hàng quyết; đã giao thì thành còn nợ. Số giao dịch của dòng đã đảo được dùng lại; khoá của nó thì không. Người mua không thấy dòng sai và dòng đảo.
+- Trả hàng: người mua xin (có hạn theo lý do) → cửa hàng duyệt / từ chối kèm lý do → nhận hàng, đếm, chọn cái nào bán lại được → tiền phải hoàn. Hàng đã tới tay thì nhận luôn được, không bắt duyệt trước. Hàng sai cam kết: 30 ngày từ lúc đơn được ghi là đã giao, cửa hàng không tắt được. Đổi ý: theo `return_days` đã hứa trên đơn, mặc
+  định 0 (luật không cho quyền này). Nhân viên nhập hộ thì không bị hạn. Luật không nêu hạn cho hàng sai cam kết: 30 ngày là lựa chọn, bằng hạn của thông tin sai.
+
+### Quyền
+
+Theo nút BÁN của đơn: `orders.read` (dữ liệu cá nhân, ghi nhật ký đọc), `orders.write`, `orders.fulfil`, `orders.deliveries.backdate`, `orders.cancel`, `orders.discount`, `orders.payments.write`, `orders.payments.reverse`, `orders.refund`, `orders.returns.manage`, `orders.export`, `orders.manage`. Lệnh ghi trả về trạng thái đơn, không kèm dữ liệu cá nhân: người
+giao hàng không cần `orders.read`. Người mua không cần permission nào: `/orders/me…` chỉ nhận chính phiên của họ, `/orders/guest/…` cần số và mã. Huỷ đơn và hoàn tiền do agent ra lệnh thì chờ người duyệt.
+
+### Dữ liệu cá nhân
+
+- Yêu cầu xoá, ba bước: đơn đã đóng thì bỏ ngay email, số điện thoại, mọi ghi chú (cả của nhân viên trong lịch sử, khoản tiền), liên kết tài khoản, mã mở đơn (đơn đang làm thì làm khi nó đóng); tên và địa chỉ giữ đủ 3 năm (dữ liệu hợp đồng); không ai yêu cầu thì mọi thứ riêng tư tự bỏ sau hạn giữ chứng từ 10 năm (tính dư một năm vì luật đếm từ cuối năm kế toán). Con
+  số, dòng hàng, tỉnh không bao giờ đổi. Bản xuất nói trước phần nào còn giữ và vì sao.
+- `customers` gộp hai hồ sơ thì đơn chuyển sang hồ sơ ở lại, để lọc, xuất, xoá theo khách không sót.
+- Email, số trên đơn của MỘT TÀI KHOẢN do chủ tài khoản gõ: người nêu địa chỉ đó chỉ được biết có mấy đơn nhắc tới nó, không nhận nội dung; yêu cầu xoá thì gỡ đúng địa chỉ đó khỏi các đơn đã đóng. Giới hạn: đơn của người khác còn đang làm lúc yêu cầu thì giữ số người nhận tới khi đóng, và không tự gỡ sau đó; yêu cầu lại là gỡ. Luật này còn nguyên sau khi tài khoản bị xoá (`by_account`).
+- Event, thông báo không mang tên, liên hệ, địa chỉ, ghi chú: chỉ ID, số đơn, trạng thái, số tiền.
+
+### Sáu thứ, và vì sao
+
+- **MCP:** mọi endpoint của nhân viên, trừ xuất file (cả danh sách người mua trong lịch sử của agent là bản sao không lệnh xoá nào chạm tới). Phần của người mua không có tool: chỉ phiên của chính họ được vào.
+- **AI:** không trường nào được quét. Chữ trong đơn là dữ liệu cá nhân của một người, chỉ người đó và cửa hàng đọc.
+- **Nhập file: không cần.** Đơn là chứng từ, ra đời từ một lần bán có giữ hàng và tính thuế; đơn cũ của hệ thống khác là việc chuyển dữ liệu, không phải nhập đơn.
+- **Tìm kiếm chung:** theo số đơn gõ đủ, hay đúng một email / số điện thoại gõ trọn. Tìm theo tên thì ô chung sẽ đọc dữ liệu cá nhân mỗi lần ai gõ một cái tên.
+- **Số liệu:** đơn chờ trả lời; doanh số hôm nay và 7 ngày = tổng tiền đơn đặt trong khoảng, đã gồm thuế, trừ đơn huỷ, không trừ hàng trả. Doanh thu sổ sách là việc của `finance`.
+
+### Tách, gộp khách, giao diện cần có
+
+- Đơn đi theo nút bán cùng dòng, tiền, lịch sử, trả hàng. Giỏ không đi theo. Bộ đếm số đơn chép sang. Hàng đang giữ đi theo KHO: khách mới hỏi lại kho cho mọi đơn đang giữ hàng, kho, một phần của kho hay mặt hàng ở lại thì đơn báo thiếu và vẫn huỷ, hoàn tiền được; gộp về thì đơn đang thiếu tự thử giữ lại; phần kho cũ đang giữ tự về sau nhiều nhất 30 ngày.
+- Tài khoản của người mua thường ở lại khách cũ. Bước kế tiếp của đơn (nhận, giao, huỷ…) gửi thư có mã mở đơn tới email trên đơn, từ đó mở như đơn của khách vãng lai. Giới hạn: từ lúc tách tới bước đó, hay khi đơn không có email, họ phải nhờ cửa hàng. Ở khách mới, từ khi thư có mã được gửi thì người giữ email đó được xuất, xoá cả đơn như khách vãng lai; trước đó, và luôn luôn với số điện thoại, chỉ gỡ đúng địa chỉ được nêu, ghi chú ở lại tới hạn tự xoá. Chiều ngược, kho đi mà đơn ở lại: khách cũ không được báo, đơn hiện thiếu khi bấm giao hay ở lượt gia hạn trong vòng một tuần.
+- Hai khách từng dùng cùng cổng thanh toán có thể trùng số giao dịch, cùng người mua trùng khoá đặt hàng: gộp vẫn được (`dedupe_space`; khoá đặt mang ID khách thuê).
+- Trang phải có: `/orders` (nhận `status`, `org_id`), `/orders/{id}`, `/orders/returns/{id}` cho nhân viên; `/account/orders/{id}` cho người mua. Màn `orders.orders`. Trang xem đơn của khách vãng lai khai ở cài đặt `orders.link.guest_order`; chưa khai thì thư ghi số đơn và mã.
+- Website phải hiện trước khi đặt (Luật TMĐT Điều 12): mọi dòng tiền, cách và phí giao, cách trả tiền, `answer_hours`, `payment_hours`, `return_days`, `statements`; và nói rõ "đã nhận đơn" chưa phải "đã chấp nhận".
+
+### Căn cứ pháp lý (do AI rà 26/12/2026)
+
+[G] bản gốc đã đọc, [C] bản chép. Con số nằm ở `law.rs` với ngày hiệu lực.
+
+| Văn bản, điều (hiệu lực) | Nội dung | Ở module |
+| --- | --- | --- |
+| Luật TMĐT 122/2025/QH15 Điều 12 khoản 1, 2 (01/7/2026) [G] | Trước khi đặt phải hiện hàng, số lượng, giao, chi tiết tiền, cách trả tiền; người mua sửa được và thể hiện đồng ý | `POST /checkout/quote` trả đủ; đặt phải gửi lại đúng tổng đã thấy |
+| Luật TMĐT Điều 12 khoản 3; Luật 19/2023/QH15 Điều 38 khoản 1 điểm c [G] | Sau khi đặt xem lại được | `/orders/me`; khách vãng lai mở bằng mã (suy luận) |
+| Bộ luật Dân sự 91/2015/QH13 Điều 391–394, 400 [G]; NĐ 52/2013 hết hiệu lực 01/7/2026 | Im lặng không phải chấp nhận; không nêu hạn trả lời thì "thời hạn hợp lý" | Tách "đã nhận đơn" và "đã chấp nhận" (`confirmed_at`); quá `answer_hours` thì đơn tự huỷ |
+| Luật 19/2023/QH15 Điều 37 khoản 1, Điều 38 khoản 3 (01/7/2024) [G] | Thông tin sai / thiếu: chấm dứt trong 30 ngày từ lúc giao kết. Không có quyền đổi ý thường | Lý do `wrong_information`, đếm từ lúc xác nhận; đổi ý theo `return_days` |
+| Luật 19/2023/QH15 Điều 38 khoản 4; Bộ luật Dân sự Điều 357, 468 [G] | Hoàn trong 30 ngày; trễ phải trả lãi | `refund_since`, `refund_by`, bộ lọc `refund_waiting`. Lãi trễ: cửa hàng tự tính |
+| Luật TMĐT Điều 16 khoản 2 điểm d; Luật 19/2023 Điều 10 khoản 1 điểm đ, e [G] | Phải nhận lại hàng không đúng cam kết | Các lý do lỗi bên bán không tắt được |
+| Luật 19/2023 Điều 25 khoản 3, 6; Luật Giá Điều 29 khoản 3 [G] | Không đổi giá lúc giao, không thu cao hơn niêm yết | Tổng khoá lúc đặt, chỉ giảm được |
+| Luật 48/2024/QH15 Điều 8 khoản 1 điểm a; NĐ 254/2026/NĐ-CP Điều 9 khoản 1 (01/7/2026) [G] | Thuế của hàng hoá phát sinh lúc chuyển giao cho người mua, bất kể đã thu tiền. "Chuyển giao" là lúc khách nhận: suy luận | Chốt thuế ở bước `deliver` |
+| TT 91/2026/TT-BTC Điều 10 khoản 5 điểm c.1 [G]; Công văn 2121/TCT-CS [C] | Hàng trả lại: điều chỉnh theo đúng lần bán, giữ mức cũ | Hoàn theo số thuế đã lưu |
+| Luật TMĐT Điều 16 khoản 2 điểm b, c [G] | Dữ liệu hợp đồng truy cập được ít nhất 3 năm | Tên, địa chỉ giữ 3 năm kể cả khi có yêu cầu xoá; áp cho mọi khách thuê |
+| Luật Kế toán 88/2015/QH13 Điều 41; NĐ 174/2016/NĐ-CP Điều 13 [G] | Chứng từ ghi sổ giữ 10 năm từ cuối năm kế toán | Tự bỏ dữ liệu cá nhân sau 11 năm; con số giữ mãi |
+| Luật 91/2025/QH15 Điều 14 khoản 2, 5, Điều 19 (01/01/2026) [G] | Được không xoá phần luật buộc giữ, phải báo | Ba bước ở trên, bản xuất nói phần còn giữ |
+| NĐ 52/2024/NĐ-CP Điều 8 khoản 7 (01/7/2024) [G] | Cấm trung gian thanh toán không phép | Chỉ ghi kết quả; cổng là đối tác có giấy phép |
+| TT 18/2024/TT-NHNN Điều 17 khoản 4; NĐ 356/2025/NĐ-CP Điều 4 [G] | Bảo mật thông tin thẻ; là dữ liệu nhạy cảm | Không nhận, không lưu |
+| Luật 44/2019/QH14 Điều 16 khoản 4; NĐ 24/2020/NĐ-CP Điều 6 [G] | Rượu, bia bán trên mạng: khai tên, tuổi; không tiền mặt | Xác nhận tuổi; đơn website có hàng từ 18 tuổi trở lên không nhận `cod`. `catalog` chỉ nói tuổi nên áp rộng hơn luật |
+| NĐ 444/2026/NĐ-CP Điều 52, 53, 65, 66 (01/02/2027) [G] | Mức phạt cho các dòng trên | Các dòng trên cửa hàng không tắt được |
+
+Nguồn: Công báo và chinhphu.vn (các bản hợp nhất 187, 180, 154/2026/VBHN-LQ-VPQH, 114/VBHN-VPQH, 123/2026/VBHN-NĐ-NHNN; bản ký NĐ 254, 444/2026, TT 91/2026). **Tra lại:** đầu 01/2027 (hướng dẫn chuyển 8% sang 10%), 01/02/2027 (NĐ 444), 01/3/2027 (Luật 62/2026 sửa Luật Kế toán), 01/7/2027 (Luật 27/2026).
+
+### Phần 2
+
+Giao một phần và nhiều kiện (mỗi kiện một mốc thuế); hàng số (giao file sau khi trả tiền); đổi hàng; thông tin xuất hoá đơn; lưu phiên bản chính sách cửa hàng mà người mua đã đồng ý; đặt cọc; lúc rời cửa hàng thật khi bấm muộn; nhân viên nhánh thấy cách giao của nút trên khi nhập đơn; đơn tại quầy.
+
+## Module `promotions`
+
+Do phiên thiết kế `promotions` chốt 26/12/2026.
+
+### Ranh giới
+
+| Thuộc `promotions` | Thuộc module khác |
+| --- | --- |
+| Chương trình khuyến mại, mã giảm giá, điều kiện, giới hạn lượt và ngân sách, sổ lượt dùng, hạn mức của luật, thông tin luật buộc công khai, giá sau khuyến mại của một món | Giá bán, giá tạm thời của hàng, danh mục, thương hiệu, nhóm hàng theo luật: `catalog`. Nhóm khách: `customers`. Thuế, tổng tiền, bản chép trong đơn, giảm tay: `orders`. Làm tròn, chia tiền: `modules-money` |
+
+- Cắm vào `orders` qua `plug_discounts`. `orders` không biết gì về chương trình; module này không bao giờ sửa đơn.
+- `catalog` cũng giảm giá được (giá tạm thời). Khác nhau: giá tạm thời là GIÁ của hàng, ai xem cũng thấy, không điều kiện; khuyến mại có điều kiện, có giới hạn, hiện thành một dòng riêng trong đơn. Hai thứ dùng cùng lúc thì hạn mức của luật tính chung.
+
+### Tính tiền
+
+- **Thứ tự:** chương trình trên dòng / nhóm hàng → trên cả đơn → phí giao. Trong một bước: `priority` nhỏ trước, rồi chương trình lập trước. Mỗi khoản tính trên số CÒN LẠI sau khoản trước.
+- **Trên dòng hay trên cả đơn** suy ra từ chương trình: có `include`, hay là loại mỗi món / mua X tặng Y / giá theo số lượng thì là trên dòng.
+- **Làm tròn:** phần trăm tính trên tổng các dòng được áp dụng, nửa thì lên, chia xuống dòng theo số dư lớn nhất (`modules_money::Policy::total`). Các trần làm tròn XUỐNG: không vượt dù một đồng.
+- **Kết quả xác định:** dòng hàng xếp theo ID biến thể trước khi tính nên thứ tự bỏ vào giỏ không đổi gì; bằng nhau thì chương trình lập trước thắng. Test 4.000 giỏ và bộ chương trình ngẫu nhiên soát mọi tính chất ở đây.
+- **Loại trừ nhau:** cùng `exclusion_group` thì chỉ khoản lợi nhất; `exclusive` được so với cả bộ còn lại, bên nào lợi cho người mua hơn thì lấy; số mã giảm tiền hàng mỗi đơn mặc định 1 (cài đặt của nút, 0–10), giữ mã lợi nhất. Phí giao: nhiều nhất một chương trình. "Lợi nhất" so giá trị của từng
+  chương trình khi đứng một mình.
+- **Trần**, theo thứ tự: của chương trình (`max_discount_minor`) → của cả đơn (`max_percent` của nút, trên tiền hàng) → của luật, áp cuối trên từng dòng.
+- **Giá trị đơn tối thiểu, số lượng tối thiểu** đo trên các dòng ĐƯỢC áp dụng, trước mọi khuyến mại: khoản này không làm khoản kia hụt điều kiện.
+- **Mua X tặng Y:** món rẻ nhất được giảm; số giảm chia trên cả bộ (hàng mua và hàng tặng) theo tiền, như combo. Trả lại món nào thì hoàn đúng phần món đó: không ai trả hàng mua, lấy lại đủ tiền mà giữ quà. Quà là hàng khác (`gifts`) thì người mua tự bỏ vào giỏ; thiếu thì câu trả lời nói `gift_missing`.
+- **Ngân sách:** còn ít hơn số phải giảm thì chương trình không áp dụng cho đơn đó, không cho nửa vời: giá đã hiện không được nhỏ giọt. Dùng tới 95% thì coi như hết và báo cửa hàng.
+- **Hàng giá sỉ** (giá từ bảng giá của nhóm) không được giảm thêm, trừ khi chương trình bật `with_price_lists`.
+- **Trả hàng không trả lại lượt**, và số liệu của chương trình là của lúc đặt: chương trình đã cho rồi. Chỉ đơn huỷ, tự hết hạn, hay không đặt được mới trả lượt.
+
+### Lượt dùng
+
+- Sổ có hai bảng vì khi tách khách chúng đi hai đường: `promotions_use` (một đơn, một chương trình) đi theo CHƯƠNG TRÌNH và là chỗ đếm; `promotions_order` (một đơn một dòng, khoá chính là ID đơn) đi theo ĐƠN và là chỗ chống làm hai lần.
+- `take` khoá dòng chương trình rồi mới đọc số đếm, nên không bao giờ quá giới hạn dù bao nhiêu đơn cùng lúc; hết thì trả `promotions.offer_changed`, đơn không thành và người mua xem lại giá. Trả lượt trước khi lấy để lại dấu, lệnh lấy tới sau bị từ chối.
+- Không tin thứ tự event: event của `orders` chỉ là lời nhắc đi hỏi đơn đang ở đâu. Job mỗi giờ trả lượt của lần đặt đã bỏ quá một giờ; lượt đầu ngày khớp mọi lượt đang giữ với đơn của nó.
+- **Một người mua** nhận ra bằng hồ sơ khách HAY tài khoản. Khách vãng lai không đếm được nên không được chương trình có giới hạn mỗi người hay "đơn đầu tiên" (`sign_in`). Một người lập nhiều tài khoản thì chương trình không biết: dùng thêm giới hạn tổng.
+- Thứ tự khoá: đơn → chương trình theo ID → cây tổ chức → mã theo ID → dòng con.
+
+### Mã giảm giá
+
+- Chuẩn hoá: chữ hoa, bỏ khoảng trắng và gạch ngang; 3–40 chữ cái không dấu và chữ số; duy nhất trong cả khách thuê (kể cả giữa các chi nhánh: người đặt trùng biết mã đã có người dùng, không biết của ai).
+- Mã sinh hàng loạt: 32 ký tự không nhầm lẫn, 10–20 ký tự ngẫu nhiên từ hệ điều hành (mặc định 12, tức 60 bit), chạy nền, gọi lại cùng `key` không sinh thêm. Tối đa 100.000 mã một lần, 1.000.000 mã một chương trình.
+- **Không lộ mã nào tồn tại:** mọi lý do riêng là cùng một câu `not_usable`. Hai ngoại lệ: mã đúng nhưng thua khoản khác (`not_combined`, `no_delivery_fee`), và chương trình vốn hiện công khai (`listed`) thì nói lý do thật.
+- **Giới hạn dò:** 20 mã sai KHÁC NHAU mỗi giờ cho một tài khoản hay địa chỉ mạng, 2.000 cho API key của máy chủ website; mã đúng, mã gõ lại không tính. Quá mức thì mã đúng cũng bị từ chối như mã sai. Nhân viên thử giỏ chịu cùng trần.
+- Mã lưu nguyên chữ (cửa hàng phải in, gửi, tra lại) nên đọc mã cần quyền riêng `promotions.codes.read`; không có trong event, log, job, địa chỉ request, ô tìm kiếm chung.
+
+### Ai làm gì
+
+- Quyền theo nút của CHƯƠNG TRÌNH: `promotions.read`, `.write` (soạn), `.publish` (bật tắt, khai với pháp luật), `.codes.read`, `.codes.manage`, `.manage` (mức giảm tối đa, số mã, thương nhân).
+- Đang bật thì không sửa được, phải tạm dừng: người mua đang thấy nó. Đã từng bật thì không xoá được. Dừng khi đang chạy phải nêu lý do và lý do được giữ.
+- **Cửa hàng tự tắt cho mình** (`PUT /promotions/units/{org_id}/programs/{id}`): quyền xét ở nút của cửa hàng; nút gần nơi bán nhất quyết. Vì vậy người có `promotions.read` ở một nút thấy tên, mức giảm và thời hạn của chương trình ở nút trên đang chạy tới nút đó, không thấy ngân sách hay số liệu.
+- AI agent bật chương trình, thêm mã, nới mã, sinh mã: chờ người duyệt. Lời khai với pháp luật: chỉ một người đang đăng nhập.
+
+### Sáu thứ, và vì sao
+
+- **MCP:** mọi endpoint của nhân viên có tool cùng tên. Phần công khai không có tool: nhân viên có `list_programs`, `evaluate_basket` nói nhiều hơn.
+- **AI:** quét tên và thể lệ hiện cho người mua; chỉ ra ngoài khi chương trình đang công khai.
+- **Thông báo:** sắp hết hạn (trước `APP_PROMOTIONS_NOTICE_DAYS` ngày), vừa hết lượt hay gần hết ngân sách; mỗi việc một lần cho mỗi chương trình, gửi người bật tắt được nó.
+- **Tìm kiếm chung:** chương trình theo tên. **Không** có mã: chữ gõ ở ô chung nằm trong địa chỉ request, tức là trong nhật ký truy cập. Tra mã ở `POST /promotions/codes/search`.
+- **Nhập file:** mã. Chương trình thì không: vài cái một, có điều kiện lồng nhau, và phải qua phép kiểm luật trước khi bật.
+- **Số liệu:** 7 ngày qua có mấy đơn dùng khuyến mại, giảm bao nhiêu, doanh thu các đơn đó; theo nút BÁN.
+
+### Luật: đã cài gì (do AI rà 26/12/2026)
+
+Hạn mức, trường hợp vượt, đợt tập trung, hàng cấm, thủ tục nằm ở `law/vn.json` với ngày hiệu lực; đổi luật là đổi dữ liệu và phát hành. [G] bản gốc đã đọc.
+
+| Văn bản, điều (hiệu lực) | Nội dung | Ở module |
+| --- | --- | --- |
+| TT 39/2025/TT-BCT Điều 4 khoản 1 (01/7/2025) [G] | Giảm giá không quá 50% giá ngay trước thời gian khuyến mại | Trần trên từng dòng lúc tính, cộng cả giá tạm thời của `catalog`; và chặn lúc bật khi phần trăm đã biết là vượt |
+| TT 39/2025 Điều 3 khoản 1, 2 [G] | Quà không quá 50% giá một đơn vị hàng được khuyến mại, và không quá 50% tổng giá trị hàng | Trần trên hàng phải MUA; quà của nhiều chương trình trên cùng hàng cộng lại. Mua 1 tặng 1 vì vậy không bật được, mua 2 tặng 1 thì vừa đúng |
+| TT 39/2025 Điều 3 khoản 4, 5, Điều 4 khoản 2 [G]; QĐ 2210/QĐ-BCT 10/9/2026 [G] | Khuyến mại tập trung: tới 100%. Gồm chương trình do cơ quan nhà nước quyết định, 30 ngày trước Tết, ngày lễ. 11/11, 12/12, Black Friday KHÔNG phải | Khai `concentrated_period` (mọi ngày chạy phải nằm trong đợt có tên trong gói) hay `official_program` (ghi số quyết định) |
+| TT 39/2025 Điều 4 khoản 3 [G] | Bình ổn giá, thực phẩm tươi sống, phá sản / giải thể / đổi địa điểm: không có hạn mức giảm giá | Ba lời khai tương ứng, có ghi văn bản khi cần |
+| TT 39/2025 Điều 3 khoản 3 [G] | Quà mua về thì tính theo giá mua vào | Lời khai `gift_at_cost`, ghi chứng từ |
+| NĐ 81/2018/NĐ-CP Điều 5; Luật Thương mại Điều 100 [G] | Cấm khuyến mại rượu mọi độ cồn, thuốc lá, sữa thay thế sữa mẹ, thuốc kê đơn, hàng cấm kinh doanh | Theo nhóm hàng của `catalog`: không bao giờ được giảm, tặng, tính vào điều kiện; combo có một món như vậy cũng thế |
+| NĐ 81/2018 Điều 17, 21 sửa bởi NĐ 239/2026/NĐ-CP (26/6/2026) [G] | Giảm giá, tặng kèm, phiếu mua hàng: không phải thông báo, đăng ký, báo cáo. Bỏ giới hạn 120 ngày mỗi năm | Không đòi gì; vẫn có chỗ ghi ngày và số thông báo, và file `promotions.programs` đủ số liệu cho hồ sơ nếu luật đổi lại |
+| NĐ 81/2018 Điều 22 [G] | Không dừng trước hạn đã công bố, trừ bất khả kháng, hết số lượng đã công bố, cơ quan nhà nước yêu cầu | Dừng phải nêu lý do, giữ lại; nhắc công bố khi có giới hạn lượt hay ngân sách. Không cản: đặt nhầm giá thì phải dừng được ngay |
+| Luật Thương mại 36/2005/QH11 Điều 97 [G] | Công khai tên, địa chỉ, điện thoại thương nhân, địa bàn, thời gian, điều kiện | Chưa khai đủ thì không bật được; `GET /promotions/public/programs` trả đủ |
+| Luật TMĐT 122/2025/QH15 Điều 12 (01/7/2026) [G] | Trước khi đặt phải hiện khuyến mại | `orders` trả từng khoản kèm giải thích trong bản xem trước |
+| Luật Cạnh tranh Điều 45 khoản 6 điểm c, bản từ 01/7/2027 [G] | Số lượng còn lại, giờ đếm ngược phải đúng sự thật | `uses_left` là số thật, cũ nhất 30 giây |
+| NĐ 98/2020/NĐ-CP Điều 33; NĐ 444/2026/NĐ-CP Điều 30 (01/02/2027) [G] | Mức phạt | Vượt hạn mức mặc định chặn; đổi sang cảnh báo là cài đặt của máy chủ, cửa hàng không tự đổi được |
+
+Cách hiểu đã chọn, vì văn bản không nói thẳng:
+
+- **Mã giảm giá, giảm trên cả đơn, giá theo số lượng** là "bán với giá thấp hơn": phân bổ xuống dòng rồi so từng dòng.
+- **Miễn, giảm phí giao** là tặng dịch vụ kèm mua hàng: không quá 50% giá hàng được khuyến mại, cộng với quà khác.
+- **Thuốc không kê đơn** cũng chặn: Điều 5 đã bỏ nhưng nghị định xử phạt vẫn phạt.
+- "Giá ngay trước khuyến mại" là giá mọi người trả trước đợt giá tạm thời đang chạy (giá gạch của `catalog`); không có thì là giá đang bán.
+
+Giới hạn (cửa hàng phải tự lo): bia từ 15 độ bị cấm như rượu mà `catalog` không có nhóm riêng; hàng Nhà nước định giá có giá sàn; giá gạch của `catalog` chỉ có sau khi job ghi sổ của nó chạy, nên trong khoảng một phút đầu của một đợt giá tạm thời hạn mức tính trên giá đã giảm (thấp hơn, tức là chặt hơn).
+
+**Tra lại:** 06/01/2027 (hết chương trình quốc gia; thêm đợt mới vào gói khi Bộ Công Thương công bố), 01/02/2027 (NĐ 444), 01/3/2027 (ngày lễ mới 27/7, 24/11), 01/7/2027 (Luật Cạnh tranh sửa đổi), và mỗi khi Thủ tướng công bố lịch nghỉ Tết, Quốc khánh. Gói không có đợt nào cho một ngày thì hạn mức là 50%: quên cập nhật thì chặt hơn, không bao giờ lỏng hơn.
+
+### Tách, gộp khách, giao diện cần có
+
+- Chương trình đi theo nút của nó cùng mã, lượt, công tắc. Đơn của nhánh dùng chương trình ở nút TRÊN: đơn đi, lượt ở lại. Đơn giữ khoản giảm; huỷ đơn ở khách mới thì chương trình ở khách cũ vẫn đếm lượt đó (đếm dư, không bao giờ cho dư), gộp về thì tự khớp.
+- Lần đặt đang dở đúng lúc tách mà không thành, dùng chương trình ở nút trên: lượt đó ở lại mãi. Nâng giới hạn lên một nếu cần.
+- Trang phải có: `/promotions/programs` (nhận `org_id`), màn `promotions.programs`. Trang bật chương trình phải hiện kết quả `GET /promotions/programs/{id}/check` kèm căn cứ.
+- Website phải hiện với mỗi khuyến mại công khai: tên, địa chỉ, điện thoại người bán, địa bàn, thời gian, điều kiện, mức giảm hay quà; và số lượt còn lại đúng như `uses_left` nếu có hiện. Trang hàng lấy giá từ `GET /promotions/public/prices`; giỏ hàng luôn lấy từ `orders`.
+- Người vận hành: khai thương nhân ở nút gốc trước khi dùng; cập nhật bản phát hành khi gói luật đổi; `APP_PROMOTIONS_LAW_PACK=none` chỉ cho máy chủ không bán gì ở Việt Nam.
+
+### Giới hạn
+
+- Mã đã phát hành không đổi được và không xoá được khi chương trình đã chạy, nên hai khách cùng có một mã của chương trình đã chạy thì chưa gộp được.
+- Nhóm khách của chương trình (`group_ids`) không được kiểm là có thật: nhóm không còn thì không ai được dùng.
+- Giá chưa gồm thuế (bảng giá sỉ) thì `POST /promotions/evaluate` bỏ qua dòng đó; đơn thật vẫn tính đúng vì `orders` cộng thuế trước.
