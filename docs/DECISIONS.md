@@ -806,7 +806,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
 
     [Luật Báo chí 126/2025/QH15](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/26/l126signed-17694142428611017432254.pdf) Điều 34–36 chỉ buộc cơ quan báo chí. Không tìm
     thấy quy định bắt báo lý do cho người đọc, hay cấm nói có yêu cầu gỡ: chọn không nói. Không thấy văn bản 11–12/2026 nào sửa các văn bản trên (Công báo tới số 438, danh
-    sách của Chính phủ tới 447); NĐ 444/2026 là bản quét nên chưa đọc được, tên các số 408, 446 chưa thấy, vbpl.vn không vào được từ môi trường này.
+    sách của Chính phủ tới 447); [NĐ 444/2026](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/444_2026_ndcp_17122026-signed.signed.pdf) (đọc bản ký 26/12/2026) chỉ thay NĐ 98/2020, NĐ 24/2025 và bỏ Điều 3 NĐ 17/2022, không sửa văn bản nào ở trên; tên các số 408, 446 chưa thấy, vbpl.vn không vào được từ môi trường này.
 
 - **Thông báo** (`notice.rs`, 24/12/2026; qua `notifications` "nếu có", hộp thư ứng dụng và email): `content.reviews_waiting` (bài chờ duyệt) và `content.schedules_failed` (lịch đăng / gỡ không chạy được). Không nêu tiêu đề, không nêu số lượng.
   - **Gộp không cần bảng:** việc đầu tiên trong một khung (1 giờ với bài chờ duyệt, 10 phút với lịch hỏng) xếp một job chạy một phút sau khi hết khung; khoá của job là khung đó nên tối đa một lượt báo mỗi khung mỗi loại. Nhịp một giờ: (chủ dự án, 24/12/2026)
@@ -1605,7 +1605,12 @@ cho cá nhân; tổ chức chịu gấp đôi** (NĐ 330/2026 Điều 7 khoản 
 
 **Đang chờ thay đổi (rà lại 22/12/2026, lúc đưa `engage` lên `main`): cả hai dự thảo CHƯA thấy ban hành, code không phải đổi.** Đã dò tên
 mọi nghị định trên Công báo (tới số 438/2026) và trang văn bản của Chính phủ (tới số 447/2026, ký 18/12/2026); riêng tên các
-số 408, 444, 446 chưa thấy ở hai nơi này. Rà lại khi có tin ban hành:
+số 408, 446 chưa thấy ở hai nơi này. Rà lại khi có tin ban hành:
+
+- [NĐ 444/2026](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/444_2026_ndcp_17122026-signed.signed.pdf) (ký 17/12/2026, hiệu lực 01/02/2027; do AI rà 26/12/2026, đọc bản ký dạng ảnh) KHÔNG phải một trong hai bản
+  thay thế đang chờ: nó quy định xử phạt trong thương mại, hàng giả, hàng cấm, bảo vệ người tiêu dùng, thay NĐ 98/2020 và NĐ 24/2025 (Điều 90). Chạm `engage` ở mức phạt, không thêm việc phải làm: Điều 53 khoản 1
+  phạt 50–70 triệu bên vận hành nền tảng số liên hệ giới thiệu hàng trái ý người tiêu dùng (điểm g: đã có đồng ý trước và dừng ngay khi từ chối), và ngăn hiện hay hiện không trung thực phản hồi về sản phẩm, trừ
+  phản hồi trái luật hay trái đạo đức (điểm c). Vì vậy cửa hàng cho bình luận về hàng của mình thì không được ẩn chỉ vì chê.
 
 - [Dự thảo thay NĐ 91/2020](https://bocongan.gov.vn/media/bca-media/library-20260909084715-c3d4dec4-0f78-459d-96de-3293d10b69b5-4-ban-so-sanh-du-thao.docx)
   (Bộ Công an lấy ý kiến 9/2026, bản so sánh): với thư quảng cáo vẫn giữ trần 3 thư / 24 giờ, đồng ý trước, dừng ngay khi bị từ chối
