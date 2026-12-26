@@ -20,7 +20,8 @@ content = { path = "../content" }
 autoxide-files.workspace = true
 # `api::Notifier` của module `notifications` (core): báo hàng bị ngừng bán. Dùng "nếu có".
 autoxide-notifications.workspace = true
-autoxide-kernel.workspace = true
+# `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
+autoxide-kernel = { workspace = true, features = ["unstable"] }
 modules-common.workspace = true
 # Đọc `ByteStream` của `files` (file của giấy tờ): core trao luồng byte mà không kèm hàm đọc.
 futures-util.workspace = true

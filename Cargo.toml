@@ -14,19 +14,20 @@ license = "LicenseRef-PolyForm-Shield-1.0.0"
 publish = false
 
 [workspace.dependencies]
-# Core Autoxide: năm crate luôn cùng MỘT mốc — đây là chỗ ghim DUY NHẤT (CI và scripts đọc từ đây). Ghim theo tag phát
-# hành của core (hiện `v0.7.0`). Đổi mốc: `scripts/upgrade-core.sh <tag | commit>`, rồi làm
+# Core Autoxide: năm crate luôn cùng MỘT mốc — đây là chỗ ghim DUY NHẤT (CI và scripts đọc từ đây). Thường ghim theo tag phát
+# hành của core. TẠM THỜI ghim theo commit trên `main` của core, sau v0.7.0 (bộ lọc khi xuất, khai trường nội dung): core có tag
+# mới thì chuyển lại sang tag đó. Đổi mốc: `scripts/upgrade-core.sh <tag | commit>`, rồi làm
 # tiếp theo docs/UPGRADING-CORE.md.
-autoxide = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.7.0" }
-autoxide-kernel = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.7.0" }
-autoxide-testkit = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.7.0" }
+autoxide = { git = "https://github.com/thuongtamduy/autoxide", rev = "3c77bed1ff91c07eee6bfc6bc279cf3f1a2c9cf5" }
+autoxide-kernel = { git = "https://github.com/thuongtamduy/autoxide", rev = "3c77bed1ff91c07eee6bfc6bc279cf3f1a2c9cf5" }
+autoxide-testkit = { git = "https://github.com/thuongtamduy/autoxide", rev = "3c77bed1ff91c07eee6bfc6bc279cf3f1a2c9cf5" }
 # Module `files` của core: `content` dùng `autoxide_files::api::{Files, Attachments}` (ảnh SEO / ảnh đại diện là file
 # của core). Cùng mốc với ba dòng trên.
-autoxide-files = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.7.0" }
+autoxide-files = { git = "https://github.com/thuongtamduy/autoxide", rev = "3c77bed1ff91c07eee6bfc6bc279cf3f1a2c9cf5" }
 # Code dùng chung của các module: gì được vào, gì không ở docs/DECISIONS.md, mục "Crate dùng chung".
 modules-common = { path = "modules-common" }
 # Module `notifications` của core: `catalog` (báo hàng bị ngừng bán) và `moderation` (báo có thứ cần xem lại) dùng `autoxide_notifications::api`. Cùng mốc.
-autoxide-notifications = { git = "https://github.com/thuongtamduy/autoxide", tag = "v0.7.0" }
+autoxide-notifications = { git = "https://github.com/thuongtamduy/autoxide", rev = "3c77bed1ff91c07eee6bfc6bc279cf3f1a2c9cf5" }
 
 # A module reaches the database, HTTP, OpenAPI and input checks only through `autoxide-kernel`
 # (`autoxide_kernel::db`, `autoxide_kernel::http`…), never through the libraries underneath: the

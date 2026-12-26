@@ -21,7 +21,8 @@ testing = []
 autoxide-notifications.workspace = true
 # Chỉ dùng `api::Attachments` của module `files` (core), "nếu có": đọc ảnh của bản ghi để gửi cho AI.
 autoxide-files.workspace = true
-autoxide-kernel.workspace = true
+# `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
+autoxide-kernel = { workspace = true, features = ["unstable"] }
 base64.workspace = true
 futures-util.workspace = true
 modules-common.workspace = true

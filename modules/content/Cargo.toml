@@ -20,7 +20,8 @@ moderation = { path = "../moderation" }
 autoxide-files.workspace = true
 # `api::Notifier` của module `notifications` (core): báo bài chờ duyệt, lịch hỏng. Dùng "nếu có".
 autoxide-notifications.workspace = true
-autoxide-kernel.workspace = true
+# `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
+autoxide-kernel = { workspace = true, features = ["unstable"] }
 modules-common.workspace = true
 hmac.workspace = true
 serde.workspace = true

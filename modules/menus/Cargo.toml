@@ -21,7 +21,8 @@ content = { path = "../content" }
 catalog = { path = "../catalog" }
 # `api::Files` của module `files` (core): địa chỉ công khai của ảnh ô nổi bật.
 autoxide-files.workspace = true
-autoxide-kernel.workspace = true
+# `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
+autoxide-kernel = { workspace = true, features = ["unstable"] }
 modules-common.workspace = true
 serde.workspace = true
 serde_json.workspace = true
