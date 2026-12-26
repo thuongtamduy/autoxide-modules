@@ -24,9 +24,9 @@ pub(crate) struct GoodsName {
     pub sku: String,
     /// Name of the product, in the default language of the catalog.
     pub name: String,
-    /// Options of the variant, such as `Đỏ / M`; empty when it has none.
+    /// Options of the variant, such as `Red / M`; empty when it has none.
     pub label: String,
-    /// What one of it is (`cái`, `hộp`…); empty when not set.
+    /// What one of it is, such as a piece or a box; empty when not set.
     pub unit: String,
 }
 
