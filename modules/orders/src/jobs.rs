@@ -3,7 +3,7 @@
 //! - `orders.expire_due`: mỗi đơn có hạn xếp một job cho phút nó hết hạn; job chạy xong tự xếp lượt cho đơn hết hạn kế tiếp.
 //! - `orders.reconcile`: mười lăm phút một lần, cho từng khách: lần đặt bỏ dở, việc với kho chưa xong, khoản hoàn qua cổng chưa rõ kết quả. Lệnh nào cũng tự làm hết việc
 //!   của nó; job này chỉ dành cho lúc máy chủ dừng giữa chừng.
-//! - `orders.start_day`: giỏ cũ, đơn tự hoàn tất, dữ liệu cá nhân tới hạn xoá, và mọi đơn quá hạn, phòng khi một job đã mất.
+//! - `orders.start_day`: giỏ cũ, gia hạn giữ hàng cho đơn không có hạn, đơn tự hoàn tất, dữ liệu cá nhân tới hạn xoá, và mọi đơn quá hạn, phòng khi một job đã mất.
 
 use std::sync::Arc;
 
@@ -21,6 +21,7 @@ use crate::entity::{Order, Return, status, stock};
 use crate::law;
 use crate::service::{OrderService, Right, Who};
 use crate::settings;
+use crate::stock::RENEW;
 
 pub(crate) const RECONCILE: &str = "orders.reconcile";
 pub(crate) const START_DAY: &str = "orders.start_day";
@@ -147,6 +148,40 @@ impl OrderService {
         self.ask_about_refunds(tenant).await
     }
 
+    /// Gia hạn lần giữ của các đơn không có hạn, trước khi kho tự nhả ([`RENEW`]). Lần giữ đã mất, hay kho đã sang khách khác, thì đơn thành thiếu hàng và cửa hàng được báo.
+    async fn renew_holds(&self, tenant: &TenantContext) -> Result<(), Error> {
+        let (who, mut after) = (&Who::system(), Uuid::nil());
+        loop {
+            let read = tenant.db().read_latest();
+            let find = read.find::<Order>().filter(Order::STOCK.eq(stock::HELD.to_owned()));
+            let find = find.filter(Order::EXPIRES_AT.is_null());
+            let find = find.filter(Order::STOCK_AT.lte(Timestamp::now() - RENEW));
+            let rows = find.filter(Order::ID.gt(after)).order_asc(Order::ID).limit(BATCH);
+            let rows = rows.all().await?;
+            let Some(last) = rows.last() else { return Ok(()) };
+            after = last.id;
+            for order in rows {
+                if self.stock_moved(tenant, &order, stock::TO_KEEP, order.hold_attempt).await? {
+                    later(self.settle_stock(tenant, who, order.id).await, order.id);
+                }
+            }
+        }
+    }
+
+    /// Đơn vừa sang từ khách khác: kho giữ hàng cho nó có sang cùng không thì phải hỏi. Chỉ đánh dấu; job đối soát hỏi từng đơn.
+    async fn check_holds(&self, tenant: &TenantContext) -> Result<(), Error> {
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let update = transaction.update::<Order>();
+            let update = update
+                .set(Order::STOCK, stock::TO_KEEP.to_owned())
+                .set(Order::STOCK_AT, Timestamp::now());
+            update.filter(Order::STOCK.eq(stock::HELD.to_owned())).exec().await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await
+    }
+
     /// Đóng các đơn đã giao, đã trả đủ, đã hết hạn trả hàng.
     async fn complete_old(&self, tenant: &TenantContext) -> Result<(), Error> {
         let who = &Who::system();
@@ -209,11 +244,12 @@ impl JobHandler for Expire {
     }
 }
 
-/// Khách vừa nhận dữ liệu của khách khác (tách, gộp): job chờ không sang cùng, nên xếp lại.
+/// Khách vừa nhận dữ liệu của khách khác (tách, gộp): job chờ không sang cùng, nên xếp lại; kho có thể đã ở lại, nên hỏi lại.
 #[autoxide_kernel::async_trait]
 impl EventHandler for Expire {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        self.0.plan_next_expiry(&event.tenant).await
+        self.0.plan_next_expiry(&event.tenant).await?;
+        self.0.check_holds(&event.tenant).await
     }
 }
 
@@ -235,6 +271,7 @@ impl JobHandler for StartDay {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         self.0.expire_due(tenant).await?;
         self.0.forget_old_carts(tenant).await?;
+        self.0.renew_holds(tenant).await?;
         self.0.complete_old(tenant).await?;
         crate::people::forget_due(tenant).await
     }

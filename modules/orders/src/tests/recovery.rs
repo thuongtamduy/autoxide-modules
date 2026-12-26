@@ -205,3 +205,30 @@ async fn kho_nha_truoc_thi_giu_lai() {
     .await
     .unwrap();
 }
+
+/// Kho nào cũng giữ có hạn, để hàng không kẹt khi đơn sang khách khác; đơn đã nhận mà để lâu thì được gia hạn, không mất hàng.
+#[tokio::test]
+async fn don_da_nhan_giu_duoc_hang_lau_dai() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 108_000, 5).await;
+        let (order, _) = store.guest_buys(&[(&pan, 2)], json!({})).await;
+        store.step(&order, "confirm").await;
+        let key = format!("{}:1", id(&order));
+        let tenant = store.default_tenant();
+        let inventory = store.api::<dyn Inventory>().unwrap();
+        for _ in 0..12 {
+            pass(&store, Duration::from_days(8)).await;
+            let hold = inventory.find_hold(&tenant, HoldKey::new("orders", &key));
+            let hold = hold.await.unwrap().unwrap();
+            assert_eq!(hold.status, HoldStatus::Held);
+            assert!(hold.until.unwrap() > Timestamp::now() + Duration::from_days(20), "{hold:?}");
+        }
+        assert_eq!(store.stock_of(&pan).await, (5, 2, 3));
+        audit(&store).await;
+        store.steps(&order, &["ship", "deliver"]).await;
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}

@@ -214,7 +214,7 @@ async fn tien_thu_ho_ghi_sau_khi_nhan_hang_tra() {
     .unwrap();
 }
 
-/// Gia hạn đúng lúc tiền tới: đơn đã trả đủ thì kho phải giữ không hạn, không phải giữ tới hạn cũ rồi tự nhả.
+/// Gia hạn đúng lúc tiền tới: đơn đã trả đủ thì kho phải giữ như đơn không có hạn, không phải giữ tới hạn cũ rồi tự nhả.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn gia_han_song_song_voi_tra_tien() {
     TestDatabase::run(async |test| {
@@ -237,7 +237,8 @@ async fn gia_han_song_song_voi_tra_tien() {
             let order = row(&store, &order).await;
             assert_eq!((order.paid_minor, order.expires_at), (138_000, None), "{answers:?}");
             let hold = hold_of(&store, &order).await;
-            if order.stock == stock::HELD && hold.until.is_some() {
+            // Đơn không có hạn thì kho giữ 30 ngày, và được gia hạn; hạn cũ của đơn chỉ trong tháng 12.
+            if order.stock == stock::HELD && hold.until.is_none_or(|until| until < at("2027-01-10T00:00:00Z")) {
                 wrong.push((round, hold.until));
             }
         }
@@ -324,6 +325,7 @@ async fn khoan_hoan_dung_sau_van_duoc_hoi_lai() {
                 currency: "VND".to_owned(),
                 reference: None,
                 dedupe: Some(format!("thu:{n}")),
+                dedupe_space: tenant.id().as_uuid(),
                 request_key: None,
                 payment_id: Some(source),
                 return_id: None,

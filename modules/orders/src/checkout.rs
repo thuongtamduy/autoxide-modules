@@ -101,6 +101,27 @@ impl OrderService {
         Ok(Some(secret).filter(|secret| sha256(secret) == *hash))
     }
 
+    /// Cho mở đơn bằng số và mã, như đơn của khách vãng lai: tài khoản `user` của đơn không có ở khách này (nhánh đã tách, tài khoản ở lại).
+    pub(crate) async fn open_by_secret(
+        &self,
+        tenant: &TenantContext,
+        order: &Order,
+        user: Uuid,
+    ) -> Result<Order, Error> {
+        let hash = &sha256(&self.access_secret(tenant, order.id).await?);
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let update = transaction.update::<Order>().set(Order::ACCESS_HASH, Some(hash.clone()));
+            let update = update.filter(Order::ID.eq(order.id));
+            // Đơn đã gỡ tài khoản (họ đòi xoá dữ liệu) thì không mở lại.
+            let update = update.filter(Order::USER_ID.eq(Some(user)));
+            update.filter(Order::ACCESS_HASH.is_null()).exec().await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await?;
+        self.read_order(tenant, order.id).await?.ok_or_else(crate::errors::order_not_found)
+    }
+
     /// Đặt một đơn. `make` dựng lần mua (hỏi giá, kiểm mọi thứ); chỉ gọi khi khoá này chưa có gì.
     pub(crate) async fn place_order<F>(
         &self,
@@ -280,6 +301,8 @@ impl OrderService {
             let mut after = Order {
                 status: status::PENDING.to_owned(),
                 number: Some(number),
+                // Khách này cấp số: khách đang giữ đơn có thể đã khác khách nhận lệnh đặt (nhánh vừa tách).
+                number_space: tenant.id().as_uuid(),
                 placed_at: Some(now),
                 stock_at: next_version(before.stock_at),
                 updated_at: next_version(before.updated_at),
@@ -294,6 +317,7 @@ impl OrderService {
                 .set(Order::STATUS, after.status.clone())
                 .set(Order::PAYMENT_STATUS, after.payment_status.clone())
                 .set(Order::NUMBER, after.number.clone())
+                .set(Order::NUMBER_SPACE, after.number_space)
                 .set(Order::PLACED_AT, after.placed_at)
                 .set(Order::STOCK, after.stock.clone())
                 .set(Order::STOCK_AT, after.stock_at)
@@ -576,6 +600,7 @@ fn rows(
         stock_at: now,
         channel: ticket.channel.to_owned(),
         user_id: ticket.user_id,
+        by_account: ticket.user_id.is_some(),
         customer_id: ticket.customer_id,
         buyer_name: contact.name.clone(),
         buyer_email: contact.email.clone(),

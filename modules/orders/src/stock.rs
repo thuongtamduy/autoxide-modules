@@ -2,7 +2,8 @@
 //! thay đổi của đơn) → gọi `inventory` → ghi kết quả, chỉ khi ý định vẫn còn đúng thứ đã đọc. Đứt ở đâu thì gọi lại từ đó: `inventory` nhận cùng một khoá bao
 //! nhiêu lần cũng ra một kết quả. Job đối soát (`jobs.rs`) gọi lại mọi ý định còn dở.
 //!
-//! Đơn là bên quyết: `inventory` tự nhả hàng quá hạn chỉ là lưới an toàn, đặt muộn hơn hạn của đơn [`SLACK`].
+//! Đơn là bên quyết: `inventory` tự nhả hàng quá hạn chỉ là lưới an toàn, đặt muộn hơn hạn của đơn [`SLACK`]. Lần giữ nào cũng có hạn, kể cả của đơn không có hạn ([`KEPT`]): đơn sang khách thuê khác
+//! mà kho ở lại thì không ai còn nhả được, hàng phải tự về.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +15,7 @@ use inventory::api::{Held, HoldKey, HoldRequest, Quantity, ReturnRequest, Shorta
 use uuid::Uuid;
 
 use crate::entity::{Order, Part, Return, ReturnLine, status, stock};
-use crate::errors::order_not_found;
+use crate::errors::{goods_not_held, order_not_found};
 use crate::history::Action;
 use crate::pricing::stocked;
 use crate::service::{OrderService, Who, lock_order, next_version};
@@ -22,6 +23,9 @@ use crate::service::{OrderService, Who, lock_order, next_version};
 const MODULE: &str = "orders";
 /// Kho giữ lâu hơn hạn của đơn chừng này: đơn luôn hết hạn trước, và là bên nhả.
 pub(crate) const SLACK: Duration = Duration::from_hours(1);
+/// Đơn không có hạn thì kho giữ chừng này, và lượt đầu ngày gia hạn khi đã qua [`RENEW`].
+const KEPT: Duration = Duration::from_days(30);
+pub(crate) const RENEW: Duration = Duration::from_days(7);
 /// Số bước nối tiếp nhiều nhất trong một lần làm (giữ lại bằng khoá mới, rồi gia hạn…).
 const STEPS: usize = 6;
 
@@ -31,13 +35,13 @@ pub(crate) fn hold_id(order: Uuid, attempt: i32) -> String {
 }
 
 /// Kho giữ tới lúc nào khi đơn hết hạn lúc `expires_at`.
-pub(crate) fn held_until(expires_at: Option<Timestamp>) -> Option<Timestamp> {
+fn held_until(expires_at: Option<Timestamp>) -> Timestamp {
+    let now = Timestamp::now();
     // Hạn của đơn vừa qua: vẫn là một thời điểm sắp tới, để lệnh giữ không bị từ chối.
-    let soon = Timestamp::now() + Duration::from_mins(1);
-    expires_at.map(|at| (at + SLACK).max(soon))
+    expires_at.map_or(now + KEPT, |at| (at + SLACK).max(now + Duration::from_mins(1)))
 }
 
-/// Giữ xong thì còn việc gì: đơn không có hạn thì phải bỏ hạn của lần giữ.
+/// Giữ xong thì còn việc gì: đơn không có hạn thì phải nới hạn của lần giữ.
 pub(crate) fn after_hold(order: &Order) -> &'static str {
     if order.expires_at.is_some() { stock::HELD } else { stock::TO_KEEP }
 }
@@ -119,8 +123,9 @@ impl OrderService {
     ) -> Result<Result<bool, Vec<Shortage>>, Error> {
         let lines = quantities(&self.goods_of(tenant, order.id).await?);
         let key = hold_id(order.id, order.hold_attempt);
-        // Lần giữ mới luôn có hạn, kể cả khi đơn không có hạn (bước sau mới bỏ hạn): đứt đúng lúc này, hay đơn vừa bị huỷ, thì hàng tự về.
-        let until = held_until(order.expires_at).unwrap_or_else(|| Timestamp::now() + SLACK);
+        // Đơn không có hạn thì lần giữ mới bắt đầu bằng hạn ngắn (bước sau mới nới): đứt đúng lúc này, hay đơn vừa bị huỷ, thì hàng tự về.
+        let no_end = || Timestamp::now() + SLACK;
+        let until = order.expires_at.map_or_else(no_end, |at| held_until(Some(at)));
         let key = HoldKey::new(MODULE, &key);
         let request = HoldRequest::new(key, OrgId::from_uuid(order.org_id), &lines).until(until);
         Ok(match self.inventory.hold(tenant, who.actor, request).await? {
@@ -147,11 +152,12 @@ impl OrderService {
             match order.stock.as_str() {
                 stock::TO_KEEP => {
                     let until = held_until(order.expires_at);
-                    match self.inventory.keep(tenant, who.actor, key, until).await {
+                    match self.inventory.keep(tenant, who.actor, key, Some(until)).await {
                         Ok(_) => {
                             if !self.stock_moved(tenant, &order, stock::HELD, attempt).await? {
                                 // Hạn vừa đổi trong lúc gia hạn: lệnh này có thể tới kho SAU lệnh mang hạn mới và ghi đè nó.
-                                self.keep_as_now(tenant, who, id, attempt, until).await?;
+                                self.keep_as_now(tenant, who, id, attempt, order.expires_at)
+                                    .await?;
                             }
                         }
                         // Kho đã tự nhả trước khi đơn kịp gia hạn: giữ lại bằng khoá mới.
@@ -169,6 +175,9 @@ impl OrderService {
                         }
                     }
                     Ok(Err(_)) => return self.mark_short(tenant, who, &order).await,
+                    Err(error) if is_unknown(&error) => {
+                        return self.mark_short(tenant, who, &order).await;
+                    }
                     Err(error) if is_gone(&error) => {
                         self.stock_moved(tenant, &order, stock::TO_HOLD, attempt + 1).await?;
                     }
@@ -185,8 +194,16 @@ impl OrderService {
                     let lines = quantities(&self.goods_of(tenant, id).await?);
                     let back = format!("{id}:undelivered");
                     let request = ReturnRequest::new(&back, key, &lines);
-                    self.inventory.take_back(tenant, who.actor, request).await?;
-                    self.stock_moved(tenant, &order, stock::TAKEN_BACK, attempt).await?;
+                    let now = match self.inventory.take_back(tenant, who.actor, request).await {
+                        Ok(_) => stock::TAKEN_BACK,
+                        // Kho đã xuất hàng không còn ở khách này: hàng về thì nhân viên nhập kho bằng tay, như khi chọn không nhập lại.
+                        Err(error) if is_gone(&error) => {
+                            tracing::warn!(order = %id, "goods that came back have no warehouse here");
+                            stock::COMMITTED
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    self.stock_moved(tenant, &order, now, attempt).await?;
                 }
                 _ => return Ok(()),
             }
@@ -195,7 +212,7 @@ impl OrderService {
         Ok(())
     }
 
-    /// Kho đang giữ tới `applied` theo lệnh của ta: đưa nó về hạn mà đơn ghi LÚC NÀY, tới khi hai bên khớp. Mọi lệnh đổi hạn đều ghi đơn trước rồi mới gọi kho, nên ai gọi kho sau cùng
+    /// Kho đang giữ theo hạn đơn `applied` vì lệnh của ta: đưa nó về hạn mà đơn ghi LÚC NÀY, tới khi hai bên khớp. Mọi lệnh đổi hạn đều ghi đơn trước rồi mới gọi kho, nên ai gọi kho sau cùng
     /// cũng đọc thấy hạn mới nhất.
     async fn keep_as_now(
         &self,
@@ -211,14 +228,13 @@ impl OrderService {
             if now.stock != stock::HELD || now.hold_attempt != attempt {
                 return Ok(());
             }
-            let wanted = held_until(now.expires_at);
-            if wanted == applied {
+            if now.expires_at == applied {
                 return Ok(());
             }
-            let key = hold_id(id, attempt);
-            match self.inventory.keep(tenant, who.actor, HoldKey::new(MODULE, &key), wanted).await {
+            let (key, until) = (hold_id(id, attempt), Some(held_until(now.expires_at)));
+            match self.inventory.keep(tenant, who.actor, HoldKey::new(MODULE, &key), until).await {
                 Err(error) if !is_gone(&error) => return Err(error),
-                _ => applied = wanted,
+                _ => applied = now.expires_at,
             }
         }
         Ok(())
@@ -256,7 +272,7 @@ impl OrderService {
     }
 
     /// Không giữ được hàng cho một đơn đã nhận: báo cửa hàng quyết (nhập thêm, đổi, hay huỷ).
-    async fn mark_short(
+    pub(crate) async fn mark_short(
         &self,
         tenant: &TenantContext,
         who: &Who,
@@ -308,8 +324,11 @@ impl OrderService {
                     if !self.stock_moved(tenant, &order, same, next.hold_attempt).await? {
                         continue;
                     }
-                    if let Err(missing) = self.hold(tenant, who, &next).await? {
-                        return Err(short(&missing));
+                    match self.hold(tenant, who, &next).await {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(missing)) => return Err(short(&missing)),
+                        Err(error) if is_unknown(&error) => return Err(goods_not_held()),
+                        Err(error) => return Err(error),
                     }
                 }
                 Err(error) => return Err(error),
@@ -341,19 +360,28 @@ impl OrderService {
             find.filter(Part::ID.is_in(lines.iter().map(|line| line.part_id))).all().await?;
         let of = |line: &ReturnLine| parts.iter().find(|part| part.id == line.part_id);
         let goods = lines.iter().filter_map(|line| Some((of(line)?, line.quantity)));
+        let mut now = stock::TAKEN_BACK;
         let goods =
             stocked(goods.map(|(part, count)| (part.kind.as_str(), part.variant_id, count)));
         if !goods.is_empty() {
             let (key, back) = (hold_id(order.id, order.hold_attempt), format!("return:{id}"));
             let lines = quantities(&goods);
             let request = ReturnRequest::new(&back, HoldKey::new(MODULE, &key), &lines);
-            self.inventory.take_back(tenant, who.actor, request).await?;
+            match self.inventory.take_back(tenant, who.actor, request).await {
+                Ok(_) => {}
+                // Như ở `settle_stock`: kho không còn ở khách này.
+                Err(error) if is_gone(&error) => {
+                    tracing::warn!(%id, "returned goods have no warehouse here");
+                    now = stock::NONE;
+                }
+                Err(error) => return Err(error),
+            }
         }
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let update = transaction.update::<Return>();
             let update = update
-                .set(Return::STOCK, stock::TAKEN_BACK.to_owned())
+                .set(Return::STOCK, now.to_owned())
                 .set(Return::STOCK_AT, Timestamp::now())
                 .filter(Return::ID.eq(id))
                 .filter(Return::STOCK.eq(stock::TO_TAKE_BACK.to_owned()));
@@ -362,6 +390,11 @@ impl OrderService {
         };
         tenant.db().write_with_retry(work).await
     }
+}
+
+/// Hàng của đơn không còn trong danh mục của khách này (nhánh đã tách, hàng ở lại): không bao giờ giữ được, chứ không phải lỗi tạm.
+fn is_unknown(error: &Error) -> bool {
+    error.code() == "inventory.variant_not_found"
 }
 
 /// Lần giữ này không còn: chưa từng có, đã nhả, đã hết hạn.

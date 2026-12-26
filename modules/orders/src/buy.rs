@@ -99,7 +99,7 @@ impl OrderService {
         let (cart, _) = self.cart_lines(tenant, place, Some(owner)).await?;
         let buyer = &self.buyer_of(tenant, Some(owner)).await?;
         let (user_id, space) = match owner {
-            Owner::Account(user) => (Some(*user), format!("user:{user}")),
+            Owner::Account(user) => (Some(*user), format!("user:{}:{user}", tenant.id())),
             Owner::Session(hash) => (None, format!("cart:{hash}")),
         };
         let ticket = Ticket {

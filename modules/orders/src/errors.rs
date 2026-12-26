@@ -45,6 +45,14 @@ pub(crate) fn being_shipped() -> Error {
     )
 }
 
+/// Không giữ được hàng cho đơn: người quyết giữ lại sau, hay huỷ.
+pub(crate) fn goods_not_held() -> Error {
+    Error::conflict(
+        "orders.goods_not_held",
+        "There are not enough goods for this order. Hold them again when they are in stock, or cancel it.",
+    )
+}
+
 pub(crate) fn not_paid() -> Error {
     Error::conflict("orders.not_paid", "The buyer has not paid all of this order yet.")
 }

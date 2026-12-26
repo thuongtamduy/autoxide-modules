@@ -73,9 +73,17 @@ fn same(known: Payment, order: Uuid, kind: &str, amount: i64) -> Result<Payment,
     if same { Ok(known) } else { Err(conflict()) }
 }
 
-async fn by_dedupe(transaction: &TenantTx, dedupe: &str) -> Result<Option<Payment>, Error> {
+/// Khoản đã ghi dưới `dedupe`. Hai khách thuê đã gộp có thể có hai khoản như vậy: của đơn `order` thì lấy trước.
+async fn by_dedupe(
+    transaction: &TenantTx,
+    order: Uuid,
+    dedupe: &str,
+) -> Result<Option<Payment>, Error> {
     let find = transaction.find::<Payment>();
-    find.filter(Payment::DEDUPE.eq(Some(dedupe.to_owned()))).one().await
+    let find = find.filter(Payment::DEDUPE.eq(Some(dedupe.to_owned())));
+    let mut rows = find.order_asc(Payment::ID).all().await?;
+    let at = rows.iter().position(|row| row.order_id == order).unwrap_or(0);
+    Ok((!rows.is_empty()).then(|| rows.swap_remove(at)))
 }
 
 impl OrderService {
@@ -94,6 +102,7 @@ impl OrderService {
             currency: order.currency.clone(),
             reference: None,
             dedupe: None,
+            dedupe_space: order.tenant_id.as_uuid(),
             request_key: None,
             payment_id: None,
             return_id: None,
@@ -206,7 +215,7 @@ impl OrderService {
                 }
                 return Ok((same(known, id, kind, input.amount_minor)?, before));
             }
-            if let Some(known) = by_dedupe(&transaction, dedupe).await? {
+            if let Some(known) = by_dedupe(&transaction, id, dedupe).await? {
                 let kind = payment_kind::PAYMENT;
                 return Ok((same(known, id, kind, input.amount_minor)?, before));
             }
@@ -323,7 +332,7 @@ impl OrderService {
             let order = lock_order(&transaction, seen.order_id).await?;
             let find = transaction.find::<Payment>().filter(Payment::ID.eq(result.payment_id));
             let before = find.one().await?.ok_or_else(payment_not_found)?;
-            let known = by_dedupe(&transaction, dedupe).await?;
+            let known = by_dedupe(&transaction, order.id, dedupe).await?;
             let (paid, currency) = match result.outcome {
                 PaymentOutcome::Paid { amount_minor, currency } => (amount_minor, currency),
                 PaymentOutcome::Failed => {
@@ -439,7 +448,7 @@ impl OrderService {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_order(&transaction, id).await?;
             right.check(&transaction, &before).await?;
-            if let Some(known) = by_dedupe(&transaction, dedupe).await? {
+            if let Some(known) = by_dedupe(&transaction, id, dedupe).await? {
                 return same(known, id, payment_kind::REFUND, input.amount_minor);
             }
             let source = match input.payment_id {

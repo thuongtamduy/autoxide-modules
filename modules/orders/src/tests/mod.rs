@@ -13,6 +13,9 @@ mod life;
 mod moderation;
 mod money;
 mod notices;
+mod other_buyers;
+mod other_tenants;
+mod other_units;
 mod overview;
 mod plugs;
 mod privacy;
@@ -24,6 +27,7 @@ mod returns;
 mod review;
 mod review2;
 mod settings;
+mod splitting;
 mod staff;
 mod tables;
 mod taxes;
@@ -36,12 +40,13 @@ use std::sync::Arc;
 
 use autoxide_address::api::AdministrativeUnits;
 use autoxide_kernel::db::Queries as _;
+use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::mail::Mailer;
-use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, root_of};
+use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, TenantId, root_of};
 use autoxide_kernel::time::{Duration, Timestamp};
-use autoxide_notifications::api::Notifier;
 use autoxide_notifications::api::testing::FakeNotifier;
+use autoxide_notifications::api::{Notification, NotificationKind, Notifier, Outcome, Recipient};
 use autoxide_testkit::http::{Method, StatusCode};
 use autoxide_testkit::{FakeMailer, TestApp, TestAppBuilder, TestDatabase};
 use inventory::api::{HoldKey, HoldStatus, Inventory};
@@ -90,6 +95,31 @@ fn everything() -> Vec<&'static str> {
     ALL.into_iter().chain(SHOP).collect()
 }
 
+/// Hộp thông báo giả mà biết tài khoản nào không có ở khách thuê nào, như module thật.
+struct Post {
+    inner: Arc<FakeNotifier>,
+    unknown: Arc<Unknown>,
+}
+
+#[derive(Default)]
+struct Unknown(std::sync::Mutex<Vec<(TenantId, Uuid)>>);
+
+#[autoxide_kernel::async_trait]
+impl Notifier for Post {
+    fn declare(&self, kind: NotificationKind) -> Result<(), Error> {
+        self.inner.declare(kind)
+    }
+
+    async fn notify(&self, tenant: TenantId, message: Notification) -> Result<Outcome, Error> {
+        if let Recipient::User(user) = message.recipient
+            && self.unknown.0.lock().unwrap().contains(&(tenant, user))
+        {
+            return Err(Error::not_found("notifications.recipient_unknown", "No such user."));
+        }
+        self.inner.notify(tenant, message).await
+    }
+}
+
 /// Module này cùng mọi thứ nó cần. Chưa có người dùng nào.
 fn builder(test: &TestDatabase) -> TestAppBuilder<'_> {
     depended(TestApp::builder(test)).module(crate::module())
@@ -98,9 +128,12 @@ fn builder(test: &TestDatabase) -> TestAppBuilder<'_> {
 /// Thứ module cần, dạng giả, và mọi module nó đứng trên.
 fn depended(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
     let (notifier, mailer) = (Arc::new(FakeNotifier::new()), Arc::new(FakeMailer::new()));
+    let unknown = Arc::new(Unknown::default());
+    let post = Post { inner: notifier.clone(), unknown: unknown.clone() };
     builder
         .provide::<dyn AdministrativeUnits>(Arc::new(units::Sample))
-        .provide::<dyn Notifier>(notifier.clone())
+        .provide::<dyn Notifier>(Arc::new(post))
+        .provide::<Unknown>(unknown)
         .provide::<FakeNotifier>(notifier)
         .provide::<dyn Mailer>(mailer.clone())
         .provide::<FakeMailer>(mailer)

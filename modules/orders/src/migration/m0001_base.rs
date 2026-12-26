@@ -76,7 +76,7 @@ const UNIQUE: &[(&str, &str, &[&str])] = &[
         "orders_order_checkout_unique",
         &["tenant_id", "checkout_space", "checkout_key"],
     ),
-    ("orders_payment", "orders_payment_dedupe_unique", &["tenant_id", "dedupe"]),
+    ("orders_payment", "orders_payment_dedupe_unique", &["tenant_id", "dedupe", "dedupe_space"]),
     ("orders_payment", "orders_payment_key_unique", &["tenant_id", "request_key"]),
     ("orders_return", "orders_return_key_unique", &["tenant_id", "order_id", "key"]),
     ("orders_settings", "orders_settings_org_unique", &["tenant_id", "org_id"]),
@@ -202,6 +202,7 @@ fn order() -> Table {
         .column(schema::timestamp_with_time_zone("stock_at"))
         .column(schema::string_len("channel", 16))
         .column(schema::uuid_null("user_id"))
+        .column(schema::boolean("by_account"))
         .column(schema::uuid_null("customer_id"))
         .column(schema::string_len("buyer_name", 200))
         .column(schema::string_len_null("buyer_email", 320))
@@ -333,6 +334,7 @@ fn payment() -> Table {
             .column(schema::string_len("currency", 3))
             .column(schema::string_len_null("reference", 100))
             .column(schema::string_len_null("dedupe", 200))
+            .column(schema::uuid("dedupe_space"))
             .column(schema::string_len_null("request_key", 150))
             .column(schema::uuid_null("payment_id"))
             .column(schema::uuid_null("return_id"))

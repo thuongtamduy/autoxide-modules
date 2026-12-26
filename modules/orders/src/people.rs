@@ -210,8 +210,14 @@ impl EventHandler for People {
             let update = transaction.update::<Order>().set(Order::CREATED_BY, None);
             update.filter(Order::CREATED_BY.eq(Some(user))).exec().await?;
             // Đơn còn đang làm: tài khoản không còn, nên chỉ còn đường liên hệ trên đơn cho tới khi nó đóng.
-            let update = transaction.update::<Order>().set(Order::USER_ID, None);
-            update.filter(Order::USER_ID.eq(Some(user))).exec().await?;
+            let find = transaction.find::<Order>().filter(Order::USER_ID.eq(Some(user)));
+            for order in find.for_update().order_asc(Order::ID).all().await? {
+                // Chỗ đặt khoá cũng mang ID tài khoản.
+                let space = format!("gone:{}", order.id);
+                let update = transaction.update::<Order>().set(Order::USER_ID, None);
+                let update = update.set(Order::CHECKOUT_SPACE, space);
+                update.filter(Order::ID.eq(order.id)).exec().await?;
+            }
             let update = transaction.update::<Return>().set(Return::CREATED_BY, None);
             update.filter(Return::CREATED_BY.eq(Some(user))).exec().await?;
             let update = transaction.update::<Payment>().set(Payment::CREATED_BY, None);
@@ -270,7 +276,7 @@ fn matching(subject: &Subject) -> Option<Cond<Order>> {
 fn only_theirs(subject: &Subject, which: Cond<Order>) -> Cond<Order> {
     match subject {
         Subject::Contact(_) => which,
-        _ => Cond::all().with(which).with(Order::USER_ID.is_null()),
+        _ => Cond::all().with(which).with(Order::BY_ACCOUNT.eq(false)),
     }
 }
 
@@ -283,8 +289,7 @@ impl SubjectData for People {
         let named = match subject {
             Subject::Contact(_) => 0,
             _ => {
-                let others =
-                    read.find::<Order>().filter(which).filter(Order::USER_ID.is_not_null());
+                let others = read.find::<Order>().filter(which).filter(Order::BY_ACCOUNT.eq(true));
                 others.filter(placed()).count().await?
             }
         };

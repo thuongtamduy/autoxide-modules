@@ -14,14 +14,17 @@ use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration, Timestamp};
+use modules_common::scope;
 use uuid::Uuid;
 
 use crate::balance;
 use crate::entity::{Order, Return, delivery_status, method, return_status, status, stock};
-use crate::errors::{already_delivered, being_shipped, not_paid, order_not_found, wrong_status};
+use crate::errors::{
+    already_delivered, being_shipped, goods_not_held, not_paid, order_not_found, wrong_status,
+};
 use crate::history::Action;
 use crate::permissions::ORDERS_BACKDATE;
-use crate::service::{OrderService, Right, UNIT, Who, lock_order, next_version, save};
+use crate::service::{OrderService, Right, Who, lock_order, next_version, save};
 use crate::text::{self, NOTE_MAX};
 use crate::{jobs, settings};
 
@@ -102,10 +105,7 @@ impl OrderService {
                 _ => return Err(wrong_status(&before)),
             }
             if before.stock == stock::SHORT {
-                return Err(Error::conflict(
-                    "orders.goods_not_held",
-                    "There are not enough goods for this order. Hold them again when they are in stock, or cancel it.",
-                ));
+                return Err(goods_not_held());
             }
             let mut after = next(&before);
             after.status = status::CONFIRMED.to_owned();
@@ -215,14 +215,18 @@ impl OrderService {
             let back = match error.code() {
                 // Hàng còn đang giữ cho đơn, chỉ là chưa về hay vừa bị mất.
                 "inventory.goods_not_here" => stock::HELD,
-                "orders.not_enough_stock" => stock::SHORT,
+                "orders.not_enough_stock" | "orders.goods_not_held" => stock::SHORT,
                 // Lỗi tạm: giữ ý định, bấm lại hay job làm tiếp.
                 _ => return Err(error),
             };
             if let Some(now) = self.read_order(tenant, id).await?
                 && now.stock == stock::TO_COMMIT
             {
-                self.stock_moved(tenant, &now, back, now.hold_attempt).await?;
+                if back == stock::SHORT {
+                    self.mark_short(tenant, who, &now).await?;
+                } else {
+                    self.stock_moved(tenant, &now, back, now.hold_attempt).await?;
+                }
             }
             return Err(error);
         }
@@ -289,9 +293,9 @@ impl OrderService {
             if received < now - LATE
                 && let Right::Staff(principal, _) = right
             {
-                let (org, hidden) = (before.org_id, order_not_found);
-                UNIT.require_write_at(principal, &transaction, &ORDERS_BACKDATE, org, hidden)
-                    .await?;
+                // Quyền ghi đã giao vừa kiểm xong, nên thiếu quyền này là 403: họ biết có đơn.
+                let at = scope::target(before.org_id);
+                principal.require_write_at(&transaction, &ORDERS_BACKDATE, at).await?;
             }
             let mut after = next(&before);
             after.status = status::DELIVERED.to_owned();
