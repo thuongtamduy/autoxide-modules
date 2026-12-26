@@ -2155,7 +2155,7 @@ Khách mua hàng của cửa hàng: hồ sơ, sổ địa chỉ, nhóm, nhãn, g
 | Bảng | Giữ gì |
 | --- | --- |
 | `customers_customer` | Hồ sơ, thuộc một nút (`org_id`), nhiều nhất MỘT nhóm |
-| `customers_contact` | Ai đang giữ một email / số. Khoá chính (khách thuê, loại, giá trị) là chỗ duy nhất chống trùng |
+| `customers_contact` | Ai đang giữ một email / số. Khoá chính (khách thuê, loại, giá trị) là chỗ duy nhất chống trùng. `self_typed`: chủ tài khoản tự gõ, chưa ai kiểm |
 | `customers_address` | Sổ địa chỉ, tối đa 50; một mặc định giao hàng, một mặc định hoá đơn |
 | `customers_group`, `customers_label`, `customers_customer_label` | Nhóm (một khách một nhóm, vì nhóm quyết giá: hai nhóm là hai giá), nhãn (nhiều, tối đa 50) |
 | `customers_note` | Ghi chú nội bộ, tối đa 500 mỗi khách |
@@ -2163,6 +2163,7 @@ Khách mua hàng của cửa hàng: hồ sơ, sổ địa chỉ, nhóm, nhãn, g
 
 - **Khoá:** dòng khách (theo ID) → nhóm / nhãn → dòng con. Gộp A vào B và B vào A cùng lúc thì chờ nhau, không kẹt.
 - **Nhóm, nhãn ở nút trên hay cùng nút với khách mới gán được.** Câu trả lời chỉ mang ID nhóm, nhãn: đổi tên nhóm không đổi phiên bản của từng khách, nên kèm tên thì `ETag` cũ nói sai.
+- **Hai phiên bản của một hồ sơ:** `updated_at` cho nhân viên, `profile_updated_at` cho người mua (chỉ đổi khi thứ họ thấy đổi). Một phiên bản chung thì người mua đoán được mình vừa bị chặn hay gắn nhãn, và bị 412 vô cớ.
 - **Không giữ** số căn cước, mã số thuế, ảnh, tài khoản ngân hàng: chưa có việc nào ở đây cần.
 
 ### Trùng khách
@@ -2170,14 +2171,17 @@ Khách mua hàng của cửa hàng: hồ sơ, sổ địa chỉ, nhóm, nhãn, g
 - Email và số điện thoại đưa về một dạng (`modules_common::contact`) rồi mới so. Chống trùng trong cả khách thuê, không theo chi nhánh: người mua là một người dù ghé chi nhánh nào.
 - **Nhân viên** thêm hay sửa trùng thì 409. Vì vậy nhân viên một chi nhánh biết được "email này đã có" dù hồ sơ ở chi nhánh khác; câu lỗi không nói là ai, ở đâu. Đổi lấy: không có hai hồ sơ cho một người mà không ai hay.
 - **Người mua** tự gõ email đã có hồ sơ khác giữ thì vẫn lưu, KHÔNG báo gì (báo là cho người lạ dò ai là khách của cửa hàng), và hồ sơ bị đánh dấu nghi trùng để nhân viên xem.
+- **Email, số tự gõ không chặn được nhân viên:** nhân viên (hay file nhập) ghi cùng số đó cho người khác thì hồ sơ của nhân viên giữ, hồ sơ tự gõ thành nghi trùng. Không vậy thì người lạ gõ trước số của Ada là cửa hàng không thêm được Ada, tìm ra hồ sơ của người lạ rồi ghi địa chỉ nhà
+  Ada vào đó. Đổi lấy: người mua thật tự đăng ký trước rồi nhân viên thêm lại thì có hai hồ sơ, chờ gộp. **Còn lại phần của người dùng:** hồ sơ có `user_id` thì chủ tài khoản đọc được mọi địa chỉ nhân viên thêm vào; trang quản trị phải hiện rõ điều đó.
 - **Không tự nối** tài khoản với hồ sơ có sẵn cùng email: email ở đây do người ta tự gõ, nối theo nó là đưa địa chỉ nhà của người khác cho ai biết email của họ.
 - **Gộp** do người có `customers.merge` làm, không gỡ lại được: đòi đúng phiên bản của cả hai hồ sơ; hai hồ sơ đều có tài khoản thì từ chối; một bên có tài khoản thì phải nói rõ đã kiểm đúng người (`account_verified`). Một trong hai đang bị chặn thì hồ sơ còn lại bị chặn.
-  Ghi chú, địa chỉ, nhãn dồn về hồ sơ còn lại. Ai giữ ID cũ thì nghe event `customers.customer_merged`, hay cứ hỏi ID cũ.
+  Hai hồ sơ khác nhóm thì đòi thêm `customers.groups.manage`, dù gộp chiều nào: gộp là đổi giá của một trong hai.
+  Ghi chú, địa chỉ, nhãn dồn về hồ sơ còn lại; nhóm hay nhãn không gắn được ở đó (đơn vị khác), hay quá mức tối đa, thì từ chối chứ không bỏ bớt. Ai giữ ID cũ thì nghe event `customers.customer_merged`, hay cứ hỏi ID cũ.
 
 ### Quyền
 
 `customers.read`, `.write`, `.export`, `.merge`, `.delete`, `.groups.manage`, `.notes.read`, `.notes.write`, đều theo nút. Tách như vậy vì: xem từng người khác với mang cả danh sách ra ngoài; nhóm quyết giá; ghi chú có thể nói điều tế nhị; xoá và gộp không gỡ lại được.
-Mỗi lần đọc hồ sơ, địa chỉ, ghi chú, xuất file ghi vào nhật ký đọc dữ liệu nhạy cảm của core.
+Mỗi lần đọc hồ sơ, địa chỉ, ghi chú, xuất file ghi vào nhật ký đọc dữ liệu nhạy cảm của core. Lệnh sửa và gộp trả cả hồ sơ nên đòi cả `customers.read` và cũng ghi nhật ký.
 
 ### Phần của người mua (`/customers/me`)
 
@@ -2192,13 +2196,13 @@ Mỗi lần đọc hồ sơ, địa chỉ, ghi chú, xuất file ghi vào nhật
   thân request để không vào nhật ký truy cập.
 - **Số liệu:** hồ sơ nghi trùng; khách mới trong 7 ngày. Màn `customers.customers`.
 - **Thông báo:** `customers.duplicates_waiting`, mỗi sáng một tin cho người gộp được khi có hồ sơ MỚI nghi trùng; không nêu tên. Trang quản trị phải có trang `/customers?duplicates=true`.
-- **Xuất CSV** dựng ngay trong request, tối đa 20.000 dòng hay 8 MiB, quá thì báo để chia nhỏ. Không qua khung xuất của core vì khung giữ file trên máy chủ (thêm một chỗ phải xoá khi khách đòi xoá) và chưa nhận bộ lọc. Không có địa chỉ, ghi chú trong file.
+- **Xuất CSV** dựng ngay trong request, tối đa 20.000 dòng hay 8 MiB, quá thì báo để chia nhỏ. Không qua khung xuất của core vì khung giữ file trên máy chủ (thêm một chỗ phải xoá khi khách đòi xoá) và chưa nhận bộ lọc. Không có địa chỉ, ghi chú trong file. Nhóm, nhãn của đơn vị ngoài phạm vi người xuất thì ghi ID.
 - **Nhập CSV** tối đa 5.000 dòng, chạy thử, lỗi theo dòng, chỉ THÊM: ai đã có thì bỏ qua và đếm. Bắt buộc nói dữ liệu lấy từ đâu, lưu cùng từng hồ sơ. Cột nhóm, trạng thái của file xuất bị từ chối chứ không lờ đi.
 - **MCP:** mọi việc quản trị, trừ nhập / xuất file (cả danh sách khách không đi qua hội thoại AI).
 
 ### Dữ liệu cá nhân
 
-- **Theo tài khoản:** xuất hồ sơ và sổ địa chỉ; ghi chú nội bộ chỉ nói có bao nhiêu (`left_out`), nhân viên xử lý yêu cầu mới thấy chữ. Xoá tài khoản thì xoá trọn hồ sơ, bỏ tên người đó khỏi ghi chú họ từng viết.
+- **Theo tài khoản:** xuất hồ sơ và sổ địa chỉ; phần nội bộ (trạng thái, nhóm, nhãn, ghi chú) chỉ được nêu tên (`left_out`, luôn đủ bốn, kể cả khi không có gì); nhân viên xử lý yêu cầu mới thấy, và quyết đưa gì cho người hỏi. Xoá tài khoản thì xoá trọn hồ sơ, bỏ tên người đó khỏi ghi chú họ từng viết.
 - **Theo email / số điện thoại:** hồ sơ không gắn tài khoản LÀ người đó, xuất và xoá trọn. Hồ sơ gắn tài khoản thì email là tự gõ, có thể của người khác: xuất chỉ nói hồ sơ nào ghi địa chỉ đó, xoá chỉ gỡ đúng email hay số đó. Địa chỉ nhận hàng mang số đó trong sổ của người khác cũng được xuất và xoá.
 - **Theo ID hồ sơ** (`contact`): trọn hồ sơ, theo được ID đã gộp.
 - **Giữ tới khi bị xoá.** Tự xoá khách lâu không mua cần biết lần mua cuối, là việc của `orders`.

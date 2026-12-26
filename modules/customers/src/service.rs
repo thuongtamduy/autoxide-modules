@@ -20,12 +20,13 @@ use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
 use uuid::Uuid;
 
+use crate::contacts::{self, SelfTyped};
 use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, source, status};
 use crate::events::{self, CustomerCreated, CustomerDeleted, CustomerUpdated};
 use crate::permissions::{CUSTOMERS_DELETE, CUSTOMERS_READ, CUSTOMERS_WRITE};
+use crate::scope;
 use crate::settings::Settings;
 use crate::text::{self, Exact, Profile, ProfileInput, finish, next_version, search_text};
-use crate::{contacts, scope};
 
 pub(crate) const SEARCH: TextSearch<Customer> =
     TextSearch::new(Customer::SEARCH_TEXT, Customer::ID);
@@ -88,7 +89,8 @@ impl CustomerService {
         principal.require_write_at(&transaction, &CUSTOMERS_WRITE, scope::target(org)).await?;
         let customer = new_customer(tenant, org, profile, source::STAFF);
         let (email, phone) = (customer.email.as_ref(), customer.phone.as_ref());
-        let taken = contacts::hold(&transaction, tenant, customer.id, email, phone).await?;
+        let typed = SelfTyped::NO;
+        let taken = contacts::hold(&transaction, tenant, customer.id, email, phone, typed).await?;
         if !taken.is_empty() {
             return Err(contacts::taken(&taken));
         }
@@ -250,6 +252,7 @@ impl CustomerService {
     ) -> Result<CustomerView, Error> {
         let allowed = self.settings.optional(tenant).await?;
         let new_status = new_status.as_deref().map(checked_status).transpose()?;
+        self.open(tenant, principal, id).await?;
         let attempt = || async {
             let transaction = tenant.db().begin_write().await?;
             let before =
@@ -263,8 +266,17 @@ impl CustomerService {
             if status != before.status {
                 fields.push("status".to_owned());
             }
+            if fields.is_empty() {
+                let mut shown = views(&transaction, vec![before]).await?;
+                return shown.pop().ok_or_else(|| not_found(id));
+            }
+            // Người mua tự gõ email, nhân viên chỉ sửa tên thì email ấy vẫn chưa ai kiểm.
+            let kept = |field: &str| {
+                before.user_id.is_some() && !fields.iter().any(|changed| changed == field)
+            };
+            let typed = SelfTyped { email: kept(contacts::EMAIL), phone: kept(contacts::PHONE) };
             let (after, taken) =
-                save_profile(&transaction, tenant, &before, &profile, status).await?;
+                save_profile(&transaction, tenant, &before, &profile, status, typed).await?;
             // Chỉ chặn điều lệnh này làm: email vốn đã trùng từ trước thì không cản việc sửa tên.
             let new: Vec<&'static str> =
                 taken.into_iter().filter(|kind| fields.iter().any(|field| field == kind)).collect();
@@ -278,6 +290,21 @@ impl CustomerService {
             shown.pop().ok_or_else(|| not_found(id))
         };
         tenant.db().write_with_retry(attempt).await
+    }
+
+    /// Trước một lệnh mà câu trả lời mang dữ liệu của khách `id`: đòi quyền đọc, và ghi nhật ký như một lần đọc. Không thì quyền ghi (hay gộp) một mình
+    /// cũng đọc được hồ sơ mà không để lại dấu.
+    pub(crate) async fn open(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<(), Error> {
+        // Không có quyền đọc ở đâu cả thì nói thẳng là thiếu quyền, như lúc mở khách.
+        principal.may_attempt(&CUSTOMERS_READ)?;
+        let read = tenant.db().read_latest();
+        readable(&read, principal, &CUSTOMERS_READ, id).await?;
+        self.note_read(tenant, principal, "customers.customer", &[id], &PERSONAL).await
     }
 
     /// Ghi event "hồ sơ đổi", trừ khi không có gì đổi.
@@ -362,6 +389,7 @@ pub(crate) fn new_customer(
         duplicate_since: None,
         created_at: now,
         updated_at: now,
+        profile_updated_at: now,
     }
 }
 
@@ -373,10 +401,14 @@ pub(crate) async fn save_profile(
     before: &Customer,
     profile: &Profile,
     status: String,
+    typed: SelfTyped,
 ) -> Result<(Customer, Vec<&'static str>), Error> {
     let (email, phone) = (profile.email.as_ref(), profile.phone.as_ref());
-    let taken = contacts::hold(transaction, tenant, before.id, email, phone).await?;
+    let taken = contacts::hold(transaction, tenant, before.id, email, phone, typed).await?;
     let now = next_version(before.updated_at);
+    let same = *profile == Profile::of(before);
+    let seen =
+        if same { before.profile_updated_at } else { next_version(before.profile_updated_at) };
     // Đang nghi trùng từ trước thì giữ mốc cũ: thông báo chỉ nói về hồ sơ MỚI nghi trùng.
     let duplicate = (!taken.is_empty()).then(|| before.duplicate_since.unwrap_or(now));
     let saved = transaction
@@ -391,6 +423,7 @@ pub(crate) async fn save_profile(
         .set(Customer::SEARCH_TEXT, search_text(profile))
         .set(Customer::DUPLICATE_SINCE, duplicate)
         .set(Customer::UPDATED_AT, now)
+        .set(Customer::PROFILE_UPDATED_AT, seen)
         .filter(Customer::ID.eq(before.id))
         .returning()
         .await?;

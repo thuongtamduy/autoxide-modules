@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 /// Hồ sơ một khách mua hàng.
 // `scope = tenant`: handle `tenant.db()` tự thêm `tenant_id = <khách đang gọi>` vào MỌI truy vấn trên bảng này.
-#[derive(Record, Clone, Debug, PartialEq, Eq)]
+#[derive(Record, Clone, PartialEq, Eq)]
 #[record(table = "customers_customer", scope = tenant)]
 pub(crate) struct Customer {
     #[record(primary_key)]
@@ -36,13 +36,15 @@ pub(crate) struct Customer {
     /// Từ lúc nào email hay số điện thoại của hồ sơ này đang do hồ sơ KHÁC giữ (nghi trùng người). `None`: không nghi.
     pub duplicate_since: Option<Timestamp>,
     pub created_at: Timestamp,
-    /// Phiên bản (`ETag`) của hồ sơ.
+    /// Phiên bản (`ETag`) của hồ sơ, phía nhân viên: đổi cả khi chỉ phần nội bộ đổi (nhóm, nhãn, trạng thái, dấu nghi trùng).
     pub updated_at: Timestamp,
+    /// Phiên bản phía người mua: chỉ đổi khi thứ họ thấy đổi. Dùng chung một phiên bản thì họ đoán được cửa hàng vừa làm gì với mình.
+    pub profile_updated_at: Timestamp,
 }
 
 /// Ai đang giữ một email hay số điện thoại: khoá chính (khách thuê, loại, giá trị), nên hai lệnh ghi cùng lúc không cùng giữ được. Mỗi hồ sơ
 /// giữ tối đa một email và một số, đúng bằng thứ ghi ở hồ sơ.
-#[derive(Record, Clone, Debug, PartialEq, Eq)]
+#[derive(Record, Clone, PartialEq, Eq)]
 #[record(table = "customers_contact", scope = tenant)]
 pub(crate) struct Contact {
     pub tenant_id: TenantKey,
@@ -50,10 +52,12 @@ pub(crate) struct Contact {
     pub kind: String,
     pub value: String,
     pub customer_id: Uuid,
+    /// Chủ tài khoản tự gõ, chưa ai kiểm: nhân viên ghi cùng email hay số này cho người khác thì lấy lại được.
+    pub self_typed: bool,
 }
 
 /// Một địa chỉ trong sổ của khách. Tên tỉnh, xã là tên lúc ghi.
-#[derive(Record, Clone, Debug, PartialEq, Eq)]
+#[derive(Record, Clone, PartialEq, Eq)]
 #[record(table = "customers_address", scope = tenant)]
 pub(crate) struct Address {
     #[record(primary_key)]
@@ -118,7 +122,7 @@ pub(crate) struct CustomerLabel {
 }
 
 /// Ghi chú nội bộ của nhân viên về một khách. Không bao giờ trả cho chính khách qua endpoint.
-#[derive(Record, Clone, Debug, PartialEq, Eq)]
+#[derive(Record, Clone, PartialEq, Eq)]
 #[record(table = "customers_note", scope = tenant)]
 pub(crate) struct Note {
     #[record(primary_key)]
@@ -144,6 +148,12 @@ pub(crate) struct Merged {
     pub customer_id: Uuid,
     pub merged_at: Timestamp,
 }
+
+// Tự viết thay vì derive: `{:?}` trong một dòng log không được in dữ liệu của một người.
+crate::text::hides_personal_data!(Customer, id, org_id);
+crate::text::hides_personal_data!(Contact, kind, customer_id);
+crate::text::hides_personal_data!(Address, id, customer_id);
+crate::text::hides_personal_data!(Note, id, customer_id);
 
 /// Trạng thái hồ sơ.
 pub(crate) mod status {

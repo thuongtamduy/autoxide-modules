@@ -92,7 +92,8 @@ impl CustomerService {
         principal: &Principal,
         id: Uuid,
     ) -> Result<Group, Error> {
-        let read = tenant.db().read();
+        // Lệnh đưa khách vào nhóm cũng đọc qua đây.
+        let read = tenant.db().read_latest();
         let found = read.find::<Group>().filter(Group::ID.eq(id)).one().await?;
         let group = found.ok_or_else(|| not_found(id))?;
         scope::read(principal, &read, &CUSTOMERS_READ, group.org_id, || not_found(id)).await?;

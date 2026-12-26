@@ -255,7 +255,8 @@ async fn doc_thi_ghi_nhat_ky_event_khong_mang_du_lieu() {
         let reads = kit::events(&app, "kernel_events").await;
         let reads: Vec<&(String, String)> =
             reads.iter().filter(|(name, _)| name == "kernel.sensitive_data_read").collect();
-        assert_eq!(reads.len(), 5, "{reads:?}");
+        // Lệnh sửa trả cả hồ sơ nên cũng là một lần đọc.
+        assert_eq!(reads.len(), 6, "{reads:?}");
         for (name, payload) in events.iter().chain(reads) {
             let payload = payload.to_lowercase();
             assert!(

@@ -16,9 +16,11 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Actor, Delivered, EventHandler, Outbox};
 use autoxide_kernel::privacy::{PersonalData, Subject, SubjectData, deleted_user};
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::contacts::SelfTyped;
 use crate::entity::{Address, Customer, CustomerLabel, Group, Label, Merged, Note};
 use crate::events::{CustomerDeleted, CustomerUpdated, customer_subject};
 use crate::service::{delete_rows, save_profile};
@@ -57,6 +59,7 @@ impl EventHandler for People {
             transaction
                 .update::<Note>()
                 .set(Note::AUTHOR_ID, None)
+                .set(Note::UPDATED_AT, Timestamp::now())
                 .filter(Note::AUTHOR_ID.eq(Some(user_id)))
                 .exec()
                 .await?;
@@ -160,7 +163,7 @@ impl People {
             _ => return Ok(()),
         }
         let status = customer.status.clone();
-        save_profile(transaction, tenant, customer, &profile, status).await?;
+        save_profile(transaction, tenant, customer, &profile, status, SelfTyped::YES).await?;
         self.tell_changed(transaction, tenant, customer, field(subject)).await
     }
 
@@ -246,8 +249,9 @@ where
     })
 }
 
-/// Mọi thứ giữ về một khách. `for_staff`: câu trả lời tới tay nhân viên xử lý yêu cầu trước, nên kèm chữ của ghi chú nội bộ để họ xét; bản xuất theo
-/// tài khoản thì chính người mua tải ngay, nên chỉ nói có bao nhiêu (`left_out`).
+/// Mọi thứ giữ về một khách. `for_staff`: câu trả lời tới tay nhân viên xử lý yêu cầu trước, nên kèm phần nội bộ (trạng thái, nhóm,
+/// nhãn, chữ của ghi chú) để họ xét. Bản xuất theo tài khoản thì chính người mua tải ngay, nên chỉ nêu tên các phần đó (`left_out`), LÚC NÀO CŨNG đủ
+/// cả bốn: nêu theo việc có hay không thì đã là nói cho họ biết mình có bị ghi chú, bị chặn hay không.
 async fn whole(
     tenant: &TenantContext,
     customer: &Customer,
@@ -256,6 +260,25 @@ async fn whole(
     let read = tenant.db().read_latest();
     let own = Address::CUSTOMER_ID.eq(customer.id);
     let addresses = read.find::<Address>().filter(own).order_asc(Address::ID).all().await?;
+    let mut data = json!({
+        "id": customer.id,
+        "name": customer.name,
+        "email": customer.email,
+        "phone": customer.phone,
+        "birth_date": customer.birth_date.map(|date| date.format("%Y-%m-%d")),
+        "gender": customer.gender,
+        "locale": customer.locale,
+        "source": customer.source,
+        "source_note": customer.source_note,
+        "created_at": customer.created_at,
+        "updated_at": customer.updated_at,
+        "addresses": addresses.iter().map(address).collect::<Vec<_>>(),
+    });
+    if !for_staff {
+        data["updated_at"] = json!(customer.profile_updated_at);
+        data["left_out"] = json!(["status", "group", "labels", "notes"]);
+        return Ok(data);
+    }
     let group = match customer.group_id {
         Some(id) => read.find::<Group>().filter(Group::ID.eq(id)).one().await?,
         None => None,
@@ -266,30 +289,11 @@ async fn whole(
     let labels: Vec<String> = labels.all().await?.into_iter().map(|label| label.name).collect();
     let notes = read.find::<Note>().filter(Note::CUSTOMER_ID.eq(customer.id)).order_asc(Note::ID);
     let notes = notes.all().await?;
-    let mut data = json!({
-        "id": customer.id,
-        "name": customer.name,
-        "email": customer.email,
-        "phone": customer.phone,
-        "birth_date": customer.birth_date.map(|date| date.format("%Y-%m-%d")),
-        "gender": customer.gender,
-        "locale": customer.locale,
-        "status": customer.status,
-        "group": group.map(|group| group.name),
-        "labels": labels,
-        "source": customer.source,
-        "source_note": customer.source_note,
-        "created_at": customer.created_at,
-        "updated_at": customer.updated_at,
-        "addresses": addresses.iter().map(address).collect::<Vec<_>>(),
-        "notes_count": notes.len(),
-    });
-    if for_staff {
-        let written = |note: &Note| json!({"body": note.body, "created_at": note.created_at});
-        data["notes"] = notes.iter().map(written).collect();
-    } else if !notes.is_empty() {
-        data["left_out"] = json!(["notes"]);
-    }
+    let written = |note: &Note| json!({"body": note.body, "created_at": note.created_at});
+    data["status"] = json!(customer.status);
+    data["group"] = json!(group.map(|group| group.name));
+    data["labels"] = json!(labels);
+    data["notes"] = notes.iter().map(written).collect();
     Ok(data)
 }
 

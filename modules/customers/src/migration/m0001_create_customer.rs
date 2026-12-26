@@ -34,6 +34,7 @@ impl autoxide_kernel::migration::Migration for Migration {
                 .column(schema::timestamp_with_time_zone_null("duplicate_since"))
                 .column(schema::timestamp_with_time_zone("created_at"))
                 .column(schema::timestamp_with_time_zone("updated_at"))
+                .column(schema::timestamp_with_time_zone("profile_updated_at"))
                 .primary_key(["tenant_id", "id"]),
         );
         // Một tài khoản một hồ sơ. `NULL` không trùng nhau trên cả hai database, nên khách vãng lai bao nhiêu cũng được.
@@ -63,6 +64,7 @@ impl autoxide_kernel::migration::Migration for Migration {
                 .column(schema::string_len("kind", 8))
                 .column(schema::string_len("value", 254))
                 .column(schema::uuid("customer_id"))
+                .column(schema::boolean("self_typed"))
                 .primary_key(["tenant_id", "kind", "value"]),
         );
         plan.create_index(

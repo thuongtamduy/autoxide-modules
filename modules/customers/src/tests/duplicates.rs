@@ -33,6 +33,7 @@ async fn luot_kiem_tu_sua_dau() {
             kind: "email".to_owned(),
             value: "b@example.com".to_owned(),
             customer_id: uuid(&ada),
+            self_typed: false,
         };
         write.insert(claim).exec().await.unwrap();
         write.commit().await.unwrap();

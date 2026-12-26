@@ -58,11 +58,7 @@ impl CustomerService {
             let customer = lock_noted(&transaction, principal, customer).await?;
             let about = transaction.find::<Note>().filter(Note::CUSTOMER_ID.eq(customer.id));
             if usize::try_from(about.count().await?).unwrap_or(usize::MAX) >= NOTES_MAX {
-                return Err(Error::conflict(
-                    "customers.too_many_notes",
-                    "There are already {max} notes about this customer; delete one first.",
-                )
-                .with_param("max", NOTES_MAX));
+                return Err(too_many_notes());
             }
             let now = Timestamp::now();
             let note = Note {
@@ -151,6 +147,14 @@ impl CustomerService {
         };
         self.record(transaction, tenant, Actor::from(principal), customer.id, &event).await
     }
+}
+
+pub(crate) fn too_many_notes() -> Error {
+    Error::conflict(
+        "customers.too_many_notes",
+        "There can be at most {max} notes about a customer; delete some first.",
+    )
+    .with_param("max", NOTES_MAX)
 }
 
 /// Khoá khách để ghi ghi chú: đòi cả quyền đọc lẫn quyền ghi ghi chú, vì câu trả lời mang chữ của ghi chú.

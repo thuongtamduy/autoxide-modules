@@ -42,7 +42,9 @@ pub(crate) struct CustomerResponse {
     id: Uuid,
     /// The organization unit in charge of the customer; the root unit has the id of the tenant.
     org_id: Uuid,
-    /// The account the customer signs in with; `null`: a guest, or a customer entered by staff.
+    /// The account the customer signs in with, who sees this name, these contacts and the address book; `null`: a guest, or a customer
+    /// entered by staff. The owner of an account types the name, email and phone, and nobody checked them: before you add an address or
+    /// anything else for somebody you are talking to, make sure it is the same person.
     user_id: Option<Uuid>,
     #[schema(example = "Ada Example", extensions(("x-data-class" = json!("personal"))))]
     name: String,
@@ -254,7 +256,8 @@ impl CreateCustomerRequest {
 /// Add a customer.
 ///
 /// Requires `customers.write` covering the unit. The customer has no account; a person who signs in to the website keeps a profile of
-/// their own, which staff can merge with this one.
+/// their own, which staff can merge with this one. An email or phone that only an account owner typed does not stop you: the customer is
+/// added, and that profile is marked `possible_duplicate`; see `GET /customers/{id}/duplicates`.
 #[endpoint(
     post,
     path = "/",
@@ -340,7 +343,8 @@ impl UpdateCustomerRequest {
 
 /// Change a customer.
 ///
-/// Requires `customers.write` covering the customer; its unit must be active. The group and labels are changed with
+/// Requires `customers.write` and `customers.read` covering the customer (the answer holds personal data; logged as a read); its unit must
+/// be active. The group and labels are changed with
 /// `POST /customers/groups/{id}/members` and `POST /customers/labels/{id}/members`.
 #[endpoint(
     patch,
@@ -350,7 +354,7 @@ impl UpdateCustomerRequest {
     request_body = UpdateCustomerRequest,
     responses(
         (status = 200, description = "The customer after the change.", body = Data<CustomerResponse>, etag),
-        (status = 403, description = "Missing permission `customers.write` (`permission_denied`), it does not cover this customer (`org_out_of_scope`), or the unit is not active (`org_frozen`).", body = Problem),
+        (status = 403, description = "Missing permission `customers.write` or `customers.read` (`permission_denied`), it does not cover this customer (`org_out_of_scope`), or the unit is not active (`org_frozen`).", body = Problem),
         (status = 404, description = "No customer with this id in your scope; code `customers.customer_not_found`.", body = Problem),
         (status = 409, description = "Another customer has this email address (`customers.email_taken`) or phone number (`customers.phone_taken`).", body = Problem),
         (status = 412, description = "`If-Match` does not match: the customer changed since you read it; code `precondition_failed`.", body = Problem),
@@ -461,7 +465,8 @@ impl MergeCustomersRequest {
 
 /// Merge another record into this customer.
 ///
-/// Requires `customers.merge` covering both. It cannot be undone. Addresses, notes and labels move here; the default addresses of this
+/// Requires `customers.merge` and `customers.read` covering both, and `customers.groups.manage` covering both and their groups when the
+/// two are not in the same group: the merge then changes what one of them pays. It cannot be undone. Addresses, notes and labels move here; the default addresses of this
 /// customer stay the defaults; a block on either record stays. Two customers who both have an account cannot be merged. Other modules
 /// follow the event `customers.customer_merged`. An AI agent's call waits for a person's approval (202).
 #[endpoint(
@@ -473,9 +478,9 @@ impl MergeCustomersRequest {
     request_body = MergeCustomersRequest,
     responses(
         (status = 200, description = "The customer after the merge.", body = Data<CustomerResponse>, etag),
-        (status = 403, description = "Missing permission `customers.merge` (`permission_denied`), it does not cover one of them (`org_out_of_scope`), or a unit is not active (`org_frozen`).", body = Problem),
+        (status = 403, description = "Missing permission `customers.merge`, `customers.read` or, when their groups differ, `customers.groups.manage` (`permission_denied`), it does not cover one of them (`org_out_of_scope`), or a unit is not active (`org_frozen`).", body = Problem),
         (status = 404, description = "One of the customers is not in your scope; code `customers.customer_not_found`.", body = Problem),
-        (status = 409, description = "Both have an account (`customers.both_have_accounts`), an account would see the other record and `account_verified` is not `true` (`customers.account_not_verified`), or there are too many addresses (`customers.too_many_addresses`).", body = Problem),
+        (status = 409, description = "Both have an account (`customers.both_have_accounts`), an account would see the other record and `account_verified` is not `true` (`customers.account_not_verified`), the other one has a group or label of a unit that is not above the unit of this one (`customers.marks_out_of_reach`), or together they have too many addresses, labels or notes (`customers.too_many_addresses`, `customers.too_many_labels`, `customers.too_many_notes`).", body = Problem),
         (status = 412, description = "One of the two changed since you read it; code `precondition_failed`.", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
         (status = 428, description = "`If-Match` is missing; code `precondition_required`.", body = Problem),

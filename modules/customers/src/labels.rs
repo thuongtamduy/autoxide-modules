@@ -24,6 +24,9 @@ const NAME_MAX: usize = 50;
 /// Số nhãn tối đa trên một khách: danh sách khách kèm nhãn của từng người.
 pub(crate) const LABELS_MAX: usize = 50;
 
+// Test chạy với lô nhỏ, để phần nhiều lô được chạy thật.
+const BATCH: u64 = if cfg!(test) { 2 } else { 500 };
+
 fn checked_name(name: &str) -> Result<(String, String), Error> {
     let mut problems = Vec::new();
     let name = text::line("name", name, 1, NAME_MAX, &mut problems);
@@ -83,7 +86,8 @@ impl CustomerService {
         principal: &Principal,
         id: Uuid,
     ) -> Result<Label, Error> {
-        let read = tenant.db().read();
+        // Lệnh gắn nhãn cũng đọc qua đây.
+        let read = tenant.db().read_latest();
         let found = read.find::<Label>().filter(Label::ID.eq(id)).one().await?;
         let label = found.ok_or_else(|| not_found(id))?;
         scope::read(principal, &read, &CUSTOMERS_READ, label.org_id, || not_found(id)).await?;
@@ -118,7 +122,8 @@ impl CustomerService {
         Ok(after)
     }
 
-    /// Xoá nhãn, gỡ nó khỏi mọi khách.
+    /// Xoá nhãn, gỡ nó khỏi mọi khách. Gỡ từng lô, mỗi lô một transaction ngắn khoá đúng các khách của lô (nhãn nằm trong câu trả lời của khách nên phiên
+    /// bản của khách đổi theo). Đứt giữa chừng thì nhãn còn đó, xoá lại là xong.
     pub(crate) async fn delete_label(
         &self,
         tenant: &TenantContext,
@@ -127,13 +132,78 @@ impl CustomerService {
         expected: Option<Timestamp>,
     ) -> Result<(), Error> {
         let transaction = tenant.db().begin_write().await?;
-        // Như xoá nhóm: ai đang gắn nhãn này thì phải chờ, rồi thấy nhãn không còn.
-        let label = lock_label(&transaction, principal, id, expected).await?;
-        let links = transaction.delete::<CustomerLabel>();
-        links.filter(CustomerLabel::LABEL_ID.eq(id)).exec().await?;
-        transaction.delete::<Label>().filter(Label::ID.eq(id)).exec().await?;
-        self.record_label(&transaction, tenant, principal, &label, "deleted").await?;
-        transaction.commit().await
+        lock_label(&transaction, principal, id, expected).await?;
+        transaction.rollback().await?;
+        loop {
+            let attempt = || self.take_off_batch(tenant, principal, id);
+            while tenant.db().write_with_retry(attempt).await? {}
+            let transaction = tenant.db().begin_write().await?;
+            // Như xoá nhóm: ai đang gắn nhãn này thì phải chờ, rồi thấy nhãn không còn.
+            let label = lock_label(&transaction, principal, id, None).await?;
+            let links = transaction.find::<CustomerLabel>().filter(CustomerLabel::LABEL_ID.eq(id));
+            if links.count().await? > 0 {
+                // Vừa có người gắn thêm.
+                transaction.rollback().await?;
+                continue;
+            }
+            transaction.delete::<Label>().filter(Label::ID.eq(id)).exec().await?;
+            self.record_label(&transaction, tenant, principal, &label, "deleted").await?;
+            return transaction.commit().await;
+        }
+    }
+
+    /// Gỡ nhãn `id` khỏi một lô khách; `false`: không còn ai mang nó.
+    async fn take_off_batch(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<bool, Error> {
+        let transaction = tenant.db().begin_write().await?;
+        let marked = transaction.find::<CustomerLabel>().filter(CustomerLabel::LABEL_ID.eq(id));
+        let marked = marked.order_asc(CustomerLabel::CUSTOMER_ID).limit(BATCH);
+        let marked: Vec<Uuid> =
+            marked.all().await?.into_iter().map(|link| link.customer_id).collect();
+        if marked.is_empty() {
+            return Ok(false);
+        }
+        let customers =
+            transaction.find::<Customer>().filter(Customer::ID.is_in(marked.iter().copied()));
+        let customers = customers.for_update().order_asc(Customer::ID).all().await?;
+        let label = hold_labels(&transaction, vec![id]).await?.pop();
+        let label = label.ok_or_else(|| not_found(id))?;
+        let hidden = || not_found(id);
+        scope::write(principal, &transaction, &GROUPS_MANAGE, label.org_id, hidden).await?;
+        // Đọc lại sau khi khoá: ai vừa được gỡ nhãn, hay vừa bị xoá, thì không phải việc của lô này.
+        let links = transaction.find::<CustomerLabel>().filter(CustomerLabel::LABEL_ID.eq(id));
+        let links =
+            links.filter(CustomerLabel::CUSTOMER_ID.is_in(customers.iter().map(|one| one.id)));
+        let removed: Vec<Uuid> =
+            links.all().await?.into_iter().map(|link| link.customer_id).collect();
+        transaction
+            .delete::<CustomerLabel>()
+            .filter(CustomerLabel::LABEL_ID.eq(id))
+            .filter(CustomerLabel::CUSTOMER_ID.is_in(removed.iter().copied()))
+            .exec()
+            .await?;
+        transaction
+            .update::<Customer>()
+            .set(Customer::UPDATED_AT, version_after(customers.iter()))
+            .filter(Customer::ID.is_in(removed.iter().copied()))
+            .exec()
+            .await?;
+        if !removed.is_empty() {
+            let event = LabelMembersChanged {
+                org_id: label.org_id,
+                label_id: id,
+                added: Vec::new(),
+                removed,
+            };
+            let (actor, subject) = (Actor::from(principal), events::label_subject(id));
+            self.outbox.record(&transaction, tenant, actor, subject, &event).await?;
+        }
+        transaction.commit().await?;
+        Ok(true)
     }
 
     pub(crate) async fn change_label_members(
@@ -169,12 +239,7 @@ impl CustomerService {
             if let Some(full) = added.iter().find(|customer| {
                 links.iter().filter(|link| link.customer_id == **customer).count() >= LABELS_MAX
             }) {
-                return Err(Error::conflict(
-                    "customers.too_many_labels",
-                    "The customer `{id}` already has {max} labels, the most a customer can have.",
-                )
-                .with_param("id", full)
-                .with_param("max", LABELS_MAX));
+                return Err(too_many_labels(*full));
             }
             let rows = added.iter().map(|customer| CustomerLabel {
                 tenant_id: TenantKey::new(tenant.id()),
@@ -245,6 +310,15 @@ pub(crate) async fn hold_labels(
 ) -> Result<Vec<Label>, Error> {
     let found = transaction.find::<Label>().filter(Label::ID.is_in(ids)).for_share();
     found.order_asc(Label::ID).all().await
+}
+
+pub(crate) fn too_many_labels(customer: Uuid) -> Error {
+    Error::conflict(
+        "customers.too_many_labels",
+        "The customer `{id}` would have more than {max} labels, the most a customer can have.",
+    )
+    .with_param("id", customer)
+    .with_param("max", LABELS_MAX)
 }
 
 fn name_taken(error: Error, name: &str) -> Error {

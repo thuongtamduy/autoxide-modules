@@ -14,6 +14,18 @@ pub(crate) const NAME_MAX: usize = 200;
 const LOCALE_MAX: usize = 35;
 const GENDERS: [&str; 3] = ["female", "male", "other"];
 
+/// `Debug` chỉ in các trường nêu tên: dữ liệu của một người không lọt vào log qua `{:?}`.
+macro_rules! hides_personal_data {
+    ($type:ident $(, $field:ident)*) => {
+        impl std::fmt::Debug for $type {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($type))$(.field(stringify!($field), &self.$field))*.finish_non_exhaustive()
+            }
+        }
+    };
+}
+pub(crate) use hides_personal_data;
+
 /// Ký tự không nhìn thấy hay đảo chiều chữ: dùng để giả tên, giấu chữ.
 fn is_hidden(character: char) -> bool {
     character.is_control()
@@ -103,7 +115,7 @@ fn email(field: &str, raw: &str, problems: &mut Vec<FieldError>) -> Option<Strin
 }
 
 /// Thứ gửi lên về một khách. `None`: không đổi (hay không có, khi tạo). Chữ trống: bỏ giá trị đang có.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ProfileInput {
     pub name: Option<String>,
     pub email: Option<String>,
@@ -114,7 +126,7 @@ pub(crate) struct ProfileInput {
 }
 
 /// Phần hồ sơ mà chính người mua cũng sửa được, đã kiểm.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct Profile {
     pub name: String,
     pub email: Option<String>,
@@ -123,6 +135,9 @@ pub(crate) struct Profile {
     pub gender: Option<String>,
     pub locale: Option<String>,
 }
+
+hides_personal_data!(ProfileInput);
+hides_personal_data!(Profile);
 
 impl Profile {
     pub(crate) fn of(customer: &Customer) -> Self {

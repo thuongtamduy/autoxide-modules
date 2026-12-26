@@ -67,7 +67,7 @@ pub(crate) struct ExportFilter {
 }
 
 /// Một file nhập, chưa kiểm.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct ImportInput {
     pub csv: String,
     /// Dữ liệu này lấy từ đâu.
@@ -75,6 +75,8 @@ pub(crate) struct ImportInput {
     pub org_id: Option<Uuid>,
     pub dry_run: bool,
 }
+
+text::hides_personal_data!(ImportInput, org_id, dry_run);
 
 /// Kết quả nhập.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -129,7 +131,10 @@ impl CustomerService {
             let Some(last) = rows.last() else { break };
             after = last.id;
             let groups = rows.iter().filter_map(|row| row.group_id);
-            let groups = read.find::<Group>().filter(Group::ID.is_in(groups)).all().await?;
+            // Nhóm, nhãn của nút ngoài phạm vi người xuất thì chỉ ghi ID, như các endpoint: tên của nó họ không xem được.
+            let seen = scope::within(principal, &CUSTOMERS_EXPORT, Group::ORG_ID)?;
+            let groups = read.find::<Group>().filter(Group::ID.is_in(groups)).filter(seen);
+            let groups = groups.all().await?;
             let groups: HashMap<Uuid, String> =
                 groups.into_iter().map(|group| (group.id, group.name)).collect();
             let ids = rows.iter().map(|row| row.id);
@@ -140,14 +145,16 @@ impl CustomerService {
                 .all()
                 .await?;
             let labels = links.iter().map(|link| link.label_id);
-            let labels = read.find::<Label>().filter(Label::ID.is_in(labels)).all().await?;
+            let seen = scope::within(principal, &CUSTOMERS_EXPORT, Label::ORG_ID)?;
+            let labels = read.find::<Label>().filter(Label::ID.is_in(labels)).filter(seen);
+            let labels = labels.all().await?;
             let labels: HashMap<Uuid, String> =
                 labels.into_iter().map(|label| (label.id, label.name)).collect();
             for row in &rows {
-                let group = row.group_id.and_then(|id| groups.get(&id)).cloned();
+                let group = row.group_id.map(|id| named(&groups, id));
                 let theirs = links.iter().filter(|link| link.customer_id == row.id);
-                let theirs: Vec<&str> =
-                    theirs.filter_map(|link| Some(labels.get(&link.label_id)?.as_str())).collect();
+                let theirs: Vec<String> =
+                    theirs.map(|link| named(&labels, link.label_id)).collect();
                 csv::line(&mut file, &cells(row, group.unwrap_or_default(), &theirs.join("; ")));
                 if file.len() > BYTES_MAX {
                     return Err(too_large());
@@ -248,7 +255,11 @@ impl CustomerService {
     ) -> Result<ImportOutcome, Error> {
         let transaction = tenant.db().begin_write().await?;
         principal.require_write_at(&transaction, &CUSTOMERS_WRITE, scope::target(org)).await?;
-        let held = held(&transaction, people).await?;
+        // Email, số mà chủ tài khoản nào đó tự gõ thì không chặn được người trong file (`contacts.rs`).
+        let (claimed, held): (Vec<Contact>, Vec<Contact>) =
+            held(&transaction, people).await?.into_iter().partition(|row| row.self_typed);
+        let held: HashSet<(String, String)> =
+            held.into_iter().map(|row| (row.kind, row.value)).collect();
         let known = |person: &Profile| {
             contacts::pairs(person.email.as_ref(), person.phone.as_ref())
                 .any(|(kind, value)| held.contains(&(kind.to_owned(), value.clone())))
@@ -271,9 +282,28 @@ impl CustomerService {
                     kind: kind.to_owned(),
                     value: value.clone(),
                     customer_id: customer.id,
+                    self_typed: false,
                 })
             })
             .collect();
+        let wanted: HashSet<(&str, &str)> =
+            claims.iter().map(|row| (row.kind.as_str(), row.value.as_str())).collect();
+        let mut losing = Vec::new();
+        for row in claimed {
+            if !wanted.contains(&(row.kind.as_str(), row.value.as_str())) {
+                continue;
+            }
+            transaction
+                .delete::<Contact>()
+                .filter(Contact::KIND.eq(row.kind))
+                .filter(Contact::VALUE.eq(row.value))
+                .filter(Contact::CUSTOMER_ID.eq(row.customer_id))
+                .filter(Contact::SELF_TYPED.eq(true))
+                .exec()
+                .await?;
+            losing.push(row.customer_id);
+        }
+        contacts::suspect(&transaction, &losing).await?;
         // Cùng thứ tự ở mọi lần nhập: hai file có chung người thì chờ nhau chứ không kẹt.
         claims.sort_by(|one, other| (&one.kind, &one.value).cmp(&(&other.kind, &other.value)));
         transaction.insert_many(claims).exec().await?;
@@ -292,19 +322,19 @@ impl CustomerService {
     }
 }
 
-/// Email, số nào trong `people` đã có người giữ.
-async fn held(
-    transaction: &TenantTx,
-    people: &[Profile],
-) -> Result<HashSet<(String, String)>, Error> {
+fn named(names: &HashMap<Uuid, String>, id: Uuid) -> String {
+    names.get(&id).cloned().unwrap_or_else(|| id.to_string())
+}
+
+/// Ai đang giữ các email, số trong `people`.
+async fn held(transaction: &TenantTx, people: &[Profile]) -> Result<Vec<Contact>, Error> {
     let values = |kind: &str, values: Vec<String>| {
         Cond::all().with(Contact::KIND.eq(kind.to_owned())).with(Contact::VALUE.is_in(values))
     };
     let emails = people.iter().filter_map(|person| person.email.clone()).collect();
     let phones = people.iter().filter_map(|person| person.phone.clone()).collect();
     let either = Cond::any().with(values(EMAIL, emails)).with(values(PHONE, phones));
-    let rows = transaction.find::<Contact>().filter(either).all().await?;
-    Ok(rows.into_iter().map(|row| (row.kind, row.value)).collect())
+    transaction.find::<Contact>().filter(either).all().await
 }
 
 fn cells(row: &Customer, group: String, labels: &str) -> [String; 13] {

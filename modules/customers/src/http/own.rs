@@ -78,14 +78,14 @@ impl From<Customer> for MyProfileResponse {
             gender: row.gender,
             locale: row.locale,
             created_at: row.created_at,
-            updated_at: row.updated_at,
-            version: version_string(row.updated_at),
+            updated_at: row.profile_updated_at,
+            version: version_string(row.profile_updated_at),
         }
     }
 }
 
 fn mine(row: Customer) -> Tagged<MyProfileResponse> {
-    Tagged { version: row.updated_at, data: row.into() }
+    Tagged { version: row.profile_updated_at, data: row.into() }
 }
 
 /// Get your customer profile.

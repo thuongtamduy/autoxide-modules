@@ -24,7 +24,7 @@ pub(crate) const ADDRESSES_MAX: usize = 50;
 const LINE_MAX: usize = 300;
 
 /// Thứ gửi lên về một địa chỉ. Khi sửa: `None` là không đổi.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct AddressChanges {
     pub recipient_name: Option<String>,
     /// Chữ trống: bỏ số.
@@ -36,6 +36,8 @@ pub(crate) struct AddressChanges {
     pub default_shipping: Option<bool>,
     pub default_billing: Option<bool>,
 }
+
+text::hides_personal_data!(AddressChanges);
 
 /// Thay đổi đã kiểm.
 pub(crate) struct Checked {
@@ -128,7 +130,7 @@ impl CustomerService {
         customer: Uuid,
         id: Uuid,
     ) -> Result<Address, Error> {
-        let read = tenant.db().read();
+        let read = tenant.db().read_latest();
         readable(&read, principal, &CUSTOMERS_READ, customer).await?;
         let own = read.find::<Address>().filter(Address::CUSTOMER_ID.eq(customer));
         let found = own.filter(Address::ID.eq(id)).one().await?.ok_or_else(|| not_found(id))?;
@@ -176,13 +178,19 @@ impl CustomerService {
         input: AddressChanges,
         expected: Option<Timestamp>,
     ) -> Result<Address, Error> {
+        // Câu trả lời mang cả phần không sửa của địa chỉ, nên lệnh này cũng là một lần đọc: đòi quyền đọc và ghi nhật ký.
+        principal.may_attempt(&CUSTOMERS_READ)?;
+        self.get_address(tenant, principal, customer, id).await?;
         let checked = self.check_address(input, false).await?;
         let attempt = || async {
             let transaction = tenant.db().begin_write().await?;
             let customer =
                 lock_for_write(&transaction, principal, &CUSTOMERS_WRITE, customer, None).await?;
-            let changed = change(&transaction, &customer, id, &checked, expected).await?;
-            self.record_addresses(&transaction, tenant, principal, &customer).await?;
+            let (changed, differs) =
+                change(&transaction, &customer, id, &checked, expected).await?;
+            if differs {
+                self.record_addresses(&transaction, tenant, principal, &customer).await?;
+            }
             transaction.commit().await?;
             Ok(changed)
         };
@@ -264,14 +272,14 @@ pub(crate) async fn add(
     Ok(address)
 }
 
-/// Sửa địa chỉ `id` của `customer` (dòng đã khoá).
+/// Sửa địa chỉ `id` của `customer` (dòng đã khoá). Trả thêm: có gì đổi không.
 pub(crate) async fn change(
     transaction: &TenantTx,
     customer: &Customer,
     id: Uuid,
     checked: &Checked,
     expected: Option<Timestamp>,
-) -> Result<Address, Error> {
+) -> Result<(Address, bool), Error> {
     let before = locked(transaction, customer, id, expected).await?;
     let mut after = before.clone();
     if let Some(name) = &checked.recipient_name {
@@ -291,7 +299,7 @@ pub(crate) async fn change(
     after.default_shipping = checked.default_shipping.unwrap_or(before.default_shipping);
     after.default_billing = checked.default_billing.unwrap_or(before.default_billing);
     if after == before {
-        return Ok(before);
+        return Ok((before, false));
     }
     after.updated_at = next_version(before.updated_at);
     take_defaults(transaction, &after).await?;
@@ -311,7 +319,7 @@ pub(crate) async fn change(
         .filter(Address::ID.eq(id))
         .exec()
         .await?;
-    Ok(after)
+    Ok((after, true))
 }
 
 /// Xoá địa chỉ `id` của `customer` (dòng đã khoá). Xoá địa chỉ mặc định thì khách không còn địa chỉ mặc định: không tự chọn thay họ nơi giao hàng.

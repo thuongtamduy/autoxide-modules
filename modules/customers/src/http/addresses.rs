@@ -248,7 +248,7 @@ async fn create_address(
 
 /// Change an address of a customer.
 ///
-/// Requires `customers.write` covering the customer.
+/// Requires `customers.write` and `customers.read` covering the customer (the answer holds personal data; logged as a read).
 #[endpoint(
     patch,
     path = "/{id}/addresses/{address_id}",
@@ -257,7 +257,7 @@ async fn create_address(
     request_body = UpdateCustomerAddressRequest,
     responses(
         (status = 200, description = "The address after the change.", body = Data<CustomerAddressResponse>, etag),
-        (status = 403, description = "Missing permission `customers.write` (`permission_denied`), it does not cover this customer (`org_out_of_scope`), or the unit is not active (`org_frozen`).", body = Problem),
+        (status = 403, description = "Missing permission `customers.write` or `customers.read` (`permission_denied`), it does not cover this customer (`org_out_of_scope`), or the unit is not active (`org_frozen`).", body = Problem),
         (status = 404, description = "No such customer in your scope (`customers.customer_not_found`), or no such address (`customers.address_not_found`).", body = Problem),
         (status = 412, description = "`If-Match` does not match: the address changed since you read it; code `precondition_failed`.", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),

@@ -14,11 +14,13 @@ use autoxide_kernel::version;
 use uuid::Uuid;
 
 use crate::addresses::ADDRESSES_MAX;
+use crate::contacts::SelfTyped;
 use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, status};
 use crate::events::CustomerMerged;
-use crate::groups::hold_group;
-use crate::labels::hold_labels;
-use crate::permissions::CUSTOMERS_MERGE;
+use crate::groups::{self, hold_group};
+use crate::labels::{LABELS_MAX, hold_labels, too_many_labels};
+use crate::notes::{NOTES_MAX, too_many_notes};
+use crate::permissions::{CUSTOMERS_MERGE, GROUPS_MANAGE};
 use crate::scope;
 use crate::service::{
     CustomerService, CustomerView, delete_rows, lock_for_write, not_found, save_profile, views,
@@ -64,6 +66,9 @@ impl CustomerService {
             }
         }
         finish(problems)?;
+        for id in [target, input.source] {
+            self.open(tenant, principal, id).await?;
+        }
         let attempt = || async {
             let transaction = tenant.db().begin_write().await?;
             // Theo ID: hai người gộp A vào B và B vào A cùng lúc thì chờ nhau chứ không kẹt.
@@ -79,7 +84,7 @@ impl CustomerService {
             let gone = rows.iter().position(|row| row.id == input.source);
             let source = rows.remove(gone.ok_or_else(|| not_found(input.source))?);
             let kept = rows.pop().ok_or_else(|| not_found(target))?;
-            let merged = join(&transaction, tenant, &source, &kept, input).await?;
+            let merged = join(&transaction, tenant, principal, &source, &kept, input).await?;
             let event = CustomerMerged {
                 org_id: merged.org_id,
                 customer_id: merged.id,
@@ -98,6 +103,7 @@ impl CustomerService {
 async fn join(
     transaction: &TenantTx,
     tenant: &TenantContext,
+    principal: &Principal,
     source: &Customer,
     target: &Customer,
     input: &MergeInput,
@@ -130,18 +136,24 @@ async fn join(
         gender: chosen(wanted("gender"), from.gender, to.gender),
         locale: chosen(wanted("locale"), from.locale, to.locale),
     };
-    // Nhóm, nhãn của nguồn chỉ sang được khi chúng ở trên nút của đích, như lúc gán tay.
     let above = scope::chain(transaction, tenant, target.org_id).await?;
-    let mut group_id = target.group_id;
-    if let Some(theirs) = source.group_id
-        && (group_id.is_none() || wanted("group_id"))
-        && let Some(group) = hold_group(transaction, theirs).await?
-        && above.contains(&group.org_id)
-    {
-        group_id = Some(group.id);
+    let group_id = chosen(wanted("group_id"), source.group_id, target.group_id);
+    if source.group_id != target.group_id {
+        may_regroup(transaction, principal, source, target).await?;
+        if let Some(id) = group_id.filter(|id| target.group_id != Some(*id)) {
+            let group = hold_group(transaction, id).await?;
+            if group.is_none_or(|group| !above.contains(&group.org_id)) {
+                return Err(out_of_reach());
+            }
+        }
     }
     move_addresses(transaction, source.id, target.id).await?;
     move_labels(transaction, tenant, source.id, target.id, &above).await?;
+    let notes = transaction.find::<Note>();
+    let notes = notes.filter(Note::CUSTOMER_ID.is_in([source.id, target.id])).count().await?;
+    if usize::try_from(notes).unwrap_or(usize::MAX) > NOTES_MAX {
+        return Err(too_many_notes());
+    }
     transaction
         .update::<Note>()
         .set(Note::CUSTOMER_ID, target.id)
@@ -167,16 +179,50 @@ async fn join(
     // Cửa hàng đã chặn một trong hai thì người này vẫn bị chặn: gộp không gỡ lệnh chặn nào.
     let blocked = [source, target].iter().any(|one| one.status == status::BLOCKED);
     let status = if blocked { status::BLOCKED } else { status::ACTIVE };
-    let (saved, _) = save_profile(transaction, tenant, target, &profile, status.to_owned()).await?;
+    // Người gộp đã nói đây là một người, nên email và số còn lại không còn là lời tự khai.
+    let (saved, _) =
+        save_profile(transaction, tenant, target, &profile, status.to_owned(), SelfTyped::NO)
+            .await?;
     let user_id = target.user_id.or(source.user_id);
+    // Tài khoản vừa sang hồ sơ khác: phiên bản nó từng đọc không được khớp với hồ sơ này.
+    let seen = [source, target].iter().map(|one| next_version(one.profile_updated_at)).max();
+    let seen = seen.unwrap_or(saved.profile_updated_at).max(saved.profile_updated_at);
     transaction
         .update::<Customer>()
         .set(Customer::USER_ID, user_id)
         .set(Customer::GROUP_ID, group_id)
+        .set(Customer::PROFILE_UPDATED_AT, seen)
         .filter(Customer::ID.eq(target.id))
         .exec()
         .await?;
-    Ok(Customer { user_id, group_id, ..saved })
+    Ok(Customer { user_id, group_id, profile_updated_at: seen, ..saved })
+}
+
+/// Hai hồ sơ khác nhóm thì gộp là đổi nhóm, tức đổi giá, của một trong hai, dù gộp chiều nào: đòi đúng quyền như lúc đưa khách vào, ra khỏi nhóm.
+async fn may_regroup(
+    transaction: &TenantTx,
+    principal: &Principal,
+    source: &Customer,
+    target: &Customer,
+) -> Result<(), Error> {
+    for customer in [source, target] {
+        let hidden = || not_found(customer.id);
+        scope::write(principal, transaction, &GROUPS_MANAGE, customer.org_id, hidden).await?;
+        let Some(id) = customer.group_id else { continue };
+        let Some(group) = hold_group(transaction, id).await? else { continue };
+        let hidden = || groups::not_found(id);
+        scope::write(principal, transaction, &GROUPS_MANAGE, group.org_id, hidden).await?;
+    }
+    Ok(())
+}
+
+/// Nhóm hay nhãn chỉ gắn được cho khách ở nút của nó hay nút dưới. Bỏ nó đi mà không nói thì mất dữ liệu của cửa hàng, nên từ chối.
+fn out_of_reach() -> Error {
+    Error::conflict(
+        "customers.marks_out_of_reach",
+        "The other customer has a group or a label of a unit that is not above the unit of the customer that stays. Merge the \
+         other way round, or take the group and labels off first.",
+    )
 }
 
 /// Giá trị giữ lại: của đích, trừ khi nó trống hay người gộp chọn của nguồn (mà nguồn có).
@@ -222,8 +268,11 @@ async fn move_labels(
 ) -> Result<(), Error> {
     let theirs = transaction.find::<CustomerLabel>().filter(CustomerLabel::CUSTOMER_ID.eq(source));
     let theirs: Vec<Uuid> = theirs.all().await?.into_iter().map(|link| link.label_id).collect();
-    let usable = hold_labels(transaction, theirs).await?.into_iter();
-    let rows = usable.filter(|label| above.contains(&label.org_id)).map(|label| CustomerLabel {
+    let labels = hold_labels(transaction, theirs).await?;
+    if labels.iter().any(|label| !above.contains(&label.org_id)) {
+        return Err(out_of_reach());
+    }
+    let rows = labels.iter().map(|label| CustomerLabel {
         tenant_id: TenantKey::new(tenant.id()),
         customer_id: target,
         label_id: label.id,
@@ -234,6 +283,10 @@ async fn move_labels(
         CustomerLabel::LABEL_ID.key(),
     ];
     transaction.insert_many(rows).on_conflict_do_nothing(key).exec().await?;
+    let all = transaction.find::<CustomerLabel>().filter(CustomerLabel::CUSTOMER_ID.eq(target));
+    if usize::try_from(all.count().await?).unwrap_or(usize::MAX) > LABELS_MAX {
+        return Err(too_many_labels(target));
+    }
     Ok(())
 }
 

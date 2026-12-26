@@ -5,7 +5,7 @@
 //! - Email, số điện thoại ở đây do họ TỰ GÕ, chưa ai kiểm. Trùng với khách khác thì vẫn lưu, không báo gì (báo là nói cho người lạ biết ai là khách của
 //!   cửa hàng), chỉ đánh dấu nghi trùng cho nhân viên. Cũng không tự nối vào hồ sơ có sẵn cùng email: như vậy là đưa địa chỉ nhà của người khác cho
 //!   ai biết email của họ.
-//! - Không trả nhóm, nhãn, trạng thái, ghi chú: việc nội bộ của cửa hàng.
+//! - Không trả nhóm, nhãn, trạng thái, ghi chú: việc nội bộ của cửa hàng. Phiên bản họ thấy là `profile_updated_at`, đứng yên khi chỉ phần nội bộ đổi.
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, TenantTx, is_unique_violation};
@@ -19,7 +19,7 @@ use modules_common::caller::own_session;
 use uuid::Uuid;
 
 use crate::addresses::{self, AddressChanges};
-use crate::contacts;
+use crate::contacts::{self, SelfTyped};
 use crate::entity::{Address, Customer, source};
 use crate::service::{CustomerService, new_customer, save_profile};
 use crate::text::{Profile, ProfileInput, finish};
@@ -66,7 +66,7 @@ impl CustomerService {
             let mut problems = Vec::new();
             let saved = match own.for_update().one().await? {
                 Some(before) => {
-                    if expected.is_some_and(|expected| expected != before.updated_at) {
+                    if expected.is_some_and(|expected| expected != before.profile_updated_at) {
                         return Err(version::changed());
                     }
                     let was = Profile::of(&before);
@@ -77,8 +77,10 @@ impl CustomerService {
                         return Ok(before);
                     }
                     let status = before.status.clone();
+                    let typed = SelfTyped::YES;
                     let (after, _) =
-                        save_profile(&transaction, tenant, &before, &profile, status).await?;
+                        save_profile(&transaction, tenant, &before, &profile, status, typed)
+                            .await?;
                     self.record_updated(&transaction, tenant, actor, &after, fields).await?;
                     after
                 }
@@ -123,7 +125,8 @@ impl CustomerService {
         // Dòng khách trước, để khoá duy nhất theo tài khoản chặn lần lưu thứ hai trước khi nó chạm email.
         transaction.insert(customer.clone()).exec().await?;
         let (email, phone) = (profile.email.as_ref(), profile.phone.as_ref());
-        let taken = contacts::hold(transaction, tenant, customer.id, email, phone).await?;
+        let taken =
+            contacts::hold(transaction, tenant, customer.id, email, phone, SelfTyped::YES).await?;
         if !taken.is_empty() {
             customer.duplicate_since = Some(customer.created_at);
             transaction
@@ -192,9 +195,11 @@ impl CustomerService {
         let attempt = || async {
             let transaction = tenant.db().begin_write().await?;
             let customer = lock_own(&transaction, account).await?;
-            let changed =
+            let (changed, differs) =
                 addresses::change(&transaction, &customer, id, &checked, expected).await?;
-            self.record_addresses(&transaction, tenant, principal, &customer).await?;
+            if differs {
+                self.record_addresses(&transaction, tenant, principal, &customer).await?;
+            }
             transaction.commit().await?;
             Ok(changed)
         };

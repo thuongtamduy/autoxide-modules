@@ -202,7 +202,7 @@ pub(super) fn records(service: &Arc<CustomerService>) -> Vec<Tool> {
         .requires(CUSTOMERS_WRITE),
         Tool::new(
             "update_customer",
-            "Change a customer, or block them (`status`). Send the `version` you read. Group and labels are changed with `change_group_members` and `change_label_members`.",
+            "Change a customer, or block them (`status`); needs `customers.read` too. Send the `version` you read. Group and labels are changed with `change_group_members` and `change_label_members`.",
             move |tenant: TenantContext, principal: Principal, input: UpdateCustomerInput| {
                 let service = update_customer.clone();
                 async move {
@@ -251,7 +251,7 @@ pub(super) fn cleaning(service: &Arc<CustomerService>) -> Vec<Tool> {
         .requires(CUSTOMERS_READ),
         Tool::new(
             "merge_customers",
-            "Merge one customer record into another for good. Addresses, notes and labels move; the id that goes keeps leading to the one that stays. Send both versions.",
+            "Merge one customer record into another for good. Needs `customers.read` too, and `customers.groups.manage` when they are not in the same group. Addresses, notes and labels move; the id that goes keeps leading to the one that stays. Send both versions.",
             move |tenant: TenantContext, principal: Principal, input: MergeCustomersInput| {
                 let service = merge_customers.clone();
                 async move {
@@ -356,7 +356,7 @@ pub(super) fn addresses(service: &Arc<CustomerService>) -> Vec<Tool> {
         .requires(CUSTOMERS_WRITE),
         Tool::new(
             "update_address",
-            "Change an address of a customer. Send the `version` you read.",
+            "Change an address of a customer; needs `customers.read` too. Send the `version` you read.",
             move |tenant: TenantContext, principal: Principal, input: UpdateAddressInput| {
                 let service = update_address.clone();
                 async move {
