@@ -272,8 +272,9 @@ impl JobHandler for Expire {
 impl EventHandler for Expire {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         self.0.plan_next_expiry(&event.tenant).await?;
-        self.0.old_holds(&event.tenant).await?;
-        self.0.check_holds(&event.tenant).await
+        // Đơn đang chờ hàng trước: lượt dọn sau có thể dài ở khách rất lớn.
+        self.0.check_holds(&event.tenant).await?;
+        self.0.old_holds(&event.tenant).await
     }
 }
 

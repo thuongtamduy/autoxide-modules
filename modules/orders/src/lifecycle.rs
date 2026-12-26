@@ -238,8 +238,13 @@ impl OrderService {
             }
             let ready = [status::CONFIRMED, status::PREPARING].contains(&before.status.as_str());
             // Lệnh bấm cùng lúc thấy hàng chưa về nên đã lùi ý định, nhưng lệnh này đã trừ kho xong.
-            let ours = took == Some(before.hold_attempt)
+            let same = took == Some(before.hold_attempt);
+            let ours = same
                 && [stock::TO_KEEP, stock::HELD, stock::SHORT].contains(&before.stock.as_str());
+            if ready && before.stock == stock::TO_COMMIT && !same {
+                // Đơn đã sang lần giữ khác trong lúc lệnh này trừ kho: lần đó chưa trừ.
+                return Err(being_shipped());
+            }
             if !ready || !(ours || [stock::NONE, stock::TO_COMMIT].contains(&before.stock.as_str()))
             {
                 return Err(wrong_status(&before));

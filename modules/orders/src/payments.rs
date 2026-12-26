@@ -181,6 +181,7 @@ impl OrderService {
             .set(Payment::SETTLED_AT, after.settled_at)
             .set(Payment::SETTLED_BY_HAND, after.settled_by_hand)
             .set(Payment::RECORDED_AS, after.recorded_as)
+            .set(Payment::OWED_SINCE, after.owed_since)
             .set(Payment::CONFIRMED, after.confirmed)
             .set(Payment::UPDATED_AT, after.updated_at);
         update.filter(Payment::ID.eq(after.id)).exec().await?;

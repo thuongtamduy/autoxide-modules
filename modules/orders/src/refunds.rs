@@ -351,7 +351,13 @@ impl OrderService {
             }
             let refunds = refunds_of(&transaction, order.id).await?;
             let undone = reversed(&transaction, order.id).await?;
-            if let Some(hand) = refunds.iter().find(|row| Some(row.id) == before.recorded_as)
+            let linked = refunds.iter().find(|row| Some(row.id) == before.recorded_as);
+            // Người đã nối nhầm: cổng báo một số KHÁC, nên đây là một lần chuyển khác, tính riêng.
+            let other = |hand: &Payment| {
+                let number = same_reference(hand.reference.as_deref(), reference.as_deref());
+                done && !by_staff && !hand.confirmed && !number
+            };
+            if let Some(hand) = linked.filter(|hand| !other(hand))
                 && (done || hand.confirmed)
             {
                 if done && !by_staff {

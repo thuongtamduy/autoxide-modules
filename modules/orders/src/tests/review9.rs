@@ -363,3 +363,69 @@ async fn dao_dong_da_noi_roi_cong_bao() {
     .await
     .unwrap();
 }
+
+/// Người nối nhầm khoản của cổng với dòng ghi tay R1; cổng báo đã hoàn bằng số khác: tiền đi hai lần, sổ phải ghi hai, và dòng ghi tay vẫn đảo được.
+#[tokio::test]
+async fn cong_bao_so_khac() {
+    TestDatabase::run(async |test| {
+        let (store, fakes) = plugged(test).await;
+        let pan = store.goods("CHAO", 108_000, 9).await;
+        let order = online(&store, &pan).await;
+        let to_pay = format!("/orders/me/{}/pay", id(&order));
+        ok(&store, "lan", "POST", &to_pay, Some(json!({}))).await;
+        let (payment, due) = *fakes.gateway.started.lock().unwrap().last().unwrap();
+        reports(&store, payment, "T1", due).await.unwrap();
+        store.step(&order, "cancel").await;
+        fakes.gateway.broken.store(true, Ordering::SeqCst);
+        let refunds = of(&order, "refunds");
+        let ask = json!({"key": "g", "amount_minor": due / 2, "payment_id": payment});
+        let g1 = ok(&store, "boss", "POST", &refunds, Some(ask)).await;
+        let hand = pay("h", "bank_transfer", due / 2, Some("R1"));
+        let hand = ok(&store, "boss", "POST", &refunds, Some(hand)).await;
+        let yes = json!({"refunded": true, "reference": "R1"});
+        ok(&store, "boss", "POST", &format!("{refunds}/{}/settle", id(&g1)), Some(yes)).await;
+        for _ in 0..2 {
+            let told = RefundOutcome::Refunded { reference: "R2".into() };
+            refund_told(&store, &id(&g1), told).await.unwrap();
+            assert_eq!(row(&store, &order).await.refunded_minor, due / 2 * 2);
+        }
+        ok(&store, "boss", "POST", &undo(&order, &hand), why()).await;
+        assert_eq!(row(&store, &order).await.refunded_minor, due / 2);
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Nợ ngày 0; H ghi nhầm (ngày 0); nợ mới ngày 10, nhờ cổng G; người nối G với H; đảo H; cổng từ chối: hạn từ ngày 0?
+#[tokio::test]
+async fn moc_khi_dao_dong_dang_noi() {
+    TestDatabase::run(async |test| {
+        let (store, fakes) = plugged(test).await;
+        let pan = store.goods("CHAO", 100_000, 9).await;
+        let order = store.buys("lan", &[(&pan, 2)], json!({"payment_method": "fakepay", "shipping_method": "nhanh"})).await;
+        ok(&store, "lan", "POST", &format!("/orders/me/{}/pay", id(&order)), Some(json!({}))).await;
+        let (payment, due) = *fakes.gateway.started.lock().unwrap().last().unwrap();
+        reports(&store, payment, "T1", due).await.unwrap();
+        store.steps(&order, &["confirm", "ship", "deliver"]).await;
+        let part = store.seen(&order).await["lines"][0]["parts"][0]["id"].clone();
+        let back = async |key: &str| {
+            let ask = json!({"order_id": id(&order), "key": key, "reason": "defective", "lines": [{"part_id": part, "quantity": 1}]});
+            let one = ok(&store, "boss", "POST", "/orders/returns", Some(ask)).await;
+            ok(&store, "boss", "POST", &format!("/orders/returns/{}/receive", id(&one)), Some(json!({}))).await;
+        };
+        back("1").await;
+        let since = row(&store, &order).await.refund_since;
+        let refunds = of(&order, "refunds");
+        let h = ok(&store, "boss", "POST", &refunds, Some(pay("h", "bank_transfer", 100_000, Some("R1")))).await;
+        store.clock().advance(Duration::from_days(10));
+        back("2").await;
+        fakes.gateway.broken.store(true, Ordering::SeqCst);
+        let g = ok(&store, "boss", "POST", &refunds, Some(json!({"key": "g", "amount_minor": 100_000, "payment_id": payment}))).await;
+        ok(&store, "boss", "POST", &format!("{refunds}/{}/settle", id(&g)), Some(json!({"refunded": true, "reference": "R1"}))).await;
+        ok(&store, "boss", "POST", &undo(&order, &h), why()).await;
+        refund_told(&store, &id(&g), RefundOutcome::Refused).await.unwrap();
+        let now = row(&store, &order).await;
+        assert_eq!((now.refunded_minor, now.refund_since), (0, since));
+    }).await.unwrap();
+}

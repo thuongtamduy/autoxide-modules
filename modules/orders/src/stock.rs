@@ -349,19 +349,22 @@ impl OrderService {
         let key = hold_id(id, attempt);
         let key = HoldKey::new(MODULE, &key);
         match self.inventory.release(tenant, who.actor, key).await {
-            Ok(hold) if hold.status == HoldStatus::Committed => {
-                self.bring_back(tenant, who, id, attempt).await
-            }
+            Ok(hold) if hold.status == HoldStatus::Committed => {}
             Err(error) if is_out(&error) => {
                 let hold = self.inventory.find_hold(tenant, key).await?;
                 if !hold.is_some_and(|hold| is_broken(&hold)) {
                     return Err(error);
                 }
-                self.bring_back(tenant, who, id, attempt).await
             }
-            Err(error) if !is_gone(&error) => Err(error),
-            _ => Ok(()),
+            Err(error) if !is_gone(&error) => return Err(error),
+            _ => return Ok(()),
         }
+        // Lệnh này có thể đã đứng chờ rất lâu: đơn giao xong theo chính lần giữ này rồi khách trả lại một phần thì hàng còn lại là của khách.
+        let order = self.read_order(tenant, id).await?;
+        if order.is_some_and(|order| order.hold_attempt == attempt && order.shipped_at.is_some()) {
+            return Ok(());
+        }
+        self.bring_back(tenant, who, id, attempt).await
     }
 
     /// Nhập lại mọi thứ kho ở đây đã xuất theo lần giữ `attempt` mà chưa quay về. Số phải nhập lấy từ chính các dòng của lần giữ, và mỗi dòng chỉ ở một khách:

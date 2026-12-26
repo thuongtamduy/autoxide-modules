@@ -88,6 +88,7 @@ impl OrderService {
                 let counted = Payment {
                     status: payment_state::SUCCEEDED.to_owned(),
                     recorded_as: None,
+                    owed_since: earliest(refund.owed_since, wrong.owed_since),
                     updated_at: next_version(refund.updated_at),
                     ..refund.clone()
                 };
