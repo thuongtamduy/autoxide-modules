@@ -12,10 +12,11 @@ use crate::api::ReturnRequest;
 use crate::book::{Book, Delta, LotFacts, Missing, Paper, Slot, Who};
 use crate::entity::{Lot, Movement, Reservation, ReservationLine, Warehouse, hold_status, kind};
 use crate::errors::warehouse_not_found;
-use crate::holds::{add_up, lines_of};
+use crate::holds::add_up;
 use crate::keys::{Key, reference, return_key};
 use crate::movements::{MovementInput, movement, reason};
 use crate::service::InventoryService;
+use crate::standing::Locked;
 
 /// Thứ đã xin hoàn, để biết lệnh gọi lại có đúng là lệnh cũ không.
 #[derive(Serialize)]
@@ -51,22 +52,25 @@ impl InventoryService {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             // Khoá lần giữ trước: hai lệnh hoàn của cùng một lần giữ đi lần lượt, nên `returned` không bị đếm sót.
-            let row = self.locked_hold(&transaction, hold).await?;
+            let Locked { row, mut lines, .. } = self.locked_hold(&transaction, hold).await?;
             let find = transaction.find::<Movement>().filter(Movement::HOLD_ID.eq(Some(row.id)));
-            let done = find.filter(Movement::KEY.eq(Some(key.clone()))).one().await?;
-            if let Some(done) = done {
+            // Có thể có hai: hai khách tách từ một, mỗi bên hoàn phần của mình bằng cùng một khoá, rồi gộp về.
+            let done = find.filter(Movement::KEY.eq(Some(key.clone()))).all().await?;
+            if !done.is_empty() {
                 // Cùng khoá mà là lần hoàn khác: nói ra, không được im lặng bỏ mất hàng hoàn.
-                let same = done.asked.as_ref() == Some(asked);
+                let same = done.iter().any(|done| done.asked.as_ref() == Some(asked));
                 return if same { Ok(row) } else { Err(return_key_reused(key)) };
             }
-            if row.status != hold_status::COMMITTED {
+            // Chỉ phần đã rời kho mới quay về được; phần khác của lần giữ có thể vẫn đang giữ.
+            lines.retain(|line| line.status == hold_status::COMMITTED);
+            if lines.is_empty() && row.status != hold_status::COMMITTED {
                 return Err(Error::conflict(
                     "inventory.hold_not_committed",
                     "The goods of the hold `{key}` never left the warehouse, so none can come back.",
                 )
                 .with_param("key", &row.key));
             }
-            self.put_back(&transaction, tenant, who, &row, wanted, &request, asked).await?;
+            self.put_back(&transaction, tenant, who, &row, &lines, wanted, &request, asked).await?;
             transaction.commit().await?;
             Ok(row)
         };
@@ -80,11 +84,11 @@ impl InventoryService {
         tenant: &TenantContext,
         who: &Who,
         row: &Reservation,
+        lines: &[ReservationLine],
         wanted: &BTreeMap<Uuid, i64>,
         request: &ReturnRequest<'_>,
         asked: &str,
     ) -> Result<(), Error> {
-        let lines = lines_of(transaction, row.id).await?;
         let mut parts: Vec<(&ReservationLine, i64)> = Vec::new();
         for (variant, quantity) in wanted {
             let mut left = *quantity;

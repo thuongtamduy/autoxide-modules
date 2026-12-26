@@ -234,6 +234,8 @@ async fn send(
     let here = modules_common::scope::standing(&read, tenant, units).await?;
     shares.retain(|(unit, ..)| here.contains(unit));
     let mut parts = Parts::new(&shares, MAX_UNITS);
+    // Phần nào không gửi được thì các phần sau vẫn gửi; job chạy lại sau đó không gửi trùng, nhờ `key`.
+    let mut failed = None;
     while let Some(part) = parts.next_part() {
         let mut people = HolderUnits::new(INVENTORY_WRITE.name());
         for (unit, numbers, link) in &part.items {
@@ -254,9 +256,12 @@ async fn send(
             error.code(),
             "notifications.group_unavailable" | "notifications.group_too_large"
         ) {
-            return Err(error);
+            tracing::error!(kind = kind.key(), code = error.code(), %error, "a notice was not sent; the job tries again");
+            metrics::counter!("inventory_records_skipped_total", "work" => "notice").increment(1);
+            failed.get_or_insert(error);
+            continue;
         }
         tracing::warn!(code = error.code(), kind = kind.key(), "nobody was told about the stock");
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
 }

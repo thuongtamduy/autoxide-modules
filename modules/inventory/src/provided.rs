@@ -1,5 +1,6 @@
 //! Trait `api::Inventory` cho module khác, dựng trên cùng service với REST.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use autoxide_kernel::db::{Queries as _, TenantLatest};
@@ -17,8 +18,18 @@ use crate::book::Who;
 use crate::entity::{Lot, Reservation, ReservationLine, hold_status};
 use crate::keys::Key;
 use crate::service::InventoryService;
+use crate::standing::standing;
 
 pub(crate) struct Provided(pub(crate) Arc<InventoryService>);
+
+fn status_of(status: &str) -> HoldStatus {
+    match status {
+        hold_status::COMMITTED => HoldStatus::Committed,
+        hold_status::RELEASED => HoldStatus::Released,
+        hold_status::EXPIRED => HoldStatus::Expired,
+        _ => HoldStatus::Held,
+    }
+}
 
 /// Các lần giữ `rows` kèm dòng của chúng, đúng thứ tự đưa vào. Hai câu truy vấn, dù bao nhiêu lần giữ.
 pub(crate) async fn with_lines(
@@ -30,24 +41,25 @@ pub(crate) async fn with_lines(
     let lines = find.order_asc(ReservationLine::ID).all().await?;
     let find = read.find::<Lot>().filter(Lot::ID.is_in(lines.iter().map(|line| line.lot_id)));
     let codes = find.select((Lot::ID, Lot::CODE)).all().await?;
-    let codes: std::collections::HashMap<Uuid, String> = codes.into_iter().collect();
+    let codes: HashMap<Uuid, String> = codes.into_iter().collect();
+    let mut by_hold: HashMap<Uuid, Vec<ReservationLine>> = HashMap::new();
+    for line in lines {
+        by_hold.entry(line.reservation_id).or_default().push(line);
+    }
     let holds = rows.into_iter().map(|row| {
-        let lines =
-            lines.iter().filter(|line| line.reservation_id == row.id).map(|line| HoldLine {
-                variant_id: line.variant_id,
-                warehouse_id: line.warehouse_id,
-                lot: codes.get(&line.lot_id).filter(|code| !code.is_empty()).cloned(),
-                quantity: line.quantity,
-                returned: line.returned,
-            });
+        let own = by_hold.remove(&row.id).unwrap_or_default();
+        let row = standing(row, &own);
+        let lines = own.into_iter().map(|line| HoldLine {
+            variant_id: line.variant_id,
+            warehouse_id: line.warehouse_id,
+            lot: codes.get(&line.lot_id).filter(|code| !code.is_empty()).cloned(),
+            quantity: line.quantity,
+            returned: line.returned,
+            status: status_of(&line.status),
+        });
         Hold {
             lines: lines.collect(),
-            status: match row.status.as_str() {
-                hold_status::COMMITTED => HoldStatus::Committed,
-                hold_status::RELEASED => HoldStatus::Released,
-                hold_status::EXPIRED => HoldStatus::Expired,
-                _ => HoldStatus::Held,
-            },
+            status: status_of(&row.status),
             id: row.id,
             module: row.owner,
             key: row.key,

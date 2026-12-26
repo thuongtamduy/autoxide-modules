@@ -204,10 +204,11 @@ pub(crate) struct Reservation {
     pub owner: String,
     /// Chỗ đặt khoá: nút bán với `api`, rỗng (nil) với module.
     pub space: Uuid,
+    /// `hold_status`, tóm tắt của các dòng để lọc và tìm lần quá hạn; đúng hay sai do các DÒNG nói (`standing.rs`).
     pub status: String,
     /// Thứ đã xin giữ, JSON đã sắp: gọi lại cùng khoá mà khác thứ này là lỗi.
     pub asked: String,
-    /// `None`: giữ tới khi nhả.
+    /// `None`: giữ tới khi nhả. Như `status`: tóm tắt của các dòng.
     pub expires_at: Option<Timestamp>,
     pub created_by: Option<Uuid>,
     pub created_by_kind: String,
@@ -233,6 +234,10 @@ pub(crate) struct ReservationLine {
     pub returned: i64,
     /// `Stock::sequence` lúc ghi dòng này: đơn đặt trước nào tới sớm hơn.
     pub sequence: i64,
+    /// `hold_status` của riêng phần này. Đổi cùng transaction với số giữ của lô, nên tổng các dòng `held` của một lô luôn bằng `Lot::reserved`.
+    pub status: String,
+    /// Hạn giữ của phần này; chỉ có nghĩa khi còn giữ.
+    pub expires_at: Option<Timestamp>,
 }
 
 pub(crate) mod transfer_status {

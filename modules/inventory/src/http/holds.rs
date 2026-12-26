@@ -125,6 +125,9 @@ pub(crate) struct HoldLineResponse {
     quantity: i64,
     /// How many of them came back after they went out.
     returned: i64,
+    /// `held`, `committed`, `released` or `expired`. The lines differ only after a branch was split off into a tenant of its own and merged
+    /// back.
+    status: String,
 }
 
 /// Goods held for an order.
@@ -139,7 +142,7 @@ pub(crate) struct HoldResponse {
     key: String,
     /// The unit that sells.
     org_id: Uuid,
-    /// `held`, `committed` (the goods left), `released` or `expired`.
+    /// `held` while any line is held, else `committed` when the goods of any line left, else `released` or `expired`.
     status: String,
     until: Option<Timestamp>,
     lines: Vec<HoldLineResponse>,
@@ -153,6 +156,7 @@ impl From<Hold> for HoldResponse {
             lot: line.lot,
             quantity: line.quantity,
             returned: line.returned,
+            status: line.status.as_str().to_owned(),
         });
         HoldResponse {
             id: hold.id,
@@ -222,7 +226,7 @@ async fn list_holds(
     responses(
         (status = 201, description = "Held, now or by an earlier call with the same key: look at `status`.", body = Data<HoldResponse>),
         (status = 404, description = "No variant (`inventory.variant_not_found`), or no warehouse that serves the unit (`inventory.warehouse_not_found`), like that.", body = Problem),
-        (status = 409, description = "Not enough stock: nothing is held, `errors` has an entry for each variant that is short (`inventory.not_enough_stock`). The key holds other goods (`inventory.hold_key_reused`), or held these and was let go or ran out (`inventory.hold_closed`). A bundle contains nothing (`inventory.bundle_empty`).", body = Problem),
+        (status = 409, description = "Not enough stock: nothing is held, `errors` has an entry for each variant that is short (`inventory.not_enough_stock`). The key holds other goods (`inventory.hold_key_reused`), or held these and was let go or ran out, wholly (`inventory.hold_closed`) or in part (`inventory.hold_incomplete`). A bundle contains nothing (`inventory.bundle_empty`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]
@@ -272,7 +276,7 @@ async fn get_hold(
     responses(
         (status = 200, description = "The hold.", body = Data<HoldResponse>),
         (status = 404, description = "No hold with this id; code `inventory.hold_not_found`.", body = Problem),
-        (status = 409, description = "The hold is over (`inventory.hold_closed`) or belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
+        (status = 409, description = "The hold is over (`inventory.hold_closed`), a part of it was let go (`inventory.hold_incomplete`), or it belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
         (status = 422, description = "The moment is not in the future; see `errors`.", body = Problem),
     )
 )]
@@ -323,7 +327,7 @@ async fn release_hold(
     responses(
         (status = 200, description = "The hold, with the lots that really went out.", body = Data<HoldResponse>),
         (status = 404, description = "No hold with this id; code `inventory.hold_not_found`.", body = Problem),
-        (status = 409, description = "The hold was let go (`inventory.hold_closed`), the goods are not in the warehouse yet or any more (`inventory.goods_not_here`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
+        (status = 409, description = "The hold was let go, wholly (`inventory.hold_closed`) or in part (`inventory.hold_incomplete`), the goods are not in the warehouse yet or any more (`inventory.goods_not_here`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
     )
 )]
 async fn commit_hold(
