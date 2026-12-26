@@ -1,4 +1,4 @@
-//! Lượt kiểm đầu ngày của từng khách (giờ Việt Nam): lô vừa hết hạn làm đổi mức tồn, lô sắp hết hạn thì báo, lần giữ quá hạn còn sót thì nhả.
+//! Lượt kiểm đầu ngày của từng khách (giờ Việt Nam): lô vừa hết hạn làm đổi mức tồn, lô sắp hết hạn thì báo, lần giữ quá hạn còn sót thì nhả, hàng đang giữ thì đối soát.
 //!
 //! Bán hay không KHÔNG chờ lượt này: số bán được tính theo ngày lúc hỏi. Lượt này chỉ làm mới thứ ghi sẵn (`Stock::level`) và báo người.
 
@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::book::{Book, Who, today};
 use crate::entity::{Lot, Stock, level};
 use crate::notice::{Expiring, Notices};
-use crate::service::InventoryService;
+use crate::service::{InventoryService, skipped};
 
 /// Tên lịch, cũng là loại job.
 pub(crate) const START_DAY: &str = "inventory.start_day";
@@ -50,15 +50,18 @@ pub(crate) struct StartDay {
 impl JobHandler for StartDay {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
-        self.service.release_due(tenant).await?;
         let day = today(Timestamp::now());
-        self.service.refresh_expired(tenant, day).await?;
-        self.tell(tenant, day).await
+        // Việc nào cũng chạy, dù việc trước hỏng; rồi mới báo lỗi đầu tiên để core chạy lại cả lượt.
+        let held = self.service.check_holds(tenant).await;
+        let due = self.service.release_due(tenant).await.map(drop);
+        let expired = self.service.refresh_expired(tenant, day).await;
+        let told = self.tell(tenant, day).await;
+        held.and(due).and(expired).and(told)
     }
 }
 
 impl InventoryService {
-    /// Tính lại mức tồn của những dòng có lô đã hết hạn mà vẫn ghi là còn hàng. Mỗi dòng một transaction ngắn.
+    /// Tính lại mức tồn của những dòng có lô đã hết hạn mà vẫn ghi là còn hàng. Mỗi dòng một transaction ngắn; dòng nào lỗi thì ghi log và đi tiếp.
     pub(crate) async fn refresh_expired(
         &self,
         tenant: &TenantContext,
@@ -85,7 +88,9 @@ impl InventoryService {
                     book.close().await?;
                     transaction.commit().await
                 };
-                tenant.db().write_with_retry(work).await?;
+                if let Err(error) = tenant.db().write_with_retry(work).await {
+                    skipped("refresh_expired", id, &error);
+                }
             }
         }
     }

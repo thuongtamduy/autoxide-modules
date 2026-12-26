@@ -28,6 +28,12 @@ mod kit {
     }
 }
 
+/// Lùi rồi nâng lại migration sau cùng: database như bản trước để lại.
+pub(super) async fn redo_last(app: &TestApp) {
+    assert!(down(app).await);
+    up(app).await;
+}
+
 /// Một chút dữ liệu ở mọi bảng, do `ada` làm.
 async fn fill(app: &TestApp) -> (String, String) {
     let (house, to) =

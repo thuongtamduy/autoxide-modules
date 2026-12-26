@@ -4,7 +4,7 @@
 //! A module crate shows two things to the outside: `pub mod api` (what other modules may use) and `pub fn module()`
 //! (for the server). Everything else stays private.
 //!
-//! Đọc theo thứ tự: `entity.rs` (bảng) → `book.rs` (chỗ duy nhất ghi số tồn và sổ) → `holds.rs`, `movements.rs`, `transfers.rs`, `counts.rs` (các
+//! Đọc theo thứ tự: `entity.rs` (bảng) → `book.rs` (chỗ duy nhất ghi số tồn và sổ) → `standing.rs` (lần giữ đang ở đâu) → `holds.rs`, `movements.rs`, `transfers.rs`, `counts.rs` (các
 //! lệnh dùng nó) → `availability.rs` (bán được bao nhiêu).
 
 pub mod api;
@@ -29,10 +29,12 @@ mod notice;
 mod people;
 mod permissions;
 mod provided;
+mod reconcile;
 mod relocation;
 mod returns;
 mod service;
 mod staff_holds;
+mod standing;
 mod stock;
 mod tools;
 mod transfers;

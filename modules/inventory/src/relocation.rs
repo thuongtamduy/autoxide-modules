@@ -27,9 +27,10 @@ pub(crate) fn relocation() -> Relocation {
             "inventory_transfer",
         ])
         // Lần giữ đi theo các dòng của nó; dòng nằm hai bên thì mỗi bên một bản. Đơn ở bên kia không trừ được phần ở bên này nữa: hết hạn hay nhả tay.
+        // Gộp về thì bản của khách nhận ở lại, bản kia bị bỏ: không sao, vì trạng thái nằm ở các dòng, mà dòng chỉ có một bản (`standing.rs`).
         .held_by("inventory_reservation", "inventory_reservation_line", "reservation_id")
         .follow("inventory_transfer_line", "transfer_id", "inventory_transfer")
         .follow("inventory_count_line", "count_id", "inventory_count")
-        // Mỗi khách tự xếp lại: lượt nhả ở khách nhận do event `FINISHED` xếp.
+        // Mỗi khách tự xếp lại: event `FINISHED` tính lại các lần giữ ở khách nhận và xếp lượt nhả.
         .stay_jobs(&[LetGoDue::KIND, START_DAY, TellLow::KIND, TellExpiring::KIND])
 }

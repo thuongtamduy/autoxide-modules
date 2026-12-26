@@ -293,10 +293,21 @@ pub struct Hold {
     pub module: String,
     pub key: String,
     pub org_id: Uuid,
+    /// `Held` while any part is held; else `Committed` when any part went out. When another part was let go
+    /// ([`is_incomplete`](Self::is_incomplete)), [`Inventory::commit`], [`Inventory::keep`] and holding again under the key are the error
+    /// `inventory.hold_incomplete`: release it, and hold what is still needed under a new key.
     pub status: HoldStatus,
     pub until: Option<Timestamp>,
     /// What is held, or went out, by warehouse and lot. Empty when nothing of it needs stock.
     pub lines: Vec<HoldLine>,
+}
+
+impl Hold {
+    /// Whether some of its goods were let go while others are still held or went out.
+    pub fn is_incomplete(&self) -> bool {
+        let gone = |status| matches!(status, HoldStatus::Released | HoldStatus::Expired);
+        !gone(self.status) && self.lines.iter().any(|line| gone(line.status))
+    }
 }
 
 /// A part of a hold.
@@ -310,6 +321,9 @@ pub struct HoldLine {
     pub quantity: i64,
     /// How many of them came back.
     pub returned: i64,
+    /// Where this part is. The parts agree, except after a branch was split off into a tenant of its own and merged back: each side
+    /// may have done something else with the goods of its warehouses. See [`Hold::status`].
+    pub status: HoldStatus,
 }
 
 /// Goods that came back.

@@ -5,6 +5,7 @@
 //! [`audit`] so lại cả sổ với số tồn; gọi nó ở cuối mọi kịch bản có hàng ra vào.
 
 mod availability;
+mod batches;
 mod counts;
 mod daily;
 mod files;
@@ -13,6 +14,7 @@ mod movements;
 mod org;
 mod overview;
 mod races;
+mod rejoin;
 mod relocation;
 mod settings;
 mod tables;
@@ -32,7 +34,8 @@ use uuid::Uuid;
 
 use crate::api::{Held, Hold, HoldKey, HoldRequest, Inventory, Quantity};
 use crate::book;
-use crate::entity::{Entry, Lot, Stock};
+use crate::entity::{Entry, Lot, ReservationLine, Stock, hold_status, kind};
+use crate::reconcile::holds_adrift;
 
 /// Mọi quyền của module.
 const ALL: [&str; 5] = [
@@ -248,7 +251,7 @@ async fn drain(app: &TestApp) {
 }
 
 /// Mọi bất biến của sổ, trên MỌI dòng tồn của khách: tổng sổ = lô = tồn, số thứ tự liền mạch, số dư chạy khớp, không số nào âm, dòng tồn nào
-/// cũng ghi đúng mức. Trả số dòng sổ.
+/// cũng ghi đúng mức; rồi [`audit_holds`]. Trả số dòng sổ.
 async fn audit_tenant(tenant: &TenantContext) -> usize {
     let read = tenant.db().read_latest();
     let stocks = read.find::<Stock>().order_asc(Stock::ID).all().await.unwrap();
@@ -297,7 +300,33 @@ async fn audit_tenant(tenant: &TenantContext) -> usize {
         assert_eq!(stock.level, book::level_of(left, stock.low_threshold), "{place}");
     }
     assert!(lots.is_empty() && ledger.is_empty(), "lô hay dòng sổ không thuộc dòng tồn nào");
+    audit_holds(tenant).await;
     total
+}
+
+/// Hàng đang giữ: số giữ của lô bằng tổng các dòng còn giữ (cùng phép kiểm mà lượt đầu ngày chạy), và mỗi phần của lần giữ nói đúng điều sổ kho ghi.
+async fn audit_holds(tenant: &TenantContext) {
+    assert_eq!(holds_adrift(tenant).await.unwrap(), []);
+    let read = tenant.db().read_latest();
+    // (lần giữ, lô) → (còn giữ, đã đi), theo các dòng rồi trừ dần theo sổ.
+    let mut parts: BTreeMap<(Uuid, Uuid), (i64, i64)> = BTreeMap::new();
+    for line in read.find::<ReservationLine>().all().await.unwrap() {
+        let part = parts.entry((line.reservation_id, line.lot_id)).or_default();
+        match line.status.as_str() {
+            hold_status::HELD => part.0 += line.quantity,
+            hold_status::COMMITTED => part.1 += line.quantity,
+            _ => {}
+        }
+    }
+    let of_holds = [kind::HOLD, kind::RELEASE, kind::SALE].map(str::to_owned);
+    let find = read.find::<Entry>().filter(Entry::KIND.is_in(of_holds));
+    for entry in find.all().await.unwrap() {
+        let part = parts.entry((entry.source_id, entry.lot_id)).or_default();
+        part.0 -= entry.reserved_delta;
+        part.1 += entry.on_hand_delta;
+    }
+    parts.retain(|_, part| *part != (0, 0));
+    assert!(parts.is_empty(), "dòng giữ khác sổ: {parts:#?}");
 }
 
 async fn audit(app: &TestApp) -> usize {

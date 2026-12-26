@@ -8,13 +8,14 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
 use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, JobQueue};
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::time::Timestamp;
+use autoxide_kernel::time::{Duration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::entity::{Reservation, hold_status};
 use crate::service::InventoryService;
 
 const MINUTE: i64 = 60;
+const RETRY: Duration = Duration::from_mins(15);
 
 /// Nhả mọi lần giữ của khách đã quá hạn lúc job chạy.
 #[derive(Debug, Serialize, Deserialize)]
@@ -43,18 +44,27 @@ pub(crate) async fn plan<D: Executor>(
     jobs.enqueue(transaction, tenant, &LetGoDue {}, options).await.map(drop)
 }
 
-/// Xếp lượt nhả cho lần giữ còn lại hết hạn sớm nhất.
-async fn plan_next(jobs: &JobQueue, tenant: &TenantContext) -> Result<(), Error> {
+/// Xếp lượt nhả cho lần giữ hết hạn sớm nhất sau `after`, và không muộn hơn `latest`.
+async fn plan_next(
+    jobs: &JobQueue,
+    tenant: &TenantContext,
+    after: Option<Timestamp>,
+    latest: Option<Timestamp>,
+) -> Result<(), Error> {
     let read = tenant.db().read_latest();
     let find = read.find::<Reservation>();
-    let find = find
+    let mut find = find
         .filter(Reservation::STATUS.eq(hold_status::HELD.to_owned()))
         .filter(Reservation::EXPIRES_AT.is_not_null());
-    let Some(next) = find.order_asc(Reservation::EXPIRES_AT).one().await? else { return Ok(()) };
-    let transaction = tenant.db().begin_write().await?;
+    if let Some(after) = after {
+        find = find.filter(Reservation::EXPIRES_AT.gt(Some(after)));
+    }
+    let next = find.order_asc(Reservation::EXPIRES_AT).one().await?;
     // Đã quá hạn từ lúc vừa quét xong: phút kế tiếp.
-    let at = next.expires_at.map(|at| at.max(Timestamp::now()));
-    plan(jobs, &transaction, tenant, at).await?;
+    let next = next.and_then(|next| next.expires_at).map(|at| at.max(Timestamp::now()));
+    let Some(at) = next.into_iter().chain(latest).min() else { return Ok(()) };
+    let transaction = tenant.db().begin_write().await?;
+    plan(jobs, &transaction, tenant, Some(at)).await?;
     transaction.commit().await
 }
 
@@ -64,15 +74,19 @@ pub(crate) struct LetGo(pub(crate) Arc<InventoryService>);
 impl JobHandler for LetGo {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
-        self.0.release_due(tenant).await?;
-        plan_next(&self.0.jobs, tenant).await
+        let started = Timestamp::now();
+        let failed = self.0.release_due(tenant).await?;
+        // Lần vừa lỗi thì thử lại sau, không phải ngay phút kế tiếp: lỗi có thể còn đó mãi.
+        let again = (failed > 0).then(|| Timestamp::now() + RETRY);
+        plan_next(&self.0.jobs, tenant, Some(started), again).await
     }
 }
 
-/// Khách vừa nhận dữ liệu của khách khác (tách, gộp): job chờ không sang cùng, nên xếp lại.
+/// Khách vừa nhận dữ liệu của khách khác (tách, gộp): lần giữ có dòng ở cả hai bên thì tính lại tóm tắt; job chờ không sang cùng, nên xếp lại.
 #[autoxide_kernel::async_trait]
 impl EventHandler for LetGo {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        plan_next(&self.0.jobs, &event.tenant).await
+        self.0.check_holds(&event.tenant).await?;
+        plan_next(&self.0.jobs, &event.tenant, None, None).await
     }
 }
