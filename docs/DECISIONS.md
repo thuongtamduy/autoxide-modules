@@ -2505,7 +2505,7 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để l�
 
 ### Quyền
 
-Theo nút của KHO: `inventory.read`, `inventory.write` (nhập, xuất, chuyển, giữ hàng), `inventory.adjust` (điều chỉnh, kiểm kê, lấy vào hàng đang giữ), `inventory.manage` (kho, ngưỡng, đặt trước), `inventory.costs.read` (đơn giá nhập). Riêng giữ hàng tay (REST, MCP) và số bán được hỏi theo nút BÁN. Điều chỉnh tách khỏi nhập / xuất vì đó là chỗ che được mất hàng.
+Theo nút của KHO: `inventory.read`, `inventory.write` (nhập, xuất, chuyển, giữ hàng), `inventory.adjust` (điều chỉnh, kiểm kê, lấy vào hàng đang giữ), `inventory.manage` (kho, ngưỡng, đặt trước, trả khoá của lần giữ bị bỏ lại), `inventory.costs.read` (đơn giá nhập). Riêng giữ hàng tay (REST, MCP) và số bán được hỏi theo nút BÁN. Điều chỉnh tách khỏi nhập / xuất vì đó là chỗ che được mất hàng.
 
 ### Hợp đồng cho module khác
 
@@ -2517,8 +2517,9 @@ Event, cùng transaction: `inventory.stock_changed` (kèm số thứ tự để 
 - Kho đi theo nút của nó, cùng tồn, lô, sổ, phiếu, phần hàng đang giữ: sổ ở hai bên vẫn khớp. Lần giữ lấy hàng ở cả hai bên thì mỗi bên một bản, mỗi bản giữ phần của kho mình; đơn chỉ trừ được phần ở khách của nó.
   **Phần bị bỏ lại** (nút bán đã sang khách kia nên không module nào ở đây nhả nó) thì hết hạn, hay người có `inventory.write` ở mọi kho của nó xem và nhả tay qua REST, MCP, dù do module nào lập. Danh sách `/holds` lọc theo nút bán nên chỉ người có quyền cả khách thấy chúng ở đó; người của kho mở theo số chứng từ trong sổ kho. Lần giữ không có dòng nào (dịch vụ, hàng số) thì cần quyền ở nút gốc.
   **Khoá trùng làm lượt gộp bị từ chối:** hàng của đơn nằm hết ở kho nhánh thì lần giữ đi theo nhánh; đơn ở lại mà giữ lại bằng đúng khoá cũ thì hai khách có hai lần giữ cùng khoá. Gỡ: ở khách mà nút bán của lần giữ không còn, nhả nó nếu còn giữ, trả khoá (`POST /holds/{id}/free-key`, tool `free_hold_key`, quyền
-  `inventory.manage` ở mọi kho của nó), rồi gộp lại. Hàng nằm ở nhiều nhánh cùng tách thì làm ở từng khách. Chỉ trả khoá khi lượt gộp báo trùng: đơn không tìm ra lần giữ bằng khoá đó nữa, nên không hoàn hàng theo nó được.
+  `inventory.manage` ở mọi kho của nó), rồi gộp lại. Hàng nằm ở nhiều nhánh cùng tách thì làm ở từng khách. Chỉ trả khoá khi lượt gộp báo trùng: đơn không tìm ra lần giữ bằng khoá đó nữa, nên phần còn giữ của nó mang về từ khách kia, và hàng hoàn, là việc của người: lần giữ có khoá đã trả thì nhả, trừ, hoàn qua REST, MCP được, dù do module nào lập.
   Hoàn hàng gọi lại qua lượt tách: phiếu hoàn mang khoá có thể đã theo kho sang khách kia, nên lệnh gọi lại ở khách cũ ghi thêm một lần hoàn ở kho của nó. Đừng gọi lại lệnh hoàn cũ sau khi tách.
+  **Giới hạn đã biết:** tài khoản bị xoá ở khách cũ trong lúc nhánh đang là khách riêng thì tên chỉ được bỏ ở dữ liệu khách cũ đang có. Gộp về, dòng sổ và phiếu của nhánh mang lại ID của người đã xoá (chỉ ID, không có tên hay liên hệ). Tài khoản đó cũng có ở khách mới thì xoá ở đó trước khi gộp là sạch.
   **Gộp về:** mỗi dòng mang trạng thái của nó về cùng kho, nên phần đã trừ, đã nhả hay còn giữ ở mỗi bên đều đúng, dù một hay cả hai bên đã đổi; tóm tắt của lần giữ được tính lại ngay sau lượt gộp. Hai bên gia hạn khác nhau thì hạn xa nhất thắng. Trước đây trạng thái nằm ở lần
   giữ và bản của khách nhận thắng cả cụm, nên phần kho bên kia đã trừ vẫn bị coi là đang giữ. Không dùng hook gộp của core: móc sửa dòng có ở cả hai bên lúc gộp (`RelocationCheck`) chưa thuộc phần ổn định, và để dòng tự mang trạng thái thì không cần tới nó.
   Database đã tách, gộp bằng bản trước: migration `m0002_hold_parts` lấy trạng thái từng dòng từ SỔ KHO (sổ đi theo kho nên luôn đúng), lượt đối soát ghi lại phần tóm tắt. Dừng hết máy chủ bản cũ trước khi nâng qua migration này: lần giữ do bản cũ trừ hay nhả sau đó vẫn đọc ra là đang giữ. Đang có nhánh tách dở thì gộp về trước khi nâng: tổng số đã giữ của lần giữ cũ lấy từ các dòng đang thấy, nên không biết phần ở khách kia.

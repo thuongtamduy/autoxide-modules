@@ -222,8 +222,8 @@ pub(super) fn holds(service: &Arc<InventoryService>) -> Vec<Tool> {
         .idempotent(),
         Tool::new(
             "free_hold_key",
-            "Free the key of a hold whose order went to another tenant when a branch was split off, so that the two tenants can be merged. The order \
-             no longer finds the hold.",
+            "Free the key of a hold whose order went to another tenant when a branch was split off, so that the two tenants can be merged. Only when \
+             the merge was refused because of the key: the order no longer finds the hold, and staff has to release or commit what it still holds.",
             move |tenant: TenantContext, principal: Principal, input: IdInput| {
                 let service = free.clone();
                 async move {

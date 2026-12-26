@@ -332,9 +332,11 @@ async fn release_hold(
 
 /// Free the key of a hold left behind.
 ///
-/// Requires `inventory.manage` at all warehouses of the hold (at the root unit when it has no lines). Only when a branch became a tenant of its own and the
+/// Requires `inventory.read`, and `inventory.manage` at all warehouses of the hold (at the root unit when it has no lines). Only when a branch became a tenant of its own and the
 /// unit that sells is not here any more: the order may have held its goods again under the same key there, and two holds with one key stop the two
-/// tenants from being merged. The hold keeps its lines and gets a key nobody can use, so its order no longer finds it. Again: nothing more happens.
+/// tenants from being merged. The hold keeps its lines and gets a key nobody can use, so its order no longer finds it, not even after the merge: do it only when a
+/// merge was refused because of the key. Goods that an `incomplete` hold still has at the other tenant come back with the merge; from then on they are let
+/// go or taken out here, by staff. Again: nothing more happens.
 #[endpoint(
     post,
     path = "/holds/{id}/free-key",

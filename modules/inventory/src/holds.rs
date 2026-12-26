@@ -10,6 +10,7 @@ use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Change;
 use autoxide_kernel::tenancy::{OrgTree, TenantContext};
 use autoxide_kernel::time::Timestamp;
+use modules_common::scope;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -20,7 +21,7 @@ use crate::errors::{hold_key_in_use, hold_not_found, refuse, warehouse_not_found
 use crate::events::HoldSnapshot;
 use crate::expiry;
 use crate::goods::{self, Needs};
-use crate::keys::{Key, reference};
+use crate::keys::{Key, freed, reference};
 use crate::movements::{check_line_count, check_quantity, reason};
 use crate::service::{InventoryService, skipped};
 use crate::standing::{
@@ -330,7 +331,7 @@ impl InventoryService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Trả khoá của một lần giữ không còn giữ gì: đổi thành khoá không ai đặt được (`~` không có trong khoá hợp lệ, `keys.rs`). Sổ kho vẫn ghi khoá cũ ở số
+    /// Trả khoá của một lần giữ không còn giữ gì: đổi thành khoá không ai đặt được ([`freed`]). Sổ kho vẫn ghi khoá cũ ở số
     /// chứng từ. Cho lúc hai khách tách từ một có hai lần giữ trùng khoá, nên không gộp được. Lệnh riêng, không làm kèm lúc nhả: đơn của lần giữ này sẽ không
     /// tìm ra nó bằng khoá nữa.
     pub(crate) async fn free_hold_key(
@@ -344,11 +345,13 @@ impl InventoryService {
             let find = transaction.find::<Reservation>().filter(Reservation::ID.eq(id));
             let stored = find.for_update().one().await?.ok_or_else(hold_not_found)?;
             let row = standing(stored.clone(), &lines_of(&transaction, id).await?);
-            let key = format!("~{id}");
+            let key = freed(id);
             if row.key == key {
                 return Ok(row);
             }
-            if row.status == hold_status::HELD {
+            // Xét lại khi đã khoá: nút bán có thể vừa về theo một lượt gộp.
+            let here = scope::standing(&transaction, tenant, [row.org_id]).await?;
+            if row.status == hold_status::HELD || !here.is_empty() {
                 return Err(hold_key_in_use(&row.key));
             }
             let update = transaction.update::<Reservation>().set(Reservation::KEY, key.clone());

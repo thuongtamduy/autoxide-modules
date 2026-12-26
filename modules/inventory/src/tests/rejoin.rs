@@ -611,3 +611,78 @@ async fn han_cua_tung_dong_cung_duoc_san() {
     .await
     .unwrap();
 }
+
+/// Trả khoá khi phần kia còn giữ ở khách kia: gộp về đơn không tìm ra lần giữ nữa, nhưng người của cửa hàng nhả hay giao nốt được, không có hàng kẹt.
+#[tokio::test]
+async fn tra_khoa_roi_gop_khong_ket_hang() {
+    for command in ["release", "commit"] {
+        TestDatabase::run(async |test| {
+            let world = World::new(test).await;
+            let app = &world.app;
+            world.keep(&world.acme, None).await.unwrap();
+            let own = format!("/holds/{}", world.find(&world.acme, BIG).await.id);
+            if command == "commit" {
+                // Phần ở gốc đã giao từ trước, phần ở nhánh giao sau khi gộp.
+                world.split().await;
+                world.commit(&world.acme).await.unwrap();
+            } else {
+                world.split().await;
+                ok(app, "ada", "POST", &format!("{own}/release"), None).await;
+            }
+            // Không đọc được kho nào: có hay không có lần giữ cũng cùng một câu.
+            let blind = Principal::new(Uuid::from_u128(7), ["inventory.manage".to_owned()]);
+            app.users().set("mu", blind.in_tenant(world.acme.id()));
+            for id in [own.clone(), format!("/holds/{}", Uuid::now_v7())] {
+                let denied = (403, "permission_denied");
+                refused(app, "mu", "POST", &format!("{id}/free-key"), None, denied).await;
+            }
+            ok(app, "ada", "POST", &format!("{own}/free-key"), None).await;
+            world.merge().await;
+            assert!(orders(app).find_hold(&world.acme, named(BIG)).await.unwrap().is_none());
+            assert_eq!(world.both().await[0], (3, 3));
+            ok(app, "ada", "POST", &format!("{own}/{command}"), None).await;
+            let left = if command == "commit" { [(0, 0), (2, 0)] } else { [(3, 0), (4, 0)] };
+            assert_eq!(world.both().await, left);
+            audit_tenant(&world.acme).await;
+        })
+        .await
+        .unwrap();
+    }
+}
+
+/// Hai người cùng nhả và trả khoá một lần giữ bị bỏ lại: người đến sau không nhận "không có lần giữ này".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nha_va_tra_khoa_cung_luc() {
+    TestDatabase::run(async |test| {
+        let world = World::new(test).await;
+        let app = &world.app;
+        post(app, receipt(&world.branch, &world.pan, 20)).await;
+        let mut holds = Vec::new();
+        for at in 0..12 {
+            let key = format!("orders:{at}");
+            let lines = [of(&world.pan, 1)];
+            let request = HoldRequest::new(named(&key), world.tree.root, &lines);
+            let request = request.from_warehouse(uuid(&world.branch));
+            let answer = orders(app).hold(&world.acme, Actor::system(), request).await.unwrap();
+            let Held::Held(hold) = answer else { panic!("{answer:?}") };
+            holds.push(hold.id);
+        }
+        let north = world.split().await;
+        for id in holds {
+            let release = format!("/inventory/holds/{id}/release");
+            let free = format!("/inventory/holds/{id}/free-key");
+            ok(app, "north", "POST", &format!("/holds/{id}/release"), None).await;
+            let (one, two, three) = tokio::join!(
+                call(app, "north", "POST", &free, "*", None),
+                call(app, "north", "POST", &release, "*", None),
+                call(app, "north", "POST", &release, "*", None),
+            );
+            for (status, answer) in [one, two, three] {
+                assert_eq!(status, StatusCode::OK, "{answer}");
+            }
+        }
+        audit_tenant(&north).await;
+    })
+    .await
+    .unwrap();
+}

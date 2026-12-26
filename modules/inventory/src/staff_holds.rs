@@ -18,7 +18,7 @@ use crate::api::{Hold, HoldKey, HoldRequest, Quantity, ReturnRequest, Shortage};
 use crate::book::Who;
 use crate::entity::Reservation;
 use crate::errors::{hold_key_in_use, hold_not_found, not_enough};
-use crate::keys::{Key, REST};
+use crate::keys::{Key, REST, freed};
 use crate::permissions::{INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE};
 use crate::provided::{one, with_lines};
 use crate::service::{InventoryService, UNIT};
@@ -138,7 +138,8 @@ impl InventoryService {
         let row = find.one().await?.ok_or_else(hold_not_found)?;
         // Nút của lần giữ và chủ của khoá không bao giờ đổi, nên kiểm trước transaction là đủ.
         UNIT.require_at(principal, &read, &INVENTORY_WRITE, row.org_id, hold_not_found).await?;
-        if row.owner != REST {
+        // Khoá đã trả thì module kia không tìm ra lần giữ này nữa. Gộp về, nó có thể mang theo phần còn giữ từ khách kia: chỉ người ở đây lo được cho nó.
+        if row.owner != REST && row.key != freed(row.id) {
             return Err(Error::conflict(
                 "inventory.hold_owned",
                 "This hold belongs to `{owner}`: change it there, not here.",
@@ -212,6 +213,8 @@ impl InventoryService {
         principal: &Principal,
         id: Uuid,
     ) -> Result<Hold, Error> {
+        // Trước khi tìm: người không đọc được kho nào thì có hay không có lần giữ này cũng nhận cùng câu trả lời.
+        principal.may_attempt(&INVENTORY_READ)?;
         let row = self.hold_to_read(tenant, principal, id).await?;
         let read = tenant.db().read_latest();
         let units = left_behind(&read, tenant, &row).await?;
