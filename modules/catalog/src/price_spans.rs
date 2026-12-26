@@ -145,7 +145,9 @@ pub(crate) fn wanted(
                 plan.variant_id == price.variant_id && plan.currency == price.currency
             });
             let own: Vec<PricePlan> = own.map(|plan| (*plan).clone()).collect();
-            let spans = timeline(&offers(&place, Listed { product_org: home, price }, &own), now);
+            // Chỉ giá cho mọi người, nên không cần thuế.
+            let listed = Listed { product_org: home, tax_category: None, price };
+            let spans = timeline(&offers(&place, listed, &own, None), now);
             for whole in [false, true].into_iter().take(if bundle { 2 } else { 1 }) {
                 rows.extend(spans.iter().map(|(from, to, amount)| {
                     let currency = price.currency.clone();

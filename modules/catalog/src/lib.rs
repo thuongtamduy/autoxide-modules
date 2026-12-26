@@ -56,6 +56,7 @@ mod rules;
 mod scope;
 mod search;
 mod seo;
+mod taxes;
 mod text;
 mod tools;
 mod transfers;
@@ -264,6 +265,7 @@ impl Module for CatalogModule {
         context.routes(variants_http::routes(core.products.clone()))?;
         collections::start(context, &core)?;
         price_plans::start(context, &core)?;
+        taxes::start(context, &core)?;
         transfers::start(context, &core)?;
         restrictions::start(context, &core)?;
         versions::start(context, &core)?;

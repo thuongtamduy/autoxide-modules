@@ -60,6 +60,8 @@ pub(crate) struct ListProductsInput {
     brand_id: Option<Uuid>,
     /// Only products of this category or of one below it.
     category_id: Option<Uuid>,
+    /// Only products with this tax category (`list_tax_categories`); empty: only those without one.
+    tax_category: Option<String>,
     /// Maximum number of items to return, 1 to 200. Defaults to 50.
     #[schema(minimum = 1, maximum = 200)]
     limit: Option<u32>,
@@ -354,6 +356,7 @@ pub(crate) fn products(service: &Arc<ProductService>) -> Vec<Tool> {
                         status,
                         brand_id: input.brand_id,
                         category_id: input.category_id,
+                        tax_category: input.tax_category,
                         q: text::query(input.q.as_deref())?,
                         ..ProductFilter::default()
                     };

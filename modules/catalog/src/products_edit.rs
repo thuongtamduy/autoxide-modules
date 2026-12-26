@@ -45,7 +45,7 @@ use crate::seo::meta::Seo;
 use crate::seo::{self, edit::Alts};
 use crate::variants_facts::{self, FactChanges};
 use crate::variants_warranty::{self, WarrantyEdit};
-use crate::{codes, price_spans, products_check as check, scope, versions};
+use crate::{codes, price_spans, products_check as check, scope, taxes, versions};
 
 /// Trường gửi lên để đổi: vắng là giữ, `Some(None)` là bỏ giá trị.
 pub(crate) type Patch<T> = Option<Option<T>>;
@@ -106,6 +106,11 @@ pub(crate) enum Edit {
     Digital(Uuid, DigitalEdit),
     /// Đặt hay bỏ bảo hành.
     Warranty(WarrantyEdit),
+    /// Đổi nhãn thuế (đã kiểm), chỉ khi nó đang là `from` (`None`: dù đang là gì).
+    TaxCategory {
+        from: Option<String>,
+        to: Option<String>,
+    },
 }
 
 impl Edit {
@@ -294,6 +299,13 @@ impl ProductService {
                 }
             }
             Edit::Warranty(edit) => variants_warranty::change(&mut full, work.shop, &edit)?,
+            Edit::TaxCategory { from, to } => {
+                let found = full.product.tax_category.as_deref();
+                if from.is_some_and(|from| found != Some(&from)) {
+                    return Err(taxes::moved(id, found).into());
+                }
+                full.product.tax_category = to;
+            }
         }
         if opening && restrictions::is_hidden(transaction, id).await? {
             return Err(restrictions::restricted(TargetKind::Product, id).into());
@@ -447,9 +459,14 @@ impl ProductService {
         if let Some(ids) = &details.category_ids {
             check::ids("category_ids", ids, CATEGORIES_MAX, &mut problems);
         }
-        if let Some(tax_category) = details.tax_category {
-            full.product.tax_category =
-                tax_category.as_deref().and_then(|given| check::tax_category(given, &mut problems));
+        if let Some(given) = details.tax_category {
+            let field = "tax_category";
+            let given =
+                given.as_deref().and_then(|given| check::tax_category(field, given, &mut problems));
+            if problems.is_empty() && given != full.product.tax_category {
+                taxes::check_known(field, given.as_deref(), work.shop.law, &mut problems)?;
+            }
+            full.product.tax_category = given;
         }
         fail_if(problems)?;
         check::ensure_enabled(work.shop, &texts, &full.texts)?;

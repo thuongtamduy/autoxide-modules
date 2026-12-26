@@ -352,7 +352,12 @@ impl PublicService {
     ) -> Result<Prices, Error> {
         let listed = products.iter().flat_map(|full| {
             let prices = full.variants.iter().flat_map(|variant| &variant.prices);
-            prices.map(|price| Listed { product_org: full.product.org_id, price })
+            let tax_category = full.product.tax_category.as_deref();
+            prices.map(move |price| Listed {
+                product_org: full.product.org_id,
+                tax_category,
+                price,
+            })
         });
         let listed: Vec<Listed<'_>> = listed.collect();
         let (place, currency) = (&view.place, view.currency);

@@ -2,13 +2,15 @@
 //! có chúng; combo thì hỏi từng món.
 //!
 //! - **Số nguyên + đơn vị, không bao giờ số lẻ:** 1,5 lít là 1500 ml. Mỗi đơn vị quy về đơn vị gốc của loại đo bằng một phép nhân nguyên, nên
-//!   so được hai cỡ mà không làm tròn. KHÔNG tính giá theo đơn vị ở đây: phải chia tiền, chờ thư viện tiền.
+//!   so được hai cỡ mà không làm tròn. Giá theo đơn vị ([`NetContent::price_per`]) chia tiền bằng `modules_money`, chỉ để hiện.
 //! - Cân nặng và kích thước để GIAO HÀNG là cột có từ m0003 (`products::Size`), khác lượng tịnh.
 //! - Lô, serial, ngày hết hạn cụ thể là của kho (`inventory`); ở đây chỉ nói kho phải hỏi gì khi nhập.
 
 use autoxide_kernel::error::{Error, FieldError};
+use modules_money::{Money, RoundingMode, unit_price};
 
 use crate::entity::Variant;
+use crate::prices::AMOUNT_MAX;
 use crate::products::{Kind, ProductFull};
 use crate::products_edit::Patch;
 
@@ -25,6 +27,8 @@ pub(crate) struct Unit {
     /// Đơn vị gốc của loại đo, và một đơn vị này bằng bao nhiêu đơn vị gốc.
     pub base: &'static str,
     factor: i64,
+    /// Đơn vị để nói giá: đồng/kg, đồng/l… cho mọi cỡ, để hai cỡ so được với nhau.
+    per: &'static str,
     /// Ký hiệu trên trang tiếng Việt, tiếng Anh.
     vi: &'static str,
     en: &'static str,
@@ -34,27 +38,28 @@ const fn unit(
     code: &'static str,
     base: &'static str,
     factor: i64,
+    per: &'static str,
     vi: &'static str,
     en: &'static str,
 ) -> Unit {
-    Unit { code, base, factor, vi, en }
+    Unit { code, base, factor, per, vi, en }
 }
 
 pub(crate) const MASS: &str = "mg";
 
 pub(crate) const UNITS: [Unit; 12] = [
-    unit("mg", MASS, 1, "mg", "mg"),
-    unit("g", MASS, 1_000, "g", "g"),
-    unit("kg", MASS, 1_000_000, "kg", "kg"),
-    unit("ml", "ml", 1, "ml", "ml"),
-    unit("l", "ml", 1_000, "l", "l"),
-    unit("m3", "ml", 1_000_000, "m³", "m³"),
-    unit("mm", "mm", 1, "mm", "mm"),
-    unit("cm", "mm", 10, "cm", "cm"),
-    unit("m", "mm", 1_000, "m", "m"),
-    unit("cm2", "cm2", 1, "cm²", "cm²"),
-    unit("m2", "cm2", 10_000, "m²", "m²"),
-    unit("piece", "piece", 1, "cái", "pcs"),
+    unit("mg", MASS, 1, "kg", "mg", "mg"),
+    unit("g", MASS, 1_000, "kg", "g", "g"),
+    unit("kg", MASS, 1_000_000, "kg", "kg", "kg"),
+    unit("ml", "ml", 1, "l", "ml", "ml"),
+    unit("l", "ml", 1_000, "l", "l", "l"),
+    unit("m3", "ml", 1_000_000, "m3", "m³", "m³"),
+    unit("mm", "mm", 1, "m", "mm", "mm"),
+    unit("cm", "mm", 10, "m", "cm", "cm"),
+    unit("m", "mm", 1_000, "m", "m", "m"),
+    unit("cm2", "cm2", 1, "m2", "cm²", "cm²"),
+    unit("m2", "cm2", 10_000, "m2", "m²", "m²"),
+    unit("piece", "piece", 1, "piece", "cái", "pcs"),
 ];
 
 impl Unit {
@@ -75,6 +80,14 @@ impl NetContent {
     /// Tổng, ở đơn vị gốc.
     pub(crate) fn base_total(self) -> i64 {
         i64::from(self.value) * i64::from(self.count) * self.unit.factor
+    }
+
+    /// Giá của một đơn vị lớn (kg, l, m…) khi cả lượng này giá `amount`, làm tròn nửa lên tới đơn vị nhỏ nhất của tiền, và đơn vị đó. Chỉ để
+    /// hiện và so cỡ, nhân ngược lại không ra giá. `None`: quá trần của một số tiền.
+    pub(crate) fn price_per(self, amount: Money) -> Option<(i64, &'static str)> {
+        let per = Unit::parse(self.unit.per)?;
+        let price = unit_price(amount, self.base_total(), per.factor, RoundingMode::HalfUp).ok()?;
+        (price.minor() <= AMOUNT_MAX).then_some((price.minor(), per.code))
     }
 
     /// Bằng chữ cho người mua.

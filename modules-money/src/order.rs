@@ -26,6 +26,21 @@ pub enum TaxMethod {
     PerLine,
 }
 
+impl TaxMethod {
+    /// `per_rate` or `per_line`: the value of a setting.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaxMethod::PerRate => "per_rate",
+            TaxMethod::PerLine => "per_line",
+        }
+    }
+
+    /// Reads what [`as_str`](Self::as_str) wrote; `None`: something else.
+    pub fn parse(raw: &str) -> Option<TaxMethod> {
+        [TaxMethod::PerRate, TaxMethod::PerLine].into_iter().find(|one| one.as_str() == raw)
+    }
+}
+
 /// Every choice that changes the numbers. The Vietnamese defaults: [`crate::RuleBook::policy_on`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
@@ -94,6 +109,12 @@ pub struct CashDue {
 }
 
 impl Policy {
+    /// The same policy with another tax method: a shop follows the one its e-invoice provider checks with.
+    #[must_use]
+    pub fn with_tax_method(self, tax_method: TaxMethod) -> Policy {
+        Policy { tax_method, ..self }
+    }
+
     /// Totals an order: discounts before tax, then tax, then discounts after tax.
     ///
     /// Discounts apply in the order given, each to what the one before left, and are shared out to their lines by amount

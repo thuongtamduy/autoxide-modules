@@ -386,7 +386,10 @@ fn sold<'a>(
 ) -> Vec<(&'a VariantFull, PriceResponse)> {
     let active = full.variants.iter().filter(|variant| variant.row.active);
     active
-        .filter_map(|one| Some((one, PriceResponse::charged(currency, prices.of(one.row.id)?))))
+        .filter_map(|one| {
+            let charged = prices.of(one.row.id)?;
+            Some((one, PriceResponse::charged(&one.row, currency, charged)))
+        })
         .collect()
 }
 

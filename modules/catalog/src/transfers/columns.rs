@@ -25,7 +25,10 @@ pub(super) const PRODUCT: [ImportColumn; 42] = [
     column!("kind", "`physical` (default), `digital`, `service` or `bundle`."),
     column!("brand", "Slug of the brand."),
     column!("categories", "Keys of the categories, separated by `|`, the main one first."),
-    column!("tax_category", "Tax label, e.g. `vat.standard`."),
+    column!(
+        "tax_category",
+        "Tax category, one of `GET /catalog/tax-categories`, e.g. `vat.standard`."
+    ),
     column!("org_id", "Organization unit of a new product; empty: your only unit."),
     column!("option1", "First option, `code|name`."),
     column!("value1", "Value of the first option, `code|name`."),

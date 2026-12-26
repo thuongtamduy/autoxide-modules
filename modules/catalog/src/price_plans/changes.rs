@@ -16,6 +16,7 @@ use autoxide_kernel::event::{Actor, Outbox};
 use autoxide_kernel::job::JobQueue;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration, Timestamp};
+use modules_money::{Money, MoneyError, Ratio, Rounding, RoundingMode};
 use uuid::Uuid;
 
 use super::entity::{PriceList, PricePlan, RUNNING, WAITING};
@@ -28,6 +29,7 @@ use crate::config::Shops;
 use crate::entity::{Price, Product, Variant};
 use crate::permissions::CATALOG_PRICES_WRITE;
 use crate::prices::{self, AMOUNT_MAX, Amount};
+use crate::taxes::{Tax, unexpected};
 use crate::{price_spans, scope};
 
 /// Số biến thể tối đa mỗi lệnh.
@@ -51,16 +53,22 @@ pub(crate) struct NewPrices {
     pub starts_at: Option<Timestamp>,
     /// `None`: lâu dài.
     pub ends_at: Option<Timestamp>,
+    /// Bước làm tròn của giá đổi theo phần trăm (`change_percent`); `None`: 1 đơn vị nhỏ nhất.
+    pub round_to_minor: Option<i64>,
+    /// `None`: tới bước gần nhất, giữa hai bước thì lên.
+    pub round_mode: Option<RoundingMode>,
     pub items: Vec<NewPrice>,
 }
 
-/// Giá của một biến thể: đúng một trong `amount_minor` và `change_minor`.
-#[derive(Debug, Clone, Copy)]
+/// Giá của một biến thể: đúng một trong `amount_minor`, `change_minor` và `change_percent`.
+#[derive(Debug, Clone)]
 pub(crate) struct NewPrice {
     pub variant_id: Uuid,
     pub amount_minor: Option<i64>,
     /// Cộng vào giá lâu dài đang áp dụng ở chỗ đó ([`regular`]).
     pub change_minor: Option<i64>,
+    /// Phần trăm cộng vào cùng giá đó: `-10`, `7.5`.
+    pub change_percent: Option<String>,
     /// Giá lâu dài người gửi đã đọc.
     pub expected_minor: Option<i64>,
 }
@@ -86,6 +94,35 @@ struct Target<'a> {
     before_minor: Option<i64>,
     amount_minor: i64,
     tax_included: bool,
+}
+
+/// Phần trăm tăng / giảm, tới hai chữ số lẻ, giữ bằng số nguyên phần vạn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Percent(i64);
+
+impl Percent {
+    const LEAST: i64 = -100 * 100;
+    const MOST: i64 = 1_000 * 100;
+
+    fn parse(raw: &str) -> Option<Percent> {
+        let (sign, digits) = match raw.trim().strip_prefix('-') {
+            Some(digits) => (-1, digits),
+            None => (1, raw.trim()),
+        };
+        // `Ratio` đọc đúng từng chữ số, không qua số thực. Nó cũng nhận `8%` và `1/3`: không phải dạng của trường này.
+        let plain = digits.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.');
+        let value: Ratio = digits.parse().ok().filter(|_| plain)?;
+        let whole = (100 % value.denominator()) == 0;
+        let hundredths = value.numerator().checked_mul(100)? / value.denominator();
+        Some(sign * hundredths)
+            .filter(|value| whole && (Self::LEAST..=Self::MOST).contains(value))
+            .map(Percent)
+    }
+
+    /// Giá `before` sau khi tăng / giảm, làm tròn một lần tới bước của `rounding`.
+    fn of(self, before: Money, rounding: Rounding) -> Result<Money, MoneyError> {
+        before.times_ratio(Ratio::per_ten_thousand(100 * 100 + self.0)?, rounding)
+    }
 }
 
 pub(crate) struct PriceService {
@@ -150,7 +187,8 @@ impl PriceService {
             .iter()
             .filter_map(|price| {
                 let product = products.get(variants.get(&price.variant_id)?)?;
-                Some(Listed { product_org: product.org_id, price })
+                let tax_category = product.tax_category.as_deref();
+                Some(Listed { product_org: product.org_id, tax_category, price })
             })
             .collect();
         let place = chain.map_or(Place::OwnUnits, Place::Unit);
@@ -390,12 +428,34 @@ fn check(input: &NewPrices, selling: Currency) -> Result<Currency, Error> {
         // `prices::currency` gọi tên trường theo thân của sản phẩm.
         problem.field = "currency".to_owned();
     }
-    if input.tax_included.is_some_and(|given| !prices::chargeable(currency, given)) {
+    // Giá của một bảng giá chỉ người trong nhóm thấy, không phải giá niêm yết: chưa gồm thuế được, và chỉ áp dụng khi gồm thuế rồi vẫn thấp hơn
+    // giá mọi người (`priority::decide`).
+    let for_all = input.price_list_id.is_none();
+    if for_all && input.tax_included.is_some_and(|given| !prices::chargeable(currency, given)) {
         problems.push(FieldError::new(
             "tax_included",
             "required",
-            "must be `true`: a price in VND a buyer pays includes tax",
+            "must be `true`: a price in VND for every buyer includes tax; only that of a price list may leave it out",
         ));
+    }
+    let by_percent = input.items.iter().any(|item| item.change_percent.is_some());
+    for (field, given) in [
+        ("round_to_minor", input.round_to_minor.is_some()),
+        ("round_mode", input.round_mode.is_some()),
+    ] {
+        if given && !by_percent {
+            problems.push(FieldError::new(field, "not_allowed", "only goes with `change_percent`"));
+        }
+    }
+    if input.round_to_minor.is_some_and(|step| !(1..=AMOUNT_MAX).contains(&step)) {
+        problems.push(
+            FieldError::new(
+                "round_to_minor",
+                "range",
+                "must be 1 to {amount_max}, in the smallest unit of the currency",
+            )
+            .with_param("amount_max", AMOUNT_MAX),
+        );
     }
     if !(1..=ITEMS_MAX).contains(&input.items.len()) {
         problems.push(items_length("items"));
@@ -406,11 +466,23 @@ fn check(input: &NewPrices, selling: Currency) -> Result<Currency, Error> {
             let field = format!("items[{at}].variant_id");
             problems.push(FieldError::new(field, "duplicate", "lists the same id twice"));
         }
-        if item.amount_minor.is_some() == item.change_minor.is_some() {
+        let given = [
+            item.amount_minor.is_some(),
+            item.change_minor.is_some(),
+            item.change_percent.is_some(),
+        ];
+        if given.into_iter().filter(|given| *given).count() != 1 {
             problems.push(FieldError::new(
                 format!("items[{at}].amount_minor"),
                 "required",
-                "send either `amount_minor` or `change_minor`",
+                "send exactly one of `amount_minor`, `change_minor` and `change_percent`",
+            ));
+        }
+        if item.change_percent.as_deref().is_some_and(|raw| Percent::parse(raw).is_none()) {
+            problems.push(FieldError::new(
+                format!("items[{at}].change_percent"),
+                "invalid",
+                "must be a percentage from -100 to 1000 with at most two decimals, such as `-10` or `7.5`",
             ));
         }
         if item.amount_minor.is_some_and(|amount| !(0..=AMOUNT_MAX).contains(&amount)) {
@@ -539,6 +611,9 @@ fn targets<'a>(
     now: Timestamp,
 ) -> Result<Vec<Target<'a>>, Error> {
     let (mut problems, mut moved, mut targets) = (Vec::new(), Vec::new(), Vec::new());
+    let mode = input.round_mode.unwrap_or(RoundingMode::HalfUp);
+    let rounding =
+        Rounding::to_step(mode, input.round_to_minor.unwrap_or(1)).map_err(unexpected)?;
     for (at, item) in input.items.iter().enumerate() {
         let variant_id = item.variant_id;
         let product = variants.get(&variant_id).and_then(|id| products.get(id));
@@ -559,7 +634,7 @@ fn targets<'a>(
             && input.price_list_id.is_none()
             && input.starts_at.is_none()
             && input.ends_at.is_none()
-            && item.change_minor.is_none();
+            && item.amount_minor.is_some();
         if current.is_none() && !first_price {
             problems.push(
                 FieldError::new(
@@ -581,24 +656,51 @@ fn targets<'a>(
                 .with_param("amount_minor", before_minor.unwrap_or_default()),
             );
         }
-        let amount = match (item.amount_minor, item.change_minor) {
-            (Some(amount), _) => Some(amount),
-            (None, change) => {
-                before_minor.unwrap_or_default().checked_add(change.unwrap_or_default())
+        let before = Money::new(before_minor.unwrap_or_default(), currency);
+        let percent = item.change_percent.as_deref().and_then(Percent::parse);
+        // Tràn số thì cũng là quá trần.
+        let (field, amount) = match (item.amount_minor, percent) {
+            (Some(amount), _) => ("amount_minor", Ok(Money::new(amount, currency))),
+            (None, Some(percent)) => ("change_percent", percent.of(before, rounding)),
+            (None, None) => {
+                let change = Money::new(item.change_minor.unwrap_or_default(), currency);
+                ("change_minor", before.plus(change))
             }
         };
+        let amount = amount.ok().map(Money::minor);
         let Some(amount_minor) = amount.filter(|amount| (0..=AMOUNT_MAX).contains(amount)) else {
-            problems.push(out_of_range(format!("items[{at}].change_minor")));
+            problems.push(out_of_range(format!("items[{at}].{field}")));
             continue;
         };
+        // Bước lớn hơn giá thì làm tròn thành cho không. Muốn giá 0 thì gửi `amount_minor` 0 hay giảm 100%.
+        let free = percent.is_some_and(|percent| percent.0 == Percent::LEAST);
+        if percent.is_some() && amount_minor == 0 && !before.is_zero() && !free {
+            problems.push(FieldError::new(
+                format!("items[{at}].change_percent"),
+                "rounds_to_zero",
+                "the price would round to 0: use a smaller `round_to_minor`",
+            ));
+            continue;
+        }
         let included = |offer: Option<&Offer>| offer.map(|offer| offer.tax_included);
         let tax_included = input.tax_included.or(included(current)).unwrap_or(true);
-        // Cộng tiền vào giá chưa thuế mà ghi thành gồm thuế là đổi giá sai; giá của bảng khác cách gồm thuế với giá mọi người thì không so
-        // được nên không bao giờ áp dụng.
+        // Cộng tiền, phần trăm vào giá chưa thuế mà ghi thành gồm thuế là đổi giá sai.
+        let changed_from = item.amount_minor.is_none().then(|| included(current)).flatten();
+        // Giá của bảng khác cách gồm thuế với giá mọi người thì phải biết thuế của hàng mới so được; không thì nó không bao giờ áp dụng.
         let everyone = included(for_everyone(here, When::At(now), true));
-        let added_to = item.change_minor.and(included(current));
         let compared_with = input.price_list_id.and(everyone);
-        if [added_to, compared_with].into_iter().flatten().any(|one| one != tax_included) {
+        let taxed = Tax::on(currency, product.tax_category.as_deref(), now).is_some();
+        if compared_with.is_some_and(|one| one != tax_included) && !taxed && has_tax_table(currency)
+        {
+            problems.push(FieldError::new(
+                format!("items[{at}].variant_id"),
+                "no_tax_rate",
+                "its product needs a tax category with a rate (`tax_category`) to have a price without tax",
+            ));
+            continue;
+        }
+        let compared_with = compared_with.filter(|_| !taxed);
+        if [changed_from, compared_with].into_iter().flatten().any(|one| one != tax_included) {
             problems.push(FieldError::new(
                 format!("items[{at}].variant_id"),
                 "tax_mismatch",
@@ -702,6 +804,11 @@ async fn plans_by_id(transaction: &TenantTx, ids: &[Uuid]) -> Result<Vec<PricePl
         Some(missing) => Err(plan_not_found(*missing)),
         None => Ok(plans),
     }
+}
+
+/// Tiền tệ này có bảng thuế (`taxes.rs`), nên thiếu mức thuế là do nhãn của hàng.
+fn has_tax_table(currency: Currency) -> bool {
+    !prices::untaxed_allowed(currency)
 }
 
 fn plan_not_found(id: Uuid) -> Error {

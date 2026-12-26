@@ -118,15 +118,19 @@ pub(crate) fn ensure_options_enabled(
     refused.map_or(Ok(()), |locale| Err(shop.not_allowed(locale)))
 }
 
-/// Nhãn nhóm thuế: chữ gọn, không kiểm có thật (việc của module thuế). Trống là bỏ.
-pub(crate) fn tax_category(given: &str, problems: &mut Vec<FieldError>) -> Option<String> {
+/// Nhãn nhóm thuế viết đúng dạng; trống là bỏ. Có trong bảng thuế hay không: `taxes::check_known`.
+pub(crate) fn tax_category(
+    field: &'static str,
+    given: &str,
+    problems: &mut Vec<FieldError>,
+) -> Option<String> {
     let given = given.trim();
     let known =
         |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-');
     if given.len() > TAX_CATEGORY_MAX || !given.bytes().all(known) {
         problems.push(
             FieldError::new(
-                "tax_category",
+                field,
                 "format",
                 "must be at most {tax_category_max} lower-case letters a-z, digits, `.`, `_` or `-`",
             )
