@@ -184,7 +184,7 @@ const STEPS: [(&str, NotificationKind, MailTemplate); 5] = [
     ("orders.order_cancelled", CANCELLED, MAIL_CANCELLED),
 ];
 /// Mã lỗi của `notifications` khi khách này không có tài khoản đó.
-const NOBODY: &str = "notifications.recipient_unknown";
+pub(crate) const NOBODY: &str = "notifications.recipient_unknown";
 const SHORT_EVENT: &str = "orders.stock_short";
 const RETURN_EVENT: &str = "orders.return_changed";
 

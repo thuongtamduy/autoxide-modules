@@ -114,7 +114,7 @@ impl Notifier for Post {
         if let Recipient::User(user) = message.recipient
             && self.unknown.0.lock().unwrap().contains(&(tenant, user))
         {
-            return Err(Error::not_found("notifications.recipient_unknown", "No such user."));
+            return Err(Error::not_found(crate::notice::NOBODY, "No such user."));
         }
         self.inner.notify(tenant, message).await
     }
