@@ -47,7 +47,7 @@ fn quantities(lines: Vec<HoldLineRequest>) -> Vec<Quantity> {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateHoldRequest {
     /// Your own key of the order, at most 96 letters, digits, `-`, `_`, `.` and `:`. The same key with the same lines answers the hold that is
-    /// there and holds nothing more. Keys are shared by all units of the tenant: start yours with something of your shop.
+    /// there and holds nothing more. Each selling unit has keys of its own.
     #[schema(example = "pos-0041")]
     key: String,
     /// The unit that sells; omitted: your only unit.
@@ -88,7 +88,7 @@ pub(crate) struct KeepHoldRequest {
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReturnHoldRequest {
-    /// Your own key of this return: the same key with the same goods again changes nothing. Shared by all units, as the key of a hold.
+    /// Your own key of this return: the same key with the same goods again changes nothing. Each hold has return keys of its own.
     #[schema(example = "pos-0041-return-1")]
     key: String,
     /// Variants as in the `lines` of the hold: what a bundle contains, not the bundle.
@@ -131,8 +131,11 @@ pub(crate) struct HoldLineResponse {
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub(crate) struct HoldResponse {
     id: Uuid,
-    /// Who holds and for what: `api:<your key>`, or `<module>:<id>` for an order of this system.
-    #[schema(example = "api:pos-0041")]
+    /// Who holds: `api` when it was made here, else the module of this system, such as `orders`.
+    #[schema(example = "api")]
+    module: String,
+    /// The key it gave.
+    #[schema(example = "pos-0041")]
     key: String,
     /// The unit that sells.
     org_id: Uuid,
@@ -153,6 +156,7 @@ impl From<Hold> for HoldResponse {
         });
         HoldResponse {
             id: hold.id,
+            module: hold.module,
             key: hold.key,
             org_id: hold.org_id,
             status: hold.status.as_str().to_owned(),
@@ -168,7 +172,7 @@ impl From<Hold> for HoldResponse {
 pub(crate) struct HoldListQuery {
     /// `held`, `committed`, `released` or `expired`.
     status: Option<String>,
-    /// Exactly this key, prefix included: `api:pos-0041`.
+    /// Exactly this key, whoever holds.
     key: Option<String>,
 }
 

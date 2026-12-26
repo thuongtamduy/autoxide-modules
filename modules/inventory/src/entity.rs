@@ -170,6 +170,8 @@ pub(crate) struct Movement {
     pub reason: String,
     pub reference: Option<String>,
     pub note: Option<String>,
+    /// Phiếu hoàn: của lần giữ nào.
+    pub hold_id: Option<Uuid>,
     /// Khoá chống ghi hai lần của lệnh hoàn; `None`: phiếu do người lập (REST có `Idempotency-Key`).
     pub key: Option<String>,
     /// Lệnh hoàn đã xin gì (JSON), để biết lệnh gọi lại cùng khoá có đúng là lệnh cũ không.
@@ -196,10 +198,12 @@ pub(crate) struct Reservation {
     pub tenant_id: TenantKey,
     /// Nút bán hàng.
     pub org_id: Uuid,
-    /// `<module>:<id>`, duy nhất trong khách.
+    /// Khoá bên giữ đặt; duy nhất cùng `owner` và `space` (`keys.rs`).
     pub key: String,
-    /// Phần trước dấu `:` của khoá: ai được nhả và trừ.
+    /// Bên giữ, cũng là bên duy nhất được nhả và trừ: tên module, hay `api`.
     pub owner: String,
+    /// Chỗ đặt khoá: nút bán với `api`, rỗng (nil) với module.
+    pub space: Uuid,
     pub status: String,
     /// Thứ đã xin giữ, JSON đã sắp: gọi lại cùng khoá mà khác thứ này là lỗi.
     pub asked: String,

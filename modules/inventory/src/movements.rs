@@ -382,7 +382,7 @@ impl InventoryService {
         Ok(movement)
     }
 
-    /// Ghi phiếu và event của nó. `false`: khoá của phiếu đã có phiếu khác dùng, không ghi gì.
+    /// Ghi phiếu và event của nó.
     pub(crate) async fn record_movement(
         &self,
         transaction: &TenantTx,
@@ -390,7 +390,7 @@ impl InventoryService {
         who: &Who,
         movement: Movement,
         lines: usize,
-    ) -> Result<bool, Error> {
+    ) -> Result<(), Error> {
         let event = MovementPosted(MovementSnapshot {
             id: movement.id,
             org_id: movement.org_id,
@@ -400,14 +400,8 @@ impl InventoryService {
             lines: i64::try_from(lines).unwrap_or(i64::MAX),
         });
         let subject = Some(format!("inventory.movement:{}", movement.id));
-        // Phiếu không có khoá (`NULL`) thì không bao giờ trùng.
-        let target = [Movement::TENANT_ID.key(), Movement::KEY.key()];
-        let insert = transaction.insert(movement).on_conflict_do_nothing(target);
-        if insert.exec().await? == 0 {
-            return Ok(false);
-        }
-        self.outbox.record(transaction, tenant, who.actor, subject, &event).await?;
-        Ok(true)
+        transaction.insert(movement).exec().await?;
+        self.outbox.record(transaction, tenant, who.actor, subject, &event).await
     }
 
     /// Tồn đầu kỳ: như phiếu nhập, nhưng chỉ cho lô chưa có dòng sổ nào ở kho đó. Nhờ vậy nhập lại cùng một file không cộng hai lần.
@@ -476,6 +470,7 @@ pub(crate) fn movement(
         reason: input.reason.clone(),
         reference: input.reference.clone(),
         note: input.note.clone(),
+        hold_id: None,
         key: None,
         asked: None,
         created_by: who.user_id,

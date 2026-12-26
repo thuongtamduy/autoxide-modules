@@ -7,8 +7,16 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::time::{Duration, Timestamp};
 use autoxide_testkit::http::StatusCode;
 
+use self::kit::Storage;
 use super::*;
 use crate::api::{HoldStatus, ReturnRequest};
+use crate::entity::Warehouse;
+
+/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
+#[cfg(test)]
+mod kit {
+    pub(super) use autoxide_kernel::unstable::storage::Storage;
+}
 
 /// Chạy mọi việc cùng lúc trên nhiều luồng thật.
 async fn together<T: Send + 'static>(
@@ -32,7 +40,7 @@ fn holding(
     let (inventory, tenant, org) = (orders(app), app.default_tenant(), root(app));
     let clock = app.clock().clone();
     async move {
-        let mut request = HoldRequest::new(&key, org, &lines);
+        let mut request = HoldRequest::new(named(&key), org, &lines);
         request.until = until;
         clock.run(inventory.hold(&tenant, Actor::system(), request)).await
     }
@@ -111,7 +119,9 @@ async fn cung_khoa_goi_nhieu_lan() {
             // Trừ nhiều lần cùng lúc, rồi hoàn nhiều lần cùng một khoá: mỗi thứ đúng một lần.
             let commit = || {
                 let (inventory, tenant, key) = (orders(&app), tenant.clone(), key.clone());
-                async move { inventory.commit(&tenant, Actor::system(), &key).await.unwrap().status }
+                async move {
+                    inventory.commit(&tenant, Actor::system(), named(&key)).await.unwrap().status
+                }
             };
             let answers = together((0..6).map(|_| commit())).await;
             assert!(answers.iter().all(|status| *status == HoldStatus::Committed));
@@ -120,12 +130,15 @@ async fn cung_khoa_goi_nhieu_lan() {
                 let lines = [of(&pan, 2)];
                 async move {
                     let own = format!("{key}:back");
-                    let request = ReturnRequest::new(&own, &key, &lines);
+                    let request = ReturnRequest::new(&own, named(&key), &lines);
                     inventory.take_back(&tenant, Actor::system(), request).await.unwrap()
                 }
             };
             together((0..6).map(|_| back())).await;
-            assert_eq!(numbers(&app, &house, &pan).await, (50 - i64::from(round + 1), 0, 50 - i64::from(round + 1)));
+            assert_eq!(
+                numbers(&app, &house, &pan).await,
+                (50 - i64::from(round + 1), 0, 50 - i64::from(round + 1))
+            );
         }
         audit(&app).await;
     })
@@ -142,12 +155,12 @@ async fn hoan_khong_qua_so_da_xuat() {
         let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
         post(&app, receipt(&house, &pan, 5)).await;
         hold(&app, "orders:1", &[of(&pan, 5)]).await;
-        orders(&app).commit(&tenant, Actor::system(), "orders:1").await.unwrap();
+        orders(&app).commit(&tenant, Actor::system(), named("orders:1")).await.unwrap();
         let works = (0..8).map(|n| {
             let (inventory, tenant, lines) = (orders(&app), tenant.clone(), [of(&pan, 2)]);
             async move {
                 let key = format!("orders:1:{n}");
-                let request = ReturnRequest::new(&key, "orders:1", &lines);
+                let request = ReturnRequest::new(&key, named("orders:1"), &lines);
                 inventory.take_back(&tenant, Actor::system(), request).await.is_ok()
             }
         });
@@ -229,7 +242,7 @@ async fn nha_het_han_va_tru_cung_luc() {
                 let clock = app.clock().clone();
                 async move {
                     let key = format!("orders:{round}-{n}");
-                    clock.run(inventory.commit(&tenant, Actor::system(), &key)).await
+                    clock.run(inventory.commit(&tenant, Actor::system(), named(&key))).await
                 }
             });
             let commits: Vec<_> = commits.map(tokio::spawn).collect();
@@ -324,7 +337,7 @@ async fn dong_dau_tien_va_ma_kho() {
     .unwrap();
 }
 
-/// Hai lần giữ khác nhau hoàn cùng lúc bằng một khoá: một bên được, bên kia biết khoá đã dùng, không phải lỗi database.
+/// Nhiều lần giữ khác nhau hoàn cùng lúc bằng một khoá: khoá hoàn là riêng của từng lần giữ, nên không lần nào mất.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mot_khoa_hoan_hai_lan_giu() {
     TestDatabase::run(async |test| {
@@ -336,23 +349,104 @@ async fn mot_khoa_hoan_hai_lan_giu() {
             for n in 0..4 {
                 let key = format!("orders:{round}-{n}");
                 hold(&app, &key, &[of(&pan, 1)]).await;
-                orders(&app).commit(&tenant, Actor::system(), &key).await.unwrap();
+                orders(&app).commit(&tenant, Actor::system(), named(&key)).await.unwrap();
             }
             let works = (0..4).map(|n| {
                 let (inventory, tenant, lines) = (orders(&app), tenant.clone(), [of(&pan, 1)]);
                 async move {
                     let (key, hold) = (format!("returns:{round}"), format!("orders:{round}-{n}"));
-                    let request = ReturnRequest::new(&key, &hold, &lines);
+                    let request = ReturnRequest::new(&key, named(&hold), &lines);
                     let answer = inventory.take_back(&tenant, Actor::system(), request).await;
                     answer.map_or_else(|error| error.code().to_owned(), |_| "ok".to_owned())
                 }
             });
-            let mut answers = together(works).await;
-            answers.sort();
-            let reused = "inventory.return_key_reused";
-            assert_eq!(answers, [reused, reused, reused, "ok"]);
+            assert_eq!(together(works).await, ["ok"; 4]);
         }
-        assert_eq!(numbers(&app, &house, &pan).await.0, 8);
+        assert_eq!(numbers(&app, &house, &pan).await.0, 20);
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Quản lý thu hẹp phạm vi phục vụ của kho ĐÚNG LÚC một nơi bán khác đang giữ hàng ở đó: lệnh giữ chờ khoá kho xong phải xét lại, không lấy hàng của
+/// kho vừa thôi phục vụ mình.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn thu_hep_pham_vi_dung_luc_giu() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let tree = Tree::planned().plant(&tenant).await;
+        let pan = goods(&app, "CHAO").await;
+        for (round, change) in ["own_unit", "units_below"].into_iter().enumerate() {
+            let more = json!({"org_id": tree.b.as_uuid(), "serves": "everyone"});
+            let house = warehouse(&app, &format!("B{round}"), more).await;
+            post(&app, receipt(&house, &pan, 5)).await;
+            let admin = tenant.db().begin_write().await.unwrap();
+            let update = admin.update::<Warehouse>().set(Warehouse::SERVES, change.to_owned());
+            update.filter(Warehouse::ID.eq(uuid(&house))).exec().await.unwrap();
+            // Nơi bán ở nhánh A: lúc hỏi, kho B còn ghi là phục vụ mọi nơi.
+            let (inventory, shop, lines) = (orders(&app), tenant.clone(), [of(&pan, 1)]);
+            let holding = tokio::spawn(async move {
+                let id = format!("late-{round}");
+                let request = HoldRequest::new(HoldKey::new("orders", &id), tree.a, &lines);
+                inventory.hold(&shop, Actor::system(), request).await
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            admin.commit().await.unwrap();
+            let answer = holding.await.unwrap().unwrap();
+            assert!(matches!(answer, Held::Short(_)), "{change}: {answer:?}");
+            assert_eq!(numbers(&app, &house, &pan).await, (5, 0, 5));
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// File nhập khoá dòng tồn theo thứ tự ID, không theo thứ tự dòng trong file: đang chờ dòng đầu thì chưa giữ dòng nào khác, nên không chờ vòng tròn với
+/// lệnh giữ nhiều món.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nhap_file_khoa_theo_thu_tu() {
+    TestDatabase::run(async |test| {
+        let storage: Arc<dyn Storage> = Arc::new(autoxide_testkit::MemoryStorage::new());
+        let app =
+            builder(test).publish_users().provide::<dyn Storage>(storage).build().await.unwrap();
+        let app = Arc::new(app);
+        let house = warehouse(&app, "K1", json!({})).await;
+        let mut csv = String::new();
+        for n in 0..6 {
+            let pan = goods(&app, &format!("CHAO-{n}")).await;
+            post(&app, receipt(&house, &pan, 9)).await;
+            csv = format!("K1,CHAO-{n},7\n{csv}");
+        }
+        let uri = "/api/v1/kernel/imports?importer=inventory.stock_count&dry_run=false";
+        let csv = format!("warehouse,sku,counted\n{csv}");
+        let made = app.post(uri).token("ada").bytes(csv.into_bytes()).send().await.unwrap();
+        assert_eq!(made.status_code(), StatusCode::CREATED, "{}", made.text());
+
+        let tenant = app.default_tenant();
+        let stocks = tenant.db().read_latest().find::<Stock>().order_asc(Stock::ID).all().await;
+        let ids: Vec<Uuid> = stocks.unwrap().into_iter().map(|stock| stock.id).collect();
+        let shop = tenant.db().begin_write().await.unwrap();
+        let lock = async |id: Uuid| {
+            shop.find::<Stock>().filter(Stock::ID.eq(id)).for_update().one().await.unwrap().unwrap()
+        };
+        lock(ids[0]).await;
+        let working = app.clone();
+        let importing = tokio::spawn(async move { drain(&working).await });
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        // Ngắn hơn thời gian PostgreSQL chờ rồi mới phát hiện deadlock (1 giây): chờ ở đây là file nhập đã giữ dòng sau trước dòng đầu.
+        for id in &ids[1..] {
+            let free = tokio::time::timeout(std::time::Duration::from_millis(400), lock(*id));
+            free.await.expect("file nhập đang giữ dòng này trong lúc chờ dòng đầu");
+        }
+        shop.commit().await.unwrap();
+        importing.await.unwrap();
+        let read = tenant.db().read_latest();
+        for stock in read.find::<Stock>().all().await.unwrap() {
+            assert_eq!(stock.on_hand, 7);
+        }
         audit(&app).await;
     })
     .await

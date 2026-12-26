@@ -186,13 +186,16 @@ async fn khong_lay_nham_hang_cua_don() {
         assert_eq!(numbers(&app, &house, &pan).await, (3, 4, -1));
         // Đơn giờ thiếu hàng: trừ thì báo, không cho số âm.
         let error = orders(&app)
-            .commit(&app.default_tenant(), Actor::system(), "orders:1")
+            .commit(&app.default_tenant(), Actor::system(), named("orders:1"))
             .await
             .unwrap_err();
         assert_eq!(error.code(), "inventory.goods_not_here");
         assert_eq!(numbers(&app, &house, &pan).await, (3, 4, -1));
         post(&app, receipt(&house, &pan, 1)).await;
-        orders(&app).commit(&app.default_tenant(), Actor::system(), "orders:1").await.unwrap();
+        orders(&app)
+            .commit(&app.default_tenant(), Actor::system(), named("orders:1"))
+            .await
+            .unwrap();
         assert_eq!(numbers(&app, &house, &pan).await, (0, 0, 0));
         audit(&app).await;
     })

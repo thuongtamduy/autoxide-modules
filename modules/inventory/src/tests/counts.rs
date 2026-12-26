@@ -56,7 +56,10 @@ async fn chenh_lech_tinh_theo_luc_dem() {
             ok(&app, "ada", "PUT", &format!("{own}/lines"), counted(&[(&pan, 9), (&pot, 2)])).await;
         // Bán 3 cái và nhập 5 cái giữa lúc đếm và lúc chốt.
         hold(&app, "orders:1", &[of(&pan, 3)]).await;
-        orders(&app).commit(&app.default_tenant(), Actor::system(), "orders:1").await.unwrap();
+        orders(&app)
+            .commit(&app.default_tenant(), Actor::system(), named("orders:1"))
+            .await
+            .unwrap();
         post(&app, receipt(&house, &pan, 5)).await;
         let (_, page) =
             call(&app, "ada", "GET", &format!("/inventory{own}/lines?order=asc"), "*", None).await;
@@ -231,7 +234,7 @@ async fn lo_rong_va_nham_lo() {
         let lines = format!("{own}/lines");
         let answer = refused(&app, "ada", "PUT", &lines, counted(&[(&milk, 7)]), (422, "validation_failed")).await;
         assert_eq!(problems(&answer), ["lines.0.lot:required"]);
-        orders(&app).release(&app.default_tenant(), Actor::system(), "orders:early").await.unwrap();
+        orders(&app).release(&app.default_tenant(), Actor::system(), named("orders:early")).await.unwrap();
 
         post(&app, lot_receipt(&house, &milk, 10, "L1", "2099-01-01")).await;
         hold(&app, "orders:1", &[of(&milk, 8)]).await;

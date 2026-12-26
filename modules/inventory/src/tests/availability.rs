@@ -61,7 +61,7 @@ async fn kho_phuc_vu_noi_nao() {
 
         // Nút bị khoá: kho của nó thôi bán, thứ đã giữ vẫn giao được.
         let lines = [of(&pan, 1000)];
-        let request = HoldRequest::new("orders:1", tree.a, &lines);
+        let request = HoldRequest::new(named("orders:1"), tree.a, &lines);
         let held =
             orders(&app).hold(&app.default_tenant(), Actor::system(), request).await.unwrap();
         assert!(matches!(held, Held::Held(_)));
@@ -72,7 +72,10 @@ async fn kho_phuc_vu_noi_nao() {
         let query = StockQuery::new(tree.a, &ids);
         let found = orders(&app).availability(&app.default_tenant(), query).await.unwrap();
         assert_eq!(found[0].available, 101);
-        orders(&app).commit(&app.default_tenant(), Actor::system(), "orders:1").await.unwrap();
+        orders(&app)
+            .commit(&app.default_tenant(), Actor::system(), named("orders:1"))
+            .await
+            .unwrap();
         audit(&app).await;
     })
     .await

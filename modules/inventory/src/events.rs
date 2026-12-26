@@ -166,7 +166,9 @@ pub(crate) struct HoldSnapshot {
     pub id: Uuid,
     /// The unit that sells.
     pub org_id: Uuid,
-    /// The key the holding module gave, such as `orders:<id>`.
+    /// The module that holds, such as `orders`; `api` when it was made over REST or MCP.
+    pub module: String,
+    /// The key it gave.
     pub key: String,
     /// `held`, `committed`, `released` or `expired`.
     pub status: String,
@@ -177,6 +179,7 @@ impl HoldSnapshot {
         HoldSnapshot {
             id: row.id,
             org_id: row.org_id,
+            module: row.owner.clone(),
             key: row.key.clone(),
             status: row.status.clone(),
         }

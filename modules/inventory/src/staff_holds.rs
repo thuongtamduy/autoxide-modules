@@ -1,6 +1,6 @@
 //! Giữ hàng qua REST và MCP: cho quầy, hay cho hệ thống bán hàng bên ngoài gọi bằng API key. Cùng lệnh với `holds.rs`, thêm phần kiểm quyền ở nút bán.
 //!
-//! Khoá của những lần giữ này mang tiền tố [`OWNER`]. Lần giữ của module khác (`orders:…`) chỉ XEM được ở đây: nhả hay trừ nó sau lưng module đó
+//! Bên giữ của những lần này là [`REST`], khoá theo từng nút bán (`keys.rs`). Lần giữ của module khác (`orders`) chỉ XEM được ở đây: nhả hay trừ nó sau lưng module đó
 //! thì đơn và kho nói hai điều khác nhau.
 
 use autoxide_kernel::access::Principal;
@@ -12,15 +12,14 @@ use autoxide_kernel::time::Timestamp;
 use modules_common::scope;
 use uuid::Uuid;
 
-use crate::api::{Hold, HoldRequest, Quantity, ReturnRequest, Shortage};
+use crate::api::{Hold, HoldKey, HoldRequest, Quantity, ReturnRequest, Shortage};
 use crate::book::Who;
 use crate::entity::Reservation;
 use crate::errors::{hold_not_found, not_enough};
+use crate::keys::{Key, REST};
 use crate::permissions::{INVENTORY_READ, INVENTORY_WRITE};
 use crate::provided::{one, with_lines};
 use crate::service::{InventoryService, UNIT};
-
-pub(crate) const OWNER: &str = "api";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StaffHold {
@@ -43,19 +42,6 @@ pub(crate) struct StaffReturn {
 pub(crate) struct HoldFilter {
     pub status: Option<String>,
     pub key: Option<String>,
-}
-
-/// Khoá người gọi đặt, thành khoá trong bảng.
-fn own_key(raw: &str) -> Result<String, Error> {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return Err(Error::validation(vec![FieldError::new(
-            "key",
-            "required",
-            "must not be empty",
-        )]));
-    }
-    Ok(format!("{OWNER}:{raw}"))
 }
 
 fn short(missing: &[Shortage]) -> Error {
@@ -122,20 +108,20 @@ impl InventoryService {
         tenant: &TenantContext,
         principal: &Principal,
         id: Uuid,
-    ) -> Result<String, Error> {
+    ) -> Result<Key, Error> {
         let read = tenant.db().read_latest();
         let find = read.find::<Reservation>().filter(Reservation::ID.eq(id));
         let row = find.one().await?.ok_or_else(hold_not_found)?;
         // Nút của lần giữ và chủ của khoá không bao giờ đổi, nên kiểm trước transaction là đủ.
         UNIT.require_at(principal, &read, &INVENTORY_WRITE, row.org_id, hold_not_found).await?;
-        if row.owner != OWNER {
+        if row.owner != REST {
             return Err(Error::conflict(
                 "inventory.hold_owned",
                 "This hold belongs to `{owner}`: change it there, not here.",
             )
             .with_param("owner", &row.owner));
         }
-        Ok(row.key)
+        Ok(Key::of(&row))
     }
 
     pub(crate) async fn create_staff_hold(
@@ -144,7 +130,6 @@ impl InventoryService {
         principal: &Principal,
         input: StaffHold,
     ) -> Result<Hold, Error> {
-        let key = own_key(&input.key)?;
         let read = tenant.db().read_latest();
         let org_id = match input.org_id {
             Some(org_id) => OrgId::from_uuid(org_id),
@@ -152,11 +137,14 @@ impl InventoryService {
         };
         let target = scope::target(org_id.as_uuid());
         principal.require_write_at_unlocked(&read, &INVENTORY_WRITE, target).await?;
-        let mut request = HoldRequest::new(&key, org_id, &input.lines);
+        // Sau khi kiểm quyền ở nút đó: khoá chỉ có nghĩa trong nút.
+        let key = Key::of_unit(org_id.as_uuid(), &input.key)?;
+        let named = HoldKey::new(REST, &key.key);
+        let mut request = HoldRequest::new(named, org_id, &input.lines);
         request.until = input.until;
         request.warehouse_id = input.warehouse_id;
         request.split = input.split;
-        match self.hold_goods(tenant, &Who::of(principal), request).await? {
+        match self.hold_goods(tenant, &Who::of(principal), &key, request).await? {
             Ok(row) => one(tenant, row).await,
             Err(missing) => Err(short(&missing)),
         }
@@ -200,8 +188,7 @@ impl InventoryService {
         id: Uuid,
         input: StaffReturn,
     ) -> Result<Hold, Error> {
-        let hold_key = self.own_hold(tenant, principal, id).await?;
-        let key = own_key(&input.key)?;
+        let hold = self.own_hold(tenant, principal, id).await?;
         if let Some(warehouse_id) = input.warehouse_id {
             // Kho khác với kho đã xuất: phải ghi được vào chính kho đó.
             let house = self.house_to_read(tenant, principal, warehouse_id).await?;
@@ -209,8 +196,9 @@ impl InventoryService {
             let read = tenant.db().read_latest();
             principal.require_write_at_unlocked(&read, &INVENTORY_WRITE, target).await?;
         }
-        let mut request = ReturnRequest::new(&key, &hold_key, &input.lines);
+        let mut request =
+            ReturnRequest::new(input.key.trim(), HoldKey::new(REST, &hold.key), &input.lines);
         request.warehouse_id = input.warehouse_id;
-        one(tenant, self.take_back_goods(tenant, &Who::of(principal), request).await?).await
+        one(tenant, self.take_back_goods(tenant, &Who::of(principal), &hold, request).await?).await
     }
 }

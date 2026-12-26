@@ -95,8 +95,12 @@ const UNIQUE: &[(&str, &str, &[&str])] = &[
     ("inventory_stock", "inventory_stock_unique", &["tenant_id", "warehouse_id", "variant_id"]),
     ("inventory_lot", "inventory_lot_unique", &["tenant_id", "stock_id", "code", "promise"]),
     ("inventory_entry", "inventory_entry_sequence_unique", &["tenant_id", "stock_id", "sequence"]),
-    ("inventory_movement", "inventory_movement_key_unique", &["tenant_id", "key"]),
-    ("inventory_reservation", "inventory_reservation_key_unique", &["tenant_id", "key"]),
+    ("inventory_movement", "inventory_movement_key_unique", &["tenant_id", "hold_id", "key"]),
+    (
+        "inventory_reservation",
+        "inventory_reservation_key_unique",
+        &["tenant_id", "key", "owner", "space"],
+    ),
     (
         "inventory_count_line",
         "inventory_count_line_unique",
@@ -247,6 +251,7 @@ fn movement() -> Table {
             .column(schema::string_len("reason", 32))
             .column(schema::string_len_null("reference", 100))
             .column(schema::string_len_null("note", 500))
+            .column(schema::uuid_null("hold_id"))
             .column(schema::string_len_null("key", 100))
             .column(schema::text_null("asked")),
     )
@@ -260,6 +265,7 @@ fn reservation() -> Table {
             .column(schema::uuid("org_id"))
             .column(schema::string_len("key", 100))
             .column(schema::string_len("owner", 40))
+            .column(schema::uuid("space"))
             .column(schema::string_len("status", 16))
             .column(schema::text("asked"))
             .column(schema::timestamp_with_time_zone_null("expires_at")),

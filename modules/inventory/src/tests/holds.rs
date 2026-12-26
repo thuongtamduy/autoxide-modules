@@ -40,39 +40,38 @@ async fn goi_lai_cung_khoa_khong_giu_hai_lan() {
         assert_eq!(again, first);
         assert_eq!(numbers(&app, &house, &pan).await, (10, 3, 7));
         let other = [of(&pan, 4)];
-        let request = HoldRequest::new("orders:1", root(&app), &other);
+        let request = HoldRequest::new(named("orders:1"), root(&app), &other);
         let error = orders(&app).hold(&tenant, system(), request).await.unwrap_err();
         assert_eq!(error.code(), "inventory.hold_key_reused");
 
-        let gone = orders(&app).commit(&tenant, system(), "orders:1").await.unwrap();
+        let gone = orders(&app).commit(&tenant, system(), named("orders:1")).await.unwrap();
         assert_eq!(gone.status, HoldStatus::Committed);
-        assert_eq!(orders(&app).commit(&tenant, system(), "orders:1").await.unwrap(), gone);
+        assert_eq!(orders(&app).commit(&tenant, system(), named("orders:1")).await.unwrap(), gone);
         assert_eq!(numbers(&app, &house, &pan).await, (7, 0, 7));
         // Lệnh giữ tới muộn sau khi đã trừ: nói lại chuyện đã xong, không giữ thêm.
         assert_eq!(hold(&app, "orders:1", &[of(&pan, 3)]).await.status, HoldStatus::Committed);
-        let error = orders(&app).release(&tenant, system(), "orders:1").await.unwrap_err();
+        let error = orders(&app).release(&tenant, system(), named("orders:1")).await.unwrap_err();
         assert_eq!(error.code(), "inventory.hold_committed");
 
         hold(&app, "orders:2", &[of(&pan, 5)]).await;
         for _ in 0..2 {
-            let let_go = orders(&app).release(&tenant, system(), "orders:2").await.unwrap();
+            let let_go = orders(&app).release(&tenant, system(), named("orders:2")).await.unwrap();
             assert_eq!(let_go.status, HoldStatus::Released);
         }
-        let error = orders(&app).commit(&tenant, system(), "orders:2").await.unwrap_err();
+        let error = orders(&app).commit(&tenant, system(), named("orders:2")).await.unwrap_err();
         assert_eq!(error.code(), "inventory.hold_closed");
         // Giữ lại bằng khoá đã nhả: lỗi, không phải "đã giữ".
         let lines = [of(&pan, 5)];
-        let request = HoldRequest::new("orders:2", root(&app), &lines);
+        let request = HoldRequest::new(named("orders:2"), root(&app), &lines);
         let error = orders(&app).hold(&tenant, system(), request).await.unwrap_err();
         assert_eq!(error.code(), "inventory.hold_closed");
         assert_eq!(numbers(&app, &house, &pan).await, (7, 0, 7));
-        let error = orders(&app).commit(&tenant, system(), "orders:3").await.unwrap_err();
+        let error = orders(&app).commit(&tenant, system(), named("orders:3")).await.unwrap_err();
         assert_eq!(error.code(), "inventory.hold_not_found");
-        assert_eq!(orders(&app).find_hold(&tenant, "orders:3").await.unwrap(), None);
-        for key in ["orders", "orders:", ":1", "orders:a b", &format!("orders:{}", "x".repeat(100))]
-        {
+        assert_eq!(orders(&app).find_hold(&tenant, named("orders:3")).await.unwrap(), None);
+        for key in ["orders:", "orders:a b", &format!("orders:{}", "x".repeat(94))] {
             let lines = [of(&pan, 1)];
-            let request = HoldRequest::new(key, root(&app), &lines);
+            let request = HoldRequest::new(named(key), root(&app), &lines);
             let error = orders(&app).hold(&tenant, system(), request).await.unwrap_err();
             assert_eq!(error.code(), "validation_failed", "{key}");
         }
@@ -103,7 +102,7 @@ async fn chon_kho() {
         assert_eq!(places(&hold(&app, "orders:2", &[of(&pan, 1), of(&lid, 1)]).await), [(far_id, 1), (far_id, 1)]);
         // Còn 4 ở gần, 4 ở xa.
         let lines = [of(&pan, 6)];
-        let whole = HoldRequest::new("orders:3", root(&app), &lines).in_one_piece();
+        let whole = HoldRequest::new(named("orders:3"), root(&app), &lines).in_one_piece();
         let short = try_hold(&app, whole).await.unwrap_err();
         assert_eq!((short[0].requested, short[0].available), (6, 4));
         let split = hold(&app, "orders:3", &lines).await;
@@ -112,14 +111,14 @@ async fn chon_kho() {
         assert_eq!(places(&split), expected);
         // Chỉ một kho; kho đang tắt thì như không có.
         let lines = [of(&pan, 2)];
-        let only = HoldRequest::new("orders:4", root(&app), &lines);
+        let only = HoldRequest::new(named("orders:4"), root(&app), &lines);
         assert_eq!(places(&try_hold(&app, only.from_warehouse(far_id)).await.unwrap()), [(far_id, 2)]);
-        let closed = HoldRequest::new("orders:5", root(&app), &lines).from_warehouse(uuid(&off));
+        let closed = HoldRequest::new(named("orders:5"), root(&app), &lines).from_warehouse(uuid(&off));
         let error = orders(&app).hold(&app.default_tenant(), system(), closed).await.unwrap_err();
         assert_eq!(error.code(), "inventory.warehouse_not_found");
         // Hết: không giữ gì, kể cả thứ còn.
         let lines = [of(&pan, 1), of(&lid, 1)];
-        let short = try_hold(&app, HoldRequest::new("orders:6", root(&app), &lines)).await.unwrap_err();
+        let short = try_hold(&app, HoldRequest::new(named("orders:6"), root(&app), &lines)).await.unwrap_err();
         assert_eq!((short.len(), short[0].variant_id), (1, uuid(&pan)));
         assert_eq!(numbers(&app, &far, &lid).await, (2, 1, 1));
         audit(&app).await;
@@ -145,7 +144,7 @@ async fn combo_va_dich_vu() {
         let (product, set) = make("bundle").await;
         let (_, care) = make("service").await;
         let lines = [of(&set, 1)];
-        let request = HoldRequest::new("orders:0", root(&app), &lines);
+        let request = HoldRequest::new(named("orders:0"), root(&app), &lines);
         let error = orders(&app).hold(&app.default_tenant(), system(), request).await.unwrap_err();
         assert_eq!(error.code(), "inventory.bundle_empty");
         let uri = format!("/catalog/products/{product}/variants/{set}/components");
@@ -158,7 +157,7 @@ async fn combo_va_dich_vu() {
         assert_eq!(numbers(&app, &house, &lid).await, (3, 2, 1));
         let service = hold(&app, "orders:2", &[of(&care, 7)]).await;
         assert_eq!(service.lines, []);
-        orders(&app).commit(&app.default_tenant(), system(), "orders:2").await.unwrap();
+        orders(&app).commit(&app.default_tenant(), system(), named("orders:2")).await.unwrap();
         audit(&app).await;
     })
     .await
@@ -177,14 +176,14 @@ async fn dat_truoc() {
         let early = hold(&app, "orders:1", &[of(&milk, 4)]).await;
         assert_eq!((early.lines[0].lot.clone(), early.lines[0].quantity), (None, 4));
         assert_eq!(numbers(&app, &house, &milk).await, (0, 4, -4));
-        let error = orders(&app).commit(&tenant, system(), "orders:1").await.unwrap_err();
+        let error = orders(&app).commit(&tenant, system(), named("orders:1")).await.unwrap_err();
         assert_eq!(error.code(), "inventory.goods_not_here");
         post(&app, lot_receipt(&house, &milk, 6, "MOI", "2099-01-01")).await;
         assert_eq!(numbers(&app, &house, &milk).await, (6, 4, 2));
         // Hàng về thuộc về đơn đặt trước: người khác chỉ giữ thêm được 2 từ hàng có thật, phần còn lại lại là đặt trước.
         hold(&app, "orders:2", &[of(&milk, 3)]).await;
         assert_eq!(numbers(&app, &house, &milk).await, (6, 7, -1));
-        let gone = orders(&app).commit(&tenant, system(), "orders:1").await.unwrap();
+        let gone = orders(&app).commit(&tenant, system(), named("orders:1")).await.unwrap();
         assert_eq!((gone.lines[0].lot.as_deref(), gone.lines[0].quantity), (Some("MOI"), 4));
         assert_eq!(numbers(&app, &house, &milk).await, (2, 3, -1));
 
@@ -192,8 +191,9 @@ async fn dat_truoc() {
         let uri = format!("/warehouses/{house}/stock/{milk}/settings");
         ok(&app, "ada", "PUT", &uri, Some(json!({"allow_backorder": false}))).await;
         let lines = [of(&milk, 1)];
-        let short =
-            try_hold(&app, HoldRequest::new("orders:3", root(&app), &lines)).await.unwrap_err();
+        let short = try_hold(&app, HoldRequest::new(named("orders:3"), root(&app), &lines))
+            .await
+            .unwrap_err();
         assert_eq!(short[0].available, 0);
         audit(&app).await;
     })
@@ -220,10 +220,10 @@ async fn lo_het_han_trong_luc_giu() {
         app.clock().set(Timestamp::parse_rfc3339("2026-06-02T17:00:00Z").unwrap());
         assert_eq!(numbers(&app, &house, &milk).await, (7, 5, -1));
         // Người tới trước lấy được 2 còn tự do của lô mới, thiếu 1: không lấy vào phần của đơn 2.
-        let error = orders(&app).commit(&tenant, system(), "orders:1").await.unwrap_err();
+        let error = orders(&app).commit(&tenant, system(), named("orders:1")).await.unwrap_err();
         assert_eq!(error.code(), "inventory.goods_not_here");
         post(&app, lot_receipt(&house, &milk, 1, "MOI", "2026-12-01")).await;
-        let gone = orders(&app).commit(&tenant, system(), "orders:1").await.unwrap();
+        let gone = orders(&app).commit(&tenant, system(), named("orders:1")).await.unwrap();
         assert_eq!(
             (gone.lines.len(), gone.lines[0].lot.as_deref(), gone.lines[0].quantity),
             (1, Some("MOI"), 3)
@@ -247,23 +247,24 @@ async fn hang_hoan_ve_dung_lo() {
         post(&app, lot_receipt(&house, &milk, 5, "B", "2099-01-01")).await;
         hold(&app, "orders:1", &[of(&milk, 4)]).await;
         let one = [of(&milk, 1)];
-        let early = ReturnRequest::new("orders:1:back", "orders:1", &one);
+        let early = ReturnRequest::new("orders:1:back", named("orders:1"), &one);
         let error = orders(&app).take_back(&tenant, system(), early).await.unwrap_err();
         assert_eq!(error.code(), "inventory.hold_not_committed");
-        orders(&app).commit(&tenant, system(), "orders:1").await.unwrap();
+        orders(&app).commit(&tenant, system(), named("orders:1")).await.unwrap();
         let three = [of(&milk, 3)];
         for _ in 0..2 {
-            let request = ReturnRequest::new("orders:1:r1", "orders:1", &three);
+            let request = ReturnRequest::new("orders:1:r1", named("orders:1"), &three);
             let hold = orders(&app).take_back(&tenant, system(), request).await.unwrap();
             assert_eq!(hold.lines.iter().map(|line| line.returned).sum::<i64>(), 3);
         }
         assert_eq!(numbers(&app, &house, &milk).await, (6, 0, 6));
         let two = [of(&milk, 2)];
-        let much = ReturnRequest::new("orders:1:r2", "orders:1", &two);
+        let much = ReturnRequest::new("orders:1:r2", named("orders:1"), &two);
         let error = orders(&app).take_back(&tenant, system(), much).await.unwrap_err();
         assert_eq!(error.code(), "inventory.returned_too_much");
         // Trả ở cửa hàng khác nơi đã xuất: vào đúng lô, ở kho đó.
-        let there = ReturnRequest::new("orders:1:r3", "orders:1", &one).into_warehouse(uuid(&shop));
+        let there =
+            ReturnRequest::new("orders:1:r3", named("orders:1"), &one).into_warehouse(uuid(&shop));
         orders(&app).take_back(&tenant, system(), there).await.unwrap();
         assert_eq!(numbers(&app, &shop, &milk).await, (1, 0, 1));
         let (_, page) =
@@ -294,11 +295,11 @@ async fn het_han_giu() {
             [("orders:1", 1, 15), ("orders:2", 2, 15), ("orders:3", 3, 15), ("orders:4", 4, 45)]
         {
             let lines = [of(&pan, wanted)];
-            let request = HoldRequest::new(key, root(&app), &lines).until(minutes(until));
+            let request = HoldRequest::new(named(key), root(&app), &lines).until(minutes(until));
             try_hold(&app, request).await.unwrap();
         }
         let past = [of(&pan, 1)];
-        let request = HoldRequest::new("orders:5", root(&app), &past).until(start);
+        let request = HoldRequest::new(named("orders:5"), root(&app), &past).until(start);
         assert_eq!(
             orders(&app).hold(&tenant, system(), request).await.unwrap_err().code(),
             "validation_failed"
@@ -306,20 +307,22 @@ async fn het_han_giu() {
         drain(&app).await;
         assert_eq!(numbers(&app, &house, &pan).await, (10, 10, 0));
         // Đơn 2 vừa trả tiền: giữ tới khi giao.
-        orders(&app).keep(&tenant, system(), "orders:2", None).await.unwrap();
+        orders(&app).keep(&tenant, system(), named("orders:2"), None).await.unwrap();
         app.clock().set(minutes(16));
         // Đơn 3 trả tiền muộn vài giây, trước lượt nhả: hàng vẫn đang giữ cho nó.
-        orders(&app).commit(&tenant, system(), "orders:3").await.unwrap();
+        orders(&app).commit(&tenant, system(), named("orders:3")).await.unwrap();
         drain(&app).await;
-        let status =
-            async |key: &str| orders(&app).find_hold(&tenant, key).await.unwrap().unwrap().status;
+        let status = async |key: &str| {
+            orders(&app).find_hold(&tenant, named(key)).await.unwrap().unwrap().status
+        };
         assert_eq!(status("orders:1").await, HoldStatus::Expired);
         assert_eq!(
             (status("orders:2").await, status("orders:4").await),
             (HoldStatus::Held, HoldStatus::Held)
         );
         assert_eq!(numbers(&app, &house, &pan).await, (7, 6, 1));
-        let error = orders(&app).keep(&tenant, system(), "orders:1", None).await.unwrap_err();
+        let error =
+            orders(&app).keep(&tenant, system(), named("orders:1"), None).await.unwrap_err();
         assert_eq!(error.code(), "inventory.hold_closed");
         // Lượt kế tiếp tự có.
         app.clock().set(minutes(46));
@@ -341,7 +344,7 @@ async fn giu_qua_rest() {
         post(&app, receipt(&house, &pan, 3)).await;
         let body = |key: &str, quantity: i64| Some(json!({"key": key, "org_id": root(&app).as_uuid(), "lines": [{"variant_id": pan, "quantity": quantity}]}));
         let made = ok(&app, "kim", "POST", "/holds", body("pos-1", 2)).await;
-        assert_eq!((&made["key"], &made["status"]), (&json!("api:pos-1"), &json!("held")));
+        assert_eq!((&made["key"], &made["status"]), (&json!("pos-1"), &json!("held")));
         assert_eq!(ok(&app, "kim", "POST", "/holds", body("pos-1", 2)).await["id"], made["id"]);
         let answer = refused(&app, "kim", "POST", "/holds", body("pos-2", 2), (409, "inventory.not_enough_stock")).await;
         assert_eq!(problems(&answer), [format!("{pan}:short")]);
@@ -355,7 +358,7 @@ async fn giu_qua_rest() {
 
         let theirs = super::hold(&app, "orders:9", &[of(&pan, 1)]).await;
         let own = format!("/holds/{}", theirs.id);
-        assert_eq!(ok(&app, "bob", "GET", &own, None).await["key"], "orders:9");
+        assert_eq!(ok(&app, "bob", "GET", &own, None).await["key"], "9");
         for command in ["release", "commit"] {
             refused(&app, "ada", "POST", &format!("{own}/{command}"), None, (409, "inventory.hold_owned")).await;
         }
@@ -381,11 +384,11 @@ async fn dat_truoc_khong_lay_hang_da_giu() {
         let late = hold(&app, "orders:late", &[of(&pan, 6)]).await;
         assert_eq!(late.lines.iter().map(|line| line.quantity).sum::<i64>(), 6);
         assert_eq!(numbers(&app, &house, &pan).await, (5, 10, -5));
-        let error = orders(&app).commit(&tenant, system(), "orders:late").await.unwrap_err();
+        let error = orders(&app).commit(&tenant, system(), named("orders:late")).await.unwrap_err();
         assert_eq!(error.code(), "inventory.goods_not_here");
-        orders(&app).commit(&tenant, system(), "orders:first").await.unwrap();
+        orders(&app).commit(&tenant, system(), named("orders:first")).await.unwrap();
         post(&app, receipt(&house, &pan, 5)).await;
-        orders(&app).commit(&tenant, system(), "orders:late").await.unwrap();
+        orders(&app).commit(&tenant, system(), named("orders:late")).await.unwrap();
         assert_eq!(numbers(&app, &house, &pan).await, (0, 0, 0));
         audit(&app).await;
     })
@@ -393,7 +396,7 @@ async fn dat_truoc_khong_lay_hang_da_giu() {
     .unwrap();
 }
 
-/// Khoá hoàn đã dùng cho lần khác: báo lỗi, không im lặng bỏ mất hàng hoàn. Gọi lại đúng lệnh cũ thì không cộng thêm.
+/// Khoá hoàn đã dùng cho hàng khác của cùng lần giữ: báo lỗi, không im lặng bỏ mất hàng hoàn. Gọi lại đúng lệnh cũ thì không cộng thêm.
 #[tokio::test]
 async fn khoa_hoan_dung_lai() {
     TestDatabase::run(async |test| {
@@ -405,11 +408,11 @@ async fn khoa_hoan_dung_lai() {
         post(&app, receipt(&house, &pan, 9)).await;
         for key in ["orders:1", "orders:2"] {
             hold(&app, key, &[of(&pan, 3)]).await;
-            orders(&app).commit(&tenant, system(), key).await.unwrap();
+            orders(&app).commit(&tenant, system(), named(key)).await.unwrap();
         }
         let back = async |hold: &str, quantity: i64| {
             let lines = [of(&pan, quantity)];
-            let request = ReturnRequest::new("returns:1", hold, &lines);
+            let request = ReturnRequest::new("returns:1", named(hold), &lines);
             let answer = orders(&app).take_back(&tenant, system(), request).await;
             answer.map(drop).map_err(|error| error.code().to_owned())
         };
@@ -417,8 +420,9 @@ async fn khoa_hoan_dung_lai() {
         assert_eq!(back("orders:1", 1).await, Ok(()));
         let reused = Err("inventory.return_key_reused".to_owned());
         assert_eq!(back("orders:1", 2).await, reused);
-        assert_eq!(back("orders:2", 1).await, reused);
-        assert_eq!(numbers(&app, &house, &pan).await, (4, 0, 4));
+        // Lần giữ khác có khoá hoàn riêng.
+        assert_eq!(back("orders:2", 1).await, Ok(()));
+        assert_eq!(numbers(&app, &house, &pan).await, (5, 0, 5));
         // Hoàn không để lại dòng tồn cho thứ kho chưa từng có.
         refused(
             &app,
@@ -448,13 +452,13 @@ async fn dat_truoc_theo_thu_tu() {
         }
         post(&app, receipt(&house, &pan, 5)).await;
         let commit = async |key: &str| {
-            let answer = orders(&app).commit(&tenant, system(), key).await;
+            let answer = orders(&app).commit(&tenant, system(), named(key)).await;
             answer.map(drop).map_err(|error| error.code().to_owned())
         };
         let early = Err("inventory.goods_not_here".to_owned());
         assert_eq!(commit("orders:q").await, early);
         assert_eq!(commit("orders:r").await, early);
-        orders(&app).release(&tenant, system(), "orders:p").await.unwrap();
+        orders(&app).release(&tenant, system(), named("orders:p")).await.unwrap();
         // Còn 5 cho q (3) rồi r (1): đủ cả hai, ai trước cũng được.
         assert_eq!(commit("orders:r").await, Ok(()));
         assert_eq!(commit("orders:q").await, Ok(()));

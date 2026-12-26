@@ -30,7 +30,7 @@ use autoxide_testkit::{TestApp, TestAppBuilder, TestDatabase};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::api::{Held, Hold, HoldRequest, Inventory, Quantity};
+use crate::api::{Held, Hold, HoldKey, HoldRequest, Inventory, Quantity};
 use crate::book;
 use crate::entity::{Entry, Lot, Stock};
 
@@ -219,9 +219,15 @@ fn of(variant: &str, quantity: i64) -> Quantity {
     Quantity { variant_id: uuid(variant), quantity }
 }
 
+/// `orders:7` thành khoá của module `orders`.
+fn named(key: &str) -> HoldKey<'_> {
+    let (module, id) = key.split_once(':').unwrap();
+    HoldKey::new(module, id)
+}
+
 /// Giữ hàng ở nút gốc, phải được.
 async fn hold(app: &TestApp, key: &str, lines: &[Quantity]) -> Hold {
-    let request = HoldRequest::new(key, root(app), lines);
+    let request = HoldRequest::new(named(key), root(app), lines);
     match orders(app).hold(&app.default_tenant(), Actor::system(), request).await.unwrap() {
         Held::Held(hold) => hold,
         Held::Short(short) => panic!("{short:?}"),

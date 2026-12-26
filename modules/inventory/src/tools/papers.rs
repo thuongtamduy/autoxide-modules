@@ -33,7 +33,7 @@ use crate::service::InventoryService;
 pub(crate) struct ListHoldsInput {
     /// `held`, `committed`, `released` or `expired`.
     status: Option<String>,
-    /// Exactly this key, prefix included: `api:pos-0041`.
+    /// Exactly this key, whoever holds.
     key: Option<String>,
     /// Maximum number of items to return, 1 to 200. Defaults to 50.
     #[schema(minimum = 1, maximum = 200)]

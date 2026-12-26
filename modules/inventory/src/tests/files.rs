@@ -185,7 +185,7 @@ async fn xuat_dien_so_dem_roi_nhap_lai() {
         );
         assert_eq!(numbers(&app, &a, &pan).await.0, 4);
         let lines = [of(&pan, 4)];
-        let request = HoldRequest::new("orders:1", tree.a, &lines);
+        let request = HoldRequest::new(named("orders:1"), tree.a, &lines);
         let held =
             orders(&app).hold(&app.default_tenant(), Actor::system(), request).await.unwrap();
         assert!(matches!(held, Held::Held(_)));

@@ -1,4 +1,4 @@
-//! Giữ hàng cho đơn: giữ, đổi hạn, nhả, trừ khi giao, nhận lại hàng hoàn, và nhả khi hết hạn.
+//! Giữ hàng cho đơn: giữ, đổi hạn, nhả, trừ khi giao, và nhả khi hết hạn. Hàng hoàn: `returns.rs`.
 //!
 //! Mỗi lệnh khoá dòng `inventory_reservation` trước, rồi các dòng tồn (`book.rs`), nên hai lệnh trên cùng một lần giữ đi lần lượt: nhả và trừ cùng
 //! lúc thì một bên thắng, bên kia thấy lần giữ đã đóng. Hai lệnh giữ cùng khoá: chỉ mục duy nhất của khoá bắt lệnh sau chờ lệnh trước.
@@ -13,21 +13,17 @@ use autoxide_kernel::time::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::api::{HoldRequest, Quantity, ReturnRequest, Shortage};
-use crate::book::{
-    Book, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who, is_expired, today,
-};
-use crate::entity::{Lot, Movement, Reservation, ReservationLine, Warehouse, hold_status, kind};
+use crate::api::{HoldRequest, Quantity, Shortage};
+use crate::book::{Book, Delta, Missing, Paper, QUANTITY_MAX, Slot, Who, is_expired, today};
+use crate::entity::{Reservation, ReservationLine, Warehouse, hold_status, kind};
 use crate::errors::{hold_not_found, refuse, warehouse_not_found};
 use crate::events::{HoldChanged, HoldSnapshot};
 use crate::expiry;
 use crate::goods::{self, Needs};
-use crate::movements::{MovementInput, check_line_count, check_quantity, movement, reason};
+use crate::keys::{Key, reference};
+use crate::movements::{check_line_count, check_quantity, reason};
 use crate::service::{InventoryService, next_version};
 use crate::warehouses::usable_locked;
-
-const KEY_MAX: usize = 100;
-const OWNER_MAX: usize = 40;
 
 /// Thứ đã xin giữ, để biết lệnh gọi lại có đúng là lệnh cũ không.
 #[derive(Serialize)]
@@ -38,45 +34,8 @@ struct Asked {
     lines: Vec<(Uuid, i64)>,
 }
 
-/// Thứ đã xin hoàn, cùng ý.
-#[derive(Serialize)]
-struct AskedBack<'a> {
-    hold: &'a str,
-    warehouse_id: Option<Uuid>,
-    lines: Vec<(Uuid, i64)>,
-}
-
-fn return_key_reused(key: &str) -> Error {
-    Error::conflict(
-        "inventory.return_key_reused",
-        "The key `{key}` was already used for another return; use a new key.",
-    )
-    .with_param("key", key)
-}
-
-/// Phần `<module>` của một khoá đúng dạng `<module>:<id>`.
-fn owner(field: &str, key: &str) -> Result<String, Error> {
-    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':');
-    let parts = key
-        .split_once(':')
-        .filter(|(owner, id)| !owner.is_empty() && owner.len() <= OWNER_MAX && !id.is_empty());
-    match parts {
-        Some((owner, _)) if key.len() <= KEY_MAX && key.chars().all(allowed) => {
-            Ok(owner.to_owned())
-        }
-        _ => Err(Error::validation(vec![
-            FieldError::new(
-                field,
-                "format",
-                "must be `<module>:<id>`: letters, digits, `-`, `_`, `.` and `:`, at most {max} characters",
-            )
-            .with_param("max", KEY_MAX),
-        ])),
-    }
-}
-
 /// Cộng dồn các dòng theo biến thể.
-fn add_up(lines: &[Quantity]) -> Result<BTreeMap<Uuid, i64>, Error> {
+pub(crate) fn add_up(lines: &[Quantity]) -> Result<BTreeMap<Uuid, i64>, Error> {
     let mut problems = Vec::new();
     check_line_count(lines.len(), &mut problems);
     let mut total: BTreeMap<Uuid, i64> = BTreeMap::new();
@@ -199,9 +158,9 @@ impl InventoryService {
         &self,
         tenant: &TenantContext,
         who: &Who,
+        key: &Key,
         request: HoldRequest<'_>,
     ) -> Result<Result<Reservation, Vec<Shortage>>, Error> {
-        let owner = owner("key", request.key)?;
         let lines = add_up(request.lines)?;
         let asked = Asked {
             org_id: request.org_id.as_uuid(),
@@ -212,13 +171,13 @@ impl InventoryService {
         // Trước mọi kiểm khác: lệnh gọi lại phải ra đúng câu trả lời cũ, dù hạn đã qua hay hàng vừa bị xoá khỏi `catalog`.
         let read = tenant.db().read_latest();
         let find = read.find::<Reservation>();
-        let known = find.filter(Reservation::KEY.eq(request.key.to_owned())).one().await?;
+        let known = find.filter(key.filter()).one().await?;
         if let Some(known) = known {
             return same(known, &asked).map(Ok);
         }
         check_until(request.until)?;
         let needs = goods::needs(self.catalog.as_ref(), tenant, &lines).await?;
-        let (needs, asked, owner) = (&needs, &asked, &owner);
+        let (needs, asked) = (&needs, &asked);
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let now = Timestamp::now();
@@ -226,8 +185,9 @@ impl InventoryService {
                 id: Uuid::now_v7(),
                 tenant_id: TenantKey::new(tenant.id()),
                 org_id: request.org_id.as_uuid(),
-                key: request.key.to_owned(),
-                owner: owner.clone(),
+                key: key.key.clone(),
+                owner: key.owner.clone(),
+                space: key.space,
                 status: hold_status::HELD.to_owned(),
                 asked: asked.clone(),
                 expires_at: request.until,
@@ -236,12 +196,17 @@ impl InventoryService {
                 created_at: now,
                 updated_at: now,
             };
-            let target = [Reservation::TENANT_ID.key(), Reservation::KEY.key()];
+            let target = [
+                Reservation::TENANT_ID.key(),
+                Reservation::KEY.key(),
+                Reservation::OWNER.key(),
+                Reservation::SPACE.key(),
+            ];
             let insert = transaction.insert(row.clone()).on_conflict_do_nothing(target);
             if insert.exec().await? == 0 {
                 // Lệnh cùng khoá vừa xong trước.
                 let find = transaction.find::<Reservation>();
-                let known = find.filter(Reservation::KEY.eq(row.key)).one().await?;
+                let known = find.filter(key.filter()).one().await?;
                 let known = known.ok_or_else(|| Error::internal("a hold vanished"))?;
                 return same(known, asked).map(Ok);
             }
@@ -325,9 +290,9 @@ impl InventoryService {
     pub(crate) async fn locked_hold(
         &self,
         transaction: &TenantTx,
-        key: &str,
+        key: &Key,
     ) -> Result<Reservation, Error> {
-        let find = transaction.find::<Reservation>().filter(Reservation::KEY.eq(key.to_owned()));
+        let find = transaction.find::<Reservation>().filter(key.filter());
         find.for_update().one().await?.ok_or_else(hold_not_found)
     }
 
@@ -335,7 +300,7 @@ impl InventoryService {
         &self,
         tenant: &TenantContext,
         who: &Who,
-        key: &str,
+        key: &Key,
         until: Option<Timestamp>,
     ) -> Result<Reservation, Error> {
         check_until(until)?;
@@ -370,7 +335,7 @@ impl InventoryService {
         &self,
         tenant: &TenantContext,
         who: &Who,
-        key: &str,
+        key: &Key,
     ) -> Result<Reservation, Error> {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
@@ -382,7 +347,7 @@ impl InventoryService {
                         "inventory.hold_committed",
                         "The goods of the hold `{key}` already left the warehouse; record a return instead.",
                     )
-                    .with_param("key", key));
+                    .with_param("key", &key.key));
                 }
                 _ => return Ok(row),
             }
@@ -409,7 +374,7 @@ impl InventoryService {
             let Some(last) = due.last() else { return Ok(()) };
             after = last.id;
             for row in due {
-                let (who, key) = (&who, row.key.as_str());
+                let (who, key) = (&who, &Key::of(&row));
                 let work = move || async move {
                     let transaction = tenant.db().begin_write().await?;
                     let row = self.locked_hold(&transaction, key).await?;
@@ -476,7 +441,7 @@ impl InventoryService {
         &self,
         tenant: &TenantContext,
         who: &Who,
-        key: &str,
+        key: &Key,
     ) -> Result<Reservation, Error> {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
@@ -509,146 +474,6 @@ impl InventoryService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Nhận lại hàng của một lần giữ đã trừ, vào đúng lô nó đi ra.
-    pub(crate) async fn take_back_goods(
-        &self,
-        tenant: &TenantContext,
-        who: &Who,
-        request: ReturnRequest<'_>,
-    ) -> Result<Reservation, Error> {
-        owner("key", request.key)?;
-        let wanted = &add_up(request.lines)?;
-        let asked = AskedBack {
-            hold: request.hold_key,
-            warehouse_id: request.warehouse_id,
-            lines: wanted.iter().map(|(id, quantity)| (*id, *quantity)).collect(),
-        };
-        let asked = &serde_json::to_string(&asked).map_err(Error::internal)?;
-        let work = move || async move {
-            let transaction = tenant.db().begin_write().await?;
-            // Khoá lần giữ trước: hai lệnh hoàn của cùng một lần giữ đi lần lượt, nên `returned` không bị đếm sót.
-            let row = self.locked_hold(&transaction, request.hold_key).await?;
-            let find = transaction.find::<Movement>();
-            let done = find.filter(Movement::KEY.eq(Some(request.key.to_owned()))).one().await?;
-            if let Some(done) = done {
-                // Cùng khoá mà là lần hoàn khác: nói ra, không được im lặng bỏ mất hàng hoàn.
-                let same = done.asked.as_ref() == Some(asked);
-                return if same { Ok(row) } else { Err(return_key_reused(request.key)) };
-            }
-            if row.status != hold_status::COMMITTED {
-                return Err(Error::conflict(
-                    "inventory.hold_not_committed",
-                    "The goods of the hold `{key}` never left the warehouse, so none can come back.",
-                )
-                .with_param("key", request.hold_key));
-            }
-            self.put_back(&transaction, tenant, who, &row, wanted, &request, asked).await?;
-            transaction.commit().await?;
-            Ok(row)
-        };
-        tenant.db().write_with_retry(work).await
-    }
-
-    #[expect(clippy::too_many_arguments)]
-    async fn put_back(
-        &self,
-        transaction: &TenantTx,
-        tenant: &TenantContext,
-        who: &Who,
-        row: &Reservation,
-        wanted: &BTreeMap<Uuid, i64>,
-        request: &ReturnRequest<'_>,
-        asked: &str,
-    ) -> Result<(), Error> {
-        let lines = lines_of(transaction, row.id).await?;
-        let mut parts: Vec<(&ReservationLine, i64)> = Vec::new();
-        for (variant, quantity) in wanted {
-            let mut left = *quantity;
-            for line in lines.iter().filter(|line| line.variant_id == *variant) {
-                let part = (line.quantity - line.returned).min(left);
-                if part > 0 {
-                    parts.push((line, part));
-                    left -= part;
-                }
-            }
-            if left > 0 {
-                return Err(Error::conflict(
-                    "inventory.returned_too_much",
-                    "More of the variant `{variant_id}` comes back than went out: {left} too many.",
-                )
-                .with_param("variant_id", variant)
-                .with_param("left", left));
-            }
-        }
-        let target = |line: &ReservationLine| request.warehouse_id.unwrap_or(line.warehouse_id);
-        let houses: BTreeSet<Uuid> = parts.iter().map(|(line, _)| target(line)).collect();
-        let find = transaction.find::<Warehouse>().filter(Warehouse::ID.is_in(houses.clone()));
-        let found = find.order_asc(Warehouse::ID).for_share().all().await?;
-        if let Some(missing) = houses.iter().find(|id| !found.iter().any(|house| house.id == **id))
-        {
-            return Err(warehouse_not_found(*missing));
-        }
-        let find = transaction.find::<Lot>();
-        let lots = find.filter(Lot::ID.is_in(parts.iter().map(|(line, _)| line.lot_id)));
-        let lots: HashMap<Uuid, Lot> =
-            lots.all().await?.into_iter().map(|lot| (lot.id, lot)).collect();
-        let variants = parts.iter().map(|(line, _)| line.variant_id).collect();
-        let slots = parts
-            .iter()
-            .map(|(line, _)| Slot { variant_id: line.variant_id, warehouse_id: target(line) });
-        let slots = slots.collect();
-        let missing = Missing::CreateOnly(&slots);
-        let mut book =
-            Book::open(transaction, tenant, &self.outbox, who, &found, &variants, missing).await?;
-        // Mỗi kho một phiếu hoàn; khoá chống trùng chỉ một phiếu mang được, và nó cùng transaction với các phiếu kia.
-        let mut key = Some(request.key.to_owned());
-        for house in &found {
-            let input = MovementInput {
-                warehouse_id: house.id,
-                kind: kind::RETURN.to_owned(),
-                reason: reason::CUSTOMER_RETURN.to_owned(),
-                reference: Some(row.key.clone()),
-                note: None,
-                take_held: false,
-                lines: Vec::new(),
-            };
-            let first = key.take();
-            let movement = Movement {
-                asked: first.is_some().then(|| asked.to_owned()),
-                key: first,
-                ..movement(tenant, who, house, kind::RETURN, &input)
-            };
-            let paper = Paper {
-                kind: kind::RETURN,
-                reason: input.reason,
-                reference: input.reference,
-                source_id: movement.id,
-            };
-            let mut lines = 0;
-            for (line, part) in parts.iter().filter(|(line, _)| target(line) == house.id) {
-                lines += 1;
-                let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };
-                let facts = lots.get(&line.lot_id).map(|lot| LotFacts {
-                    code: lot.code.clone(),
-                    manufactured_on: lot.manufactured_on,
-                    expires_on: lot.expires_on,
-                });
-                let lot_id = book.lot_for(slot, &facts.unwrap_or_default())?;
-                book.apply(slot, lot_id, Delta::on_hand(*part), &paper, None)?;
-            }
-            if !self.record_movement(transaction, tenant, who, movement, lines).await? {
-                // Lần hoàn của một lần giữ KHÁC vừa dùng khoá này; cùng lần giữ thì đã chờ ở khoá dòng của nó.
-                return Err(return_key_reused(request.key));
-            }
-        }
-        for (line, part) in &parts {
-            let update = transaction.update::<ReservationLine>();
-            let update = update.set(ReservationLine::RETURNED, line.returned + part);
-            update.filter(ReservationLine::ID.eq(line.id)).exec().await?;
-        }
-        book.close().await
-    }
-
     async fn hold_event(
         &self,
         transaction: &TenantTx,
@@ -679,7 +504,7 @@ fn same(known: Reservation, asked: &str) -> Result<Reservation, Error> {
 }
 
 fn paper(kind: &'static str, reason: &str, row: &Reservation) -> Paper {
-    Paper { kind, reason: reason.to_owned(), reference: Some(row.key.clone()), source_id: row.id }
+    Paper { kind, reason: reason.to_owned(), reference: Some(reference(row)), source_id: row.id }
 }
 
 fn line(

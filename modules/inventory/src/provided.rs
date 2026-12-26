@@ -10,11 +10,12 @@ use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
 use crate::api::{
-    Availability, Held, Hold, HoldLine, HoldRequest, HoldStatus, Inventory, ReturnRequest,
+    Availability, Held, Hold, HoldKey, HoldLine, HoldRequest, HoldStatus, Inventory, ReturnRequest,
     StockQuery,
 };
 use crate::book::Who;
 use crate::entity::{Lot, Reservation, ReservationLine, hold_status};
+use crate::keys::Key;
 use crate::service::InventoryService;
 
 pub(crate) struct Provided(pub(crate) Arc<InventoryService>);
@@ -48,6 +49,7 @@ pub(crate) async fn with_lines(
                 _ => HoldStatus::Held,
             },
             id: row.id,
+            module: row.owner,
             key: row.key,
             org_id: row.org_id,
             until: row.expires_at,
@@ -79,7 +81,8 @@ impl Inventory for Provided {
         actor: Actor,
         request: HoldRequest<'_>,
     ) -> Result<Held, Error> {
-        let outcome = self.0.hold_goods(tenant, &Who::new(actor), request).await?;
+        let key = Key::of_module(request.key)?;
+        let outcome = self.0.hold_goods(tenant, &Who::new(actor), &key, request).await?;
         Ok(match outcome {
             Ok(row) => Held::Held(one(tenant, row).await?),
             Err(short) => Held::Short(short),
@@ -90,23 +93,31 @@ impl Inventory for Provided {
         &self,
         tenant: &TenantContext,
         actor: Actor,
-        key: &str,
+        key: HoldKey<'_>,
         until: Option<Timestamp>,
     ) -> Result<Hold, Error> {
-        one(tenant, self.0.keep_hold(tenant, &Who::new(actor), key, until).await?).await
+        one(tenant, self.0.keep_hold(tenant, &Who::new(actor), &Key::of_module(key)?, until).await?)
+            .await
     }
 
     async fn release(
         &self,
         tenant: &TenantContext,
         actor: Actor,
-        key: &str,
+        key: HoldKey<'_>,
     ) -> Result<Hold, Error> {
-        one(tenant, self.0.release_hold(tenant, &Who::new(actor), key).await?).await
+        one(tenant, self.0.release_hold(tenant, &Who::new(actor), &Key::of_module(key)?).await?)
+            .await
     }
 
-    async fn commit(&self, tenant: &TenantContext, actor: Actor, key: &str) -> Result<Hold, Error> {
-        one(tenant, self.0.commit_hold(tenant, &Who::new(actor), key).await?).await
+    async fn commit(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        key: HoldKey<'_>,
+    ) -> Result<Hold, Error> {
+        one(tenant, self.0.commit_hold(tenant, &Who::new(actor), &Key::of_module(key)?).await?)
+            .await
     }
 
     async fn take_back(
@@ -115,12 +126,17 @@ impl Inventory for Provided {
         actor: Actor,
         request: ReturnRequest<'_>,
     ) -> Result<Hold, Error> {
-        one(tenant, self.0.take_back_goods(tenant, &Who::new(actor), request).await?).await
+        let hold = Key::of_module(request.hold)?;
+        one(tenant, self.0.take_back_goods(tenant, &Who::new(actor), &hold, request).await?).await
     }
 
-    async fn find_hold(&self, tenant: &TenantContext, key: &str) -> Result<Option<Hold>, Error> {
+    async fn find_hold(
+        &self,
+        tenant: &TenantContext,
+        key: HoldKey<'_>,
+    ) -> Result<Option<Hold>, Error> {
         let read = tenant.db().read_latest();
-        let find = read.find::<Reservation>().filter(Reservation::KEY.eq(key.to_owned()));
+        let find = read.find::<Reservation>().filter(Key::of_module(key)?.filter());
         match find.one().await? {
             Some(row) => one(tenant, row).await.map(Some),
             None => Ok(None),

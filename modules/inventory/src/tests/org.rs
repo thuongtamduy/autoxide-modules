@@ -203,16 +203,57 @@ async fn khach_nay_khong_thay_gi_cua_khach_kia() {
                 refused(&app, who, method, &uri, body, (404, code)).await;
             }
         }
-        // Cùng một khoá giữ ở hai khách là hai lần giữ.
-        let beta = app.tenant("beta").await.unwrap();
-        assert_eq!(
-            orders(&app).find_hold(&beta, held["key"].as_str().unwrap()).await.unwrap(),
-            None
-        );
         let ids = [("id", house.clone())];
         let (leaks, tried) = cursor_leak_check(&app, "ada", "bea", MARKER, &ids).await.unwrap();
         assert_eq!(leaks, Vec::<String>::new());
         assert!(tried >= 3, "{tried}");
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Hai nơi độc lập chọn trùng khoá: mỗi nơi một lần giữ, không bên nào thấy hay đụng của bên kia.
+#[tokio::test]
+async fn khoa_rieng_tung_noi() {
+    TestDatabase::run(async |test| {
+        let (app, tree) = branches(test).await;
+        let tenant = app.default_tenant();
+        let pan = goods_at(&app, "CHAO", None, json!({})).await;
+        let mut held = Vec::new();
+        for (who, code, unit) in [("north", "A", tree.a), ("south", "B", tree.b)] {
+            let house = warehouse(&app, code, json!({"org_id": unit.as_uuid()})).await;
+            post(&app, receipt(&house, &pan, 9)).await;
+            let body = |quantity: i64| Some(json!({"key": "pos-1", "org_id": unit.as_uuid(), "lines": [{"variant_id": pan, "quantity": quantity}]}));
+            let quantity = if held.is_empty() { 1 } else { 2 };
+            let made = ok(&app, who, "POST", "/holds", body(quantity)).await;
+            assert_eq!((&made["module"], &made["key"]), (&json!("api"), &json!("pos-1")));
+            // Trong một nút: gọi lại là chính nó, khác hàng là lỗi.
+            assert_eq!(ok(&app, who, "POST", "/holds", body(quantity)).await, made);
+            refused(&app, who, "POST", "/holds", body(5), (409, "inventory.hold_key_reused")).await;
+            assert_eq!(numbers(&app, &house, &pan).await, (9, quantity, 9 - quantity));
+            held.push(id(&made));
+        }
+        assert_ne!(held[0], held[1]);
+        for (who, own, other) in [("north", 0, 1), ("south", 1, 0)] {
+            let page = ok(&app, who, "GET", "/holds?key=pos-1", None).await;
+            assert_eq!((page.as_array().unwrap().len(), id(&page[0])), (1, held[own].clone()));
+            let theirs = format!("/holds/{}/release", held[other]);
+            refused(&app, who, "POST", &theirs, None, (404, "inventory.hold_not_found")).await;
+        }
+        // Module khác cùng khoá: cũng là lần giữ riêng; và không module nào xưng là REST được.
+        let lines = [of(&pan, 1)];
+        for module in ["orders", "carts"] {
+            let key = HoldKey::new(module, "pos-1");
+            assert_eq!(orders(&app).find_hold(&tenant, key).await.unwrap(), None);
+            let request = HoldRequest::new(key, tree.a, &lines);
+            assert!(matches!(orders(&app).hold(&tenant, Actor::system(), request).await.unwrap(), Held::Held(_)));
+        }
+        let api = HoldKey::new("api", "pos-1");
+        assert!(orders(&app).find_hold(&tenant, api).await.is_err());
+        assert!(orders(&app).release(&tenant, Actor::system(), api).await.is_err());
+        let row = ok(&app, "north", "GET", "/ledger?reference=orders:pos-1", None).await;
+        assert_eq!(row.as_array().unwrap().len(), 1);
         audit(&app).await;
     })
     .await

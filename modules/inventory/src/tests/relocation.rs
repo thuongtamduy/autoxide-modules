@@ -47,7 +47,7 @@ async fn kho_di_theo_nhanh() {
         // Đơn 1 chỉ lấy ở kho A; đơn 2 nằm ở cả hai kho.
         for (key, variant, quantity) in [("orders:1", &pan, 4), ("orders:2", &shared, 6)] {
             let lines = [of(variant, quantity)];
-            let request = HoldRequest::new(key, tree.a, &lines).until(until);
+            let request = HoldRequest::new(named(key), tree.a, &lines).until(until);
             assert!(matches!(
                 inventory.hold(&acme, Actor::system(), request).await.unwrap(),
                 Held::Held(_)
@@ -71,16 +71,16 @@ async fn kho_di_theo_nhanh() {
             (404, "inventory.warehouse_not_found"),
         )
         .await;
-        inventory.commit(&north, Actor::system(), "orders:1").await.unwrap();
+        inventory.commit(&north, Actor::system(), named("orders:1")).await.unwrap();
         // Phần của đơn 2 ở mỗi bên tự nhả khi hết hạn, ở đúng khách của nó.
         app.clock().set(until + Duration::from_mins(5));
         drain(&app).await;
         for tenant in [&acme, &north] {
-            let hold = inventory.find_hold(tenant, "orders:2").await.unwrap().unwrap();
+            let hold = inventory.find_hold(tenant, named("orders:2")).await.unwrap().unwrap();
             assert_eq!((hold.status, hold.lines.len()), (HoldStatus::Expired, 1));
             audit_tenant(tenant).await;
         }
-        assert!(inventory.find_hold(&acme, "orders:1").await.unwrap().is_none());
+        assert!(inventory.find_hold(&acme, named("orders:1")).await.unwrap().is_none());
 
         app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
         audit_tenant(&acme).await;

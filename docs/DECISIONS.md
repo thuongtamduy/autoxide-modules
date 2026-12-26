@@ -2472,13 +2472,13 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để l�
 
 ### Giữ hàng
 
-- **Khoá ngoài** (`orders:<id>`) duy nhất trong khách. Gọi lại cùng khoá, cùng hàng: trả lần giữ đang có hay đã trừ, không giữ thêm. Cùng khoá mà khác hàng, hay lần giữ đã nhả, đã hết hạn: 409; bên gọi dùng khoá mới. Nhả, xác nhận, hoàn gọi lại cũng ra cùng kết quả; khoá hoàn đã dùng cho lần hoàn khác là 409. Khoá do REST đặt chung cho cả khách, không theo đơn vị.
+- **Khoá ngoài** duy nhất theo (khách, bên giữ, chỗ đặt khoá): module khác nêu tên nó và khoá (`HoldKey`), REST và MCP thì theo từng nút bán. Hai cửa hàng, hay cửa hàng và `orders`, chọn trùng khoá thì là hai lần giữ; không ai dò được khoá của nơi khác. Gọi lại cùng khoá, cùng hàng: trả lần giữ đang có hay đã trừ, không giữ thêm. Cùng khoá mà khác hàng, hay lần giữ đã nhả, đã hết hạn: 409; bên gọi dùng khoá mới. Nhả, xác nhận, hoàn gọi lại cũng ra cùng kết quả; khoá hoàn riêng của từng lần giữ, dùng lại cho hàng khác của cùng lần giữ là 409.
 - **Không bán âm:** giữ quá số bán được là 409, trừ khi biến thể ở kho đó (hay cả kho) cho đặt trước. Đặt trước làm số bán được âm, nhưng có sẵn không bao giờ âm: xác nhận trừ khi hàng chưa về là 409 `inventory.goods_not_here`.
   Phần đặt trước ghi ở một chỗ riêng của dòng tồn (`Lot::promise`), không lẫn với hàng đã giữ thật: đơn đặt trước xác nhận sớm không lấy được hàng của đơn đã giữ.
   Hàng vừa về thuộc về các đơn đặt trước đang chờ: đơn sau chỉ giữ được phần vượt quá số đó, phần còn lại của nó cũng là đặt trước. Đơn đặt trước nào tới sớm hơn thì lấy hàng trước: đơn sau xác nhận khi chưa đủ cho cả hai là 409; muốn giao đơn sau thì nhả đơn trước.
 - **Chọn lô lúc giữ** theo hạn gần nhất trước (FEFO), không lấy lô hết hạn. Xác nhận trừ lấy đúng lô đã giữ; lô đó hết hạn trong lúc giữ, hay hàng đặt trước vừa về, thì chọn lại lúc trừ.
 - **Hạn giữ** do bên gọi đặt; không đặt là giữ tới khi nhả. Job theo phút nhả các lần quá hạn, mỗi lần một transaction. Xác nhận tới trước job thì vẫn được, dù quá hạn vài giây: hàng còn đang giữ cho chính nó; ai khoá trước thì thắng, bên kia thấy lần giữ đã đóng.
-- Lần giữ của module khác (`orders:…`) không nhả hay trừ tay qua REST được: chỉ module đó biết đơn đang ở đâu. REST chỉ đụng lần giữ do REST lập (`api:…`).
+- Lần giữ của module khác (`orders`) không nhả hay trừ tay qua REST được: chỉ module đó biết đơn đang ở đâu. REST chỉ đụng lần giữ do REST lập (bên giữ `api`).
 - `orders` không giữ hàng trong transaction của mình được (khác module): ghi đơn kèm khoá trước, gọi giữ, rồi xác nhận; đứt giữa chừng thì gọi lại cùng khoá, hay để lần giữ tự hết hạn.
 
 ### Điều chỉnh, kiểm kê, chuyển kho

@@ -191,8 +191,14 @@ async fn event_doi_muc() {
         .await;
         hold(&app, "orders:1", &[of(&pan, 3)]).await;
         hold(&app, "orders:2", &[of(&pan, 2)]).await;
-        orders(&app).commit(&app.default_tenant(), Actor::system(), "orders:1").await.unwrap();
-        orders(&app).release(&app.default_tenant(), Actor::system(), "orders:2").await.unwrap();
+        orders(&app)
+            .commit(&app.default_tenant(), Actor::system(), named("orders:1"))
+            .await
+            .unwrap();
+        orders(&app)
+            .release(&app.default_tenant(), Actor::system(), named("orders:2"))
+            .await
+            .unwrap();
         post(&app, receipt(&house, &pan, 5)).await;
         deliver(&app).await;
         let mut heard = ear.0.lock().unwrap().clone();

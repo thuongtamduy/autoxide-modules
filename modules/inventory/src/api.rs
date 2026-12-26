@@ -53,21 +53,30 @@ pub trait Inventory: Send + Sync {
         &self,
         tenant: &TenantContext,
         actor: Actor,
-        key: &str,
+        key: HoldKey<'_>,
         until: Option<Timestamp>,
     ) -> Result<Hold, Error>;
 
     /// Lets the goods go. Already over without being taken out: nothing happens. `inventory.hold_committed`: they left the warehouse, use
     /// [`take_back`](Self::take_back).
-    async fn release(&self, tenant: &TenantContext, actor: Actor, key: &str)
-    -> Result<Hold, Error>;
+    async fn release(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        key: HoldKey<'_>,
+    ) -> Result<Hold, Error>;
 
     /// Takes the goods out of the warehouse, when they are handed over. Called again: nothing more happens. The lots may differ from those
     /// first held when one has expired since; the answer has those that really went. A hold whose time ran out moments ago, but whose goods
     /// were not let go yet, is taken out like any other.
     ///
     /// Errors: `inventory.hold_closed` (it was let go), `inventory.goods_not_here` (sold before they arrived, or lost).
-    async fn commit(&self, tenant: &TenantContext, actor: Actor, key: &str) -> Result<Hold, Error>;
+    async fn commit(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        key: HoldKey<'_>,
+    ) -> Result<Hold, Error>;
 
     /// Puts goods back that a hold took out, into the lots they came from. Only for goods that can be sold again. Called again with the same
     /// `request.key`: nothing more happens. `inventory.returned_too_much`: more than went out, returns before this one counted.
@@ -79,7 +88,11 @@ pub trait Inventory: Send + Sync {
     ) -> Result<Hold, Error>;
 
     /// The hold under `key`; `None`: there is none.
-    async fn find_hold(&self, tenant: &TenantContext, key: &str) -> Result<Option<Hold>, Error>;
+    async fn find_hold(
+        &self,
+        tenant: &TenantContext,
+        key: HoldKey<'_>,
+    ) -> Result<Option<Hold>, Error>;
 }
 
 /// Which stock to ask for.
@@ -168,12 +181,28 @@ pub struct Quantity {
     pub quantity: i64,
 }
 
+/// Names a hold: which module holds, and for what. Modules never meet: two that choose the same `id` have two holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HoldKey<'a> {
+    /// The name of the calling module, such as `orders`.
+    pub module: &'a str,
+    /// The key it chose, such as the id of the order: letters, digits, `-`, `_`, `.` and `:`. With the name of the module at most 99
+    /// characters. One hold per key, for ever.
+    pub id: &'a str,
+}
+
+impl<'a> HoldKey<'a> {
+    pub fn new(module: &'a str, id: &'a str) -> Self {
+        HoldKey { module, id }
+    }
+}
+
 /// Goods to hold.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct HoldRequest<'a> {
-    /// `<module>:<id>`, such as `orders:0197…`: letters, digits, `-`, `_`, `.` and `:`, at most 100 characters. One hold per key, for ever.
-    pub key: &'a str,
+    pub key: HoldKey<'a>,
     /// The unit that sells.
     pub org_id: OrgId,
     /// 1 to [`MAX_LINES`]; lines of one variant are added up.
@@ -188,7 +217,7 @@ pub struct HoldRequest<'a> {
 
 impl<'a> HoldRequest<'a> {
     /// Held until it is let go or taken out, from one warehouse when one has everything, else from several.
-    pub fn new(key: &'a str, org_id: OrgId, lines: &'a [Quantity]) -> Self {
+    pub fn new(key: HoldKey<'a>, org_id: OrgId, lines: &'a [Quantity]) -> Self {
         HoldRequest { key, org_id, lines, until: None, warehouse_id: None, split: true }
     }
 
@@ -260,6 +289,8 @@ impl HoldStatus {
 #[non_exhaustive]
 pub struct Hold {
     pub id: Uuid,
+    /// The module that holds; `api` when it was made over REST or MCP.
+    pub module: String,
     pub key: String,
     pub org_id: Uuid,
     pub status: HoldStatus,
@@ -285,11 +316,11 @@ pub struct HoldLine {
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct ReturnRequest<'a> {
-    /// A key of this return, in the form of [`HoldRequest::key`]: one return per key. The same key with the same goods again changes nothing;
+    /// A key of this return, unique within the hold; the same characters as [`HoldKey::id`]. The same key with the same goods again changes nothing;
     /// with others it is the error `inventory.return_key_reused`.
     pub key: &'a str,
     /// The key of the hold that took them out.
-    pub hold_key: &'a str,
+    pub hold: HoldKey<'a>,
     /// Variants as in [`Hold::lines`], so what a bundle contains, not the bundle.
     pub lines: &'a [Quantity],
     /// Where they are now; `None`: the warehouse they came from.
@@ -297,8 +328,8 @@ pub struct ReturnRequest<'a> {
 }
 
 impl<'a> ReturnRequest<'a> {
-    pub fn new(key: &'a str, hold_key: &'a str, lines: &'a [Quantity]) -> Self {
-        ReturnRequest { key, hold_key, lines, warehouse_id: None }
+    pub fn new(key: &'a str, hold: HoldKey<'a>, lines: &'a [Quantity]) -> Self {
+        ReturnRequest { key, hold, lines, warehouse_id: None }
     }
 
     /// The goods are now in the warehouse `id`.
