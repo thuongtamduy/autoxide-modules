@@ -1,0 +1,617 @@
+//! Đặt hàng, đúng một lần cho mỗi khoá. Ba bước, vì `inventory` không cùng transaction với đơn được:
+//!
+//! 1. ghi đơn ở trạng thái `placing` kèm khoá giữ hàng (chưa là đơn: không danh sách nào thấy, chưa có số);
+//! 2. giữ hàng bằng khoá đó;
+//! 3. thành đơn thật: cấp số, bỏ hàng khỏi giỏ, ghi lịch sử, phát event, xếp giờ hết hạn, trong một transaction.
+//!
+//! Đứt ở đâu thì gọi lại cùng khoá là làm tiếp từ đó. Không ai gọi lại thì sau [`ABANDONED`] job đối soát bỏ lần đặt: người mua đã không nhận được câu trả lời
+//! nào, nên không được tự thành đơn sau lưng họ. Thiếu hàng thì lần đặt bị xoá sạch, giỏ còn nguyên.
+
+use autoxide_kernel::db::{Queries as _, TenantKey, is_unique_violation};
+use autoxide_kernel::error::Error;
+use autoxide_kernel::secret::sha256;
+use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
+use autoxide_kernel::time::{Duration, Timestamp};
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
+use uuid::Uuid;
+
+use crate::api::{DiscountLine, DiscountQuery};
+use crate::entity::{
+    CartLine, Line, Order, OrderDiscount, Part, delivery_status, line_kind, method, status, stock,
+};
+use crate::errors::order_not_found;
+use crate::history::Action;
+use crate::pricing::stocked;
+use crate::purchase::Purchase;
+use crate::service::{OrderService, Who, next_version};
+use crate::stock::{after_hold, is_gone, short};
+use crate::totals::{self, PartTotal, Sums};
+use crate::{balance, jobs, numbers};
+
+/// Lần đặt dở quá chừng này mà không ai gọi lại thì bỏ.
+pub(crate) const ABANDONED: Duration = Duration::from_mins(10);
+/// Mục đích của khoá dẫn xuất ra mã bí mật mở đơn.
+const ACCESS_PURPOSE: &str = "orders.guest_access";
+/// Số biến thể tối đa một lần giữ hàng (`inventory::api::MAX_LINES`).
+const STOCKED_MAX: usize = inventory::api::MAX_LINES;
+
+/// Thứ của một lần đặt mà [`Purchase`] không biết.
+#[derive(Debug, Clone)]
+pub(crate) struct Ticket {
+    pub org_id: Uuid,
+    pub channel: &'static str,
+    pub user_id: Option<Uuid>,
+    pub customer_id: Option<Uuid>,
+    pub cart_id: Option<Uuid>,
+    /// Ai đặt khoá: `user:…`, `cart:…`, `staff:…`. Khoá của người này không đụng, không dò được khoá của người khác.
+    pub space: String,
+    pub key: String,
+    /// Băm của thứ đã xin.
+    pub asked: String,
+    pub staff_note: Option<String>,
+}
+
+/// Đơn vừa đặt (hay đã đặt từ trước bằng cùng khoá).
+#[derive(Debug, Clone)]
+pub(crate) struct Placed {
+    pub order: Order,
+    /// Mã mở đơn của người không có tài khoản.
+    pub secret: Option<String>,
+}
+
+enum Step {
+    Done(Box<Order>),
+    /// Lần đặt cũ đã bỏ: đặt lại từ đầu.
+    Again,
+}
+
+fn key_reused() -> Error {
+    Error::conflict(
+        "orders.checkout_key_reused",
+        "This `checkout_key` already placed another order. Use a new key for a new order.",
+    )
+}
+
+fn interrupted() -> Error {
+    Error::conflict(
+        "orders.checkout_interrupted",
+        "The order could not be finished. Nothing was ordered: send it again.",
+    )
+}
+
+impl OrderService {
+    /// Mã bí mật mở đơn `id`: 256 bit dẫn xuất từ khoá của máy chủ, tính lại được nên lệnh đặt gọi lại trả đúng mã cũ; database chỉ giữ băm.
+    async fn access_secret(&self, tenant: &TenantContext, id: Uuid) -> Result<String, Error> {
+        let key = self.secret.derive_for(tenant.id(), ACCESS_PURPOSE).await?;
+        let mut mac = Hmac::<Sha256>::new_from_slice(&key).map_err(Error::internal)?;
+        mac.update(id.as_bytes());
+        Ok(mac.finalize().into_bytes().iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+
+    /// Mã mở đơn `order`, nếu đơn mở bằng mã. Khoá của máy chủ đã đổi thì mã cũ không dựng lại được: `None`.
+    pub(crate) async fn secret_of(
+        &self,
+        tenant: &TenantContext,
+        order: &Order,
+    ) -> Result<Option<String>, Error> {
+        let Some(hash) = &order.access_hash else { return Ok(None) };
+        let secret = self.access_secret(tenant, order.id).await?;
+        Ok(Some(secret).filter(|secret| sha256(secret) == *hash))
+    }
+
+    /// Đặt một đơn. `make` dựng lần mua (hỏi giá, kiểm mọi thứ); chỉ gọi khi khoá này chưa có gì.
+    pub(crate) async fn place_order<F>(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        ticket: &Ticket,
+        mut make: impl FnMut() -> F,
+    ) -> Result<Placed, Error>
+    where
+        F: Future<Output = Result<Purchase, Error>> + Send,
+    {
+        for _ in 0..4 {
+            let read = tenant.db().read_latest();
+            let find = read.find::<Order>();
+            let find = find
+                .filter(Order::CHECKOUT_SPACE.eq(ticket.space.clone()))
+                .filter(Order::CHECKOUT_KEY.eq(ticket.key.clone()));
+            let step = match find.one().await? {
+                Some(known) if known.asked != ticket.asked => return Err(key_reused()),
+                Some(known) if known.status != status::PLACING => Step::Done(Box::new(known)),
+                Some(known) if known.stock == stock::TO_RELEASE => {
+                    self.discard(tenant, who, known.id).await?;
+                    Step::Again
+                }
+                Some(known) => self.resume(tenant, who, known).await?,
+                None => {
+                    let purchase = make().await?;
+                    match self.write_placing(tenant, ticket, who, &purchase).await {
+                        Ok(order) => self.resume(tenant, who, order).await?,
+                        // Lệnh cùng khoá vừa ghi trước: làm tiếp lần của nó.
+                        Err(error) if is_unique_violation(&error) => Step::Again,
+                        Err(error) => return Err(error),
+                    }
+                }
+            };
+            if let Step::Done(order) = step {
+                self.settle_stock(tenant, who, order.id).await.unwrap_or_else(|error| {
+                    // Đơn đã đặt xong; việc còn lại với kho thì job đối soát làm.
+                    tracing::warn!(code = error.code(), "the stock of an order is settled later");
+                });
+                let secret = self.secret_of(tenant, &order).await?;
+                return Ok(Placed { order: *order, secret });
+            }
+        }
+        Err(interrupted())
+    }
+
+    /// Bước 1.
+    async fn write_placing(
+        &self,
+        tenant: &TenantContext,
+        ticket: &Ticket,
+        who: &Who,
+        purchase: &Purchase,
+    ) -> Result<Order, Error> {
+        let id = Uuid::now_v7();
+        let access = match ticket.user_id {
+            Some(_) => None,
+            None => Some(sha256(&self.access_secret(tenant, id).await?)),
+        };
+        let rows = &rows(tenant, ticket, who, purchase, id, access)?;
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let org = OrgId::from_uuid(ticket.org_id);
+            OrgTree::ensure_writable(&transaction, tenant.id(), org).await?;
+            transaction.insert(rows.order.clone()).exec().await?;
+            transaction.insert_many(rows.lines.clone()).exec().await?;
+            transaction.insert_many(rows.parts.clone()).exec().await?;
+            transaction.insert_many(rows.discounts.clone()).exec().await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await?;
+        Ok(rows.order.clone())
+    }
+
+    /// Bước 2 và 3, từ một lần đặt đã ghi.
+    async fn resume(&self, tenant: &TenantContext, who: &Who, order: Order) -> Result<Step, Error> {
+        if let Err(error) = self.take_discounts(tenant, &order).await {
+            self.abandon(tenant, who, &order).await?;
+            return Err(error);
+        }
+        if order.stock == stock::TO_HOLD {
+            match self.hold(tenant, who, &order).await {
+                Ok(Ok(())) => {}
+                Ok(Err(missing)) => {
+                    self.abandon(tenant, who, &order).await?;
+                    return Err(short(&missing));
+                }
+                // Lần giữ của lần đặt dở này đã tự hết hạn.
+                Err(error) if is_gone(&error) => {
+                    self.abandon(tenant, who, &order).await?;
+                    return Ok(Step::Again);
+                }
+                Err(error) => {
+                    self.abandon(tenant, who, &order).await?;
+                    return Err(error);
+                }
+            }
+        }
+        match self.finish_placing(tenant, who, order.id).await? {
+            Some(order) => Ok(Step::Done(Box::new(order))),
+            None => {
+                // Job đối soát vừa bỏ lần đặt này, có khi trước cả lúc giữ hàng xong.
+                self.let_go(tenant, who, order.id, order.hold_attempt).await?;
+                Err(interrupted())
+            }
+        }
+    }
+
+    /// Tính lượt dùng mã giảm giá cho đơn, từ thứ đã ghi: lệnh gọi lại phải hỏi đúng câu cũ.
+    async fn take_discounts(&self, tenant: &TenantContext, order: &Order) -> Result<(), Error> {
+        let Some(plug) = self.plugs.discounts() else { return Ok(()) };
+        let read = tenant.db().read_latest();
+        let find = read.find::<OrderDiscount>().filter(OrderDiscount::ORDER_ID.eq(order.id));
+        let find = find.filter(OrderDiscount::SOURCE.eq("offer".to_owned()));
+        let offers = find.order_asc(OrderDiscount::POSITION).all().await?;
+        if offers.is_empty() {
+            return Ok(());
+        }
+        let find = read.find::<Line>().filter(Line::ORDER_ID.eq(order.id));
+        let lines = find.order_asc(Line::POSITION).all().await?;
+        let lines: Vec<DiscountLine> = lines
+            .iter()
+            .filter_map(|line| {
+                Some(DiscountLine {
+                    variant_id: line.variant_id?,
+                    product_id: line.product_id?,
+                    quantity: line.quantity,
+                    amount_minor: line.unit_price_minor.saturating_mul(line.quantity),
+                    from_price_list: line.price_list_id.is_some(),
+                })
+            })
+            .collect();
+        let codes: Vec<String> = offers.into_iter().filter_map(|offer| offer.code).collect();
+        let query = DiscountQuery {
+            org_id: OrgId::from_uuid(order.org_id),
+            currency: balance::currency(order)?,
+            customer_id: order.customer_id,
+            lines: &lines,
+            codes: &codes,
+            preview: false,
+        };
+        plug.take(tenant, order.id, query).await
+    }
+
+    /// Bước 3. `None`: lần đặt đã bị bỏ.
+    async fn finish_placing(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        id: Uuid,
+    ) -> Result<Option<Order>, Error> {
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let find = transaction.find::<Order>().filter(Order::ID.eq(id));
+            let Some(before) = find.for_update().one().await? else { return Ok(None) };
+            if before.status != status::PLACING {
+                return Ok(Some(before));
+            }
+            if before.stock == stock::TO_RELEASE {
+                return Ok(None);
+            }
+            let find = transaction.find::<Line>().filter(Line::ORDER_ID.eq(id));
+            let lines = find.order_asc(Line::POSITION).all().await?;
+            if let Some(cart) = before.cart_id {
+                for line in &lines {
+                    let Some(variant_id) = line.variant_id else { continue };
+                    let delete = transaction.delete::<CartLine>();
+                    let delete = delete
+                        .filter(CartLine::CART_ID.eq(cart))
+                        .filter(CartLine::VARIANT_ID.eq(variant_id));
+                    delete.exec().await?;
+                }
+            }
+            let now = Timestamp::now();
+            let number = numbers::next(&transaction, tenant, now).await?;
+            let mut after = Order {
+                status: status::PENDING.to_owned(),
+                number: Some(number),
+                placed_at: Some(now),
+                stock_at: next_version(before.stock_at),
+                updated_at: next_version(before.updated_at),
+                ..before.clone()
+            };
+            if before.stock == stock::TO_HOLD {
+                after.stock = after_hold(&after).to_owned();
+            }
+            after.payment_status = balance::payment_status_of(&after)?.to_owned();
+            let update = transaction.update::<Order>();
+            let update = update
+                .set(Order::STATUS, after.status.clone())
+                .set(Order::PAYMENT_STATUS, after.payment_status.clone())
+                .set(Order::NUMBER, after.number.clone())
+                .set(Order::PLACED_AT, after.placed_at)
+                .set(Order::STOCK, after.stock.clone())
+                .set(Order::STOCK_AT, after.stock_at)
+                .set(Order::UPDATED_AT, after.updated_at);
+            update.filter(Order::ID.eq(id)).exec().await?;
+            self.moved(&transaction, tenant, who, Action::Placed, None, &after, None).await?;
+            jobs::plan_expiry(&self.jobs, &transaction, tenant, after.expires_at).await?;
+            transaction.commit().await?;
+            Ok(Some(after))
+        };
+        tenant.db().write_with_retry(work).await
+    }
+
+    /// Bỏ lần đặt `seen`: đánh dấu trước, nhả hàng và mã giảm giá, rồi mới xoá dòng. Đứt giữa chừng thì dấu còn đó cho lần sau.
+    pub(crate) async fn abandon(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        seen: &Order,
+    ) -> Result<(), Error> {
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let update = transaction.update::<Order>();
+            let update = update
+                .set(Order::STOCK, stock::TO_RELEASE.to_owned())
+                .set(Order::STOCK_AT, next_version(seen.stock_at))
+                .filter(Order::ID.eq(seen.id))
+                .filter(Order::STATUS.eq(status::PLACING.to_owned()));
+            update.exec().await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await?;
+        self.discard(tenant, who, seen.id).await
+    }
+
+    /// Dọn một lần đặt đã đánh dấu bỏ. Không còn dấu thì không làm gì.
+    pub(crate) async fn discard(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        id: Uuid,
+    ) -> Result<(), Error> {
+        let Some(order) = self.read_order(tenant, id).await? else { return Ok(()) };
+        if order.status != status::PLACING || order.stock != stock::TO_RELEASE {
+            return Ok(());
+        }
+        self.let_go(tenant, who, id, order.hold_attempt).await?;
+        if let Some(plug) = self.plugs.discounts() {
+            plug.release(tenant, id).await?;
+        }
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let gone = transaction.delete::<Order>();
+            let gone = gone
+                .filter(Order::ID.eq(id))
+                .filter(Order::STATUS.eq(status::PLACING.to_owned()))
+                .filter(Order::STOCK.eq(stock::TO_RELEASE.to_owned()));
+            if gone.exec().await? == 1 {
+                transaction.delete::<Line>().filter(Line::ORDER_ID.eq(id)).exec().await?;
+                transaction.delete::<Part>().filter(Part::ORDER_ID.eq(id)).exec().await?;
+                let delete = transaction.delete::<OrderDiscount>();
+                delete.filter(OrderDiscount::ORDER_ID.eq(id)).exec().await?;
+            }
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await
+    }
+
+    /// Đơn theo ID, đã thành đơn thật.
+    pub(crate) async fn placed_order(
+        &self,
+        tenant: &TenantContext,
+        id: Uuid,
+    ) -> Result<Order, Error> {
+        let order = self.read_order(tenant, id).await?;
+        order.filter(|order| order.status != status::PLACING).ok_or_else(order_not_found)
+    }
+}
+
+/// Các dòng sẽ ghi của một lần đặt.
+struct Rows {
+    order: Order,
+    lines: Vec<Line>,
+    parts: Vec<Part>,
+    discounts: Vec<OrderDiscount>,
+}
+
+#[expect(clippy::too_many_lines)]
+fn rows(
+    tenant: &TenantContext,
+    ticket: &Ticket,
+    who: &Who,
+    purchase: &Purchase,
+    id: Uuid,
+    access_hash: Option<String>,
+) -> Result<Rows, Error> {
+    let tenant_id = TenantKey::new(tenant.id());
+    let currency = purchase.currency;
+    let totals = purchase.totals.as_ref();
+    let totals = totals.ok_or_else(|| Error::internal("an order was placed without totals"))?;
+    let now = Timestamp::now();
+    let (mut lines, mut parts) = (Vec::new(), Vec::new());
+    let position = |at: usize| i32::try_from(at).map_err(Error::internal);
+    let part = |line_id: Uuid, at: i32, sums: &PartTotal| Part {
+        id: Uuid::now_v7(),
+        tenant_id,
+        order_id: id,
+        line_id,
+        position: at,
+        kind: line_kind::SHIPPING.to_owned(),
+        variant_id: None,
+        sku: String::new(),
+        name: String::new(),
+        label: String::new(),
+        unit: String::new(),
+        quantity: 1,
+        tax_category: None,
+        tax_rate: sums.tax_rate.clone(),
+        amount_minor: sums.amount_minor,
+        discount_minor: sums.discount_minor,
+        net_minor: sums.net_minor,
+        tax_minor: sums.tax_minor,
+        total_minor: sums.total_minor,
+        quoted_tax_rate: sums.tax_rate.clone(),
+        quoted_tax_minor: sums.tax_minor,
+        returned_quantity: 0,
+    };
+    for (at, (priced, sums)) in purchase.lines.iter().zip(&totals.lines).enumerate() {
+        let (Some(info), Some(price)) = (&priced.info, &priced.price) else {
+            return Err(Error::internal("an order was placed with an unpriced line"));
+        };
+        let line_id = Uuid::now_v7();
+        for (one, sums) in priced.parts.iter().zip(sums) {
+            parts.push(Part {
+                kind: one.kind.clone(),
+                variant_id: Some(one.variant_id),
+                sku: one.sku.clone(),
+                name: one.name.clone(),
+                label: one.label.clone(),
+                unit: one.unit.clone(),
+                quantity: one.quantity,
+                tax_category: one.tax_category.clone(),
+                ..part(line_id, position(parts.len())?, sums)
+            });
+        }
+        let sums = Sums::of(currency, sums)?;
+        lines.push(Line {
+            id: line_id,
+            tenant_id,
+            order_id: id,
+            position: position(at)?,
+            kind: info.kind.clone(),
+            variant_id: Some(info.id),
+            product_id: Some(info.product_id),
+            sku: info.sku.clone(),
+            name: info.name.clone(),
+            label: info.label.clone(),
+            unit: info.unit.clone(),
+            image_file_id: info.image_file_id,
+            quantity: priced.quantity,
+            unit_price_minor: price.amount_minor,
+            price_includes_tax: price.tax_included,
+            price_list_id: price.price_list_id,
+            amount_minor: sums.amount_minor,
+            discount_minor: sums.discount_minor,
+            net_minor: sums.net_minor,
+            tax_minor: sums.tax_minor,
+            total_minor: sums.total_minor,
+        });
+    }
+    if let (Some(rate), Some(sums)) = (&purchase.shipping, &totals.shipping) {
+        let line_id = Uuid::now_v7();
+        parts.push(Part {
+            name: rate.name.clone(),
+            tax_category: Some(purchase.shop.shipping_tax_category.clone()),
+            ..part(line_id, position(parts.len())?, sums)
+        });
+        lines.push(Line {
+            id: line_id,
+            tenant_id,
+            order_id: id,
+            position: position(lines.len())?,
+            kind: line_kind::SHIPPING.to_owned(),
+            variant_id: None,
+            product_id: None,
+            sku: String::new(),
+            name: rate.name.clone(),
+            label: String::new(),
+            unit: String::new(),
+            image_file_id: None,
+            quantity: 1,
+            unit_price_minor: rate.fee_minor,
+            price_includes_tax: true,
+            price_list_id: None,
+            amount_minor: sums.amount_minor,
+            discount_minor: sums.discount_minor,
+            net_minor: sums.net_minor,
+            tax_minor: sums.tax_minor,
+            total_minor: sums.total_minor,
+        });
+    }
+    let mut discounts = Vec::new();
+    for (at, one) in purchase.discounts.iter().enumerate() {
+        discounts.push(OrderDiscount {
+            id: Uuid::now_v7(),
+            tenant_id,
+            order_id: id,
+            position: position(at)?,
+            source: one.source.to_owned(),
+            code: one.code.clone(),
+            label: one.label.clone(),
+            amount_minor: one.amount_minor,
+        });
+    }
+    let goods =
+        stocked(parts.iter().map(|part| (part.kind.as_str(), part.variant_id, part.quantity)));
+    if goods.len() > STOCKED_MAX {
+        return Err(Error::conflict(
+            "orders.too_many_goods",
+            "One order has at most {max} different goods, those inside bundles counted. Split it into several orders.",
+        )
+        .with_param("max", STOCKED_MAX));
+    }
+    let payment_method = purchase.payment_method.clone().unwrap_or_default();
+    let hours = if payment_method == method::COD {
+        purchase.shop.answer_hours
+    } else {
+        purchase.shop.payment_hours
+    };
+    let contact = &purchase.contact;
+    let to = purchase.address.as_ref();
+    let order = Order {
+        id,
+        tenant_id,
+        org_id: ticket.org_id,
+        number: None,
+        number_space: tenant.id().as_uuid(),
+        status: status::PLACING.to_owned(),
+        payment_status: crate::entity::payment_status::UNPAID.to_owned(),
+        delivery_status: delivery_status::WAITING.to_owned(),
+        stock: if goods.is_empty() { stock::NONE } else { stock::TO_HOLD }.to_owned(),
+        hold_attempt: 1,
+        stock_at: now,
+        channel: ticket.channel.to_owned(),
+        user_id: ticket.user_id,
+        customer_id: ticket.customer_id,
+        buyer_name: contact.name.clone(),
+        buyer_email: contact.email.clone(),
+        buyer_phone: contact.phone.clone(),
+        locale: contact.locale.clone(),
+        recipient_name: to.map(|to| to.name.clone()),
+        recipient_phone: to.and_then(|to| to.phone.clone()),
+        country: to.map(|to| to.country.clone()),
+        province_code: to.map(|to| to.province_code.clone()),
+        province_name: to.map(|to| to.province_name.clone()),
+        commune_code: to.map(|to| to.commune_code.clone()),
+        commune_name: to.map(|to| to.commune_name.clone()),
+        address_line: to.map(|to| to.line.clone()),
+        note: purchase.note.clone(),
+        staff_note: ticket.staff_note.clone(),
+        currency: currency.code().to_owned(),
+        goods_minor: totals.goods_minor,
+        discount_minor: totals.discount_minor,
+        shipping_minor: totals.shipping_minor,
+        net_minor: totals.net_minor,
+        tax_minor: totals.tax_minor,
+        total_minor: totals.total_minor,
+        agreed_minor: totals.total_minor,
+        taxed_on: purchase.taxed_on,
+        tax_final: false,
+        tax_method: purchase.shop.tax_method.as_str().to_owned(),
+        paid_minor: 0,
+        refunded_minor: 0,
+        returned_minor: 0,
+        refund_since: None,
+        payment_method,
+        shipping_method: purchase
+            .shipping
+            .as_ref()
+            .map(|rate| rate.name.clone())
+            .unwrap_or_default(),
+        pickup: purchase.shipping.as_ref().is_some_and(|rate| rate.pickup),
+        confirmed_age: purchase.min_age,
+        checkout_key: ticket.key.clone(),
+        checkout_space: ticket.space.clone(),
+        asked: ticket.asked.clone(),
+        cart_id: ticket.cart_id,
+        access_hash,
+        // Đơn 0 đồng thì không chờ tiền; cửa hàng vẫn phải trả lời.
+        expires_at: Some(now + Duration::from_hours(hours.into())),
+        cancel_reason: None,
+        carrier: None,
+        tracking_code: None,
+        placed_at: None,
+        confirmed_at: None,
+        shipped_at: None,
+        delivered_at: None,
+        completed_at: None,
+        cancelled_at: None,
+        erase_asked_at: None,
+        erased_at: None,
+        created_by: who.user_id,
+        created_by_kind: who.kind.clone(),
+        created_at: now,
+        updated_at: now,
+    };
+    check(currency, &order, &parts)?;
+    Ok(Rows { order, lines, parts, discounts })
+}
+
+/// Chốt cuối trước khi ghi: đơn đúng bằng tổng các phần.
+fn check(
+    currency: autoxide_kernel::currency::Currency,
+    order: &Order,
+    parts: &[Part],
+) -> Result<(), Error> {
+    let sum = |pick: fn(&Part) -> i64| totals::add(currency, parts.iter().map(pick));
+    let same = sum(|part| part.total_minor)? == order.total_minor
+        && sum(|part| part.net_minor)? == order.net_minor
+        && sum(|part| part.tax_minor)? == order.tax_minor;
+    if same { Ok(()) } else { Err(Error::internal("an order differs from the sum of its parts")) }
+}

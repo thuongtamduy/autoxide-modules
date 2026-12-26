@@ -1,0 +1,338 @@
+//! Đơn và kho. `inventory` có transaction của riêng nó, nên mỗi việc với kho đi ba bước: ghi Ý ĐỊNH vào đơn (`Order::stock` = `to_…`, cùng transaction với
+//! thay đổi của đơn) → gọi `inventory` → ghi kết quả, chỉ khi ý định vẫn còn đúng thứ đã đọc. Đứt ở đâu thì gọi lại từ đó: `inventory` nhận cùng một khoá bao
+//! nhiêu lần cũng ra một kết quả. Job đối soát (`jobs.rs`) gọi lại mọi ý định còn dở.
+//!
+//! Đơn là bên quyết: `inventory` tự nhả hàng quá hạn chỉ là lưới an toàn, đặt muộn hơn hạn của đơn [`SLACK`].
+
+use std::collections::BTreeMap;
+
+use autoxide_kernel::db::Queries as _;
+use autoxide_kernel::error::{Error, FieldError};
+use autoxide_kernel::tenancy::{OrgId, TenantContext};
+use autoxide_kernel::time::{Duration, Timestamp};
+use inventory::api::{Held, HoldKey, HoldRequest, Quantity, ReturnRequest, Shortage};
+use uuid::Uuid;
+
+use crate::entity::{Order, Part, Return, ReturnLine, status, stock};
+use crate::errors::order_not_found;
+use crate::history::Action;
+use crate::pricing::stocked;
+use crate::service::{OrderService, Who, lock_order, next_version};
+
+const MODULE: &str = "orders";
+/// Kho giữ lâu hơn hạn của đơn chừng này: đơn luôn hết hạn trước, và là bên nhả.
+pub(crate) const SLACK: Duration = Duration::from_hours(1);
+/// Số bước nối tiếp nhiều nhất trong một lần làm (giữ lại bằng khoá mới, rồi gia hạn…).
+const STEPS: usize = 6;
+
+/// Khoá giữ hàng của lần `attempt`.
+pub(crate) fn hold_id(order: Uuid, attempt: i32) -> String {
+    format!("{order}:{attempt}")
+}
+
+/// Kho giữ tới lúc nào khi đơn hết hạn lúc `expires_at`.
+pub(crate) fn held_until(expires_at: Option<Timestamp>) -> Option<Timestamp> {
+    // Hạn của đơn vừa qua: vẫn là một thời điểm sắp tới, để lệnh giữ không bị từ chối.
+    let soon = Timestamp::now() + Duration::from_mins(1);
+    expires_at.map(|at| (at + SLACK).max(soon))
+}
+
+/// Giữ xong thì còn việc gì: đơn không có hạn thì phải bỏ hạn của lần giữ.
+pub(crate) fn after_hold(order: &Order) -> &'static str {
+    if order.expires_at.is_some() { stock::HELD } else { stock::TO_KEEP }
+}
+
+fn quantities(goods: &BTreeMap<Uuid, i64>) -> Vec<Quantity> {
+    goods
+        .iter()
+        .map(|(variant_id, quantity)| Quantity { variant_id: *variant_id, quantity: *quantity })
+        .collect()
+}
+
+/// Lỗi 409 nêu từng biến thể thiếu.
+pub(crate) fn short(missing: &[Shortage]) -> Error {
+    let error = Error::conflict(
+        "orders.not_enough_stock",
+        "There is not enough stock; `errors` names each variant that is short.",
+    );
+    missing.iter().fold(error, |error, one| {
+        error.with_field(
+            FieldError::new(one.variant_id.to_string(), "short", "only {available} can be sold")
+                .with_param("available", one.available),
+        )
+    })
+}
+
+impl OrderService {
+    pub(crate) async fn read_order(
+        &self,
+        tenant: &TenantContext,
+        id: Uuid,
+    ) -> Result<Option<Order>, Error> {
+        tenant.db().read_latest().find::<Order>().filter(Order::ID.eq(id)).one().await
+    }
+
+    /// Hàng của đơn phải lấy từ kho.
+    pub(crate) async fn goods_of(
+        &self,
+        tenant: &TenantContext,
+        order: Uuid,
+    ) -> Result<BTreeMap<Uuid, i64>, Error> {
+        let read = tenant.db().read_latest();
+        let find = read.find::<Part>().filter(Part::ORDER_ID.eq(order));
+        let parts = find.order_asc(Part::POSITION).all().await?;
+        Ok(stocked(parts.iter().map(|part| (part.kind.as_str(), part.variant_id, part.quantity))))
+    }
+
+    /// Đổi `stock` của đơn từ đúng thứ đã đọc ở `seen` sang `to`; `false`: đơn đã đi tiếp. Không đổi phiên bản của đơn: người ta không sửa cột này.
+    pub(crate) async fn stock_moved(
+        &self,
+        tenant: &TenantContext,
+        seen: &Order,
+        to: &str,
+        attempt: i32,
+    ) -> Result<bool, Error> {
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let update = transaction.update::<Order>();
+            let update = update
+                .set(Order::STOCK, to.to_owned())
+                .set(Order::HOLD_ATTEMPT, attempt)
+                .set(Order::STOCK_AT, next_version(seen.stock_at))
+                .filter(Order::ID.eq(seen.id))
+                .filter(Order::STOCK.eq(seen.stock.clone()))
+                // Cùng ý định mà ghi lại sau (đổi hạn hai lần liền) thì lần này đã làm theo hạn cũ: phải làm nữa.
+                .filter(Order::STOCK_AT.eq(seen.stock_at));
+            let changed = update.exec().await?;
+            transaction.commit().await?;
+            Ok(changed == 1)
+        };
+        tenant.db().write_with_retry(work).await
+    }
+
+    /// Giữ hàng của `order` ở lần hiện tại của nó. `Err(thiếu)` thì chưa giữ gì.
+    pub(crate) async fn hold(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        order: &Order,
+    ) -> Result<Result<(), Vec<Shortage>>, Error> {
+        let lines = quantities(&self.goods_of(tenant, order.id).await?);
+        let key = hold_id(order.id, order.hold_attempt);
+        // Lần giữ mới luôn có hạn, kể cả khi đơn không có hạn (bước sau mới bỏ hạn): đứt đúng lúc này, hay đơn vừa bị huỷ, thì hàng tự về.
+        let until = held_until(order.expires_at).unwrap_or_else(|| Timestamp::now() + SLACK);
+        let key = HoldKey::new(MODULE, &key);
+        let request = HoldRequest::new(key, OrgId::from_uuid(order.org_id), &lines).until(until);
+        Ok(match self.inventory.hold(tenant, who.actor, request).await? {
+            Held::Held(_) => Ok(()),
+            Held::Short(short) => Err(short),
+        })
+    }
+
+    /// Làm mọi việc với kho còn dở của đơn `id`, tới khi hết hay cần người quyết. Gọi bao nhiêu lần cũng được.
+    pub(crate) async fn settle_stock(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        id: Uuid,
+    ) -> Result<(), Error> {
+        for _ in 0..STEPS {
+            let Some(order) = self.read_order(tenant, id).await? else { return Ok(()) };
+            if order.status == status::PLACING {
+                return Ok(());
+            }
+            let attempt = order.hold_attempt;
+            let key = hold_id(id, attempt);
+            let key = HoldKey::new(MODULE, &key);
+            match order.stock.as_str() {
+                stock::TO_KEEP => {
+                    let until = held_until(order.expires_at);
+                    match self.inventory.keep(tenant, who.actor, key, until).await {
+                        Ok(_) => {
+                            self.stock_moved(tenant, &order, stock::HELD, attempt).await?;
+                        }
+                        // Kho đã tự nhả trước khi đơn kịp gia hạn: giữ lại bằng khoá mới.
+                        Err(error) if is_gone(&error) => {
+                            self.stock_moved(tenant, &order, stock::TO_HOLD, attempt + 1).await?;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                stock::TO_HOLD => match self.hold(tenant, who, &order).await {
+                    Ok(Ok(())) => {
+                        let next = after_hold(&order);
+                        if !self.stock_moved(tenant, &order, next, attempt).await? {
+                            self.drop_orphan(tenant, who, id, attempt).await?;
+                        }
+                    }
+                    Ok(Err(_)) => return self.mark_short(tenant, who, &order).await,
+                    Err(error) if is_gone(&error) => {
+                        self.stock_moved(tenant, &order, stock::TO_HOLD, attempt + 1).await?;
+                    }
+                    Err(error) => return Err(error),
+                },
+                stock::TO_RELEASE => {
+                    self.let_go(tenant, who, id, attempt).await?;
+                    self.stock_moved(tenant, &order, stock::RELEASED, attempt).await?;
+                }
+                stock::TO_COMMIT => {
+                    return self.finish_shipping(tenant, who, id).await.map(drop);
+                }
+                stock::TO_TAKE_BACK => {
+                    let lines = quantities(&self.goods_of(tenant, id).await?);
+                    let back = format!("{id}:undelivered");
+                    let request = ReturnRequest::new(&back, key, &lines);
+                    self.inventory.take_back(tenant, who.actor, request).await?;
+                    self.stock_moved(tenant, &order, stock::TAKEN_BACK, attempt).await?;
+                }
+                _ => return Ok(()),
+            }
+        }
+        // Mỗi bước đều bị lệnh khác chen vào: job đối soát làm tiếp.
+        Ok(())
+    }
+
+    /// Đơn đổi trong lúc đang giữ hàng cho nó. Còn dùng lần giữ `attempt` thì để yên; không thì nhả, vì lệnh huỷ đã chạy trước khi có gì để nhả.
+    async fn drop_orphan(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        id: Uuid,
+        attempt: i32,
+    ) -> Result<(), Error> {
+        let order = self.read_order(tenant, id).await?;
+        let used = order.is_some_and(|order| {
+            order.hold_attempt == attempt
+                && ![stock::RELEASED, stock::TO_RELEASE].contains(&order.stock.as_str())
+        });
+        if used { Ok(()) } else { self.let_go(tenant, who, id, attempt).await }
+    }
+
+    /// Nhả lần giữ `attempt` của đơn `id`; không có gì để nhả cũng xong.
+    pub(crate) async fn let_go(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        id: Uuid,
+        attempt: i32,
+    ) -> Result<(), Error> {
+        let key = hold_id(id, attempt);
+        match self.inventory.release(tenant, who.actor, HoldKey::new(MODULE, &key)).await {
+            Err(error) if !is_gone(&error) => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// Không giữ được hàng cho một đơn đã nhận: báo cửa hàng quyết (nhập thêm, đổi, hay huỷ).
+    async fn mark_short(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        seen: &Order,
+    ) -> Result<(), Error> {
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let before = lock_order(&transaction, seen.id).await?;
+            if before.stock != seen.stock || before.hold_attempt != seen.hold_attempt {
+                return Ok(());
+            }
+            let after = Order {
+                stock: stock::SHORT.to_owned(),
+                stock_at: next_version(before.stock_at),
+                updated_at: next_version(before.updated_at),
+                ..before.clone()
+            };
+            let update = transaction.update::<Order>();
+            let update = update
+                .set(Order::STOCK, after.stock.clone())
+                .set(Order::STOCK_AT, after.stock_at)
+                .set(Order::UPDATED_AT, after.updated_at);
+            update.filter(Order::ID.eq(after.id)).exec().await?;
+            let action = Action::StockShort;
+            self.moved(&transaction, tenant, who, action, Some(&before), &after, None).await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await
+    }
+
+    /// Trừ kho cho đơn đang ở `to_commit`. Lần giữ đã mất thì giữ lại bằng khoá mới rồi trừ. Trả đơn như nó đang lưu, sau khi trừ xong.
+    pub(crate) async fn take_out(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        id: Uuid,
+    ) -> Result<Order, Error> {
+        for _ in 0..STEPS {
+            let order = self.read_order(tenant, id).await?.ok_or_else(order_not_found)?;
+            if order.stock != stock::TO_COMMIT {
+                return Ok(order);
+            }
+            let key = hold_id(id, order.hold_attempt);
+            match self.inventory.commit(tenant, who.actor, HoldKey::new(MODULE, &key)).await {
+                Ok(_) => return Ok(order),
+                Err(error) if is_gone(&error) => {
+                    let next = Order { hold_attempt: order.hold_attempt + 1, ..order.clone() };
+                    let same = stock::TO_COMMIT;
+                    if !self.stock_moved(tenant, &order, same, next.hold_attempt).await? {
+                        continue;
+                    }
+                    if let Err(missing) = self.hold(tenant, who, &next).await? {
+                        return Err(short(&missing));
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(crate::errors::being_shipped())
+    }
+
+    /// Nhập lại kho hàng của một lần trả đã nhận.
+    pub(crate) async fn restock(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        id: Uuid,
+    ) -> Result<(), Error> {
+        let read = tenant.db().read_latest();
+        let Some(row) = read.find::<Return>().filter(Return::ID.eq(id)).one().await? else {
+            return Ok(());
+        };
+        if row.stock != stock::TO_TAKE_BACK {
+            return Ok(());
+        }
+        let Some(order) = self.read_order(tenant, row.order_id).await? else { return Ok(()) };
+        let find = read.find::<ReturnLine>().filter(ReturnLine::RETURN_ID.eq(id));
+        let lines =
+            find.filter(ReturnLine::RESTOCK.eq(true)).order_asc(ReturnLine::ID).all().await?;
+        let find = read.find::<Part>();
+        let parts =
+            find.filter(Part::ID.is_in(lines.iter().map(|line| line.part_id))).all().await?;
+        let of = |line: &ReturnLine| parts.iter().find(|part| part.id == line.part_id);
+        let goods = lines.iter().filter_map(|line| Some((of(line)?, line.quantity)));
+        let goods =
+            stocked(goods.map(|(part, count)| (part.kind.as_str(), part.variant_id, count)));
+        if !goods.is_empty() {
+            let (key, back) = (hold_id(order.id, order.hold_attempt), format!("return:{id}"));
+            let lines = quantities(&goods);
+            let request = ReturnRequest::new(&back, HoldKey::new(MODULE, &key), &lines);
+            self.inventory.take_back(tenant, who.actor, request).await?;
+        }
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let update = transaction.update::<Return>();
+            let update = update
+                .set(Return::STOCK, stock::TAKEN_BACK.to_owned())
+                .set(Return::STOCK_AT, Timestamp::now())
+                .filter(Return::ID.eq(id))
+                .filter(Return::STOCK.eq(stock::TO_TAKE_BACK.to_owned()));
+            update.exec().await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await
+    }
+}
+
+/// Lần giữ này không còn: chưa từng có, đã nhả, đã hết hạn.
+pub(crate) fn is_gone(error: &Error) -> bool {
+    matches!(error.code(), "inventory.hold_closed" | "inventory.hold_not_found")
+}

@@ -3294,6 +3294,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "orders"
+version = "0.1.0"
+dependencies = [
+ "autoxide-address",
+ "autoxide-kernel",
+ "autoxide-notifications",
+ "autoxide-testkit",
+ "catalog",
+ "content",
+ "customers",
+ "hmac 0.13.0",
+ "inventory",
+ "moderation",
+ "modules-common",
+ "modules-money",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "ouroboros"
 version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,40 @@
+//! Lỗi dùng ở nhiều chỗ của module. Mã nào cũng có bản dịch ở `locales/vi.json` và một mục ở `ERRORS.md`.
+
+use autoxide_kernel::error::Error;
+
+use crate::entity::Order;
+
+/// Cũng là câu trả lời cho đơn ngoài phạm vi, đơn của người khác, đơn còn đang đặt.
+pub(crate) fn order_not_found() -> Error {
+    Error::not_found("orders.order_not_found", "There is no such order.")
+}
+
+pub(crate) fn payment_not_found() -> Error {
+    Error::not_found("orders.payment_not_found", "There is no such payment of this order.")
+}
+
+pub(crate) fn return_not_found() -> Error {
+    Error::not_found("orders.return_not_found", "There is no such return.")
+}
+
+pub(crate) fn site_not_found() -> Error {
+    Error::not_found("orders.site_not_found", "There is no such website.")
+}
+
+/// Việc này không làm được khi đơn đang ở trạng thái đó.
+pub(crate) fn wrong_status(order: &Order) -> Error {
+    Error::conflict("orders.wrong_status", "This cannot be done while the order is `{status}`.")
+        .with_param("status", &order.status)
+}
+
+/// Hàng đang được trừ khỏi kho cho đơn này.
+pub(crate) fn being_shipped() -> Error {
+    Error::conflict(
+        "orders.being_shipped",
+        "The goods of this order are leaving the warehouse right now. Look at the order again in a moment.",
+    )
+}
+
+pub(crate) fn not_paid() -> Error {
+    Error::conflict("orders.not_paid", "The buyer has not paid all of this order yet.")
+}

@@ -1,0 +1,48 @@
+[package]
+name = "orders"
+description = "Module orders: giỏ hàng, đặt hàng, vòng đời đơn, thanh toán, trả hàng và hoàn tiền."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The module this crate holds: `#[derive(Record)]` checks that every table is named `orders_…`.
+[package.metadata.autoxide]
+module = "orders"
+
+[dependencies]
+# Chỉ dùng `moderation::api` (trait `Source`): khai trường nhập nào được quét. Server không có module đó thì vẫn chạy như thường.
+moderation = { path = "../moderation" }
+# Chỉ dùng `catalog::api`: hàng, giá, nhãn thuế, combo, điều kiện bán.
+catalog = { path = "../catalog" }
+# Chỉ dùng `content::api`: website theo `site` / tên miền cho endpoint công khai.
+content = { path = "../content" }
+# Chỉ dùng `customers::api`: khách, nhóm giá, địa chỉ.
+customers = { path = "../customers" }
+# Chỉ dùng `inventory::api`: còn hàng không, giữ, nhả, trừ, nhận lại.
+inventory = { path = "../inventory" }
+# `api::Notifier` của module `notifications` (core): báo cửa hàng và người mua. Dùng "nếu có".
+autoxide-notifications.workspace = true
+# Kiểm tỉnh, xã của địa chỉ giao: `autoxide_address::api` (xem ghi chú ở `Cargo.toml` gốc).
+autoxide-address.workspace = true
+autoxide-kernel.workspace = true
+modules-common.workspace = true
+modules-money = { path = "../../modules-money" }
+hmac.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+moderation = { path = "../moderation", features = ["testing"] }
+# `unstable` (chỉ test): kho file trong bộ nhớ, tách / gộp khách, xuất và xoá dữ liệu của một người (`docs/DECISIONS.md`).
+autoxide-testkit = { workspace = true, features = ["unstable"] }
+tokio.workspace = true
+# `FakeNotifier`.
+autoxide-notifications = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

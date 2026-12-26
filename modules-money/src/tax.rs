@@ -116,8 +116,9 @@ impl Taxed {
         Ok(Taxed { net, tax: gross.minus(net)?, gross })
     }
 
-    /// Từ hai số đã biết là một phần của nhau (phân bổ thuế xuống dòng).
-    pub(crate) fn from_parts(net: Money, tax: Money) -> Result<Taxed, MoneyError> {
+    /// From the two numbers a document stored: the amount before tax and its tax. Nothing is computed again; use it to
+    /// [`split`](Self::split) what was sold.
+    pub fn from_parts(net: Money, tax: Money) -> Result<Taxed, MoneyError> {
         Ok(Taxed { net, tax, gross: net.plus(tax)? })
     }
 
