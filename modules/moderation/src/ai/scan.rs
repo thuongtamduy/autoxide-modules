@@ -190,9 +190,9 @@ impl ModerationService {
         if !(settings.texts || settings.pictures) || super::prompt::groups(known)?.is_empty() {
             return Ok(());
         }
-        // Bản riêng: bên gọi còn so `records` với lần nạp sau.
-        let mut records = records.clone();
-        self.only_shown_pictures(tenant, &settings, &mut records).await?;
+        // Chưa hỏi `files` ảnh nào công khai: nó trả lời từ bản sao có thể trễ, mà ở đây câu trả lời quyết việc xếp hàng. Ảnh vừa công khai xong đã
+        // lưu bản ghi thì phải chờ tới lượt quét hằng ngày. Cứ xếp; lúc xem ([`look`](Self::look), sau [`SETTLE`]) mới hỏi, không có gì mới thì
+        // không gọi AI.
         let (mut wanted, mut waiting) = (Vec::new(), false);
         for record in records.values().filter(|record| record.public) {
             let sent = known.outside(record);
@@ -363,6 +363,11 @@ impl ModerationService {
             }
             records => records?,
         };
+        // Dấu của việc đang chờ tính trên mọi ảnh, như lúc xếp hàng ([`queue_for_ai`](Self::queue_for_ai)).
+        let waiting = match records.get(&row.record_id) {
+            Some(record) => queued(settings, &Parts::of(known, &known.outside(record))?),
+            None => String::new(),
+        };
         self.only_shown_pictures(tenant, settings, &mut records).await?;
         let Some(record) = records.get(&row.record_id) else {
             return self.drop_row(tenant, &row).await;
@@ -372,7 +377,7 @@ impl ModerationService {
         let fresh = Fresh::of(settings, record, &parts, Some(&row));
         // Ghi lại đúng nội dung ĐANG xem, có thể mới hơn lúc xếp hàng: event so với nó. Không có gì phải xem thì để trống, như sau khi ghi kết quả,
         // để từ đây mọi thay đổi đều xếp hàng lại được.
-        let reading = if fresh.any() { queued(settings, &parts) } else { String::new() };
+        let reading = if fresh.any() { waiting } else { String::new() };
         if !self.reads(tenant, &row, reading).await? {
             return Ok(Then::Next);
         }

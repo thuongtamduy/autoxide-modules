@@ -2,7 +2,7 @@
 //! Không đoán URL website: địa chỉ của bài, chuyên mục, thẻ do `content` ghép theo quy ước của website đang hỏi
 //! ([`SiteAddresses`]: tiền tố từng loại, tiền tố ngôn ngữ).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use autoxide_files::api::{Files, PublicFile};
 use autoxide_kernel::db::Queries as _;
@@ -288,26 +288,72 @@ fn auto_node(term: &LiveTerm) -> PublicNode {
 // `impl MenuService` ở file khác file khai struct (Rust cho phép nhiều khối `impl` trong cùng crate): dựng menu công
 // khai nằm cạnh phần lọc mục của nó.
 impl MenuService {
-    /// ID các mục mà website của cả khách đang hiện, trong các menu `menus` với mục của chúng (`items`, theo menu). Cùng phép tính với
-    /// [`public_menu`](Self::public_menu). Mỗi ngôn ngữ hỏi `content`, `catalog` một lần, bao nhiêu menu cũng vậy.
+    /// Khoá các website dùng menu của từng nút trong `menus`, trừ nút gốc: website của chính nút đó, không có thì các website ở dưới nó.
+    async fn sites_of(
+        &self,
+        tenant: &TenantContext,
+        menus: &[Menu],
+    ) -> Result<HashMap<Uuid, Vec<String>>, Error> {
+        let root = scope::root(tenant);
+        let units: HashSet<Uuid> =
+            menus.iter().map(|menu| menu.org_id).filter(|unit| *unit != root).collect();
+        let mut found: HashMap<Uuid, Vec<String>> = HashMap::new();
+        if units.is_empty() {
+            return Ok(found);
+        }
+        let websites = self.content.websites(tenant).await?;
+        let keyed = || websites.iter().filter_map(|site| Some((site.key.as_ref()?, site.org_id)));
+        for (key, unit) in keyed().filter(|(_, unit)| units.contains(unit)) {
+            found.entry(unit).or_default().push(key.clone());
+        }
+        let rest: Vec<Uuid> = units.into_iter().filter(|unit| !found.contains_key(unit)).collect();
+        if !rest.is_empty() {
+            for (key, _) in keyed() {
+                let site = self.content.site(tenant, SiteChoice::Key(key)).await?;
+                let SiteScope::Units(site) = site else { continue };
+                for unit in rest.iter().filter(|unit| site.units.contains(unit)) {
+                    found.entry(*unit).or_default().push(key.clone());
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// ID các mục mà website đang hiện, trong các menu `menus` với mục của chúng (`items`, theo menu). Cùng phép tính với
+    /// [`public_menu`](Self::public_menu). Menu của nút gốc xét ở website của cả khách; menu của một nút khác xét ở các website dùng nó, hiện ở một
+    /// nơi là hiện. Mỗi (nơi, ngôn ngữ) hỏi `content`, `catalog` một lần, bao nhiêu menu cũng vậy.
     pub(crate) async fn shown_now(
         &self,
         tenant: &TenantContext,
         menus: &[Menu],
         items: &HashMap<Uuid, Vec<Item>>,
     ) -> Result<HashSet<Uuid>, Error> {
-        let mut by_locale: HashMap<&str, Vec<&Menu>> = HashMap::new();
+        let sites = self.sites_of(tenant, menus).await?;
+        // `None`: website của cả khách.
+        let mut places: BTreeMap<(Option<&str>, &str), Vec<&Menu>> = BTreeMap::new();
         for menu in menus {
-            by_locale.entry(&menu.locale).or_default().push(menu);
+            let own = sites.get(&menu.org_id).map(Vec::as_slice).unwrap_or_default();
+            let own = own.iter().map(|site| Some(site.as_str()));
+            // Nút chưa có website nào: như ở website của cả khách.
+            let anywhere = own.len() == 0;
+            for site in own.chain(anywhere.then_some(None)) {
+                places.entry((site, &menu.locale)).or_default().push(menu);
+            }
         }
         let of = |menu: &Menu| items.get(&menu.id).map(Vec::as_slice).unwrap_or_default();
-        let addresses = SiteAddresses::default();
         let mut shown = HashSet::new();
-        for (locale, menus) in by_locale {
+        for ((site, locale), menus) in places {
+            let site = site.map_or(SiteChoice::Tenant, SiteChoice::Key);
+            let (units, addresses) = match self.content.site(tenant, site).await? {
+                SiteScope::Units(site) => (Some(site.units), site.addresses),
+                SiteScope::Tenant(addresses) => (None, addresses),
+                SiteScope::Unknown => continue,
+            };
             let all: Vec<Item> = menus.iter().flat_map(|menu| of(menu)).cloned().collect();
             let content = self.content.as_ref();
-            let mut live = load_live(content, tenant, &all, locale, None, &addresses).await?;
-            self.load_catalog(&mut live, tenant, SiteChoice::Tenant, &all, locale).await?;
+            let mut live =
+                load_live(content, tenant, &all, locale, units.as_deref(), &addresses).await?;
+            self.load_catalog(&mut live, tenant, site, &all, locale).await?;
             for menu in menus {
                 let items = of(menu);
                 let on: Vec<&Item> =

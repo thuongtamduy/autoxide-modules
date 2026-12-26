@@ -25,6 +25,7 @@ use crate::products_requests::{
     CreateProductRequest, PriceCurrencyQuery, PriceRequest, ProductListQuery, SetImagesRequest,
     UpdateProductRequest, UpdateVariantRequest, VariantRequest,
 };
+use crate::stock::StockChoice;
 use crate::text;
 
 pub(crate) fn routes(service: Arc<ProductService>) -> Routes {
@@ -95,6 +96,7 @@ async fn list_products(
         category_id: filter.category_id,
         tax_category: filter.tax_category,
         q: text::query(filter.q.as_deref())?,
+        stock: filter.stock.map(StockChoice::from),
     };
     Ok(service.list(&tenant, &principal, &filter, &request).await?.map(ProductSummary::from))
 }

@@ -135,7 +135,10 @@ async fn bo_xuat_file_cu_thi_bo_ca_job_dang_cho() {
         let has =
             async |table: &str| schema(&app).await.tables.iter().any(|found| found.name == table);
         assert!(!has("catalog_export").await && !has("catalog_export_part").await);
-        assert!(down(&app).await);
+        // m0029 đứng sau nó.
+        for _ in 0..2 {
+            assert!(down(&app).await);
+        }
         assert!(has("catalog_export").await && has("catalog_export_part").await);
         rename_jobs(&app, "catalog.settle_product_files", "catalog.export").await;
         let mut left = kinds(&app).await;

@@ -206,10 +206,15 @@ async fn khach_bi_chan_va_tuoi() {
         let cart = store.guest_cart(&[(&pan, 1)]).await;
         let quote = json!({"cart_key": cart});
         let quote = ok(&store, "", "POST", "/orders/checkout/quote", Some(quote)).await;
+        // Tuổi không kéo theo cách trả tiền: chỉ hàng có quy tắc "không tiền mặt" (rượu, bia) mới bỏ `cod`.
+        assert_eq!((&quote["min_age"], &quote["payment_methods"]), (&json!(18), &json!(["cod", "bank_transfer"])));
+        let rule = json!({"kind": "no_cash", "reason": "Rượu, bia", "effective_from": "2020-01-01"});
+        ok(&store, "boss", "POST", "/catalog/rules", Some(rule)).await;
+        drain(&store).await;
+        let quote = ok(&store, "", "POST", "/orders/checkout/quote", Some(json!({"cart_key": cart}))).await;
         assert_eq!((&quote["min_age"], &quote["payment_methods"]), (&json!(18), &json!(["bank_transfer"])));
         let mut order = store.order("k", 138_000);
         order["cart_key"] = json!(cart);
-        // Hàng 18 tuổi trở lên bán trên mạng: không tiền mặt.
         let invalid = (422, "validation_failed");
         let answer = refused(&store, "", "POST", "/orders/checkout", Some(order.clone()), invalid).await;
         assert_eq!(problems(&answer), ["payment_method:not_offered"]);

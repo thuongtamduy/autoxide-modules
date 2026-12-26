@@ -26,10 +26,11 @@ async fn agent_khong_khai_thay_nguoi() {
         let out = Some(json!({"parent_id": null}));
         let moving = format!("/categories/{puzzles}/move");
         assert_eq!(code(app, "bot", "POST", &moving, out.clone()).await, person);
-        assert_eq!(
-            code(app, "bot", "DELETE", &format!("/categories/{puzzles}"), None).await,
-            person
-        );
+        // Agent xoá danh mục thì phải chờ người duyệt; API key của người thì service từ chối như trước.
+        let gone = format!("/categories/{puzzles}");
+        let approval = refusal(428, "kernel.approval_version_required");
+        assert_eq!(code(app, "bot", "DELETE", &gone, None).await, approval);
+        assert_eq!(code(app, "key", "DELETE", &gone, None).await, person);
         let whole = format!("/categories/{toys}");
         let has_rules = refusal(409, "catalog.category_has_rules");
         ok(app, "POST", &moving, out).await;

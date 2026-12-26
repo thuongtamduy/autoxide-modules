@@ -24,6 +24,7 @@ use crate::entity::{Product, ProductText, ProductTextLine, Variant};
 use crate::price_spans::{self, PriceRange, PriceSpan, Shown};
 use crate::public::{Listing, PublicFilter, PublicService, View};
 use crate::search;
+use crate::stock::Shelves;
 
 /// Lúc lọc, một sản phẩm có nhiều biến thể khác giá hiện ra nhiều lần trong index: đọc dư chừng này lần số còn thiếu.
 const SPARE: usize = 4;
@@ -163,6 +164,8 @@ pub(crate) struct Narrow<'a> {
     pub picked: Vec<Picked>,
     /// Danh mục, thương hiệu.
     pub within: Cond<Product>,
+    /// Đang lọc hàng còn: các kho mà website này lấy được hàng.
+    pub stock: Option<Shelves>,
     pub deadline: Deadline,
 }
 
@@ -176,7 +179,12 @@ impl Narrow<'_> {
     }
 
     fn is_filtered(&self) -> bool {
-        !self.picked.is_empty() || !self.filter.prices.is_open()
+        !self.picked.is_empty() || !self.filter.prices.is_open() || self.stock.is_some()
+    }
+
+    /// Biến thể ở cột `variant` còn hàng, khi đang lọc hàng còn.
+    fn held<R: Record>(&self, variant: Col<R, Uuid>) -> Cond<R> {
+        self.stock.as_ref().map_or_else(Cond::all, |stock| stock.holding(self.read(), variant))
     }
 
     /// Biến thể đạt mọi điều kiện, trừ các thuộc tính không ở trong `picked`.
@@ -184,7 +192,9 @@ impl Narrow<'_> {
         &self,
         picked: impl IntoIterator<Item = &'p Picked>,
     ) -> Cond<Variant> {
-        filter::matching(self.read(), picked).with(self.shown.between(&self.filter.prices))
+        filter::matching(self.read(), picked)
+            .with(self.shown.between(&self.filter.prices))
+            .with(self.held(Variant::ID))
     }
 
     /// Sản phẩm của danh sách này.
@@ -204,7 +214,7 @@ impl Narrow<'_> {
         product: Col<R, Uuid>,
     ) -> Cond<R> {
         let picked: Vec<&Picked> = picked.into_iter().collect();
-        if picked.is_empty() && self.filter.prices.is_open() {
+        if picked.is_empty() && self.filter.prices.is_open() && self.stock.is_none() {
             return price_spans::on_offer(self.read(), self.view(), product);
         }
         let spans = self.read().sub(PriceSpan::ID).filter(PriceSpan::WHOLE.eq(false));
@@ -215,18 +225,18 @@ impl Narrow<'_> {
 
     /// Dòng giá trong khoảng đang lọc, của biến thể có các thuộc tính `picked`.
     fn spans<'p>(&self, picked: impl IntoIterator<Item = &'p Picked>) -> Cond<PriceSpan> {
-        Cond::all().with(self.filter.prices.contains()).with(filter::carried(
-            self.read(),
-            picked,
-            PriceSpan::VARIANT_ID,
-        ))
+        Cond::all()
+            .with(self.filter.prices.contains())
+            .with(filter::carried(self.read(), picked, PriceSpan::VARIANT_ID))
+            .with(self.held(PriceSpan::VARIANT_ID))
     }
 
     /// Giá thấp nhất và cao nhất của danh sách này khi không lọc theo giá. Hai đầu của index, không đọc phần giữa.
     pub(crate) async fn price_bounds(&self) -> Result<Option<(i64, i64)>, Error> {
         let filter = PublicFilter { prices: PriceRange::default(), ..self.filter.clone() };
         let (picked, within) = (self.picked.clone(), self.within.clone());
-        let any = Narrow { filter: &filter, picked, within, ..*self };
+        let stock = self.stock.clone();
+        let any = Narrow { filter: &filter, picked, within, stock, ..*self };
         let mut ends = Vec::new();
         for descending in [false, true] {
             let end = candidates(&any, descending, true, None, 1).await?;
@@ -247,7 +257,11 @@ impl PublicService {
         let (read, view) = (shown.read, shown.view);
         let picked = filter::resolve(read, view, &filter.attributes, deadline.left()).await?;
         let within = self.within(read, view, filter).await?;
-        Ok(Narrow { shown, filter, picked, within, deadline })
+        let stock = match filter.in_stock {
+            true => Some(Shelves::at(read, &view.tenant, view.units.as_deref()).await?),
+            false => None,
+        };
+        Ok(Narrow { shown, filter, picked, within, stock, deadline })
     }
 
     /// Một trang sản phẩm đang bán, kèm thương hiệu và giá của chúng.

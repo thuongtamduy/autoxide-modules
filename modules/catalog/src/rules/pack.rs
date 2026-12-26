@@ -100,6 +100,10 @@ pub(crate) enum Require {
     MinAge {
         years: i32,
     },
+    /// Người xem khai tên, tuổi trước khi thấy hay tìm thấy hàng trên mạng.
+    AgeDeclaration,
+    /// Bán trên mạng không nhận tiền mặt.
+    NoCash,
     MaxPerOrder {
         quantity: i64,
     },
@@ -127,6 +131,8 @@ impl Require {
             Require::Statement { .. } => "statement",
             Require::Document { .. } => "document",
             Require::MinAge { .. } => "min_age",
+            Require::AgeDeclaration => "age_declaration",
+            Require::NoCash => "no_cash",
             Require::MaxPerOrder { .. } => "max_per_order",
             Require::Ban { .. } => "ban",
             Require::Picture => "picture",
@@ -399,7 +405,10 @@ impl Pack {
                 Require::OneOf { groups } => groups.iter().all(|code| self.group(code).is_some()),
                 Require::MinAge { years } => (1..=100).contains(years),
                 Require::MaxPerOrder { quantity } => *quantity > 0,
-                Require::Ban { .. } | Require::Picture => true,
+                Require::Ban { .. }
+                | Require::Picture
+                | Require::AgeDeclaration
+                | Require::NoCash => true,
             };
             if !known {
                 problems.push(format!("rule `{}`: what it requires", rule.code));

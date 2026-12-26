@@ -179,7 +179,14 @@ impl PublicService {
                 match wanted {
                     Some(Wanted { products: within, prices, picked }) => {
                         let filter = PublicFilter { prices, ..Default::default() };
-                        let narrow = Narrow { shown, filter: &filter, picked, within, deadline };
+                        let narrow = Narrow {
+                            shown,
+                            filter: &filter,
+                            picked,
+                            within,
+                            stock: None,
+                            deadline,
+                        };
                         self.page_in(&narrow, &asked).await?
                     }
                     None => (Listing::default(), asked.nothing()),

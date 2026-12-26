@@ -1,11 +1,11 @@
 //! `api::Catalog` cho module khác: đọc theo lô, từ database chính, số truy vấn không theo số ID.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::currency::Currency;
-use autoxide_kernel::db::{Cond, Queries as _};
+use autoxide_kernel::db::{Col, Cond, Queries as _};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use autoxide_kernel::time::Timestamp;
@@ -13,9 +13,10 @@ use content::api::SiteChoice;
 use uuid::Uuid;
 
 use crate::api::{
-    BundleComponent, BundleInfo, BundleParts, BundleSplitQuery, Catalog, DigitalDownload,
-    DigitalFileInfo, DigitalGoods, DigitalPurchase, ListPrice, MAX_IDS, NetContent, PageRef,
-    PriceQuery, ProductInfo, PublicPage, SaleConditions, ShelfLife, VariantInfo,
+    BundleComponent, BundleInfo, BundleParts, BundleSplitQuery, Catalog, CodeMatch,
+    DigitalDownload, DigitalFileInfo, DigitalGoods, DigitalPurchase, ListPrice, MAX_IDS,
+    NetContent, PageRef, PriceQuery, ProductInfo, PublicPage, SaleConditions, ShelfLife,
+    VariantInfo,
 };
 use crate::bundles::{self, BundleItem};
 use crate::config::{Shop, Shops, canonical};
@@ -23,6 +24,7 @@ use crate::digital::{self, DigitalFile};
 use crate::entity::{Price, Product, ProductText, Variant};
 use crate::images::ProductImages;
 use crate::options::{self, Choice, ProductOption};
+use crate::permissions::CATALOG_READ;
 use crate::price_plans::resolve::{self, Listed, Place};
 use crate::products::{Kind, ProductFull, Status, assemble};
 use crate::public::PublicService;
@@ -43,6 +45,60 @@ pub(crate) struct Reader {
 impl Reader {
     pub(crate) fn new(shops: Shops, images: ProductImages, public: Arc<PublicService>) -> Self {
         Reader { shops, images, public }
+    }
+
+    /// Biến thể mang các mã `codes` của những sản phẩm người gọi đọc được; mã của hàng ngoài phạm vi thì như không có.
+    pub(crate) async fn lookup(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        codes: &[&str],
+        locale: Option<&str>,
+    ) -> Result<Vec<CodeMatch>, Error> {
+        const NO_OWNER: Option<Col<Product, Uuid>> = None;
+        let scope = principal.scope(&CATALOG_READ, Product::ORG_ID, NO_OWNER)?;
+        self.of_codes(tenant, codes, locale, scope).await
+    }
+
+    /// Một câu cho mọi mã, dù bao nhiêu mã. `within`: chỉ của các sản phẩm này.
+    async fn of_codes(
+        &self,
+        tenant: &TenantContext,
+        codes: &[&str],
+        locale: Option<&str>,
+        within: Cond<Product>,
+    ) -> Result<Vec<CodeMatch>, Error> {
+        within_limit(codes.len())?;
+        let mut asked: Vec<(String, &str)> = Vec::new();
+        let mut seen = HashSet::new();
+        for code in codes.iter().map(|code| code.trim()).filter(|code| !code.is_empty()) {
+            // Mã vạch phân biệt hoa thường, SKU thì không: hai mã chỉ khác hoa thường vẫn là hai câu hỏi.
+            if seen.insert(code) {
+                asked.push((codes::sku_key(code), code));
+            }
+        }
+        if asked.is_empty() {
+            return Ok(Vec::new());
+        }
+        let read = tenant.db().read_latest();
+        let named = Cond::any()
+            .with(Variant::SKU_KEY.is_in(asked.iter().map(|(key, _)| key.clone())))
+            .with(Variant::BARCODE.is_in(asked.iter().map(|(_, code)| Some((*code).to_owned()))));
+        let products = read.sub(Product::ID).filter(within);
+        let find = read.find::<Variant>().filter(named);
+        let find = find.filter(Variant::PRODUCT_ID.exists_in(products, Product::ID));
+        let rows = find.order_asc(Variant::ID).all().await?;
+        let found = self.infos(tenant, rows, locale).await?;
+        let answers = asked.into_iter().map(|(key, code)| {
+            let has = |one: &&VariantInfo| {
+                codes::sku_key(&one.sku) == key || one.barcode.as_deref() == Some(code)
+            };
+            CodeMatch {
+                code: code.to_owned(),
+                variants: found.iter().filter(has).cloned().collect(),
+            }
+        });
+        Ok(answers.collect())
     }
 
     /// Các biến thể `rows` kèm phần của sản phẩm.
@@ -214,12 +270,17 @@ impl Catalog for Reader {
         code: &str,
         locale: Option<&str>,
     ) -> Result<Vec<VariantInfo>, Error> {
-        let read = tenant.db().read_latest();
-        let codes = Cond::any()
-            .with(Variant::SKU_KEY.eq(codes::sku_key(code)))
-            .with(Variant::BARCODE.eq(Some(code.trim().to_owned())));
-        let rows = read.find::<Variant>().filter(codes).order_asc(Variant::ID).all().await?;
-        self.infos(tenant, rows, locale).await
+        let mut found = self.variants_by_codes(tenant, &[code], locale).await?;
+        Ok(found.pop().map(|one| one.variants).unwrap_or_default())
+    }
+
+    async fn variants_by_codes(
+        &self,
+        tenant: &TenantContext,
+        codes: &[&str],
+        locale: Option<&str>,
+    ) -> Result<Vec<CodeMatch>, Error> {
+        self.of_codes(tenant, codes, locale, Cond::all()).await
     }
 
     async fn list_prices(
@@ -382,6 +443,8 @@ impl Catalog for Reader {
                 product_id,
                 allowed: shown.allowed,
                 min_age: shown.min_age,
+                age_declaration: shown.age_declaration,
+                no_cash: shown.no_cash,
                 max_per_order: shown.max_per_order,
                 statements: shown.statements.iter().filter_map(statement).collect(),
                 origin: label(ORIGIN),

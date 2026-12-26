@@ -107,6 +107,10 @@ pub(crate) struct PublicListQuery {
     price_min: Option<i64>,
     /// Only products with a variant on sale at this price or less.
     price_max: Option<i64>,
+    /// `true`: only products with a variant on sale that a warehouse serving this website has (digital goods and services always
+    /// count; a bundle when everything in it does). Together with the filters above: the same variant has to meet them all. It may
+    /// be a moment behind; ask for the state of a variant before the buyer orders.
+    in_stock: Option<bool>,
 }
 
 /// Order of the public list of products.
@@ -136,6 +140,7 @@ pub(crate) fn public_filter(query: &PublicListQuery) -> Result<PublicFilter, Err
         q: text::query(query.q.as_deref())?,
         attributes: attributes::filter::parse(query.attributes.as_deref())?,
         prices: PriceRange::check(query.price_min, query.price_max, ["price_min", "price_max"])?,
+        in_stock: query.in_stock.unwrap_or(false),
     })
 }
 

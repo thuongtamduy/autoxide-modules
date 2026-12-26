@@ -28,7 +28,7 @@ use crate::versions;
 pub(crate) const START_DAY: &str = "catalog.start_sale_checks";
 /// Tên lịch mang phiên bản gói luật (có test giữ hai bên khớp nhau): lịch tên mới thì core chạy ngay lượt của hôm nay, nên cài gói luật mới giữa
 /// ngày thì hàng đang bán được xét theo gói đó ngay, không chờ giờ kế.
-const SCHEDULE: &str = "catalog.sale_checks_2026_12_24_4";
+const SCHEDULE: &str = "catalog.sale_checks_2026_12_26_1";
 const EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 /// Số hàng mỗi lô, số lô mỗi lượt chạy.
 // Test chạy với lô nhỏ, để phần nối tiếp được chạy thật chứ không phải tạo hàng nghìn sản phẩm.

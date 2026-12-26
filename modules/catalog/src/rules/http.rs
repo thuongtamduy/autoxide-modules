@@ -49,6 +49,10 @@ pub(crate) enum RuleKindParam {
     Document,
     /// Buyers must be at least `years` old.
     MinAge,
+    /// Visitors state their name and age before they see or search the products online.
+    AgeDeclaration,
+    /// An order placed online may not be paid in cash.
+    NoCash,
     /// One order may have at most `quantity` of the product.
     MaxPerOrder,
     /// The products may not be sold (`online_only`: not online).
@@ -110,6 +114,8 @@ impl CreateRuleRequest {
             RuleKindParam::MinAge => {
                 Require::MinAge { years: self.years.ok_or_else(|| missing("years"))? }
             }
+            RuleKindParam::AgeDeclaration => Require::AgeDeclaration,
+            RuleKindParam::NoCash => Require::NoCash,
             RuleKindParam::MaxPerOrder => {
                 Require::MaxPerOrder { quantity: self.quantity.ok_or_else(|| missing("quantity"))? }
             }

@@ -82,6 +82,9 @@ pub(crate) fn boss() -> Principal {
     Principal::new(Uuid::from_u128(crate::tests::ADA), all)
 }
 
+/// Dài hơn mọi test.
+const CACHE_SECONDS: &str = "3600";
+
 /// Khách `acme`, cây gốc → A → A1, gốc → B; hai chỗ để tách vào; có `files`.
 pub(crate) async fn acme(test: &TestDatabase) -> (TestApp, Tree) {
     let app = TestApp::builder(test)
@@ -93,6 +96,8 @@ pub(crate) async fn acme(test: &TestDatabase) -> (TestApp, Tree) {
         .module(autoxide_files::module())
         .module(content::module())
         .setting("APP_CATALOG_LAW_PACK", "none")
+        // Khách, cài đặt và gói đã đọc nằm trong bộ nhớ đệm, mặc định 10 giây theo đồng hồ THẬT: máy tải nặng thì hết hạn giữa một lượt đo số câu.
+        .setting("AUTOXIDE_TENANCY_CACHE_SECONDS", CACHE_SECONDS)
         .module(crate::module())
         .build()
         .await

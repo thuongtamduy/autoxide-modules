@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::images::{PNG, set_public, upload};
 use super::tools::{call, done};
-use super::{ALL, Tree, id, ok, ok_as, on_sale, pan, simple};
+use super::{ALL, Tree, id, ok, ok_as, on_sale, pan, problems, refused, simple};
 use crate::rules::tests::World;
 
 /// Tên tool và đầu vào của mọi tool nhận id, trỏ vào `seeds`.
@@ -141,6 +141,12 @@ impl Seeds {
             let found = done(&client, name, args).await;
             assert_eq!(found["data"], json!([]), "{name}");
         }
+        // SKU của bên kia: như không có.
+        let codes = json!({"codes": ["MK-1", "CG24", "MK-1"]});
+        let found = done(&client, "lookup_variants", codes.clone()).await;
+        let nothing = |code: &str| json!({"code": code, "variants": []});
+        assert_eq!(found["data"], json!([nothing("MK-1"), nothing("CG24")]));
+        assert_eq!(ok_as(app, who, "POST", "/variants/lookup", Some(codes)).await, found["data"]);
         client.cancel().await.unwrap();
     }
 }
@@ -222,6 +228,19 @@ async fn tool_sua_va_doc_nhu_rest() {
         assert_eq!(now["variants"][0]["prices"], json!([]));
         let now = same(app, &ada, "delete_variant", variant(0), &uri).await;
         assert_eq!(now["variants"].as_array().unwrap().len(), 1);
+
+        let codes = json!({"codes": ["cg24", "KHONG-CO"], "locale": "en"});
+        let found = done(&ada, "lookup_variants", codes.clone()).await["data"].clone();
+        assert_eq!(found, ok(app, "POST", "/variants/lookup", Some(codes)).await);
+        assert_eq!(found[0]["variants"].as_array().unwrap().len(), 1, "{found} {now}");
+        let one = &found[0]["variants"][0];
+        assert_eq!((&one["variant_id"], &one["product_id"]), (&made["variants"][1]["id"], &made["id"]));
+        assert_eq!((&one["name"], &one["label"], &one["sellable"]), (&json!("Cast iron pan"), &json!("24 cm"), &json!(false)));
+        assert_eq!(found[1], json!({"code": "KHONG-CO", "variants": []}));
+        for codes in [json!([]), json!(vec!["X"; 101])] {
+            let answer = refused(app, "POST", "/variants/lookup", Some(json!({"codes": codes})), (422, "validation_failed")).await;
+            assert_eq!(problems(&answer), ["codes:length"]);
+        }
 
         let list = done(&ada, "create_collection", json!({"locale": "vi", "name": "Quà"})).await;
         let uri = format!("/collections/{}", id(&list));

@@ -1,0 +1,367 @@
+//! Hàng còn hay hết, để LỌC danh sách: bản ghi lại từ event của module `inventory`. `catalog` không gọi, không đọc bảng của module đó
+//! (`inventory` dựa trên `catalog`, chiều ngược lại là vòng); không có nó trong chương trình thì hai bảng ở đây rỗng.
+//!
+//! - `catalog_stock`: mỗi kho × biến thể một dòng, còn hay hết. Event không theo thứ tự nên giữ số thứ tự sổ và giờ của event đã nghe.
+//! - `catalog_stock_place`: kho nào đang bật, phục vụ nơi bán nào. Cùng luật với `inventory` (`warehouses.rs`).
+//!
+//! **Chỉ để lọc.** Chậm hơn kho một nhịp giao event, không biết kho của nút đang khoá, không tính hàng cho đặt trước: website hỏi từng biến thể ở
+//! `GET /inventory/public/availability`, và lúc đặt hàng `inventory` mới là nơi quyết.
+
+use std::sync::Arc;
+
+use autoxide_kernel::access::Principal;
+use autoxide_kernel::db::{
+    Col, Cond, Queries as _, Record, RecordInfo, Sub, TenantKey, TenantRead, TenantTx,
+    is_unique_violation,
+};
+use autoxide_kernel::error::{Error, FieldError};
+use autoxide_kernel::event::{Delivered, EventHandler, Subscription};
+use autoxide_kernel::module::{Manifest, StartContext};
+use autoxide_kernel::tenancy::{TenantContext, root_of};
+use autoxide_kernel::time::Timestamp;
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::bundles::BundleItem;
+use crate::entity::{Product, Variant};
+use crate::permissions::CATALOG_READ;
+use crate::products::Kind;
+use crate::twin_id;
+
+const NO_OWNER: Option<Col<Stock, Uuid>> = None;
+
+const STOCK_OUT: &str = "inventory.stock_out";
+const STOCK_BACK: &str = "inventory.stock_back";
+const PLACE_CHANGED: &str = "inventory.warehouse_changed";
+
+#[derive(Record, Clone, Debug, PartialEq, Eq)]
+#[record(table = "catalog_stock", scope = tenant)]
+pub(crate) struct Stock {
+    /// Suy ra được từ kho và biến thể (`twin_id.rs`).
+    #[record(primary_key)]
+    pub id: Uuid,
+    pub tenant_id: TenantKey,
+    /// Nút của kho.
+    pub org_id: Uuid,
+    pub warehouse_id: Uuid,
+    pub variant_id: Uuid,
+    pub in_stock: bool,
+    /// Số thứ tự sổ kho của event cuối đã nghe.
+    pub sequence: i64,
+    /// Giờ của event đó: hết hạn lúc nửa đêm đổi mức tồn mà không thêm dòng sổ nào.
+    pub told_at: Timestamp,
+}
+
+#[derive(Record, Clone, Debug, PartialEq, Eq)]
+#[record(table = "catalog_stock_place", scope = tenant)]
+pub(crate) struct StockPlace {
+    /// ID của kho.
+    #[record(primary_key)]
+    pub id: Uuid,
+    pub tenant_id: TenantKey,
+    pub org_id: Uuid,
+    pub active: bool,
+    /// `own_unit`, `units_below` hay `everyone`.
+    pub serves: String,
+    pub told_at: Timestamp,
+}
+
+/// Lọc danh sách của người bán.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StockChoice {
+    /// Có biến thể đang bật còn hàng ở một kho.
+    In,
+    /// Kho đã từng có nó, và không biến thể đang bật nào còn hàng ở kho nào.
+    Out,
+}
+
+impl StockChoice {
+    pub(crate) fn parse(raw: &str) -> Result<Self, Error> {
+        match raw {
+            "in_stock" => Ok(StockChoice::In),
+            "out_of_stock" => Ok(StockChoice::Out),
+            _ => Err(Error::validation(vec![FieldError::new(
+                "stock",
+                "invalid",
+                "must be `in_stock` or `out_of_stock`",
+            )])),
+        }
+    }
+
+    /// Sản phẩm khớp, chỉ xét kho ở các nút người gọi được đọc hàng.
+    pub(crate) fn products(
+        self,
+        read: &TenantRead<'_>,
+        principal: &Principal,
+    ) -> Result<Cond<Product>, Error> {
+        let holding = |rows: Sub<Stock, Uuid>| -> Result<Cond<Product>, Error> {
+            let rows = rows.filter(principal.scope(&CATALOG_READ, Stock::ORG_ID, NO_OWNER)?);
+            let variants = read
+                .sub(Variant::ID)
+                .filter(Variant::ACTIVE.eq(true))
+                .filter(Variant::ID.exists_in(rows, Stock::VARIANT_ID));
+            Ok(Product::ID.exists_in(variants, Variant::PRODUCT_ID))
+        };
+        let left = holding(read.sub(Stock::ID).filter(Stock::IN_STOCK.eq(true)))?;
+        Ok(match self {
+            StockChoice::In => left,
+            StockChoice::Out => Cond::all().with(holding(read.sub(Stock::ID))?).with(!left),
+        })
+    }
+}
+
+/// Các kho mà một website lấy được hàng, đọc một lần cho cả request.
+#[derive(Debug, Clone)]
+pub(crate) struct Shelves(Vec<Uuid>);
+
+impl Shelves {
+    /// `units`: các nút website thấy, nút của chính nó đứng đầu; `None`: website của cả khách, bán từ kho phục vụ nút gốc.
+    pub(crate) async fn at(
+        read: &TenantRead<'_>,
+        tenant: &TenantContext,
+        units: Option<&[Uuid]>,
+    ) -> Result<Shelves, Error> {
+        let root = [root_of(tenant.id()).as_uuid()];
+        let units = units.unwrap_or(&root);
+        let own = units.first().copied().unwrap_or(root[0]);
+        let from_above = Cond::all()
+            .with(StockPlace::SERVES.eq("units_below".to_owned()))
+            .with(StockPlace::ORG_ID.is_in(units.to_vec()));
+        let serving = Cond::any()
+            .with(StockPlace::ORG_ID.eq(own))
+            .with(StockPlace::SERVES.eq("everyone".to_owned()))
+            .with(from_above);
+        let find = read.find::<StockPlace>().filter(StockPlace::ACTIVE.eq(true)).filter(serving);
+        let rows = find.order_asc(StockPlace::ID).select((StockPlace::ID,)).all().await?;
+        Ok(Shelves(rows.into_iter().map(|(id,)| id).collect()))
+    }
+
+    /// Biến thể ở cột `variant` của bảng `R` còn hàng: nằm trong một kho ở đây; hay không cần kho (hàng số, dịch vụ); hay là combo mà món
+    /// nào cũng vậy. Số lượng của từng món trong combo thì không xét: chỉ biết còn hay hết.
+    pub(crate) fn holding<R: Record>(
+        &self,
+        read: &TenantRead<'_>,
+        variant: Col<R, Uuid>,
+    ) -> Cond<R> {
+        let physical = Kind::Physical.as_str().to_owned();
+        let stored = || {
+            read.sub(Stock::ID)
+                .filter(Stock::IN_STOCK.eq(true))
+                .filter(Stock::WAREHOUSE_ID.is_in(self.0.clone()))
+        };
+        let of_kind = |kinds: Cond<Product>| {
+            let products = read.sub(Product::ID).filter(kinds);
+            read.sub(Variant::ID).filter(Variant::PRODUCT_ID.exists_in(products, Product::ID))
+        };
+        let goods = of_kind(Cond::all().with(Product::KIND.eq(physical.clone())));
+        // Món phải có tồn mà không kho nào ở đây còn.
+        let lacking = read
+            .sub(BundleItem::ID)
+            .filter(BundleItem::COMPONENT_ID.exists_in(goods, Variant::ID))
+            .filter(!BundleItem::COMPONENT_ID.exists_in(stored(), Stock::VARIANT_ID));
+        let other = of_kind(Cond::all().with(Product::KIND.ne(physical)));
+        let needs_none = Cond::all()
+            // `R` có thể chính là bảng biến thể: câu con tương quan trên cùng một bảng thì không nói được dòng ở ngoài.
+            .with(variant.in_sub(other))
+            .with(!variant.exists_in(lacking, BundleItem::VARIANT_ID));
+        Cond::any().with(variant.exists_in(stored(), Stock::VARIANT_ID)).with(needs_none)
+    }
+}
+
+/// Dòng của các biến thể vừa bị xoá hẳn.
+pub(crate) async fn erase(transaction: &TenantTx, variants: &[Uuid]) -> Result<(), Error> {
+    for chunk in variants.chunks(500) {
+        let gone = Stock::VARIANT_ID.is_in(chunk.to_vec());
+        transaction.delete::<Stock>().filter(gone).exec().await?;
+    }
+    Ok(())
+}
+
+// ---- nghe ----------------------------------------------------------------------------------------------------------------
+
+/// Phần cần của `inventory.stock_out`, `inventory.stock_back`.
+#[derive(Debug, Deserialize)]
+struct Told {
+    org_id: Uuid,
+    warehouse_id: Uuid,
+    variant_id: Uuid,
+    sequence: i64,
+}
+
+/// Phần cần của `inventory.warehouse_changed`.
+#[derive(Debug, Deserialize)]
+struct PlaceTold {
+    before: Option<PlaceState>,
+    after: Option<PlaceState>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlaceState {
+    id: Uuid,
+    org_id: Uuid,
+    active: bool,
+    serves: String,
+}
+
+struct Listener;
+
+#[autoxide_kernel::async_trait]
+impl EventHandler for Listener {
+    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
+        let tenant = &event.tenant;
+        let work = || async {
+            let transaction = tenant.db().begin_write().await?;
+            match event.name.as_str() {
+                STOCK_OUT | STOCK_BACK => heard_stock(&transaction, event).await?,
+                PLACE_CHANGED => heard_place(&transaction, event).await?,
+                _ => {}
+            }
+            transaction.commit().await
+        };
+        match tenant.db().write_with_retry(work).await {
+            // Hai event đầu tiên của một dòng tới cùng lúc: lần này dòng đã có.
+            Err(error) if is_unique_violation(&error) => tenant.db().write_with_retry(work).await,
+            done => done,
+        }
+    }
+}
+
+/// Như core giao event `name` của module `inventory` cho [`Listener`].
+#[cfg(test)]
+pub(crate) async fn hear(tenant: &TenantContext, name: &str, payload: serde_json::Value) {
+    let event = Delivered::new(tenant.clone(), "inventory", name, payload);
+    Listener.handle(&event).await.unwrap();
+}
+
+fn read_payload<T: serde::de::DeserializeOwned>(event: &Delivered) -> Result<T, Error> {
+    serde_json::from_value(event.payload.clone())
+        .map_err(|error| Error::internal(format!("event `{}`: {error}", event.name)))
+}
+
+async fn heard_stock(transaction: &TenantTx, event: &Delivered) -> Result<(), Error> {
+    let told: Told = read_payload(event)?;
+    let row = Stock {
+        id: twin_id::of("catalog_stock", told.warehouse_id, &told.variant_id.to_string()),
+        tenant_id: TenantKey::new(event.tenant.id()),
+        org_id: told.org_id,
+        warehouse_id: told.warehouse_id,
+        variant_id: told.variant_id,
+        in_stock: event.name == STOCK_BACK,
+        sequence: told.sequence,
+        told_at: event.occurred_at,
+    };
+    let known = Stock::ID.eq(row.id);
+    let Some(old) = transaction.find::<Stock>().filter(known).for_update().one().await? else {
+        return transaction.insert(row).exec().await.map(drop);
+    };
+    if (old.sequence, old.told_at) > (row.sequence, row.told_at) {
+        return Ok(());
+    }
+    let update = transaction
+        .update::<Stock>()
+        .set(Stock::ORG_ID, row.org_id)
+        .set(Stock::IN_STOCK, row.in_stock)
+        .set(Stock::SEQUENCE, row.sequence)
+        .set(Stock::TOLD_AT, row.told_at);
+    update.filter(Stock::ID.eq(row.id)).exec().await.map(drop)
+}
+
+async fn heard_place(transaction: &TenantTx, event: &Delivered) -> Result<(), Error> {
+    let told: PlaceTold = read_payload(event)?;
+    // Kho bị xoá thì chưa từng có hàng: giữ dòng, tắt nó, để event cũ tới muộn không bật lại.
+    let gone = told.after.is_none();
+    let Some(state) = told.after.or(told.before) else { return Ok(()) };
+    let active = state.active && !gone;
+    let known = StockPlace::ID.eq(state.id);
+    let find = transaction.find::<StockPlace>().filter(known).for_update();
+    let Some(old) = find.one().await? else {
+        let row = StockPlace {
+            id: state.id,
+            tenant_id: TenantKey::new(event.tenant.id()),
+            org_id: state.org_id,
+            active,
+            serves: state.serves,
+            told_at: event.occurred_at,
+        };
+        return transaction.insert(row).exec().await.map(drop);
+    };
+    if old.told_at > event.occurred_at {
+        return Ok(());
+    }
+    let update = transaction
+        .update::<StockPlace>()
+        .set(StockPlace::ORG_ID, state.org_id)
+        .set(StockPlace::ACTIVE, active)
+        .set(StockPlace::SERVES, state.serves)
+        .set(StockPlace::TOLD_AT, event.occurred_at);
+    update.filter(StockPlace::ID.eq(old.id)).exec().await.map(drop)
+}
+
+pub(crate) fn declare(manifest: Manifest) -> Manifest {
+    manifest.records([RecordInfo::of::<Stock>(), RecordInfo::of::<StockPlace>()])
+}
+
+pub(crate) fn start(context: &mut StartContext<'_>) -> Result<(), Error> {
+    let listener = Arc::new(Listener);
+    for event in [STOCK_OUT, STOCK_BACK, PLACE_CHANGED] {
+        // Module kho có thể không có trong chương trình. Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại.
+        let heard = Subscription::optional(event, listener.clone()).allowed_while_read_only();
+        context.subscribe(heard)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use autoxide_kernel::time::Duration;
+    use autoxide_testkit::TestDatabase;
+    use serde_json::json;
+
+    use super::*;
+
+    /// Event không theo thứ tự và có thể tới hai lần: chỉ tình trạng mới nhất được giữ.
+    #[tokio::test]
+    async fn event_toi_lon_xon() {
+        TestDatabase::run(async |test| {
+            let app = crate::tests::app(test).await;
+            let tenant = app.default_tenant();
+            let (house, variant, unit) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+            let now = Timestamp::now();
+            let hear = async |name: &str, minute: i64, payload: serde_json::Value| {
+                let mut event = Delivered::new(tenant.clone(), "inventory", name, payload);
+                event.occurred_at = now + Duration::from_mins(minute);
+                for _ in 0..2 {
+                    Listener.handle(&event).await.unwrap();
+                }
+            };
+            let stock = |sequence: i64| json!({"org_id": unit, "warehouse_id": house, "variant_id": variant, "sequence": sequence, "level": "x"});
+            let left = async || {
+                let rows = tenant.db().read_latest().find::<Stock>().all().await.unwrap();
+                assert_eq!(rows.len(), 1);
+                rows[0].in_stock
+            };
+            hear(STOCK_BACK, 5, stock(7)).await;
+            hear(STOCK_OUT, 1, stock(3)).await;
+            assert!(left().await, "event cũ tới muộn");
+            // Hết hạn lúc nửa đêm: cùng số thứ tự sổ, giờ sau hơn.
+            hear(STOCK_OUT, 9, stock(7)).await;
+            assert!(!left().await);
+            hear(STOCK_BACK, 5, stock(7)).await;
+            assert!(!left().await);
+
+            let place = |active: bool| json!({"id": house, "org_id": unit, "code": "A", "active": active, "serves": "everyone"});
+            let known = async || {
+                let rows = tenant.db().read_latest().find::<StockPlace>().all().await.unwrap();
+                assert_eq!(rows.len(), 1);
+                rows[0].active
+            };
+            hear(PLACE_CHANGED, 5, json!({"before": place(true), "after": null})).await;
+            hear(PLACE_CHANGED, 1, json!({"before": null, "after": place(true)})).await;
+            assert!(!known().await, "kho đã xoá không sống lại");
+            hear(PLACE_CHANGED, 7, json!({"before": place(false), "after": place(true)})).await;
+            assert!(known().await);
+        })
+        .await
+        .unwrap();
+    }
+}

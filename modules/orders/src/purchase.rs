@@ -307,7 +307,10 @@ impl OrderService {
         let ages = lines.iter().filter_map(|line| line.conditions.as_ref()?.min_age);
         let min_age = ages.max();
         let mut payment_methods = self.payment_methods(tenant, place.org_id, &shop).await?;
-        if order.by_hand.is_none() && min_age.is_some_and(|age| age >= law::NO_CASH_AGE) {
+        let no_cash =
+            lines.iter().filter_map(|line| line.conditions.as_ref()).any(|rules| rules.no_cash);
+        // Đơn nhân viên nhập tay có thể là bán tại chỗ, nơi luật không cấm tiền mặt.
+        if order.by_hand.is_none() && no_cash {
             payment_methods.retain(|one| one != method::COD);
         }
         let payment_method = choices.payment_method.clone();

@@ -85,6 +85,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** khoá giỏ và mã mở đơn đi trong thân request, nên các lệnh ĐỌC giỏ, đọc đơn của khách vãng lai là `POST`.
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
+### Ảnh nào đang công khai, theo bản mới nhất
+
+- **Cần gì:** `autoxide_files::api::Files` có thêm một hàm như `public_files` mà đọc database chính (hay `FileInfo` nói file có đang công khai), cho chỗ mà câu trả lời dẫn tới một quyết định hay một lần gửi ra ngoài.
+- **Vì sao chung:** "file này còn công khai không" không thuộc ngành nào; module nào gửi, chép hay ghi dựa trên nó đều cần câu trả lời không trễ; không phụ thuộc database.
+- **Module dùng:** `moderation` (ngay: ảnh gửi cho AI chỉ được là ảnh đang công khai); `catalog`, `content` (kiểm file trước khi ghi).
+- **Tạm thời trong module:** `moderation` hỏi `public_files` ngay trước lúc gửi, nên ảnh vừa thôi công khai trong khoảng trễ của bản sao vẫn có thể đi.
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.

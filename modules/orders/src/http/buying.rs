@@ -308,7 +308,7 @@ pub(crate) struct QuoteResponse {
     tax_rates: Vec<OrderTaxRateResponse>,
     /// What the buyer pays. Send it as `expected_total_minor`.
     total_minor: i64,
-    /// The buyer has to confirm to be at least this old (`confirm_age`). From 18 on, cash is not among the `payment_methods`.
+    /// The buyer has to confirm to be at least this old (`confirm_age`). Goods the law or the shop bars from cash (alcohol) take cash out of the `payment_methods`.
     min_age: Option<i32>,
     /// Terms to show before the buyer orders. Within how many hours the shop accepts an order that is paid on delivery; after that it cancels itself.
     answer_hours: i32,
