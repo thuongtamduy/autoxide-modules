@@ -106,8 +106,8 @@ pub(crate) struct TaxCategoryQuery {
 pub(crate) struct ChangeTaxCategoriesRequest {
     /// 1 to 100 products: all of them change or none.
     product_ids: Vec<Uuid>,
-    /// The tax category you think they have: when one has another, nothing changes (`catalog.tax_category_moved`). Omitted: whatever
-    /// they have.
+    /// The tax category you think they have, empty for none: when one has another, nothing changes (`catalog.tax_category_moved`).
+    /// Omitted: whatever they have.
     #[schema(example = "vat.standard")]
     from: Option<String>,
     /// Their new tax category, one of `GET /catalog/tax-categories`.
@@ -169,9 +169,10 @@ async fn list_tax_categories(
 
 /// Give many products another tax category.
 ///
-/// Requires `catalog.write` (or `catalog.write_own` for products you created yourself that have never been on sale). For goods whose
-/// rate the law lowers for a time: list them with `GET /catalog/products?tax_category=vat.standard`, choose those the law names, and move them to
-/// `vat.standard_reducible`. Nothing here can tell which goods those are. Retry safely with an `Idempotency-Key` header.
+/// Requires `catalog.write` (or `catalog.write_own` for products you created yourself that have never been on sale). For the temporary cut
+/// of Vietnamese VAT: every good taxed at 10% gets it EXCEPT those the decree excludes (telecoms, finance, metals, goods under excise
+/// tax…). List the products with `GET /catalog/products?tax_category=vat.standard`, leave out the excluded ones, and move the rest to
+/// `vat.standard_reducible`. Nothing here can tell which goods are excluded. Retry safely with an `Idempotency-Key` header.
 #[endpoint(
     post,
     path = "/tax-category-changes",

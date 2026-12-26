@@ -79,7 +79,8 @@ pub trait Catalog: Send + Sync {
     /// Shares amounts charged for bundles out to what is in them, for an invoice with several tax rates or the return of one item. Each
     /// component weighs what it costs alone at that unit at this moment, for everyone, times its quantity; the parts always add up to
     /// the amount, to the last unit. One answer per entry, in the order asked. An entry is left out when nothing says what its
-    /// parts are: not a bundle, no components, a component without a price there, or all of them free. Ask when you sell, and keep the parts in the
+    /// parts are: not a bundle, no components, a component without a price there, all of them free, or some priced
+    /// with tax and some without while the tax is not known (another currency than VND). Ask when you sell, and keep the parts in the
     /// document: prices change.
     async fn split_bundles(
         &self,
@@ -449,7 +450,8 @@ pub struct ListPrice {
     pub tax_included: bool,
     /// The price list it comes from; `None`: the price for everyone (also when the list has none that is lower).
     pub price_list_id: Option<Uuid>,
-    /// For a temporary price: from this moment another price applies.
+    /// For a temporary price: from this moment another price applies. A price without tax can stop applying before, on the day a tax rate
+    /// changes.
     pub ends_at: Option<Timestamp>,
 }
 

@@ -106,9 +106,9 @@ pub(crate) enum Edit {
     Digital(Uuid, DigitalEdit),
     /// Đặt hay bỏ bảo hành.
     Warranty(WarrantyEdit),
-    /// Đổi nhãn thuế (đã kiểm), chỉ khi nó đang là `from` (`None`: dù đang là gì).
+    /// Đổi nhãn thuế (đã kiểm), chỉ khi nó đang là `from` (vắng: dù đang là gì; `Some(None)`: chưa có nhãn).
     TaxCategory {
-        from: Option<String>,
+        from: Patch<String>,
         to: Option<String>,
     },
 }
@@ -301,7 +301,7 @@ impl ProductService {
             Edit::Warranty(edit) => variants_warranty::change(&mut full, work.shop, &edit)?,
             Edit::TaxCategory { from, to } => {
                 let found = full.product.tax_category.as_deref();
-                if from.is_some_and(|from| found != Some(&from)) {
+                if from.is_some_and(|from| found != from.as_deref()) {
                     return Err(taxes::moved(id, found).into());
                 }
                 full.product.tax_category = to;

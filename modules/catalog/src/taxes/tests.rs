@@ -138,6 +138,17 @@ async fn doi_gia_theo_phan_tram() {
         for bad in ["", "-", "abc", "1/2", "8%", "-100.01", "1000.01", "1.005", "--5", "+5", "1e2", "٣", "9223372036854775807"] {
             assert_eq!(change(json!([by(&one, bad)]), json!({})).await, ["items[0].change_percent:invalid"], "{bad}");
         }
+        // Làm tròn MỘT lần: 14.499,53 tới bước 1.000 là 14.000; qua 14.500 trước thì thành 15.000. Giá đã đổi từ lúc đọc thì không ghi gì.
+        world.change(json!({"items": [price(&two, 14_999)]})).await;
+        let step = |expected: i64| {
+            let mut item = by(&two, "-3.33");
+            item["expected_minor"] = json!(expected);
+            json!({"round_to_minor": 1_000, "items": [item]})
+        };
+        refused(app, "POST", "/price-changes", Some(step(15_000)), (409, "catalog.price_moved")).await;
+        assert_eq!(world.pays(&two, None).await.amount, 14_999);
+        assert_eq!(amounts(&world.change(step(14_999)).await), [14_000]);
+        world.change(json!({"items": [price(&two, 45_050)]})).await;
         // Đúng một cách nói giá mới.
         let mut both = by(&one, "5");
         both["change_minor"] = json!(1);
@@ -273,6 +284,35 @@ async fn chia_tien_combo() {
     .unwrap();
 }
 
+/// Trọng số là giá món tại NÚT BÁN, không phải ở nút của sản phẩm.
+#[tokio::test]
+async fn chia_combo_theo_gia_o_nut_ban() {
+    TestDatabase::run(async |test| {
+        let world = World::new(test).await;
+        let app = &world.app;
+        let (one, two) = (world.product("Một").await, world.product("Hai").await);
+        let mut body = simple("Bộ", "BO");
+        body["kind"] = json!("bundle");
+        let made = ok(app, "POST", "/products", Some(body)).await;
+        let uri = format!("/products/{}/variants/{}/components", id(&made), variant(&made));
+        let parts = [&one, &two].map(|part| json!({"variant_id": variant(part)}));
+        ok(app, "PUT", &uri, Some(json!({"components": parts}))).await;
+        world.go(at(9, 0));
+        let own = |product: &Value, amount: i64| json!({"variant_id": variant(product), "amount_minor": amount});
+        world.change(json!({"org_id": world.tree.a1.as_uuid(), "items": [own(&one, 50_000), own(&two, 300_000)]})).await;
+        let (tenant, catalog) = (app.default_tenant(), app.api::<dyn Catalog>().unwrap());
+        let amounts = [BundleAmount { variant_id: variant(&made), amount_minor: 100_001 }];
+        for (org, expected) in [(world.tree.root, [50_001, 50_000]), (world.tree.a1, [14_286, 85_715])] {
+            let query = BundleSplitQuery::new(org, Currency::VND, &amounts);
+            let found = catalog.split_bundles(&tenant, query).await.unwrap();
+            let shares: Vec<i64> = found[0].parts.iter().map(|part| part.amount_minor).collect();
+            assert_eq!(shares, expected);
+        }
+    })
+    .await
+    .unwrap();
+}
+
 /// Máy chủ theo luật Việt Nam: nhãn mới phải có trong bảng; nhãn cũ còn đó thì vẫn sửa được thứ khác.
 #[tokio::test]
 async fn nhan_thue_phai_co_trong_bang() {
@@ -385,6 +425,15 @@ async fn doi_nhan_thue_hang_loat() {
         }
         let none = ok(app, "GET", "/products?tax_category=", None).await;
         assert!(none.as_array().unwrap().is_empty());
+        // Hàng chưa có nhãn: tìm được bằng bộ lọc rỗng, và nói được "đang chưa có nhãn" khi đổi.
+        let bare = world.product("Bốn").await;
+        let none = ok(app, "GET", "/products?tax_category=", None).await;
+        assert_eq!((none.as_array().unwrap().len(), &none[0]["id"]), (1, &bare["id"]));
+        let first = |ids: Value| Some(json!({"product_ids": ids, "from": "", "to": "vat.reduced"}));
+        refused(app, "POST", URI, first(json!([ids[0]])), (409, "catalog.tax_category_moved"))
+            .await;
+        let changed = ok(app, "POST", URI, first(json!([bare["id"]]))).await;
+        assert_eq!(changed["products"][0]["tax_category"], "vat.reduced");
     })
     .await
     .unwrap();

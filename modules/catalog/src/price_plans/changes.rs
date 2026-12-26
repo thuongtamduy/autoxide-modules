@@ -678,7 +678,7 @@ fn targets<'a>(
             problems.push(FieldError::new(
                 format!("items[{at}].change_percent"),
                 "rounds_to_zero",
-                "the price would round to 0: use a smaller `round_to_minor`",
+                "the price would round to 0: use a smaller `round_to_minor`, or send `amount_minor`",
             ));
             continue;
         }

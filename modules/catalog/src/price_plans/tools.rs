@@ -32,7 +32,8 @@ pub(crate) struct PlanPriceInput {
     /// With `change_percent`: `nearest` (the default), `down` or `up`.
     #[schema(inline)]
     round_mode: Option<PriceRounding>,
-    /// Defaults to `true` with `amount_minor`. `false` only with `price_list_id`: a wholesale price without tax.
+    /// Whether the price includes tax. `false` only with `price_list_id`: a wholesale price without tax. Omitted: as the lasting price that
+    /// applies there now (`true` when there is none).
     tax_included: Option<bool>,
     /// Store or branch where it applies, with the units below. Omitted: the unit of the product.
     org_id: Option<Uuid>,
@@ -100,8 +101,7 @@ pub(super) fn all(service: &Arc<PriceService>) -> Vec<Tool> {
                         org_id: input.org_id,
                         price_list_id: input.price_list_id,
                         currency: None,
-                        // Đổi theo phần trăm thì giữ cách gồm thuế của giá đang có.
-                        tax_included: input.tax_included.or(input.amount_minor.map(|_| true)),
+                        tax_included: input.tax_included,
                         starts_at: input.starts_at,
                         ends_at: input.ends_at,
                         round_to_minor: input.round_to_minor,

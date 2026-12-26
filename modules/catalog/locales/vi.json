@@ -142,7 +142,7 @@
   "field:only goes with `change_percent`": "chỉ dùng cùng `change_percent`",
   "field:send exactly one of `amount_minor`, `change_minor` and `change_percent`": "gửi đúng một trong ba: `amount_minor`, `change_minor`, `change_percent`",
   "field:the document `{name}` has expired or was withdrawn; add a new one": "giấy tờ `{name}` đã hết hạn hoặc đã thôi dùng; hãy thêm giấy mới",
-  "field:the price would round to 0: use a smaller `round_to_minor`": "giá sẽ bị làm tròn thành 0: hãy dùng `round_to_minor` nhỏ hơn",
+  "field:the price would round to 0: use a smaller `round_to_minor`, or send `amount_minor`": "giá sẽ bị làm tròn thành 0: hãy dùng `round_to_minor` nhỏ hơn, hay gửi thẳng `amount_minor`",
   "field:{attribute}: {detail}": "{attribute}: {detail}",
   "field:must be a JSON object from attribute codes to values, such as `{\"material\": \"iron\"}`": "phải là đối tượng JSON từ mã thuộc tính tới giá trị, như `{\"chat-lieu\": \"gang\"}`",
   "field:row {row} of this SKU failed, so it was not created from this row: fix that row and import again": "dòng {row} của SKU này bị lỗi nên không tạo từ dòng này: sửa dòng đó rồi nhập lại",

@@ -83,11 +83,12 @@ impl NetContent {
     }
 
     /// Giá của một đơn vị lớn (kg, l, m…) khi cả lượng này giá `amount`, làm tròn nửa lên tới đơn vị nhỏ nhất của tiền, và đơn vị đó. Chỉ để
-    /// hiện và so cỡ, nhân ngược lại không ra giá. `None`: quá trần của một số tiền.
+    /// hiện và so cỡ, nhân ngược lại không ra giá. `None`: quá trần của một số tiền, hay làm tròn thành 0 mà hàng không miễn phí.
     pub(crate) fn price_per(self, amount: Money) -> Option<(i64, &'static str)> {
         let per = Unit::parse(self.unit.per)?;
         let price = unit_price(amount, self.base_total(), per.factor, RoundingMode::HalfUp).ok()?;
-        (price.minor() <= AMOUNT_MAX).then_some((price.minor(), per.code))
+        let shown = price.minor() <= AMOUNT_MAX && (amount.is_zero() || !price.is_zero());
+        shown.then_some((price.minor(), per.code))
     }
 
     /// Bằng chữ cho người mua.

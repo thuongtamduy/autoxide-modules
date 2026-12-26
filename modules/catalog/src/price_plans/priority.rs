@@ -64,11 +64,12 @@ impl Offer {
     }
 }
 
-/// Giá `one` có thấp hơn `other` không. Khác cách gồm thuế mà không biết thuế thì không so được: coi như không.
-fn is_lower(one: &Offer, other: &Offer) -> bool {
+/// Giá `one` có thấp hơn `other` không. `None`: khác cách gồm thuế mà không biết thuế, không so được.
+fn is_lower(one: &Offer, other: &Offer) -> Option<bool> {
     match (one.with_tax_minor, other.with_tax_minor) {
-        (Some(one), Some(other)) => one < other,
-        _ => one.tax_included == other.tax_included && one.amount_minor < other.amount_minor,
+        (Some(one), Some(other)) => Some(one < other),
+        _ => (one.tax_included == other.tax_included)
+            .then_some(one.amount_minor < other.amount_minor),
     }
 }
 
@@ -110,8 +111,11 @@ pub(crate) fn regular(
 /// Giá người mua trả lúc `when`. Không có giá cho mọi người thì không bán, dù bảng giá có giá.
 pub(crate) fn decide(offers: &[Offer], when: When) -> Option<Decision> {
     let everyone = for_everyone(offers, when, false)?;
-    let listed = strongest(offers.iter().filter(|offer| offer.price_list_id.is_some()), when);
-    let cheaper = listed.filter(|listed| is_lower(listed, everyone));
+    let listed = offers.iter().filter(|offer| offer.price_list_id.is_some());
+    // Giá không so được coi như không có, để nó không che giá khác của bảng còn dùng được. Giá so được mà cao hơn thì khác: người đặt nó (cửa hàng,
+    // đợt tạm thời) đã quyết thay giá kia, nên không lùi về giá kia mà về giá mọi người.
+    let listed = strongest(listed.filter(|offer| is_lower(offer, everyone).is_some()), when);
+    let cheaper = listed.filter(|listed| is_lower(listed, everyone) == Some(true));
     let (offer, charged) = match cheaper {
         // Giá người ngoài nhóm đang trả là giá áp dụng thật. Khác cách gồm thuế thì không gạch: hai số đứng cạnh nhau làm người mua hiểu sai mức
         // giảm.
@@ -257,6 +261,16 @@ mod tests {
             (
                 "bảng giá chưa thuế, không biết thuế: không so được, bỏ",
                 vec![list(100, 0), group(untaxed(offer(80, 0)))],
+                Some(100),
+            ),
+            (
+                "giá không so được không che giá khác của bảng",
+                vec![list(100, 0), group(offer(97, 0)), group(untaxed(sale(89, 0, 0, 20)))],
+                Some(97),
+            ),
+            (
+                "giá so được mà cao hơn thì vẫn thay giá khác của bảng: về giá mọi người",
+                vec![list(100, 0), group(offer(97, 0)), group(with_tax(sale(92, 0, 0, 20), 101))],
                 Some(100),
             ),
             (

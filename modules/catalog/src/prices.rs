@@ -21,7 +21,7 @@ pub(crate) struct PriceInput {
 
 /// Giá chưa gồm thuế có làm giá cho MỌI người mua bằng tiền tệ này được không. Luật Giá 16/2023/QH15 Điều 29 khoản 1: giá niêm yết phải gồm
 /// thuế, phí. Chỉ áp cho VND: bán bằng tiền khác là bán ở nơi có luật khác. Mọi chỗ hỏi "giá này bán được không" đi qua đây hay [`chargeable`].
-/// Giá của một bảng giá không niêm yết công khai nên chưa gồm thuế được (`price_plans/changes.rs`).
+/// Giá của một bảng giá không niêm yết công khai nên chưa gồm thuế được (suy luận, `docs/DECISIONS.md`; `price_plans/changes.rs`).
 pub(crate) fn untaxed_allowed(currency: Currency) -> bool {
     currency != Currency::VND
 }

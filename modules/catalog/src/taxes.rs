@@ -165,7 +165,9 @@ impl ProductService {
         for id in &ids {
             self.book_due_prices(tenant, *id).await?;
         }
-        let edit = Edit::TaxCategory { from: from.map(|one| one.trim().to_owned()), to };
+        // Chuỗi rỗng: hàng chưa có nhãn, như bộ lọc `tax_category` của danh sách.
+        let from = from.map(|one| Some(one.trim().to_owned()).filter(|one| !one.is_empty()));
+        let edit = Edit::TaxCategory { from, to };
         let attempt = async || {
             let transaction = tenant.db().begin_write().await?;
             let mut changed = Vec::with_capacity(ids.len());

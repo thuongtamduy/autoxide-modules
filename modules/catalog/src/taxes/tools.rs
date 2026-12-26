@@ -29,7 +29,7 @@ pub(crate) struct ListTaxCategoriesInput {
 pub(crate) struct ChangeTaxCategoriesInput {
     /// 1 to 100 products: all of them change or none.
     product_ids: Vec<Uuid>,
-    /// The tax category you think they have: when one has another, nothing changes.
+    /// The tax category you think they have, empty for none: when one has another, nothing changes.
     from: Option<String>,
     /// Their new tax category (`list_tax_categories`).
     to: String,
@@ -51,7 +51,7 @@ pub(super) fn all(service: &Arc<ProductService>) -> Vec<Tool> {
         .read_only(),
         Tool::new(
             "change_tax_categories",
-            "Give many products another tax category. Never guess which goods the law gives a lower rate: ask the seller.",
+            "Give many products another tax category. Never guess which goods the law excludes from a lower rate: ask the seller.",
             move |tenant: TenantContext, principal: Principal, input: ChangeTaxCategoriesInput| {
                 let service = change.clone();
                 async move {
