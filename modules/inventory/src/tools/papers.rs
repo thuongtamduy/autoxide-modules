@@ -24,7 +24,7 @@ use crate::http::transfers::{
     ReceivedLineRequest, SendTransferRequest, TransferResponse, received, response, responses,
     transfer_filter,
 };
-use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ, INVENTORY_WRITE};
+use crate::permissions::{INVENTORY_ADJUST, INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE};
 use crate::service::InventoryService;
 
 /// Which holds to list.
@@ -150,7 +150,7 @@ pub(crate) struct PostCountInput {
 pub(super) fn holds(service: &Arc<InventoryService>) -> Vec<Tool> {
     let (list, get, create) = (service.clone(), service.clone(), service.clone());
     let (keep, release, commit) = (service.clone(), service.clone(), service.clone());
-    let back = service.clone();
+    let (back, free) = (service.clone(), service.clone());
     vec![
         Tool::new(
             "list_holds",
@@ -219,6 +219,20 @@ pub(super) fn holds(service: &Arc<InventoryService>) -> Vec<Tool> {
             },
         )
         .requires(INVENTORY_WRITE)
+        .idempotent(),
+        Tool::new(
+            "free_hold_key",
+            "Free the key of a hold whose order went to another tenant when a branch was split off, so that the two tenants can be merged. The order \
+             no longer finds the hold.",
+            move |tenant: TenantContext, principal: Principal, input: IdInput| {
+                let service = free.clone();
+                async move {
+                    let hold = service.free_left_key(&tenant, &principal, input.id).await?;
+                    Ok::<HoldResponse, Error>(hold.into())
+                }
+            },
+        )
+        .requires(INVENTORY_MANAGE)
         .idempotent(),
         Tool::new(
             "commit_hold",

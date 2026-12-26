@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::api::{HoldRequest, Quantity, Shortage};
 use crate::book::{Book, Delta, Missing, Paper, QUANTITY_MAX, Slot, Who, is_expired, today};
 use crate::entity::{Reservation, ReservationLine, Warehouse, hold_status, kind};
-use crate::errors::{refuse, warehouse_not_found};
+use crate::errors::{hold_key_in_use, hold_not_found, refuse, warehouse_not_found};
 use crate::events::HoldSnapshot;
 use crate::expiry;
 use crate::goods::{self, Needs};
@@ -140,14 +140,6 @@ fn allocate(
         return Err(all.collect());
     }
     Ok(parts)
-}
-
-/// Đổi khoá của lần giữ thành khoá không ai đặt được (`~` không có trong khoá hợp lệ, `keys.rs`). Sổ kho vẫn ghi khoá cũ ở số chứng từ.
-async fn free_key_of(transaction: &TenantTx, row: Reservation) -> Result<Reservation, Error> {
-    let row = Reservation { key: format!("~{}", row.id), ..row };
-    let update = transaction.update::<Reservation>().set(Reservation::KEY, row.key.clone());
-    update.filter(Reservation::ID.eq(row.id)).exec().await?;
-    Ok(row)
 }
 
 /// Các dòng còn giữ của lần giữ `id`.
@@ -315,22 +307,9 @@ impl InventoryService {
         who: &Who,
         key: &Key,
     ) -> Result<Reservation, Error> {
-        self.release_as(tenant, who, key, false).await
-    }
-
-    /// `free_key`: đơn của lần giữ ở khách khác rồi, nên trả luôn khoá. Đơn đó có thể đã giữ lại hàng bằng đúng khoá này ở khách của nó, và hai lần giữ trùng
-    /// khoá thì không gộp về được. Lần giữ có phần ở cả hai khách thì không: hai bên là cùng một lần giữ, gộp về đơn còn tìm nó bằng khoá.
-    pub(crate) async fn release_as(
-        &self,
-        tenant: &TenantContext,
-        who: &Who,
-        key: &Key,
-        free_key: bool,
-    ) -> Result<Reservation, Error> {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let hold = self.locked_hold(&transaction, key).await?;
-            let free = free_key && !is_elsewhere(&hold.row, &hold.lines);
             match hold.row.status.as_str() {
                 hold_status::HELD => {}
                 // Phần đã giao thì đã đi, phần kia nhả rồi: không còn gì để nhả, gọi lại cũng ra như lần đầu.
@@ -342,18 +321,40 @@ impl InventoryService {
                     )
                     .with_param("key", &key.key));
                 }
-                _ if free => {
-                    let row = free_key_of(&transaction, hold.row).await?;
-                    transaction.commit().await?;
-                    return Ok(row);
-                }
                 _ => return Ok(hold.row),
             }
-            let mut row =
-                self.let_go(&transaction, tenant, who, hold, hold_status::RELEASED).await?;
-            if free {
-                row = free_key_of(&transaction, row).await?;
+            let row = self.let_go(&transaction, tenant, who, hold, hold_status::RELEASED).await?;
+            transaction.commit().await?;
+            Ok(row)
+        };
+        tenant.db().write_with_retry(work).await
+    }
+
+    /// Trả khoá của một lần giữ không còn giữ gì: đổi thành khoá không ai đặt được (`~` không có trong khoá hợp lệ, `keys.rs`). Sổ kho vẫn ghi khoá cũ ở số
+    /// chứng từ. Cho lúc hai khách tách từ một có hai lần giữ trùng khoá, nên không gộp được. Lệnh riêng, không làm kèm lúc nhả: đơn của lần giữ này sẽ không
+    /// tìm ra nó bằng khoá nữa.
+    pub(crate) async fn free_hold_key(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        id: Uuid,
+    ) -> Result<Reservation, Error> {
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let find = transaction.find::<Reservation>().filter(Reservation::ID.eq(id));
+            let stored = find.for_update().one().await?.ok_or_else(hold_not_found)?;
+            let row = standing(stored.clone(), &lines_of(&transaction, id).await?);
+            let key = format!("~{id}");
+            if row.key == key {
+                return Ok(row);
             }
+            if row.status == hold_status::HELD {
+                return Err(hold_key_in_use(&row.key));
+            }
+            let update = transaction.update::<Reservation>().set(Reservation::KEY, key.clone());
+            update.filter(Reservation::ID.eq(id)).exec().await?;
+            let row = Reservation { key, ..row };
+            let row = self.settle(&transaction, tenant, who, &stored, row).await?;
             transaction.commit().await?;
             Ok(row)
         };
