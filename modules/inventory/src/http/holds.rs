@@ -18,13 +18,22 @@ use uuid::Uuid;
 use super::choice;
 use crate::api::{Hold, Quantity};
 use crate::entity::hold_status;
-use crate::permissions::{INVENTORY_READ, INVENTORY_WRITE};
+use crate::permissions::{INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE};
 use crate::service::InventoryService;
 use crate::staff_holds::{HoldFilter, StaffHold, StaffReturn};
 
 pub(super) fn routes(service: Arc<InventoryService>) -> Routes {
-    routes![list_holds, create_hold, get_hold, keep_hold, release_hold, commit_hold, return_hold]
-        .with_state(service)
+    routes![
+        list_holds,
+        create_hold,
+        get_hold,
+        keep_hold,
+        release_hold,
+        free_hold_key,
+        commit_hold,
+        return_hold
+    ]
+    .with_state(service)
 }
 
 /// How many of a variant.
@@ -299,7 +308,7 @@ async fn keep_hold(
 /// Let held goods go.
 ///
 /// Requires `inventory.write` at the unit that sells. Again: nothing more happens. A hold left behind when a branch became a tenant of its own (the unit
-/// that sells is not here any more) is let go by who has `inventory.write` at its warehouses, whoever made it; its key is then free again.
+/// that sells is not here any more) is let go by who has `inventory.write` at all its warehouses, whoever made it.
 #[endpoint(
     post,
     path = "/holds/{id}/release",
@@ -319,6 +328,32 @@ async fn release_hold(
 ) -> Result<Data<HoldResponse>, Error> {
     principal.may_attempt(&INVENTORY_WRITE)?;
     Ok(Data { data: service.release_staff_hold(&tenant, &principal, id).await?.into() })
+}
+
+/// Free the key of a hold left behind.
+///
+/// Requires `inventory.manage` at all warehouses of the hold (at the root unit when it has no lines). Only when a branch became a tenant of its own and the
+/// unit that sells is not here any more: the order may have held its goods again under the same key there, and two holds with one key stop the two
+/// tenants from being merged. The hold keeps its lines and gets a key nobody can use, so its order no longer finds it. Again: nothing more happens.
+#[endpoint(
+    post,
+    path = "/holds/{id}/free-key",
+    permission = "inventory.manage",
+    params(("id" = Uuid, Path, description = "Id of the hold.")),
+    responses(
+        (status = 200, description = "The hold, with its new key.", body = Data<HoldResponse>),
+        (status = 404, description = "No hold with this id; code `inventory.hold_not_found`.", body = Problem),
+        (status = 409, description = "The unit that sells is still here, or goods are still held; code `inventory.hold_key_in_use`.", body = Problem),
+    )
+)]
+async fn free_hold_key(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+) -> Result<Data<HoldResponse>, Error> {
+    principal.may_attempt(&INVENTORY_MANAGE)?;
+    Ok(Data { data: service.free_left_key(&tenant, &principal, id).await?.into() })
 }
 
 /// Take held goods out of the warehouse.

@@ -503,33 +503,92 @@ async fn phan_bi_bo_lai_nha_tay_duoc() {
 }
 
 /// Đơn bán ở gốc lấy hết hàng ở kho nhánh: lần giữ sang khách mới, đơn ở lại và giữ lại bằng đúng khoá cũ. Hai lần giữ trùng khoá thì không gộp được, tới
-/// khi người của kho nhánh nhả lần bị bỏ lại: khoá của nó được trả.
+/// khi người của kho nhánh trả khoá của lần bị bỏ lại. Cả khi lần đó đã giao trước lúc tách.
 #[tokio::test]
 async fn giu_lai_cung_khoa_van_gop_duoc() {
+    for sold in [false, true] {
+        TestDatabase::run(async |test| {
+            let world = World::new(test).await;
+            let app = &world.app;
+            world.release(&world.acme).await.unwrap();
+            let key = named("orders:goc");
+            let lines = [of(&world.pan, 2)];
+            let hold_again = async |from: &str| {
+                let request = HoldRequest::new(key, world.tree.root, &lines);
+                let answer = orders(app).hold(&world.acme, Actor::system(), request).await.unwrap();
+                let Held::Held(hold) = answer else { panic!("{answer:?}") };
+                assert_eq!(hold.lines[0].warehouse_id, uuid(from));
+                hold
+            };
+            let first = hold_again(&world.branch).await;
+            if sold {
+                orders(app).commit(&world.acme, Actor::system(), key).await.unwrap();
+            }
+            let free = format!("/holds/{}/free-key", first.id);
+            let in_use = (409, "inventory.hold_key_in_use");
+            refused(app, "ada", "POST", &free, None, in_use).await;
+            let north = world.split().await;
+            let error = orders(app).commit(&world.acme, Actor::system(), key).await;
+            assert_eq!(error.unwrap_err().code(), "inventory.hold_not_found");
+            let second = hold_again(&world.top).await;
+            let answer = app.merge_tenant("acme-a", "acme", world.tree.root).await.unwrap_err();
+            assert!(answer.to_string().contains("inventory_reservation"), "{answer}");
+            let release = format!("/holds/{}/release", first.id);
+            if sold {
+                let gone = (409, "inventory.hold_committed");
+                refused(app, "north", "POST", &release, None, gone).await;
+            } else {
+                refused(app, "north", "POST", &free, None, in_use).await;
+                ok(app, "north", "POST", &release, None).await;
+            }
+            for _ in 0..2 {
+                let freed = ok(app, "north", "POST", &free, None).await;
+                assert_eq!(freed["key"], json!(format!("~{}", first.id)));
+            }
+            audit_tenant(&north).await;
+            world.merge().await;
+            assert_eq!(world.find(&world.acme, "orders:goc").await.id, second.id);
+            assert_eq!(world.both().await, [(if sold { 1 } else { 3 }, 0), (4, 2)]);
+        })
+        .await
+        .unwrap();
+    }
+}
+
+/// Lần giữ chỉ có dịch vụ không có dòng nào nên ở lại khách cũ; đơn sang khách mới giữ lại cùng khoá. Người ở nút gốc trả khoá được.
+#[tokio::test]
+async fn giu_dich_vu_cung_khoa() {
     TestDatabase::run(async |test| {
         let world = World::new(test).await;
         let app = &world.app;
-        world.release(&world.acme).await.unwrap();
-        let lines = [of(&world.pan, 2)];
-        let hold_again = async |from: &str| {
-            let request = HoldRequest::new(named("orders:goc"), world.tree.root, &lines);
-            let answer = orders(app).hold(&world.acme, Actor::system(), request).await.unwrap();
-            let Held::Held(hold) = answer else { panic!("{answer:?}") };
-            assert_eq!(hold.lines[0].warehouse_id, uuid(from));
-            hold
+        let body = json!({
+            "kind": "service",
+            "org_id": world.tree.a.as_uuid(),
+            "translations": [{"locale": "vi", "name": "Lắp đặt", "unit": "lần"}],
+            "variants": [{"sku": "LAP", "price": {"amount_minor": 1000}}],
+        });
+        let (status, made) = call(app, "ada", "POST", "/catalog/products", "*", Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        let uri = format!("/catalog/products/{}/put-on-sale", id(&made["data"]));
+        call(app, "ada", "POST", &uri, "*", None).await;
+        let lines = [of(&id(&made["data"]["variants"][0]), 1)];
+        let hold = async |tenant: &TenantContext| {
+            let request = HoldRequest::new(named("orders:lap"), world.tree.a, &lines);
+            match orders(app).hold(tenant, Actor::system(), request).await {
+                Ok(Held::Held(hold)) => Ok(hold),
+                other => Err(format!("{other:?}")),
+            }
         };
-        let first = hold_again(&world.branch).await;
+        let first = hold(&world.acme).await.unwrap();
         let north = world.split().await;
-        let error = orders(app).commit(&world.acme, Actor::system(), named("orders:goc")).await;
-        assert_eq!(error.unwrap_err().code(), "inventory.hold_not_found");
-        let second = hold_again(&world.top).await;
-        let refused = app.merge_tenant("acme-a", "acme", world.tree.root).await.unwrap_err();
-        assert!(refused.to_string().contains("inventory_reservation"), "{refused}");
-        ok(app, "north", "POST", &format!("/holds/{}/release", first.id), None).await;
-        audit_tenant(&north).await;
+        let second = hold(&north).await.unwrap();
+        assert_ne!(first.id, second.id);
+        app.merge_tenant("acme-a", "acme", world.tree.root).await.unwrap_err();
+        let own = format!("/holds/{}", first.id);
+        ok(app, "ada", "POST", &format!("{own}/release"), None).await;
+        ok(app, "ada", "POST", &format!("{own}/free-key"), None).await;
         world.merge().await;
-        assert_eq!(world.find(&world.acme, "orders:goc").await.id, second.id);
-        assert_eq!(world.both().await, [(3, 0), (4, 2)]);
+        assert_eq!(world.find(&world.acme, "orders:lap").await.id, second.id);
     })
     .await
     .unwrap();
