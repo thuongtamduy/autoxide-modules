@@ -1,9 +1,8 @@
 //! Trạng thái công khai mà bộ quét nhận được là điều website đang hiện, tính cả ngày hiện, danh mục cha, lệnh ẩn, thuộc tính và luật cấm trưng bày.
 
 use autoxide_kernel::time::{Duration, Timestamp};
+use autoxide_kernel::unstable::content::{ContentRecord, Want};
 use autoxide_testkit::{TestApp, TestDatabase};
-use moderation::api::testing::Sources;
-use moderation::api::{Record, Want};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -24,12 +23,10 @@ async fn app(test: &TestDatabase) -> TestApp {
         .unwrap()
 }
 
-async fn load(app: &TestApp, kind: &str, id: &str) -> Record {
-    let sources = app.api::<Sources>().unwrap();
-    let module = kind.split('.').next().unwrap();
-    let source = sources.0.iter().find(|source| source.module() == module).unwrap();
+async fn load(app: &TestApp, kind: &str, id: &str) -> ContentRecord {
+    let contents = app.modules().contents();
     let ids = [Uuid::try_parse(id).unwrap()];
-    let found = source.load(&app.default_tenant(), kind, &ids, Want::TextsAndPictures).await;
+    let found = contents.load(&app.default_tenant(), kind, &ids, Want::TextsAndPictures).await;
     found.unwrap().remove(0)
 }
 

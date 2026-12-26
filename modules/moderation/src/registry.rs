@@ -1,73 +1,106 @@
-//! Mọi nguồn dữ liệu đã khai (`api::Source`), kiểm một lần lúc khởi động.
+//! Loại bản ghi mà bộ quét này đọc, trong mọi loại các module đã khai với core (`unstable::content::Contents`).
+//!
+//! Core giữ luật chung (trường không khai thì không nạp ra được, chỉ thứ công khai được ra ngoài, ai xem được gì). Ở đây chỉ thêm một điều:
+//! KHÔNG đọc loại có chủ là một người hay có trường dữ liệu cá nhân (tên file người ta tải lên, ghi chú riêng). Module này không giữ dữ liệu cá
+//! nhân nào; đọc loại đó thì phải ghi chủ của từng mục và xoá theo khi tài khoản bị xoá, và người xem danh sách sẽ thấy điều module gốc đang che.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap};
 
 use autoxide_kernel::error::Error;
+use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::unstable::content::{ContentKind, ContentRecord, Contents, Reading, Want};
+use uuid::Uuid;
 
-use crate::api::{Kind, Scan, Source, Text, problems};
+use crate::api::GOODS;
+
+/// Mã lỗi của core khi gói của khách không có module giữ loại bản ghi đó.
+const NOT_ENABLED: &str = "module_not_enabled";
 
 pub(crate) struct Registry {
-    sources: Vec<Arc<dyn Source>>,
+    contents: Contents,
 }
 
-/// Một loại bản ghi cùng nguồn của nó.
+/// Một loại bản ghi được quét.
 #[derive(Clone, Copy)]
 pub(crate) struct Known<'a> {
-    pub source: &'a dyn Source,
-    pub kind: &'static Kind,
+    pub contents: &'a Contents,
+    pub kind: ContentKind,
+}
+
+fn scanned(kind: &ContentKind) -> bool {
+    !kind.is_owned() && kind.read_personal().is_none()
+}
+
+/// Gói của khách tạm không có module của loại bản ghi đó: không phải lỗi, chỉ là lúc này không đọc được.
+pub(crate) fn is_not_enabled(error: &Error) -> bool {
+    error.code() == NOT_ENABLED
 }
 
 impl Known<'_> {
-    /// Chữ của trường này được phép quét: trường nạp ra mà không khai thì không quét.
-    pub(crate) fn reads(&self, text: &Text) -> bool {
-        self.source.fields().iter().any(|field| {
-            field.kind() == self.kind.key()
-                && field.name() == text.field
-                && matches!(field.scan(), Scan::Ai | Scan::Keywords)
-        })
+    fn reading(&self, field: &str) -> Option<Reading> {
+        self.contents.reading(self.kind.key(), field)
     }
 
-    /// Trường này được phép gửi cho AI bên ngoài. Trường nạp ra mà không khai, hay chỉ khai cho từ khoá, thì không bao giờ rời máy chủ.
-    pub(crate) fn sends(&self, name: &str) -> bool {
-        self.source.fields().iter().any(|field| {
-            field.kind() == self.kind.key() && field.name() == name && field.scan() == Scan::Ai
-        })
+    /// Chữ của trường này được phép quét.
+    pub(crate) fn reads(&self, field: &str) -> bool {
+        matches!(self.reading(field), Some(Reading::Outside | Reading::Here))
+    }
+
+    /// Trường này được khai cho gửi ra ngoài.
+    pub(crate) fn sends(&self, field: &str) -> bool {
+        self.reading(field) == Some(Reading::Outside)
+    }
+
+    /// Phần của `record` được gửi cho AI; không có gì được gửi thì là bản ghi rỗng cùng ID.
+    pub(crate) fn outside(&self, record: &ContentRecord) -> ContentRecord {
+        let part = self.contents.outside(self.kind.key(), record);
+        part.unwrap_or_else(|| ContentRecord::new(record.id, record.org_id, "", false))
+    }
+
+    /// Loại này có tìm thứ thuộc chủ đề `topic` không.
+    pub(crate) fn looks_for(&self, topic: &str) -> bool {
+        let topics = self.kind.declared_topics();
+        if topics.is_empty() { topic == GOODS } else { topics.contains(&topic) }
+    }
+
+    /// Các bản ghi `ids`, theo ID, cùng ảnh của chúng: một kết luận về ảnh chỉ còn đúng khi ảnh đó còn trong bản ghi.
+    pub(crate) async fn load(
+        &self,
+        tenant: &TenantContext,
+        ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, ContentRecord>, Error> {
+        let load = self.contents.load(tenant, self.kind.key(), ids, Want::TextsAndPictures);
+        Ok(load.await?.into_iter().map(|record| (record.id, record)).collect())
     }
 }
 
 impl Registry {
-    /// Khai sai (vd một trường mật khẩu) thì server không khởi động: im lặng bỏ qua là để dữ liệu không được phép đi vào bộ quét.
-    pub(crate) fn new(sources: Vec<Arc<dyn Source>>) -> Result<Self, Error> {
-        let mut found = Vec::new();
-        for source in &sources {
-            let of_module = |problem| format!("module `{}`: {problem}", source.module());
-            found.extend(problems(source.as_ref()).into_iter().map(of_module));
-        }
-        if !found.is_empty() {
-            return Err(Error::internal(format!(
-                "what modules declare to `moderation` is not valid: {}",
-                found.join("; ")
-            )));
-        }
-        Ok(Registry { sources })
+    pub(crate) fn new(contents: Contents) -> Self {
+        Registry { contents }
     }
 
-    /// Mọi loại, theo thứ tự module đăng ký.
+    fn known(&self, kind: ContentKind) -> Known<'_> {
+        Known { contents: &self.contents, kind }
+    }
+
+    /// Mọi loại được quét của mọi module.
     pub(crate) fn kinds(&self) -> impl Iterator<Item = Known<'_>> {
-        self.sources.iter().flat_map(|source| {
-            source.kinds().iter().map(move |kind| Known { source: source.as_ref(), kind })
-        })
+        self.contents.kinds().filter(scanned).map(|kind| self.known(kind))
+    }
+
+    /// Như [`kinds`](Self::kinds), chỉ của những module mà khách này đang có.
+    pub(crate) async fn kinds_for(&self, tenant: &TenantContext) -> Result<Vec<Known<'_>>, Error> {
+        let kinds = self.contents.kinds_for(tenant).await?;
+        Ok(kinds.into_iter().filter(scanned).map(|kind| self.known(kind)).collect())
     }
 
     pub(crate) fn kind(&self, key: &str) -> Option<Known<'_>> {
-        self.kinds().find(|known| known.kind.key() == key)
+        self.contents.kind(key).filter(scanned).map(|kind| self.known(kind))
     }
 
     /// Mọi event phải nghe, mỗi tên một lần.
     pub(crate) fn events(&self) -> BTreeSet<&'static str> {
-        self.kinds()
-            .flat_map(|known| known.kind.changed().iter().chain(known.kind.removed()).copied())
-            .collect()
+        let events = |kind: ContentKind| kind.changed().iter().chain(kind.removed()).copied();
+        self.kinds().flat_map(|known| events(known.kind)).collect()
     }
 }

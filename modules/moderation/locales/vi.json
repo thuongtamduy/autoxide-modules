@@ -43,5 +43,7 @@
   "text:Keywords of the shop were read from a file.": "Từ khoá của cửa hàng được nhập từ file.",
   "text:Mark what needs a second look as fine, and undo that.": "Đánh dấu mục cần xem lại là không sao, và bỏ dấu đó.",
   "text:See what needs a second look, among the records you may already read, and the words that are looked for.": "Xem mục cần xem lại, trong những dữ liệu bạn vốn đã được xem, và các từ khoá đang tìm.",
-  "text:Set up checks by an AI service for the whole tenant: its key, what is sent to it and how much, and turn them off.": "Cài đặt quét bằng AI cho cả khách: khoá, gửi gì và bao nhiêu, và tắt nó."
+  "text:Set up checks by an AI service for the whole tenant: its key, what is sent to it and how much, and turn them off.": "Cài đặt quét bằng AI cho cả khách: khoá, gửi gì và bao nhiêu, và tắt nó.",
+  "text:Settings of the AI service: a code, the name of a model, the version of a notice.": "Cài đặt của dịch vụ AI: mã, tên model, phiên bản của bản lưu ý.",
+  "text:The words to look for and their settings: each would find itself.": "Các từ cần tìm và cài đặt của chúng: từ nào cũng sẽ khớp chính nó."
 }

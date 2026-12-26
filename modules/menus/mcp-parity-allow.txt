@@ -1,0 +1,5 @@
+# Chỗ lệch có chủ đích giữa REST và tool MCP (luật `mcp-parity` của `cargo autoxide check`). Dòng: `rest-only <METHOD> <đường dẫn> # lý do`
+# hay `permission <tool> # lý do`. Có tool rồi thì xoá dòng.
+
+# Agent làm được bằng tool khác.
+rest-only POST /api/v1/menus/{id}/items/{item_id}/move # chuyển chỗ một mục: replace_menu_items

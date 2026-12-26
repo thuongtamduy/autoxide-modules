@@ -1,0 +1,6 @@
+# Chỗ lệch có chủ đích giữa REST và tool MCP (luật `mcp-parity` của `cargo autoxide check`). Dòng: `rest-only <METHOD> <đường dẫn> # lý do`
+# hay `permission <tool> # lý do`. Có tool rồi thì xoá dòng.
+
+# Cố ý không có tool (`docs/DECISIONS.md`).
+rest-only PUT /api/v1/moderation/ai # khoá API và việc bật gửi dữ liệu ra ngoài do người đặt; agent chỉ tắt được
+rest-only DELETE /api/v1/moderation/ai # khoá API và việc bật gửi dữ liệu ra ngoài do người đặt; agent chỉ tắt được

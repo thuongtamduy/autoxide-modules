@@ -156,13 +156,26 @@ async fn rut_o_trang_tai_khoan_thi_ngung_ban_tin() {
                 purpose_key: purpose.to_owned(),
                 granted,
                 channel: channel.to_owned(),
+                consent_remains: false,
             };
             Heard::Answer(Recorded { before: None, after })
         };
         let answer = |user, purpose, granted| by("web", user, purpose, granted);
+        // Người đại diện rút phần của mình mà đồng ý của chính người đó vẫn tính.
+        let partly = Heard::Answer(Recorded {
+            before: None,
+            after: Answer {
+                user_id: Some(ada),
+                purpose_key: "newsletter".to_owned(),
+                granted: false,
+                channel: "web".to_owned(),
+                consent_remains: true,
+            },
+        });
         join().await;
-        // Core tự vô hiệu, người khác, mục đích khác, hay một lần đồng ý: không phải lời từ chối.
+        // Core tự vô hiệu, người khác, mục đích khác, một lần đồng ý, hay rút một phần: không phải lời từ chối.
         for event in [
+            partly,
             by("voided", ada, "newsletter", false),
             answer(other, "newsletter", false),
             answer(ada, "khac", false),
@@ -218,6 +231,7 @@ pub(super) mod stub {
         pub purpose_key: String,
         pub granted: bool,
         pub channel: String,
+        pub consent_remains: bool,
     }
 
     /// Processing must pause.

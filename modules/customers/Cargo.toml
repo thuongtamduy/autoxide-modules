@@ -13,15 +13,12 @@ publish.workspace = true
 module = "customers"
 
 [dependencies]
-# Chỉ dùng `moderation::api` (trait `Source`): khai trường nhập nào được quét (ở đây: không trường nào, kèm lý do). Server không có module đó
-# thì vẫn chạy như thường.
-moderation = { path = "../moderation" }
-# `api::AdministrativeUnits` của module `address` (core): kiểm tỉnh, xã và lấy tên. Trait này chưa thuộc phần ổn định của core
-# (`docs/CORE-REQUESTS.md`).
+# `api::AdministrativeUnits` của module `address` (core): kiểm tỉnh, xã và lấy tên.
 autoxide-address.workspace = true
 # `api::Notifier` của module `notifications` (core): báo có hồ sơ nghi trùng. Dùng "nếu có".
 autoxide-notifications.workspace = true
-autoxide-kernel.workspace = true
+# `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
+autoxide-kernel = { workspace = true, features = ["unstable"] }
 modules-common.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -31,7 +28,6 @@ uuid.workspace = true
 [dev-dependencies]
 # `FakeNotifier`.
 autoxide-notifications = { workspace = true, features = ["testing"] }
-moderation = { path = "../moderation", features = ["testing"] }
 # `unstable` (chỉ test): xuất / xoá qua đúng sổ dữ liệu cá nhân mà module `auth`, `privacy` của core hỏi.
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true

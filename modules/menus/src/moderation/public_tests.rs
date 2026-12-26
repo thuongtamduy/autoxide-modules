@@ -4,9 +4,8 @@ use std::collections::BTreeMap;
 
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::time::{Duration, Timestamp};
+use autoxide_kernel::unstable::content::{ContentRecord, Want};
 use autoxide_testkit::{TestApp, TestDatabase};
-use moderation::api::testing::Sources;
-use moderation::api::{Record, Want};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -31,18 +30,15 @@ async fn app(test: &TestDatabase) -> TestApp {
         .module(content::module())
         .module(crate::module())
         .module(::catalog::module())
-        .module(::moderation::module())
         .build()
         .await
         .unwrap()
 }
 
-async fn load(app: &TestApp, kind: &str, id: &str) -> Record {
-    let sources = app.api::<Sources>().unwrap();
-    let module = kind.split('.').next().unwrap();
-    let source = sources.0.iter().find(|source| source.module() == module).unwrap();
+async fn load(app: &TestApp, kind: &str, id: &str) -> ContentRecord {
+    let contents = app.modules().contents();
     let ids = [Uuid::try_parse(id).unwrap()];
-    let found = source.load(&app.default_tenant(), kind, &ids, Want::TextsAndPictures).await;
+    let found = contents.load(&app.default_tenant(), kind, &ids, Want::TextsAndPictures).await;
     found.unwrap().remove(0)
 }
 
@@ -167,9 +163,9 @@ async fn nhieu_menu_nhieu_trang() {
             write.insert_many(chunk.to_vec()).exec().await.unwrap();
         }
         write.commit().await.unwrap();
-        let sources = app.api::<Sources>().unwrap();
-        let source = sources.0.iter().find(|source| source.module() == "menus").unwrap();
-        let found = source.load(&tenant, "menus.menu", &ids, Want::TextsAndPictures).await.unwrap();
+        let contents = app.modules().contents();
+        let found =
+            contents.load(&tenant, "menus.menu", &ids, Want::TextsAndPictures).await.unwrap();
         for menu in found {
             let expected = menu.id == ids[1];
             let mut labels = menu.texts.iter().filter(|text| text.field == "label");

@@ -16,6 +16,7 @@ use crate::tests::concurrency::race;
 use crate::tests::images::{set_public, upload};
 use crate::tests::tools::{call, done};
 use crate::tests::{ALL, Tree, id, ok, ok_as, on_sale, problems, public, refused, send, simple};
+use crate::transfers::tests::export;
 
 const PDF: &[u8] = b"%PDF-1.4 ban mot";
 const PDF_2: &[u8] = b"%PDF-1.4 ban hai, sua loi";
@@ -210,16 +211,9 @@ async fn file_ban_khong_lo_o_dau() {
             clean(method, &answer.to_string());
         }
         // File CSV xuất.
-        let export = id(&ok(&app, "POST", "/exports", Some(json!({"kind": "products"}))).await);
-        while app.run_jobs().await.unwrap() > 0 {}
-        let csv = app
-            .get(&format!("/api/v1/catalog/exports/{export}/file"))
-            .token("ada")
-            .send()
-            .await
-            .unwrap();
-        assert!(csv.text().contains("\"ST\""), "{}", csv.text());
-        clean("CSV", &csv.text());
+        let csv = export(&app, "ada", "products").await;
+        assert!(csv.contains("\"ST\""), "{csv}");
+        clean("CSV", &csv);
 
         // Người có quyền tải được, dạng tải xuống, không lưu cache.
         let answer = download(&app, "ada", &made, &row).await;

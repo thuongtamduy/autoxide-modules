@@ -1,16 +1,11 @@
-//! Khai trường nhập của module cho module `moderation` ("nếu có"): KHÔNG trường nào được quét. Chữ trong một đơn (tên, địa chỉ, ghi chú, lý do trả hàng) là dữ liệu cá nhân của một
+//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `unstable::content` của core): KHÔNG trường nào được quét. Chữ trong một đơn (tên, địa chỉ, ghi chú, lý do trả hàng) là dữ liệu cá nhân của một
 //! người, chỉ người đó và nhân viên cửa hàng đọc, không bao giờ hiện cho người khác; gửi nó cho một dịch vụ AI là đưa dữ liệu cá nhân ra ngoài mà không ai cần. Chữ cửa hàng viết
 //! cho người mua (tên cách giao, hướng dẫn chuyển khoản) do người có quyền `orders.manage` gõ. Thêm trường nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 
-use autoxide_kernel::error::Error;
-use autoxide_kernel::tenancy::TenantContext;
-use moderation::api::{Field, Kind, Record, Source, Want};
-use uuid::Uuid;
+use autoxide_kernel::unstable::content::ContentField;
 
-pub(crate) struct Declared;
-
-const FIELDS: &[Field] = &[
-    Field::skip(
+pub(crate) const FIELDS: &[ContentField] = &[
+    ContentField::never(
         "A code, a key, a number or a fixed choice: not text for readers.",
         &[
             "CancelGuestOrderRequest.number",
@@ -72,7 +67,7 @@ const FIELDS: &[Field] = &[
             "WithdrawGuestReturnRequest.number",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "Personal data of one order: only its buyer and the staff of the shop read it, never the public.",
         &[
             "ApproveReturnRequest.answer",
@@ -115,7 +110,7 @@ const FIELDS: &[Field] = &[
             "UpdateOrderRequest.staff_note",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "Written by whoever sets how the shop sells: the name of a delivery method, how to pay.",
         &[
             "CreateShippingMethodRequest.name",
@@ -124,38 +119,3 @@ const FIELDS: &[Field] = &[
         ],
     ),
 ];
-
-#[autoxide_kernel::async_trait]
-impl Source for Declared {
-    fn module(&self) -> &'static str {
-        "orders"
-    }
-
-    fn kinds(&self) -> &'static [Kind] {
-        &[]
-    }
-
-    fn fields(&self) -> &'static [Field] {
-        FIELDS
-    }
-
-    async fn load(
-        &self,
-        _: &TenantContext,
-        _: &str,
-        _: &[Uuid],
-        _: Want,
-    ) -> Result<Vec<Record>, Error> {
-        Ok(Vec::new())
-    }
-
-    async fn ids_after(
-        &self,
-        _: &TenantContext,
-        _: &str,
-        _: Uuid,
-        _: u64,
-    ) -> Result<Vec<Uuid>, Error> {
-        Ok(Vec::new())
-    }
-}

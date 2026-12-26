@@ -412,7 +412,7 @@ impl EventHandler for SeoService {
         else {
             return Ok(());
         };
-        self.reconcile(&event.tenant, &doer(&event.actor), entry_id).await
+        self.reconcile(&event.tenant, &doer(&event.actor, event.tenant.id()), entry_id).await
     }
 }
 

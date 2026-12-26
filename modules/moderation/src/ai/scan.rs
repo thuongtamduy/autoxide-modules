@@ -20,6 +20,7 @@ use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, JobQueue
 use autoxide_kernel::secret::sha256;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration as Span, Timestamp};
+use autoxide_kernel::unstable::content::ContentRecord;
 use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -27,11 +28,9 @@ use uuid::Uuid;
 use super::prompt::{Parts, Verdict};
 use super::provider::{Failure, Halt};
 use super::settings::{Asked, lock, same_settings, tomorrow};
-use crate::api::Record;
-use crate::check::load;
 use crate::entity::{AiCheck, AiSettings};
 use crate::ids;
-use crate::registry::Known;
+use crate::registry::{Known, is_not_enabled};
 use crate::service::ModerationService;
 
 /// Vừa lưu xong thì chờ chừng này: người ta hay lưu vài lần liền.
@@ -50,6 +49,8 @@ const TRIES: i32 = 3;
 const BROKEN_MAX: i32 = 10;
 /// Ảnh vừa tải lên còn chờ quét virus.
 const SCAN_WAIT: Span = Span::from_mins(5);
+/// Module của bản ghi tạm không có trong gói của khách.
+const AWAY: Span = Span::from_hours(24);
 const PAUSE_MAX_SECONDS: i64 = 3_600;
 /// Ảnh lớn hơn thế không gửi.
 const PICTURE_MAX: usize = 4 * 1024 * 1024;
@@ -128,7 +129,7 @@ struct Fresh {
 impl Fresh {
     fn of(
         settings: &AiSettings,
-        record: &Record,
+        record: &ContentRecord,
         parts: &Parts<'_>,
         row: Option<&AiCheck>,
     ) -> Self {
@@ -182,7 +183,7 @@ impl ModerationService {
         &self,
         tenant: &TenantContext,
         known: Known<'_>,
-        records: &HashMap<Uuid, Record>,
+        records: &HashMap<Uuid, ContentRecord>,
         rows: &HashMap<Uuid, AiCheck>,
     ) -> Result<(), Error> {
         let Some(settings) = self.ai_settings(tenant).await? else { return Ok(()) };
@@ -194,7 +195,8 @@ impl ModerationService {
         self.only_shown_pictures(tenant, &settings, &mut records).await?;
         let (mut wanted, mut waiting) = (Vec::new(), false);
         for record in records.values().filter(|record| record.public) {
-            let parts = Parts::of(known, record)?;
+            let sent = known.outside(record);
+            let parts = Parts::of(known, &sent)?;
             let row = rows.get(&record.id);
             let queued = queued(&settings, &parts);
             // Đã chờ đúng nội dung này rồi (hay AI đang xem nó): event lặp lại không đẩy lùi, không bỏ lượt gọi đang chạy, không xoá số lần hỏng.
@@ -255,7 +257,7 @@ impl ModerationService {
         &self,
         tenant: &TenantContext,
         settings: &AiSettings,
-        records: &mut HashMap<Uuid, Record>,
+        records: &mut HashMap<Uuid, ContentRecord>,
     ) -> Result<(), Error> {
         if !settings.pictures {
             return Ok(());
@@ -279,7 +281,7 @@ impl ModerationService {
     pub(crate) async fn follow_moves(
         &self,
         tenant: &TenantContext,
-        records: &HashMap<Uuid, Record>,
+        records: &HashMap<Uuid, ContentRecord>,
         rows: &HashMap<Uuid, AiCheck>,
     ) -> Result<(), Error> {
         let moved = records.values().filter_map(|record| {
@@ -353,12 +355,20 @@ impl ModerationService {
             return self.drop_row(tenant, &row).await;
         };
         let Some(mut row) = self.claim(tenant, row).await? else { return Ok(Then::Next) };
-        let mut records = load(tenant, known, &[row.record_id]).await?;
+        let mut records = match known.load(tenant, &[row.record_id]).await {
+            // Gói của khách tạm không có module đó: giữ kết luận đã có, mai xem lại.
+            Err(error) if is_not_enabled(&error) => {
+                self.put_off(tenant, &row).await?;
+                return Ok(Then::Next);
+            }
+            records => records?,
+        };
         self.only_shown_pictures(tenant, settings, &mut records).await?;
         let Some(record) = records.get(&row.record_id) else {
             return self.drop_row(tenant, &row).await;
         };
-        let parts = Parts::of(known, record)?;
+        let sent = known.outside(record);
+        let parts = Parts::of(known, &sent)?;
         let fresh = Fresh::of(settings, record, &parts, Some(&row));
         // Ghi lại đúng nội dung ĐANG xem, có thể mới hơn lúc xếp hàng: event so với nó. Không có gì phải xem thì để trống, như sau khi ghi kết quả,
         // để từ đây mọi thay đổi đều xếp hàng lại được.
@@ -437,7 +447,7 @@ impl ModerationService {
         Ok(Then::Next)
     }
 
-    /// `None`: bên khác vừa nhận, hay bản ghi vừa đổi.
+    /// `None`: bên khác vừa nhận, bản ghi vừa đổi, hay dòng vừa được hoãn ([`put_off`](Self::put_off)) sau khi đọc.
     async fn claim(
         &self,
         tenant: &TenantContext,
@@ -445,7 +455,8 @@ impl ModerationService {
     ) -> Result<Option<AiCheck>, Error> {
         let transaction = tenant.db().begin_write().await?;
         let stamp = Uuid::now_v7();
-        let update = transaction.update::<AiCheck>().filter(mine(&row));
+        let due = AiCheck::DUE_AT.lte(Some(Timestamp::now()));
+        let update = transaction.update::<AiCheck>().filter(mine(&row)).filter(due);
         let held = Timestamp::now() + HOLD;
         let taken = update.set(AiCheck::DUE_AT, Some(held)).set(AiCheck::STAMP, stamp).exec();
         let taken = taken.await? == 1;
@@ -484,6 +495,19 @@ impl ModerationService {
     ) -> Result<(), Error> {
         let transaction = tenant.db().begin_write().await?;
         let update = transaction.update::<AiCheck>().filter(mine(row));
+        update.set(AiCheck::DUE_AT, Some(at)).exec().await?;
+        transaction.commit().await
+    }
+
+    /// Module của `row` tạm không có trong gói: mọi dòng cùng loại đang đến lượt cũng chờ, bằng một câu, thay vì nhận rồi trả từng dòng.
+    async fn put_off(&self, tenant: &TenantContext, row: &AiCheck) -> Result<(), Error> {
+        let at = Timestamp::now() + AWAY;
+        let due = AiCheck::DUE_AT.lte(Some(Timestamp::now()));
+        let transaction = tenant.db().begin_write().await?;
+        let update = transaction.update::<AiCheck>().filter(mine(row));
+        update.set(AiCheck::DUE_AT, Some(at)).exec().await?;
+        let update = transaction.update::<AiCheck>();
+        let update = update.filter(AiCheck::KIND.eq(row.kind.clone())).filter(due);
         update.set(AiCheck::DUE_AT, Some(at)).exec().await?;
         transaction.commit().await
     }
@@ -614,7 +638,7 @@ impl ModerationService {
         &self,
         tenant: &TenantContext,
         known: Known<'_>,
-        record: &Record,
+        record: &ContentRecord,
         parts: &Parts<'_>,
         last: bool,
     ) -> Result<Vec<(usize, String, Vec<u8>)>, NotYet> {
@@ -658,34 +682,35 @@ impl ModerationService {
         Ok(images)
     }
 
-    /// Bỏ dòng AI của bản ghi không còn, trong lượt quét lại: dấu băm không được sống lâu hơn bản ghi.
+    /// Bỏ dòng AI của bản ghi không còn, trong lượt quét lại: dấu băm không được sống lâu hơn bản ghi. Một lô sau `after`; trả dòng cuối đã xem,
+    /// `None`: hết.
     pub(crate) async fn forget_gone(
         &self,
         tenant: &TenantContext,
         known: Known<'_>,
+        after: Uuid,
         limit: u64,
-    ) -> Result<(), Error> {
-        let mut after = Uuid::nil();
+    ) -> Result<Option<Uuid>, Error> {
         let read = tenant.db().read_latest();
-        loop {
-            let find = read.find::<AiCheck>();
-            let find = find.filter(AiCheck::KIND.eq(known.kind.key().to_owned()));
-            let find = find.filter(AiCheck::ID.gt(after)).order_asc(AiCheck::ID).limit(limit);
-            let mut rows = find.all().await?;
-            let Some(last) = rows.last() else { return Ok(()) };
-            after = last.id;
-            let ids: Vec<Uuid> = rows.iter().map(|row| row.record_id).collect();
-            let there = load(tenant, known, &ids).await?;
-            rows.retain(|row| !there.contains_key(&row.record_id));
-            if rows.is_empty() {
-                continue;
-            }
+        let find = read.find::<AiCheck>();
+        let find = find.filter(AiCheck::KIND.eq(known.kind.key().to_owned()));
+        let find = find.filter(AiCheck::ID.gt(after)).order_asc(AiCheck::ID).limit(limit);
+        let mut rows = find.all().await?;
+        let Some(last) = rows.last().map(|row| row.id) else { return Ok(None) };
+        let ids: Vec<Uuid> = rows.iter().map(|row| row.record_id).collect();
+        let there = known.load(tenant, &ids).await?;
+        rows.retain(|row| !there.contains_key(&row.record_id));
+        if !rows.is_empty() {
             let transaction = tenant.db().begin_write().await?;
             for row in &rows {
                 transaction.delete::<AiCheck>().filter(mine(row)).exec().await?;
             }
             transaction.commit().await?;
+            // Bản ghi có thể vừa ra khỏi thùng rác giữa lúc nạp và lúc xoá: xét lại, như `close_gone`.
+            let ids: Vec<Uuid> = rows.iter().map(|row| row.record_id).collect();
+            self.check(tenant, known, &ids).await?;
         }
+        Ok(Some(last))
     }
 }
 

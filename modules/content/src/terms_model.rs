@@ -97,7 +97,7 @@ pub(crate) enum TermKind {
 }
 
 impl TermKind {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             TermKind::Category => "category",
             TermKind::Tag => "tag",

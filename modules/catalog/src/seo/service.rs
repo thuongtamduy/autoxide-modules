@@ -363,7 +363,7 @@ impl EventHandler for SeoService {
             return Ok(());
         };
         let Ok(id) = Uuid::try_parse(id) else { return Ok(()) };
-        let (tenant, principal) = (&event.tenant, doer(&event.actor));
+        let (tenant, principal) = (&event.tenant, doer(&event.actor, event.tenant.id()));
         let record = RecordKey::new(kind, id)?;
         match kind {
             CATEGORY_KIND => {

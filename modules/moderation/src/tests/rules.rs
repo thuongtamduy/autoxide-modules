@@ -6,7 +6,6 @@ use autoxide_kernel::time::Duration;
 use autoxide_testkit::relocation_violations;
 
 use super::*;
-use crate::api::testing::undeclared;
 
 #[tokio::test]
 async fn bang_theo_dung_luat() {
@@ -30,9 +29,7 @@ async fn bang_theo_dung_luat() {
 async fn khai_du_moi_truong_nhap() {
     TestDatabase::run(async |test| {
         let (app, _) = app(test).await;
-        let document = serde_json::to_value(app.openapi()).unwrap();
-        let found = undeclared(&document, "moderation", &[&crate::declared::Declared]);
-        assert_eq!(found, Vec::<String>::new());
+        assert_eq!(app.undeclared_content("moderation"), Vec::<String>::new());
     })
     .await
     .unwrap();

@@ -4,7 +4,7 @@
 //! - `inventory.opening_stock`: tồn đầu kỳ. Lô đã có sổ thì dòng bị từ chối, nên nhập lại cùng file không cộng hai lần.
 //! - `inventory.stock_count`: kiểm kê. File xuất `inventory.stock` có sẵn các cột của nó: điền cột `counted` rồi nhập lại. Nhập
 //!   hai lần không trừ hai lần: lô đã được sửa số sau dòng sổ `sequence` thì dòng bị từ chối.
-//! - `inventory.ledger`: chỉ xuất. Khung xuất chưa có bộ lọc (`docs/CORE-REQUESTS.md`), nên file là mọi dòng người đó được xem.
+//! - `inventory.ledger`: chỉ xuất. Chưa khai bộ lọc nào (`docs/CORE-REQUESTS.md`), nên file là mọi dòng người đó được xem.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;

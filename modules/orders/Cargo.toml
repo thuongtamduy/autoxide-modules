@@ -12,8 +12,6 @@ publish.workspace = true
 module = "orders"
 
 [dependencies]
-# Chỉ dùng `moderation::api` (trait `Source`): khai trường nhập nào được quét. Server không có module đó thì vẫn chạy như thường.
-moderation = { path = "../moderation" }
 # Chỉ dùng `catalog::api`: hàng, giá, nhãn thuế, combo, điều kiện bán.
 catalog = { path = "../catalog" }
 # Chỉ dùng `content::api`: website theo `site` / tên miền cho endpoint công khai.
@@ -24,9 +22,10 @@ customers = { path = "../customers" }
 inventory = { path = "../inventory" }
 # `api::Notifier` của module `notifications` (core): báo cửa hàng và người mua. Dùng "nếu có".
 autoxide-notifications.workspace = true
-# Kiểm tỉnh, xã của địa chỉ giao: `autoxide_address::api` (xem ghi chú ở `Cargo.toml` gốc).
+# Kiểm tỉnh, xã của địa chỉ giao: `autoxide_address::api`.
 autoxide-address.workspace = true
-autoxide-kernel.workspace = true
+# `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
+autoxide-kernel = { workspace = true, features = ["unstable"] }
 modules-common.workspace = true
 modules-money = { path = "../../modules-money" }
 hmac.workspace = true
@@ -37,7 +36,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-moderation = { path = "../moderation", features = ["testing"] }
 # `unstable` (chỉ test): kho file trong bộ nhớ, tách / gộp khách, xuất và xoá dữ liệu của một người (`docs/DECISIONS.md`).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true

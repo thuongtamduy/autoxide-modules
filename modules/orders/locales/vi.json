@@ -158,5 +158,8 @@
   "text:The goods of an order are no longer held and there are not enough: someone has to decide.": "Hàng của một đơn không còn được giữ và không đủ: cần người quyết định.",
   "text:The receiver, the notes, a discount, the delivery fee or the deadline of an order changed.": "Người nhận, ghi chú, khoản giảm, phí giao hoặc hạn của một đơn thay đổi.",
   "text:The shop accepted an order.": "Cửa hàng nhận một đơn.",
-  "text:The shop started to prepare an order.": "Cửa hàng bắt đầu chuẩn bị một đơn."
+  "text:The shop started to prepare an order.": "Cửa hàng bắt đầu chuẩn bị một đơn.",
+  "text:A code, a key, a number or a fixed choice: not text for readers.": "Một mã, khoá, con số hay lựa chọn có sẵn: không phải chữ cho người đọc.",
+  "text:Personal data of one order: only its buyer and the staff of the shop read it, never the public.": "Dữ liệu cá nhân của một đơn: chỉ người mua đó và nhân viên cửa hàng đọc, không bao giờ công khai.",
+  "text:Written by whoever sets how the shop sells: the name of a delivery method, how to pay.": "Do người đặt cách cửa hàng bán viết: tên cách giao hàng, cách thanh toán."
 }

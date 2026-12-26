@@ -2,7 +2,8 @@
 
 use autoxide_kernel::access::{ActorKind, Principal, Scope};
 use autoxide_kernel::tenancy::OrgId;
-use autoxide_testkit::{TestApp, TestDatabase};
+use autoxide_kernel::unstable::storage::Storage;
+use autoxide_testkit::{MemoryStorage, TestApp, TestDatabase};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -395,7 +396,7 @@ async fn file_ban_dung_chung_van_khoa() {
     .unwrap();
 }
 
-/// File xuất của cả khách, tải lại bằng quyền hẹp hơn của CÙNG tài khoản (khoá, grant chỉ ở A): 404.
+/// File xuất của cả khách, tải lại bằng quyền hẹp hơn của CÙNG tài khoản (khoá, grant chỉ ở A): core từ chối.
 #[tokio::test]
 async fn file_xuat_va_quyen_hep_hon() {
     TestDatabase::run(async |test| {
@@ -405,6 +406,7 @@ async fn file_xuat_va_quyen_hep_hon() {
             .user("ada", 0xada, &ALL)
             .member("narrow", 0xada, tree.a, &read)
             .publish_users()
+            .provide::<dyn Storage>(std::sync::Arc::new(MemoryStorage::new()))
             .module(content::module())
             .setting("APP_CATALOG_LAW_PACK", "none")
             .module(crate::module())
@@ -415,11 +417,13 @@ async fn file_xuat_va_quyen_hep_hon() {
         let mut far = simple("Của B", "SKU-B");
         far["org_id"] = json!(tree.b.as_uuid());
         ok(&app, "POST", "/products", Some(far)).await;
-        let export = id(&ok(&app, "POST", "/exports", Some(json!({"kind": "products"}))).await);
+        let ask = json!({"exporter": "catalog.products"});
+        let made = app.post("/api/v1/kernel/exports").token("ada").json(ask).send().await.unwrap();
+        let export = id(&made.json()["data"]);
         while app.run_jobs().await.unwrap() > 0 {}
         let get = async |who: &str| {
             let answer = app
-                .get(&format!("/api/v1/catalog/exports/{export}/file"))
+                .get(&format!("/api/v1/kernel/exports/{export}/download"))
                 .token(who)
                 .send()
                 .await
@@ -427,7 +431,7 @@ async fn file_xuat_va_quyen_hep_hon() {
             (answer.status_code().as_u16(), answer.text().contains("SKU-B"))
         };
         assert_eq!(get("ada").await, (200, true));
-        assert_eq!(get("narrow").await, (404, false));
+        assert_eq!(get("narrow").await, (403, false));
     })
     .await
     .unwrap();

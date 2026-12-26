@@ -5,7 +5,7 @@
 //!   (`lines.<dòng trong file>.<cột>`). Chạy thử là ghi thật rồi bỏ, nên bắt đúng mọi điều kiện của lệnh ghi.
 //! - **Khớp theo địa chỉ** (loại, ngôn ngữ, slug). Ô trống là giữ nguyên; dòng không đổi gì thì không ghi, nên nhập lại cùng một file là
 //!   vô hại. File không đăng, không gỡ, không đổi slug đã có, không chuyển website, không dời trang.
-//! - Không dùng khung nhập, khung xuất của core: lý do ở `docs/DECISIONS.md`.
+//! - Xuất thì dùng khung của core (`export.rs`); nhập thì không: lý do ở `docs/DECISIONS.md`.
 
 mod entries;
 mod export;
@@ -22,6 +22,7 @@ use std::sync::Arc;
 use autoxide_kernel::access::{Principal, ScopedPermission};
 use autoxide_kernel::db::is_unique_violation;
 use autoxide_kernel::error::{Error, ErrorKind, FieldError};
+use autoxide_kernel::exports::{ExportColumn, Exporter};
 use autoxide_kernel::module::StartContext;
 use autoxide_kernel::tenancy::TenantContext;
 use modules_common::csv::{Problem, Row, Table};
@@ -37,35 +38,23 @@ const IMPORT_BYTES_MAX: usize = 10 * 1024 * 1024;
 /// Số lỗi tối đa một lần báo.
 const PROBLEMS_MAX: usize = 100;
 
-const ENTRY_COLUMNS: [&str; 12] = [
-    "kind",
-    "locale",
-    "slug",
-    "parent",
-    "title",
-    "excerpt",
-    "body",
-    "categories",
-    "tags",
-    "org_id",
-    "status",
-    "version",
-];
-const TERM_COLUMNS: [&str; 8] =
-    ["kind", "term", "locale", "name", "slug", "description", "parent", "org_id"];
-
 pub(crate) struct Sheets {
     entries: Arc<EntryService>,
     terms: Arc<TermService>,
 }
 
-/// Đăng ký route và tool MCP.
+/// Khai trong manifest của module.
+pub(crate) const EXPORTERS: [Exporter; 2] = [export::ENTRIES, export::TERMS];
+
+/// Đăng ký route, tool MCP và phần xử lý của từng exporter.
 pub(crate) fn start(
     context: &mut StartContext<'_>,
     entries: &Arc<EntryService>,
     terms: &Arc<TermService>,
 ) -> Result<(), Error> {
     let sheets = Arc::new(Sheets { entries: entries.clone(), terms: terms.clone() });
+    context.export_handler(&export::ENTRIES, Arc::new(export::EntriesExport(sheets.clone())))?;
+    context.export_handler(&export::TERMS, Arc::new(export::TermsExport(sheets.clone())))?;
     context.tools(tools::all(&sheets))?;
     context.routes(http::routes(sheets))
 }
@@ -226,8 +215,9 @@ fn bad(problem: FieldError) -> Error {
 }
 
 /// Đọc file thành bảng.
-fn read(csv: &str, columns: &[&str], key: &'static str) -> Result<Table, Error> {
-    let table = Table::read(csv, columns, &[key], IMPORT_ROWS_MAX);
+fn read(csv: &str, columns: &[ExportColumn], key: &'static str) -> Result<Table, Error> {
+    let columns = export::names(columns);
+    let table = Table::read(csv, &columns, &[key], IMPORT_ROWS_MAX);
     table.map_err(|problem| {
         bad(match problem {
             Problem::OpenQuote(line) => FieldError::new(

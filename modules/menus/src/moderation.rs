@@ -1,4 +1,4 @@
-//! Khai trường nhập của module cho module `moderation` ("nếu có"): trường nào được quét, trường nào không và vì sao; và nạp chữ, ảnh của
+//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `unstable::content` của core; bộ quét là module `moderation`): trường nào được quét, trường nào không và vì sao; và nạp chữ, ảnh của
 //! menu. Thêm trường nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 
 use std::collections::HashMap;
@@ -8,7 +8,9 @@ use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
-use moderation::api::{Field, Kind, Record, Source, Want};
+use autoxide_kernel::unstable::content::{
+    ContentField, ContentKind, ContentRecord, ContentSource, Want,
+};
 use uuid::Uuid;
 
 use crate::appearance::Badge;
@@ -21,17 +23,18 @@ pub(crate) struct Declared(pub Arc<MenuService>);
 const MENU: &str = "menus.menu";
 
 // Mục không có trang riêng: event và phiên bản là của cả menu, nên bản ghi là menu.
-const KINDS: &[Kind] = &[Kind::new(MENU, "menu", "/api/v1/menus/{id}", &MENUS_READ)
-    .changed_by(&["menus.menu_created", "menus.menu_updated"])
-    .removed_by(&["menus.menu_deleted"])];
+pub(crate) const KINDS: &[ContentKind] =
+    &[ContentKind::new(MENU, "menu", "/api/v1/menus/{id}", MENUS_READ.permission())
+        .changed_by(&["menus.menu_created", "menus.menu_updated"])
+        .removed_by(&["menus.menu_deleted"])];
 
-const FIELDS: &[Field] = &[
-    Field::ai(MENU, "label", &["CreateItemRequest.label", "UpdateItemRequest.label"]),
-    Field::ai(MENU, "badge", &["BadgeBody.text"]),
-    Field::ai(MENU, "feature_title", &["FeatureBody.title"]),
-    Field::ai(MENU, "feature_summary", &["FeatureBody.summary"]),
-    Field::ai(MENU, "feature_image", &["FeatureBody.image_file_id"]),
-    Field::skip(
+pub(crate) const FIELDS: &[ContentField] = &[
+    ContentField::outside(MENU, "label", &["CreateItemRequest.label", "UpdateItemRequest.label"]),
+    ContentField::outside(MENU, "badge", &["BadgeBody.text"]),
+    ContentField::outside(MENU, "feature_title", &["FeatureBody.title"]),
+    ContentField::outside(MENU, "feature_summary", &["FeatureBody.summary"]),
+    ContentField::outside(MENU, "feature_image", &["FeatureBody.image_file_id"]),
+    ContentField::never(
         "A code, a language, a place on the page or a fixed choice: not text people write.",
         &[
             "BadgeBody.tone",
@@ -45,37 +48,25 @@ const FIELDS: &[Field] = &[
             "UpdateMenuRequest.location",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "An address: what it shows is read where that page is kept.",
         &["CreateItemRequest.url", "FeatureBody.url", "UpdateItemRequest.url"],
     ),
-    Field::skip(
+    ContentField::never(
         "For staff only: the name of the menu in the admin screens, never shown to readers.",
         &["CreateMenuRequest.name", "UpdateMenuRequest.name"],
     ),
 ];
 
 #[autoxide_kernel::async_trait]
-impl Source for Declared {
-    fn module(&self) -> &'static str {
-        "menus"
-    }
-
-    fn kinds(&self) -> &'static [Kind] {
-        KINDS
-    }
-
-    fn fields(&self) -> &'static [Field] {
-        FIELDS
-    }
-
+impl ContentSource for Declared {
     async fn load(
         &self,
         tenant: &TenantContext,
         _: &str,
         ids: &[Uuid],
         want: Want,
-    ) -> Result<Vec<Record>, Error> {
+    ) -> Result<Vec<ContentRecord>, Error> {
         let read = tenant.db().read_latest();
         let menus = read.find::<Menu>().filter(Menu::ID.is_in(ids.iter().copied())).all().await?;
         let items = read.find::<Item>().filter(Item::MENU_ID.is_in(ids.iter().copied()));
@@ -90,7 +81,7 @@ impl Source for Declared {
         let records = menus.into_iter().map(|menu| {
             let locale = Some(menu.locale.as_str());
             let served = locales.allows(&menu.locale);
-            let mut record = Record::new(menu.id, menu.org_id, menu.name.as_str(), served);
+            let mut record = ContentRecord::new(menu.id, menu.org_id, menu.name.as_str(), served);
             for item in of.remove(&menu.id).unwrap_or_default() {
                 let from = record.texts.len();
                 let on = served && shown.contains(&item.id);

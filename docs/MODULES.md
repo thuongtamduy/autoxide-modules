@@ -15,7 +15,7 @@ PostgreSQL ở `ci.yml`, khai `src/moderation.rs` và thêm vào `server/tests/m
 | MCP | Có: mọi việc quản trị của REST |
 | AI | Có: khai ở `moderation.rs` |
 | Thông báo | Có (`notice.rs`): bài chờ duyệt, lịch đăng / gỡ hỏng; gộp. Trang quản trị phải có hai trang nêu ở `DECISIONS.md` |
-| Nhập / xuất file | Có, CSV: bài, trang, chuyên mục, thẻ; chạy thử, lỗi theo dòng. Xuất lọc được nên không qua khung của core (`DECISIONS.md`). Chuyển hướng, vị trí, banner, tác giả: chưa làm, vì vài chục dòng và có ảnh hay tài khoản đi kèm; đọc / ghi qua API và MCP |
+| Nhập / xuất file | Có, CSV: bài, trang, chuyên mục, thẻ; chạy thử, lỗi theo dòng. Xuất: khung của core, có bộ lọc (exporter `content.entries`, `content.terms`). Chuyển hướng, vị trí, banner, tác giả: chưa làm, vì vài chục dòng và có ảnh hay tài khoản đi kèm; đọc / ghi qua API và MCP |
 | Tìm kiếm chung | Có (`find.rs`): bài, trang, chuyên mục, thẻ, cùng tập với danh sách của module. Tác giả, chuyển hướng, vị trí, banner: không cần, vài chục dòng và mở từ màn hình của chúng |
 | Số liệu tổng quan | Có (`figures.rs`): bài chờ duyệt; lịch đăng / gỡ hỏng trong 7 ngày. Số bài đang đăng: không cần, vì không phải việc phải làm và phải đếm cả bảng |
 
@@ -60,7 +60,7 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 | MCP | Có: khai cạnh REST, cùng permission, cùng service (`DECISIONS.md`) |
 | AI | Có: khai ở `moderation.rs` |
 | Thông báo | Có (`readiness/notice.rs`): hàng bị hay sắp bị ngừng bán; gộp |
-| Nhập / xuất file | Có, CSV chạy nền: nhập qua khung của core; xuất do module tự giữ file, vì khung xuất của core chưa nhận bộ lọc (`CORE-REQUESTS.md`) |
+| Nhập / xuất file | Có, CSV chạy nền: nhập và xuất qua khung của core; xuất có bộ lọc (exporter `catalog.products`, `catalog.categories`, `catalog.brands`) |
 | Tìm kiếm chung | Có (`search/finder.rs`): hàng hoá (tên, SKU, mã vạch), danh mục, thương hiệu (tên). Bộ sưu tập, bảng giá, thuộc tính: không cần, vài chục cái một và có danh sách riêng. Giấy tờ: không khai, cần quyền riêng và mở từ sản phẩm của nó |
 | Số liệu tổng quan | Có (`readiness/figures.rs`): số hàng đã bị ngừng bán, sắp bị ngừng bán vì thiếu điều kiện |
 

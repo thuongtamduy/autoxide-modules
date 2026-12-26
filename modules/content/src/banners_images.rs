@@ -61,7 +61,12 @@ impl EventHandler for BannerService {
         else {
             return Ok(());
         };
-        self.reconcile(&event.tenant, &modules_common::caller::doer(&event.actor), banner_id).await
+        self.reconcile(
+            &event.tenant,
+            &modules_common::caller::doer(&event.actor, event.tenant.id()),
+            banner_id,
+        )
+        .await
     }
 }
 

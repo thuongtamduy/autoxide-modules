@@ -43,12 +43,12 @@ mod tables;
 mod taxes;
 mod tools;
 mod totals;
-mod units;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use autoxide_address::api::AdministrativeUnits;
+use autoxide_address::api::testing::FakeAdministrativeUnits;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
@@ -142,7 +142,7 @@ fn depended(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
     let unknown = Arc::new(Unknown::default());
     let post = Post { inner: notifier.clone(), unknown: unknown.clone() };
     builder
-        .provide::<dyn AdministrativeUnits>(Arc::new(units::Sample))
+        .provide::<dyn AdministrativeUnits>(Arc::new(FakeAdministrativeUnits::sample()))
         .provide::<dyn Notifier>(Arc::new(post))
         .provide::<Unknown>(unknown)
         .provide::<FakeNotifier>(notifier)

@@ -244,7 +244,6 @@ async fn quan_tri_khong_bao_gio_5xx() {
             ("POST", "/price-plans/stop".into(), json!({"ids": [some]})),
             ("POST", "/synonyms".into(), json!({"terms": ["a1", "b1"]})),
             ("POST", "/addresses/check".into(), json!({"product_prefix": "/a"})),
-            ("POST", "/exports".into(), json!({"kind": "products"})),
             ("PATCH", format!("/products/{}/variants/{}/download-terms", id(&full.book), id(&full.book["variants"][0])), json!({"max_downloads": 3, "valid_days": 30, "updates": "bought_version"})),
         ];
         let many: Vec<String> = (0..6_000).map(|_| Uuid::now_v7().to_string()).collect();
@@ -312,7 +311,6 @@ async fn quan_tri_khong_bao_gio_5xx() {
             ("/bundles", vec!["product_id", "unavailable", "cursor"]),
             ("/unit-prices", vec!["variant_id", "variant_ids", "org_id", "price_list_id"]),
             ("/rules", vec!["category_id", "cursor"]),
-            ("/exports", vec!["cursor"]),
         ] {
             for name in names {
                 for value in EVIL.iter().map(|one| (*one).to_owned()).chain(["x".repeat(3_000)]) {

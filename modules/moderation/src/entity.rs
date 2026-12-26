@@ -92,13 +92,13 @@ pub(crate) struct Rescan {
     #[record(primary_key)]
     pub id: Uuid,
     pub tenant_id: TenantKey,
-    /// `manual`, `keywords`, `defaults`, `moved`, `missed` hay `ai`.
+    /// `manual`, `keywords`, `defaults`, `moved`, `missed`, `ai` hay `daily`.
     pub reason: String,
     /// `waiting`, `running`, `done`, `replaced` hay `failed`.
     pub status: String,
-    /// Loại đang quét dở; trống: chưa bắt đầu.
+    /// Loại đang quét dở; trống: chưa bắt đầu. `i:<loại>`, `a:<loại>`: đang dọn phần của bản ghi không còn (`rescan.rs`, `Phase`).
     pub kind: String,
-    /// Bản ghi cuối đã quét của loại đó.
+    /// Dòng cuối đã xem của phần đó.
     pub after_id: Uuid,
     /// Phần nối tiếp thứ mấy: khoá duy nhất của job.
     pub part: i32,

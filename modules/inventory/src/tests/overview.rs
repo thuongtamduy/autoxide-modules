@@ -1,10 +1,8 @@
-//! Ô tìm kiếm chung, số liệu tổng quan, và khai trường cho `moderation`.
+//! Ô tìm kiếm chung, số liệu tổng quan, và khai trường cho bộ quét nội dung.
 
 use autoxide_kernel::access::Scope;
-use moderation::api::testing::undeclared;
 
 use super::*;
-use crate::moderation::Declared;
 
 async fn found(app: &TestApp, who: &str, q: &str) -> Vec<String> {
     let (status, body) =
@@ -86,8 +84,7 @@ async fn tim_va_dem_dung_pham_vi() {
 async fn khai_du_moi_truong_nhap() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
-        let document = serde_json::to_value(app.openapi()).unwrap();
-        assert_eq!(undeclared(&document, "inventory", &[&Declared]), Vec::<String>::new());
+        assert_eq!(app.undeclared_content("inventory"), Vec::<String>::new());
     })
     .await
     .unwrap();

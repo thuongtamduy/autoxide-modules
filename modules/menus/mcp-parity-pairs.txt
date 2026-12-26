@@ -1,0 +1,6 @@
+# Tool MCP và endpoint REST cùng việc mà tên khác nhau (luật `mcp-parity` của `cargo autoxide check`). Dòng: `<tool> <METHOD> <đường dẫn>`.
+# Tên theo quy ước (`<module>.<tên>` và `<module>_<tên>`) tự khớp, không cần ghi.
+menus.add_menu_item POST /api/v1/menus/{id}/items
+menus.delete_menu_item DELETE /api/v1/menus/{id}/items/{item_id}
+menus.replace_menu_items PUT /api/v1/menus/{id}/layout
+menus.update_menu_item PATCH /api/v1/menus/{id}/items/{item_id}

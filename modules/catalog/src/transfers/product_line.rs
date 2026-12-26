@@ -51,7 +51,7 @@ pub(super) struct ProductLine {
 
 /// Ô của cột `column`, không còn dấu chặn công thức nào.
 pub(super) fn cell(row: &ImportRow, column: &str) -> Option<String> {
-    row.text(column).map(cells::unguard).filter(|value| !value.is_empty())
+    row.text(column).map(str::to_owned).filter(|value| !value.is_empty())
 }
 
 pub(super) fn uuid_cell(

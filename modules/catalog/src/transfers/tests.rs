@@ -1,15 +1,19 @@
 //! Nhập / xuất file, qua REST thật và job thật: xuất rồi nhập lại không đổi gì, chạy thử không ghi, lỗi đúng dòng đúng cột,
-//! quyền và phạm vi chi nhánh xét lúc job chạy, file xuất chỉ người tạo tải được.
+//! quyền và phạm vi chi nhánh xét lúc job chạy, bộ lọc của file xuất chỉ làm hẹp.
+
+use std::sync::Arc;
 
 use autoxide_kernel::access::{Principal, Scope};
+use autoxide_kernel::unstable::storage::Storage;
 use autoxide_testkit::http::{Method, StatusCode};
-use autoxide_testkit::{TestApp, TestDatabase, tool};
+use autoxide_testkit::{MemoryStorage, TestApp, TestDatabase, tool};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::tests::{ALL, Tree, id, ok, ok_as, on_sale, pan, send, simple};
+use crate::tests::{ALL, Tree, id, ok, ok_as, on_sale, pan, simple};
 
 const IMPORTS: &str = "/api/v1/kernel/imports";
+const EXPORTS: &str = "/api/v1/kernel/exports";
 const BEN: u128 = 0xbe17;
 
 fn rights(names: &[&str]) -> Principal {
@@ -28,6 +32,7 @@ async fn app(test: &TestDatabase) -> TestApp {
         .tenant("beta")
         .user_in("beta", "eve", 0xe7e, &ALL)
         .publish_users()
+        .provide::<dyn Storage>(Arc::new(MemoryStorage::new()))
         .module(content::module())
         .setting("APP_CATALOG_LAW_PACK", "none")
         .module(crate::module())
@@ -90,23 +95,58 @@ async fn clean(app: &TestApp, who: &str, importer: &str, csv: &str, dry_run: boo
     view["rows_written"].as_i64().unwrap()
 }
 
-async fn start_export(app: &TestApp, who: &str, kind: &str) -> String {
-    let made = ok_as(app, who, "POST", "/exports", Some(json!({"kind": kind}))).await;
-    id(&made)
+/// Xin xuất `catalog.<kind>` với bộ lọc `filters` (chưa chạy job); trả ID.
+async fn start_export(app: &TestApp, who: &str, kind: &str, filters: Value) -> String {
+    let body = json!({"exporter": format!("catalog.{kind}"), "filters": filters});
+    let answer = app.request(Method::POST, EXPORTS).token(who).json(body).send().await.unwrap();
+    assert_eq!(answer.status_code(), StatusCode::CREATED, "{}", answer.text());
+    id(&answer.json()["data"])
 }
 
 async fn download(app: &TestApp, who: &str, export: &str) -> (StatusCode, String) {
-    let uri = format!("/api/v1/catalog/exports/{export}/file");
+    let uri = format!("{EXPORTS}/{export}/download");
     let answer = app.request(Method::GET, &uri).token(who).send().await.unwrap();
     (answer.status_code(), answer.text().to_string())
 }
 
-async fn export(app: &TestApp, who: &str, kind: &str) -> String {
-    let export = start_export(app, who, kind).await;
+/// Xuất và tải file về. Mọi ô được đặt trong ngoặc kép (core chỉ đặt khi cần), để chỗ gọi tìm và sửa được đúng một ô.
+pub(crate) async fn export(app: &TestApp, who: &str, kind: &str) -> String {
+    filtered(app, who, kind, json!({})).await
+}
+
+async fn filtered(app: &TestApp, who: &str, kind: &str, filters: Value) -> String {
+    let export = start_export(app, who, kind, filters).await;
     drain(app).await;
     let (status, file) = download(app, who, &export).await;
     assert_eq!(status, StatusCode::OK, "{kind}: {file}");
-    file
+    quoted(&file)
+}
+
+fn quoted(file: &str) -> String {
+    let mut out = String::new();
+    // Đang ở trong một ô có ngoặc kép; ô không có ngoặc kép thì thêm ở hai đầu.
+    let (mut inside, mut bare) = (false, false);
+    let mut start = true;
+    for character in file.chars() {
+        if start && character != '\u{feff}' {
+            start = false;
+            bare = character != '"';
+            if bare {
+                out.push('"');
+            }
+        }
+        if !bare && character == '"' {
+            inside = !inside;
+        }
+        let ends = !inside && matches!(character, ',' | '\r' | '\n');
+        if ends && bare {
+            out.push('"');
+        }
+        bare &= !ends;
+        out.push(character);
+        start |= ends && character != '\r';
+    }
+    out
 }
 
 fn line(csv: &str, containing: &str) -> String {
@@ -373,16 +413,19 @@ async fn quyen_xet_luc_job_chay() {
 
         // Xuất cũng vậy.
         app.users().set("ben", rights(&["catalog.read"]));
-        let export = start_export(&app, "ben", "products").await;
+        let export = start_export(&app, "ben", "products", json!({})).await;
         app.users().set("ben", rights(&[]));
         drain(&app).await;
         app.users().set("ben", rights(&["catalog.read"]));
-        let made = ok_as(&app, "ben", "GET", &format!("/exports/{export}"), None).await;
+        let made =
+            app.get(&format!("{EXPORTS}/{export}")).token("ben").send().await.unwrap().json();
+        let made = &made["data"];
         assert_eq!(
-            (&made["status"], &made["error_code"]),
-            (&json!("failed"), &json!("permission_revoked"))
+            (&made["status"], &made["error"]["code"]),
+            (&json!("failed"), &json!("permission_revoked")),
+            "{made}"
         );
-        assert_eq!(download(&app, "ben", &export).await.0, StatusCode::CONFLICT);
+        assert_ne!(download(&app, "ben", &export).await.0, StatusCode::OK);
     })
     .await
     .unwrap();
@@ -398,6 +441,7 @@ async fn chi_nhanh_khac_khong_cham_toi() {
             .member("north", 1, tree.a, &grants)
             .member("south", 2, tree.b, &grants)
             .publish_users()
+            .provide::<dyn Storage>(Arc::new(MemoryStorage::new()))
             .module(content::module())
             .setting("APP_CATALOG_LAW_PACK", "none")
             .module(crate::module())
@@ -451,13 +495,10 @@ async fn chi_nhanh_khac_khong_cham_toi() {
         }
         let file = export(&app, "south", "categories").await;
         assert!(!file.contains("bac"), "{file}");
-        let theirs = start_export(&app, "north", "products").await;
+        let theirs = start_export(&app, "north", "products", json!({})).await;
         drain(&app).await;
         assert_eq!(download(&app, "south", &theirs).await.0, StatusCode::NOT_FOUND);
         assert_eq!(download(&app, "ada", &theirs).await.0, StatusCode::NOT_FOUND);
-        let (status, _) =
-            send(&app, "south", "GET", &format!("/exports/{theirs}"), "*", None).await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
         let (status, file) = download(&app, "north", &theirs).await;
         assert_eq!(status, StatusCode::OK);
         assert!(line(&file, "N-1").contains("Áo Bắc"), "{file}");
@@ -467,7 +508,7 @@ async fn chi_nhanh_khac_khong_cham_toi() {
 }
 
 #[tokio::test]
-async fn giu_nam_luot_xuat_va_tach_khach_duoc() {
+async fn tach_khach_khi_vua_xuat() {
     TestDatabase::run(async |test| {
         let boss = || Principal::new(Uuid::from_u128(0xada), ALL.map(str::to_owned));
         let app = TestApp::builder(test)
@@ -475,6 +516,7 @@ async fn giu_nam_luot_xuat_va_tach_khach_duoc() {
             .placement("spare")
             .principal_in("acme", "ada", boss())
             .publish_users()
+            .provide::<dyn Storage>(Arc::new(MemoryStorage::new()))
             .module(content::module())
             .setting("APP_CATALOG_LAW_PACK", "none")
             .module(crate::module())
@@ -487,22 +529,12 @@ async fn giu_nam_luot_xuat_va_tach_khach_duoc() {
         let mut body = simple("Áo", "AO");
         body["org_id"] = json!(tree.a.as_uuid());
         ok(&app, "POST", "/products", Some(body)).await;
-        let first = start_export(&app, "ada", "brands").await;
-        for _ in 0..5 {
-            start_export(&app, "ada", "products").await;
-        }
-        drain(&app).await;
-        let mine = ok(&app, "GET", "/exports", None).await;
-        assert_eq!(mine.as_array().unwrap().len(), 5, "{mine}");
-        let (status, _) = send(&app, "ada", "GET", &format!("/exports/{first}"), "*", None).await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        // Một lượt còn chờ lúc tách: bảng tạm không đi theo, không chặn lượt tách.
-        start_export(&app, "ada", "products").await;
+        // Vừa xuất xong rồi tách: file ở lại, không chặn lượt tách; khách mới xuất được hàng của mình.
+        start_export(&app, "ada", "products", json!({})).await;
         drain(&app).await;
         let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
         app.users().set("north", boss().in_tenant(north.id()));
         drain(&app).await;
-        assert_eq!(ok_as(&app, "north", "GET", "/exports", None).await, json!([]));
         assert!(export(&app, "north", "products").await.contains("AO"));
     })
     .await
@@ -699,27 +731,108 @@ async fn thuoc_tinh_va_seo_qua_file() {
     .unwrap();
 }
 
+/// Bộ lọc chỉ làm hẹp: mỗi bộ lọc cho đúng phần của nó, cùng nhau thì phải khớp hết, và không bao giờ mở ra thứ người xuất không được xem. Tool MCP
+/// của core nhận đúng các bộ lọc đó và cho cùng file.
 #[tokio::test]
-async fn tool_xuat_cung_quyen_voi_rest() {
+async fn bo_loc_khi_xuat() {
     TestDatabase::run(async |test| {
-        let app = app(test).await;
-        ok(&app, "POST", "/brands", Some(json!({"name": "Hãng"}))).await;
-        let ada = app.mcp("ada").await.unwrap();
-        let call = async |name: &str, args: Value| {
-            let answer = ada.call_tool(tool(&format!("catalog.{name}"), args)).await.unwrap();
-            (answer.is_error == Some(true), answer.structured_content.unwrap_or(Value::Null))
+        let tree = Tree::planned(autoxide_kernel::tenancy::OrgId::from_uuid(Uuid::nil()));
+        let grants: Vec<(&str, Scope)> = ALL.iter().map(|name| (*name, Scope::Subtree)).collect();
+        let app = TestApp::builder(test)
+            .user("ada", 0xada, &ALL)
+            .member("south", 2, tree.b, &grants)
+            .publish_users()
+            .provide::<dyn Storage>(Arc::new(MemoryStorage::new()))
+            .module(content::module())
+            .setting("APP_CATALOG_LAW_PACK", "none")
+            .module(crate::module())
+            .build()
+            .await
+            .unwrap();
+        let tree = tree.plant(&app, None).await;
+        let (a, b) = (tree.a.as_uuid(), tree.b.as_uuid());
+        let category = async |name: &str, parent: Option<&str>, org: Uuid| {
+            let mut body = json!({"org_id": org, "translations": [{"locale": "vi", "name": name}]});
+            body["parent_id"] = json!(parent);
+            id(&ok(&app, "POST", "/categories", Some(body)).await)
         };
-        let (error, made) = call("create_export", json!({"kind": "brands"})).await;
-        assert!(!error, "{made}");
+        let brand = async |name: &str, org: Uuid| {
+            id(&ok(&app, "POST", "/brands", Some(json!({"name": name, "org_id": org}))).await)
+        };
+        let root = tree.root.as_uuid();
+        let kitchen = category("Bếp", None, root).await;
+        let pans = category("Chảo", Some(&kitchen), root).await;
+        category("Riêng A", None, a).await;
+        let (moc, _) = (brand("Mộc", root).await, brand("Riêng A", a).await);
+        let product = async |sku: &str, org: Uuid, brand: Option<&str>, category: Option<&str>| {
+            let mut body = simple(sku, sku);
+            body["org_id"] = json!(org);
+            body["brand_id"] = json!(brand);
+            body["category_ids"] = json!(category.into_iter().collect::<Vec<_>>());
+            ok(&app, "POST", "/products", Some(body)).await
+        };
+        let sold = product("A-1", a, Some(&moc), Some(&pans)).await;
+        ok(&app, "POST", &format!("/products/{}/put-on-sale", id(&sold)), None).await;
+        product("A-2", a, None, Some(&kitchen)).await;
+        product("B-1", b, Some(&moc), None).await;
+
+        let skus = |file: &str| -> Vec<String> {
+            let lines = file.lines().skip(1).map(|line| line.split('"').nth(1).unwrap().to_owned());
+            lines.collect()
+        };
+        let nowhere = Uuid::now_v7();
+        for (filters, expected) in [
+            (json!({}), &["A-1", "A-2", "B-1"][..]),
+            (json!({"org_id": a}), &["A-1", "A-2"]),
+            (json!({"status": "active"}), &["A-1"]),
+            (json!({"status": "draft"}), &["A-2", "B-1"]),
+            (json!({"brand_id": moc}), &["A-1", "B-1"]),
+            // Kể cả danh mục con.
+            (json!({"category_id": kitchen}), &["A-1", "A-2"]),
+            (json!({"category_id": pans}), &["A-1"]),
+            (json!({"category_id": kitchen, "status": "draft"}), &["A-2"]),
+            (json!({"brand_id": moc, "org_id": b, "status": "draft"}), &["B-1"]),
+            (json!({"brand_id": moc, "org_id": b, "status": "active"}), &[]),
+            (json!({"category_id": nowhere}), &[]),
+            (json!({"org_id": nowhere}), &[]),
+        ] {
+            let file = filtered(&app, "ada", "products", filters.clone()).await;
+            assert_eq!(skus(&file), expected, "{filters}");
+        }
+        // Chi nhánh B hỏi đúng đơn vị A: không dòng nào, như đơn vị không có thật. Không lọc thì vẫn chỉ thấy hàng của mình.
+        for (filters, expected) in [(json!({"org_id": a}), &[][..]), (json!({"org_id": nowhere}), &[]), (json!({}), &["B-1"])] {
+            let file = filtered(&app, "south", "products", filters.clone()).await;
+            assert_eq!(skus(&file), expected, "{filters}");
+        }
+        for (kind, own, other) in [("categories", "rieng-a", "bep"), ("brands", "rieng-a", "moc")] {
+            assert_eq!(skus(&filtered(&app, "ada", kind, json!({"org_id": a})).await), [own], "{kind}");
+            let all = skus(&filtered(&app, "ada", kind, json!({})).await);
+            assert!(all.contains(&own.to_owned()) && all.contains(&other.to_owned()), "{kind}: {all:?}");
+            assert_eq!(skus(&filtered(&app, "south", kind, json!({"org_id": a})).await), [""; 0], "{kind}");
+        }
+
+        // Bộ lọc lạ, giá trị sai: từ chối ngay, không có lượt xuất nào.
+        let bad = json!({"exporter": "catalog.products", "filters": {"status": "gone", "brand_id": "x", "colour": "do"}});
+        let answer = app.post(EXPORTS).token("ada").json(bad).send().await.unwrap();
+        assert_eq!(answer.status_code(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(answer.json()["errors"].as_array().unwrap().len(), 3, "{}", answer.text());
+
+        // Tool của core: cùng tham số, cùng file.
+        let filters = json!({"category_id": kitchen, "status": "draft"});
+        let by_rest = filtered(&app, "ada", "products", filters.clone()).await;
+        let client = app.mcp("ada").await.unwrap();
+        let ask = json!({"exporter": "catalog.products", "filters": filters});
+        let made = client.call_tool(tool("kernel.create_export", ask)).await.unwrap();
+        assert_ne!(made.is_error, Some(true), "{made:?}");
+        let made = made.structured_content.unwrap();
         drain(&app).await;
-        let (error, read) = call("get_export", json!({"id": made["data"]["id"]})).await;
-        assert!(!error && read["data"]["content"].as_str().unwrap().contains("Hãng"), "{read}");
-        // Không có `catalog.read` thì không tạo được; của người khác như không có.
-        app.users().set("ben", rights(&[]));
-        let ben = app.mcp("ben").await.unwrap();
-        let answer =
-            ben.call_tool(tool("catalog.get_export", json!({"id": made["data"]["id"]}))).await;
-        assert!(answer.map_or(true, |answer| answer.is_error == Some(true)));
+        let (status, file) = download(&app, "ada", &id(&made["data"])).await;
+        assert_eq!((status, quoted(&file)), (StatusCode::OK, by_rest));
+        // Không có `catalog.read` thì không xin được.
+        app.users().set("ada", Principal::new(Uuid::from_u128(0xada), ["catalog.write".to_owned()]));
+        let ask = json!({"exporter": "catalog.products"});
+        let answer = app.post(EXPORTS).token("ada").json(ask).send().await.unwrap();
+        assert!(answer.status_code().is_client_error(), "{}", answer.text());
     })
     .await
     .unwrap();

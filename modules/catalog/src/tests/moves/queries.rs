@@ -168,7 +168,7 @@ const PUBLIC: [&str; 24] = [
     "/sitemap.xml",
 ];
 
-const ADMIN: [&str; 22] = [
+const ADMIN: [&str; 21] = [
     "/products?limit=100",
     "/products?limit=100&q=hang",
     "/products?limit=100&status=active",
@@ -190,7 +190,6 @@ const ADMIN: [&str; 22] = [
     "/rules?limit=100",
     "/rules/law",
     "/addresses",
-    "/exports",
 ];
 
 async fn measure(app: &TestApp) -> BTreeMap<String, Vec<String>> {

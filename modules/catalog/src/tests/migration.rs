@@ -2,7 +2,7 @@
 
 use autoxide_testkit::SchemaSnapshot;
 
-use self::kit::{down, up};
+use self::kit::{down, kinds, rename_jobs, up};
 use super::categories::category;
 use super::*;
 
@@ -24,6 +24,26 @@ mod kit {
 
     pub(super) async fn up(app: &TestApp) {
         migrator().up(app.database()).await.unwrap();
+    }
+
+    /// Đổi loại của mọi job `from` thành `to`: giả job mà bản cũ của module đã xếp.
+    pub(super) async fn rename_jobs(app: &TestApp, from: &str, to: &str) {
+        use autoxide_kernel::unstable::db::SqlQueries as _;
+        let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+        // raw-sql: hàng đợi job của kernel không có record công khai.
+        let sql = write.sql("UPDATE catalog_jobs SET kind = :to WHERE kind = :from");
+        let sql = sql.bind("to", to.to_owned()).bind("from", from.to_owned());
+        assert!(sql.execute().await.unwrap() > 0, "{from}");
+        write.commit().await.unwrap();
+    }
+
+    pub(super) async fn kinds(app: &TestApp) -> Vec<String> {
+        use autoxide_kernel::unstable::db::SqlQueries as _;
+        let read = autoxide_testkit::all_tenants(app.database()).read_latest();
+        // raw-sql: như trên.
+        let rows: Vec<(String,)> =
+            read.sql("SELECT kind FROM catalog_jobs ORDER BY kind").all().await.unwrap();
+        rows.into_iter().map(|(kind,)| kind).collect()
     }
 }
 
@@ -95,6 +115,35 @@ async fn lui_ve_trong_roi_nang_lai() {
         up(&app).await;
         assert_eq!(schema(&app).await, full);
         ok(&app, "POST", "/products", Some(pan())).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Bỏ cách xuất file cũ (m0028): job của nó còn chờ thì đi cùng hai bảng, vì không còn ai chạy chúng và job lạ chặn việc tách / gộp khách; job khác
+/// của module còn nguyên. Lùi thì có lại hai bảng, trống.
+#[tokio::test]
+async fn bo_xuat_file_cu_thi_bo_ca_job_dang_cho() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let made = ok(&app, "POST", "/products", Some(simple("Áo", "AO"))).await;
+        let order = json!({"source": "self_found", "reason": "other", "basis": "x"});
+        let uri = format!("/products/{}/restrictions", id(&made));
+        ok(&app, "POST", &uri, Some(order.clone())).await;
+        let category = category(&app, "Bếp", None).await;
+        ok(&app, "POST", &format!("/categories/{category}/restrictions"), Some(order)).await;
+        let has =
+            async |table: &str| schema(&app).await.tables.iter().any(|found| found.name == table);
+        assert!(!has("catalog_export").await && !has("catalog_export_part").await);
+        assert!(down(&app).await);
+        assert!(has("catalog_export").await && has("catalog_export_part").await);
+        rename_jobs(&app, "catalog.settle_product_files", "catalog.export").await;
+        let mut left = kinds(&app).await;
+        left.retain(|kind| kind != "catalog.export");
+        assert!(!left.is_empty());
+        up(&app).await;
+        assert_eq!(kinds(&app).await, left);
+        assert!(!has("catalog_export").await && !has("catalog_export_part").await);
     })
     .await
     .unwrap();

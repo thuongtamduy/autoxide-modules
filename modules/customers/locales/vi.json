@@ -67,5 +67,9 @@
   "text:Read customers (personal data): name, email, phone, addresses, group and labels.": "Xem khách (dữ liệu cá nhân): tên, email, điện thoại, địa chỉ, nhóm và nhãn.",
   "text:Read the internal notes about customers.": "Xem ghi chú nội bộ về khách.",
   "text:Two records of one customer were merged.": "Hai hồ sơ của một khách được gộp.",
-  "text:Write, change and delete internal notes about customers.": "Viết, sửa, xoá ghi chú nội bộ về khách."
+  "text:Write, change and delete internal notes about customers.": "Viết, sửa, xoá ghi chú nội bộ về khách.",
+  "text:Personal data of a customer: never sent to an AI provider, and shown to nobody but the shop and the customer.": "Dữ liệu cá nhân của khách: không bao giờ gửi cho nhà cung cấp AI, và chỉ cửa hàng và chính khách xem được.",
+  "text:What staff write about a person: personal data, never shown on the website.": "Nhân viên viết về một người: dữ liệu cá nhân, không bao giờ hiện trên website.",
+  "text:For staff only, never shown to buyers: how the shop sorts its customers, sometimes in words about people.": "Chỉ cho nhân viên, người mua không bao giờ thấy: cách cửa hàng xếp loại khách, có khi bằng lời nói về người.",
+  "text:A code, a language, a version or a fixed choice: not text people write.": "Một mã, ngôn ngữ, phiên bản hay lựa chọn có sẵn: không phải chữ người ta viết."
 }

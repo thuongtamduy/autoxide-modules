@@ -1,0 +1,20 @@
+# Chỗ lệch có chủ đích giữa REST và tool MCP (luật `mcp-parity` của `cargo autoxide check`). Dòng: `rest-only <METHOD> <đường dẫn> # lý do`
+# hay `permission <tool> # lý do`. Có tool rồi thì xoá dòng.
+
+# Cố ý không có tool (`docs/DECISIONS.md`).
+rest-only GET /api/v1/engage/public/comments/me # việc của chính người đọc trên website: lời bình luận phải do người viết
+rest-only PUT /api/v1/engage/public/comments/me # việc của chính người đọc trên website: lời bình luận phải do người viết
+rest-only GET /api/v1/engage/public/comments/mine # việc của chính người đọc trên website: lời bình luận phải do người viết
+rest-only POST /api/v1/engage/public/entries/{entry_id}/comments # việc của chính người đọc trên website: lời bình luận phải do người viết
+rest-only PATCH /api/v1/engage/public/comments/{id} # việc của chính người đọc trên website: lời bình luận phải do người viết
+rest-only DELETE /api/v1/engage/public/comments/{id} # việc của chính người đọc trên website: lời bình luận phải do người viết
+rest-only GET /api/v1/engage/forms/{id}/submissions/export # tải file dữ liệu cá nhân: tool danh sách trả cùng dữ liệu theo trang
+rest-only GET /api/v1/engage/newsletter/lists/{id}/subscribers/export # tải file dữ liệu cá nhân: tool danh sách trả cùng dữ liệu theo trang
+rest-only POST /api/v1/engage/form-submissions/by-email/search # theo email: địa chỉ nằm lại trong lịch sử của agent, đúng thứ người ta vừa đòi xoá
+rest-only POST /api/v1/engage/form-submissions/by-email/delete # theo email: địa chỉ nằm lại trong lịch sử của agent, đúng thứ người ta vừa đòi xoá
+rest-only POST /api/v1/engage/newsletter/data/export # theo email: địa chỉ nằm lại trong lịch sử của agent, đúng thứ người ta vừa đòi xoá
+rest-only POST /api/v1/engage/newsletter/data/erase # theo email: địa chỉ nằm lại trong lịch sử của agent, đúng thứ người ta vừa đòi xoá
+rest-only POST /api/v1/engage/newsletter/lists/{id}/import # người nhập chịu trách nhiệm về bằng chứng đồng ý
+rest-only POST /api/v1/engage/newsletter/lists/{id}/import-file # người nhập chịu trách nhiệm về bằng chứng đồng ý
+
+permission engage.list_comments # trùng tên với endpoint công khai GET /engage/public/entries/{entry_id}/comments; tool là hàng chờ duyệt, cùng quyền với GET /engage/comments

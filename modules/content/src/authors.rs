@@ -656,7 +656,7 @@ pub(crate) async fn erase(
 impl EventHandler for AuthorService {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         let Some(id) = crate::events::subject_id(event, "content.author:") else { return Ok(()) };
-        let principal = modules_common::caller::doer(&event.actor);
+        let principal = modules_common::caller::doer(&event.actor, event.tenant.id());
         self.held.settle_photo(&event.tenant, &principal, id, &[]).await
     }
 }

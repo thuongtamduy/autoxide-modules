@@ -17,6 +17,23 @@ async fn counted(app: &TestApp) -> Vec<i64> {
     runs.iter().map(|run| run.checked).collect()
 }
 
+/// Giữa trưa (giờ Việt Nam) ngày mai: qua giờ chạy của lượt đêm, và còn xa lượt kế tiếp, dù test chạy lúc nào.
+fn noon(app: &TestApp) {
+    let day = 86_400_000_000;
+    let noon = (Timestamp::now().as_unix_micros() / day + 1) * day + 5 * 3_600_000_000;
+    app.clock().set(Timestamp::from_unix_micros(noon).unwrap());
+}
+
+/// Lượt mỗi ngày của hôm nay chạy xong khi kệ còn trống, để không xen vào kịch bản đếm từng job.
+async fn today_done(app: &TestApp) {
+    noon(app);
+    settle(app).await;
+    // Lượt đã qua giờ thì core cũng rải ra, tính từ lúc này.
+    app.clock().advance(Duration::from_hours(3));
+    settle(app).await;
+    assert_eq!(text(&runs(app).await[0], "reason"), "daily");
+}
+
 #[tokio::test]
 async fn quet_lai_du_lieu_da_co() {
     TestDatabase::run(async |test| {
@@ -32,9 +49,11 @@ async fn quet_lai_du_lieu_da_co() {
         // Bấm lần nữa khi chưa xong: chính lượt đó.
         assert_eq!(tool(&app, "ada", "start_rescan", json!({})).await["id"], run["id"]);
         settle(&app).await;
-        let done = runs(&app).await;
+        // Đồng hồ thật (thứ tự các mục cần giờ khác nhau), nên lượt đêm có thể chen vào: chỉ đếm lượt do người bấm.
+        let mut done = runs(&app).await;
+        done.retain(|run| run["reason"] == "manual");
         assert_eq!(done.len(), 1);
-        assert_eq!((text(&done[0], "status"), counted(&app).await), ("done", vec![11]));
+        assert_eq!((text(&done[0], "status"), counted(&app).await.last()), ("done", Some(&11)));
         // Tổng số bản ghi của cả khách không phải ai xem được danh sách này cũng được biết.
         assert_eq!(done[0].get("checked"), None);
         assert_eq!(titles(&app, "ada", "?order=asc").await, ["Pod 0", "Pod 5", "Pod 10"]);
@@ -51,7 +70,7 @@ async fn dut_giua_chung_thi_lam_tiep() {
     TestDatabase::run(async |test| {
         let (app, shelf) = app(test).await;
         let tenant = app.default_tenant();
-        app.clock().set(Timestamp::now());
+        today_done(&app).await;
         for n in 0..8 {
             shelf.put(&tenant, root(&app), &format!("Ấm {n}"));
         }
@@ -65,8 +84,8 @@ async fn dut_giua_chung_thi_lam_tiep() {
         app.clock().advance(Duration::from_mins(5));
         settle(&app).await;
         let done = runs(&app).await;
-        // Quét lại từ đầu thì số này đã quá 8.
-        assert_eq!((text(&done[0], "status"), counted(&app).await), ("done", vec![8]));
+        // Quét lại từ đầu thì số này đã quá 8. Số 0 là lượt mỗi ngày, trước khi có hàng.
+        assert_eq!((text(&done[0], "status"), counted(&app).await), ("done", vec![8, 0]));
     })
     .await
     .unwrap();
@@ -77,12 +96,16 @@ async fn hong_han_thi_noi_ro_va_bam_lai_duoc() {
     TestDatabase::run(async |test| {
         let (app, shelf) = app(test).await;
         let tenant = app.default_tenant();
-        app.clock().set(Timestamp::now());
+        today_done(&app).await;
         shelf.put(&tenant, root(&app), "Pod nho");
         ok(&app, "ada", "POST", "/rescans", None).await;
         shelf.fail(1_000);
+        // Dừng khi đã hỏng hẳn: đi tiếp thì tới lượt mỗi ngày kế tiếp, nó lập lượt mới.
         for _ in 0..40 {
             app.run_jobs().await.unwrap();
+            if text(&runs(&app).await[0], "status") == "failed" {
+                break;
+            }
             app.clock().advance(Duration::from_hours(2));
         }
         assert_eq!(text(&runs(&app).await[0], "status"), "failed");
@@ -102,13 +125,13 @@ async fn doi_tu_khoa_thi_quet_lai_mot_luot() {
     TestDatabase::run(async |test| {
         let (app, shelf) = app(test).await;
         let tenant = app.default_tenant();
-        app.clock().set(Timestamp::now());
+        today_done(&app).await;
         for n in 0..8 {
             shelf.put(&tenant, root(&app), &format!("Chổi lúa {n}"));
         }
         add_keyword(&app, "abc").await;
         add_keyword(&app, "xyz").await;
-        assert_eq!(runs(&app).await.len(), 1);
+        assert_eq!(runs(&app).await.len(), 2);
         // Chờ thêm một chút rồi mới chạy.
         assert_eq!(app.run_jobs().await.unwrap(), 0);
         app.clock().advance(Duration::from_mins(1));
@@ -117,7 +140,7 @@ async fn doi_tu_khoa_thi_quet_lai_mot_luot() {
         add_keyword(&app, "chổi lúa").await;
         let two = runs(&app).await;
         let statuses: Vec<&str> = two.iter().map(|run| text(run, "status")).collect();
-        assert_eq!(statuses, ["waiting", "replaced"]);
+        assert_eq!(statuses, ["waiting", "replaced", "done"]);
         app.clock().advance(Duration::from_mins(1));
         settle(&app).await;
         assert_ne!(counted(&app).await[1], 8);
@@ -134,6 +157,7 @@ async fn lan_dau_tu_quet_du_lieu_co_san() {
     TestDatabase::run(async |test| {
         let (app, shelf) = app(test).await;
         let tenant = app.default_tenant();
+        noon(&app);
         shelf.put(&tenant, root(&app), "Shisha cũ");
         let new = shelf.put(&tenant, root(&app), "Ấm mới");
         saved(&tenant, new).await;
@@ -256,6 +280,71 @@ async fn lay_ra_khoi_thung_rac_luc_dang_don() {
         shelf.after_next_load(move |shelf| shelf.set(&of, id, org, "Pod", ""));
         settle(&app).await;
         assert_eq!(titles(&app, "ada", "").await, ["Pod"]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Job của một lượt đã mất (máy chủ dừng đúng lúc job bị bỏ): lượt đứng yên quá lâu thì lần sau lập lượt mới, không chờ nó mãi.
+#[tokio::test]
+async fn luot_mat_job_thi_lap_luot_moi() {
+    use autoxide_kernel::db::Queries as _;
+    TestDatabase::run(async |test| {
+        let (app, shelf) = app(test).await;
+        let tenant = app.default_tenant();
+        today_done(&app).await;
+        shelf.put(&tenant, root(&app), "Pod nho");
+        for status in ["waiting", "running"] {
+            let now = Timestamp::now();
+            let write = tenant.db().begin_write().await.unwrap();
+            let last = write.find::<Rescan>().order_desc(Rescan::ID).limit(1).one().await.unwrap();
+            let dead = Rescan {
+                id: Uuid::now_v7(),
+                status: status.to_owned(),
+                finished_at: None,
+                updated_at: now,
+                ..last.unwrap()
+            };
+            let id = dead.id.to_string();
+            write.insert(dead).exec().await.unwrap();
+            write.commit().await.unwrap();
+            // Còn mới: có thể job của nó đang chờ thử lại.
+            assert_eq!(ok(&app, "ada", "POST", "/rescans", None).await["data"]["id"], json!(id));
+            app.clock().advance(Duration::from_hours(3));
+            let new = ok(&app, "ada", "POST", "/rescans", None).await["data"].clone();
+            assert_ne!(new["id"], json!(id));
+            settle(&app).await;
+            let two = runs(&app).await;
+            assert_eq!((text(&two[0], "status"), text(&two[1], "status")), ("done", "replaced"));
+        }
+        assert_eq!(titles(&app, "ada", "").await, ["Pod nho"]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Phần dọn cũng chia lô: nhiều mục của hàng không còn thì dọn hết qua nhiều phần nối tiếp.
+#[tokio::test]
+async fn don_nhieu_muc_qua_nhieu_phan() {
+    use autoxide_kernel::db::Queries as _;
+    TestDatabase::run(async |test| {
+        let (app, shelf) = app(test).await;
+        let tenant = app.default_tenant();
+        today_done(&app).await;
+        let items: Vec<Uuid> =
+            (0..9).map(|n| shelf.put(&tenant, root(&app), &format!("Pod {n}"))).collect();
+        ok(&app, "ada", "POST", "/rescans", None).await;
+        settle(&app).await;
+        assert_eq!(super::flow::rows(&app).await, 9);
+        // Chỉ một hàng mất: các mục còn lại vẫn ở đó, nên phần nối tiếp quên chỗ dở thì đi lại từ đầu mãi, không bao giờ xong.
+        shelf.remove(&tenant, items[8]);
+        ok(&app, "ada", "POST", "/rescans", None).await;
+        settle(&app).await;
+        assert_eq!(super::flow::rows(&app).await, 8);
+        // Một phần làm hai lô, mỗi lô hai mục.
+        let read = tenant.db().read_latest();
+        let run = read.find::<Rescan>().order_desc(Rescan::ID).limit(1).one().await.unwrap();
+        assert!(run.unwrap().part >= 2);
     })
     .await
     .unwrap();

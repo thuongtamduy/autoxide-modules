@@ -25,15 +25,6 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 ## Đang chờ
 
-### Danh mục tỉnh, xã và kiểm địa chỉ trong phần ổn định
-
-- **Cần gì:** đưa `autoxide_address::api` (`AdministrativeUnits`, `Address`, `AddressInput`) vào `xtask/stable-surface.txt`. Kèm theo: đồ giả cho test dùng được mà không bật feature `testing` của crate (bật ở một
-  module thì mọi lệnh `-p <module khác>` phải dựng lại core), vd đặt trong `autoxide-testkit`.
-- **Vì sao chung:** khách, đơn hàng, kho, chi nhánh đều cần địa chỉ đúng danh mục hành chính; không thuộc ngành nào; `address` đã chạy trên hai database.
-- **Module dùng:** `customers`, `orders` (ngay); `inventory` (sau).
-- **Tạm thời trong module:** `customers`, `orders` dùng thẳng `autoxide_address::api` và chép mã, tên vào địa chỉ, nên API đổi thì chỉ sửa `addresses.rs`, `purchase.rs`; mỗi bên có danh mục giả riêng cho test (`tests/units.rs`).
-- **Ngày ghi / báo điều phối:** 26/12/2026
-
 ### Đồ thử ổn định: xuất và xoá dữ liệu của một người, tạo người phải xác nhận lại đăng nhập
 
 - **Cần gì:** (1) `TestApp` xuất / xoá dữ liệu cá nhân qua đúng các sổ mà core hỏi (`PersonalData`, `SubjectData`): nay phải đi qua `TestApp::modules` (`unstable`), còn
@@ -53,16 +44,6 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** sắp theo giá hay ngày thì `catalog` ghép `LIKE '% từ%'` cùng luật (`search::matching`).
 - **Ngày ghi / báo điều phối:** 24/12/2026
 
-### Bộ lọc cho khung xuất
-
-- **Cần gì:** `Exporter` khai tham số lọc (tên, kiểu, mô tả), `POST /kernel/exports` và tool `create_export` nhận và kiểm chúng, `ExportContext` đưa lại cho module; lượt xuất cho xem đã lọc gì.
-  Ít nhất: chọn đơn vị (`org_id`, `scope`) như tìm kiếm chung và số liệu tổng quan đã có.
-- **Vì sao chung:** module nào có nhiều dòng cũng cần xuất một phần (một chi nhánh, một trạng thái, một khoảng ngày); không thuộc ngành nào; không phụ thuộc database. Chia file bằng bộ lọc cũng là cách duy nhất
-  người dùng tự làm được khi quá `AUTOXIDE_EXPORT_MAX_ROWS`, và để file không quá trần của lượt nhập.
-- **Module dùng:** `catalog` (ngay: đơn vị, trạng thái, thương hiệu, danh mục kèm danh mục con); `content` (ngay: ngôn ngữ, trạng thái, đơn vị, ngày); `inventory` (ngay: kho, ngày của sổ kho); `engage` (sau).
-- **Tạm thời trong module:** `catalog` giữ phần xuất của mình (`transfers/export.rs`, `files.rs`), `content` giữ `sheets/export.rs`; chuyển hẳn sang khung của core khi có bộ lọc, không chạy hai đường.
-- **Ngày ghi / báo điều phối:** 24/12/2026
-
 ### Nhóm dòng phải ghi cùng nhau trong khung nhập
 
 - **Cần gì:** `ImportHandler` khai khoá nhóm của một dòng (vd `fn group(&self, row: &Self::Row) -> Option<String>`); các dòng cùng nhóm luôn ở cùng một lượt ghi, một dòng trong nhóm bị từ chối thì cả nhóm không ghi, và chạy thử đưa cả nhóm.
@@ -79,23 +60,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** hỏi từng nút có kho (`warehouses.rs`, `usable`): số câu theo số đơn vị có kho phục vụ, không theo số hàng.
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
-### Dựng lại người làm từ event, giữ dấu MCP
+### Khai trường nội dung ở hạng ổn định
 
-- **Cần gì:** dựng `Principal` không quyền từ `&Actor` (`user_id`, API key, đường vào, loại, `via_mcp`), vd `Principal::from_event(&Actor)`; hay `Attachments::detach` nhận `Actor` như `RecordFiles` đã nhận.
-  Nay chỉ kernel đặt được `via_mcp` lên `Principal`.
-- **Vì sao chung:** module nào làm nốt việc sau event (gỡ file) cũng phải nói đúng ai làm trong nhật ký; không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `content`, `catalog` (ngay).
-- **Tạm thời trong module:** `modules_common::caller::doer` ghi lệnh của một người đi qua MCP là loại `agent`, thay cho dấu `via: "mcp"`.
-- **Ngày ghi / báo điều phối:** 25/12/2026
-
-### Luật `mcp-parity` và hàm đọc `version` cho module ngoài repo core
-
-- **Cần gì:** (1) `cargo autoxide check` (hay một hàm của testkit) kiểm: endpoint nhận `If-Match` thì tool cùng việc nhận `version`, endpoint chờ duyệt thì tool cũng chờ duyệt; nay chỉ `cargo xtask check` của core có luật này.
-  (2) `version::{text, expected, require}` ra hạng ổn định, nay ở `unstable`.
-- **Vì sao chung:** luật áp cho mọi module có tool MCP; không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** mọi module (ngay).
-- **Tạm thời trong module:** `server/tests/mcp.rs` kiểm luật đó cho mọi module; mỗi module tự đọc `version` bằng `IfMatch::from_value`.
-- **Ngày ghi / báo điều phối:** 25/12/2026
+- **Cần gì:** đưa `unstable::content` (`ContentKind`, `ContentField`, `ContentSource`, `ContentRecord`, `ContentText`, `Want`, `ContentChecker`, `Verdict`…, và `Contents` cho bộ quét), `Manifest::unstable(…).content`, cùng `TestApp::undeclared_content`,
+  `unloaded_content` ra hạng ổn định.
+- **Vì sao chung:** luật "sáu thứ" bắt mọi module khai, nên mọi module phải bật feature `unstable` cho mã chạy thật; khi đó trình biên dịch không còn chặn thứ thử nghiệm nào khác. Không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** cả tám module (ngay); mọi module sau.
+- **Tạm thời trong module:** dùng bản thử nghiệm, chỉ phần này (`DECISIONS.md`, mục Cách làm).
+- **Ngày ghi / báo điều phối:** 26/12/2026
 
 ### Đọc phần góp của module khởi động sau, trong phần ổn định
 
@@ -117,9 +89,9 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.
 
-- **Nguồn tìm kiếm chung** (`autoxide_kernel::find::FinderSource`), **số liệu tổng quan** (`autoxide_kernel::figures::FigureSource`) và **khung xuất** (`Manifest::exporters`): bản core 0.6.0 mới
-  đưa ra hạng ổn định. Mọi module đã dùng tìm kiếm và số liệu ở chỗ mình cần; `moderation` dùng khung xuất. `content`, `catalog` chưa dùng khung xuất vì khung chưa nhận bộ lọc: xuất file bằng cách của mình
-  (`modules/catalog/src/transfers/`, `modules_common::csv`). `engage` không dùng khung xuất vì file là dữ liệu cá nhân (`DECISIONS.md`).
+- **Khung xuất** (`Manifest::exporters`): `catalog`, `content`, `moderation` đã dùng. `engage` không dùng vì file là dữ liệu cá nhân (`DECISIONS.md`).
+- **Bộ lọc của khung xuất** (`Exporter::filters`): `inventory` chưa dùng, file `inventory.stock`, `inventory.ledger` là mọi dòng người đó được xem; thêm lọc theo kho và ngày khi sửa phần đó.
+- **Kết luận của bộ quét** (`Contents::conclude`, `ContentSource::concluded`): chưa module nào làm gì với kết luận (`DECISIONS.md`, mục Module `moderation`).
 - **Giữ file làm chứng cứ** (`RecordFiles::hold_evidence…`): giữ thêm bản sao của file mà chưa có chỗ xem lại nó và chưa có hạn huỷ thì chỉ là giữ thêm dữ liệu, có khi là dữ liệu cá nhân.
   Dùng khi sổ lệnh ẩn và bản đã đăng có endpoint đọc file được giữ và ngày hết hạn. Tới lúc đó sổ chỉ giữ ID file.
 

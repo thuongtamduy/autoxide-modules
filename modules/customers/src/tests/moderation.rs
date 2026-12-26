@@ -1,18 +1,14 @@
-//! Khai trường cho `moderation`: đủ mọi trường nhập thật, và không trường nào được quét.
-
-use ::moderation::api::Source as _;
-use ::moderation::api::testing::undeclared;
+//! Khai trường cho bộ quét nội dung: đủ mọi trường nhập thật, và không trường nào được quét.
 
 use super::*;
-use crate::moderation::Declared;
 
 #[tokio::test]
 async fn khai_du_moi_truong_nhap() {
     TestDatabase::run(async |test| {
         let app = shop(test).await;
-        let document = serde_json::to_value(app.openapi()).unwrap();
-        assert_eq!(undeclared(&document, "customers", &[&Declared]), Vec::<String>::new());
-        assert!(Declared.kinds().is_empty());
+        assert_eq!(app.undeclared_content("customers"), Vec::<String>::new());
+        let contents = app.modules().contents();
+        assert!(!contents.kinds().any(|kind| kind.key().starts_with("customers.")));
     })
     .await
     .unwrap();

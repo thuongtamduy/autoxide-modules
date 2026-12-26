@@ -1,21 +1,18 @@
 //! Trạng thái công khai mà bộ quét nhận được là điều website đang hiện.
 
 use autoxide_kernel::time::{Duration, Timestamp};
+use autoxide_kernel::unstable::content::{ContentRecord, Want};
 use autoxide_testkit::{TestApp, TestDatabase};
-use moderation::api::testing::Sources;
-use moderation::api::{Record, Want};
 use serde_json::json;
 use uuid::Uuid;
 
 use crate::images_tests::image;
 use crate::org_tests::{ALL, id, made};
 
-async fn load(app: &TestApp, kind: &str, id: &str) -> Record {
-    let sources = app.api::<Sources>().unwrap();
-    let module = kind.split('.').next().unwrap();
-    let source = sources.0.iter().find(|source| source.module() == module).unwrap();
+async fn load(app: &TestApp, kind: &str, id: &str) -> ContentRecord {
+    let contents = app.modules().contents();
     let ids = [Uuid::try_parse(id).unwrap()];
-    let found = source.load(&app.default_tenant(), kind, &ids, Want::TextsAndPictures).await;
+    let found = contents.load(&app.default_tenant(), kind, &ids, Want::TextsAndPictures).await;
     found.unwrap().remove(0)
 }
 
@@ -25,7 +22,6 @@ async fn banner_theo_ngay_hien() {
         let app = TestApp::builder(test)
             .user("ada", 0xada, &ALL)
             .module(crate::module())
-            .module(::moderation::module())
             .build()
             .await
             .unwrap();
@@ -54,7 +50,6 @@ async fn app(test: &TestDatabase) -> TestApp {
         .user("ada", 0xada, &ALL)
         .user("sam", 0x5a3, &["kernel.settings.manage"])
         .module(crate::module())
-        .module(::moderation::module())
         .build()
         .await
         .unwrap()
@@ -151,7 +146,6 @@ async fn anh_cua_ngon_ngu_da_tat() {
             .publish_users()
             .module(autoxide_files::module())
             .module(crate::module())
-            .module(::moderation::module())
             .build()
             .await
             .unwrap();

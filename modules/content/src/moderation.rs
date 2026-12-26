@@ -1,4 +1,4 @@
-//! Khai trường nhập của module cho module `moderation` ("nếu có"): trường nào được quét, trường nào không và vì sao; và nạp chữ, ảnh của từng
+//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `unstable::content` của core; bộ quét là module `moderation`): trường nào được quét, trường nào không và vì sao; và nạp chữ, ảnh của từng
 //! loại bản ghi. Thêm trường nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 //!
 //! Bài đang đăng mà bản nháp đã sửa thì nạp cả HAI bản: người đọc vẫn thấy chữ cũ cho tới khi đăng lại.
@@ -9,7 +9,9 @@ use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
-use moderation::api::{Field, Kind, Record, Source, Want};
+use autoxide_kernel::unstable::content::{
+    ContentField, ContentKind, ContentRecord, ContentSource, Want,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -35,35 +37,48 @@ const ENTRY: &str = "content.entry";
 const TERM: &str = "content.term";
 const BANNER: &str = "content.banner";
 
-const KINDS: &[Kind] = &[
-    Kind::new(ENTRY, "post or page", "/api/v1/content/entries/{id}", &CONTENT_READ)
-        .changed_by(&[
-            "content.entry_created",
-            "content.entry_updated",
-            "content.entry_seo_changed",
-            "content.entry_published",
-            "content.entry_unpublished",
-            "content.entry_archived",
-            "content.entry_unarchived",
-            // Sang website khác: nút của bài đổi, nên người xem được mục cũng đổi.
-            "content.entry_transferred",
-        ])
-        .removed_by(&["content.entry_deleted"]),
-    Kind::new(TERM, "category or tag", "/api/v1/content/terms/{id}", &CONTENT_READ)
-        .changed_by(&["content.term_created", "content.term_updated", "content.term_seo_changed"])
-        .removed_by(&["content.term_deleted"]),
-    Kind::new(BANNER, "banner", "/api/v1/content/banners/{id}", &CONTENT_READ)
+pub(crate) const KINDS: &[ContentKind] = &[
+    ContentKind::new(
+        ENTRY,
+        "post or page",
+        "/api/v1/content/entries/{id}",
+        CONTENT_READ.permission(),
+    )
+    .changed_by(&[
+        "content.entry_created",
+        "content.entry_updated",
+        "content.entry_seo_changed",
+        "content.entry_published",
+        "content.entry_unpublished",
+        "content.entry_archived",
+        "content.entry_unarchived",
+        // Bị ẩn hay thôi bị ẩn: đổi điều ai cũng thấy hay không, tức là được gửi ra ngoài hay không.
+        "content.entry_restricted",
+        "content.entry_restriction_lifted",
+        // Sang website khác: nút của bài đổi, nên người xem được mục cũng đổi.
+        "content.entry_transferred",
+    ])
+    .removed_by(&["content.entry_deleted"]),
+    ContentKind::new(
+        TERM,
+        "category or tag",
+        "/api/v1/content/terms/{id}",
+        CONTENT_READ.permission(),
+    )
+    .changed_by(&["content.term_created", "content.term_updated", "content.term_seo_changed"])
+    .removed_by(&["content.term_deleted"]),
+    ContentKind::new(BANNER, "banner", "/api/v1/content/banners/{id}", CONTENT_READ.permission())
         .changed_by(&["content.banner_created", "content.banner_updated"])
         .removed_by(&["content.banner_deleted"]),
 ];
 
-const FIELDS: &[Field] = &[
-    Field::ai(
+pub(crate) const FIELDS: &[ContentField] = &[
+    ContentField::outside(
         ENTRY,
         "title",
         &["CreateEntryRequest.title", "CreateTranslationRequest.title", "UpdateEntryRequest.title"],
     ),
-    Field::ai(
+    ContentField::outside(
         ENTRY,
         "excerpt",
         &[
@@ -73,27 +88,31 @@ const FIELDS: &[Field] = &[
         ],
     ),
     // Chữ và ảnh trong thân bài.
-    Field::ai(
+    ContentField::outside(
         ENTRY,
         "body",
         &["CreateEntryRequest.body", "CreateTranslationRequest.body", "UpdateEntryRequest.body"],
     ),
-    Field::ai(ENTRY, "meta_title", &["SetSeoRequest.meta_title"]),
-    Field::ai(ENTRY, "meta_description", &["SetSeoRequest.meta_description"]),
-    Field::ai(ENTRY, "images", &["SetSeoRequest.featured_file_id", "SetSeoRequest.og_file_id"]),
-    Field::ai(TERM, "name", &["TermTextRequest.name"]),
-    Field::ai(TERM, "description", &["TermTextRequest.description"]),
-    Field::ai(TERM, "meta_title", &["SetTermSeoRequest.meta_title"]),
-    Field::ai(TERM, "meta_description", &["SetTermSeoRequest.meta_description"]),
-    Field::ai(TERM, "images", &["SetTermSeoRequest.og_file_id"]),
-    Field::ai(BANNER, "title", &["BannerRequest.title"]),
-    Field::ai(BANNER, "subtitle", &["BannerRequest.subtitle"]),
-    Field::ai(
+    ContentField::outside(ENTRY, "meta_title", &["SetSeoRequest.meta_title"]),
+    ContentField::outside(ENTRY, "meta_description", &["SetSeoRequest.meta_description"]),
+    ContentField::outside(
+        ENTRY,
+        "images",
+        &["SetSeoRequest.featured_file_id", "SetSeoRequest.og_file_id"],
+    ),
+    ContentField::outside(TERM, "name", &["TermTextRequest.name"]),
+    ContentField::outside(TERM, "description", &["TermTextRequest.description"]),
+    ContentField::outside(TERM, "meta_title", &["SetTermSeoRequest.meta_title"]),
+    ContentField::outside(TERM, "meta_description", &["SetTermSeoRequest.meta_description"]),
+    ContentField::outside(TERM, "images", &["SetTermSeoRequest.og_file_id"]),
+    ContentField::outside(BANNER, "title", &["BannerRequest.title"]),
+    ContentField::outside(BANNER, "subtitle", &["BannerRequest.subtitle"]),
+    ContentField::outside(
         BANNER,
         "images",
         &["BannerRequest.image_file_id", "BannerRequest.mobile_image_file_id"],
     ),
-    Field::skip(
+    ContentField::never(
         "A code, a language or a fixed choice: not text people write.",
         &[
             "BannerRequest.ai_label",
@@ -118,7 +137,7 @@ const FIELDS: &[Field] = &[
         ],
     ),
     // Địa chỉ không dấu: `qua-sung` không phân biệt được với `súng`. Tiêu đề bên cạnh nó đã được quét.
-    Field::skip(
+    ContentField::never(
         "An address, often made from the title next to it, which is read: it has no accents, so words in it cannot be told apart.",
         &[
             "BannerRequest.link_url",
@@ -139,7 +158,7 @@ const FIELDS: &[Field] = &[
             "UpdateRedirectRequest.to_url",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "Personal data: the name, portrait and life of an author.",
         &[
             "CreateAuthorRequest.bio",
@@ -150,7 +169,7 @@ const FIELDS: &[Field] = &[
             "UpdateAuthorRequest.photo_file_id",
         ],
     ),
-    Field::skip(
+    ContentField::never(
         "The record of a legal duty: it quotes authorities, people and the banned content on purpose.",
         &[
             "EraseContentRequest.erase_reason",
@@ -164,37 +183,25 @@ const FIELDS: &[Field] = &[
         ],
     ),
     // `sheets.rs` ghi từng dòng bằng hàm của REST, kèm event mà [`KINDS`] nghe.
-    Field::skip(
+    ContentField::never(
         "A file, split into posts, pages, categories and tags: each of them is read once it is saved.",
         &["ImportContentRequest.csv"],
     ),
-    Field::skip(
+    ContentField::never(
         "For staff only: the name of a display placement, never shown to readers.",
         &["CreatePlacementRequest.name", "UpdatePlacementRequest.name"],
     ),
 ];
 
 #[autoxide_kernel::async_trait]
-impl Source for Declared {
-    fn module(&self) -> &'static str {
-        "content"
-    }
-
-    fn kinds(&self) -> &'static [Kind] {
-        KINDS
-    }
-
-    fn fields(&self) -> &'static [Field] {
-        FIELDS
-    }
-
+impl ContentSource for Declared {
     async fn load(
         &self,
         tenant: &TenantContext,
         kind: &str,
         ids: &[Uuid],
         want: Want,
-    ) -> Result<Vec<Record>, Error> {
+    ) -> Result<Vec<ContentRecord>, Error> {
         let pictures = want == Want::TextsAndPictures;
         let locales = self.locales.for_tenant(tenant).await?;
         let mut records = match kind {
@@ -248,7 +255,7 @@ async fn entries(
     tenant: &TenantContext,
     ids: &[Uuid],
     pictures: bool,
-) -> Result<Vec<Record>, Error> {
+) -> Result<Vec<ContentRecord>, Error> {
     let read = tenant.db().read_latest();
     let rows = read.find::<Entry>().filter(Entry::ID.is_in(ids.iter().copied())).all().await?;
     // Bản đã đăng giống bản nháp thì khỏi nạp lần nữa: thân bài tới 512 KiB.
@@ -269,7 +276,7 @@ async fn entries(
     for row in rows {
         let live = live.remove(&row.id);
         let public = row.status == PUBLISHED && !row.restricted;
-        let mut record = Record::new(row.id, row.org_id, row.title.as_str(), public);
+        let mut record = ContentRecord::new(row.id, row.org_id, row.title.as_str(), public);
         // Bài đang đăng mà bản nháp đã sửa: chữ của bản nháp chưa ai ngoài cửa hàng thấy. Bản đang đăng đứng trước, nên phần hai bản cùng có là công
         // khai, và thứ tự chữ công khai không đổi khi có bản nháp (đổi là AI phải xem lại, tốn một lượt).
         let draft = public && row.has_unpublished_changes;
@@ -303,7 +310,7 @@ async fn entries(
 }
 
 struct Parts<'a> {
-    record: &'a mut Record,
+    record: &'a mut ContentRecord,
     locale: String,
     pictures: bool,
     /// Đang thêm phần chưa đăng của một bài đang đăng.
@@ -386,7 +393,7 @@ async fn terms(
     enabled: &Locales,
     ids: &[Uuid],
     pictures: bool,
-) -> Result<Vec<Record>, Error> {
+) -> Result<Vec<ContentRecord>, Error> {
     let read = tenant.db().read_latest();
     let all = || ids.iter().copied();
     let rows = read.find::<Term>().filter(Term::ID.is_in(all())).all().await?;
@@ -404,7 +411,7 @@ async fn terms(
         // Trang của nó chỉ mở ở ngôn ngữ có bài đang đăng.
         let on = |locale: &str| shown.contains(&(row.id, locale.to_owned()));
         let mut record =
-            Record::new(row.id, row.org_id, name, names().any(|text| on(&text.locale)));
+            ContentRecord::new(row.id, row.org_id, name, names().any(|text| on(&text.locale)));
         for text in names() {
             let from = record.texts.len();
             record.text("name", Some(&text.locale), text.name.as_str());
@@ -435,7 +442,7 @@ async fn banners(
     tenant: &TenantContext,
     ids: &[Uuid],
     pictures: bool,
-) -> Result<Vec<Record>, Error> {
+) -> Result<Vec<ContentRecord>, Error> {
     let read = tenant.db().read_latest();
     let rows = read.find::<Banner>().filter(Banner::ID.is_in(ids.iter().copied())).all().await?;
     // Banner không mang nút: nút là của vị trí chứa nó.
@@ -446,7 +453,7 @@ async fn banners(
     let now = Timestamp::now();
     let records = rows.into_iter().filter_map(|row| {
         let org = *units.get(&row.placement_id)?;
-        let mut record = Record::new(row.id, org, row.title.as_str(), row.shows_at(now));
+        let mut record = ContentRecord::new(row.id, org, row.title.as_str(), row.shows_at(now));
         let files: Vec<Uuid> = row.images().collect();
         record.text("title", Some(&row.locale), row.title);
         record.text("subtitle", Some(&row.locale), row.subtitle);

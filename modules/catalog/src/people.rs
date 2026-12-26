@@ -1,6 +1,6 @@
-//! Dữ liệu về người mà module giữ: `created_by` (ai tạo sản phẩm, cho quyền `_own`), `deleted_by` (ai đưa sản phẩm vào thùng rác) và
-//! file xuất CSV họ đã tạo. Tài khoản bị xoá thì bỏ các dấu đó, xoá file xuất; chạy cả khi module đang tắt. Riêng sổ ẩn vì lý do pháp lý giữ ID
-//! người xử lý tới hết hạn luật đặt (`restrictions.rs`). Bản xuất dữ liệu của một người nêu cả bốn. Bản đã đăng (`versions.rs`) không giữ
+//! Dữ liệu về người mà module giữ: `created_by` (ai tạo sản phẩm, cho quyền `_own`) và `deleted_by` (ai đưa sản phẩm vào thùng rác). Tài khoản
+//! bị xoá thì bỏ các dấu đó; chạy cả khi module đang tắt. Riêng sổ ẩn vì lý do pháp lý giữ ID người xử lý tới hết hạn luật đặt
+//! (`restrictions.rs`). Bản xuất dữ liệu của một người nêu cả ba. File xuất CSV do core giữ và xoá. Bản đã đăng (`versions.rs`) không giữ
 //! người sửa: nhật ký của core đã giữ.
 
 use autoxide_kernel::db::{Cond, Queries as _};
@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 use crate::entity::{Product, ProductText, Variant};
 use crate::restrictions::entity::Restriction;
-use crate::transfers::{Export, delete_exports};
 
 pub(crate) struct People;
 
@@ -31,10 +30,6 @@ impl PersonalData for People {
         let created = find.filter(Product::CREATED_BY.eq(Some(user_id))).order_asc(Product::ID);
         let created = created.select((Product::ID, Product::CREATED_AT)).all().await?;
         let created = created.iter().map(|(id, at)| json!({"product_id": id, "created_at": at}));
-        let find = read.find::<Export>().filter(Export::CREATED_BY.eq(user_id));
-        let exports = find.order_asc(Export::ID).all().await?;
-        let exports =
-            exports.iter().map(|row| json!({"kind": row.kind, "created_at": row.created_at}));
         let handled = Cond::any()
             .with(Restriction::RESTRICTED_BY.eq(user_id))
             .with(Restriction::LIFTED_BY.eq(Some(user_id)))
@@ -56,7 +51,6 @@ impl PersonalData for People {
             "restrictions": restrictions.collect::<Vec<_>>(),
             "products_created": created.collect::<Vec<_>>(),
             "products_moved_to_trash": trashed.collect::<Vec<_>>(),
-            "csv_exports": exports.collect::<Vec<_>>(),
         }))
     }
 }
@@ -96,9 +90,6 @@ impl EventHandler for People {
             .filter(Variant::DELETED_BY.eq(Some(user)))
             .exec()
             .await?;
-        let find = transaction.find::<Export>().filter(Export::CREATED_BY.eq(user));
-        let exports = find.select((Export::ID,)).all().await?;
-        delete_exports(&transaction, exports.into_iter().map(|(id,)| id).collect()).await?;
         transaction.commit().await
     }
 }

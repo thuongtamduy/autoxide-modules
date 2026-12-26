@@ -2,54 +2,49 @@
 //!
 //! Câu lỗi ở lại module: [`Table::read`] trả [`Problem`], module đổi thành `FieldError` với bản dịch của nó.
 
-/// Excel và các bảng tính khác hiểu một ô (hay một đoạn sau `;`, tab, xuống dòng khi dùng dấu phân cách khác) bắt đầu bằng ký tự này là công
-/// thức. Cả dạng toàn chiều rộng.
-const TRIGGERS: [char; 8] = ['=', '+', '-', '@', '＝', '＋', '－', '＠'];
-/// Chỗ một bảng tính có thể coi là đầu ô mới.
-const BREAKS: [char; 4] = [';', '\t', '\n', '\r'];
+/// Chỗ một bảng tính có thể coi là đầu ô mới khi dùng dấu phân cách khác (Excel tiếng Việt tách cột ở `;`).
+const SPLITS: [char; 4] = [';', '\t', '\n', '\r'];
 /// Dấu thứ tự byte: Excel cần nó để đọc đúng tiếng Việt.
 const BOM: char = '\u{feff}';
 
-/// Đoạn này chạy như công thức, kể cả khi trước nó có khoảng trắng, ngoặc kép, dấu `'` hay ký tự vô hình.
-fn runs(segment: &str) -> bool {
-    segment
-        .trim_start_matches(|c: char| {
-            c.is_whitespace() || matches!(c, '"' | '\'' | '\u{200b}' | BOM)
-        })
-        .starts_with(TRIGGERS)
+/// Bảng tính có chạy chữ đứng đầu ô này như công thức không: mở đầu bằng `=`, `+`, `-`, `@` (cả dạng toàn chiều rộng), tab hay CR, kể cả sau khoảng
+/// trắng, ngoặc kép, dấu `'` hay ký tự vô hình.
+///
+/// Đúng luật của khung nhập / xuất của core (`autoxide_kernel`, `ops/imports/csv.rs`, chưa mở ra cho module): file xuất bằng khung của core được đọc ở đây
+/// và ngược lại, nên hai bên phải thêm và gỡ cùng những dấu đó. Core đổi luật thì đổi theo.
+fn runs(text: &str) -> bool {
+    const TRIGGERS: [char; 8] = ['=', '+', '-', '@', '＝', '＋', '－', '＠'];
+    let skipped = |c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '\u{200b}' | BOM);
+    let rest = text.trim_start_matches(skipped);
+    rest.starts_with(TRIGGERS) || text[..text.len() - rest.len()].contains(['\t', '\r'])
 }
 
-/// Ô mở đầu bằng tab hay CR (có thể sau các dấu `'`): bảng tính cũng coi là công thức.
-fn leads_with_tab(text: &str) -> bool {
-    text.trim_start_matches('\'').starts_with(['\t', '\r'])
-}
-
-/// Thêm `'` trước mọi đoạn chạy được. Đảo ngược được bằng [`unguard`]: xuất rồi nhập lại không đổi chữ.
-fn guard(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    if leads_with_tab(text) {
-        out.push('\'');
-    }
-    for segment in text.split_inclusive(BREAKS) {
-        if runs(segment) {
+/// Đổi từng đoạn có thể là đầu ô: `change` nhận chữ mà bảng tính sẽ đọc từ chỗ đó (đoạn đầu: cả ô) và chính đoạn đó.
+fn marked<'a>(text: &'a str, change: impl Fn(&'a str, &'a str) -> (bool, &'a str)) -> String {
+    let mut out = String::with_capacity(text.len() + 1);
+    let starts = std::iter::once(text).chain(text.split(SPLITS).skip(1));
+    let mut pieces = text.split_inclusive(SPLITS);
+    for start in starts {
+        let (mark, piece) = change(start, pieces.next().unwrap_or_default());
+        if mark {
             out.push('\'');
         }
-        out.push_str(segment);
+        out.push_str(piece);
     }
     out
 }
 
-/// Bỏ đúng các dấu `'` mà [`guard`] thêm vào.
+/// Thêm `'` trước mọi đoạn chạy được. Đảo ngược được bằng [`unguard`]: xuất rồi nhập lại không đổi chữ.
+fn guard(text: &str) -> String {
+    marked(text, |start, piece| (runs(start), piece))
+}
+
+/// Bỏ đúng các dấu `'` mà [`guard`], hay khung xuất của core, thêm vào.
 fn unguard(text: &str) -> String {
-    let text = match text.strip_prefix('\'') {
-        Some(rest) if leads_with_tab(rest) => rest,
-        _ => text,
-    };
-    let segments = text.split_inclusive(BREAKS).map(|segment| match segment.strip_prefix('\'') {
-        Some(rest) if runs(rest) => rest,
-        _ => segment,
-    });
-    segments.collect()
+    marked(text, |start, piece| {
+        let added = start.strip_prefix('\'').is_some_and(runs);
+        (false, if added { piece.strip_prefix('\'').unwrap_or(piece) } else { piece })
+    })
 }
 
 /// File mới: BOM và dòng tên cột.
@@ -260,6 +255,8 @@ mod tests {
             ("＝1", "'＝1"),
             ("'=1", "''=1"),
             ("  \"=1", "'  \"=1"),
+            ("'\"=1", "''\"=1"),
+            ("''=1", "'''=1"),
             ("a;=1", "a;'=1"),
             ("a\n  +1", "a\n'  +1"),
             ("a=b - c", "a=b - c"),

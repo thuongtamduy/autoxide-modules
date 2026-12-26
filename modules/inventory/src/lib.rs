@@ -110,7 +110,8 @@ impl Module for InventoryModule {
              until that account is deleted. The quantities stay: they are the books of the shop.",
             DataCategory::Basic,
             Keep::UntilDeleted,
-        )]);
+        )])
+        .unstable(|unstable| unstable.content([], moderation::FIELDS.iter().copied()));
         files::declare(manifest)
     }
 
@@ -121,8 +122,6 @@ impl Module for InventoryModule {
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
-        context.contribute::<dyn ::moderation::api::Source>(Arc::new(moderation::Declared))?;
         let content = context.require::<dyn content::api::Content>()?;
         let service = Arc::new(InventoryService {
             catalog: context.require::<dyn catalog::api::Catalog>()?,

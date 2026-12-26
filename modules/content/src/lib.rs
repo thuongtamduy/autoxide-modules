@@ -242,6 +242,7 @@ use autoxide_kernel::job::JobRegistration;
 use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, Keep, PersonalData, RetentionPolicy, SubjectData};
 use autoxide_kernel::tenancy::SettingGuard;
+use autoxide_kernel::unstable::content::ContentSource;
 
 use crate::addresses::AddressBook;
 use crate::addresses_view::AddressViews;
@@ -348,6 +349,11 @@ impl Module for ContentModule {
             .events(placements::events().into_iter().chain(banners_events::events()))
             .translation("vi", include_str!("../locales/vi.json"))
             .error_docs(ERROR_DOCS)
+            .exporters(sheets::EXPORTERS)
+            .unstable(|unstable| {
+                let (kinds, fields) = (moderation::KINDS, moderation::FIELDS);
+                unstable.content(kinds.iter().copied(), fields.iter().copied())
+            })
             // Hồ sơ tác giả là dữ liệu cá nhân (tên, giới thiệu, ảnh, tài khoản liên kết): khai loại và thời hạn lưu để
             // bản xuất dữ liệu và danh mục lưu trữ của kernel nói đúng.
             .retention([RetentionPolicy::new(
@@ -404,10 +410,7 @@ impl Module for ContentModule {
         let locales = LocaleResolver::new(self.config.clone(), settings.clone());
         // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
         let declared = Arc::new(moderation::Declared { locales: locales.clone() });
-        // Test gọi thẳng phần khai, không cần bộ quét.
-        #[cfg(test)]
-        context.provide(declared.clone())?;
-        context.contribute::<dyn ::moderation::api::Source>(declared)?;
+        context.contribute::<dyn ContentSource>(declared)?;
         // Quy ước địa chỉ của các website: ngôn ngữ và tiền tố của bài viết, chuyên mục, thẻ.
         let book = AddressBook::new(locales, self.prefixes.clone(), settings.clone());
         // Tiền tố vừa đổi: nhớ lại để địa chỉ cũ chuyển hướng, cả khi gói của khách đang chỉ đọc.

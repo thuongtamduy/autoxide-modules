@@ -93,5 +93,7 @@
   "text:See the unit cost written on receipts in the stock ledger.": "Xem đơn giá nhập ghi trên phiếu nhập trong sổ kho.",
   "text:See warehouses, stock, lots, the stock ledger, goods held for orders, transfers and stock counts.": "Xem kho, tồn kho, lô, sổ kho, hàng đang giữ cho đơn, phiếu chuyển kho và phiếu kiểm kê.",
   "text:The low-stock threshold of a variant in a warehouse changed, or whether it may be sold before it arrives.": "Ngưỡng sắp hết của một biến thể ở một kho thay đổi, hoặc việc cho đặt trước thay đổi.",
-  "text:The stock of a variant in a warehouse changed: goods came in, went out, were held or let go.": "Tồn của một biến thể ở một kho thay đổi: hàng vào, ra, được giữ hoặc được nhả."
+  "text:The stock of a variant in a warehouse changed: goods came in, went out, were held or let go.": "Tồn của một biến thể ở một kho thay đổi: hàng vào, ra, được giữ hoặc được nhả.",
+  "text:A code, a key, a number of a document or a fixed choice: not text for readers.": "Một mã, khoá, số chứng từ hay lựa chọn có sẵn: không phải chữ cho người đọc.",
+  "text:For staff only: names, addresses and notes of the warehouse, never shown to buyers.": "Chỉ cho nhân viên: tên, địa chỉ và ghi chú của kho, người mua không bao giờ thấy."
 }

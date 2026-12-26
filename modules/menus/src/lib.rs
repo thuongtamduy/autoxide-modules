@@ -44,6 +44,7 @@ use autoxide_kernel::event::Subscription;
 use autoxide_kernel::find::FinderSource;
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_kernel::tenancy::{Relocation, SettingGuard};
+use autoxide_kernel::unstable::content::ContentSource;
 
 use crate::config::{Config, LocaleResolver};
 use crate::service::MenuService;
@@ -88,6 +89,10 @@ impl Module for MenusModule {
             .events(events::all())
             .translation("vi", include_str!("../locales/vi.json"))
             .error_docs(ERROR_DOCS)
+            .unstable(|unstable| {
+                let (kinds, fields) = (moderation::KINDS, moderation::FIELDS);
+                unstable.content(kinds.iter().copied(), fields.iter().copied())
+            })
     }
 
     // `configure` chạy trước `start`: biến cấu hình sai thì khởi động báo nêu tên biến.
@@ -129,10 +134,7 @@ impl Module for MenusModule {
         let service = Arc::new(service);
         // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
         let declared = Arc::new(moderation::Declared(service.clone()));
-        // Test gọi thẳng phần khai, không cần bộ quét.
-        #[cfg(test)]
-        context.provide(declared.clone())?;
-        context.contribute::<dyn ::moderation::api::Source>(declared)?;
+        context.contribute::<dyn ContentSource>(declared)?;
         context.routes(http::routes(service.clone()))?;
         context.tools(tools::all(&service))
     }

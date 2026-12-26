@@ -99,11 +99,10 @@ impl Module for OrdersModule {
         .retention(retention())
         .translation("vi", include_str!("../locales/vi.json"))
         .error_docs(ERROR_DOCS)
+        .unstable(|unstable| unstable.content([], moderation::FIELDS.iter().copied()))
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        // `moderation` dùng "nếu có": không cài thì không ai đọc phần khai này.
-        context.contribute::<dyn ::moderation::api::Source>(Arc::new(moderation::Declared))?;
         let service = Arc::new(OrderService {
             catalog: context.require::<dyn catalog::api::Catalog>()?,
             content: context.require::<dyn content::api::Content>()?,

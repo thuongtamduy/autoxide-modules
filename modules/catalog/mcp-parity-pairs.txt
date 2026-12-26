@@ -1,0 +1,12 @@
+# Tool MCP và endpoint REST cùng việc mà tên khác nhau (luật `mcp-parity` của `cargo autoxide check`). Dòng: `<tool> <METHOD> <đường dẫn>`.
+# Tên theo quy ước (`<module>.<tên>` và `<module>_<tên>`) tự khớp, không cần ghi.
+catalog.check_product_sale GET /api/v1/catalog/products/{id}/sale-readiness
+catalog.draft_product_document POST /api/v1/catalog/documents
+catalog.get_sale_law GET /api/v1/catalog/rules/law
+catalog.list_product_documents GET /api/v1/catalog/documents
+catalog.plan_price POST /api/v1/catalog/price-changes
+catalog.set_attributes PATCH /api/v1/catalog/products/{id}/attributes
+catalog.set_attributes PATCH /api/v1/catalog/products/{id}/variants/{variant_id}/attributes
+catalog.set_variant_measures PATCH /api/v1/catalog/products/{id}/variants/{variant_id}
+catalog.stop_price_plan POST /api/v1/catalog/price-plans/stop
+catalog.suggest_product_groups POST /api/v1/catalog/products/group-suggestions

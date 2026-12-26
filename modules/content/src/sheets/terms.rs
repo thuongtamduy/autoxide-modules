@@ -10,8 +10,9 @@ use autoxide_kernel::tenancy::TenantContext;
 use modules_common::csv::Row;
 use uuid::Uuid;
 
+use super::export::TERM_COLUMNS;
 use super::{
-    Done, Imported, Report, Sheets, TERM_COLUMNS, bad, breaks_transaction, default_unit, no_access,
+    Done, Imported, Report, Sheets, bad, breaks_transaction, default_unit, no_access,
     parents_first, read, unit_cell, unit_mismatch,
 };
 use crate::canonical::Addresses;

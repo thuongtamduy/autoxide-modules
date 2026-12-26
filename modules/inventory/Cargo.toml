@@ -12,15 +12,14 @@ publish.workspace = true
 module = "inventory"
 
 [dependencies]
-# Chỉ dùng `moderation::api` (trait `Source`): khai trường nhập nào được quét. Server không có module đó thì vẫn chạy như thường.
-moderation = { path = "../moderation" }
 # Chỉ dùng `catalog::api` (trait `Catalog`): biến thể nào có thật, có theo lô không, tên và SKU của nó.
 catalog = { path = "../catalog" }
 # Chỉ dùng `content::api` (trait `Content`): website theo `site` / tên miền cho endpoint công khai.
 content = { path = "../content" }
 # `api::Notifier` của module `notifications` (core): báo sắp hết hàng, lô sắp hết hạn. Dùng "nếu có".
 autoxide-notifications.workspace = true
-autoxide-kernel.workspace = true
+# `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
+autoxide-kernel = { workspace = true, features = ["unstable"] }
 modules-common.workspace = true
 # Đơn giá nhập ghi trên dòng sổ: số nguyên kèm mã tiền tệ. Không tính gì.
 modules-money = { path = "../../modules-money" }
@@ -32,7 +31,6 @@ metrics = "0.25"
 uuid.workspace = true
 
 [dev-dependencies]
-moderation = { path = "../moderation", features = ["testing"] }
 # `unstable` (chỉ test): kho file trong bộ nhớ, tách / gộp khách, xuất và xoá dữ liệu của một người (`docs/DECISIONS.md`).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true
