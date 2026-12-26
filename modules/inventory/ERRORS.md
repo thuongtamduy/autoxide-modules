@@ -46,7 +46,7 @@ of the column. The codes of `errors`:
 | <a id="inventory.bundle_empty"></a>`inventory.bundle_empty` | 409 | The seller has not chosen what the bundle contains. | Fill in the bundle in the catalog. |
 | <a id="inventory.not_enough_stock"></a>`inventory.not_enough_stock` | 409 | Less can be sold than was asked for; nothing was held. `errors` has an entry for each variant that is short, its `field` being the id. | Lower the quantity, or try later. |
 | <a id="inventory.not_on_hand"></a>`inventory.not_on_hand` | 409 | Fewer goods are in the warehouse, or in the lot, than this takes out. | Check the numbers. In a stock count: count that line again. |
-| <a id="inventory.held_for_orders"></a>`inventory.held_for_orders` | 409 | The goods are there but held for orders. | Send `take_held: true` when they are really gone; those orders will lack them. |
+| <a id="inventory.held_for_orders"></a>`inventory.held_for_orders` | 409 | The goods are there but held for orders. | Send `take_held: true` (in an imported stock count: the column `take_held`) when they are really gone; those orders will lack them. |
 | <a id="inventory.quantity_too_large"></a>`inventory.quantity_too_large` | 409 | The stock would pass 1,000,000,000,000. | Check the numbers. |
 | <a id="inventory.lot_mismatch"></a>`inventory.lot_mismatch` | 409 | The lot is recorded in this warehouse with other dates. One number, one lot. | Correct the date, or give the lot another number. |
 | <a id="inventory.opening_exists"></a>`inventory.opening_exists` | 409 | A row of opening stock names a variant (or lot) that already has a ledger there. | Correct it with a stock count. |

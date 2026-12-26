@@ -31,6 +31,16 @@ pub(crate) struct InventoryService {
     pub(crate) jobs: JobQueue,
 }
 
+/// Giữ khoá chia sẻ các kho `ids`, theo thứ tự ID. Lệnh cần nhiều kho gọi hàm này TRƯỚC khi kiểm quyền: kiểm quyền để ghi khoá cả các nút của cây, và
+/// thứ tự khoá chung của module là chứng từ → kho → cây → dòng tồn. Đi ngược thì chờ vòng tròn với người đang sửa kho hay sửa cây.
+pub(crate) async fn share_houses(
+    transaction: &TenantTx,
+    ids: impl IntoIterator<Item = Uuid>,
+) -> Result<Vec<Warehouse>, Error> {
+    let find = transaction.find::<Warehouse>().filter(Warehouse::ID.is_in(ids));
+    find.order_asc(Warehouse::ID).for_share().all().await
+}
+
 /// Kho `id` để ghi trong transaction: giữ khoá chia sẻ (không ai xoá hay đổi nó giữa chừng) và kiểm quyền ở nút của nó.
 pub(crate) async fn house_for(
     transaction: &TenantTx,

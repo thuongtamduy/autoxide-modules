@@ -21,7 +21,7 @@ use crate::movements::{
     reason,
 };
 use crate::permissions::{INVENTORY_READ, INVENTORY_WRITE};
-use crate::service::{InventoryService, house_for, next_version, unchanged};
+use crate::service::{InventoryService, house_for, next_version, share_houses, unchanged};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TransferLineInput {
@@ -154,6 +154,7 @@ impl InventoryService {
         let (input, lots, who) = (&input, &lots, &who);
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
+            share_houses(&transaction, [input.from_warehouse_id, input.to_warehouse_id]).await?;
             let from =
                 house_for(&transaction, principal, &INVENTORY_WRITE, input.from_warehouse_id)
                     .await?;
@@ -349,6 +350,7 @@ impl InventoryService {
     ) -> Result<(Transfer, Vec<TransferLine>), Error> {
         let find = transaction.find::<Transfer>().filter(Transfer::ID.eq(id));
         let row = find.for_update().one().await?.ok_or_else(|| transfer_not_found(id))?;
+        share_houses(transaction, [row.from_warehouse_id, row.to_warehouse_id]).await?;
         let unit = if receiving { row.to_org_id } else { row.org_id };
         let target = scope::target(unit);
         if let Err(error) = principal.require_write_at(transaction, &INVENTORY_WRITE, target).await

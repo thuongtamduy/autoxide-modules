@@ -1,6 +1,6 @@
 //! Kho: thêm, sửa, tắt, xoá, và nơi bán nào lấy được hàng của kho nào ([`usable`]).
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Col, Cond, Executor, Handle, InTenant, Queries, TenantKey, TenantTx};
@@ -19,7 +19,7 @@ use crate::entity::{
 use crate::errors::{refuse, text, warehouse_not_found};
 use crate::events::{WarehouseChanged, WarehouseSnapshot};
 use crate::permissions::{INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE};
-use crate::service::{InventoryService, UNIT, next_version, unchanged};
+use crate::service::{InventoryService, UNIT, next_version, share_houses, unchanged};
 
 const CODE_MAX: usize = 32;
 const NAME_MAX: usize = 200;
@@ -95,25 +95,44 @@ where
     D: Executor + Handle<Access = InTenant> + Queries,
 {
     let chain = scope::chain(db, tenant, org).await?;
-    usable_from(db, tenant, org, &chain).await
+    let mut houses = serving(db, org, &chain).await?;
+    let mut open = BTreeSet::new();
+    for unit in units(&houses) {
+        let checked = OrgTree::ensure_writable_unlocked(db, tenant.id(), OrgId::from_uuid(unit));
+        if is_open(checked.await)? {
+            open.insert(unit);
+        }
+    }
+    houses.retain(|house| open.contains(&house.org_id));
+    Ok(houses)
 }
 
-/// Kho `house` có phục vụ nút `org` không; `chain`: nút đó và các nút trên nó. Cùng luật với câu truy vấn ở [`usable_from`].
+fn units(houses: &[Warehouse]) -> BTreeSet<Uuid> {
+    houses.iter().map(|house| house.org_id).collect()
+}
+
+/// Nút có đang mở để ghi không.
+fn is_open(checked: Result<(), Error>) -> Result<bool, Error> {
+    match checked {
+        Ok(()) => Ok(true),
+        Err(error) if error.code() == "org_frozen" => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Kho `house` có phục vụ nút `org` không; `chain`: nút đó và các nút trên nó. Cùng luật với câu truy vấn ở [`serving`].
 fn serves_unit(house: &Warehouse, org: Uuid, chain: &[Uuid]) -> bool {
     house.org_id == org
         || house.serves == serves::EVERYONE
         || (house.serves == serves::UNITS_BELOW && chain.contains(&house.org_id))
 }
 
-async fn usable_from<D>(
+/// Kho đang bật phục vụ nút `org`, theo thứ tự ưu tiên; kho của nút đang khoá còn trong đó.
+async fn serving<D: Queries + Handle<Access = InTenant>>(
     db: &D,
-    tenant: &TenantContext,
     org: Uuid,
     chain: &[Uuid],
-) -> Result<Vec<Warehouse>, Error>
-where
-    D: Executor + Handle<Access = InTenant> + Queries,
-{
+) -> Result<Vec<Warehouse>, Error> {
     let below = Cond::all()
         .with(Warehouse::SERVES.eq(serves::UNITS_BELOW.to_owned()))
         .with(Warehouse::ORG_ID.is_in(chain.iter().copied()));
@@ -122,36 +141,28 @@ where
         .with(below)
         .with(Warehouse::SERVES.eq(serves::EVERYONE.to_owned()));
     let find = db.find::<Warehouse>().filter(Warehouse::ACTIVE.eq(true)).filter(from);
-    let mut houses = find.order_asc(Warehouse::PRIORITY).order_asc(Warehouse::ID).all().await?;
-    let mut open: BTreeMap<Uuid, bool> = BTreeMap::new();
-    for house in &houses {
-        if open.contains_key(&house.org_id) {
-            continue;
-        }
-        let unit = OrgId::from_uuid(house.org_id);
-        let writable = match OrgTree::ensure_writable_unlocked(db, tenant.id(), unit).await {
-            Ok(()) => true,
-            Err(error) if error.code() == "org_frozen" => false,
-            Err(error) => return Err(error),
-        };
-        open.insert(house.org_id, writable);
-    }
-    houses.retain(|house| open.get(&house.org_id) == Some(&true));
-    Ok(houses)
+    find.order_asc(Warehouse::PRIORITY).order_asc(Warehouse::ID).all().await
 }
 
-/// Như [`usable`], trong transaction ghi: giữ khoá chia sẻ các kho đó, bỏ kho vừa bị tắt, bị xoá hay thôi phục vụ nút này.
+/// Như [`usable`], trong transaction ghi: giữ khoá chia sẻ các kho đó rồi các nút của chúng, và xét lại sau khi có khoá: bỏ kho vừa bị tắt, bị xoá, thôi
+/// phục vụ nút này, hay có nút vừa bị khoá. Gọi trước khi khoá dòng tồn nào.
 pub(crate) async fn usable_locked(
     transaction: &TenantTx,
     tenant: &TenantContext,
     org: Uuid,
 ) -> Result<Vec<Warehouse>, Error> {
     let chain = scope::chain(transaction, tenant, org).await?;
-    let houses = usable_from(transaction, tenant, org, &chain).await?;
-    let find = transaction.find::<Warehouse>();
-    let find = find.filter(Warehouse::ID.is_in(houses.iter().map(|house| house.id)));
-    let mut houses = find.order_asc(Warehouse::ID).for_share().all().await?;
+    let houses = serving(transaction, org, &chain).await?;
+    let mut houses = share_houses(transaction, houses.iter().map(|house| house.id)).await?;
     houses.retain(|house| house.active && serves_unit(house, org, &chain));
+    let mut open = BTreeSet::new();
+    for unit in units(&houses) {
+        let checked = OrgTree::ensure_writable(transaction, tenant.id(), OrgId::from_uuid(unit));
+        if is_open(checked.await)? {
+            open.insert(unit);
+        }
+    }
+    houses.retain(|house| open.contains(&house.org_id));
     houses.sort_by_key(|house| (house.priority, house.id));
     Ok(houses)
 }
@@ -226,23 +237,29 @@ impl InventoryService {
             created_at: now,
             updated_at: now,
         };
-        let transaction = tenant.db().begin_write().await?;
-        principal.require_write_at(&transaction, &INVENTORY_MANAGE, scope::target(org_id)).await?;
-        if transaction.find::<Warehouse>().count().await? >= WAREHOUSES_MAX {
-            return Err(Error::conflict(
-                "inventory.warehouses_full",
-                "There can be at most {max} warehouses.",
-            )
-            .with_param("max", WAREHOUSES_MAX));
-        }
-        let target = [Warehouse::TENANT_ID.key(), Warehouse::CODE.key()];
-        if transaction.insert(row.clone()).on_conflict_do_nothing(target).exec().await? == 0 {
-            return Err(code_taken(&row.code));
-        }
-        let change = WarehouseChanged(Change::created(WarehouseSnapshot::of(&row)));
-        self.house_event(&transaction, tenant, principal, row.id, &change).await?;
-        transaction.commit().await?;
-        Ok(row)
+        let row = &row;
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            principal
+                .require_write_at(&transaction, &INVENTORY_MANAGE, scope::target(org_id))
+                .await?;
+            if transaction.find::<Warehouse>().count().await? >= WAREHOUSES_MAX {
+                return Err(Error::conflict(
+                    "inventory.warehouses_full",
+                    "There can be at most {max} warehouses.",
+                )
+                .with_param("max", WAREHOUSES_MAX));
+            }
+            let target = [Warehouse::TENANT_ID.key(), Warehouse::CODE.key()];
+            if transaction.insert(row.clone()).on_conflict_do_nothing(target).exec().await? == 0 {
+                return Err(code_taken(&row.code));
+            }
+            let change = WarehouseChanged(Change::created(WarehouseSnapshot::of(row)));
+            self.house_event(&transaction, tenant, principal, row.id, &change).await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await?;
+        Ok(row.clone())
     }
 
     /// Thay mọi phần sửa được. Nút của kho không đổi được: sổ của nó thuộc nút đó.
@@ -254,55 +271,59 @@ impl InventoryService {
         input: WarehouseInput,
         expected: Option<Timestamp>,
     ) -> Result<Warehouse, Error> {
-        let transaction = tenant.db().begin_write().await?;
-        let before = self.house_to_change(&transaction, principal, id, expected).await?;
-        let input = check(input)?;
-        let after = Warehouse {
-            search_text: word_key(&format!("{} {}", input.code, input.name)),
-            code: input.code,
-            name: input.name,
-            address: input.address,
-            active: input.active,
-            priority: input.priority,
-            serves: input.serves,
-            allow_backorder: input.allow_backorder,
-            ..before.clone()
-        };
-        if after == before {
-            transaction.rollback().await?;
-            return Ok(before);
-        }
-        let after = Warehouse { updated_at: next_version(before.updated_at), ..after };
-        let same_code = transaction.find::<Warehouse>();
-        let same_code = same_code.filter(Warehouse::CODE.eq(after.code.clone()));
-        if same_code.filter(Warehouse::ID.ne(id)).exists().await? {
-            return Err(code_taken(&after.code));
-        }
-        let update = transaction
-            .update::<Warehouse>()
-            .set(Warehouse::CODE, after.code.clone())
-            .set(Warehouse::NAME, after.name.clone())
-            .set(Warehouse::ADDRESS, after.address.clone())
-            .set(Warehouse::ACTIVE, after.active)
-            .set(Warehouse::PRIORITY, after.priority)
-            .set(Warehouse::SERVES, after.serves.clone())
-            .set(Warehouse::ALLOW_BACKORDER, after.allow_backorder)
-            .set(Warehouse::SEARCH_TEXT, after.search_text.clone())
-            .set(Warehouse::UPDATED_AT, after.updated_at);
-        let updated = update.filter(Warehouse::ID.eq(id)).exec().await;
-        // Hai người cùng đổi hai kho sang một mã: câu đọc trên không thấy nhau, chỉ mục duy nhất thì có.
-        updated.map_err(|error| {
-            if autoxide_kernel::db::is_unique_violation(&error) {
-                code_taken(&after.code)
-            } else {
-                error
+        let input = &input;
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let before = self.house_to_change(&transaction, principal, id, expected).await?;
+            let input = check(input.clone())?;
+            let after = Warehouse {
+                search_text: word_key(&format!("{} {}", input.code, input.name)),
+                code: input.code,
+                name: input.name,
+                address: input.address,
+                active: input.active,
+                priority: input.priority,
+                serves: input.serves,
+                allow_backorder: input.allow_backorder,
+                ..before.clone()
+            };
+            if after == before {
+                transaction.rollback().await?;
+                return Ok(before);
             }
-        })?;
-        let (was, is) = (WarehouseSnapshot::of(&before), WarehouseSnapshot::of(&after));
-        let change = WarehouseChanged(Change::updated(was, is));
-        self.house_event(&transaction, tenant, principal, id, &change).await?;
-        transaction.commit().await?;
-        Ok(after)
+            let after = Warehouse { updated_at: next_version(before.updated_at), ..after };
+            let same_code = transaction.find::<Warehouse>();
+            let same_code = same_code.filter(Warehouse::CODE.eq(after.code.clone()));
+            if same_code.filter(Warehouse::ID.ne(id)).exists().await? {
+                return Err(code_taken(&after.code));
+            }
+            let update = transaction
+                .update::<Warehouse>()
+                .set(Warehouse::CODE, after.code.clone())
+                .set(Warehouse::NAME, after.name.clone())
+                .set(Warehouse::ADDRESS, after.address.clone())
+                .set(Warehouse::ACTIVE, after.active)
+                .set(Warehouse::PRIORITY, after.priority)
+                .set(Warehouse::SERVES, after.serves.clone())
+                .set(Warehouse::ALLOW_BACKORDER, after.allow_backorder)
+                .set(Warehouse::SEARCH_TEXT, after.search_text.clone())
+                .set(Warehouse::UPDATED_AT, after.updated_at);
+            let updated = update.filter(Warehouse::ID.eq(id)).exec().await;
+            // Hai người cùng đổi hai kho sang một mã: câu đọc trên không thấy nhau, chỉ mục duy nhất thì có.
+            updated.map_err(|error| {
+                if autoxide_kernel::db::is_unique_violation(&error) {
+                    code_taken(&after.code)
+                } else {
+                    error
+                }
+            })?;
+            let (was, is) = (WarehouseSnapshot::of(&before), WarehouseSnapshot::of(&after));
+            let change = WarehouseChanged(Change::updated(was, is));
+            self.house_event(&transaction, tenant, principal, id, &change).await?;
+            transaction.commit().await?;
+            Ok(after)
+        };
+        tenant.db().write_with_retry(work).await
     }
 
     /// Xoá kho chưa từng có dòng sổ nào. Đã có thì tắt đi: sổ phải còn.
@@ -313,26 +334,29 @@ impl InventoryService {
         id: Uuid,
         expected: Option<Timestamp>,
     ) -> Result<(), Error> {
-        let transaction = tenant.db().begin_write().await?;
-        let before = self.house_to_change(&transaction, principal, id, expected).await?;
-        let used = transaction.find::<Stock>().filter(Stock::WAREHOUSE_ID.eq(id));
-        let used = used.filter(Stock::SEQUENCE.gt(0)).exists().await?;
-        let coming = transaction.find::<Transfer>().filter(Transfer::TO_WAREHOUSE_ID.eq(id));
-        let coming = coming.filter(Transfer::STATUS.eq(transfer_status::IN_TRANSIT.to_owned()));
-        let counted = transaction.find::<Count>().filter(Count::WAREHOUSE_ID.eq(id));
-        let counted = counted.filter(Count::STATUS.eq(count_status::OPEN.to_owned()));
-        if used || coming.exists().await? || counted.exists().await? {
-            return Err(Error::conflict(
-                "inventory.warehouse_in_use",
-                "This warehouse has a stock ledger, goods on their way to it or an open count, so it cannot be deleted. Turn it off instead.",
-            ));
-        }
-        transaction.delete::<Lot>().filter(Lot::WAREHOUSE_ID.eq(id)).exec().await?;
-        transaction.delete::<Stock>().filter(Stock::WAREHOUSE_ID.eq(id)).exec().await?;
-        transaction.delete::<Warehouse>().filter(Warehouse::ID.eq(id)).exec().await?;
-        let change = WarehouseChanged(Change::deleted(WarehouseSnapshot::of(&before)));
-        self.house_event(&transaction, tenant, principal, id, &change).await?;
-        transaction.commit().await
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let before = self.house_to_change(&transaction, principal, id, expected).await?;
+            let used = transaction.find::<Stock>().filter(Stock::WAREHOUSE_ID.eq(id));
+            let used = used.filter(Stock::SEQUENCE.gt(0)).exists().await?;
+            let coming = transaction.find::<Transfer>().filter(Transfer::TO_WAREHOUSE_ID.eq(id));
+            let coming = coming.filter(Transfer::STATUS.eq(transfer_status::IN_TRANSIT.to_owned()));
+            let counted = transaction.find::<Count>().filter(Count::WAREHOUSE_ID.eq(id));
+            let counted = counted.filter(Count::STATUS.eq(count_status::OPEN.to_owned()));
+            if used || coming.exists().await? || counted.exists().await? {
+                return Err(Error::conflict(
+                    "inventory.warehouse_in_use",
+                    "This warehouse has a stock ledger, goods on their way to it or an open count, so it cannot be deleted. Turn it off instead.",
+                ));
+            }
+            transaction.delete::<Lot>().filter(Lot::WAREHOUSE_ID.eq(id)).exec().await?;
+            transaction.delete::<Stock>().filter(Stock::WAREHOUSE_ID.eq(id)).exec().await?;
+            transaction.delete::<Warehouse>().filter(Warehouse::ID.eq(id)).exec().await?;
+            let change = WarehouseChanged(Change::deleted(WarehouseSnapshot::of(&before)));
+            self.house_event(&transaction, tenant, principal, id, &change).await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await
     }
 
     /// Kho `id` để sửa: khoá riêng nó, nên mọi lệnh đang ghi hàng vào nó xong trước đã.

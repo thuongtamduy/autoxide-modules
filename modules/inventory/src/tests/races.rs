@@ -489,3 +489,83 @@ async fn khoa_don_vi_dung_luc_giu() {
     .await
     .unwrap();
 }
+
+/// Thứ tự khoá chung: kho trước, cây tổ chức sau. Người sửa kho giữ khoá kho rồi mới khoá cây; lệnh kho nào đang chờ kho đó mà đã giữ cây thì hai bên
+/// chờ nhau.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cho_kho_thi_chua_giu_cay() {
+    TestDatabase::run(async |test| {
+        let app = Arc::new(app(test).await);
+        let tenant = app.default_tenant();
+        let tree = Tree::planned().plant(&tenant).await;
+        let pan = goods(&app, "CHAO").await;
+        let place = |unit: OrgId| json!({"org_id": unit.as_uuid(), "serves": "everyone"});
+        let (from, to) = (warehouse(&app, "A", place(tree.a)).await, warehouse(&app, "B", place(tree.b)).await);
+        for house in [&from, &to] {
+            post(&app, receipt(house, &pan, 20)).await;
+        }
+        let sending = json!({"from_warehouse_id": from, "to_warehouse_id": to, "lines": [{"variant_id": pan, "quantity": 1}]});
+        let mut sent = Vec::new();
+        for _ in 0..2 {
+            sent.push(id(&ok(&app, "ada", "POST", "/transfers", Some(sending.clone())).await));
+        }
+        let count = id(&ok(&app, "ada", "POST", "/counts", Some(json!({"warehouse_id": to}))).await);
+        let lines = json!({"lines": [{"variant_id": pan, "counted": 20}]});
+        let held = json!({"key": "k", "org_id": tree.a.as_uuid(), "lines": [{"variant_id": pan, "quantity": 30}]});
+        for (method, uri, body) in [
+            ("POST", "/transfers".to_owned(), Some(sending)),
+            ("POST", format!("/transfers/{}/cancel", sent[1]), None),
+            ("PUT", format!("/counts/{count}/lines"), Some(lines)),
+            ("POST", format!("/counts/{count}/post"), Some(json!({}))),
+            ("POST", format!("/transfers/{}/receive", sent[0]), Some(json!({}))),
+            ("POST", "/holds".to_owned(), Some(held)),
+            ("POST", "/movements".to_owned(), Some(receipt(&to, &pan, 1))),
+        ] {
+            let all = autoxide_testkit::all_tenants(tenant.database());
+            let editor = all.begin_write().await.unwrap();
+            let find = editor.find::<Warehouse>().filter(Warehouse::ID.eq(uuid(&to)));
+            find.for_update().one().await.unwrap().unwrap();
+            let (working, address) = (app.clone(), uri.clone());
+            let command = tokio::spawn(async move { ok(&working, "ada", method, &address, body).await });
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            let lock = OrgTree::set_writable(&editor, tenant.id(), tree.b, true);
+            let free = tokio::time::timeout(std::time::Duration::from_millis(500), lock).await;
+            free.unwrap_or_else(|_| panic!("{method} {uri} giữ cây trong lúc chờ kho")).unwrap();
+            editor.commit().await.unwrap();
+            command.await.unwrap();
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Đang chờ cây tổ chức thì lệnh giữ hàng chưa giữ dòng tồn nào: phiếu nhập, xuất khoá cây trước, dòng tồn sau.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cho_cay_thi_chua_giu_dong_ton() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let tree = Tree::planned().plant(&tenant).await;
+        let pan = goods(&app, "CHAO").await;
+        let house = warehouse(&app, "A", json!({"org_id": tree.a.as_uuid()})).await;
+        post(&app, receipt(&house, &pan, 5)).await;
+        let all = autoxide_testkit::all_tenants(tenant.database());
+        let admin = all.begin_write().await.unwrap();
+        OrgTree::set_writable(&admin, tenant.id(), tree.a, true).await.unwrap();
+        let (inventory, shop, lines) = (orders(&app), tenant.clone(), [of(&pan, 1)]);
+        let holding = tokio::spawn(async move {
+            let request = HoldRequest::new(HoldKey::new("orders", "1"), tree.a, &lines);
+            inventory.hold(&shop, Actor::system(), request).await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let lock = admin.find::<Stock>().for_update().all();
+        let free = tokio::time::timeout(std::time::Duration::from_millis(500), lock).await;
+        free.expect("lệnh giữ đã khoá dòng tồn trước cây").unwrap();
+        admin.commit().await.unwrap();
+        assert!(matches!(holding.await.unwrap().unwrap(), Held::Held(_)));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

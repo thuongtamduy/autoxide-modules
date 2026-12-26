@@ -81,7 +81,7 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 ## `inventory`
 
 **Số tồn chỉ đổi qua một cửa (`book.rs`):** dòng tồn, lô và dòng sổ ghi cùng transaction. Thêm lệnh mới thì gọi `Book`, không tự ghi ba bảng đó; test mới
-gọi `audit` ở cuối: nó so lại toàn bộ sổ với số tồn. Thứ tự khoá: chứng từ → kho → dòng tồn theo ID (`DECISIONS.md`).
+gọi `audit` ở cuối: nó so lại toàn bộ sổ với số tồn. Thứ tự khoá: chứng từ → kho theo ID → cây tổ chức → dòng tồn theo ID (`DECISIONS.md`).
 
 | Thứ | Ở module này |
 | --- | --- |

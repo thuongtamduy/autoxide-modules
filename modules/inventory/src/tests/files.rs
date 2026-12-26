@@ -221,6 +221,13 @@ async fn nham_lo_khi_dang_giu_het() {
             assert_eq!(answer, (2, vec![]));
             assert_eq!(numbers(&app, &house, &milk).await, (10, 15, -5));
         }
+        // Mất thật: bị từ chối, rồi nhập lại đúng dòng đó với `take_held`.
+        let row = |more: &str| format!("warehouse,sku,lot,counted,take_held\nK1,SUA,A,4,{more}\n");
+        let answer = import(&app, "ada", "inventory.stock_count", &row(""), false).await;
+        assert_eq!(answer, (0, vec!["2 - inventory.held_for_orders".to_owned()]));
+        assert_eq!(import(&app, "ada", "inventory.stock_count", &row("yes"), false).await, (1, vec![]));
+        assert_eq!(numbers(&app, &house, &milk).await, (9, 15, -6));
+        post(&app, lot_receipt(&house, &milk, 1, "A", "2099-01-01")).await;
         let own = id(&ok(&app, "ada", "POST", "/counts", Some(json!({"warehouse_id": house}))).await);
         let line = |lot: &str, counted: i64| json!({"variant_id": milk, "counted": counted, "lot": {"code": lot}});
         let lines = |a: i64, b: i64| Some(json!({"lines": [line("A", a), line("B", b)]}));

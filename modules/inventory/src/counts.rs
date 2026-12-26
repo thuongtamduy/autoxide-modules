@@ -27,7 +27,7 @@ use crate::movements::{
     check_lot, incoming, movement, reason,
 };
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ};
-use crate::service::{InventoryService, UNIT, house_for, next_version, unchanged};
+use crate::service::{InventoryService, UNIT, house_for, next_version, share_houses, unchanged};
 
 /// Số dòng nhiều nhất của một phiếu: chốt cả phiếu trong một transaction.
 pub(crate) const COUNT_LINES_MAX: i64 = 1000;
@@ -490,6 +490,7 @@ impl InventoryService {
     ) -> Result<Count, Error> {
         let find = transaction.find::<Count>().filter(Count::ID.eq(id));
         let row = find.for_update().one().await?.ok_or_else(|| count_not_found(id))?;
+        share_houses(transaction, [row.warehouse_id]).await?;
         let hidden = || count_not_found(id);
         UNIT.require_write_at(principal, transaction, &INVENTORY_ADJUST, row.org_id, hidden)
             .await?;

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use autoxide_kernel::db::{Cond, Queries as _, TenantKey, TenantTx, sum};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Change;
-use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
+use autoxide_kernel::tenancy::{OrgTree, TenantContext};
 use autoxide_kernel::time::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
@@ -139,25 +139,6 @@ fn allocate(
     Ok(parts)
 }
 
-/// Nút đang bị khoá mà `parts` định lấy hàng ở kho của nó, nếu có. Khoá các nút kia tới hết transaction.
-async fn frozen_unit(
-    transaction: &TenantTx,
-    tenant: &TenantContext,
-    houses: &[Warehouse],
-    parts: &[(Slot, i64)],
-) -> Result<Option<Uuid>, Error> {
-    let used = |house: &&Warehouse| parts.iter().any(|(slot, _)| slot.warehouse_id == house.id);
-    let units: BTreeSet<Uuid> = houses.iter().filter(used).map(|house| house.org_id).collect();
-    for unit in units {
-        match OrgTree::ensure_writable(transaction, tenant.id(), OrgId::from_uuid(unit)).await {
-            Ok(()) => {}
-            Err(error) if error.code() == "org_frozen" => return Ok(Some(unit)),
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(None)
-}
-
 /// Các dòng của một lần giữ, theo ID.
 pub(crate) async fn lines_of(
     transaction: &TenantTx,
@@ -269,16 +250,9 @@ impl InventoryService {
         let missing = Missing::CreateForBackorder;
         let mut book =
             Book::open(transaction, tenant, &self.outbox, who, &houses, &variants, missing).await?;
-        let parts = loop {
-            let parts = match allocate(&book, &houses, &needs.stocked, request.split) {
-                Ok(parts) => parts,
-                Err(short) => return Ok(short),
-            };
-            let Some(frozen) = frozen_unit(transaction, tenant, &houses, &parts).await? else {
-                break parts;
-            };
-            // Nút đó vừa bị khoá trong lúc chờ: như kho đã tắt, chọn lại ở các kho còn lại.
-            houses.retain(|house| house.org_id != frozen);
+        let parts = match allocate(&book, &houses, &needs.stocked, request.split) {
+            Ok(parts) => parts,
+            Err(short) => return Ok(short),
         };
         let paper = paper(kind::HOLD, reason::ORDER, row);
         let mut lines = Vec::new();

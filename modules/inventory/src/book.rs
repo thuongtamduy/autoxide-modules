@@ -481,7 +481,12 @@ impl<'a> Book<'a> {
     /// Những gì đã ghi từ lúc mở có chừa đủ hàng đang giữ cho đơn không. Xét MỘT lần cho cả phiếu, nên chuyển số từ lô này sang lô kia thì qua, dù
     /// viết theo thứ tự nào. Bỏ một lô đã hết hạn không làm giảm số bán được, nên không chạm vào hàng của đơn nào.
     pub(crate) fn spares_orders(&self) -> Result<(), Error> {
-        for (slot, shelf) in &self.shelves {
+        self.spares_orders_but(&BTreeSet::new())
+    }
+
+    /// Như [`spares_orders`](Self::spares_orders), trừ các dòng tồn `taken`: người ghi đã nói rõ hàng ở đó mất thật.
+    pub(crate) fn spares_orders_but(&self, taken: &BTreeSet<Slot>) -> Result<(), Error> {
+        for (slot, shelf) in self.shelves.iter().filter(|(slot, _)| !taken.contains(slot)) {
             let after = shelf.available(self.today);
             if after < 0 && after < shelf.before_available {
                 return Err(held_for_orders(slot.variant_id));

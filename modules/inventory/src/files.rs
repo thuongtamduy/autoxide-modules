@@ -31,7 +31,7 @@ use crate::errors::{refuse, text};
 use crate::goods::Goods;
 use crate::movements::{LotInput, MovementLine, REFERENCE_MAX, check_lot, check_quantity};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ};
-use crate::service::{InventoryService, UNIT, house_for};
+use crate::service::{InventoryService, UNIT, house_for, share_houses};
 use crate::stock::EntryFilter;
 
 const OPENING_COLUMNS: [ImportColumn; 9] = [
@@ -51,7 +51,7 @@ const OPENING_COLUMNS: [ImportColumn; 9] = [
     ImportColumn::text("reference", "Number of a document elsewhere.").max_length(100),
 ];
 
-const COUNT_COLUMNS: [ImportColumn; 9] = [
+const COUNT_COLUMNS: [ImportColumn; 10] = [
     ImportColumn::text("warehouse", "Code of the warehouse.").required().max_length(32),
     ImportColumn::text("sku", "SKU of the variant.").required().max_length(100),
     ImportColumn::text("lot", "Number of the lot, when the variant is tracked by lot.")
@@ -80,6 +80,11 @@ const COUNT_COLUMNS: [ImportColumn; 9] = [
         "counted",
         ColumnKind::Integer,
         "How many are really there. Empty: not counted, the row changes nothing.",
+    ),
+    ImportColumn::new(
+        "take_held",
+        ColumnKind::Boolean,
+        "`true`: write the row also when goods held for orders turn out to be missing; those orders will lack them. For a row refused with `inventory.held_for_orders`.",
     ),
     ImportColumn::text("reference", "Number of a document elsewhere.").max_length(100),
 ];
@@ -277,7 +282,9 @@ async fn lock_houses(
     slots: &BTreeSet<Slot>,
 ) -> Result<Vec<Warehouse>, Error> {
     let mut houses = Vec::new();
-    for id in slots.iter().map(|slot| slot.warehouse_id).collect::<BTreeSet<Uuid>>() {
+    let ids: BTreeSet<Uuid> = slots.iter().map(|slot| slot.warehouse_id).collect();
+    share_houses(transaction, ids.iter().copied()).await?;
+    for id in ids {
         houses.push(house_for(transaction, context.principal(), &INVENTORY_ADJUST, id).await?);
     }
     Ok(houses)
@@ -390,6 +397,7 @@ pub(crate) struct CountRow {
     line: Option<CountLineInput>,
     /// Số sổ lúc đếm, và số thứ tự sổ lúc đó.
     seen: Option<(i64, i64)>,
+    take_held: bool,
     reference: Option<String>,
 }
 
@@ -426,7 +434,8 @@ impl CountImport {
                 )
                 .await?;
         }
-        book.spares_orders()?;
+        let taken = rows.iter().filter(|row| row.take_held).map(|row| row.place.slot()).collect();
+        book.spares_orders_but(&taken)?;
         book.close().await
     }
 }
@@ -459,7 +468,13 @@ impl ImportHandler for CountImport {
         let place = self.0.place(context, row).await?;
         let variant_id = place.info.id;
         let line = counted.map(|counted| CountLineInput { variant_id, lot, counted });
-        let row = CountRow { place, line, seen: expected.zip(sequence), reference };
+        let row = CountRow {
+            place,
+            line,
+            seen: expected.zip(sequence),
+            take_held: row.boolean("take_held").unwrap_or(false),
+            reference,
+        };
         if context.dry_run() {
             let transaction = context.tenant().db().begin_write().await?;
             let tried = self.apply(context, &transaction, std::slice::from_ref(&row)).await;

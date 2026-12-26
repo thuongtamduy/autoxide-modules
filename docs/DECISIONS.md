@@ -2465,7 +2465,7 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để l�
 - **Một cửa ghi:** chỉ `book.rs` đổi được ba bảng này, luôn cùng lúc, cùng transaction. Không có lệnh sửa, xoá dòng sổ; ghi sai thì ghi dòng ngược lại. Ngoại lệ duy nhất: người làm xoá tài khoản thì dấu tên họ trên dòng sổ được bỏ (dữ liệu cá nhân), số không đổi. Không
   dùng trigger chặn ở database: core cần chép và xoá dòng khi tách, gộp, xoá khách.
 - **Bán được = có sẵn trong lô còn hạn − đang giữ.** Tính lúc hỏi, theo ngày Việt Nam, nên lô hết hạn lúc nửa đêm là thôi bán ngay, không chờ job.
-- **Khoá:** mọi lệnh khoá chứng từ (lần giữ, phiếu chuyển, phiếu kiểm), rồi các dòng tồn theo thứ tự ID (`FOR UPDATE` trên PostgreSQL; SQLite một transaction ghi đã giữ cả database), rồi mới đọc lô. Lúc ghi còn kiểm lại số thứ tự sổ, và cột có `CHECK … >= 0`: sai ở đâu thì
+- **Khoá:** mọi lệnh khoá chứng từ (lần giữ, phiếu chuyển, phiếu kiểm), rồi kho theo thứ tự ID, rồi các nút của cây tổ chức (kiểm quyền để ghi), rồi các dòng tồn theo thứ tự ID (`FOR UPDATE` trên PostgreSQL; SQLite một transaction ghi đã giữ cả database), rồi mới đọc lô. Lúc ghi còn kiểm lại số thứ tự sổ, và cột có `CHECK … >= 0`: sai ở đâu thì
   transaction hỏng, không có số âm.
 - **Dòng sổ:** `receipt`, `issue`, `adjustment`, `count`, `transfer_out`, `transfer_in`, `hold`, `release`, `sale`, `return`; mang lý do (mã), người làm và loại (người, agent, hệ thống), tham chiếu chứng từ ngoài (chữ tự do), ID chứng từ trong kho, đơn giá nhập nếu có. Đơn giá chỉ ghi lại cho `finance`,
   không tính gì; chỉ người có `inventory.costs.read` thấy.
@@ -2488,8 +2488,9 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để l�
 - **Kiểm kê:** chênh lệch = số đếm − số sổ LÚC ĐẾM dòng đó, cộng vào số hiện tại lúc chốt: bán hàng giữa lúc đếm và lúc chốt không làm sai. Nhưng lô đã được sửa số SAU lúc đếm (kiểm kê, điều chỉnh tay, tồn đầu kỳ, phiếu nhập / xuất với lý do mất, tìm thấy, ghi sai)
   thì dòng đó là 409 `inventory.corrected_since_counted`, phải đếm lại: không biết hai lần sửa có phải cùng một chỗ lệch hay không, đoán thì có thể trừ hai lần. File kiểm kê cũng vậy, nhờ cột `sequence` (số thứ tự sổ lúc
   xuất): nhập lại cùng file không trừ hai lần.
-  Hàng của đơn xét một lần cho cả phiếu (hay cả lượt ghi của file), nên hàng nằm nhầm lô sửa được. Riêng chạy thử file xét từng dòng: dòng bớt của một cặp nhầm lô có thể bị báo trước là chạm hàng của đơn; và khi file có dòng
-  hỏng, core ghi lại từng dòng một, dòng bớt đó có thể bị từ chối: nhập lại file là qua, vì dòng thêm đã ghi.
+  Hàng của đơn xét một lần cho cả phiếu, nên hàng nằm nhầm lô (dòng bớt, dòng thêm) sửa được dù mọi thứ đang giữ. Với file thì xét theo từng lượt ghi của core (200 dòng): hai dòng của một cặp nằm ở hai lượt, hay có dòng hỏng làm core ghi lại từng dòng,
+  thì dòng bớt có thể bị từ chối trong khi dòng thêm đã ghi, và số tồn thừa ra tới khi sửa nốt. Dòng bị từ chối có tên trong danh sách lỗi: nhập lại đúng dòng đó với `take_held` là `true`. Chạy thử cũng xét từng dòng nên báo thừa. Muốn chắc thì
+  dùng phiếu kiểm kê. Đã xin core cách khai nhóm dòng phải ghi cùng nhau (`CORE-REQUESTS.md`).
 - **Chuyển kho hai bước:** gửi là trừ ở kho đi; hàng nằm ở phiếu (đang đi đường) tới khi kho đến nhận. Nhận thiếu thì phần thiếu ghi ở phiếu, không vào kho nào. Huỷ là hàng về kho đi. "Đang tới" của một kho tính từ phiếu, không giữ số riêng.
   Gửi được tới kho mình thấy hay kho ở nút trên (cửa hàng trả hàng về kho tổng).
 
