@@ -262,7 +262,7 @@ impl From<LowerOrderPriceRequest> for Lowering {
 pub(crate) struct OrderHistoryResponse {
     id: Uuid,
     /// `placed`, `confirmed`, `preparing`, `shipped`, `delivered`, `completed`, `cancelled`, `edited`, `stock_short`, `payment`, `refund`,
-    /// `return_requested`, `return_answered` or `return_received`.
+    /// `payment_reversed`, `return_requested`, `return_answered` or `return_received`.
     action: String,
     /// Status before; empty: the order was just placed.
     status_before: String,

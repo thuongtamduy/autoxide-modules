@@ -21,8 +21,8 @@ use crate::http::returns::{
 use crate::http::views::{OrderStateResponse, PaymentResponse, ReturnResponse};
 use crate::lifecycle::Carrier;
 use crate::permissions::{
-    ORDERS_CANCEL, ORDERS_FULFIL, ORDERS_PAYMENTS_WRITE, ORDERS_READ, ORDERS_REFUND,
-    ORDERS_RETURNS_MANAGE, ORDERS_WRITE,
+    ORDERS_CANCEL, ORDERS_FULFIL, ORDERS_PAYMENTS_REVERSE, ORDERS_PAYMENTS_WRITE, ORDERS_READ,
+    ORDERS_REFUND, ORDERS_RETURNS_MANAGE, ORDERS_WRITE,
 };
 use crate::service::{OrderService, Right, Who};
 
@@ -91,6 +91,18 @@ pub(crate) struct RecordPaymentInput {
     id: Uuid,
     #[schema(inline)]
     payment: RecordPaymentRequest,
+}
+
+/// A payment or refund that was recorded by mistake.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReversePaymentInput {
+    /// Id of the order.
+    id: Uuid,
+    /// Id of the payment or refund.
+    payment_id: Uuid,
+    /// What was wrong. 1 to 500 characters; only staff sees it.
+    note: String,
 }
 
 /// Money to give back.
@@ -319,6 +331,7 @@ pub(super) fn steps(service: &Arc<OrderService>) -> Vec<Tool> {
 
 pub(super) fn money(service: &Arc<OrderService>) -> Vec<Tool> {
     let (record, refund, settle) = (service.clone(), service.clone(), service.clone());
+    let reverse = service.clone();
     vec![
         Tool::new(
             "record_payment",
@@ -337,6 +350,26 @@ pub(super) fn money(service: &Arc<OrderService>) -> Vec<Tool> {
         )
         .requires(ORDERS_PAYMENTS_WRITE)
         .idempotent(),
+        Tool::new(
+            "reverse_payment",
+            "Take back a payment or refund that was recorded by hand by mistake: it stays visible and no longer counts. An agent needs a person to approve it.",
+            move |tenant: TenantContext, principal: Principal, input: ReversePaymentInput| {
+                let service = reverse.clone();
+                async move {
+                    let who = Who::staff(&principal);
+                    let right = Right::Staff(&principal, &ORDERS_PAYMENTS_REVERSE);
+                    let ReversePaymentInput { id, payment_id, note } = input;
+                    let row = service
+                        .reverse_payment(&tenant, &who, right, id, payment_id, &note)
+                        .await?;
+                    Ok::<PaymentResponse, Error>((&row).into())
+                }
+            },
+        )
+        .requires(ORDERS_PAYMENTS_REVERSE)
+        .destructive()
+        .idempotent()
+        .requires_approval_for_agent(),
         Tool::new(
             "refund_order",
             "Give money of an order back: at most `refund_due_minor`. The same `key` again gives nothing more back. An agent needs a person to \

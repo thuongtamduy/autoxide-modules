@@ -20,6 +20,7 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | `lines.<n>.quantity` | `range` | More is returned than was delivered and not returned yet. |
 | `discount` | `invalid`, `required` | Neither `amount_minor` nor `percent`, or a wrong one. |
 | `discount_codes` | `length` | Too many codes, or one that is too long. |
+| `note` | `required` | A reversal needs its reason. |
 | `reference` | `required` | A bank transfer needs the number of its transaction. |
 | `delivered_at` | `future`, `before_shipping` | Later than now; before the goods were handed to the carrier. |
 | `until` | `range` | Not in the next 90 days. |
@@ -61,8 +62,10 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="orders.return_open"></a>`orders.return_open` | 409 | A return still waits. | Answer it, or receive its goods. |
 | <a id="orders.nothing_to_deliver"></a>`orders.nothing_to_deliver` | 409 | The order is fetched at the shop, or has nothing to deliver. | There is no address to correct. |
 | <a id="orders.other_province"></a>`orders.other_province` | 409 | The delivery fee was worked out for another province. | Cancel the order and place a new one. |
-| <a id="orders.more_than_due"></a>`orders.more_than_due` | 409 | More money than the buyer agreed to pay, what was already paid counted; the message says how much can still be recorded. | Record that much; give the rest back to the buyer. |
+| <a id="orders.more_than_due"></a>`orders.more_than_due` | 409 | More money than the buyer agreed to pay, what was already paid counted, and more than the order still owes; the message says how much can still be recorded. | Record that much; give the rest back to the buyer. |
 | <a id="orders.more_than_refundable"></a>`orders.more_than_refundable` | 409 | More than the shop owes the buyer now, or more than that payment had left; the message says the most. | Cancel the order or receive the returned goods first. |
+| <a id="orders.payment_not_reversible"></a>`orders.payment_not_reversible` | 409 | Only an entry staff made by hand can be reversed, and not one a payment gateway confirmed. | What a gateway reported is corrected at the payment partner. |
+| <a id="orders.payment_given_back"></a>`orders.payment_given_back` | 409 | The money of this payment was given back, at least in part. | Reverse that refund first, if it was a mistake too. |
 | <a id="orders.payment_conflict"></a>`orders.payment_conflict` | 409 | The key or the transaction number already recorded something else: another amount, way to pay or number; or the refund already has another outcome. | Look at the payments of the order before you use a new key. |
 | <a id="orders.gateway_not_offered"></a>`orders.gateway_not_offered` | 409 | No payment gateway of this name, or not for this shop or order. | Offer the `payment_methods` of the quote. |
 | <a id="orders.return_too_late"></a>`orders.return_too_late` | 409 | The time to return for this reason is over, or the shop does not take goods back for it. | `return_windows` of the order says what is possible. |

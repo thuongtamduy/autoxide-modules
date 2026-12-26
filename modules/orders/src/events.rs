@@ -126,7 +126,7 @@ pub(crate) struct PaymentSnapshot {
     pub id: Uuid,
     pub org_id: Uuid,
     pub order_id: Uuid,
-    /// `payment` or `refund`.
+    /// `payment`, `refund` or `reversal`: the payment or refund `payment_id` was a mistake and does not count.
     pub kind: String,
     /// `cod`, `bank_transfer` or the name of a payment gateway.
     pub method: String,
@@ -135,6 +135,8 @@ pub(crate) struct PaymentSnapshot {
     /// Never negative; `kind` says which way the money went.
     pub amount_minor: i64,
     pub currency: String,
+    /// For a refund: the payment it comes from, when known. For a reversal: what it takes back.
+    pub payment_id: Option<Uuid>,
     /// For a refund: the return it is for.
     pub return_id: Option<Uuid>,
 }
@@ -150,6 +152,7 @@ impl PaymentSnapshot {
             status: row.status.clone(),
             amount_minor: row.amount_minor,
             currency: row.currency.clone(),
+            payment_id: row.payment_id,
             return_id: row.return_id,
         }
     }

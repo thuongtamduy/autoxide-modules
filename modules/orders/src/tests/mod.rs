@@ -25,6 +25,7 @@ mod random;
 mod recovery;
 mod relocation;
 mod returns;
+mod reversals;
 mod review;
 mod review2;
 mod review3;
@@ -67,7 +68,7 @@ use crate::entity::{
 };
 
 /// Mọi quyền của module.
-const ALL: [&str; 11] = [
+const ALL: [&str; 12] = [
     "orders.read",
     "orders.write",
     "orders.fulfil",
@@ -75,6 +76,7 @@ const ALL: [&str; 11] = [
     "orders.cancel",
     "orders.discount",
     "orders.payments.write",
+    "orders.payments.reverse",
     "orders.refund",
     "orders.returns.manage",
     "orders.export",
@@ -506,7 +508,15 @@ async fn audit_tenant(app: &TestApp, tenant: &TenantContext) -> usize {
 
         let find = read.find::<Payment>().filter(Payment::ORDER_ID.eq(order.id));
         let payments = find.all().await.unwrap();
-        let of = |kind: &'static str| payments.iter().filter(move |row| row.kind == kind);
+        let undone: Vec<Uuid> = payments
+            .iter()
+            .filter(|row| row.kind == payment_kind::REVERSAL)
+            .map(|row| row.payment_id.unwrap())
+            .collect();
+        let undone = &undone;
+        let of = |kind: &'static str| {
+            payments.iter().filter(move |row| row.kind == kind && !undone.contains(&row.id))
+        };
         let paid = of(payment_kind::PAYMENT).filter(|row| row.status == payment_state::SUCCEEDED);
         assert_eq!(paid.map(|row| row.amount_minor).sum::<i64>(), order.paid_minor, "{place}");
         let back = of(payment_kind::REFUND).filter(|row| row.status != payment_state::FAILED);

@@ -53,6 +53,14 @@ pub(crate) fn goods_not_held() -> Error {
     )
 }
 
+/// Chỉ đảo được dòng người ghi tay, và cổng chưa xác nhận.
+pub(crate) fn not_reversible() -> Error {
+    Error::conflict(
+        "orders.payment_not_reversible",
+        "Only a payment or refund that staff recorded by hand can be reversed, and not one that a payment gateway confirmed.",
+    )
+}
+
 pub(crate) fn not_paid() -> Error {
     Error::conflict("orders.not_paid", "The buyer has not paid all of this order yet.")
 }

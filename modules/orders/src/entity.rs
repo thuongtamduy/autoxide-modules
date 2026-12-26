@@ -88,6 +88,8 @@ choices! {
     payment_kind {
         PAYMENT = "payment",
         REFUND = "refund",
+        // Bút toán đảo: dòng `payment_id` ghi tay nhầm, từ nay không tính nữa. Dòng cũ giữ nguyên.
+        REVERSAL = "reversal",
     }
 }
 
@@ -378,7 +380,7 @@ pub(crate) struct Payment {
     pub dedupe_space: Uuid,
     /// Khoá người ghi tay chọn (`<ID đơn>:<khoá>`), cũng duy nhất: cùng khoá mà gõ lại số giao dịch khác thì không ghi lần hai.
     pub request_key: Option<String>,
-    /// Khoản hoàn: của lần trả tiền nào (cổng thanh toán cần), và vì lần trả hàng nào.
+    /// Bút toán đảo: đảo dòng nào. Khoản hoàn: của lần trả tiền nào (cổng thanh toán cần), và vì lần trả hàng nào.
     pub payment_id: Option<Uuid>,
     pub return_id: Option<Uuid>,
     pub note: Option<String>,
@@ -390,7 +392,7 @@ pub(crate) struct Payment {
     pub settled_by_hand: bool,
     /// Khoản hoàn: cửa hàng nợ tiền này từ lúc nào, để hạn phải hoàn không chạy lại nếu khoản này rốt cuộc không đi.
     pub owed_since: Option<Timestamp>,
-    /// Khoản hoàn qua cổng: dòng ghi tay đã tính chính lần chuyển này, nên khoản này không tính lần nữa.
+    /// Khoản qua cổng: dòng ghi tay đã tính chính lần chuyển này, nên khoản này không tính lần nữa. Dòng ghi tay đó không đảo được: cổng đã xác nhận nó.
     pub recorded_as: Option<Uuid>,
     pub updated_at: Timestamp,
 }

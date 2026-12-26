@@ -25,6 +25,7 @@ pub(crate) enum Action {
     StockShort,
     PaymentRecorded,
     RefundRecorded,
+    PaymentReversed,
     ReturnRequested,
     ReturnAnswered,
     ReturnReceived,
@@ -44,6 +45,7 @@ impl Action {
             Action::StockShort => "stock_short",
             Action::PaymentRecorded => "payment",
             Action::RefundRecorded => "refund",
+            Action::PaymentReversed => "payment_reversed",
             Action::ReturnRequested => "return_requested",
             Action::ReturnAnswered => "return_answered",
             Action::ReturnReceived => "return_received",
@@ -126,6 +128,7 @@ impl OrderService {
             }
             Action::PaymentRecorded
             | Action::RefundRecorded
+            | Action::PaymentReversed
             | Action::ReturnRequested
             | Action::ReturnAnswered
             | Action::ReturnReceived => Ok(()),

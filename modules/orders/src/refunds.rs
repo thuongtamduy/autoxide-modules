@@ -15,7 +15,7 @@ use crate::errors::{payment_not_found, return_not_found};
 use crate::history::Action;
 use crate::lifecycle::next;
 use crate::payments::{
-    BY_HAND, NOTE_MAX, REFERENCE_MAX, amount, by_dedupe, by_reference, conflict, same,
+    BY_HAND, NOTE_MAX, REFERENCE_MAX, amount, by_dedupe, by_reference, conflict, reversed, same,
     same_reference,
 };
 use crate::service::{OrderService, Right, Who, lock_order, next_version, save};
@@ -97,7 +97,8 @@ impl OrderService {
                 };
                 let same_target =
                     known.payment_id == input.payment_id && known.return_id == input.return_id;
-                if !same_way || !same_target {
+                let undone = reversed(&transaction, id).await?;
+                if !same_way || !same_target || undone.contains(&known.id) {
                     return Err(conflict());
                 }
                 return same(known, id, payment_kind::REFUND, input.amount_minor);
@@ -180,8 +181,10 @@ impl OrderService {
     ) -> Result<Payment, Error> {
         let find = transaction.find::<Payment>().filter(Payment::ORDER_ID.eq(order));
         let rows = find.order_asc(Payment::ID).all().await?;
+        let undone = reversed(transaction, order).await?;
         let source = rows.iter().find(|row| {
             row.id == payment
+                && !undone.contains(&row.id)
                 && row.kind == payment_kind::PAYMENT
                 && row.status == payment_state::SUCCEEDED
         });
@@ -197,6 +200,7 @@ impl OrderService {
             row.payment_id == Some(payment)
                 && row.kind == payment_kind::REFUND
                 && row.status != payment_state::FAILED
+                && !undone.contains(&row.id)
         });
         let back = totals::add(currency, back.map(|row| row.amount_minor))?;
         let left = totals::less(currency, source.amount_minor, back)?;
@@ -339,6 +343,7 @@ impl OrderService {
                 return Ok(before);
             }
             let refunds = refunds_of(&transaction, order.id).await?;
+            let undone = reversed(&transaction, order.id).await?;
             // Dòng ghi tay của chính lần chuyển này. Một khoản hoàn là một lần tiền đi, và một dòng ghi tay chỉ thay cho một khoản: nối thẳng bằng `recorded_as`, không đoán lại
             // từ số giao dịch, vì có cổng dùng một số cho nhiều khoản và báo lại tin cũ.
             let mut entered = None;
@@ -349,6 +354,7 @@ impl OrderService {
                 }
                 let twins = refunds.iter().filter(|row| {
                     row.id != before.id
+                        && !undone.contains(&row.id)
                         && row.status == payment_state::SUCCEEDED
                         && reference.is_some()
                         && same_reference(row.reference.as_deref(), reference.as_deref())

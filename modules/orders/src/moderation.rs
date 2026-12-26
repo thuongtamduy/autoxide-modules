@@ -104,6 +104,7 @@ const FIELDS: &[Field] = &[
             "RefundOrderRequest.note",
             "RejectReturnRequest.answer",
             "SettleRefundRequest.note",
+            "ReversePaymentRequest.note",
             "RequestGuestReturnRequest.note",
             "RequestReturnRequest.note",
             "ShipOrderRequest.carrier",

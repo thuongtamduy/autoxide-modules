@@ -40,6 +40,13 @@ pub(crate) const ORDERS_PAYMENTS_WRITE: ScopedPermission = ScopedPermission::new
 )
 .with_risk(Risk::Money);
 
+/// Tách khỏi `orders.payments.write`: người ghi tiền không tự xoá dấu tiền mình đã ghi.
+pub(crate) const ORDERS_PAYMENTS_REVERSE: ScopedPermission = ScopedPermission::new(
+    "orders.payments.reverse",
+    "Reverse a payment or refund that was recorded by hand by mistake; the wrong entry stays visible.",
+)
+.with_risk(Risk::Money);
+
 /// Tách khỏi việc ghi tiền vào: một người vừa ghi thu vừa ghi hoàn thì không ai kiểm được.
 pub(crate) const ORDERS_REFUND: ScopedPermission =
     ScopedPermission::new("orders.refund", "Give money of an order back to its buyer.")
@@ -71,6 +78,7 @@ pub(crate) fn all() -> Vec<Permission> {
         ORDERS_CANCEL,
         ORDERS_DISCOUNT,
         ORDERS_PAYMENTS_WRITE,
+        ORDERS_PAYMENTS_REVERSE,
         ORDERS_REFUND,
         ORDERS_RETURNS_MANAGE,
         ORDERS_EXPORT,

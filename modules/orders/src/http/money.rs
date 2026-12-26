@@ -13,12 +13,12 @@ use uuid::Uuid;
 
 use super::views::PaymentResponse;
 use crate::payments::Received;
-use crate::permissions::{ORDERS_PAYMENTS_WRITE, ORDERS_REFUND};
+use crate::permissions::{ORDERS_PAYMENTS_REVERSE, ORDERS_PAYMENTS_WRITE, ORDERS_REFUND};
 use crate::refunds::{GivenBack, Settled};
 use crate::service::{OrderService, Right, Who};
 
 pub(super) fn routes(service: Arc<OrderService>) -> Routes {
-    routes![record_payment, refund_order, settle_refund].with_state(service)
+    routes![record_payment, reverse_payment, refund_order, settle_refund].with_state(service)
 }
 
 /// Money that arrived. Never write card data anywhere here.
@@ -47,6 +47,15 @@ impl From<RecordPaymentRequest> for Received {
         let RecordPaymentRequest { key, method, amount_minor, reference, note } = input;
         Received { key, method, amount_minor, reference, note }
     }
+}
+
+/// A payment or refund that was recorded by mistake.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReversePaymentRequest {
+    /// What was wrong. 1 to 500 characters; only staff sees it.
+    #[schema(example = "138.000 typed instead of 13.800")]
+    pub(crate) note: String,
 }
 
 /// Money to give back.
@@ -133,6 +142,42 @@ async fn record_payment(
     let who = Who::staff(&principal);
     let right = Right::Staff(&principal, &ORDERS_PAYMENTS_WRITE);
     let row = service.receive_money(&tenant, &who, right, id, &input.into()).await?;
+    Ok(Data { data: (&row).into() })
+}
+
+/// Reverse a payment recorded by mistake.
+///
+/// Requires `orders.payments.reverse` at the unit that sells. For a payment or refund that staff recorded by hand with a wrong amount, or twice. The
+/// wrong entry stays, a `reversal` is added, and both no longer count; then record the right one, with a new `key` and the same `reference` if you
+/// like. An order that is no longer paid waits for its money again (`expires_at`). Again: nothing more happens.
+#[endpoint(
+    post,
+    path = "/{id}/payments/{payment_id}/reverse",
+    permission = "orders.payments.reverse",
+    approval = "agent",
+    params(
+        ("id" = Uuid, Path, description = "Id of the order."),
+        ("payment_id" = Uuid, Path, description = "Id of the payment or refund."),
+    ),
+    request_body = ReversePaymentRequest,
+    responses(
+        (status = 200, description = "The reversal.", body = Data<PaymentResponse>),
+        (status = 404, description = "No order (`orders.order_not_found`) or payment (`orders.payment_not_found`) with this id.", body = Problem),
+        (status = 409, description = "Not recorded by hand, or a gateway confirmed it (`orders.payment_not_reversible`); the money was given back since (`orders.payment_given_back`); or the goods are leaving right now (`orders.being_shipped`).", body = Problem),
+        (status = 422, description = "A value is missing or invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn reverse_payment(
+    State(service): State<Arc<OrderService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path((id, payment_id)): Path<(Uuid, Uuid)>,
+    ValidJson(input): ValidJson<ReversePaymentRequest>,
+) -> Result<Data<PaymentResponse>, Error> {
+    principal.may_attempt(&ORDERS_PAYMENTS_REVERSE)?;
+    let who = Who::staff(&principal);
+    let right = Right::Staff(&principal, &ORDERS_PAYMENTS_REVERSE);
+    let row = service.reverse_payment(&tenant, &who, right, id, payment_id, &input.note).await?;
     Ok(Data { data: (&row).into() })
 }
 

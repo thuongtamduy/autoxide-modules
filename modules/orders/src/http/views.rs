@@ -287,7 +287,8 @@ fn buyer(order: &Order) -> OrderBuyerResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, Schema)]
 pub(crate) struct PaymentResponse {
     pub(crate) id: Uuid,
-    /// `payment` or `refund`.
+    /// `payment`, `refund` or `reversal`. A reversal takes back the payment or refund `payment_id`, which was recorded by mistake: that one stays in
+    /// the list and does not count.
     kind: String,
     /// `cod` (cash), `bank_transfer` or the name of a payment gateway.
     #[schema(example = "bank_transfer")]
@@ -299,7 +300,7 @@ pub(crate) struct PaymentResponse {
     currency: String,
     /// Number of the transaction at the bank or the payment partner.
     reference: Option<String>,
-    /// For a refund: the payment and the return it belongs to.
+    /// For a refund: the payment and the return it belongs to. For a reversal: what it takes back.
     payment_id: Option<Uuid>,
     return_id: Option<Uuid>,
     /// Written by staff.
@@ -696,7 +697,17 @@ pub(crate) fn my_view(view: OrderView, steps: Vec<History>) -> Result<MyOrderRes
     let transfer = order.payment_method == crate::entity::method::BANK_TRANSFER
         && order.status != crate::entity::status::CANCELLED
         && balance::of(&order)?.due > 0;
-    let shown = |row: &&Payment| row.kind == payment_kind::PAYMENT || row.status != "failed";
+    // Dòng ghi nhầm và bút toán đảo của nó là việc nội bộ của cửa hàng: người mua chỉ thấy tiền thật.
+    let undone: Vec<Uuid> = view
+        .payments
+        .iter()
+        .filter(|row| row.kind == payment_kind::REVERSAL)
+        .flat_map(|row| [Some(row.id), row.payment_id])
+        .flatten()
+        .collect();
+    let shown = |row: &&Payment| {
+        !undone.contains(&row.id) && (row.kind == payment_kind::PAYMENT || row.status != "failed")
+    };
     let payments = view.payments.iter().filter(shown).map(|row| MyPaymentResponse {
         kind: row.kind.clone(),
         method: row.method.clone(),

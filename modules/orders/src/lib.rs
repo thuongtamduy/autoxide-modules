@@ -38,6 +38,7 @@ mod read;
 mod refunds;
 mod relocation;
 mod returns;
+mod reversals;
 mod service;
 mod settings;
 mod shipping;

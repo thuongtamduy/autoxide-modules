@@ -4,6 +4,8 @@
 //! Mọi thay đổi số tiền xảy ra khi đang khoá dòng đơn, nên hai lệnh cùng lúc không cộng sót hay hoàn quá. Chống ghi hai lần bằng `Payment::dedupe`, duy nhất trong khách:
 //! cùng mã giao dịch thì là cùng một lần trả tiền.
 
+use std::collections::HashSet;
+
 use autoxide_kernel::db::{Queries as _, TenantTx, is_unique_violation};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Change;
@@ -90,8 +92,17 @@ pub(crate) async fn by_reference(
         .filter(Payment::STATUS.eq(payment_state::SUCCEEDED.to_owned()))
         .filter(Payment::REFERENCE.is_not_null());
     let rows = find.order_asc(Payment::ID).all().await?;
-    let wanted = Some(reference);
-    Ok(rows.into_iter().find(|row| same_reference(row.reference.as_deref(), wanted)))
+    let (wanted, undone) = (Some(reference), reversed(transaction, order).await?);
+    Ok(rows
+        .into_iter()
+        .find(|row| !undone.contains(&row.id) && same_reference(row.reference.as_deref(), wanted)))
+}
+
+/// Dòng tiền của đơn đã bị đảo (`reversals.rs`): còn trong sổ nhưng không tính nữa.
+pub(crate) async fn reversed(transaction: &TenantTx, order: Uuid) -> Result<HashSet<Uuid>, Error> {
+    let find = transaction.find::<Payment>().filter(Payment::ORDER_ID.eq(order));
+    let rows = find.filter(Payment::KIND.eq(payment_kind::REVERSAL.to_owned())).all().await?;
+    Ok(rows.into_iter().filter_map(|row| row.payment_id).collect())
 }
 
 impl OrderService {
@@ -226,13 +237,15 @@ impl OrderService {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_order(&transaction, id).await?;
             right.check(&transaction, &before).await?;
+            let undone = reversed(&transaction, id).await?;
             let find = transaction.find::<Payment>();
             let find = find.filter(Payment::REQUEST_KEY.eq(Some(request_key.clone())));
             if let Some(known) = find.one().await? {
                 let kind = payment_kind::PAYMENT;
                 // Cùng khoá thì phải là đúng lệnh đó: đổi số giao dịch hay cách trả là một khoản khác.
                 let same_number = same_reference(known.reference.as_deref(), reference.as_deref());
-                if !same_number || known.method != *method {
+                // Khoản đã đảo thì khoá của nó hết dùng: trả lời "đã ghi" là nói sai.
+                if !same_number || known.method != *method || undone.contains(&known.id) {
                     return Err(conflict());
                 }
                 return Ok((same(known, id, kind, input.amount_minor)?, before));
@@ -247,7 +260,9 @@ impl OrderService {
             // hay đã chuyển đủ trước khi cửa hàng giảm giá.
             // Phần không thuộc về cửa hàng thành tiền phải hoàn.
             let currency = balance::currency(&before)?;
-            let most = totals::less(currency, before.agreed_minor, before.paid_minor)?.max(0);
+            // Không bao giờ thấp hơn số còn nợ: đã hoàn phần trả dư rồi mới đảo một khoản thu ghi nhầm thì tổng đã thu cao mà đơn vẫn thiếu tiền.
+            let due = balance::of(&before)?.due;
+            let most = totals::less(currency, before.agreed_minor, before.paid_minor)?.max(due);
             if input.amount_minor > most {
                 return Err(Error::conflict(
                     "orders.more_than_due",
@@ -259,7 +274,11 @@ impl OrderService {
                 Self::payment_row(&before, who, payment_kind::PAYMENT, method, input.amount_minor);
             row.status = payment_state::SUCCEEDED.to_owned();
             row.reference.clone_from(reference);
-            row.dedupe = Some(dedupe.clone());
+            // Số giao dịch của một dòng đã đảo thì ghi lại được, bằng một dòng mới.
+            row.dedupe = Some(match undone.len() {
+                0 => dedupe.clone(),
+                count => format!("{dedupe}:{count}"),
+            });
             row.request_key = Some(request_key.clone());
             row.note.clone_from(note);
             row.settled_at = Some(row.created_at);
@@ -386,10 +405,11 @@ impl OrderService {
             let kind = payment_kind::PAYMENT;
             let entered = by_reference(&transaction, order.id, kind, reference).await?;
             if let Some(entered) = entered.filter(|row| BY_HAND.contains(&row.method.as_str())) {
-                same(entered, order.id, kind, paid)?;
+                let entered = same(entered, order.id, kind, paid)?;
                 if before.status == payment_state::PENDING {
                     let after = Payment {
                         status: payment_state::CANCELLED.to_owned(),
+                        recorded_as: Some(entered.id),
                         updated_at: next_version(before.updated_at),
                         ..before.clone()
                     };

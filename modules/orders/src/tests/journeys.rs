@@ -213,6 +213,15 @@ fn choose(dice: &mut Dice, row: &Row, now: Timestamp) -> Act {
                 ),
             }
         }
+        25 => {
+            // Ghi nhầm: đảo một dòng bất kỳ, kể cả dòng không đảo được.
+            let pick = dice.roll(i64::try_from(payments.len().max(1)).unwrap());
+            let Some(row) = payments.get(usize::try_from(pick).unwrap()) else {
+                return Act::Jobs;
+            };
+            let what = format!("payments/{}/reverse", row.id);
+            Act::Http("boss", uri(&what), Some(json!({"note": "nhầm"})))
+        }
         _ => Act::Jobs,
     }
 }
@@ -328,6 +337,8 @@ async fn check(
         let owed =
             if order.status == "cancelled" { 0 } else { order.total_minor - order.returned_minor };
         let left = order.paid_minor - order.refunded_minor - owed;
+        // Đảo một khoản đã thu sau khi hàng đi: sổ nói đúng là còn nợ.
+        let corrected = payments.iter().any(|row| row.kind == "reversal");
         assert_eq!(
             order.refund_since.is_some(),
             left > 0 || order.refunding_minor > 0,
@@ -339,17 +350,32 @@ async fn check(
             && order.payment_method != "cod"
             && ["preparing", "shipped", "delivered", "completed"].contains(&order.status.as_str())
         {
-            assert!(left >= 0, "đơn trả trước đang làm mà còn nợ {left}\n{}", tail());
+            assert!(left >= 0 || corrected, "đơn trả trước đang làm mà còn nợ {left}\n{}", tail());
         }
         // Đóng rồi thì chỉ còn nợ khi hàng trả về sau lúc đóng.
-        assert!(order.status != "completed" || left >= 0, "đóng mà còn nợ\n{}", tail());
+        assert!(
+            order.status != "completed" || left >= 0 || corrected,
+            "đóng mà còn nợ\n{}",
+            tail()
+        );
+        let undone: Vec<Uuid> = payments
+            .iter()
+            .filter(|row| row.kind == "reversal")
+            .map(|row| row.payment_id.unwrap())
+            .collect();
         for source in payments.iter().filter(|row| row.kind == "payment") {
             let back: i64 = payments
                 .iter()
-                .filter(|row| row.payment_id == Some(source.id) && row.status != "failed")
+                .filter(|row| {
+                    row.payment_id == Some(source.id)
+                        && row.kind == "refund"
+                        && row.status != "failed"
+                        && !undone.contains(&row.id)
+                })
                 .map(|row| row.amount_minor)
                 .sum();
-            assert!(back <= source.amount_minor, "hoàn quá một lần trả\n{}", tail());
+            let most = if undone.contains(&source.id) { 0 } else { source.amount_minor };
+            assert!(back <= most, "hoàn quá một lần trả\n{}", tail());
         }
         if ["committed", "taken_back"].contains(&order.stock.as_str()) {
             for part in parts.iter().filter(|part| part.kind == "physical") {
