@@ -3,18 +3,25 @@
 use super::splitting::{boss, entered, row, stock_in, world};
 use super::*;
 
-async fn warehouse(app: &TestApp, who: &str, code: &str, at: OrgId) -> String {
+pub(super) async fn warehouse(app: &TestApp, who: &str, code: &str, at: OrgId) -> String {
     let body = json!({"code": code, "name": code, "org_id": at.as_uuid()});
     id(&ok(app, who, "POST", "/inventory/warehouses", Some(body)).await)
 }
 
-async fn moves(app: &TestApp, who: &str, house: &str, kind: &str, variant: &str, count: i64) {
+pub(super) async fn moves(
+    app: &TestApp,
+    who: &str,
+    house: &str,
+    kind: &str,
+    variant: &str,
+    count: i64,
+) {
     let reason = if kind == "receipt" { "purchase" } else { "damage" };
     let body = json!({"warehouse_id": house, "kind": kind, "reason": reason, "lines": [{"variant_id": variant, "quantity": count}]});
     ok(app, who, "POST", "/inventory/movements", Some(body)).await;
 }
 
-async fn all_holds(app: &TestApp, tenant: &TenantContext, order: &Value) -> Vec<String> {
+pub(super) async fn all_holds(app: &TestApp, tenant: &TenantContext, order: &Value) -> Vec<String> {
     let inventory = app.api::<dyn Inventory>().unwrap();
     let mut found = Vec::new();
     for attempt in 1..=4 {
@@ -29,7 +36,7 @@ async fn all_holds(app: &TestApp, tenant: &TenantContext, order: &Value) -> Vec<
 }
 
 /// Hàng chung của gốc (đang bán ở mọi nút): `at_branch` cái ở kho nhánh, `at_root` cái ở kho tổng. Trả (biến thể, kho tổng).
-async fn shared_goods(
+pub(super) async fn shared_goods(
     world: &super::splitting::World,
     at_branch: i64,
     at_root: i64,

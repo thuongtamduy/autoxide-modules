@@ -77,12 +77,10 @@ pub(crate) fn intend(order: &mut Order, what: &str) {
     order.stock_at = next_version(order.stock_at);
 }
 
-/// Có gì trong kho phải nhả khi đơn đóng không.
+/// Nhả hàng khi đơn đóng. Cả đơn đang thiếu: lần giữ cũ của nó có thể còn sống ở kho vừa gộp về.
 fn release(order: &mut Order) {
-    if ![stock::NONE, stock::SHORT].contains(&order.stock.as_str()) {
+    if order.stock != stock::NONE {
         intend(order, stock::TO_RELEASE);
-    } else if order.stock == stock::SHORT {
-        intend(order, stock::RELEASED);
     }
 }
 
@@ -209,9 +207,11 @@ impl OrderService {
         id: Uuid,
     ) -> Result<Order, Error> {
         let seen = self.placed_order(tenant, id).await?;
-        if seen.stock != stock::NONE
-            && let Err(error) = self.take_out(tenant, who, id).await
-        {
+        let taken =
+            if seen.stock == stock::NONE { Ok(seen) } else { self.take_out(tenant, who, id).await };
+        let took = taken.as_ref().ok().filter(|one| one.stock == stock::TO_COMMIT);
+        let took = took.map(|one| one.hold_attempt);
+        if let Err(error) = taken {
             let back = match error.code() {
                 // Hàng còn đang giữ cho đơn, chỉ là chưa về hay vừa bị mất. Lần giữ có thể vừa lập với hạn ngắn: job đối soát nới hạn cho nó.
                 "inventory.goods_not_here" => stock::TO_KEEP,
@@ -237,7 +237,11 @@ impl OrderService {
                 return Ok(before);
             }
             let ready = [status::CONFIRMED, status::PREPARING].contains(&before.status.as_str());
-            if !ready || ![stock::NONE, stock::TO_COMMIT].contains(&before.stock.as_str()) {
+            // Lệnh bấm cùng lúc thấy hàng chưa về nên đã lùi ý định, nhưng lệnh này đã trừ kho xong.
+            let ours = took == Some(before.hold_attempt)
+                && [stock::TO_KEEP, stock::HELD, stock::SHORT].contains(&before.stock.as_str());
+            if !ready || !(ours || [stock::NONE, stock::TO_COMMIT].contains(&before.stock.as_str()))
+            {
                 return Err(wrong_status(&before));
             }
             let mut after = next(&before);
@@ -245,7 +249,7 @@ impl OrderService {
             after.delivery_status = delivery_status::IN_TRANSIT.to_owned();
             after.shipped_at = Some(Timestamp::now());
             after.expires_at = None;
-            if before.stock == stock::TO_COMMIT {
+            if ours || before.stock == stock::TO_COMMIT {
                 // Lúc người ta bấm giao, không phải lúc job làm nốt sau khi máy chủ dừng giữa chừng: ngày giao thật không được trước mốc này.
                 after.shipped_at = Some(before.stock_at.min(Timestamp::now()));
                 intend(&mut after, stock::COMMITTED);

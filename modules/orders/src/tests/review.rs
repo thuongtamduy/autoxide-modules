@@ -335,6 +335,7 @@ async fn khoan_hoan_dung_sau_van_duoc_hoi_lai() {
                 created_at: now,
                 settled_at: None,
                 settled_by_hand: false,
+                owed_since: None,
                 updated_at: now,
             })
             .collect();

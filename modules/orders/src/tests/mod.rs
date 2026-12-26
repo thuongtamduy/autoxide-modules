@@ -32,6 +32,7 @@ mod review4;
 mod review5;
 mod review5_split;
 mod review5_stock;
+mod review6;
 mod settings;
 mod splitting;
 mod staff;

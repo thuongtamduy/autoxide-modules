@@ -388,6 +388,8 @@ pub(crate) struct Payment {
     pub settled_at: Option<Timestamp>,
     /// Kết quả do nhân viên ghi sau khi tra ở đối tác, không phải do cổng báo: cổng báo khác thì tin cổng.
     pub settled_by_hand: bool,
+    /// Khoản hoàn: cửa hàng nợ tiền này từ lúc nào, để hạn phải hoàn không chạy lại nếu khoản này rốt cuộc không đi.
+    pub owed_since: Option<Timestamp>,
     pub updated_at: Timestamp,
 }
 

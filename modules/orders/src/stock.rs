@@ -12,7 +12,7 @@ use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use autoxide_kernel::time::{Duration, Timestamp};
 use inventory::api::{
-    Held, Hold, HoldKey, HoldRequest, HoldStatus, Quantity, ReturnRequest, Shortage,
+    Held, Hold, HoldKey, HoldRequest, HoldStatus, Quantity, ReturnRequest, Shortage, StockQuery,
 };
 use uuid::Uuid;
 
@@ -55,14 +55,6 @@ fn quantities(goods: &BTreeMap<Uuid, i64>) -> Vec<Quantity> {
         .iter()
         .map(|(variant_id, quantity)| Quantity { variant_id: *variant_id, quantity: *quantity })
         .collect()
-}
-
-/// Lần giữ còn đủ hàng của đơn không. Giữ ở hai kho mà nhánh tách đi mang theo một kho thì mỗi bên chỉ còn phần của kho mình.
-fn covers(hold: &Hold, goods: &BTreeMap<Uuid, i64>) -> bool {
-    goods.iter().all(|(variant, wanted)| {
-        let lines = hold.lines.iter().filter(|line| line.variant_id == *variant);
-        lines.map(|line| line.quantity).sum::<i64>() >= *wanted
-    })
 }
 
 /// Lỗi 409 nêu từng biến thể thiếu.
@@ -141,13 +133,7 @@ impl OrderService {
     ) -> Result<Result<bool, Vec<Shortage>>, Error> {
         let goods = self.goods_of(tenant, order.id).await?;
         let lines = quantities(&goods);
-        // Lần giữ cũ của chính đơn này có thể còn sống ở kho vừa gộp về: nhả trước, không thì đơn giữ hai lần, hay tự chắn hàng của mình.
-        for old in (order.hold_attempt - OLD_HOLDS).max(1)..order.hold_attempt {
-            // Nhả hỏng thì kho tự nhả khi hết hạn; không để nó chặn cả đơn.
-            if let Err(error) = self.let_go(tenant, who, order.id, old).await {
-                tracing::warn!(code = error.code(), order = %order.id, "an old hold of an order is let go later");
-            }
-        }
+        self.let_go_old(tenant, who, order).await;
         let key = hold_id(order.id, order.hold_attempt);
         // Đơn không có hạn thì lần giữ mới bắt đầu bằng hạn ngắn (bước sau mới nới): đứt đúng lúc này, hay đơn vừa bị huỷ, thì hàng tự về.
         let no_end = || Timestamp::now() + SLACK;
@@ -157,7 +143,7 @@ impl OrderService {
         let mut held = self.inventory.hold(tenant, who.actor, request).await?;
         if let Held::Held(hold) = &held
             && hold.status == HoldStatus::Held
-            && !covers(hold, &goods)
+            && !self.covers(tenant, order.org_id, hold, goods).await?
         {
             // Chỉ còn một phần: nhả, rồi khoá này trả lời là đã đóng và bên gọi giữ lại bằng khoá mới.
             self.let_go(tenant, who, order.id, order.hold_attempt).await?;
@@ -188,7 +174,7 @@ impl OrderService {
                 stock::TO_KEEP => {
                     let until = held_until(order.expires_at);
                     match self.inventory.keep(tenant, who.actor, key, Some(until)).await {
-                        Ok(hold) if !covers(&hold, &self.goods_of(tenant, id).await?) => {
+                        Ok(hold) if !self.covers_order(tenant, &order, &hold).await? => {
                             self.let_go(tenant, who, id, attempt).await?;
                             self.stock_moved(tenant, &order, stock::TO_HOLD, attempt + 1).await?;
                         }
@@ -201,6 +187,12 @@ impl OrderService {
                         }
                         // Kho đã tự nhả trước khi đơn kịp gia hạn: giữ lại bằng khoá mới.
                         Err(error) if is_gone(&error) => {
+                            // Lần giữ đã TRỪ kho: một lệnh giao cùng lúc đã xuất hàng của đơn này. Làm nốt việc giao, không giữ thêm.
+                            let seen = self.inventory.find_hold(tenant, key).await?;
+                            if seen.is_some_and(|hold| hold.status == HoldStatus::Committed) {
+                                self.stock_moved(tenant, &order, stock::TO_COMMIT, attempt).await?;
+                                continue;
+                            }
                             self.stock_moved(tenant, &order, stock::TO_HOLD, attempt + 1).await?;
                         }
                         Err(error) => return Err(error),
@@ -223,8 +215,16 @@ impl OrderService {
                     Err(error) => return Err(error),
                 },
                 stock::TO_RELEASE => {
-                    self.let_go(tenant, who, id, attempt).await?;
-                    self.stock_moved(tenant, &order, stock::RELEASED, attempt).await?;
+                    self.let_go_old(tenant, who, &order).await;
+                    let now = match self.let_go(tenant, who, id, attempt).await {
+                        Ok(()) => stock::RELEASED,
+                        // Lệnh giao vừa trừ kho đúng lúc đơn bị huỷ: hàng chưa đi đâu, nhập lại.
+                        Err(error) if error.code() == "inventory.hold_committed" => {
+                            stock::TO_TAKE_BACK
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    self.stock_moved(tenant, &order, now, attempt).await?;
                 }
                 stock::TO_COMMIT => {
                     return self.finish_shipping(tenant, who, id).await.map(drop);
@@ -295,6 +295,50 @@ impl OrderService {
         if used { Ok(()) } else { self.let_go(tenant, who, id, attempt).await }
     }
 
+    /// Nhả các lần giữ trước lần hiện tại: chúng có thể còn sống ở kho vừa gộp về, và khi đó đơn giữ hai lần, hay tự chắn hàng của mình. Nhả hỏng thì kho tự nhả khi hết hạn;
+    /// không để nó chặn cả đơn.
+    async fn let_go_old(&self, tenant: &TenantContext, who: &Who, order: &Order) {
+        for old in (order.hold_attempt - OLD_HOLDS).max(1)..order.hold_attempt {
+            if let Err(error) = self.let_go(tenant, who, order.id, old).await {
+                tracing::warn!(code = error.code(), order = %order.id, "an old hold of an order is let go later");
+            }
+        }
+    }
+
+    async fn covers_order(
+        &self,
+        tenant: &TenantContext,
+        order: &Order,
+        hold: &Hold,
+    ) -> Result<bool, Error> {
+        self.covers(tenant, order.org_id, hold, self.goods_of(tenant, order.id).await?).await
+    }
+
+    /// Lần giữ còn đủ hàng của đơn không. Giữ ở hai kho mà nhánh tách đi mang theo một kho thì mỗi bên chỉ còn phần của kho mình. Hàng đã đổi thành loại không cần kho thì không
+    /// có dòng nào, và không phải là thiếu.
+    async fn covers(
+        &self,
+        tenant: &TenantContext,
+        org: Uuid,
+        hold: &Hold,
+        mut goods: BTreeMap<Uuid, i64>,
+    ) -> Result<bool, Error> {
+        goods.retain(|variant, wanted| {
+            let lines = hold.lines.iter().filter(|line| line.variant_id == *variant);
+            lines.map(|line| line.quantity).sum::<i64>() < *wanted
+        });
+        if goods.is_empty() {
+            return Ok(true);
+        }
+        let ids: Vec<Uuid> = goods.keys().copied().collect();
+        let query = StockQuery::new(OrgId::from_uuid(org), &ids);
+        let known = self.inventory.availability(tenant, query).await?;
+        goods.retain(|variant, _| {
+            !known.iter().any(|one| one.variant_id == *variant && !one.tracked)
+        });
+        Ok(goods.is_empty())
+    }
+
     /// Nhả lần giữ `attempt` của đơn `id`; không có gì để nhả cũng xong.
     pub(crate) async fn let_go(
         &self,
@@ -358,7 +402,7 @@ impl OrderService {
             let hold = self.inventory.find_hold(tenant, HoldKey::new(MODULE, &key)).await?;
             if let Some(hold) = hold
                 && hold.status == HoldStatus::Held
-                && !covers(&hold, &self.goods_of(tenant, id).await?)
+                && !self.covers_order(tenant, &order, &hold).await?
             {
                 // Trừ kho một phần thì không gỡ lại được: nhả, vòng sau giữ lại cho đủ.
                 self.let_go(tenant, who, id, order.hold_attempt).await?;

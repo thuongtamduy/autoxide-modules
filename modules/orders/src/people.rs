@@ -276,6 +276,10 @@ fn matching(subject: &Subject) -> Option<Cond<Order>> {
 fn only_theirs(subject: &Subject, which: Cond<Order>) -> Cond<Order> {
     match subject {
         Subject::Contact(_) => which,
+        // Mã mở đơn đã gửi tới chính email này (tài khoản không ở khách này), nên người giữ email là người mua. Số điện thoại thì chưa ai được gửi gì.
+        Subject::Email(_) => Cond::all().with(which).with(
+            Cond::any().with(Order::BY_ACCOUNT.eq(false)).with(Order::ACCESS_HASH.is_not_null()),
+        ),
         _ => Cond::all().with(which).with(Order::BY_ACCOUNT.eq(false)),
     }
 }
@@ -289,8 +293,8 @@ impl SubjectData for People {
         let named = match subject {
             Subject::Contact(_) => 0,
             _ => {
-                let others = read.find::<Order>().filter(which).filter(Order::BY_ACCOUNT.eq(true));
-                others.filter(placed()).count().await?
+                let all = read.find::<Order>().filter(which).filter(placed()).count().await?;
+                all.saturating_sub(i64::try_from(orders.len()).unwrap_or(i64::MAX))
             }
         };
         let received = match subject {
