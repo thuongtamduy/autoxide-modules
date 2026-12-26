@@ -65,8 +65,24 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Cần gì:** đưa `unstable::content` (`ContentKind`, `ContentField`, `ContentSource`, `ContentRecord`, `ContentText`, `Want`, `ContentChecker`, `Verdict`…, và `Contents` cho bộ quét), `Manifest::unstable(…).content`, cùng `TestApp::undeclared_content`,
   `unloaded_content` ra hạng ổn định.
 - **Vì sao chung:** luật "sáu thứ" bắt mọi module khai, nên mọi module phải bật feature `unstable` cho mã chạy thật; khi đó trình biên dịch không còn chặn thứ thử nghiệm nào khác. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** cả bảy module (ngay); mọi module sau.
+- **Module dùng:** cả tám module (ngay); mọi module sau.
 - **Tạm thời trong module:** dùng bản thử nghiệm, chỉ phần này (`DECISIONS.md`, mục Cách làm).
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
+### Đọc phần góp của module khởi động sau, trong phần ổn định
+
+- **Cần gì:** `StartContext::later_contributions` (hay một cách tương đương) vào `xtask/stable-surface.txt`: module nền đọc phần góp của module đứng sau nó.
+- **Vì sao chung:** module nền nào có chỗ cắm cho module sau cũng cần; không có khái niệm ngành; không đụng database.
+- **Module dùng:** `orders` (ngay: cổng thanh toán, phí giao, giảm giá); `finance`, `shipping` (sau).
+- **Tạm thời trong module:** `orders::api::Orders` có ba hàm `plug_…` để module sau gọi trong `start` của nó, giữ trong `plugs.rs`.
+- **Ngày ghi / báo điều phối:** 26/12/2026
+
+### Cài đặt danh sách header mà trình duyệt được gửi từ tên miền khác
+
+- **Cần gì:** module khai được header riêng của nó cho CORS (nay danh sách cố định trong core).
+- **Vì sao chung:** khoá phiên của khách chưa đăng nhập (giỏ hàng, bản nháp form, khảo sát) hợp lẽ nhất là một header; không thuộc ngành nào.
+- **Module dùng:** `orders` (ngay: khoá giỏ); `promotions` (sau).
+- **Tạm thời trong module:** khoá giỏ và mã mở đơn đi trong thân request, nên các lệnh ĐỌC giỏ, đọc đơn của khách vãng lai là `POST`.
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
 ## Core đã có, module chưa dùng

@@ -1,0 +1,13 @@
+# Chỗ lệch có chủ đích giữa REST và tool MCP (luật `mcp-parity` của `cargo autoxide check`). Dòng: `rest-only <METHOD> <đường dẫn> # lý do`
+# hay `permission <tool> # lý do`. Có tool rồi thì xoá dòng.
+
+# Cố ý không có tool (`docs/DECISIONS.md`).
+rest-only GET /api/v1/orders/me # việc của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
+rest-only GET /api/v1/orders/me/{id} # việc của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
+rest-only POST /api/v1/orders/me/{id}/cancel # việc của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
+rest-only POST /api/v1/orders/me/{id}/pay # việc của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
+rest-only POST /api/v1/orders/me/{id}/returns # việc của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
+rest-only POST /api/v1/orders/me/{id}/returns/{return_id}/withdraw # việc của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
+rest-only POST /api/v1/orders/cart/merge # việc của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
+rest-only GET /api/v1/orders/export/orders # cả danh sách người mua không đi qua hội thoại của agent: bản sao ở đó không lệnh xoá nào chạm tới
+rest-only GET /api/v1/orders/export/lines # cả danh sách người mua không đi qua hội thoại của agent: bản sao ở đó không lệnh xoá nào chạm tới
