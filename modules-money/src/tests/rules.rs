@@ -55,6 +55,10 @@ fn moi_quy_tac_mac_dinh_co_can_cu() {
     let policy = vietnam();
     assert_eq!(policy.prices, PriceBasis::TaxIncluded);
     assert_eq!(policy.tax_method, TaxMethod::PerRate);
+    for method in [TaxMethod::PerRate, TaxMethod::PerLine] {
+        assert_eq!(TaxMethod::parse(method.as_str()), Some(method));
+    }
+    assert_eq!(TaxMethod::parse("PER_LINE"), None);
     assert_eq!(policy.tax_rounding, RoundingMode::HalfUp);
     assert_eq!(policy.discount_timing, DiscountTiming::BeforeTax);
     assert_eq!(policy.discount_rounding, RoundingMode::HalfUp.into());

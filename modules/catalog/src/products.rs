@@ -262,6 +262,8 @@ pub(crate) struct ProductFilter {
     pub brand_id: Option<Uuid>,
     /// Gồm sản phẩm của mọi danh mục con.
     pub category_id: Option<Uuid>,
+    /// Chuỗi rỗng: hàng chưa có nhãn thuế.
+    pub tax_category: Option<String>,
     /// Đã chuẩn hoá (`text::query`): tên mọi ngôn ngữ, SKU, mã vạch.
     pub q: Option<String>,
 }
@@ -300,6 +302,13 @@ impl ProductService {
         }
         if let Some(brand) = filter.brand_id {
             find = find.filter(Product::BRAND_ID.eq(Some(brand)));
+        }
+        if let Some(label) = &filter.tax_category {
+            let label = Some(label.clone()).filter(|label| !label.is_empty());
+            find = find.filter(match label {
+                Some(label) => Product::TAX_CATEGORY.eq(Some(label)),
+                None => Product::TAX_CATEGORY.is_null(),
+            });
         }
         if let Some(category) = filter.category_id {
             let below = tree::subtree(&read, category, false).await?;

@@ -15,6 +15,7 @@ use super::entity::{CANCELLED, PriceList, PricePlan};
 use super::priority::{Decision, Offer, When, decide, next_change};
 use crate::entity::Price;
 use crate::prices;
+use crate::taxes::{self, Tax};
 
 /// Số biến thể mỗi câu đọc.
 const VARIANTS_PER_QUERY: usize = 5_000;
@@ -44,10 +45,12 @@ impl Place {
     }
 }
 
-/// Một biến thể cần giá: nút của sản phẩm và giá niêm yết của nó.
+/// Một biến thể cần giá: nút, nhãn thuế của sản phẩm và giá niêm yết của nó.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Listed<'a> {
     pub product_org: Uuid,
+    /// Để so giá của bảng giá chưa gồm thuế; chỗ chỉ hỏi giá cho mọi người thì để `None` được.
+    pub tax_category: Option<&'a str>,
     pub price: &'a Price,
 }
 
@@ -71,7 +74,7 @@ impl Prices {
 }
 
 /// Giá niêm yết như một giá có thể áp dụng.
-pub(crate) fn list_offer(price: &Price, product_org: Uuid, distance: usize) -> Offer {
+fn list_offer(price: &Price, product_org: Uuid, distance: usize, tax: Option<Tax>) -> Offer {
     Offer {
         plan_id: None,
         org_id: product_org,
@@ -82,12 +85,13 @@ pub(crate) fn list_offer(price: &Price, product_org: Uuid, distance: usize) -> O
         until: None,
         amount_minor: price.amount_minor,
         tax_included: price.tax_included,
+        with_tax_minor: taxes::with_tax(price.amount_minor, price.tax_included, tax),
         typed_minor: price.compare_at_minor,
         before_minor: None,
     }
 }
 
-pub(crate) fn plan_offer(plan: &PricePlan, distance: usize) -> Offer {
+fn plan_offer(plan: &PricePlan, distance: usize, tax: Option<Tax>) -> Offer {
     Offer {
         plan_id: Some(plan.id),
         org_id: plan.org_id,
@@ -98,17 +102,23 @@ pub(crate) fn plan_offer(plan: &PricePlan, distance: usize) -> Offer {
         until: plan.ends_at,
         amount_minor: plan.amount_minor,
         tax_included: plan.tax_included,
+        with_tax_minor: taxes::with_tax(plan.amount_minor, plan.tax_included, tax),
         typed_minor: None,
         before_minor: plan.before_minor,
     }
 }
 
-/// Mọi giá có thể áp dụng tại `place` cho một biến thể.
-pub(crate) fn offers(place: &Place, listed: Listed<'_>, plans: &[PricePlan]) -> Vec<Offer> {
+/// Mọi giá có thể áp dụng tại `place` cho một biến thể. `tax`: thuế của hàng vào ngày hỏi, chỉ cần khi có giá của bảng giá.
+pub(crate) fn offers(
+    place: &Place,
+    listed: Listed<'_>,
+    plans: &[PricePlan],
+    tax: Option<Tax>,
+) -> Vec<Offer> {
     let org = listed.product_org;
-    let base = place.distance(org, org).map(|at| list_offer(listed.price, org, at));
+    let base = place.distance(org, org).map(|at| list_offer(listed.price, org, at, tax));
     let own = plans.iter().filter(|plan| plan.state != CANCELLED);
-    let own = own.filter_map(|plan| Some(plan_offer(plan, place.distance(plan.org_id, org)?)));
+    let own = own.filter_map(|plan| Some(plan_offer(plan, place.distance(plan.org_id, org)?, tax)));
     base.into_iter().chain(own).collect()
 }
 
@@ -241,7 +251,8 @@ where
     }
     let found = sold.into_iter().map(|one| {
         let own = plans.get(&one.price.variant_id).map(Vec::as_slice).unwrap_or_default();
-        (one.price.variant_id, offers(place, *one, own))
+        let tax = Tax::on(currency, one.tax_category, now);
+        (one.price.variant_id, offers(place, *one, own, tax))
     });
     // Không có giá nào ở nơi này (hàng của nhánh khác): không bán.
     Ok(found.filter(|(_, offers)| !offers.is_empty()).collect())

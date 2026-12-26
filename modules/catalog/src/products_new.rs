@@ -23,7 +23,7 @@ use crate::products::{
 };
 use crate::products_check::{self as check, CheckedText};
 use crate::products_write::{self as write, Clash};
-use crate::{ai_label, options, scope, search, variants_facts};
+use crate::{ai_label, options, scope, search, taxes, variants_facts};
 
 impl ProductService {
     /// Tạo bản nháp. Slug bỏ trống thì làm từ tên, trùng thì thêm `-2`, `-3`…; slug tự đặt mà trùng thì 409. Đặt giá cần thêm
@@ -140,8 +140,13 @@ pub(crate) async fn prepare<D: Executor>(
     let texts = check::texts(&input.texts, &[], tenant_id, id, &mut problems);
     let options = options::check(input.options, &mut problems);
     check::ids("category_ids", &input.category_ids, CATEGORIES_MAX, &mut problems);
-    let tax_category =
-        input.tax_category.as_deref().and_then(|given| check::tax_category(given, &mut problems));
+    let tax_category = input
+        .tax_category
+        .as_deref()
+        .and_then(|given| check::tax_category("tax_category", given, &mut problems));
+    if problems.is_empty() {
+        taxes::check_known("tax_category", tax_category.as_deref(), shop.law, &mut problems)?;
+    }
     if input.variants.len() > VARIANTS_MAX {
         problems.push(too_many_variants());
     }

@@ -895,6 +895,7 @@ dependencies = [
  "futures-util",
  "moderation",
  "modules-common",
+ "modules-money",
  "serde",
  "serde_json",
  "sha2 0.11.3",

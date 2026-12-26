@@ -326,7 +326,7 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
 Core chỉ giữ bảng mã tiền tệ, không có kiểu tiền chung; phép tính tiền là MỘT thư viện ở repo này để mọi module tính và làm tròn giống hệt nhau; quy tắc làm tròn và thuế là dữ liệu có
 ngày hiệu lực, chủ dự án duyệt trước khi chốt. (chủ dự án) Cách dùng và ví dụ số (mỗi ví dụ là một test): [`MONEY.md`](MONEY.md).
 
-**Trạng thái: mặc định cho Việt Nam là ĐỀ XUẤT, chờ chủ dự án duyệt; chưa module nào dùng.**
+**Trạng thái:** chủ dự án duyệt cả bộ mặc định cho Việt Nam (chủ dự án, 26/12/2026). `catalog` đã dùng; `orders`, `promotions`, `finance` dùng cùng bộ này.
 
 - **Chỗ đặt:** crate riêng ở gốc repo, không gộp vào `modules-common`, vì nó không kéo theo gì của module và có thể chuyển lên core. Từ kernel chỉ lấy `currency::Currency` và `time` (đều ổn định).
 - **Lỗi:** kiểu riêng `MoneyError` có `code()` ổn định tiền tố `money.`, không phải `Error` của kernel: mã lỗi gửi client phải mang tên module và bản dịch nằm trong `locales/vi.json` của module
@@ -344,9 +344,9 @@ ngày hiệu lực, chủ dự án duyệt trước khi chốt. (chủ dự án)
   cả ba số, không tính ngược. Chưa thuế → gồm thuế → chưa thuế thì không lệch với hai cách "nửa".
 - **`-p modules-money`** dựng lại khoảng 50 thư viện một lần (đo: clippy 1,5 phút, test 4 phút) vì tính năng khác cả workspace, như `modules-common`; `same-features.py` chỉ xét `modules/`.
 
-### Quy tắc mặc định cho Việt Nam (đề xuất, do AI rà 26/12/2026)
+### Quy tắc mặc định cho Việt Nam (chủ dự án, 26/12/2026; căn cứ do AI rà 26/12/2026)
 
-Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ hay suy luận, không phải luật.
+Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ hay suy luận, không phải luật; chủ dự án đã duyệt cả các lựa chọn, đổi thì hỏi.
 
 | Quy tắc | Mặc định | Căn cứ |
 | --- | --- | --- |
@@ -355,10 +355,11 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
 | Ngày chọn mức thuế | Ngày ở Việt Nam (UTC+7) của lúc phát sinh thuế, không phải ngày đặt đơn. Hàng hoá: lúc giao. Dịch vụ: lúc làm xong, hay lúc thu tiền nếu thu trước (trừ tiền đặt cọc) | Luật 48/2024/QH15 Điều 8 khoản 1; NĐ 254/2026/NĐ-CP Điều 9 khoản 1, 2 (khoản 4: các trường hợp riêng) [G] |
 | Giá trên hàng | Đã gồm thuế | Luật Giá 16/2023/QH15 Điều 29 khoản 1 [G] |
 | Tách thuế khỏi giá đã gồm thuế | Chưa thuế = giá / (1 + thuế suất), làm tròn; thuế = phần còn lại | Công thức: Luật 48/2024/QH15 Điều 7 khoản 1 điểm k, Điều 11 khoản 1 điểm b; NĐ 181/2025/NĐ-CP Điều 9 khoản 2 [G]. Suy luận: dùng cho mọi giá bán lẻ đã gồm thuế, không chỉ hoá đơn ghi giá thanh toán |
-| Tính thuế trên tổng của từng mức, rồi chia xuống dòng | `per_rate` | Lựa chọn: hoá đơn phải có "tổng số tiền thuế theo từng loại thuế suất" (NĐ 254/2026/NĐ-CP Điều 10 khoản 1 điểm đ; Phụ lục mục 5 điểm c) [G], nên con số ai cũng nhân lại được là con số ghi ra. Luật không cấm tính theo dòng |
+| Tính thuế trên tổng của từng mức, rồi chia xuống dòng | `per_rate` | Lựa chọn: hoá đơn phải có "tổng số tiền thuế theo từng loại thuế suất" (NĐ 254/2026/NĐ-CP Điều 10 khoản 1 điểm đ; Phụ lục mục 5 điểm c) [G], nên con số ai cũng nhân lại được là con số ghi ra. Luật không cấm tính theo dòng, nên đây là MẶC ĐỊNH: cửa hàng đổi được sang `per_line` bằng cấu hình cho khớp nhà cung cấp hoá đơn điện tử của họ (`TaxMethod::parse`, `Policy::with_tax_method`). Cài đặt đó thuộc module tính đơn hàng (`orders` / `finance`); `catalog` không cộng thuế nên không có |
 | Làm tròn tiền thuế | Nửa lên, tới 1 đồng | Tới đồng: các số TỔNG bằng đồng Việt Nam "làm tròn đến đồng", Quyết định 1233/QĐ-CT của Cục Thuế (27/8/2026) Phần I, định dạng dữ liệu kiểu số [C: bản PDF ở thuvienphapluat.vn]. Nửa lên: lựa chọn, không thấy văn bản nào nêu. Tương tự: khi dùng đơn vị tiền rút gọn, từ 5 trở lên thì thêm 1 (NĐ 174/2016/NĐ-CP Điều 4 khoản 6) [G] |
 | Giảm giá trừ trước thuế | `before_tax` | Chiết khấu thương mại: giá tính thuế là giá đã chiết khấu, NĐ 181/2025/NĐ-CP Điều 14 khoản 2; khuyến mại bằng giảm giá: Điều 6 khoản 2, CHỈ khi đã đăng ký hoặc thông báo đúng luật thương mại; không thì tính thuế như hàng biếu, tặng [G, văn bản hợp nhất 67/2026/VBHN-NĐ-BTC]. `promotions` phải kiểm điều kiện này |
 | Làm tròn giảm giá phần trăm | Nửa lên, tới 1 đồng, tính trên tổng các dòng được giảm | Lựa chọn |
+| Đồng lẻ khi chia tiền | Phần có số dư lớn nhất; bằng nhau thì phần nhiều tiền hơn, rồi (khi chia giảm giá trong một đơn) mức thuế thấp hơn, rồi phần đứng trước | Lựa chọn |
 | Làm tròn tiền mặt | Không làm tròn. Nếu đặt bước thì chỉ xuống | Lựa chọn. Chỉ xuống vì không được bán cao hơn giá niêm yết (Luật Giá Điều 29 khoản 3) [G] |
 
 - **Sau thuế (`after_tax`)** dành cho khoản do bên khác trả (phiếu của sàn, của ngân hàng), khi giá bán của người bán không đổi. Suy luận: `promotions` phải xét từng loại phiếu.
@@ -1752,17 +1753,20 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
 
 - Số nguyên đơn vị nhỏ nhất + mã tiền tệ ISO 4217. Một dòng một biến thể một tiền tệ: giá niêm yết, đã gồm thuế hay chưa.
   Tiền tệ bán của khách: `catalog.currency` (`APP_CATALOG_CURRENCY`, mặc định `VND`). Trần 999.999.999.999.999: JSON giữ đúng số nguyên tới 2^53.
-- **`tax_category` chỉ là nhãn** (`vat.standard`…), không kiểm nó có thật, không suy ra thuế suất.
-- **KHÔNG làm ở đây, thuộc thư viện tiền dùng chung** (`modules-money` đã có, chưa nối: chờ chủ dự án duyệt quy tắc)**:** tính thuế, đổi giá gồm thuế ↔ chưa thuế, làm tròn, giảm theo phần trăm, quy đổi tiền tệ, chia tiền, giá mỗi kg / lít. Việc nào chạm tới
-  thì dừng ở đó và báo: đổi giá theo phần trăm, làm tròn, giá sỉ chưa thuế (sau K5), K12 (giá theo đơn vị). Module chỉ SO SÁNH và CỘNG số nguyên cùng tiền tệ, có kiểm tràn.
+- **`tax_category` là nhãn trong bảng thuế của `modules_money`** (`vat.standard`, `vat.standard_reducible`, `vat.reduced`…; `GET /tax-categories` trả nhãn, mức hôm nay và mọi mức theo ngày). Máy chủ theo luật Việt Nam (`APP_CATALOG_LAW_PACK=vn`) chỉ nhận
+  nhãn có trong bảng (422 `tax_category:unknown`); máy chủ `none` nhận chữ bất kỳ. Nhãn cũ đang lưu mà không có trong bảng thì giữ, sửa thứ khác vẫn được. Người bán tự chịu trách nhiệm chọn đúng nhãn: module không kiểm hàng có thuộc nhãn đó.
+- **Hàng đang ghi `vat.standard` mà thuộc diện giảm thuế** (8% tới hết 31/12/2026) phải đổi sang `vat.standard_reducible`. KHÔNG có migration dữ liệu: mọi hàng 10% được giảm TRỪ hàng nêu theo mã sản phẩm ở Phụ lục I, II của NĐ 174/2025, mà hàng trong `catalog` không có mã đó, nên máy không biết hàng nào bị loại; đoán sai là khai
+  sai thuế. Người quản trị lọc `GET /products?tax_category=vat.standard` (kèm danh mục), bỏ ra hàng bị loại, rồi `POST /tax-category-changes` (tối đa 100 hàng, được hết hoặc không gì cả; `from` để không đè nhãn người khác vừa sửa), hay sửa cột `tax_category` của file CSV. Từ 01/01/2027 hai nhãn cùng 10%.
+- **Ngày để chọn mức thuế ở đây là HÔM NAY ở Việt Nam**, vì `catalog` chỉ hiện và so giá. `GET /unit-prices` nói rõ ngày đó (`tax_on`) và mức (`tax_rate`). Thuế thật của một lần bán theo ngày phát sinh (giao hàng; dịch vụ thu tiền trước thì lúc thu), do `orders` / `finance` chọn.
+- **Mọi phép tính tiền gọi `modules_money`** (chủ dự án): cộng / trừ tiền, phần trăm, làm tròn, cộng thuế, giá theo đơn vị, chia combo. Module chỉ tự SO SÁNH hai số nguyên cùng tiền tệ. Quy đổi tiền tệ: chưa có chỗ nào cần.
 - **Quyền giá giữ con số, không giữ món hàng:** người chỉ có `catalog.write` không đặt được giá mới, nhưng đổi được tên, SKU, cỡ của biến thể đang mang giá đó (hoán cỡ hai biến thể là hoán giá
   người mua thấy). Chặn riêng việc đổi cỡ không kín, vì đổi tên giá trị cũng ra kết quả ấy. Người có quyền ghi thấy được cả sản phẩm họ sửa, kể cả giá. Chờ chủ dự án nếu muốn chặt hơn.
-- Giá VND mở bán được chỉ khi đã gồm thuế (mục pháp lý). Website và `list_prices` cũng bỏ giá VND chưa gồm thuế: khách đổi tiền tệ bán thì không hiện ra giá sai luật. Giá chưa thuế vẫn lưu được làm giá niêm yết.
+- Giá VND mở bán được chỉ khi đã gồm thuế (mục pháp lý). Website cũng bỏ giá niêm yết VND chưa gồm thuế: khách đổi tiền tệ bán thì không hiện ra giá sai luật. Giá chưa thuế vẫn lưu được làm giá niêm yết. Riêng giá của một bảng giá thì chưa gồm thuế được (dưới).
 - Giá mỗi biến thể có thể tới từ nhiều nguồn; người mua trả giá nào là hàm thuần của các giá đang có và LÚC HỎI (`price_plans/priority.rs`, một hàm, có test bảng).
 
 #### Thứ tự ưu tiên
 
-1. **Bảng giá của nhóm khách** chỉ thắng khi thấp hơn giá mọi người đang mua tại nút đó (và cùng cách gồm thuế, khác thì không so được nên bỏ). Người trong nhóm không bao giờ trả cao hơn
+1. **Bảng giá của nhóm khách** chỉ thắng khi thấp hơn giá mọi người đang mua tại nút đó, so hai giá ĐÃ GỒM thuế (khác cách gồm thuế mà không biết thuế của hàng thì không so được nên bỏ). Người trong nhóm không bao giờ trả cao hơn
    người ngoài, và không ai trả cao hơn giá niêm yết đang hiện (Luật Giá Điều 29, bảng dưới).
 2. **Nút gần nút bán hơn thắng:** cửa hàng, rồi chi nhánh, rồi cả khách. Kể cả khi cao hơn, và kể cả khi nút trên đang có đợt giảm: cửa hàng đã đặt giá riêng thì tự quyết giá của mình, nút trên muốn
    đè thì dừng giá đó (người có quyền ở nút trên dừng được giá của nút dưới).
@@ -1780,9 +1784,10 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
   dừng rồi đặt giá khác. Hai giá tạm thời cùng chỗ không chồng giờ (409); mỗi chỗ tối đa 20 giá chưa kết thúc; hẹn xa nhất 5 năm.
 - **Quyền:** `catalog.prices.write` ở nút giá ÁP DỤNG. Cửa hàng đặt giá của mình cho hàng chung mà không cần quyền gì trên sản phẩm; không đặt, không dừng được giá của nơi khác. Giá đã hẹn vẫn lên khi người hẹn mất
   quyền sau đó: người còn quyền dừng nó.
-- **Đổi hàng loạt** (`POST /price-changes`, tối đa 500 biến thể, được hết hoặc không gì cả): số tiền mới, hay số tiền cộng / trừ vào giá LÂU DÀI đang áp dụng ở chỗ đó (đợt tạm thời đang chạy không tính, để không giảm chồng), và giữ cách gồm thuế của giá đó.
+- **Đổi hàng loạt** (`POST /price-changes`, tối đa 500 biến thể, được hết hoặc không gì cả): số tiền mới, số tiền cộng / trừ, hay phần trăm cộng / trừ (`change_percent`, chuỗi `-10`, `7.5`, tối đa hai chữ số lẻ) vào giá LÂU DÀI đang áp dụng ở chỗ đó (đợt tạm thời đang chạy không tính, để không giảm chồng), và giữ cách gồm thuế của giá đó.
   Đợt hẹn trước cũng cộng vào giá lúc ĐẶT, không phải giá lúc bắt đầu.
   `expected_minor`: giá đã đổi từ lúc đọc thì không ghi gì.
+- **Giá đổi theo phần trăm làm tròn một lần** tới bước gửi kèm (`round_to_minor`, vd 1000; bỏ trống là 1 đồng) theo `round_mode`: gần nhất (nửa lên, mặc định), xuống, lên. Làm tròn thành 0 thì từ chối (`rounds_to_zero`), trừ khi giảm đúng 100%: bước to hơn giá không được biến hàng thành cho không.
 - **Sổ lịch sử (`catalog_price_history`) chỉ thêm:** một chỗ ghi (`ledger.rs`), không chỗ nào sửa hay xoá, cả khi xoá hẳn hàng chưa từng bán. Mỗi dòng: từ lúc nào, giá loại nào, ở nút nào, là bao nhiêu. Người đổi giá xem ở nhật ký
   của core, sổ không giữ dữ liệu về người. Giá đặt trước m0017 không có dòng mở đầu (chưa có bản phát hành nào).
 - **Giá gạch** quyết ở một file (`price_plans/compare_at.rs`, hằng `TYPED`): không nhận số gõ tay; là giá người mua đã trả thật tại nút đó ngay trước khi đợt tạm thời bắt đầu. Lúc đó hàng chưa bán, biến thể tắt, hay giá không giảm thì
@@ -1793,7 +1798,9 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
   - Giới hạn: cửa hàng được dời sang chi nhánh đang có đợt giảm thì tới hết đợt đó, website của nó gạch giá cũ của chi nhánh mới (người mua ở cửa hàng ấy chưa từng trả). Core không cho biết một nút dời chỗ lúc nào; tránh bằng cách dời ngoài đợt giảm, hay đặt giá riêng cho cửa hàng.
 - **Bảng giá** (`catalog_price_list`): `catalog` giữ bảng và giá; ai được dùng bảng nào là việc của `customers`, bên gọi đưa `price_list_id` vào `list_prices` và tự chịu trách nhiệm người mua thuộc nhóm đó. Website công khai không bao giờ lộ
   giá của bảng. Bảng đã có giá thì không xoá được, chỉ tắt. Mỗi lần hỏi một bảng.
-- **Giá sỉ chưa gồm thuế (VND):** chưa làm. Giá đặt riêng bằng VND phải gồm thuế, vì so với giá niêm yết cần tính thuế: chờ thư viện tiền.
+- **Giá sỉ chưa gồm thuế (VND):** đặt được cho một bảng giá (`tax_included: false` kèm `price_list_id`), vì giá đó không niêm yết công khai (suy luận từ Luật Giá Điều 29; website không bao giờ trả giá của bảng). Hàng phải có nhãn thuế, không thì 422 `no_tax_rate`. Khi hỏi giá, module cộng
+  thuế của hôm nay rồi so với giá mọi người; mức thuế tăng mà nó thành cao hơn thì từ 0 giờ ngày đó (giờ Việt Nam) người trong nhóm trả giá mọi người: 92.000 chưa thuế thắng 100.000 khi thuế 8% (99.360), hết thắng khi 10% (101.200). Bỏ nhãn thuế thì nó thôi áp dụng, và không che giá khác của cùng bảng. Còn giá so được mà cao hơn giá mọi người thì vẫn thay giá khác của bảng (cửa hàng hay đợt tạm thời đã quyết), như giá đã gồm thuế: nhóm trả giá mọi người. Giá mọi người khác cách gồm thuế
+  thì không gạch cạnh giá sỉ. `list_prices` trả giá chưa thuế kèm `tax_included = false`: `orders` tự cộng thuế theo ngày phát sinh, và phải kiểm lại không vượt giá niêm yết.
 - **Tách / gộp khách:** giá riêng đi theo hàng, sổ và bảng giá đi theo nút. Nhánh tách ra thì giá nó đặt cho hàng chung ở lại cùng hàng đó. Job ghi sổ là việc của cả khách, ở lại khi tách, nên khách nhận xếp lại một job, job đó ghi bù rồi tự xếp lần sau.
 
 ### Combo và gợi ý mua kèm
@@ -1814,7 +1821,9 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
 - **Dời một nhánh trong cây tổ chức:** món không còn ở nút của combo hay nút trên thì tính như đã mất. Website của cả khách không xét nút trong danh sách, nên chỉ sau khi dời nhánh, combo đó còn nằm trong danh sách ấy với trang ghi
   `unavailable`; `VariantInfo::sellable` vẫn từ chối.
 - Người đặt món của nút trên thấy lại SKU và tình trạng bán của món, dù không đọc được sản phẩm đó: họ phải biết sẵn ID của nó, và cần biết món nào đang làm combo không bán được.
-- **Giá combo là giá niêm yết của chính nó.** Không cộng, không so với tổng giá các món, không hiện "tiết kiệm", không chia tiền về từng món: hoá đơn combo gồm món khác thuế suất và trả lại một món chờ thư viện tiền.
+- **Giá combo là giá niêm yết của chính nó.** Không cộng, không so với tổng giá các món, không hiện "tiết kiệm", không chia tiền trên giá đang hiện.
+- **`Catalog::split_bundles`** chia số tiền ĐÃ THU của một dòng combo về từng món, cho hoá đơn nhiều thuế suất và trả lại một món. Trọng số là giá mọi người đang trả khi mua lẻ món đó tại nút bán, nhân số lượng; tổng các phần luôn bằng số đưa vào, số âm (hoàn tiền) là gương. Một món không có giá ở đó, hay mọi món giá 0,
+  thì combo đó không có trong câu trả lời: không đoán. `orders` gọi lúc bán và giữ kết quả trong đơn, vì giá lẻ đổi. Suy luận: luật không nêu cách chia giá combo; theo giá lẻ là lựa chọn (cùng ví dụ chủ dự án duyệt).
 - **`Catalog::bundle_components`** trả món theo lô ID biến thể (combo chưa có món thì danh sách rỗng, để kho không coi nó là hàng thường). Kho trừ theo món, combo không có tồn riêng. `orders` chép danh sách món vào đơn như
   chép tên, giá. Event `catalog.bundle_components_changed`.
 - **Gợi ý mua kèm** (`Edit::Related`): hai danh sách chọn tay có thứ tự, `goes_with` (mua cùng) và `similar` (thay thế), tối đa 30 mỗi danh sách, một chiều. `GET /catalog/public/products/{slug}/related` chỉ trả hàng website đó
@@ -2111,7 +2120,8 @@ Căn cứ, nguồn, thời hạn 6 / 24 / 48 giờ, luật nhập liệu và h�
 
 - **Lượng tịnh ở biến thể:** `count` gói × `value` đơn vị (`6 × 330 ml`), số nguyên, không số lẻ (1,5 lít là 1500 ml). Mười hai đơn vị trong code (`variants_facts::UNITS`: mg, g, kg, ml, l, m3, mm, cm, m, cm2, m2, piece);
   mỗi đơn vị quy về đơn vị gốc bằng một phép nhân nguyên, trả kèm `base_total` / `base_unit` để so hai cỡ. Trần 1.000.000 × 1.000 gói, nên tổng luôn dưới 2^53.
-  **Giá theo đơn vị (đồng/kg) KHÔNG tính ở đây** vì phải chia và làm tròn tiền: chờ thư viện tiền; lúc đó đủ số từ `base_total` và giá.
+  **Giá theo đơn vị** (`measure_price`: đồng/kg, đồng/l, đồng/m³, đồng/m, đồng/m², đồng/cái) tính từ giá đang trả và `base_total`, làm tròn nửa lên tới 1 đồng, trả cạnh mọi giá của biến thể có lượng tịnh (website, danh sách, quản trị, `GET /unit-prices`). Mỗi loại đo chỉ một đơn vị lớn để hai cỡ so được với nhau
+  (riêng hàng ghi bằng m³ thì đồng/m³). Chỉ để hiện, không nhân ngược ra giá. Không tìm thấy điều luật nào buộc hiện giá theo đơn vị (Luật Giá Điều 29 chỉ đòi giá gắn với số lượng hoặc khối lượng phù hợp). Trang "người mua đã thấy gì lúc đó" (`shown-at`) không có số này, vì lượng tịnh lúc đó có thể khác.
 - **Khối lượng và kích thước giao hàng** là bốn cột có từ K0 (`weight_grams`, `length_mm`…): cỡ gói hàng, cho `shipping`, không phải lượng tịnh.
 - **Hạn dùng ở biến thể** là khoảng thời gian kể từ ngày sản xuất (12 tháng). Ngày hết hạn của từng lô là việc của `inventory`.
 - **Kho theo dõi gì** (`track_lots`, `track_serials`, `track_expiry`): chỉ là cờ, trả theo lô ID ở `catalog::api::VariantInfo` và trong event của biến thể. Theo hạn thì phải theo lô hay serial (ngày hết hạn là của một lô hay một chiếc).

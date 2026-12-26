@@ -1,15 +1,16 @@
 //! Kiểu vào / ra của endpoint giá nâng cao. Dòng `///` vào tài liệu OpenAPI (tiếng Anh).
 
-use autoxide_kernel::currency::Currency;
 use autoxide_kernel::http::{Params, Schema, Validate};
-use autoxide_kernel::time::Timestamp;
+use autoxide_kernel::time::{Date, Timestamp};
+use modules_money::RoundingMode;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::changes::{Changed, NewPrice, NewPrices};
 use super::entity::{PriceHistory, PriceList, PricePlan};
-use super::lists::{PlanState, PriceFilter, UnitPrice};
+use super::lists::{PlanState, PriceFilter, UnitPrices};
 use crate::categories_http::version;
+use crate::products_dto::{MeasurePriceResponse, measure_price};
 
 /// Where a price plan stands now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Schema)]
@@ -140,14 +141,39 @@ pub(crate) struct PriceChangesResponse {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PriceItemRequest {
     variant_id: Uuid,
-    /// The new price, 0 to 999999999999999 in the smallest unit of the currency. Either this or `change_minor`.
+    /// The new price, 0 to 999999999999999 in the smallest unit of the currency. Send exactly one of this, `change_minor` and
+    /// `change_percent`.
     #[schema(example = 590000)]
     amount_minor: Option<i64>,
-    /// An amount to add to the lasting price that applies there now (negative: take off); percentages are not supported.
+    /// An amount to add to the lasting price that applies there now (negative: take off).
     #[schema(example = -10000)]
     change_minor: Option<i64>,
+    /// A percentage to add to the lasting price that applies there now (negative: take off): text from `-100` to `1000`, at most two
+    /// decimals. Rounded once, as `round_to_minor` and `round_mode` say.
+    #[schema(example = "-10")]
+    change_percent: Option<String>,
     /// The lasting price you read: when it is another one now, nothing changes (`catalog.price_moved`).
     expected_minor: Option<i64>,
+}
+
+/// How a price changed by a percentage is rounded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Schema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PriceRounding {
+    /// To the nearest step; halfway, up.
+    Nearest,
+    Down,
+    Up,
+}
+
+impl From<PriceRounding> for RoundingMode {
+    fn from(rounding: PriceRounding) -> Self {
+        match rounding {
+            PriceRounding::Nearest => RoundingMode::HalfUp,
+            PriceRounding::Down => RoundingMode::Down,
+            PriceRounding::Up => RoundingMode::Up,
+        }
+    }
 }
 
 /// Prices to set, for 1 to 500 variants at once: all of them or none.
@@ -161,9 +187,17 @@ pub(crate) struct PriceChangesRequest {
     /// ISO 4217 code. Omitted: the currency you sell in (`catalog.currency`).
     #[schema(example = "VND")]
     currency: Option<String>,
-    /// Whether the amounts include tax; must be `true` for VND. Omitted: as the lasting price that applies there now (`true` when
-    /// there is none). With `change_minor` it cannot differ from that price.
+    /// Whether the amounts include tax. In VND only the price of a price list may leave it out: its buyers pay it while it is lower than the
+    /// price for everyone once the tax of the day is added, so the product needs a `tax_category`. Omitted: as the lasting price that
+    /// applies there now (`true` when there is none). With `change_minor` or `change_percent` it cannot differ from that price.
     tax_included: Option<bool>,
+    /// With `change_percent`: the new prices are multiples of this, in the smallest unit of the currency (`1000`: whole thousands of
+    /// dong). Omitted: 1.
+    #[schema(example = 1000)]
+    round_to_minor: Option<i64>,
+    /// With `change_percent`: `nearest` (the default), `down` or `up`.
+    #[schema(inline)]
+    round_mode: Option<PriceRounding>,
     /// Later than now. Omitted: now.
     starts_at: Option<Timestamp>,
     /// Makes a temporary price: from this moment the lasting price applies again. Omitted: no end.
@@ -177,6 +211,7 @@ impl From<PriceChangesRequest> for NewPrices {
             variant_id: item.variant_id,
             amount_minor: item.amount_minor,
             change_minor: item.change_minor,
+            change_percent: item.change_percent,
             expected_minor: item.expected_minor,
         });
         NewPrices {
@@ -186,6 +221,8 @@ impl From<PriceChangesRequest> for NewPrices {
             tax_included: request.tax_included,
             starts_at: request.starts_at,
             ends_at: request.ends_at,
+            round_to_minor: request.round_to_minor,
+            round_mode: request.round_mode.map(RoundingMode::from),
             items: items.collect(),
         }
     }
@@ -325,6 +362,10 @@ pub(crate) struct UnitPriceResponse {
     /// The higher price to show crossed out: one really charged. `null` when there is none.
     compare_at_minor: Option<i64>,
     tax_included: bool,
+    /// `amount_minor` with the tax of `tax_on`: the same number when it includes tax. `null`: the tax of the product is not known.
+    with_tax_minor: Option<i64>,
+    /// The price per kilogram, litre… when the net content of the variant is known; else `null`.
+    measure_price: Option<MeasurePriceResponse>,
     /// The unit whose price it is: the one asked for or one above it.
     org_id: Uuid,
     /// The price plan it comes from; `null`: the list price.
@@ -342,17 +383,29 @@ pub(crate) struct UnitPricesResponse {
     /// ISO 4217 code.
     #[schema(example = "VND")]
     currency: String,
+    /// Tax category of the product.
+    #[schema(example = "vat.standard_reducible")]
+    tax_category: Option<String>,
+    /// Its rate on the day `tax_on`: a percentage, `not_subject` or `not_declared`. `null`: not known.
+    #[schema(example = "8%")]
+    tax_rate: Option<String>,
+    /// The calendar day (Vietnam) whose tax is used here: today. A sale bears the tax of the day it arises (delivery; for a service, the
+    /// payment when it comes first), which can be another day with another rate.
+    tax_on: Date,
     /// The variants that have a price there, ordered by id.
     variants: Vec<UnitPriceResponse>,
 }
 
 impl UnitPricesResponse {
-    pub(super) fn of(currency: Currency, prices: Vec<UnitPrice>) -> Self {
-        let variants = prices.into_iter().map(|one| {
+    pub(super) fn of(found: UnitPrices) -> Self {
+        let currency = found.currency;
+        let variants = found.variants.into_iter().map(|one| {
             let offer = one.charged.offer;
             UnitPriceResponse {
-                variant_id: one.variant_id,
-                sku: one.sku,
+                with_tax_minor: offer.with_tax_minor,
+                measure_price: measure_price(&one.variant, currency, offer.amount_minor),
+                variant_id: one.variant.id,
+                sku: one.variant.sku,
                 amount_minor: offer.amount_minor,
                 compare_at_minor: one.charged.compare_at_minor,
                 tax_included: offer.tax_included,
@@ -363,7 +416,13 @@ impl UnitPricesResponse {
                 ends_at: offer.until,
             }
         });
-        UnitPricesResponse { currency: currency.code().to_owned(), variants: variants.collect() }
+        UnitPricesResponse {
+            variants: variants.collect(),
+            currency: currency.code().to_owned(),
+            tax_category: found.tax_category,
+            tax_rate: found.tax.map(|tax| tax.treatment.to_string()),
+            tax_on: found.tax_on,
+        }
     }
 }
 

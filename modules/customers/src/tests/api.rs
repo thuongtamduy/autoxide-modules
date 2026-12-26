@@ -61,7 +61,8 @@ async fn module_khac_tra_khach() {
             api.address(&tenant, lan, AddressChoice::DefaultShipping).await.unwrap()
         );
         assert!(
-            !shown.contains("Lan") && !shown.contains("912") && !shown.contains("Ba Dinh"),
+            // Tìm trọn dãy số: ID ngẫu nhiên trong chuỗi in ra có thể tình cờ chứa "912".
+            !shown.contains("Lan") && !shown.contains("912345678") && !shown.contains("Ba Dinh"),
             "{shown}"
         );
 

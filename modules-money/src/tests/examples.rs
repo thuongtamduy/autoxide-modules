@@ -100,14 +100,14 @@ fn vi_du_4_thue_theo_muc_va_theo_dong() {
     assert_eq!(parts(per_rate.taxed), (9_999, 800, 10_799));
     let tax: Vec<i64> = per_rate.lines.iter().map(|one| one.taxed.tax().minor()).collect();
     assert_eq!(tax, [267, 267, 266]);
-    let per_line = Policy { tax_method: TaxMethod::PerLine, ..on_top };
+    let per_line = on_top.with_tax_method(TaxMethod::PerLine);
     assert_eq!(parts(per_line.total(&lines, &[]).unwrap().taxed), (9_999, 801, 10_800));
 
     // Giá đã gồm thuế: tổng phải trả như nhau, chỉ khác phần thuế.
     let lines = [line(vnd(10_000), "8%"); 3];
     let per_rate = vietnam().total(&lines, &[]).unwrap();
     assert_eq!(parts(per_rate.taxed), (27_778, 2_222, 30_000));
-    let per_line = Policy { tax_method: TaxMethod::PerLine, ..vietnam() };
+    let per_line = vietnam().with_tax_method(TaxMethod::parse("per_line").unwrap());
     assert_eq!(parts(per_line.total(&lines, &[]).unwrap().taxed), (27_777, 2_223, 30_000));
 }
 

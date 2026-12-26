@@ -153,6 +153,8 @@ pub(crate) const FIELDS: &[ContentField] = &[
         &[
             "AttributeChoiceRequest.code",
             "CatalogTermRequest.unit",
+            "ChangeTaxCategoriesRequest.from",
+            "ChangeTaxCategoriesRequest.to",
             "CategoryTextRequest.ai_label",
             "CategoryTextRequest.locale",
             "CheckCatalogAddressesRequest.site",
@@ -170,6 +172,7 @@ pub(crate) const FIELDS: &[ContentField] = &[
             "OptionValueRequest.code",
             "PrepareAttributesRequest.groups",
             "PriceChangesRequest.currency",
+            "PriceItemRequest.change_percent",
             "PriceRequest.currency",
             "ProductTextRequest.ai_label",
             "ProductTextRequest.locale",

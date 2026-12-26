@@ -1,12 +1,13 @@
 //! THỨ TỰ ƯU TIÊN giữa các loại giá: [`decide`] là chỗ duy nhất quyết người mua trả giá nào. Hàm thuần, không chạm database.
 //!
-//! 1. **Bảng giá của nhóm khách** chỉ thắng khi nó THẤP HƠN giá mọi người đang mua tại nút đó, cùng cách gồm thuế. Không ai trong nhóm trả
-//!    cao hơn người ngoài, và không bán cao hơn giá niêm yết (Luật Giá 16/2023/QH15 Điều 29).
+//! 1. **Bảng giá của nhóm khách** chỉ thắng khi nó THẤP HƠN giá mọi người đang mua tại nút đó, so hai giá đã gồm thuế. Không ai trong nhóm trả
+//!    cao hơn người ngoài, và không bán cao hơn giá niêm yết (Luật Giá 16/2023/QH15 Điều 29). Giá sỉ chưa gồm thuế thì cộng thuế của NGÀY HỎI rồi
+//!    so: mức thuế tăng (8% về 10%) mà giá sỉ thành cao hơn thì từ ngày đó nó thôi áp dụng.
 //! 2. **Nút gần nút bán hơn thắng**: cửa hàng → chi nhánh → cả khách.
 //! 3. Cùng nút: **giá tạm thời thắng giá lâu dài**.
 //! 4. Cùng loại: **bắt đầu sau thắng**. Giá niêm yết là giá lâu dài ở nút của sản phẩm.
 //!
-//! Module chỉ so sánh số nguyên cùng tiền tệ, không tính.
+//! Ở đây chỉ so sánh số nguyên cùng tiền tệ; giá gồm thuế đã tính sẵn ở `resolve.rs`.
 
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
@@ -30,6 +31,8 @@ pub(crate) struct Offer {
     pub until: Option<Timestamp>,
     pub amount_minor: i64,
     pub tax_included: bool,
+    /// Giá này khi gồm thuế, theo ngày hỏi; `None`: không biết thuế của hàng.
+    pub with_tax_minor: Option<i64>,
     /// Giá gạch đã gõ (giá niêm yết).
     pub typed_minor: Option<i64>,
     /// Giá áp dụng thật ngay trước (giá tạm thời).
@@ -58,6 +61,15 @@ impl Offer {
                     && self.until.is_none_or(|until| until >= at)
             }
         }
+    }
+}
+
+/// Giá `one` có thấp hơn `other` không. `None`: khác cách gồm thuế mà không biết thuế, không so được.
+fn is_lower(one: &Offer, other: &Offer) -> Option<bool> {
+    match (one.with_tax_minor, other.with_tax_minor) {
+        (Some(one), Some(other)) => Some(one < other),
+        _ => (one.tax_included == other.tax_included)
+            .then_some(one.amount_minor < other.amount_minor),
     }
 }
 
@@ -99,13 +111,18 @@ pub(crate) fn regular(
 /// Giá người mua trả lúc `when`. Không có giá cho mọi người thì không bán, dù bảng giá có giá.
 pub(crate) fn decide(offers: &[Offer], when: When) -> Option<Decision> {
     let everyone = for_everyone(offers, when, false)?;
-    let listed = strongest(offers.iter().filter(|offer| offer.price_list_id.is_some()), when);
-    let cheaper = listed.filter(|listed| {
-        listed.tax_included == everyone.tax_included && listed.amount_minor < everyone.amount_minor
-    });
+    let listed = offers.iter().filter(|offer| offer.price_list_id.is_some());
+    // Giá không so được coi như không có, để nó không che giá khác của bảng còn dùng được. Giá so được mà cao hơn thì khác: người đặt nó (cửa hàng,
+    // đợt tạm thời) đã quyết thay giá kia, nên không lùi về giá kia mà về giá mọi người.
+    let listed = strongest(listed.filter(|offer| is_lower(offer, everyone).is_some()), when);
+    let cheaper = listed.filter(|listed| is_lower(listed, everyone) == Some(true));
     let (offer, charged) = match cheaper {
-        // Giá người ngoài nhóm đang trả là giá áp dụng thật.
-        Some(listed) => (listed, Some(everyone.amount_minor)),
+        // Giá người ngoài nhóm đang trả là giá áp dụng thật. Khác cách gồm thuế thì không gạch: hai số đứng cạnh nhau làm người mua hiểu sai mức
+        // giảm.
+        Some(listed) => {
+            let same = listed.tax_included == everyone.tax_included;
+            (listed, same.then_some(everyone.amount_minor))
+        }
         None => (everyone, everyone.before_minor),
     };
     let compare_at_minor =
@@ -138,6 +155,7 @@ mod tests {
             until: None,
             amount_minor,
             tax_included: true,
+            with_tax_minor: Some(amount_minor),
             typed_minor: None,
             before_minor: None,
         }
@@ -167,7 +185,12 @@ mod tests {
     /// Bảng thứ tự ưu tiên: mỗi dòng là các giá cùng có, và giá phải ra lúc 08:10. Giá niêm yết ở nút cách nút bán 2 bậc.
     #[test]
     fn bang_uu_tien() {
-        let untaxed = |offer: Offer| Offer { tax_included: false, ..offer };
+        let untaxed = |offer: Offer| Offer { tax_included: false, with_tax_minor: None, ..offer };
+        let with_tax = |offer: Offer, with_tax: i64| Offer {
+            tax_included: false,
+            with_tax_minor: Some(with_tax),
+            ..offer
+        };
         for (why, offers, expected) in [
             ("chỉ có giá niêm yết", vec![list(100, 2)], Some(100)),
             ("nút gần thắng, dù cao hơn", vec![list(100, 2), offer(110, 1)], Some(110)),
@@ -236,9 +259,34 @@ mod tests {
                 Some(75),
             ),
             (
-                "bảng giá khác cách gồm thuế: không so được, bỏ",
+                "bảng giá chưa thuế, không biết thuế: không so được, bỏ",
                 vec![list(100, 0), group(untaxed(offer(80, 0)))],
                 Some(100),
+            ),
+            (
+                "giá không so được không che giá khác của bảng",
+                vec![list(100, 0), group(offer(97, 0)), group(untaxed(sale(89, 0, 0, 20)))],
+                Some(97),
+            ),
+            (
+                "giá so được mà cao hơn thì vẫn thay giá khác của bảng: về giá mọi người",
+                vec![list(100, 0), group(offer(97, 0)), group(with_tax(sale(92, 0, 0, 20), 101))],
+                Some(100),
+            ),
+            (
+                "bảng giá chưa thuế: so giá đã gồm thuế, thấp hơn thì thắng",
+                vec![list(100, 0), group(with_tax(offer(92, 0), 99))],
+                Some(92),
+            ),
+            (
+                "bảng giá chưa thuế trông thấp hơn, gồm thuế thì bằng",
+                vec![list(100, 0), group(with_tax(offer(93, 0), 100))],
+                Some(100),
+            ),
+            (
+                "hai giá cùng chưa thuế thì so thẳng",
+                vec![untaxed(list(100, 0)), group(untaxed(offer(80, 0)))],
+                Some(80),
             ),
             ("không có giá cho mọi người thì không bán", vec![group(offer(80, 0))], None),
             ("không có gì", vec![], None),
@@ -266,6 +314,8 @@ mod tests {
             Some(100),
             "giá người ngoài nhóm"
         );
+        let untaxed = Offer { tax_included: false, with_tax_minor: Some(88), ..offer(80, 0) };
+        assert_eq!(compare(&[list(100, 0), group(untaxed)]), None, "khác cách gồm thuế");
     }
 
     #[test]

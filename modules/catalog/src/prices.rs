@@ -1,5 +1,5 @@
-//! Giá niêm yết: kiểm và so. Module KHÔNG tính tiền: thuế, làm tròn, phần trăm, quy đổi là việc của thư viện tiền dùng chung
-//! (chưa có). Ở đây chỉ so sánh hai số nguyên CÙNG tiền tệ. Giá tại một nút bán, giá hẹn giờ, bảng giá: `price_plans.rs`.
+//! Giá niêm yết: kiểm và so. Mọi phép tính tiền (cộng, phần trăm, làm tròn, thuế, chia, giá theo đơn vị) gọi thư viện `modules_money`; ở đây
+//! chỉ so sánh hai số nguyên CÙNG tiền tệ. Giá tại một nút bán, giá hẹn giờ, bảng giá: `price_plans.rs`. Thuế: `taxes.rs`.
 
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::error::FieldError;
@@ -19,8 +19,9 @@ pub(crate) struct PriceInput {
     pub tax_included: bool,
 }
 
-/// Giá chưa gồm thuế có bán được cho người mua bằng tiền tệ này không. Luật Giá 16/2023/QH15 Điều 29 khoản 1: giá niêm yết phải gồm thuế,
-/// phí. Chỉ áp cho VND: bán bằng tiền khác là bán ở nơi có luật khác. Mọi chỗ hỏi "giá này bán được không" đi qua đây hay [`chargeable`].
+/// Giá chưa gồm thuế có làm giá cho MỌI người mua bằng tiền tệ này được không. Luật Giá 16/2023/QH15 Điều 29 khoản 1: giá niêm yết phải gồm
+/// thuế, phí. Chỉ áp cho VND: bán bằng tiền khác là bán ở nơi có luật khác. Mọi chỗ hỏi "giá này bán được không" đi qua đây hay [`chargeable`].
+/// Giá của một bảng giá không niêm yết công khai nên chưa gồm thuế được (suy luận, `docs/DECISIONS.md`; `price_plans/changes.rs`).
 pub(crate) fn untaxed_allowed(currency: Currency) -> bool {
     currency != Currency::VND
 }

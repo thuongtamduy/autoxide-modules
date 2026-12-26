@@ -93,6 +93,7 @@ async fn list_products(
         kind: filter.kind.map(Kind::from),
         brand_id: filter.brand_id,
         category_id: filter.category_id,
+        tax_category: filter.tax_category,
         q: text::query(filter.q.as_deref())?,
     };
     Ok(service.list(&tenant, &principal, &filter, &request).await?.map(ProductSummary::from))

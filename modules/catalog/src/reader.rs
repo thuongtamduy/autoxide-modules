@@ -13,9 +13,9 @@ use content::api::SiteChoice;
 use uuid::Uuid;
 
 use crate::api::{
-    BundleComponent, BundleInfo, Catalog, DigitalDownload, DigitalFileInfo, DigitalGoods,
-    DigitalPurchase, ListPrice, MAX_IDS, NetContent, PageRef, PriceQuery, ProductInfo, PublicPage,
-    SaleConditions, ShelfLife, VariantInfo,
+    BundleComponent, BundleInfo, BundleParts, BundleSplitQuery, Catalog, DigitalDownload,
+    DigitalFileInfo, DigitalGoods, DigitalPurchase, ListPrice, MAX_IDS, NetContent, PageRef,
+    PriceQuery, ProductInfo, PublicPage, SaleConditions, ShelfLife, VariantInfo,
 };
 use crate::bundles::{self, BundleItem};
 use crate::config::{Shop, Shops, canonical};
@@ -236,11 +236,13 @@ impl Catalog for Reader {
         let variants: HashMap<Uuid, Uuid> = variants.into_iter().collect();
         let find = read.find::<Product>().filter(Product::ORG_ID.is_in(units.iter().copied()));
         let find = find.filter(Product::ID.is_in(variants.values().copied()));
-        let products = find.select((Product::ID, Product::ORG_ID)).all().await?;
+        let find = find.select((Product::ID, Product::ORG_ID, Product::TAX_CATEGORY));
+        let products: Vec<(Uuid, Uuid, Option<String>)> = find.all().await?;
         // Bị ẩn ở nơi bán này thì không bán ở đây, như hàng của nhánh khác.
         let hidden = Hidden::at(&read, Some(&units)).await?;
-        let shown = products.into_iter().filter(|(id, _)| !hidden.ordered(*id));
-        let products: HashMap<Uuid, Uuid> = shown.collect();
+        let shown = products.into_iter().filter(|(id, ..)| !hidden.ordered(*id));
+        let products: HashMap<Uuid, (Uuid, Option<String>)> =
+            shown.map(|(id, org, category)| (id, (org, category))).collect();
         // Combo có món bị ẩn ở đây cũng không bán được ở đây.
         let without = bundles::with_hidden_part(&read, variants.keys().copied(), &hidden).await?;
         let find = read.find::<Price>().filter(Price::VARIANT_ID.is_in(variants.keys().copied()));
@@ -250,8 +252,8 @@ impl Catalog for Reader {
             .iter()
             .filter(|price| !without.contains(&price.variant_id))
             .filter_map(|price| {
-                let product_org = *products.get(variants.get(&price.variant_id)?)?;
-                Some(Listed { product_org, price })
+                let (org, category) = products.get(variants.get(&price.variant_id)?)?;
+                Some(Listed { product_org: *org, tax_category: category.as_deref(), price })
             })
             .collect();
         let (place, now) = (Place::Unit(units), Timestamp::now());
@@ -332,6 +334,20 @@ impl Catalog for Reader {
             }
         }
         Ok(infos)
+    }
+
+    async fn split_bundles(
+        &self,
+        tenant: &TenantContext,
+        query: BundleSplitQuery<'_>,
+    ) -> Result<Vec<BundleParts>, Error> {
+        within_limit(query.bundles.len())?;
+        let ids: Vec<Uuid> = query.bundles.iter().map(|one| one.variant_id).collect();
+        let contents = self.bundle_components(tenant, &ids).await?;
+        let read = tenant.db().read_latest();
+        let place = Place::Unit(scope::chain(&read, tenant, query.org_id.as_uuid()).await?);
+        let (currency, now) = (query.currency, Timestamp::now());
+        bundles::split::split(&read, place, currency, query.bundles, contents, now).await
     }
 
     async fn sale_conditions(

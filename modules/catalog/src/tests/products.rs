@@ -13,7 +13,7 @@ async fn tao_xem_sua_theo_mot_phien_ban() {
         // Biến thể theo thứ tự giá trị đã khai (28, 26, 24), không theo thứ tự gửi.
         let skus: Vec<&str> = made["variants"].as_array().unwrap().iter().map(|v| v["sku"].as_str().unwrap()).collect();
         assert_eq!(skus, ["CG26", "CG24"]);
-        let price = json!({"currency": "VND", "amount_minor": 690_000, "compare_at_minor": null, "tax_included": true, "starts_at": null, "ends_at": null});
+        let price = json!({"currency": "VND", "amount_minor": 690_000, "compare_at_minor": null, "tax_included": true, "measure_price": null, "starts_at": null, "ends_at": null});
         assert_eq!(made["variants"][0]["prices"], json!([price]));
 
         let uri = format!("/products/{}", id(&made));

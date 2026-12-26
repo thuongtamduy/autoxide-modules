@@ -43,7 +43,7 @@ pub(super) fn routes(service: Arc<PriceService>) -> Routes {
 /// Requires `catalog.prices.write` at the unit where the prices apply. All items are set or none.
 ///
 /// What a buyer pays at a unit: the price of the nearest unit; in the same unit a temporary price before a lasting one, then
-/// the one that started last. The price of a buyer's price list applies when it is lower than that. The list price of the
+/// the one that started last. The price of a buyer's price list applies when it is lower than that, both with tax. The list price of the
 /// product is its lasting price for everyone at its own unit: without `org_id`, `price_list_id`, `starts_at` and `ends_at`
 /// this request sets it at once, and with only `starts_at` it becomes the list price then. Two temporary prices of the same
 /// place cannot overlap. Retry safely with an `Idempotency-Key` header.
@@ -175,9 +175,8 @@ async fn get_unit_prices(
     principal.may_attempt(&CATALOG_READ)?;
     let (product, org, list) = (query.product_id, query.org_id, query.price_list_id);
     let currency = query.currency.as_deref();
-    let (currency, prices) =
-        service.unit_prices(&tenant, &principal, product, org, list, currency).await?;
-    Ok(Data { data: UnitPricesResponse::of(currency, prices) })
+    let found = service.unit_prices(&tenant, &principal, product, org, list, currency).await?;
+    Ok(Data { data: UnitPricesResponse::of(found) })
 }
 
 fn tagged(list: PriceList) -> Tagged<PriceListResponse> {
