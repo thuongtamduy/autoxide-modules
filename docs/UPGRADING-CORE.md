@@ -6,11 +6,12 @@ hình — ghi chú nâng cấp nằm trong `CHANGELOG.md` của core.
 
 ## Vì sao nâng được
 
-- Core ghim **một chỗ**: năm dòng `autoxide`, `autoxide-kernel`, `autoxide-testkit`, `autoxide-notifications`, `autoxide-files` (module `files` của
-  core, `content` dùng `api` của nó) trong `[workspace.dependencies]` của
+- Core ghim **một chỗ**: sáu dòng `autoxide`, `autoxide-kernel`, `autoxide-testkit`, `autoxide-notifications`, `autoxide-files`, `autoxide-address` (module
+  `files`, `address`… của core, các module ở đây dùng `api` của chúng) trong `[workspace.dependencies]` của
   `Cargo.toml`, cùng một mốc. CI đọc mốc từ đó (`scripts/core-ref.sh`).
 - Module chỉ dùng **API ổn định** của core (`xtask/stable-surface.txt`, `docs/COMPATIBILITY.md` mục "Rust API for
-  modules"), không dùng `autoxide_kernel::unstable::…` (ngoại lệ ghi ở `docs/DECISIONS.md`).
+  modules"), không dùng `autoxide_kernel::unstable::…` (ngoại lệ ghi ở `docs/DECISIONS.md`). `autoxide_address::api` mà `customers` dùng
+  chưa thuộc phần ổn định (`docs/CORE-REQUESTS.md`): bản core mới thì xem lại `modules/customers/src/addresses.rs`.
 - `cargo autoxide check` đúng mốc mới chỉ ra chỗ vi phạm luật mới của core, kèm cách sửa.
 
 ## Các bước
@@ -26,7 +27,7 @@ dựng gói.
    scripts/upgrade-core.sh v0.2.0          # hay một commit đầy đủ của core
    ```
 
-   Script đổi năm dòng `autoxide*`, lấy `Cargo.lock` của core ở mốc mới rồi `cargo update --workspace`, cài
+   Script đổi sáu dòng `autoxide*`, lấy `Cargo.lock` của core ở mốc mới rồi `cargo update --workspace`, cài
    `cargo autoxide` đúng mốc, chép `CHANGELOG.md` của core vào `target/core-upgrade/` và in vị trí các mục cần đọc.
 2. **Đọc ghi chú:** mọi mục `### Upgrade notes` và `### Breaking (Rust)` của **mọi bản** từ sau mốc cũ tới mốc mới
    (không chỉ bản mới nhất). Ghi lại những điều chạm module này.

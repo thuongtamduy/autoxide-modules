@@ -22,6 +22,16 @@ pub fn kind(principal: &Principal) -> ActorKind {
     }
 }
 
+/// Tài khoản của bên gọi khi đó là phiên đăng nhập của CHÍNH người ấy. API key (máy chủ website gọi hộ mọi khách), AI agent,
+/// app và nhân viên nền tảng vào hộ thì `None`: gắn dữ liệu của khách vào chủ key là xuất nhầm, xoá nhầm dữ liệu người khác.
+pub fn own_session(principal: &Principal) -> Option<Uuid> {
+    let own = principal.actor_kind() == ActorKind::Human
+        && principal.is_session()
+        && principal.api_key_id().is_none()
+        && principal.operator_from().is_none();
+    own.then(|| principal.user_id())
+}
+
 /// Người đã làm việc gây ra event (người, API key, đường vào, loại), không kèm quyền nào: để module làm nốt việc theo sau, vd gỡ liên kết
 /// file. Event của hệ thống ghi id rỗng (nil), vì `Principal` luôn cần một id người dùng.
 ///

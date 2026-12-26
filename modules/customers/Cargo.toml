@@ -1,0 +1,40 @@
+[package]
+name = "customers"
+description = "Module customers: khách mua hàng của cửa hàng — hồ sơ, sổ địa chỉ, nhóm, nhãn, ghi chú nội bộ."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The module this crate holds. `#[derive(Record)]` reads it to check that every table is named
+# `customers_…`; a crate of your own declares it here.
+[package.metadata.autoxide]
+module = "customers"
+
+[dependencies]
+# Chỉ dùng `moderation::api` (trait `Source`): khai trường nhập nào được quét (ở đây: không trường nào, kèm lý do). Server không có module đó
+# thì vẫn chạy như thường.
+moderation = { path = "../moderation" }
+# `api::AdministrativeUnits` của module `address` (core): kiểm tỉnh, xã và lấy tên. Trait này chưa thuộc phần ổn định của core
+# (`docs/CORE-REQUESTS.md`).
+autoxide-address.workspace = true
+# `api::Notifier` của module `notifications` (core): báo có hồ sơ nghi trùng. Dùng "nếu có".
+autoxide-notifications.workspace = true
+autoxide-kernel.workspace = true
+modules-common.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# `FakeNotifier`.
+autoxide-notifications = { workspace = true, features = ["testing"] }
+moderation = { path = "../moderation", features = ["testing"] }
+# `unstable` (chỉ test): xuất / xoá qua đúng sổ dữ liệu cá nhân mà module `auth`, `privacy` của core hỏi.
+autoxide-testkit = { workspace = true, features = ["unstable"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

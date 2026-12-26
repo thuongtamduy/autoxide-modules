@@ -1,9 +1,9 @@
 //! Quét bằng AI, với nhà cung cấp giả ([`Robot`]): từ lúc bật tới lúc mục mở, đóng; ảnh; câu lệnh lừa; hai bên cùng chạy.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
-use autoxide_files::api::{Attachments, FileInfo, OpenedFile, RecordKey};
+use autoxide_files::api::{Attachments, FileInfo, Files, OpenedFile, PublicFile, RecordKey};
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
@@ -81,9 +81,9 @@ impl Provider for Robot {
     }
 }
 
-/// `files` giả: mở được đúng các file đã đặt, dưới đúng khoá liên kết.
+/// `files` giả: mở được đúng các file đã đặt, dưới đúng khoá liên kết. Phần thứ hai: ID những file chưa ai công khai.
 #[derive(Default)]
-pub(crate) struct Drawer(pub Mutex<Vec<Sheet>>);
+pub(crate) struct Drawer(pub Mutex<Vec<Sheet>>, pub Mutex<Vec<Uuid>>);
 
 /// Khoá liên kết, ID file, kiểu nội dung, nội dung.
 type Sheet = (String, Uuid, &'static str, Vec<u8>);
@@ -146,6 +146,27 @@ impl Attachments for Drawer {
     }
 }
 
+#[autoxide_kernel::async_trait]
+impl Files for Drawer {
+    async fn find(&self, _: &TenantContext, _: &Principal, _: Uuid) -> Result<FileInfo, Error> {
+        unreachable!()
+    }
+
+    async fn open(&self, _: &TenantContext, _: &Principal, _: Uuid) -> Result<OpenedFile, Error> {
+        unreachable!()
+    }
+
+    async fn public_files(
+        &self,
+        _: &TenantContext,
+        ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, PublicFile>, Error> {
+        let private = self.1.lock().unwrap();
+        let open = ids.iter().filter(|id| !private.contains(id));
+        Ok(open.map(|id| (*id, PublicFile::new("/x"))).collect())
+    }
+}
+
 pub(crate) struct Stage {
     pub app: TestApp,
     pub shelf: Arc<Shelf>,
@@ -161,6 +182,7 @@ pub(crate) async fn stage(test: &TestDatabase) -> Stage {
         .user("ada", 0xada, &ALL)
         .user("bob", 0xb0b, &["moderation.read", "moderation.manage", "shop.read"])
         .provide::<dyn Attachments>(drawer.clone())
+        .provide::<dyn Files>(drawer.clone())
         .module(Shop(shelf.clone()))
         .module(crate::module_with(robot.clone()))
         .build()
@@ -690,6 +712,37 @@ async fn bat_lai_anh_trong_luc_ai_dang_xem_chu() {
         assert_eq!(calls.iter().map(|call| call.images).sum::<usize>(), 1);
         assert_eq!(only(&stage.app).await["ai_matches"][0]["picture_file_id"], json!(file));
         assert!(stage.checks().await.iter().all(|row| row.due_at.is_none()));
+    })
+    .await
+    .unwrap();
+}
+
+/// Ảnh mà file của nó chưa công khai thì website không hiện, nên cũng không gửi; công khai rồi thì lượt xét sau gửi.
+#[tokio::test]
+async fn anh_chua_cong_khai_thi_khong_gui() {
+    TestDatabase::run(async |test| {
+        let stage = stage(test).await;
+        let id = stage.shelf.put(&stage.tenant, root(&stage.app), "Bình giữ nhiệt");
+        let (open, private) = (Uuid::now_v7(), Uuid::now_v7());
+        let key = format!("shop.item:{id}");
+        for file in [open, private] {
+            let sheet = (key.clone(), file, "image/png", vec![1]);
+            stage.drawer.0.lock().unwrap().push(sheet);
+        }
+        stage.drawer.1.lock().unwrap().push(private);
+        stage.shelf.edit(&stage.tenant, id, |record| {
+            record.picture("photo", private);
+            record.picture("photo", open);
+        });
+        stage.turn_on(json!({"pictures": true})).await;
+        stage.wait(Duration::from_secs(31)).await;
+        let calls = stage.robot.take();
+        assert_eq!((calls.len(), calls[0].images), (1, 1));
+        stage.drawer.1.lock().unwrap().clear();
+        saved(&stage.tenant, id).await;
+        stage.wait(Duration::from_secs(31)).await;
+        let calls = stage.robot.take();
+        assert_eq!((calls.len(), calls[0].images), (1, 2));
     })
     .await
     .unwrap();

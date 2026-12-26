@@ -1,6 +1,7 @@
 # Dựng sẵn thư viện (core và thư viện ngoài) khi chúng đổi, để phiên làm việc mới tải về (`scripts/core-libs.sh`).
-# `main` giữ đúng một gói của nó và dọn mọi gói khác; nhánh nâng core (`claude/core-*`) và lần chạy tay với một mốc core
-# giữ gói của mình bên cạnh (nhãn của file là nhánh hay mốc), gói cũ cùng nhãn bị thay.
+# Nhãn của file là nhánh (`main`, nhánh nâng core `claude/core-*`) hay mốc core của lần chạy tay; gói cũ cùng nhãn bị thay.
+# Lần chạy trên `main` còn dọn gói không ai dùng nữa: nhánh đã xoá hay đã gộp vào `main`, và mốc của lần chạy tay. Nhánh nâng core
+# đang mở thì giữ gói của nó.
 # Release `core-libs` chỉ là chỗ chứa, không phải bản phát hành.
 name: core-libs
 
@@ -85,11 +86,23 @@ jobs:
         run: |
           assets=$(gh api "repos/$GH_REPO/releases/tags/core-libs" --jq '.assets[] | "\(.id) \(.name) \(.label)"')
           grep -qF " $NAME " <<<"$assets" || { echo "error: $NAME is not in the release" >&2; exit 1; }
+          # Hỏi TRƯỚC khi xoá gì; hỏi không được thì bước này dừng (`bash -e`), không gói nào bị xoá.
+          branches=
+          if [ "$LABEL" = main ]; then branches=$(gh api --paginate "repos/$GH_REPO/branches?per_page=100" --jq '.[].name'); fi
           while read -r id name label; do
             if [ "$name" = "$NAME" ]; then
               # Gói do nhánh nâng core dựng, nay `main` dùng: chuyển nhãn để lần push sau của nhánh đó không xoá mất.
               if [ "$LABEL" = main ]; then gh api -X PATCH "repos/$GH_REPO/releases/assets/$id" -f label=main >/dev/null; fi
-            elif [ "$LABEL" = main ] || [ "$label" = "$LABEL" ]; then
-              gh api -X DELETE "repos/$GH_REPO/releases/assets/$id"
+              continue
             fi
+            if [ "$label" != "$LABEL" ]; then
+              if [ "$LABEL" != main ]; then continue; fi
+              if [[ $label == claude/core-* ]] && grep -qxF -- "$label" <<<"$branches"; then
+                # Còn commit chưa vào `main` là nhánh còn làm dở.
+                ahead=$(gh api "repos/$GH_REPO/compare/main...$label" --jq .ahead_by </dev/null)
+                if [ "$ahead" != 0 ]; then echo "kept: $name ($label)"; continue; fi
+              fi
+            fi
+            echo "deleted: $name ($label)"
+            gh api -X DELETE "repos/$GH_REPO/releases/assets/$id"
           done <<<"$assets"

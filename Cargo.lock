@@ -1312,6 +1312,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "customers"
+version = "0.1.0"
+dependencies = [
+ "autoxide-address",
+ "autoxide-kernel",
+ "autoxide-notifications",
+ "autoxide-testkit",
+ "moderation",
+ "modules-common",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "darling"
 version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4458,11 +4475,13 @@ name = "server"
 version = "0.1.0"
 dependencies = [
  "autoxide",
+ "autoxide-address",
  "autoxide-files",
  "autoxide-kernel",
  "autoxide-testkit",
  "catalog",
  "content",
+ "customers",
  "engage",
  "menus",
  "moderation",

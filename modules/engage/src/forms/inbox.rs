@@ -310,7 +310,7 @@ pub(super) fn check_status<'a>(status: &'a str, field: &str) -> Result<&'a str, 
 }
 
 fn check_email(raw: &str) -> Result<String, Error> {
-    crate::email::normalized(raw).ok_or_else(|| {
+    modules_common::contact::normalized(raw).ok_or_else(|| {
         Error::validation(vec![FieldError::new(
             "email",
             "email",

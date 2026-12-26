@@ -2,17 +2,21 @@
 //! menu. Thêm trường nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
 use moderation::api::{Field, Kind, Record, Source, Want};
 use uuid::Uuid;
 
+use crate::appearance::Badge;
 use crate::entity::{Item, Menu};
 use crate::permissions::MENUS_READ;
+use crate::service::MenuService;
 
-pub(crate) struct Declared;
+pub(crate) struct Declared(pub Arc<MenuService>);
 
 const MENU: &str = "menus.menu";
 
@@ -79,16 +83,29 @@ impl Source for Declared {
         for item in items.order_asc(Item::ID).all().await? {
             of.entry(item.menu_id).or_default().push(item);
         }
+        let now = Timestamp::now();
+        // Mục mà website đang bỏ (đích chưa đăng, chưa bán) thì chữ và ảnh của nó chưa ai ngoài cửa hàng thấy.
+        let locales = self.0.locales.for_tenant(tenant).await?;
+        let shown = self.0.shown_now(tenant, &menus, &of).await?;
         let records = menus.into_iter().map(|menu| {
             let locale = Some(menu.locale.as_str());
-            let mut record = Record::new(menu.id, menu.org_id, menu.name.as_str(), true);
+            let served = locales.allows(&menu.locale);
+            let mut record = Record::new(menu.id, menu.org_id, menu.name.as_str(), served);
             for item in of.remove(&menu.id).unwrap_or_default() {
+                let from = record.texts.len();
+                let on = served && shown.contains(&item.id);
+                let badge = on && Badge::of(&item).is_some_and(|badge| badge.is_active(now));
                 record.text("label", locale, item.label);
+                let at = record.texts.len();
                 record.text("badge", locale, item.badge_text.unwrap_or_default());
+                let after = record.texts.len();
                 record.text("feature_title", locale, item.feature_title.unwrap_or_default());
                 record.text("feature_summary", locale, item.feature_summary.unwrap_or_default());
+                record.texts[from..].iter_mut().for_each(|text| text.public = on);
+                record.texts[at..after].iter_mut().for_each(|text| text.public = badge);
                 if let (Want::TextsAndPictures, Some(image)) = (want, item.feature_file_id) {
                     record.picture("feature_image", image);
+                    record.pictures.iter_mut().rev().take(1).for_each(|one| one.public = on);
                 }
             }
             record
@@ -110,5 +127,7 @@ impl Source for Declared {
     }
 }
 
+#[cfg(test)]
+mod public_tests;
 #[cfg(test)]
 mod tests;

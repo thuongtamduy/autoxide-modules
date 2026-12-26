@@ -128,8 +128,10 @@ impl<'a> Owner<'a> {
 fn matched_fields(owner: &Owner<'_>, answers: &Answers) -> Vec<String> {
     let is_theirs = |text: &str| match owner {
         Owner::Account(_) => false,
-        Owner::Email(email) => crate::email::normalized(text).as_deref() == Some(*email),
-        Owner::Phone(phone) => crate::email::normalized_phone(text).as_deref() == Some(*phone),
+        Owner::Email(email) => modules_common::contact::normalized(text).as_deref() == Some(*email),
+        Owner::Phone(phone) => {
+            modules_common::contact::normalized_phone(text).as_deref() == Some(*phone)
+        }
     };
     let theirs = answers.iter().filter(|(_, value)| value.as_str().is_some_and(is_theirs));
     theirs.map(|(key, _)| key.clone()).collect()
@@ -287,7 +289,7 @@ async fn notifying(
 fn without(form: &FormRow, email: &str) -> Result<Option<Vec<String>>, Error> {
     let mut emails: Vec<String> = from_json(&form.notify_emails)?;
     let before = emails.len();
-    emails.retain(|one| crate::email::normalized(one).as_deref() != Some(email));
+    emails.retain(|one| modules_common::contact::normalized(one).as_deref() != Some(email));
     Ok((emails.len() < before).then_some(emails))
 }
 

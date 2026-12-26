@@ -34,8 +34,9 @@ fn body(text: &str, file: &str) -> Value {
 async fn khai_du_moi_truong_nhap() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
+        let declared = app.api::<Declared>().unwrap();
         let document = serde_json::to_value(app.openapi()).unwrap();
-        assert_eq!(undeclared(&document, "content", &[&Declared]), Vec::<String>::new());
+        assert_eq!(undeclared(&document, "content", &[declared.as_ref()]), Vec::<String>::new());
     })
     .await
     .unwrap();
@@ -45,6 +46,7 @@ async fn khai_du_moi_truong_nhap() {
 async fn nap_du_moi_truong_da_khai() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
+        let declared = app.api::<Declared>().unwrap();
         let file = image(&app, "a.png").await;
         set_public(&app, "ada", &file, true).await;
         let post = json!({"kind": "post", "locale": "vi", "title": "Tiêu đề", "excerpt": "Tóm tắt", "body": body("Thân cũ", &file)});
@@ -60,22 +62,22 @@ async fn nap_du_moi_truong_da_khai() {
         ok(&app, "POST", "/placements/home.hero/banners", Some(banner)).await;
 
         let tenant = app.default_tenant();
-        let all = load_all(&Declared, &tenant).await.unwrap();
-        assert_eq!(never_loaded(&Declared, &all), Vec::<String>::new());
+        let all = load_all(declared.as_ref(), &tenant).await.unwrap();
+        assert_eq!(never_loaded(declared.as_ref(), &all), Vec::<String>::new());
 
         // Đang đăng mà bản nháp đã sửa: người đọc vẫn thấy chữ cũ, nên nạp cả hai bản. Đăng lại thì chỉ còn bản mới.
         ok(&app, "POST", &format!("/entries/{post}/publish"), None).await;
         let change = json!({"title": "Tiêu đề mới", "body": body("Thân mới", &file)});
         ok(&app, "PATCH", &format!("/entries/{post}"), Some(change)).await;
         let texts = async |field: &str| -> Vec<String> {
-            let all = load_all(&Declared, &tenant).await.unwrap();
+            let all = load_all(declared.as_ref(), &tenant).await.unwrap();
             let texts = all[0].1[0].texts.iter().filter(|text| text.field == field);
             texts.map(|text| text.text.trim().to_owned()).collect()
         };
         assert_eq!(texts("title").await, ["Tiêu đề", "Tiêu đề mới"]);
         assert_eq!(texts("body").await.len(), 2);
         // Chỉ phần người đọc đang thấy là công khai; phần chưa đăng không được ra khỏi máy chủ.
-        let all = load_all(&Declared, &tenant).await.unwrap();
+        let all = load_all(declared.as_ref(), &tenant).await.unwrap();
         let of = &all[0].1[0];
         let hidden = of.texts.iter().filter(|text| !text.public).map(|text| text.text.trim());
         assert_eq!(hidden.map(|text| text.lines().next().unwrap()).collect::<Vec<_>>(), ["Tiêu đề mới", "Thân mới"]);

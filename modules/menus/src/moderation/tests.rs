@@ -23,8 +23,9 @@ async fn app(test: &TestDatabase) -> TestApp {
 async fn khai_du_moi_truong_nhap() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
+        let declared = app.api::<Declared>().unwrap();
         let document = serde_json::to_value(app.openapi()).unwrap();
-        assert_eq!(undeclared(&document, "menus", &[&Declared]), Vec::<String>::new());
+        assert_eq!(undeclared(&document, "menus", &[declared.as_ref()]), Vec::<String>::new());
     })
     .await
     .unwrap();
@@ -34,6 +35,7 @@ async fn khai_du_moi_truong_nhap() {
 async fn nap_du_moi_truong_da_khai() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
+        let declared = app.api::<Declared>().unwrap();
         let file = upload_png(&app).await;
         let menu = json!({"name": "Menu chính", "location": "header", "locale": "vi"});
         let made = app.post("/api/v1/menus").token("ada").json(menu).send().await.unwrap();
@@ -43,8 +45,8 @@ async fn nap_du_moi_truong_da_khai() {
         let item = app.post(&uri).token("ada").header("if-match", "*").json(item);
         let item = item.send().await.unwrap();
         assert!(item.status_code().is_success(), "{}", item.text());
-        let all = load_all(&Declared, &app.default_tenant()).await.unwrap();
-        assert_eq!(never_loaded(&Declared, &all), Vec::<String>::new());
+        let all = load_all(declared.as_ref(), &app.default_tenant()).await.unwrap();
+        assert_eq!(never_loaded(declared.as_ref(), &all), Vec::<String>::new());
         assert_eq!(all[0].1[0].title, "Menu chính");
     })
     .await

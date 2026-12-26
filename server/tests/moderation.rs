@@ -1,4 +1,4 @@
-//! Bộ quét nội dung ghép với bốn module thật: mọi trường nhập của server đều đã khai, và lưu ở module nào cũng ra mục cần xem lại.
+//! Bộ quét nội dung ghép với mọi module thật: mọi trường nhập của server đều đã khai, và lưu ở module nào cũng ra mục cần xem lại.
 
 // Cả file dưới `tests/` là mã test: hỏng thì dừng ngay và nói rõ chỗ, như `cli.rs`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -6,7 +6,11 @@
 use std::process::Command;
 use std::sync::Arc;
 
+use autoxide_address::api::{
+    Address, AddressInput, AdministrativeUnit, AdministrativeUnits, UnitMapping,
+};
 use autoxide_kernel::access::AccountVerification;
+use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::mail::Mailer;
 use autoxide_testkit::http::{Method, StatusCode};
 use autoxide_testkit::{
@@ -50,7 +54,47 @@ fn modules(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
         .module(menus::module())
         .module(engage::module())
         .module(catalog::module())
+        .provide::<dyn AdministrativeUnits>(Arc::new(NoUnits))
+        .module(customers::module())
         .module(moderation::module())
+}
+
+/// Danh mục hành chính của core, `customers` cần để khởi động. Test này không ghi địa chỉ nào.
+struct NoUnits;
+
+#[autoxide_kernel::async_trait]
+impl AdministrativeUnits for NoUnits {
+    async fn provinces(&self, _: &str, _: Option<&str>) -> Result<Vec<AdministrativeUnit>, Error> {
+        Ok(Vec::new())
+    }
+
+    async fn communes(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<Vec<AdministrativeUnit>, Error> {
+        Ok(Vec::new())
+    }
+
+    async fn replacements(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&str>,
+    ) -> Result<Vec<UnitMapping>, Error> {
+        Ok(Vec::new())
+    }
+
+    async fn validate(
+        &self,
+        _: AddressInput,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<Result<Address, Vec<FieldError>>, Error> {
+        Ok(Err(Vec::new()))
+    }
 }
 
 /// Tài liệu OpenAPI của chính chương trình `axm`, tức là mọi module trong `main.rs`, kể cả module mà test này chưa biết.
@@ -76,7 +120,7 @@ async fn moi_truong_nhap_cua_server_da_duoc_khai() {
         let sources: Vec<&dyn Source> = sources.0.iter().map(AsRef::as_ref).collect();
         let document = openapi(test.url());
         let modules = modules_with_input(&document);
-        for of_repo in ["catalog", "content", "engage", "menus", "moderation"] {
+        for of_repo in ["catalog", "content", "customers", "engage", "menus", "moderation"] {
             assert!(modules.contains(of_repo), "{of_repo}: {modules:?}");
         }
         let mut found = Vec::new();

@@ -237,7 +237,8 @@ pub struct Record {
     pub org_id: Uuid,
     /// What people call it, plain text: its name or title.
     pub title: String,
-    /// Its own state makes it public: published, on sale, visible. Something else may still hide it (a hidden category above it).
+    /// Every visitor of the website can see it now: published or on sale, within its dates, with nothing above it hidden. Say `false` when
+    /// in doubt: only what is public is ever sent to an AI service.
     pub public: bool,
     pub texts: Vec<Text>,
     /// Filled when asked for ([`Want::TextsAndPictures`]).
@@ -293,7 +294,7 @@ pub struct Picture {
     pub file_id: Uuid,
     /// The kind of record the file is attached to, when it is not the kind of the record itself.
     pub held_by: Option<&'static str>,
-    /// As [`Text::public`].
+    /// As [`Text::public`]. Whether its file is public is asked later (`autoxide_files::api::Files::public_files`): do not check it here.
     pub public: bool,
 }
 

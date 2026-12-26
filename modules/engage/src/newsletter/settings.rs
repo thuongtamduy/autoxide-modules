@@ -11,7 +11,7 @@ use autoxide_kernel::tenancy::{
 use autoxide_kernel::time::Duration;
 
 use super::rules::is_hidden;
-use crate::email;
+use modules_common::contact;
 
 /// Link xác nhận sống bao lâu.
 pub(crate) const CONFIRM_TTL: Duration = Duration::from_hours(168);
@@ -176,7 +176,7 @@ fn check_purpose(raw: &str) -> Result<(), FieldError> {
 }
 
 fn email_value(raw: &str) -> Result<String, FieldError> {
-    email::normalized(raw).ok_or_else(|| {
+    contact::normalized(raw).ok_or_else(|| {
         FieldError::new("value", "email", "must be an email address like `name@example.com`")
     })
 }
@@ -186,7 +186,7 @@ fn check_email(raw: &str) -> Result<(), FieldError> {
 }
 
 fn emails_value(raw: &str) -> Result<Vec<String>, FieldError> {
-    let emails: Option<Vec<String>> = raw.split(',').map(email::normalized).collect();
+    let emails: Option<Vec<String>> = raw.split(',').map(contact::normalized).collect();
     emails.filter(|emails| emails.len() <= 20).ok_or_else(|| {
         FieldError::new("value", "email", "must be at most 20 email addresses separated by commas")
     })
