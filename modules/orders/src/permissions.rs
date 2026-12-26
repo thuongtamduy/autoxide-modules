@@ -59,6 +59,10 @@ pub(crate) const ORDERS_MANAGE: ScopedPermission = ScopedPermission::new(
     "Set how a shop sells: payment methods, delivery fees, how tax is rounded, how long buyers may pay and return.",
 );
 
+/// Quyền của module `customers`, chỉ để HỎI người gọi có nó không (nhập đơn hộ một khách); `customers` khai nó.
+pub(crate) const CUSTOMERS_READ: ScopedPermission =
+    ScopedPermission::new("customers.read", "Read customers.").with_risk(Risk::SensitiveData);
+
 pub(crate) fn all() -> Vec<Permission> {
     [
         ORDERS_READ,

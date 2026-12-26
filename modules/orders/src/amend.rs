@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::entity::{Line, Order, OrderDiscount, Part, line_kind, status};
 use crate::errors::wrong_status;
 use crate::history::Action;
-use crate::lifecycle::next;
+use crate::lifecycle::{next, stop_waiting};
 use crate::purchase::{Address, HandDiscount, hand_discount};
 use crate::service::{OrderService, Right, Who, lock_order, save};
 use crate::text::{self, NAME_MAX, NOTE_MAX};
@@ -245,6 +245,8 @@ impl OrderService {
             after.taxed_on = rules.day;
             after.tax_method = rules.method.as_str().to_owned();
             balance::refresh(&mut after)?;
+            // Giảm hết phần còn nợ cũng là trả đủ.
+            stop_waiting(&mut after)?;
             save(&transaction, &after).await?;
             if let (Some((label, _)), Some(taken)) = (hand, answer.discounts.first()) {
                 let find = transaction.find::<OrderDiscount>();
@@ -266,7 +268,8 @@ impl OrderService {
             transaction.commit().await?;
             Ok(after)
         };
-        tenant.db().write_with_retry(work).await
+        let order = tenant.db().write_with_retry(work).await?;
+        self.settle_later(tenant, who, order).await
     }
 
     pub(crate) async fn correct(

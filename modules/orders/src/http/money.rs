@@ -30,7 +30,8 @@ pub(crate) struct RecordPaymentRequest {
     /// `cod` (cash, also collected by the carrier) or `bank_transfer`.
     #[schema(example = "bank_transfer")]
     pub(crate) method: String,
-    /// At most what is due.
+    /// At most the total of the order less what was already paid: money can arrive after goods came back or the order was cancelled, and then has to be
+    /// given back.
     #[schema(minimum = 1, example = 555500)]
     pub(crate) amount_minor: i64,
     /// Number of the transaction at the bank, at most 100 characters. The same number is never recorded twice for an order.
@@ -96,7 +97,7 @@ impl From<RefundOrderRequest> for GivenBack {
     responses(
         (status = 200, description = "The payment.", body = Data<PaymentResponse>),
         (status = 404, description = "No order with this id; code `orders.order_not_found`.", body = Problem),
-        (status = 409, description = "More than is due (`orders.more_than_due`), or the key or reference already recorded another amount (`orders.payment_conflict`).", body = Problem),
+        (status = 409, description = "More than the order costs (`orders.more_than_due`), or the key or reference already recorded another amount (`orders.payment_conflict`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]

@@ -10,7 +10,8 @@ use uuid::Uuid;
 use crate::cart::{Buyer, Owner};
 use crate::checkout::{Placed, Ticket};
 use crate::entity::channel;
-use crate::permissions::{ORDERS_DISCOUNT, ORDERS_WRITE};
+use crate::errors::cart_empty;
+use crate::permissions::{CUSTOMERS_READ, ORDERS_DISCOUNT, ORDERS_WRITE};
 use crate::pricing::{LINES_MAX, Place, QUANTITY_MAX};
 use crate::purchase::{ByHand, Choices, Order, Purchase};
 use crate::service::{OrderService, Who};
@@ -44,10 +45,6 @@ pub(crate) struct Entered {
 
 text::hides_personal_data!(Checkout);
 text::hides_personal_data!(Entered);
-
-fn cart_empty() -> Error {
-    Error::conflict("orders.cart_empty", "The cart is empty.")
-}
 
 /// So với tổng người đặt đã thấy.
 fn same_total(purchase: &Purchase, expected: i64) -> Result<(), Error> {
@@ -163,7 +160,15 @@ impl OrderService {
             None => Buyer::default(),
             Some(id) => {
                 let customer = self.customers.customers(tenant, &[id]).await?.remove(&id);
-                Buyer { customer: Some(customer.ok_or_else(no_such_customer)?) }
+                let customer = customer.ok_or_else(no_such_customer)?;
+                let unit = customer.org_id.as_uuid();
+                // Đơn cho thấy tên, liên hệ của khách: người nhập phải xem được khách đó, hay làm đơn ở chính nơi giữ khách. Không thì như không có khách này.
+                let known = scope::allows(principal, &read, &CUSTOMERS_READ, unit).await?
+                    || scope::allows(principal, &read, &ORDERS_WRITE, unit).await?;
+                if !known {
+                    return Err(no_such_customer());
+                }
+                Buyer { customer: Some(customer) }
             }
         };
         let units = (org != scope::root(tenant)).then_some(scope::chain(&read, tenant, org).await?);

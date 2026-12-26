@@ -223,7 +223,7 @@ async fn undeliver_order(
     responses(
         (status = 200, description = "The order now.", body = Data<OrderStateResponse>),
         (status = 404, description = "No order with this id; code `orders.order_not_found`.", body = Problem),
-        (status = 409, description = "It is not `delivered` (`orders.wrong_status`), money is still due (`orders.not_paid`), or a return is open (`orders.return_open`).", body = Problem),
+        (status = 409, description = "It is not `delivered` (`orders.wrong_status`), money is still due (`orders.not_paid`) or has to be given back (`orders.refund_due`), or a return is open (`orders.return_open`).", body = Problem),
     )
 )]
 async fn complete_order(

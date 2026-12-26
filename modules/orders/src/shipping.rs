@@ -84,6 +84,10 @@ impl OrderService {
         if let Some(plug) = self.plugs.shipping() {
             let mut rates = plug.rates(tenant, query).await?;
             rates.retain(|rate| (0..=AMOUNT_MAX).contains(&rate.fee_minor));
+            // Tên chép vào đơn, cột có hạn: cắt ở đây để hai database cư xử như nhau.
+            for rate in &mut rates {
+                rate.name = rate.name.chars().take(text::NAME_MAX).collect();
+            }
             return Ok(rates);
         }
         let read = tenant.db().read_latest();

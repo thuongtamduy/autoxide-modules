@@ -77,6 +77,7 @@ impl Obstacle {
 #[derive(Debug, Clone)]
 pub(crate) struct PricedPart {
     pub variant_id: Uuid,
+    pub product_id: Uuid,
     pub kind: String,
     pub sku: String,
     pub name: String,
@@ -266,6 +267,7 @@ impl OrderService {
             }
             line.parts = vec![PricedPart {
                 variant_id: info.id,
+                product_id: info.product_id,
                 kind: info.kind.clone(),
                 sku: info.sku.clone(),
                 name: info.name.clone(),
@@ -275,6 +277,13 @@ impl OrderService {
                 tax_category: info.tax_category.clone(),
                 amount_minor: amount,
             }];
+        }
+        // Trần mỗi đơn của từng SẢN PHẨM; hàng mua lẻ đã hỏi, món trong combo hỏi thêm ở dưới.
+        let mut limits: HashMap<Uuid, i64> = HashMap::new();
+        for line in lines.iter().filter(|line| line.obstacle.is_none()) {
+            if let (Some(info), Some(rules)) = (&line.info, &line.conditions) {
+                limits.extend(rules.max_per_order.map(|limit| (info.product_id, limit)));
+            }
         }
         for (org, asked) in bundles {
             let amounts: Vec<BundleAmount> = asked.iter().map(|(_, amount)| *amount).collect();
@@ -291,6 +300,9 @@ impl OrderService {
             for ids in inside.chunks(MAX_IDS) {
                 let found = catalog.variants(tenant, ids, locale).await?;
                 names.extend(found.into_iter().map(|info| (info.id, info)));
+                for rules in catalog.sale_conditions(tenant, ids, locale).await? {
+                    limits.extend(rules.max_per_order.map(|limit| (rules.product_id, limit)));
+                }
             }
             for (at, _) in asked {
                 let line = &mut lines[at];
@@ -311,6 +323,7 @@ impl OrderService {
                     .into_iter()
                     .map(|(part, info)| PricedPart {
                         variant_id: part.variant_id,
+                        product_id: info.product_id,
                         kind: info.kind.clone(),
                         sku: info.sku.clone(),
                         name: info.name.clone(),
@@ -323,8 +336,20 @@ impl OrderService {
                     .collect();
             }
         }
+        // Trần đếm cả hàng mua lẻ lẫn hàng nằm trong combo, của mọi dòng cộng lại.
+        let mut ordered: HashMap<Uuid, i64> = HashMap::new();
+        for part in lines.iter().filter(|line| line.obstacle.is_none()).flat_map(|line| &line.parts)
+        {
+            let total = ordered.entry(part.product_id).or_default();
+            *total = total.saturating_add(part.quantity);
+        }
+        let over = |part: &PricedPart| {
+            let limit = limits.get(&part.product_id).copied().unwrap_or(i64::MAX);
+            let total = ordered.get(&part.product_id).copied().unwrap_or_default();
+            part.quantity > PART_QUANTITY_MAX || total > limit
+        };
         for line in lines {
-            if line.parts.iter().any(|part| part.quantity > PART_QUANTITY_MAX) {
+            if line.obstacle.is_none() && line.parts.iter().any(over) {
                 line.obstacle = Some(Obstacle::TooMany);
             }
         }

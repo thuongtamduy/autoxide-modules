@@ -305,6 +305,12 @@ impl OrderService {
             if balance::of(&before)?.due > 0 {
                 return Err(not_paid());
             }
+            if balance::of(&before)?.refundable > 0 {
+                return Err(Error::conflict(
+                    "orders.refund_due",
+                    "The buyer still has to get money of this order back: refund it first.",
+                ));
+            }
             if open_returns(&transaction, id).await? {
                 return Err(Error::conflict(
                     "orders.return_open",
@@ -439,7 +445,13 @@ impl OrderService {
             if !due || !is_open(&before) || before.stock == stock::TO_COMMIT {
                 return Ok(None);
             }
-            let draft = next(&before);
+            let mut draft = next(&before);
+            // Chốt cuối: đã trả đủ thì không bao giờ tự huỷ, dù hạn còn sót lại vì lý do gì.
+            if stop_waiting(&mut draft)? {
+                save(&transaction, &draft).await?;
+                transaction.commit().await?;
+                return Ok(Some(draft));
+            }
             let after =
                 self.close(&transaction, tenant, who, &before, draft, EXPIRED, None).await?;
             transaction.commit().await?;
@@ -543,6 +555,21 @@ impl OrderService {
 /// Hàng của đơn đang giữ thì đổi hạn; còn đang chờ giữ thì vẫn phải giữ.
 pub(crate) fn keep_or_hold(order: &Order) -> &'static str {
     if order.stock == stock::TO_HOLD { stock::TO_HOLD } else { stock::TO_KEEP }
+}
+
+/// Đơn chưa rời kho mà tiền đã nhận đủ cho số phải trả thì thôi chờ hạn nào: bỏ hạn, và kho giữ hàng không hạn. Gọi ở MỌI chỗ đổi tiền của đơn: tiền vào, giảm giá. Đơn 0 đồng
+/// chưa ai trả đồng nào thì vẫn chờ cửa hàng trả lời.
+pub(crate) fn stop_waiting(order: &mut Order) -> Result<bool, Error> {
+    let paid = order.paid_minor > 0 && balance::of(order)?.due == 0;
+    if !paid || !is_open(order) || order.expires_at.is_none() {
+        return Ok(false);
+    }
+    order.expires_at = None;
+    if ![stock::NONE, stock::SHORT, stock::TO_COMMIT].contains(&order.stock.as_str()) {
+        let what = keep_or_hold(order);
+        intend(order, what);
+    }
+    Ok(true)
 }
 
 pub(crate) fn buyer_may_cancel(order: &Order) -> bool {

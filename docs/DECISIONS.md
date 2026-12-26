@@ -2536,11 +2536,13 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 - **Người mua gửi lại tổng tiền họ đã thấy** (`expected_total_minor`). Tổng tính lúc đặt mà khác thì 409, không đặt gì.
 - **Ba bước**, vì kho là module khác: ghi đơn ở trạng thái `placing` kèm khoá giữ hàng (chưa là đơn: không ai thấy, chưa có số) → giữ hàng → thành đơn thật (cấp số, bỏ hàng khỏi giỏ, lịch sử, event, giờ hết hạn, một transaction). Đứt ở đâu thì gọi lại cùng khoá là làm tiếp từ đó;
   không ai gọi lại thì sau 10 phút job bỏ lần đặt và nhả hàng: người mua không nhận được câu trả lời thì đơn không được tự mọc lên. Thiếu hàng: không gì được ghi, giỏ còn nguyên.
-- **Khoá đặt hàng** (`checkout_key`) duy nhất theo người đặt (tài khoản, giỏ, nút của nhân viên). Cùng khoá mà lệnh khác là 409. Gửi lại trả đúng đơn cũ, cả mã mở đơn.
+- **Khoá đặt hàng** (`checkout_key`) duy nhất theo người đặt (tài khoản, giỏ, nút của nhân viên). Cùng khoá mà lệnh khác là 409. Gửi lại trả đúng đơn cũ, cả mã mở đơn. Một giỏ chỉ thành một đơn dù gửi bằng hai khoá cùng lúc (hai thẻ trình duyệt): lần sau nhận `orders.cart_empty`. Phần người mua thêm vào giỏ trong lúc đang đặt thì ở lại giỏ.
 - **Số đơn** `DH<năm tháng ngày>-<số thứ tự trong ngày>`, ngày Việt Nam, duy nhất trong khách thuê, cấp trong transaction thành đơn nên không thủng. Số dễ đoán nên không mở được gì. Gộp hai khách thuê thì hai đơn có thể cùng số (`number_space` tách hai dãy): tìm theo số ra cả hai.
 - **Khách vãng lai** xem, huỷ, trả tiền, xin trả hàng bằng số đơn + mã 256 bit dẫn xuất từ khoá của máy chủ (`HMAC` trên ID đơn), database chỉ giữ băm. Mã có trong câu trả lời lúc đặt và thư đầu tiên. Mọi cách sai trả lời giống hệt nhau; đếm theo địa chỉ mạng. Khoá máy chủ đổi thì thư
   mới không dựng lại được mã cũ, nhưng mã người mua đang giữ vẫn dùng được.
 - Khách vãng lai đặt hàng KHÔNG tạo hồ sơ khách: email, số điện thoại họ gõ chưa ai kiểm, tự nối vào hồ sơ có sẵn là đưa đơn của người này cho người kia.
+- Nhân viên nhập đơn hộ chỉ chọn được khách mà họ xem được (`customers.read` ở nút của khách, hay `orders.write` ở đó): đơn cho thấy liên hệ và giá nhóm của khách. Khách khác thì như không có.
+- Trần mỗi đơn của một sản phẩm đếm cả hàng mua lẻ lẫn hàng trong combo.
 - Khách bị chặn bị từ chối với một câu chung, không nói là bị chặn. Trần đơn theo giờ: 30 mỗi địa chỉ mạng hay tài khoản; máy chủ của website gọi hộ bằng API key có trần riêng 6.000.
 
 ### Tiền và thuế
@@ -2567,12 +2569,13 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 | `delivered` đã giao, thuế chốt | `completed`, tự đóng khi hết hạn trả hàng và không còn nợ gì | không ai |
 
 - Trạng thái thanh toán và giao hàng là hai cột riêng. Mỗi bước có quyền riêng, một dòng lịch sử chỉ ghi thêm, một event cùng transaction; làm lại bước đã xong thì không thêm gì.
-- Đơn không phải tiền mặt khi nhận thì phải trả đủ mới chuẩn bị, giao được. Quá hạn trả tiền (`payment_hours`, 24 giờ), hay cửa hàng quá hạn trả lời đơn trả tiền khi nhận (`answer_hours`, 72 giờ) thì đơn tự huỷ. Đã trả đủ thì không tự huỷ.
-- Tiền tới sau khi đơn đã huỷ vẫn được ghi, và thành tiền phải hoàn: tiền thật thì không được làm như không thấy.
+- Đơn không phải tiền mặt khi nhận thì phải trả đủ mới chuẩn bị, giao được. Quá hạn trả tiền (`payment_hours`, 24 giờ), hay cửa hàng quá hạn trả lời đơn trả tiền khi nhận (`answer_hours`, 72 giờ) thì đơn tự huỷ. Đã trả đủ (kể cả vì cửa hàng giảm nốt phần còn nợ) thì không tự huỷ. Đơn 0 đồng chưa ai trả gì thì vẫn chờ cửa hàng trả lời.
+- Tiền tới sau khi đơn đã huỷ, hay sau khi một phần hàng đã trả về (người giao thu hộ rồi mới chuyển lại), vẫn được ghi, và thành tiền phải hoàn: tiền thật thì không được làm như không thấy. Trần ghi tay là tổng đơn trừ số đã trả.
+- Còn nợ tiền hoàn thì chưa đóng được đơn.
 
 ### Đơn và kho
 
-- Cột `stock` là Ý ĐỊNH với kho (`to_hold`, `to_keep`, `to_release`, `to_commit`, `to_take_back`), ghi cùng transaction với đơn; làm xong thì đổi thành kết quả. Lệnh vừa ghi làm luôn; đứt giữa chừng thì job mỗi 15 phút làm nốt. Đổi kết quả bằng so-rồi-ghi trên cả giá trị lẫn giờ của nó.
+- Cột `stock` là Ý ĐỊNH với kho (`to_hold`, `to_keep`, `to_release`, `to_commit`, `to_take_back`), ghi cùng transaction với đơn; làm xong thì đổi thành kết quả. Lệnh vừa ghi làm luôn; đứt giữa chừng thì job mỗi 15 phút làm nốt. Đổi kết quả bằng so-rồi-ghi trên cả giá trị lẫn giờ của nó. Hai lệnh đổi hạn giữ chạy song song thì lệnh gọi kho sau đọc lại đơn và sửa hạn cho khớp. Job đi hết mọi việc dở bằng con trỏ, việc không bao giờ xong được không chắn việc sau.
 - Khoá giữ hàng là `<ID đơn>:<lần>`: khoá đã nhả không dùng lại được nên giữ lại là lần mới. Lần giữ mới luôn có hạn, nên không lần giữ nào sống mãi mà không có đơn.
 - Hàng mất giữa chừng (vỡ, thất lạc): đơn thành `short`, báo cửa hàng; người quyết giữ lại khi hàng về, hay huỷ. Không tự huỷ đơn đã nhận.
 - **Thứ tự khoá:** đơn → cây tổ chức → trả hàng, khoản tiền → giỏ → bộ đếm số đơn.
@@ -2580,8 +2583,8 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 ### Thanh toán, trả hàng
 
 - **Không giữ tiền người mua**, không ví, không số dư. Chỉ ghi: số tiền, cách trả, trạng thái, số giao dịch của ngân hàng hay đối tác. Không trường nào nhận số thẻ; có test soát tài liệu API.
-- Số giao dịch chỉ ghi được một lần (`dedupe` duy nhất trong khách thuê với cổng, trong đơn với ghi tay). Cổng báo nhiều lần, báo sai thứ tự, người mua trả hai lần, trả thiếu: ghi đúng tiền thật, phần thừa thành tiền phải hoàn.
-- Hoàn qua cổng: giữ chỗ số tiền trước rồi mới gọi; không rõ kết quả thì hỏi lại bằng đúng ID đó, không bao giờ hoàn hai lần. Ghi tiền vào và hoàn tiền là hai quyền khác nhau.
+- Số giao dịch chỉ ghi được một lần (duy nhất trong khách thuê với cổng, trong đơn với ghi tay), và khoá của lệnh ghi tay cũng vậy: cùng khoá mà đổi số giao dịch là 409. Cổng báo nhiều lần, báo sai thứ tự, người mua trả hai lần, trả thiếu: ghi đúng tiền thật, phần thừa thành tiền phải hoàn.
+- Hoàn qua cổng: giữ chỗ số tiền trước rồi mới gọi; không rõ kết quả thì hỏi lại bằng đúng ID đó, không bao giờ hoàn hai lần. Đối tác nói từ chối rồi lại báo đã hoàn: ghi là đã hoàn; nếu trong lúc đó đã hoàn cách khác thì báo lỗi, phải có người xử lý với đối tác. Ghi tiền vào và hoàn tiền là hai quyền khác nhau.
 - Trả hàng: người mua xin (có hạn theo lý do) → cửa hàng duyệt / từ chối kèm lý do → nhận hàng, đếm, chọn cái nào bán lại được → tiền phải hoàn. Hàng đã tới tay thì nhận luôn được, không bắt duyệt trước. Hàng sai cam kết: 30 ngày từ lúc nhận, cửa hàng không tắt được. Đổi ý: theo `return_days` đã hứa trên đơn, mặc
   định 0 (luật không cho quyền này). Nhân viên nhập hộ thì không bị hạn. Luật không nêu hạn cho hàng sai cam kết: 30 ngày là lựa chọn, bằng hạn của thông tin sai.
 
@@ -2592,8 +2595,9 @@ giao hàng không cần `orders.read`. Người mua không cần permission nào
 
 ### Dữ liệu cá nhân
 
-- Yêu cầu xoá, ba bước: đơn đã đóng thì bỏ ngay email, số điện thoại, ghi chú, liên kết tài khoản, mã mở đơn (đơn đang làm thì làm khi nó đóng); tên và địa chỉ giữ đủ 3 năm (dữ liệu hợp đồng); không ai yêu cầu thì mọi thứ riêng tư tự bỏ sau hạn giữ chứng từ 10 năm (tính dư một năm vì luật đếm từ cuối năm kế toán). Con
+- Yêu cầu xoá, ba bước: đơn đã đóng thì bỏ ngay email, số điện thoại, mọi ghi chú (cả của nhân viên trong lịch sử, khoản tiền), liên kết tài khoản, mã mở đơn (đơn đang làm thì làm khi nó đóng); tên và địa chỉ giữ đủ 3 năm (dữ liệu hợp đồng); không ai yêu cầu thì mọi thứ riêng tư tự bỏ sau hạn giữ chứng từ 10 năm (tính dư một năm vì luật đếm từ cuối năm kế toán). Con
   số, dòng hàng, tỉnh không bao giờ đổi. Bản xuất nói trước phần nào còn giữ và vì sao.
+- `customers` gộp hai hồ sơ thì đơn chuyển sang hồ sơ ở lại, để lọc, xuất, xoá theo khách không sót.
 - Email, số trên đơn của MỘT TÀI KHOẢN do chủ tài khoản gõ: người nêu địa chỉ đó chỉ được biết có mấy đơn nhắc tới nó, không nhận nội dung; yêu cầu xoá thì gỡ đúng địa chỉ đó khỏi các đơn đã đóng. Giới hạn: đơn của người khác còn đang làm lúc yêu cầu thì giữ số người nhận tới khi đóng, và không tự gỡ sau đó; yêu cầu lại là gỡ.
 - Event, thông báo không mang tên, liên hệ, địa chỉ, ghi chú: chỉ ID, số đơn, trạng thái, số tiền.
 

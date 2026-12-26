@@ -110,13 +110,13 @@ impl OrderService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Giữ hàng của `order` ở lần hiện tại của nó. `Err(thiếu)` thì chưa giữ gì.
+    /// Giữ hàng của `order` ở lần hiện tại của nó. `Ok(true)`: giữ đúng tới hạn của đơn; `false`: lần giữ có sẵn từ trước mang hạn khác, phải gia hạn. `Err(thiếu)`: chưa giữ gì.
     pub(crate) async fn hold(
         &self,
         tenant: &TenantContext,
         who: &Who,
         order: &Order,
-    ) -> Result<Result<(), Vec<Shortage>>, Error> {
+    ) -> Result<Result<bool, Vec<Shortage>>, Error> {
         let lines = quantities(&self.goods_of(tenant, order.id).await?);
         let key = hold_id(order.id, order.hold_attempt);
         // Lần giữ mới luôn có hạn, kể cả khi đơn không có hạn (bước sau mới bỏ hạn): đứt đúng lúc này, hay đơn vừa bị huỷ, thì hàng tự về.
@@ -124,7 +124,7 @@ impl OrderService {
         let key = HoldKey::new(MODULE, &key);
         let request = HoldRequest::new(key, OrgId::from_uuid(order.org_id), &lines).until(until);
         Ok(match self.inventory.hold(tenant, who.actor, request).await? {
-            Held::Held(_) => Ok(()),
+            Held::Held(hold) => Ok(hold.until == Some(until)),
             Held::Short(short) => Err(short),
         })
     }
@@ -149,7 +149,10 @@ impl OrderService {
                     let until = held_until(order.expires_at);
                     match self.inventory.keep(tenant, who.actor, key, until).await {
                         Ok(_) => {
-                            self.stock_moved(tenant, &order, stock::HELD, attempt).await?;
+                            if !self.stock_moved(tenant, &order, stock::HELD, attempt).await? {
+                                // Hạn vừa đổi trong lúc gia hạn: lệnh này có thể tới kho SAU lệnh mang hạn mới và ghi đè nó.
+                                self.keep_as_now(tenant, who, id, attempt, until).await?;
+                            }
                         }
                         // Kho đã tự nhả trước khi đơn kịp gia hạn: giữ lại bằng khoá mới.
                         Err(error) if is_gone(&error) => {
@@ -159,8 +162,8 @@ impl OrderService {
                     }
                 }
                 stock::TO_HOLD => match self.hold(tenant, who, &order).await {
-                    Ok(Ok(())) => {
-                        let next = after_hold(&order);
+                    Ok(Ok(exact)) => {
+                        let next = if exact { after_hold(&order) } else { stock::TO_KEEP };
                         if !self.stock_moved(tenant, &order, next, attempt).await? {
                             self.drop_orphan(tenant, who, id, attempt).await?;
                         }
@@ -189,6 +192,35 @@ impl OrderService {
             }
         }
         // Mỗi bước đều bị lệnh khác chen vào: job đối soát làm tiếp.
+        Ok(())
+    }
+
+    /// Kho đang giữ tới `applied` theo lệnh của ta: đưa nó về hạn mà đơn ghi LÚC NÀY, tới khi hai bên khớp. Mọi lệnh đổi hạn đều ghi đơn trước rồi mới gọi kho, nên ai gọi kho sau cùng
+    /// cũng đọc thấy hạn mới nhất.
+    async fn keep_as_now(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        id: Uuid,
+        attempt: i32,
+        mut applied: Option<Timestamp>,
+    ) -> Result<(), Error> {
+        for _ in 0..STEPS {
+            let Some(now) = self.read_order(tenant, id).await? else { return Ok(()) };
+            // Còn `to_keep` thì vòng lặp của lệnh gọi làm tiếp; đã nhả hay đã trừ thì hạn không còn nghĩa gì.
+            if now.stock != stock::HELD || now.hold_attempt != attempt {
+                return Ok(());
+            }
+            let wanted = held_until(now.expires_at);
+            if wanted == applied {
+                return Ok(());
+            }
+            let key = hold_id(id, attempt);
+            match self.inventory.keep(tenant, who.actor, HoldKey::new(MODULE, &key), wanted).await {
+                Err(error) if !is_gone(&error) => return Err(error),
+                _ => applied = wanted,
+            }
+        }
         Ok(())
     }
 

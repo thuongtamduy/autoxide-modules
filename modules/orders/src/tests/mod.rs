@@ -19,6 +19,7 @@ mod races;
 mod recovery;
 mod relocation;
 mod returns;
+mod review;
 mod settings;
 mod staff;
 mod tables;

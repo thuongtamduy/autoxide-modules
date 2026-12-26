@@ -7,7 +7,7 @@
 //! Đứt ở đâu thì gọi lại cùng khoá là làm tiếp từ đó. Không ai gọi lại thì sau [`ABANDONED`] job đối soát bỏ lần đặt: người mua đã không nhận được câu trả lời
 //! nào, nên không được tự thành đơn sau lưng họ. Thiếu hàng thì lần đặt bị xoá sạch, giỏ còn nguyên.
 
-use autoxide_kernel::db::{Queries as _, TenantKey, is_unique_violation};
+use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx, is_unique_violation};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::secret::sha256;
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
@@ -18,9 +18,10 @@ use uuid::Uuid;
 
 use crate::api::{DiscountLine, DiscountQuery};
 use crate::entity::{
-    CartLine, Line, Order, OrderDiscount, Part, delivery_status, line_kind, method, status, stock,
+    Cart, CartLine, Line, Order, OrderDiscount, Part, delivery_status, line_kind, method, status,
+    stock,
 };
-use crate::errors::order_not_found;
+use crate::errors::{cart_empty, order_not_found};
 use crate::history::Action;
 use crate::pricing::stocked;
 use crate::purchase::Purchase;
@@ -183,7 +184,7 @@ impl OrderService {
         }
         if order.stock == stock::TO_HOLD {
             match self.hold(tenant, who, &order).await {
-                Ok(Ok(())) => {}
+                Ok(Ok(_)) => {}
                 Ok(Err(missing)) => {
                     self.abandon(tenant, who, &order).await?;
                     return Err(short(&missing));
@@ -199,9 +200,14 @@ impl OrderService {
                 }
             }
         }
-        match self.finish_placing(tenant, who, order.id).await? {
-            Some(order) => Ok(Step::Done(Box::new(order))),
-            None => {
+        match self.finish_placing(tenant, who, order.id).await {
+            Err(error) if error.code() == "orders.cart_empty" => {
+                self.abandon(tenant, who, &order).await?;
+                Err(error)
+            }
+            Err(error) => Err(error),
+            Ok(Some(order)) => Ok(Step::Done(Box::new(order))),
+            Ok(None) => {
                 // Job đối soát vừa bỏ lần đặt này, có khi trước cả lúc giữ hàng xong.
                 self.let_go(tenant, who, order.id, order.hold_attempt).await?;
                 Err(interrupted())
@@ -264,15 +270,10 @@ impl OrderService {
             }
             let find = transaction.find::<Line>().filter(Line::ORDER_ID.eq(id));
             let lines = find.order_asc(Line::POSITION).all().await?;
-            if let Some(cart) = before.cart_id {
-                for line in &lines {
-                    let Some(variant_id) = line.variant_id else { continue };
-                    let delete = transaction.delete::<CartLine>();
-                    let delete = delete
-                        .filter(CartLine::CART_ID.eq(cart))
-                        .filter(CartLine::VARIANT_ID.eq(variant_id));
-                    delete.exec().await?;
-                }
+            if let Some(cart) = before.cart_id
+                && !take_from_cart(&transaction, cart, &lines).await?
+            {
+                return Err(cart_empty());
             }
             let now = Timestamp::now();
             let number = numbers::next(&transaction, tenant, now).await?;
@@ -370,6 +371,32 @@ impl OrderService {
         let order = self.read_order(tenant, id).await?;
         order.filter(|order| order.status != status::PLACING).ok_or_else(order_not_found)
     }
+}
+
+/// Lấy hàng vừa đặt ra khỏi giỏ; phần người mua thêm vào trong lúc đang đặt thì ở lại. `false`: không còn dòng nào của lần đặt này trong giỏ, tức là lần đặt khác (khoá khác, bấm hai nút,
+/// hai thẻ trình duyệt) vừa mua mất giỏ này.
+async fn take_from_cart(
+    transaction: &TenantTx,
+    cart: Uuid,
+    ordered: &[Line],
+) -> Result<bool, Error> {
+    transaction.find::<Cart>().filter(Cart::ID.eq(cart)).for_update().one().await?;
+    let rows = transaction.find::<CartLine>().filter(CartLine::CART_ID.eq(cart)).all().await?;
+    let mut found = false;
+    for line in ordered {
+        let Some(row) = rows.iter().find(|row| Some(row.variant_id) == line.variant_id) else {
+            continue;
+        };
+        found = true;
+        if row.quantity > line.quantity {
+            let update = transaction.update::<CartLine>();
+            let update = update.set(CartLine::QUANTITY, row.quantity - line.quantity);
+            update.filter(CartLine::ID.eq(row.id)).exec().await?;
+        } else {
+            transaction.delete::<CartLine>().filter(CartLine::ID.eq(row.id)).exec().await?;
+        }
+    }
+    Ok(found)
 }
 
 /// Các dòng sẽ ghi của một lần đặt.
@@ -595,6 +622,7 @@ fn rows(
         cancelled_at: None,
         erase_asked_at: None,
         erased_at: None,
+        names_erased_at: None,
         created_by: who.user_id,
         created_by_kind: who.kind.clone(),
         created_at: now,

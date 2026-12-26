@@ -126,6 +126,8 @@ impl Module for OrdersModule {
         context.contribute::<dyn PersonalData>(Arc::new(People))?;
         context.contribute::<dyn SubjectData>(Arc::new(People))?;
         context.subscribe(Subscription::new(USER_DELETED, Arc::new(People)))?;
+        let merged = Subscription::new(people::CUSTOMER_MERGED, Arc::new(people::Merged));
+        context.subscribe(merged.allowed_while_read_only())?;
         context.routes(http::routes(&service)?)?;
         context.tools(tools::all(&service))?;
         context.provide::<dyn api::Orders>(Arc::new(provided::Provided(service)))

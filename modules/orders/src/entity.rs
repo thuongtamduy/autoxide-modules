@@ -256,6 +256,8 @@ pub(crate) struct Order {
     pub erase_asked_at: Option<Timestamp>,
     /// Phần không bắt buộc giữ đã xoá.
     pub erased_at: Option<Timestamp>,
+    /// Đã bỏ nốt tên và địa chỉ.
+    pub names_erased_at: Option<Timestamp>,
 
     pub created_by: Option<Uuid>,
     pub created_by_kind: String,
@@ -365,6 +367,8 @@ pub(crate) struct Payment {
     pub reference: Option<String>,
     /// Chống ghi hai lần: duy nhất trong khách (`payments::Seen`).
     pub dedupe: Option<String>,
+    /// Khoá người ghi tay chọn (`<ID đơn>:<khoá>`), cũng duy nhất: cùng khoá mà gõ lại số giao dịch khác thì không ghi lần hai.
+    pub request_key: Option<String>,
     /// Khoản hoàn: của lần trả tiền nào (cổng thanh toán cần), và vì lần trả hàng nào.
     pub payment_id: Option<Uuid>,
     pub return_id: Option<Uuid>,

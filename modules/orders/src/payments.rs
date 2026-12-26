@@ -16,11 +16,11 @@ use crate::api::{
     PaymentOutcome, PaymentRequest, PaymentResult, PaymentStart, RefundOutcome, RefundRequest,
 };
 use crate::balance;
-use crate::entity::{Order, Payment, Return, method, payment_kind, payment_state, status, stock};
+use crate::entity::{Order, Payment, Return, method, payment_kind, payment_state, status};
 use crate::errors::{payment_not_found, return_not_found, wrong_status};
 use crate::events::{PaymentChanged, PaymentSnapshot};
 use crate::history::Action;
-use crate::lifecycle::{intend, keep_or_hold, next};
+use crate::lifecycle::{next, stop_waiting};
 use crate::service::{OrderService, Right, Who, lock_order, next_version, save};
 use crate::text;
 use crate::totals::{self, AMOUNT_MAX};
@@ -94,6 +94,7 @@ impl OrderService {
             currency: order.currency.clone(),
             reference: None,
             dedupe: None,
+            request_key: None,
             payment_id: None,
             return_id: None,
             note: None,
@@ -155,13 +156,7 @@ impl OrderService {
         let mut after = next(before);
         after.paid_minor = totals::add(balance::currency(before)?, [before.paid_minor, amount])?;
         balance::refresh(&mut after)?;
-        let waiting = [status::PENDING, status::CONFIRMED].contains(&before.status.as_str());
-        if waiting && before.expires_at.is_some() && balance::of(&after)?.due == 0 {
-            after.expires_at = None;
-            if ![stock::NONE, stock::SHORT, stock::TO_COMMIT].contains(&before.stock.as_str()) {
-                intend(&mut after, keep_or_hold(before));
-            }
-        }
+        stop_waiting(&mut after)?;
         save(transaction, &after).await?;
         let action = Action::PaymentRecorded;
         self.note(transaction, who, action, &before.status, &after, None).await?;
@@ -196,24 +191,33 @@ impl OrderService {
             Some(reference) => format!("{method}:{id}:{reference}"),
             None => format!("{method}:{id}:key:{key}"),
         };
+        let request_key = &format!("{id}:{key}");
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_order(&transaction, id).await?;
             right.check(&transaction, &before).await?;
+            let find = transaction.find::<Payment>();
+            let find = find.filter(Payment::REQUEST_KEY.eq(Some(request_key.clone())));
+            if let Some(known) = find.one().await? {
+                let kind = payment_kind::PAYMENT;
+                // Cùng khoá thì phải là đúng lệnh đó: đổi số giao dịch hay cách trả là một khoản khác.
+                if known.reference != *reference || known.method != *method {
+                    return Err(conflict());
+                }
+                return Ok((same(known, id, kind, input.amount_minor)?, before));
+            }
             if let Some(known) = by_dedupe(&transaction, dedupe).await? {
                 let kind = payment_kind::PAYMENT;
                 return Ok((same(known, id, kind, input.amount_minor)?, before));
             }
-            // Đơn đã huỷ thì không còn nợ gì, nên trần là số đáng lẽ phải trả.
-            let most = if before.status == status::CANCELLED {
-                totals::less(balance::currency(&before)?, before.total_minor, before.paid_minor)?
-            } else {
-                balance::of(&before)?.due
-            };
+            // Trần là tổng của đơn chứ không phải số còn nợ: tiền có thể tới sau khi đơn huỷ, hay sau khi một phần hàng đã trả về (người giao thu hộ rồi mới chuyển lại).
+            // Phần không thuộc về cửa hàng thành tiền phải hoàn.
+            let currency = balance::currency(&before)?;
+            let most = totals::less(currency, before.total_minor, before.paid_minor)?.max(0);
             if input.amount_minor > most {
                 return Err(Error::conflict(
                     "orders.more_than_due",
-                    "The buyer owes {due} for this order, less than this amount.",
+                    "At most {due} more can be recorded for this order: its total less what was already paid.",
                 )
                 .with_param("due", most));
             }
@@ -222,6 +226,7 @@ impl OrderService {
             row.status = payment_state::SUCCEEDED.to_owned();
             row.reference.clone_from(reference);
             row.dedupe = Some(dedupe.clone());
+            row.request_key = Some(request_key.clone());
             row.note.clone_from(note);
             row.settled_at = Some(row.created_at);
             transaction.insert(row.clone()).exec().await?;
@@ -591,8 +596,23 @@ impl OrderService {
             let order = lock_order(&transaction, seen.order_id).await?;
             let find = transaction.find::<Payment>().filter(Payment::ID.eq(id));
             let before = find.one().await?.ok_or_else(payment_not_found)?;
-            if before.status != payment_state::PENDING {
+            // Đối tác nói "từ chối" rồi lại nói "đã hoàn": tiền đã đi thật, nên ghi lại.
+            let after_all = done && before.status == payment_state::FAILED;
+            if before.status != payment_state::PENDING && !after_all {
                 return Ok(());
+            }
+            if after_all {
+                let currency = balance::currency(&order)?;
+                let refunded = totals::add(currency, [order.refunded_minor, before.amount_minor])?;
+                if refunded > order.paid_minor {
+                    // Trong lúc đó đã hoàn bằng cách khác: người mua nhận hai lần, sổ không ghi được, phải có người xử lý với đối tác.
+                    tracing::error!(refund = %id, "a refused refund was paid out after all, on top of another one");
+                    return Err(conflict());
+                }
+                let mut paid_out = next(&order);
+                paid_out.refunded_minor = refunded;
+                balance::refresh(&mut paid_out)?;
+                save(&transaction, &paid_out).await?;
             }
             let state = if done { payment_state::SUCCEEDED } else { payment_state::FAILED };
             let after = Payment {
@@ -619,15 +639,24 @@ impl OrderService {
 
     /// Hỏi lại cổng về các khoản hoàn chưa rõ kết quả.
     pub(crate) async fn ask_about_refunds(&self, tenant: &TenantContext) -> Result<(), Error> {
-        let read = tenant.db().read_latest();
-        let find = read.find::<Payment>();
-        let find = find
-            .filter(Payment::STATUS.eq(payment_state::PENDING.to_owned()))
-            .filter(Payment::KIND.eq(payment_kind::REFUND.to_owned()))
-            .filter(Payment::UPDATED_AT.lte(Timestamp::now() - ASK_AGAIN));
-        for row in find.order_asc(Payment::ID).limit(200).all().await? {
-            self.send_refund(tenant, &row).await?;
+        let mut after = Uuid::nil();
+        loop {
+            let read = tenant.db().read_latest();
+            let find = read.find::<Payment>();
+            let find = find
+                .filter(Payment::STATUS.eq(payment_state::PENDING.to_owned()))
+                .filter(Payment::KIND.eq(payment_kind::REFUND.to_owned()))
+                .filter(Payment::UPDATED_AT.lte(Timestamp::now() - ASK_AGAIN))
+                .filter(Payment::ID.gt(after));
+            let rows = find.order_asc(Payment::ID).limit(200).all().await?;
+            let Some(last) = rows.last() else { return Ok(()) };
+            after = last.id;
+            for row in rows {
+                // Một khoản hỏng không chặn các khoản sau.
+                if let Err(error) = self.send_refund(tenant, &row).await {
+                    tracing::warn!(code = error.code(), refund = %row.id, "a refund is asked for again later");
+                }
+            }
         }
-        Ok(())
     }
 }

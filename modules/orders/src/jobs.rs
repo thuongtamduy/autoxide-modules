@@ -106,21 +106,43 @@ impl OrderService {
         let read = tenant.db().read_latest();
         let now = Timestamp::now();
         // Trạng thái `placing` không bao giờ nhiều: mỗi lần đặt chỉ ở đó vài giây.
-        let find = read.find::<Order>().filter(Order::STATUS.eq(status::PLACING.to_owned()));
-        let find = find.filter(Order::CREATED_AT.lte(now - ABANDONED));
-        for order in find.order_asc(Order::ID).limit(BATCH).all().await? {
-            later(self.abandon(tenant, who, &order).await, order.id);
+        // Đi hết bằng con trỏ ID: việc không bao giờ xong được (kho đã tách sang khách khác) không được đứng chắn việc của đơn sau.
+        let mut after = Uuid::nil();
+        loop {
+            let find = read.find::<Order>().filter(Order::STATUS.eq(status::PLACING.to_owned()));
+            let find = find.filter(Order::CREATED_AT.lte(now - ABANDONED));
+            let rows = find.filter(Order::ID.gt(after)).order_asc(Order::ID).limit(BATCH);
+            let rows = rows.all().await?;
+            let Some(last) = rows.last() else { break };
+            after = last.id;
+            for order in rows {
+                later(self.abandon(tenant, who, &order).await, order.id);
+            }
         }
-        let find = read.find::<Order>().filter(Order::STATUS.ne(status::PLACING.to_owned()));
-        let find = find.filter(Order::STOCK.is_in(unfinished()));
-        let find = find.filter(Order::STOCK_AT.lte(now - STUCK));
-        for order in find.order_asc(Order::STOCK_AT).limit(BATCH).all().await? {
-            later(self.settle_stock(tenant, who, order.id).await, order.id);
+        after = Uuid::nil();
+        loop {
+            let find = read.find::<Order>().filter(Order::STATUS.ne(status::PLACING.to_owned()));
+            let find = find.filter(Order::STOCK.is_in(unfinished()));
+            let find = find.filter(Order::STOCK_AT.lte(now - STUCK));
+            let rows = find.filter(Order::ID.gt(after)).order_asc(Order::ID).limit(BATCH);
+            let rows = rows.all().await?;
+            let Some(last) = rows.last() else { break };
+            after = last.id;
+            for order in rows {
+                later(self.settle_stock(tenant, who, order.id).await, order.id);
+            }
         }
-        let find = read.find::<Return>().filter(Return::STOCK.is_in(unfinished()));
-        let find = find.filter(Return::STOCK_AT.lte(now - STUCK));
-        for back in find.order_asc(Return::STOCK_AT).limit(BATCH).all().await? {
-            later(self.restock(tenant, who, back.id).await, back.id);
+        after = Uuid::nil();
+        loop {
+            let find = read.find::<Return>().filter(Return::STOCK.is_in(unfinished()));
+            let find = find.filter(Return::STOCK_AT.lte(now - STUCK));
+            let rows = find.filter(Return::ID.gt(after)).order_asc(Return::ID).limit(BATCH);
+            let rows = rows.all().await?;
+            let Some(last) = rows.last() else { break };
+            after = last.id;
+            for back in rows {
+                later(self.restock(tenant, who, back.id).await, back.id);
+            }
         }
         self.ask_about_refunds(tenant).await
     }
@@ -149,7 +171,10 @@ impl OrderService {
                 // Còn nợ tiền hay còn yêu cầu trả hàng thì để cửa hàng xử lý.
                 match self.complete(tenant, who, Right::System, order.id).await {
                     Err(error)
-                        if !matches!(error.code(), "orders.not_paid" | "orders.return_open") =>
+                        if !matches!(
+                            error.code(),
+                            "orders.not_paid" | "orders.return_open" | "orders.refund_due"
+                        ) =>
                     {
                         return Err(error);
                     }

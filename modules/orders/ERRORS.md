@@ -54,10 +54,11 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="orders.being_shipped"></a>`orders.being_shipped` | 409 | Its goods are leaving the warehouse at this moment. | Read the order again in a moment. |
 | <a id="orders.goods_not_held"></a>`orders.goods_not_held` | 409 | The goods are no longer held and there are not enough. | Hold them again (`/hold-goods`) when they arrive, or cancel the order. |
 | <a id="orders.not_paid"></a>`orders.not_paid` | 409 | The buyer still owes money. | Record the payment first. |
+| <a id="orders.refund_due"></a>`orders.refund_due` | 409 | The shop still owes the buyer money of this order. | Give it back (`/refunds`) first. |
 | <a id="orders.return_open"></a>`orders.return_open` | 409 | A return still waits. | Answer it, or receive its goods. |
 | <a id="orders.nothing_to_deliver"></a>`orders.nothing_to_deliver` | 409 | The order is fetched at the shop, or has nothing to deliver. | There is no address to correct. |
 | <a id="orders.other_province"></a>`orders.other_province` | 409 | The delivery fee was worked out for another province. | Cancel the order and place a new one. |
-| <a id="orders.more_than_due"></a>`orders.more_than_due` | 409 | More money than the buyer owes; the message says how much that is. | Record what is due; give the rest back to the buyer. |
+| <a id="orders.more_than_due"></a>`orders.more_than_due` | 409 | More money than the order costs, what was already paid counted; the message says how much can still be recorded. | Record that much; give the rest back to the buyer. |
 | <a id="orders.more_than_refundable"></a>`orders.more_than_refundable` | 409 | More than the shop owes the buyer now, or more than that payment had left; the message says the most. | Cancel the order or receive the returned goods first. |
 | <a id="orders.payment_conflict"></a>`orders.payment_conflict` | 409 | The key or the transaction number already recorded another amount. | Look at the payments of the order before you use a new key. |
 | <a id="orders.gateway_not_offered"></a>`orders.gateway_not_offered` | 409 | No payment gateway of this name, or not for this shop or order. | Offer the `payment_methods` of the quote. |

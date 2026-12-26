@@ -51,9 +51,11 @@ async fn forget_contacts(transaction: &TenantTx, order: &Order) -> Result<(), Er
     update.filter(Order::ID.eq(order.id)).exec().await?;
     let update = transaction.update::<Return>().set(Return::NOTE, None).set(Return::ANSWER, None);
     update.filter(Return::ORDER_ID.eq(order.id)).exec().await?;
+    // Cả ghi chú do nhân viên viết: họ viết về người mua. Lý do huỷ là mã, ở cột riêng của đơn.
     let update = transaction.update::<History>().set(History::NOTE, None);
-    let update = update.filter(History::ORDER_ID.eq(order.id));
-    update.filter(History::CREATED_BY_KIND.eq(crate::service::BUYER.to_owned())).exec().await?;
+    update.filter(History::ORDER_ID.eq(order.id)).exec().await?;
+    let update = transaction.update::<Payment>().set(Payment::NOTE, None);
+    update.filter(Payment::ORDER_ID.eq(order.id)).exec().await?;
     Ok(())
 }
 
@@ -64,6 +66,7 @@ async fn forget_names(transaction: &TenantTx, order: &Order) -> Result<(), Error
     let update = transaction.update::<Order>();
     let update = update
         .set(Order::BUYER_NAME, FORGOTTEN.to_owned())
+        .set(Order::NAMES_ERASED_AT, Some(Timestamp::now()))
         .set(Order::RECIPIENT_NAME, gone.clone())
         .set(Order::ADDRESS_LINE, gone)
         .set(Order::COMMUNE_CODE, None)
@@ -115,7 +118,7 @@ pub(crate) async fn forget_due(tenant: &TenantContext) -> Result<(), Error> {
             let find = find.find::<Order>().filter(placed());
             let find = find
                 .filter(Order::PLACED_AT.lt(Some(before)))
-                .filter(Order::BUYER_NAME.ne(FORGOTTEN.to_owned()));
+                .filter(Order::NAMES_ERASED_AT.is_null());
             let find = if asked { find.filter(Order::ERASED_AT.is_not_null()) } else { find };
             let rows = find.order_asc(Order::PLACED_AT).limit(BATCH).all().await?;
             if rows.is_empty() {
@@ -217,6 +220,30 @@ impl EventHandler for People {
             // Chỗ duy nhất chạm vào dòng lịch sử đã ghi: bỏ dấu tên, không đổi việc đã làm.
             let update = transaction.update::<History>().set(History::CREATED_BY, None);
             update.filter(History::CREATED_BY.eq(Some(user))).exec().await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(attempt).await
+    }
+}
+
+/// `customers` gộp hai hồ sơ: đơn của hồ sơ đã mất nay thuộc hồ sơ ở lại, để lọc, xuất, xoá theo khách không sót đơn nào.
+pub(crate) const CUSTOMER_MERGED: &str = "customers.customer_merged";
+
+pub(crate) struct Merged;
+
+#[autoxide_kernel::async_trait]
+impl EventHandler for Merged {
+    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
+        let id =
+            |name: &str| event.payload[name].as_str().and_then(|raw| Uuid::parse_str(raw).ok());
+        let (Some(gone), Some(stays)) = (id("merged_id"), id("customer_id")) else {
+            return Err(Error::internal("the event of merged customers has no ids"));
+        };
+        let tenant = &event.tenant;
+        let attempt = || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let update = transaction.update::<Order>().set(Order::CUSTOMER_ID, Some(stays));
+            update.filter(Order::CUSTOMER_ID.eq(Some(gone))).exec().await?;
             transaction.commit().await
         };
         tenant.db().write_with_retry(attempt).await

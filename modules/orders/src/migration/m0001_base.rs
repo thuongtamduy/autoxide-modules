@@ -77,6 +77,7 @@ const UNIQUE: &[(&str, &str, &[&str])] = &[
         &["tenant_id", "checkout_space", "checkout_key"],
     ),
     ("orders_payment", "orders_payment_dedupe_unique", &["tenant_id", "dedupe"]),
+    ("orders_payment", "orders_payment_key_unique", &["tenant_id", "request_key"]),
     ("orders_return", "orders_return_key_unique", &["tenant_id", "order_id", "key"]),
     ("orders_settings", "orders_settings_org_unique", &["tenant_id", "org_id"]),
 ];
@@ -261,7 +262,8 @@ fn order() -> Table {
         .column(schema::timestamp_with_time_zone_null("completed_at"))
         .column(schema::timestamp_with_time_zone_null("cancelled_at"))
         .column(schema::timestamp_with_time_zone_null("erase_asked_at"))
-        .column(schema::timestamp_with_time_zone_null("erased_at"));
+        .column(schema::timestamp_with_time_zone_null("erased_at"))
+        .column(schema::timestamp_with_time_zone_null("names_erased_at"));
     made(table).column(schema::timestamp_with_time_zone("updated_at"))
 }
 
@@ -330,6 +332,7 @@ fn payment() -> Table {
             .column(schema::string_len("currency", 3))
             .column(schema::string_len_null("reference", 100))
             .column(schema::string_len_null("dedupe", 200))
+            .column(schema::string_len_null("request_key", 150))
             .column(schema::uuid_null("payment_id"))
             .column(schema::uuid_null("return_id"))
             .column(schema::string_len_null("note", 500)),

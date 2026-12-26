@@ -203,6 +203,8 @@ impl OrderService {
         let order = self.placed_order(tenant, id).await?;
         let read = tenant.db().read_latest();
         scope::read(principal, &read, &ORDERS_READ, order.org_id, order_not_found).await?;
+        // Ghi chú trong lịch sử có thể là lời của người mua.
+        self.reads.record(tenant, principal, "orders", "orders.order", &[id], &["note"]).await?;
         read.find::<History>().filter(History::ORDER_ID.eq(id)).page(History::ID, page).await
     }
 

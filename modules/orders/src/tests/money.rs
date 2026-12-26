@@ -20,6 +20,9 @@ async fn ghi_tien_dung_mot_lan() {
             Some(json!({"key": key, "method": "bank_transfer", "amount_minor": amount, "reference": reference}))
         };
         let first = ok(&store, "boss", "POST", &uri, pay("a", 100_000, "GD1")).await;
+        // Cùng khoá mà gõ lại số giao dịch khác: không phải một khoản mới.
+        let expected = (409, "orders.payment_conflict");
+        refused(&store, "boss", "POST", &uri, pay("a", 100_000, "GD-1"), expected).await;
         // Cùng số giao dịch, khoá khác: vẫn là khoản đó.
         assert_eq!(ok(&store, "boss", "POST", &uri, pay("b", 100_000, "GD1")).await["id"], first["id"]);
         assert_eq!(amounts(&store, &order).await, (100_000, 0, 38_000, 0));

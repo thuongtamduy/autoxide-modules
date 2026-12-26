@@ -38,3 +38,7 @@ pub(crate) fn being_shipped() -> Error {
 pub(crate) fn not_paid() -> Error {
     Error::conflict("orders.not_paid", "The buyer has not paid all of this order yet.")
 }
+
+pub(crate) fn cart_empty() -> Error {
+    Error::conflict("orders.cart_empty", "The cart is empty.")
+}
