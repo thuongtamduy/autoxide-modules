@@ -63,7 +63,7 @@ pub(crate) struct ListProductsInput {
     category_id: Option<Uuid>,
     /// Only products with this tax category (`list_tax_categories`); empty: only those without one.
     tax_category: Option<String>,
-    /// `in_stock`: an active variant is in some warehouse. `out_of_stock`: it was in a warehouse and none has it now. Of the
+    /// `in_stock`: an active variant is in some open warehouse. `out_of_stock`: it was in a warehouse and none has it now. Of the
     /// warehouses of units you may read; goods that never were in one are in neither.
     stock: Option<String>,
     /// Maximum number of items to return, 1 to 200. Defaults to 50.

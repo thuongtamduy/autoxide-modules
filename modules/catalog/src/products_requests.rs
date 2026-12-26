@@ -360,7 +360,7 @@ pub(crate) struct ProductListQuery {
     /// Only products with this text in a name (in any language), a SKU or a barcode, ignoring case and Vietnamese
     /// diacritics; `%` and `_` match themselves. At most 100 characters.
     pub(crate) q: Option<String>,
-    /// `in_stock`: only products with an active variant that some warehouse has. `out_of_stock`: only products that were in a
+    /// `in_stock`: only products with an active variant that some open warehouse has. `out_of_stock`: only products that were in a
     /// warehouse and of which none has an active variant now. Counts the warehouses (module `inventory`) of the units where you
     /// have `catalog.read`; goods that never were in one, digital goods, services and bundles are in neither. A moment behind.
     #[param(inline)]

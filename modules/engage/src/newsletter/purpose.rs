@@ -187,14 +187,18 @@ impl NewsletterService {
             .all()
             .await?;
         // Không còn email: dữ liệu của người đó đã được xoá trong lúc chờ, cả ở sổ chung.
-        let found = refused.into_iter().find_map(|row| Some((row.email?, row.at)));
-        let Some((email, at)) = found else { return Ok(()) };
+        let found = refused.into_iter().find_map(|row| Some((row.email?, row.at, row.channel)));
+        let Some((email, at, channel)) = found else { return Ok(()) };
         // Job chạy trễ mà người đó đã đăng ký và xác nhận lại: đồng ý mới thắng lời từ chối cũ.
         if self.confirmed_since(tenant, &email, at).await? {
             return Ok(());
         }
-        let answer = SubjectConsent::withdraw(key, ConsentChannel::Other)
-            .evidence(format!("newsletter refusal {operation_id}"));
+        let answer = SubjectConsent::withdraw(key, ConsentChannel::Other).evidence(
+            match channel == VOIDED {
+                true => format!("account consent voided, newsletter operation {operation_id}"),
+                false => format!("newsletter refusal {operation_id}"),
+            },
+        );
         match consents.record_subject_consent(tenant, &Subject::Email(email), answer).await {
             Ok(_) => Ok(()),
             // Mục đích không còn hay không dựa trên đồng ý: không có gì để rút, và bản tin cũng không gửi được nữa.
@@ -251,7 +255,7 @@ impl NewsletterService {
             let sender = self.sender_or_site(tenant).await?;
             let refusal = match why {
                 Why::Refused => Refusal::by_reader(&email, hashes, "other", &sender),
-                Why::Voided => Refusal::voided(&email, hashes, &sender),
+                Why::Voided => Refusal::voided(&email, hashes, &sender, at),
             };
             let refusal = &refusal;
             tenant.db().write_with_retry(|| self.end_address(tenant, refusal, why)).await?;

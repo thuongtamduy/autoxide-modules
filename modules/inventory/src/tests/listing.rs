@@ -95,6 +95,10 @@ async fn loc_hang_con_hay_het() {
         let (_, filters) = call(&app, "ada", "GET", "/catalog/public/product-filters?locale=vi&in_stock=true&site=b", "*", None).await;
         assert_eq!(filters["data"]["total"], 2, "{filters}");
 
+        let counted = "/catalog/public/products?locale=vi&in_stock=true&count=true";
+        let (status, answer) = call(&app, "ada", "GET", counted, "*", None).await;
+        assert_eq!((status.as_u16(), problems(&answer)), (422, vec!["count:not_allowed".to_owned()]));
+
         // Bán hết ở A: website A hết, B còn; hết một món thì combo cũng hết.
         post(&app, adjustment(&a, &pan, -2)).await;
         drain(&app).await;
@@ -128,6 +132,9 @@ async fn loc_hang_con_hay_het() {
         settings("everyone", true).await;
         assert_eq!(shop("b", "").await, ["GOI-QUA", "VUNG"]);
         settings("everyone", false).await;
+        // Kho đã tắt thì hàng trong đó không còn bán được, với người bán cũng vậy.
+        assert_eq!(staff("ada", "in_stock").await, Vec::<String>::new());
+        assert_eq!(staff("ada", "out_of_stock").await, ["CHAO", "RIENG", "VUNG"]);
         assert_eq!(shop("b", "").await, ["GOI-QUA"]);
         assert_eq!(shop("a", "").await, ["GOI-QUA"]);
         audit(&app).await;

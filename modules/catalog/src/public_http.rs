@@ -109,7 +109,7 @@ pub(crate) struct PublicListQuery {
     price_max: Option<i64>,
     /// `true`: only products with a variant on sale that a warehouse serving this website has (digital goods and services always
     /// count; a bundle when everything in it does). Together with the filters above: the same variant has to meet them all. It may
-    /// be a moment behind; ask for the state of a variant before the buyer orders.
+    /// be a moment behind; ask for the state of a variant before the buyer orders. Not together with `count=true`.
     in_stock: Option<bool>,
 }
 
@@ -210,6 +210,13 @@ async fn list_public_products(
             "count",
             "not_allowed",
             "cannot be combined with a price: GET /public/product-filters has the number",
+        )]));
+    }
+    if filter.in_stock && request.wants_total() {
+        return Err(Error::validation(vec![autoxide_kernel::error::FieldError::new(
+            "count",
+            "not_allowed",
+            "cannot be combined with in_stock: GET /public/product-filters has the number",
         )]));
     }
     let found = async {

@@ -66,9 +66,10 @@ impl Refusal {
         }
     }
 
-    /// Không ai từ chối: core vô hiệu đồng ý của người này.
-    pub(crate) fn voided(email: &str, hashes: Hashes, sender: &str) -> Self {
-        Refusal { actor: Actor::system(), ..Refusal::by_reader(email, hashes, VOIDED, sender) }
+    /// Không ai từ chối: core vô hiệu đồng ý của người này lúc `at`.
+    pub(crate) fn voided(email: &str, hashes: Hashes, sender: &str, at: Timestamp) -> Self {
+        let by = Refusal::by_reader(email, hashes, VOIDED, sender);
+        Refusal { actor: Actor::system(), received_at: at, ..by }
     }
 
     fn operation(&self, at: Timestamp) -> Operation<'_> {
@@ -246,8 +247,25 @@ impl NewsletterService {
             let theirs = subscriptions_of(transaction, std::slice::from_ref(person)).await?;
             total += self.leave(transaction, tenant, person, theirs, voided).await?;
         }
-        // Chưa rời danh sách nào thì sổ chung cũng không có đồng ý nào còn dùng để gửi: đăng ký sau này phải xác nhận lại.
-        if total > 0 {
+        // Không rời danh sách nào mà sổ chung vẫn có thể còn đồng ý: người đó đã huỷ một chạm (chỉ rời danh sách), hay vừa bấm xác nhận dở. Job tìm địa chỉ
+        // qua dòng nhật ký của lần này, nên ghi một dòng. Event giao lại thì đã có dòng đó rồi.
+        if total == 0 && self.consents.is_some() {
+            let known = transaction
+                .find::<Consent>()
+                .filter(Consent::EMAIL.eq(Some(voided.email.clone())))
+                .filter(Consent::CHANNEL.eq(VOIDED.to_owned()))
+                .filter(Consent::REQUESTED_AT.gte(voided.received_at));
+            if known.exists().await? {
+                return Ok(());
+            }
+            let operation = voided.operation(Timestamp::now());
+            let (email, hash) = (Some(voided.email.as_str()), &voided.hashes.current);
+            let log = people
+                .iter()
+                .map(|person| operation.about_every_list(tenant, person.org_id, email, hash));
+            append(transaction, log.collect()).await?;
+        }
+        if !people.is_empty() {
             let job = WithdrawConsent { operation_id: voided.operation_id };
             self.jobs.enqueue(transaction, tenant, &job, EnqueueOptions::default()).await?;
         }

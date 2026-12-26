@@ -14,7 +14,7 @@ use super::newsletter_purpose::register::Register;
 use super::newsletter_purpose::{signup, site};
 use super::*;
 use crate::newsletter::WithdrawConsent;
-use crate::newsletter::entity::{Blocked, Consent};
+use crate::newsletter::entity::{Blocked, Consent, Subscription};
 
 impl Site {
     fn later(&self) {
@@ -217,6 +217,14 @@ async fn rut_o_trang_tai_khoan_thi_ngung_ban_tin() {
             (status().await, register.says(tenant.id(), ADA)),
             ("subscribed".to_owned(), Some(true))
         );
+        // Đã rời danh sách bằng huỷ một chạm (sổ chung chưa đổi) rồi mới bị vô hiệu: đồng ý ở sổ chung cũng phải bị rút.
+        let write = tenant.db().begin_write().await.unwrap();
+        let gone = Subscription::STATUS.eq("subscribed".to_owned());
+        let update = write.update::<Subscription>().filter(gone);
+        update.set(Subscription::STATUS, "unsubscribed".to_owned()).exec().await.unwrap();
+        write.commit().await.unwrap();
+        hear(by("voided", ada, "newsletter", false)).await;
+        assert_eq!(register.says(tenant.id(), ADA), Some(false));
     })
     .await
     .unwrap();

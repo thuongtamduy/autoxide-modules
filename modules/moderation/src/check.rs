@@ -29,6 +29,15 @@ use crate::{ids, notice, rescan};
 /// Số lần làm lại khi bản ghi đổi liên tục; hết thì báo lỗi để event / job được giao lại sau.
 const TRIES: usize = 5;
 
+/// Ai gọi một lượt xét.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum From {
+    /// Bản ghi vừa lưu, từ khoá vừa đổi, hay lượt quét lại.
+    Save,
+    /// AI vừa xem xong bản ghi đó.
+    Ai,
+}
+
 /// Việc phải làm với mục của một bản ghi.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Step {
@@ -84,10 +93,21 @@ impl ModerationService {
         known: Known<'_>,
         ids: &[Uuid],
     ) -> Result<(), Error> {
+        self.check_from(tenant, known, ids, From::Save).await
+    }
+
+    /// Như [`check`](Self::check), `from`: ai gọi.
+    pub(crate) async fn check_from(
+        &self,
+        tenant: &TenantContext,
+        known: Known<'_>,
+        ids: &[Uuid],
+        from: From,
+    ) -> Result<(), Error> {
         for ids in ids.chunks(MAX_IDS) {
             let mut left = ids.to_vec();
             for time in 0..TRIES {
-                left = self.pass(tenant, known, &left, time == 0).await?;
+                left = self.pass(tenant, known, &left, (time == 0).then_some(from)).await?;
                 if left.is_empty() {
                     break;
                 }
@@ -109,16 +129,16 @@ impl ModerationService {
         tenant: &TenantContext,
         known: Known<'_>,
         ids: &[Uuid],
-        first: bool,
+        first: Option<From>,
     ) -> Result<Vec<Uuid>, Error> {
         let rules = self.rules(tenant).await?;
         let key = known.kind.key();
         // Kết luận của AI đọc TRƯỚC bản ghi, và so lại sau khi ghi, như từ khoá.
         let seen = ai_rows(tenant, key, ids).await?;
         let records = known.load(tenant, ids).await?;
-        if first {
+        if let Some(from) = first {
             self.follow_moves(tenant, &records, &seen).await?;
-            self.queue_for_ai(tenant, known, &records, &seen).await?;
+            self.queue_for_ai(tenant, known, &records, &seen, from).await?;
         }
         let read = tenant.db().read_latest();
         let items = read

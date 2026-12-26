@@ -28,6 +28,7 @@ use uuid::Uuid;
 use super::prompt::{Parts, Verdict};
 use super::provider::{Failure, Halt};
 use super::settings::{Asked, lock, same_settings, tomorrow};
+use crate::check::From;
 use crate::entity::{AiCheck, AiSettings};
 use crate::ids;
 use crate::registry::{Known, is_not_enabled};
@@ -185,6 +186,7 @@ impl ModerationService {
         known: Known<'_>,
         records: &HashMap<Uuid, ContentRecord>,
         rows: &HashMap<Uuid, AiCheck>,
+        from: From,
     ) -> Result<(), Error> {
         let Some(settings) = self.ai_settings(tenant).await? else { return Ok(()) };
         if !(settings.texts || settings.pictures) || super::prompt::groups(known)?.is_empty() {
@@ -192,7 +194,16 @@ impl ModerationService {
         }
         // Chưa hỏi `files` ảnh nào công khai: nó trả lời từ bản sao có thể trễ, mà ở đây câu trả lời quyết việc xếp hàng. Ảnh vừa công khai xong đã
         // lưu bản ghi thì phải chờ tới lượt quét hằng ngày. Cứ xếp; lúc xem ([`look`](Self::look), sau [`SETTLE`]) mới hỏi, không có gì mới thì
-        // không gọi AI.
+        // không gọi AI. Lượt AI vừa xem xong thì đã hỏi rồi: hỏi lại như nó, không thì bản ghi có ảnh chưa công khai xếp hàng lại mãi.
+        let mut asked = HashMap::new();
+        let records = match from {
+            From::Ai => {
+                asked.clone_from(records);
+                self.only_shown_pictures(tenant, &settings, &mut asked).await?;
+                &asked
+            }
+            From::Save => records,
+        };
         let (mut wanted, mut waiting) = (Vec::new(), false);
         for record in records.values().filter(|record| record.public) {
             let sent = known.outside(record);
@@ -442,7 +453,7 @@ impl ModerationService {
                 return Ok(Then::Next);
             }
         }
-        self.check(tenant, known, &[row.record_id]).await?;
+        self.check_from(tenant, known, &[row.record_id], From::Ai).await?;
         // `check` vừa thấy chữ mới hơn thì đã đổi `stamp`: dòng ở lại hàng chờ.
         let transaction = tenant.db().begin_write().await?;
         let update = transaction.update::<AiCheck>().filter(mine(&row));

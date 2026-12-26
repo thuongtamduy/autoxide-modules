@@ -69,9 +69,9 @@ pub(crate) struct StockPlace {
 /// Lọc danh sách của người bán.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StockChoice {
-    /// Có biến thể đang bật còn hàng ở một kho.
+    /// Có biến thể đang bật còn hàng ở một kho đang bật.
     In,
-    /// Kho đã từng có nó, và không biến thể đang bật nào còn hàng ở kho nào.
+    /// Kho đã từng có nó, và không biến thể đang bật nào còn hàng ở kho đang bật nào.
     Out,
 }
 
@@ -102,7 +102,10 @@ impl StockChoice {
                 .filter(Variant::ID.exists_in(rows, Stock::VARIANT_ID));
             Ok(Product::ID.exists_in(variants, Variant::PRODUCT_ID))
         };
-        let left = holding(read.sub(Stock::ID).filter(Stock::IN_STOCK.eq(true)))?;
+        // Kho đã tắt thì không bán được gì từ đó.
+        let open = read.sub(StockPlace::ID).filter(StockPlace::ACTIVE.eq(true));
+        let left = read.sub(Stock::ID).filter(Stock::IN_STOCK.eq(true));
+        let left = holding(left.filter(Stock::WAREHOUSE_ID.exists_in(open, StockPlace::ID)))?;
         Ok(match self {
             StockChoice::In => left,
             StockChoice::Out => Cond::all().with(holding(read.sub(Stock::ID))?).with(!left),
