@@ -88,8 +88,7 @@ async fn goi_chi_doc_van_tu_choi_go_va_don_duoc() {
             user_id: Some(Uuid::from_u128(LAN)),
             purpose_key: "newsletter".to_owned(),
             granted: false,
-            channel: "web".to_owned(),
-        };
+            channel: "web".to_owned(), consent_remains: false };
         let event = Recorded { before: None, after };
         outbox.record(&transaction, &a, Actor::system(), None, &event).await.unwrap();
         transaction.commit().await.unwrap();

@@ -13,8 +13,7 @@ publish.workspace = true
 module = "customers"
 
 [dependencies]
-# `api::AdministrativeUnits` của module `address` (core): kiểm tỉnh, xã và lấy tên. Trait này chưa thuộc phần ổn định của core
-# (`docs/CORE-REQUESTS.md`).
+# `api::AdministrativeUnits` của module `address` (core): kiểm tỉnh, xã và lấy tên.
 autoxide-address.workspace = true
 # `api::Notifier` của module `notifications` (core): báo có hồ sơ nghi trùng. Dùng "nếu có".
 autoxide-notifications.workspace = true

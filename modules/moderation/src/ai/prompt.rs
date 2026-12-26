@@ -56,6 +56,8 @@ pub(crate) struct Parts<'a> {
     groups: Vec<&'static Group>,
     lines: Vec<Line<'a>>,
     pictures: Vec<&'a ContentPicture>,
+    /// Quá trần nên có chữ không gửi.
+    pub cut: bool,
     /// Dấu băm của phần chữ, phần ảnh; rỗng khi phần đó không có gì.
     pub text_hash: String,
     pub picture_hash: String,
@@ -69,13 +71,16 @@ impl<'a> Parts<'a> {
     /// `record`: phần được phép ra khỏi máy chủ của bản ghi ([`Known::outside`]), không phải cả bản ghi.
     pub(crate) fn of(known: Known<'_>, record: &'a ContentRecord) -> Result<Self, Error> {
         let groups = groups(known)?;
-        let (mut sent, mut left) = (Vec::new(), CHARACTERS_MAX);
+        let (mut sent, mut left, mut cut) = (Vec::new(), CHARACTERS_MAX, false);
         let texts = record.texts.iter();
         for (text, line) in texts.flat_map(|text| lines(text).map(move |line| (text, line))) {
             if left == 0 || sent.len() == LINES_MAX {
+                cut = true;
                 break;
             }
-            let short: String = mask(line).chars().take(left).collect();
+            let whole = mask(line);
+            let short: String = whole.chars().take(left).collect();
+            cut |= short.len() < whole.len();
             left -= short.chars().count();
             sent.push(Line { text, line, sent: short });
         }
@@ -85,6 +90,7 @@ impl<'a> Parts<'a> {
             groups,
             lines: sent,
             pictures,
+            cut,
             text_hash: String::new(),
             picture_hash: String::new(),
         };
@@ -140,18 +146,17 @@ impl<'a> Parts<'a> {
 
     /// Câu trả lời của AI thành các kết luận về bản ghi này. Mã lạ thì bỏ; cả câu trả lời không đúng khuôn thì là hỏng.
     pub(crate) fn read(&self, answer: &str) -> Result<Vec<Verdict>, Failure> {
-        Ok(self.read_reasons(answer)?.into_iter().map(|(verdict, _)| verdict).collect())
+        Ok(self.read_reasons(answer)?.found.into_iter().map(|(verdict, _)| verdict).collect())
     }
 
     /// Như [`read`](Self::read), kèm lý do đúng như AI viết, CHƯA lọc.
-    pub(crate) fn read_reasons(
-        &self,
-        answer: &str,
-    ) -> Result<Vec<(Verdict, Option<String>)>, Failure> {
+    pub(crate) fn read_reasons(&self, answer: &str) -> Result<Said, Failure> {
         let answer: Answer = serde_json::from_str(bare(answer)).map_err(|_| Failure::Broken)?;
         let mut verdicts = BTreeMap::new();
+        let mut whole = answer.findings.len() <= FINDINGS_MAX;
         for found in answer.findings.into_iter().take(FINDINGS_MAX) {
             if self.groups.iter().all(|group| group.code != found.group) {
+                whole = false;
                 continue;
             }
             let id = self.record.id;
@@ -167,10 +172,19 @@ impl<'a> Parts<'a> {
                 let mark = picture_mark(id, picture, &found.group);
                 let verdict = Verdict { group: found.group, mark, picture: true };
                 verdicts.insert(verdict, found.reason);
+            } else {
+                whole = false;
             }
         }
-        Ok(verdicts.into_iter().collect())
+        Ok(Said { found: verdicts.into_iter().collect(), whole })
     }
+}
+
+/// Câu trả lời của AI, đã đọc.
+pub(crate) struct Said {
+    pub found: Vec<(Verdict, Option<String>)>,
+    /// Hiểu được mọi điều nó nói. `false`: nó báo gì đó bằng mã lạ, hay báo quá nhiều, nên có thứ đã bị bỏ.
+    pub whole: bool,
 }
 
 impl Line<'_> {

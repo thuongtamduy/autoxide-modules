@@ -1,73 +1,50 @@
-//! File CSV trong một request: đọc (RFC 4180, dấu `,` hay `;`, có hay không có BOM) và ghi (chặn công thức bảng tính). Chữ của một ô trong file xuất
-//! qua khung của core: [`exported`].
+//! File CSV trong một request: đọc (RFC 4180, dấu `,` hay `;`, có hay không có BOM) và ghi (chặn công thức bảng tính).
 //!
 //! Câu lỗi ở lại module: [`Table::read`] trả [`Problem`], module đổi thành `FieldError` với bản dịch của nó.
 
-/// Excel và các bảng tính khác hiểu một ô (hay một đoạn sau `;`, tab, xuống dòng khi dùng dấu phân cách khác) bắt đầu bằng ký tự này là công
-/// thức. Cả dạng toàn chiều rộng.
-const TRIGGERS: [char; 8] = ['=', '+', '-', '@', '＝', '＋', '－', '＠'];
-/// Chỗ một bảng tính có thể coi là đầu ô mới.
-const BREAKS: [char; 4] = [';', '\t', '\n', '\r'];
+/// Chỗ một bảng tính có thể coi là đầu ô mới khi dùng dấu phân cách khác (Excel tiếng Việt tách cột ở `;`).
+const SPLITS: [char; 4] = [';', '\t', '\n', '\r'];
 /// Dấu thứ tự byte: Excel cần nó để đọc đúng tiếng Việt.
 const BOM: char = '\u{feff}';
 
-/// Đoạn này chạy như công thức, kể cả khi trước nó có khoảng trắng, ngoặc kép, dấu `'` hay ký tự vô hình.
-fn runs(segment: &str) -> bool {
-    segment
-        .trim_start_matches(|c: char| {
-            c.is_whitespace() || matches!(c, '"' | '\'' | '\u{200b}' | BOM)
-        })
-        .starts_with(TRIGGERS)
+/// Bảng tính có chạy chữ đứng đầu ô này như công thức không: mở đầu bằng `=`, `+`, `-`, `@` (cả dạng toàn chiều rộng), tab hay CR, kể cả sau khoảng
+/// trắng, ngoặc kép, dấu `'` hay ký tự vô hình.
+///
+/// Đúng luật của khung nhập / xuất của core (`autoxide_kernel`, `ops/imports/csv.rs`, chưa mở ra cho module): file xuất bằng khung của core được đọc ở đây
+/// và ngược lại, nên hai bên phải thêm và gỡ cùng những dấu đó. Core đổi luật thì đổi theo.
+fn runs(text: &str) -> bool {
+    const TRIGGERS: [char; 8] = ['=', '+', '-', '@', '＝', '＋', '－', '＠'];
+    let skipped = |c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '\u{200b}' | BOM);
+    let rest = text.trim_start_matches(skipped);
+    rest.starts_with(TRIGGERS) || text[..text.len() - rest.len()].contains(['\t', '\r'])
 }
 
-/// Ô mở đầu bằng tab hay CR (có thể sau các dấu `'`): bảng tính cũng coi là công thức.
-fn leads_with_tab(text: &str) -> bool {
-    text.trim_start_matches('\'').starts_with(['\t', '\r'])
-}
-
-/// Thêm `'` trước mọi đoạn chạy được. Đảo ngược được bằng [`unguard`]: xuất rồi nhập lại không đổi chữ.
-fn guard(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    if leads_with_tab(text) {
-        out.push('\'');
-    }
-    for segment in text.split_inclusive(BREAKS) {
-        if runs(segment) {
+/// Đổi từng đoạn có thể là đầu ô: `change` nhận chữ mà bảng tính sẽ đọc từ chỗ đó (đoạn đầu: cả ô) và chính đoạn đó.
+fn marked<'a>(text: &'a str, change: impl Fn(&'a str, &'a str) -> (bool, &'a str)) -> String {
+    let mut out = String::with_capacity(text.len() + 1);
+    let starts = std::iter::once(text).chain(text.split(SPLITS).skip(1));
+    let mut pieces = text.split_inclusive(SPLITS);
+    for start in starts {
+        let (mark, piece) = change(start, pieces.next().unwrap_or_default());
+        if mark {
             out.push('\'');
         }
-        out.push_str(segment);
+        out.push_str(piece);
     }
     out
 }
 
-/// Core có coi `text` là công thức ở đầu ô không (`autoxide_kernel`, `ops/imports/csv.rs`): hẹp hơn [`runs`], không nhìn qua dấu ngoặc kép.
-fn guarded_by_core(text: &str) -> bool {
-    let bare = text.trim_start_matches('\'');
-    let blank = |c: char| c.is_whitespace() || matches!(c, '\u{200b}' | BOM);
-    bare.starts_with(['\t', '\r']) || bare.trim_start_matches(blank).starts_with(TRIGGERS)
+/// Thêm `'` trước mọi đoạn chạy được. Đảo ngược được bằng [`unguard`]: xuất rồi nhập lại không đổi chữ.
+fn guard(text: &str) -> String {
+    marked(text, |start, piece| (runs(start), piece))
 }
 
-/// Chữ `text` để đưa vào một ô của khung xuất của core (`ExportRow::with`). Core chỉ chặn công thức ở ĐẦU ô; ở đây chặn thêm đoạn sau `;`, tab, xuống dòng:
-/// Excel tiếng Việt tách cột ở `;`. Dấu mà core sẽ tự thêm thì để core thêm, nên ô trong file giống hệt ô của [`line`] và nhập lại không đổi chữ.
-pub fn exported(text: &str) -> String {
-    let guarded = guard(text);
-    match guarded.strip_prefix('\'') {
-        Some(rest) if guarded_by_core(rest) => rest.to_owned(),
-        _ => guarded,
-    }
-}
-
-/// Bỏ đúng các dấu `'` mà [`guard`] thêm vào.
+/// Bỏ đúng các dấu `'` mà [`guard`], hay khung xuất của core, thêm vào.
 fn unguard(text: &str) -> String {
-    let text = match text.strip_prefix('\'') {
-        Some(rest) if leads_with_tab(rest) => rest,
-        _ => text,
-    };
-    let segments = text.split_inclusive(BREAKS).map(|segment| match segment.strip_prefix('\'') {
-        Some(rest) if runs(rest) => rest,
-        _ => segment,
-    });
-    segments.collect()
+    marked(text, |start, piece| {
+        let added = start.strip_prefix('\'').is_some_and(runs);
+        (false, if added { piece.strip_prefix('\'').unwrap_or(piece) } else { piece })
+    })
 }
 
 /// File mới: BOM và dòng tên cột.
@@ -288,10 +265,6 @@ mod tests {
         ] {
             assert_eq!(guard(raw), written, "{raw:?}");
             assert_eq!(unguard(written), raw, "{written:?}");
-            // Qua khung xuất của core (thêm một dấu khi đầu ô là công thức): đúng ô đó, không thừa không thiếu dấu nào.
-            let cell = exported(raw);
-            let cell = if guarded_by_core(&cell) { format!("'{cell}") } else { cell };
-            assert_eq!(cell, written, "{raw:?}");
         }
     }
 

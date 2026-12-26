@@ -22,11 +22,11 @@ mod privacy;
 mod relocation;
 mod review;
 mod tools;
-mod units;
 
 use std::sync::Arc;
 
 use autoxide_address::api::AdministrativeUnits;
+use autoxide_address::api::testing::FakeAdministrativeUnits;
 use autoxide_kernel::db::{AcceptedBy, HasId, InTenant, Queries as _, Record};
 use autoxide_notifications::api::Notifier;
 use autoxide_notifications::api::testing::FakeNotifier;
@@ -52,7 +52,7 @@ const API: &str = "/api/v1/customers";
 pub(crate) fn builder(test: &TestDatabase) -> TestAppBuilder<'_> {
     let notifier = Arc::new(FakeNotifier::default());
     TestApp::builder(test)
-        .provide::<dyn AdministrativeUnits>(Arc::new(units::Sample))
+        .provide::<dyn AdministrativeUnits>(Arc::new(FakeAdministrativeUnits::sample()))
         .provide::<dyn Notifier>(notifier.clone())
         .provide::<FakeNotifier>(notifier)
         .module(crate::module())

@@ -6,6 +6,7 @@
 
 use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_kernel::event::Actor;
+use autoxide_kernel::tenancy::TenantId;
 use uuid::Uuid;
 
 /// Một người đang làm (đăng nhập, API key loại người, nhân viên hỗ trợ), không qua MCP? AI agent, tài khoản dịch vụ, app, SCIM, job hệ
@@ -16,8 +17,17 @@ pub fn is_person(principal: &Principal) -> bool {
 
 /// Loại bên gọi để ghi sổ của module và so "chính bên gọi này": người gọi qua MCP tính là `Agent`.
 pub fn kind(principal: &Principal) -> ActorKind {
-    match principal.actor_kind() {
-        ActorKind::Human | ActorKind::Support if principal.via_mcp() => ActorKind::Agent,
+    marked(principal.actor_kind(), principal.via_mcp())
+}
+
+/// Như [`kind`], cho người làm ghi trong một event.
+pub fn kind_of(actor: &Actor) -> ActorKind {
+    marked(actor.kind.unwrap_or_default(), actor.via_mcp)
+}
+
+fn marked(kind: ActorKind, via_mcp: bool) -> ActorKind {
+    match kind {
+        ActorKind::Human | ActorKind::Support if via_mcp => ActorKind::Agent,
         kind => kind,
     }
 }
@@ -32,24 +42,13 @@ pub fn own_session(principal: &Principal) -> Option<Uuid> {
     own.then(|| principal.user_id())
 }
 
-/// Người đã làm việc gây ra event (người, API key, đường vào, loại), không kèm quyền nào: để module làm nốt việc theo sau, vd gỡ liên kết
-/// file. Event của hệ thống ghi id rỗng (nil), vì `Principal` luôn cần một id người dùng.
-///
-/// Dấu MCP chỉ kernel đặt được lên `Principal`, nên lệnh của một người đi qua MCP mang loại `agent`: nhật ký của việc theo sau không nói
-/// người đó tự tay làm. Đổi lại thành dấu thật khi core cho dựng `Principal` từ `Actor` (`docs/CORE-REQUESTS.md`).
-pub fn doer(actor: &Actor) -> Principal {
-    let mut principal =
-        Principal::new(actor.user_id.unwrap_or_else(Uuid::nil), Vec::<String>::new())
-            .with_access(actor.access);
-    if let Some(key) = actor.api_key_id {
-        principal = principal.via_api_key(key);
-    }
-    let person = matches!(actor.kind, None | Some(ActorKind::Human | ActorKind::Support));
-    match actor.kind {
-        _ if actor.via_mcp && person => principal.with_actor_kind(ActorKind::Agent),
-        Some(kind) => principal.with_actor_kind(kind),
-        None => principal,
-    }
+/// Người đã làm việc gây ra event ở khách `tenant` (người, API key, đường vào, loại, dấu MCP), không kèm quyền nào: để module làm nốt việc
+/// theo sau, vd gỡ liên kết file. Event của hệ thống hay của người không đăng nhập ghi id rỗng (nil), vì `Principal` luôn cần một id người dùng.
+pub fn doer(actor: &Actor, tenant: TenantId) -> Principal {
+    Principal::from_actor(actor, tenant).unwrap_or_else(|| {
+        let nobody = Principal::new(Uuid::nil(), Vec::<String>::new()).with_access(actor.access);
+        actor.kind.map_or(nobody.clone(), |kind| nobody.with_actor_kind(kind))
+    })
 }
 
 #[cfg(test)]
@@ -58,15 +57,20 @@ mod tests {
 
     #[test]
     fn nguoi_lam_dung_lai_tu_event_giu_dau_mcp() {
+        let tenant = TenantId::from_uuid(Uuid::from_u128(9));
         let person = Actor::user(Uuid::from_u128(1));
-        assert!(is_person(&doer(&person)));
+        assert!(is_person(&doer(&person, tenant)));
         let mut through_mcp = person;
         through_mcp.via_mcp = true;
-        assert_eq!(doer(&through_mcp).user_id(), Uuid::from_u128(1));
-        assert_eq!(doer(&through_mcp).actor_kind(), ActorKind::Agent);
+        let again = doer(&through_mcp, tenant);
+        assert_eq!((again.user_id(), again.via_mcp()), (Uuid::from_u128(1), true));
+        assert_eq!((kind(&again), kind_of(&through_mcp)), (ActorKind::Agent, ActorKind::Agent));
+        // Việc làm nốt ghi đúng người làm của event, không đổi gì.
+        assert_eq!(Actor::from(&again), through_mcp);
         // Loại khác người thì giữ nguyên, có dấu hay không.
         through_mcp.kind = Some(ActorKind::Service);
-        assert_eq!(doer(&through_mcp).actor_kind(), ActorKind::Service);
-        assert!(doer(&Actor::system()).user_id().is_nil());
+        assert_eq!(kind(&doer(&through_mcp, tenant)), ActorKind::Service);
+        assert_eq!(kind_of(&through_mcp), ActorKind::Service);
+        assert!(doer(&Actor::system(), tenant).user_id().is_nil());
     }
 }

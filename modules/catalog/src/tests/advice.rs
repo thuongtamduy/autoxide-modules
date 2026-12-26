@@ -27,6 +27,12 @@ impl ContentChecker for Oracle {
         language: Language,
     ) -> Result<Verdict, Error> {
         self.0.lock().unwrap().push((kind.to_owned(), record.clone(), language));
+        let nothing = || Verdict::new(Vec::new(), OutsideUse::Used);
+        match record.texts[0].text.as_str() {
+            "Xem hết" => return Ok(nothing().complete()),
+            "Xem dở" => return Ok(nothing()),
+            _ => {}
+        }
         let place = |words: Option<&str>| {
             let mut place = Place::new("name", "Pod");
             place.locale = Some("vi".to_owned());
@@ -68,6 +74,7 @@ async fn hoi_truoc_khi_luu() {
             let data = &answer["data"];
             assert_eq!((&data["checked"], &data["ai"]), (&json!(true), &json!("used")));
             assert_eq!(data["groups"][0]["group"], json!("e-cigarettes"));
+            assert_eq!(data["clean"], json!(false));
             let places = data["groups"][0]["places"].as_array().unwrap();
             assert_eq!(places.len(), 10);
             assert_eq!(
@@ -89,6 +96,17 @@ async fn hoi_truoc_khi_luu() {
         assert_eq!((kind.as_str(), record.id), ("catalog.product", Uuid::nil()));
         let fields: Vec<&str> = record.texts.iter().map(|text| text.field).collect();
         assert_eq!(fields, ["name", "description"]);
+
+        // Không thấy gì: chỉ là "sạch" khi bên quét nói đã xem hết.
+        for (name, clean) in [("Xem hết", true), ("Xem dở", false)] {
+            let body = json!({"texts": [{"locale": "vi", "name": name}]});
+            let answer = ok(&app, "POST", URI, Some(body)).await;
+            assert_eq!(
+                (&answer["groups"], &answer["clean"]),
+                (&json!([]), &json!(clean)),
+                "{name}"
+            );
+        }
 
         // Tool MCP: cùng câu trả lời, cùng quyền.
         let client = app.mcp("ada").await.unwrap();
@@ -112,7 +130,7 @@ async fn khong_co_bo_quet_van_tra_loi() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
         let answer = ok(&app, "POST", URI, Some(draft())).await;
-        assert_eq!(answer, json!({"checked": false, "groups": [], "ai": "off"}));
+        assert_eq!(answer, json!({"checked": false, "clean": false, "groups": [], "ai": "off"}));
     })
     .await
     .unwrap();

@@ -7,11 +7,9 @@ use std::collections::BTreeSet;
 use std::process::Command;
 use std::sync::Arc;
 
-use autoxide_address::api::{
-    Address, AddressInput, AdministrativeUnit, AdministrativeUnits, UnitMapping,
-};
+use autoxide_address::api::AdministrativeUnits;
+use autoxide_address::api::testing::FakeAdministrativeUnits;
 use autoxide_kernel::access::AccountVerification;
-use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::mail::Mailer;
 use autoxide_kernel::unstable::content::Want;
 use autoxide_testkit::http::{Method, StatusCode};
@@ -54,7 +52,7 @@ fn modules(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
         .module(menus::module())
         .module(engage::module())
         .module(catalog::module())
-        .provide::<dyn AdministrativeUnits>(Arc::new(NoUnits))
+        .provide::<dyn AdministrativeUnits>(Arc::new(FakeAdministrativeUnits::new()))
         .module(customers::module())
         .module(inventory::module())
         .module(moderation::module())
@@ -70,44 +68,6 @@ fn modules_with_input(openapi: &Value) -> BTreeSet<String> {
     let module =
         |path: &String| path.strip_prefix("/api/v1/")?.split('/').next().map(str::to_owned);
     with_body.filter_map(|(path, _)| module(path)).collect()
-}
-
-/// Danh mục hành chính của core, `customers` cần để khởi động. Test này không ghi địa chỉ nào.
-struct NoUnits;
-
-#[autoxide_kernel::async_trait]
-impl AdministrativeUnits for NoUnits {
-    async fn provinces(&self, _: &str, _: Option<&str>) -> Result<Vec<AdministrativeUnit>, Error> {
-        Ok(Vec::new())
-    }
-
-    async fn communes(
-        &self,
-        _: &str,
-        _: &str,
-        _: Option<&str>,
-    ) -> Result<Vec<AdministrativeUnit>, Error> {
-        Ok(Vec::new())
-    }
-
-    async fn replacements(
-        &self,
-        _: &str,
-        _: &str,
-        _: Option<&str>,
-        _: Option<&str>,
-    ) -> Result<Vec<UnitMapping>, Error> {
-        Ok(Vec::new())
-    }
-
-    async fn validate(
-        &self,
-        _: AddressInput,
-        _: &str,
-        _: Option<&str>,
-    ) -> Result<Result<Address, Vec<FieldError>>, Error> {
-        Ok(Err(Vec::new()))
-    }
 }
 
 /// Tài liệu OpenAPI của chính chương trình `axm`, tức là mọi module trong `main.rs`, kể cả module mà test này chưa biết.

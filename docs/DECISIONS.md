@@ -49,8 +49,8 @@ Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. B�
 - Bộ lọc khai bằng `ExportFilter`, nên REST và tool MCP nhận cùng tham số, core kiểm giá trị. Trong module, bộ lọc là điều kiện THÊM bên cạnh `principal.scope(…)`: đơn vị ngoài phạm vi hay ID lạ ra file không dòng nào, không phải lỗi. Mỗi
   bộ lọc có test riêng, vì core chỉ thấy bộ lọc không được đọc, không thấy bộ lọc đọc rồi mà không áp. `moderation.keywords` không có bộ lọc: tối đa 500 dòng.
 - File nằm ở kho file 7 ngày, tối đa `AUTOXIDE_EXPORT_MAX_ROWS` dòng, chỉ người tạo tải được và phải còn đủ quyền như lúc tạo. Mỗi người ba lượt đang chờ hay đang chạy. Không có kho file (module `files` tắt) thì 503.
-- **Chặn công thức:** hướng dẫn của core bảo module đừng tự chặn. Core chỉ chặn ở ĐẦU ô, còn Excel tiếng Việt tách cột ở `;`, nên chữ sau dấu đó trong một ô vẫn chạy được. `modules_common::csv::exported` thêm phần còn thiếu, để core thêm
-  dấu đầu ô: ô trong file giống hệt cách xuất cũ, và nhập lại không đổi chữ.
+- **Chặn công thức** là việc của core (từ 0.8.0 cả đoạn sau `;`, tab, xuống dòng trong một ô); module không tự thêm. `modules_common::csv` (đọc CSV gửi trong request) thêm và gỡ dấu theo đúng luật đó, vì nó đọc cả file
+  xuất bằng khung của core.
 - Đã gỡ hẳn cách cũ, không giữ hai đường: `/catalog/exports…`, `GET /content/entries/export`, `GET /content/terms/export`, bốn tool `catalog.create_export`, `catalog.get_export`, `content.export_entries`, `content.export_terms`, event
   `catalog.export_requested`. Giao diện phải đổi sang endpoint của core.
 
@@ -68,7 +68,8 @@ Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. B�
 **Lệnh qua MCP trong nhật ký:** event ghi bằng `Actor::from`, nên lệnh một người gửi qua MCP giữ loại người dùng và mang dấu `details.access.via: "mcp"`. Sổ riêng của module (`restricted_by_kind`, `creator_kind`, sổ bình luận) vẫn ghi `agent` (`modules_common::caller::kind`).
 Hai bên khác nhau có chủ đích: nhật ký tách danh tính với kênh gọi, sổ của module chỉ có một cột.
 
-**Tool MCP nhận `version`** khi endpoint cùng việc nhận `If-Match`, và chờ người duyệt khi endpoint chờ duyệt: `server/tests/mcp.rs` kiểm mọi module, vì `cargo autoxide check` không chạy luật này cho module ngoài repo core.
+**REST và tool MCP đi cùng nhau:** luật `mcp-parity` của `cargo autoxide check` (từ core 0.8.0) đòi mỗi endpoint quản trị có tool cùng việc, cùng quyền, nhận `version` khi endpoint nhận `If-Match`. Tên khác nhau thì khai ở `mcp-parity-pairs.txt`
+của module; cố ý không có tool thì ghi lý do ở `mcp-parity-allow.txt`, và chỗ CHƯA có tool cũng ghi ở đó, có rồi thì xoá dòng. `server/tests/mcp.rs` kiểm thêm: endpoint chờ người duyệt lệnh của agent thì tool cũng chờ.
 
 **Nhập file có hai cách, chọn theo cỡ:** `catalog` dùng khung nhập của core (`autoxide_kernel::imports`: chạy nền, tới 100.000 dòng); `moderation`, `content`, `engage`, `customers` nhận CSV ngay trong request (`modules_common::csv`): vài nghìn dòng, trả kết quả và lỗi `lines.<dòng>.<cột>` ngay.
 Khung của core đã ổn định; các module đó chuyển sang khi có file quá trần hiện nay. (điều phối quyết, 24/12/2026)
@@ -102,7 +103,7 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   mẫu ở `fill` thì test đỏ. Lùi m0003 đưa mọi mục về nháp: bản trước không có bản đã đăng, để `published` thì nâng lại quản trị thấy
   "đang đăng" mà website 404 (chỉ sửa `down`, `up` và schema không đổi).
 - Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ MỘT chỗ: `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
-  của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả sáu module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
+  của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả bảy module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
   thử nghiệm khác: người xem lại phải giữ. Nâng core thì đọc kỹ phần này trước.
   Ngoài ra chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::storage::Storage` (kho file trong bộ nhớ), `unstable::config::ConfigSource` (đọc cấu hình giả),
   `unstable::access::StepUp` (người phải xác nhận lại đăng nhập), `unstable::access::PermissionHolders` (gửi thật qua `notifications`), `unstable::migration::Migrator` (lùi /
@@ -111,8 +112,7 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   (`modules-common/src/text.rs`, bảng chữ có dấu) thay vì `search::fold` của kernel: vài chục dòng, không
   phải thêm thư viện.
 - Database: chỉ hỗ trợ và chỉ test trên SQLite và PostgreSQL 19 (chủ dự án, 25/12/2026). CI dùng `postgres:19-alpine`. Không dùng thứ chỉ PostgreSQL có.
-- Ghim core theo tag phát hành. **Tạm thời ghim theo commit** `3c77bed1` trên `main` của core (sau `v0.7.0`, chưa có tag): cần bộ lọc khi xuất và chỗ khai trường nội dung. Core có
-  tag mới thì chạy `scripts/upgrade-core.sh <tag>` và bỏ câu này. Sáu crate `autoxide`, `autoxide-kernel`, `autoxide-testkit`,
+- Ghim core theo tag phát hành (hiện `v0.8.0`); sáu crate `autoxide`, `autoxide-kernel`, `autoxide-testkit`,
   `autoxide-files`, `autoxide-notifications`, `autoxide-address` cùng mốc; CI cài `cargo-autoxide` theo mốc đọc từ `Cargo.toml` (`scripts/core-ref.sh`).
 - Thread chạy test có stack 8 MiB (`RUST_MIN_STACK` trong `.cargo/config.toml`, như core): bản debug của một request qua
   khoảng 20 lớp middleware dùng quá 2 MiB mặc định nên test dài tràn stack. Chương trình chạy thật không cần: core tự đặt
@@ -299,7 +299,7 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
   Lý do của điều cuối: bản dịch nằm trong `locales/vi.json` của module, luật `i18n` của core chỉ đọc mã nguồn module (câu dời sang đây thì
   thiếu bản dịch mà không ai báo, còn bản dịch cũ bị báo thừa), và hai module đăng ký cùng mã với chữ khác nhau thì server không khởi động. Hàm ở
   đây trả kết quả, hoặc nhận sẵn lỗi của bên gọi.
-- **Đang có:** `contact` (đưa email, số điện thoại về một dạng), `caller` (ai đang gọi, phiên của chính họ), `slug` (ký tự, làm từ tiêu đề, đuôi `-2`), `csv` (đọc file CSV gửi trong request, ghi file có chặn công thức, chữ cho một ô của khung xuất của core; câu lỗi ở module), `text` (bỏ dấu), `languages` (mã ngôn ngữ, đọc biến môi trường và cài đặt theo khách), `scope`
+- **Đang có:** `contact` (đưa email, số điện thoại về một dạng), `caller` (ai đang gọi, phiên của chính họ), `slug` (ký tự, làm từ tiêu đề, đuôi `-2`), `csv` (đọc file CSV gửi trong request, ghi file có chặn công thức; câu lỗi ở module), `text` (bỏ dấu), `languages` (mã ngôn ngữ, đọc biến môi trường và cài đặt theo khách), `scope`
   (nút nhìn thấy được, 404 / 403 / nút khoá). `scope::Unit` gắn sẵn quyền ĐỌC của loại dữ liệu để chỗ gọi không truyền nhầm nó với quyền
   đang đòi. Module mới khai một hằng `Unit` rồi gọi thẳng; bốn module cũ giữ `scope.rs` mỏng để không phải sửa hơn một trăm chỗ gọi.
 - **Để nguyên vì khác luật, dù trông giống:**
@@ -316,7 +316,7 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
   | Ký tự ẩn bị cấm | Mỗi module một danh sách khác nhau |
   | Đọc form khi không có quyền đọc ở đâu cả | `engage.forms` trả 404, chỗ khác 403. Dùng `Unit::require_at` thay cho `scope::read` |
   | Đọc giấy tờ của `catalog` | Cũng 404 cả hai trường hợp, nhưng không hỏi quyền lần hai |
-  | File CSV | `catalog` đọc bằng khung nhập của core, chỉ giữ phần chữ trong ô (`transfers/cells.rs`, gỡ đúng dấu mà `csv::exported` thêm); phần xuất của form `engage` có bản ghi riêng từ trước, gom vào `csv` khi có dịp sửa file đó |
+  | File CSV | `catalog` đọc bằng khung nhập của core, chỉ giữ phần chữ trong ô (`transfers/cells.rs`); phần xuất của form `engage` có bản ghi riêng từ trước, gom vào `csv` khi có dịp sửa file đó |
   | Quyền `_own` | Điều kiện "của mình" của `content` và `catalog` khác nhau |
 
 - **Để nguyên vì chỉ một module có:** bộ nhớ đệm trong tiến trình (`menus/src/public_cache.rs`; `catalog/src/transfers/memory.rs` giữ kết quả của một lần nhập, không có
@@ -2294,11 +2294,6 @@ Không phải ý kiến pháp lý. Đọc bản Công báo; "suy luận": luật
 | NĐ 392/2026/NĐ-CP (15/11/2026) sửa NĐ 356 | Không chạm Điều 5, 6 | Không đổi gì |
 | Luật TMĐT (văn bản hợp nhất 187/2026/VBHN-LQ-VPQH) | Dữ liệu giao kết hợp đồng giữ ít nhất 03 năm | Việc của `orders`: đơn hàng chép tên, địa chỉ của riêng nó, nên xoá khách ở đây không xoá chứng từ |
 
-### Dùng thứ chưa ổn định của core
-
-`autoxide_address::api` (danh sách tỉnh, xã; kiểm địa chỉ) chưa nằm trong phần ổn định của core. Dùng vì nó là đường duy nhất kiểm được địa chỉ, và viết lại danh mục hành chính ở đây thì trùng với module chính thức. Đã xin đưa vào phần ổn định (`CORE-REQUESTS.md`).
-Test của module dùng danh mục giả của riêng nó, không bật feature `testing` của `autoxide-address`: bật ở một module thì lệnh `-p <module khác>` phải dựng lại core.
-
 ### Việc sau phải nhớ
 
 - `orders`: giữ ID khách, chép tên / địa chỉ vào đơn; từ chối khách `blocked`; lấy giá theo nhóm; khách vãng lai đặt hàng thì tạo hồ sơ không gắn tài khoản, không tự nối với hồ sơ cùng email.
@@ -2408,7 +2403,7 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
   dòng, 3 ảnh đầu, mỗi ảnh 4 MB (PNG, JPEG, WebP, GIF); phần quá trần AI không xem. Không gửi ID, giá, tên cửa hàng.
 - **Gợi ý lúc nhập** (`POST /catalog/products/group-suggestions`, tool `catalog.suggest_product_groups`; quyền sửa hàng): đặt ở `catalog` vì quyền là của `catalog`; phần tìm ở
   `moderation`, qua `ContentChecker` của core mà `catalog` hỏi "nếu có". Từ khoá luôn trả lời; AI thêm vào khi cửa hàng bật phần chữ, hạn 8 giây, 10 lần mỗi phút mỗi người, tính vào trần của ngày. AI tắt, chậm,
-  hỏng, hết lượt thì câu trả lời nói rõ (`ai`), không phải lỗi. Không lưu gì. Đây là chỗ duy nhất chữ CHƯA công khai được gửi, và chỉ khi có người bấm.
+  hỏng, hết lượt thì câu trả lời nói rõ (`ai`), không phải lỗi. `clean` chỉ `true` khi không thấy gì VÀ mọi chữ đã được xem tới hết bằng mọi cách cửa hàng bật: chữ quá trần gửi AI, AI không trả lời thì `false`. Giao diện không được coi danh sách trống là sạch. Không lưu gì. Đây là chỗ duy nhất chữ CHƯA công khai được gửi, và chỉ khi có người bấm.
 - **Khi nào:** sau khi lưu 30 giây, bằng job riêng; chỉ phần chữ hay phần ảnh nào đổi so với lần AI xem trước (so dấu băm). Bật lên thì lượt quét lại xếp mọi dữ liệu đã có vào hàng chờ. Mỗi
   lượt gọi một bản ghi: chữ của món này không đổi được kết quả của món khác. Đổi model thì không tự hỏi lại thứ đã xem.
 - **Trần mỗi ngày** do cửa hàng đặt, mặc định 500 lượt, tối đa 20.000, ngày theo giờ Việt Nam; tính cả lượt thử và lượt hỏng. Hết thì chạy tiếp hôm sau, việc mới lưu trước việc cũ.

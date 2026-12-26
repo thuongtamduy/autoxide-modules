@@ -264,7 +264,7 @@ impl ProductService {
 impl EventHandler for ProductImages {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         let Some(product) = product_of(event) else { return Ok(()) };
-        self.reconcile_product(&event.tenant, &doer(&event.actor), product).await
+        self.reconcile_product(&event.tenant, &doer(&event.actor, event.tenant.id()), product).await
     }
 }
 

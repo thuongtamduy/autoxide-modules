@@ -94,7 +94,11 @@ pub(crate) struct GroupSuggestionResponse {
 pub(crate) struct GroupSuggestionsResponse {
     /// `false`: this server checks no texts, so `groups` says nothing.
     checked: bool,
-    /// Empty when nothing was found.
+    /// Every text was looked at to the end, by every means the shop turned on, and nothing was found. `false` with empty `groups`: not all
+    /// of it was looked at (too long, the AI service did not answer), so nothing can be said about the rest. Never a promise: a check can
+    /// miss things.
+    clean: bool,
+    /// Empty when nothing was found in what was looked at; ask `clean` before calling it fine.
     groups: Vec<GroupSuggestionResponse>,
     /// `used`: the AI service answered too. Otherwise only keywords were looked for: `off` (the shop did not turn it on),
     /// `not_sent` (there was no text to send), `limit_reached` (the calls of today are used), `busy` (slow, or asked too often: try again
@@ -106,6 +110,7 @@ pub(crate) struct GroupSuggestionsResponse {
 impl From<Option<Verdict>> for GroupSuggestionsResponse {
     fn from(verdict: Option<Verdict>) -> Self {
         let checked = verdict.is_some();
+        let clean = verdict.as_ref().is_some_and(Verdict::is_clean);
         let (findings, ai) = verdict
             .map_or((Vec::new(), OutsideUse::Off), |verdict| (verdict.findings, verdict.outside));
         let groups = findings.into_iter().map(|finding| {
@@ -125,7 +130,12 @@ impl From<Option<Verdict>> for GroupSuggestionsResponse {
                 places: places.collect(),
             }
         });
-        GroupSuggestionsResponse { checked, groups: groups.collect(), ai: ai.as_str().to_owned() }
+        GroupSuggestionsResponse {
+            checked,
+            clean,
+            groups: groups.collect(),
+            ai: ai.as_str().to_owned(),
+        }
     }
 }
 

@@ -49,7 +49,8 @@ impl ContentChecker for Adviser {
         let known = known.ok_or_else(|| Error::internal(format!("no kind `{kind}` is scanned")))?;
         known.contents.only_declared(kind, record)?;
         let rules = self.0.rules(tenant).await?;
-        let (used, said) = self.0.ask_now(tenant, principal, known, record, language).await?;
+        let Heard { used, whole, said } =
+            self.0.ask_now(tenant, principal, known, record, language).await?;
         let verdicts: Vec<Said> = said.iter().map(|(verdict, _)| verdict.clone()).collect();
         let reasons: HashMap<&str, &String> = said
             .iter()
@@ -69,8 +70,19 @@ impl ContentChecker for Adviser {
             place.reason = reasons.get(finding.mark.as_str()).map(|reason| (*reason).clone());
             put(&mut findings, Some(finding.group), place)?;
         }
-        Ok(Verdict::new(findings, used))
+        let verdict = Verdict::new(findings, used);
+        // Từ khoá đọc hết chữ, kể cả trường không được gửi cho AI. Ảnh thì ở đây không ai xem, nên có ảnh là chưa xem hết.
+        let all = record.pictures.is_empty() && whole;
+        Ok(if all { verdict.complete() } else { verdict })
     }
+}
+
+/// AI trả lời gì về chữ chưa lưu.
+struct Heard {
+    used: OutsideUse,
+    /// Mọi chữ được phép gửi đã được xem tới hết bằng mọi cách cửa hàng bật, và hiểu được mọi điều AI trả lời.
+    whole: bool,
+    said: Vec<(Said, Option<String>)>,
 }
 
 fn put(findings: &mut Vec<Finding>, code: Option<String>, place: Place) -> Result<(), Error> {
@@ -94,8 +106,9 @@ impl ModerationService {
         known: Known<'_>,
         record: &ContentRecord,
         language: Language,
-    ) -> Result<(OutsideUse, Vec<(Said, Option<String>)>), Error> {
-        let nothing = |used| Ok((used, Vec::new()));
+    ) -> Result<Heard, Error> {
+        // AI tắt thì từ khoá là tất cả những gì cửa hàng bật.
+        let nothing = |used| Ok(Heard { used, whole: used == OutsideUse::Off, said: Vec::new() });
         let settings = self.ai_settings(tenant).await?;
         let Some(settings) = settings.filter(|settings| settings.texts) else {
             return nothing(OutsideUse::Off);
@@ -123,12 +136,15 @@ impl ModerationService {
             Asked::Failed(Failure::Busy(_) | Failure::Slow) => nothing(OutsideUse::Busy),
             Asked::Failed(_) => nothing(OutsideUse::Unavailable),
             Asked::Answer(answer) => match parts.read_reasons(&answer) {
-                Ok(said) => Ok((
-                    OutsideUse::Used,
-                    said.into_iter()
+                Ok(said) => Ok(Heard {
+                    used: OutsideUse::Used,
+                    whole: !parts.cut && said.whole,
+                    said: said
+                        .found
+                        .into_iter()
                         .map(|(verdict, said)| (verdict, said.as_deref().and_then(reason)))
                         .collect(),
-                )),
+                }),
                 Err(_) => nothing(OutsideUse::Unavailable),
             },
         }

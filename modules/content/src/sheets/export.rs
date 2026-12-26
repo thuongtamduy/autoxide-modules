@@ -15,7 +15,6 @@ use autoxide_kernel::exports::{
     ExportColumn, ExportContext, ExportFilter, ExportHandler, ExportRow, Exporter,
 };
 use autoxide_kernel::pagination::{Order, Page, PageRequest};
-use modules_common::csv;
 use uuid::Uuid;
 
 use super::Sheets;
@@ -125,8 +124,7 @@ pub(super) fn names(columns: &[ExportColumn]) -> Vec<&'static str> {
 /// Các ô `cells`, theo thứ tự cột, thành một dòng.
 fn row(columns: &[ExportColumn], cells: Vec<String>) -> ExportRow {
     let cells = columns.iter().zip(cells).filter(|(_, cell)| !cell.is_empty());
-    cells
-        .fold(ExportRow::new(), |row, (column, cell)| row.with(column.name(), csv::exported(&cell)))
+    cells.fold(ExportRow::new(), |row, (column, cell)| row.with(column.name(), cell))
 }
 
 /// Trang core xin, nhưng ngắn hơn: con trỏ của trang theo ID không phụ thuộc cỡ trang.

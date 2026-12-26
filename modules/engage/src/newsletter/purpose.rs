@@ -283,9 +283,14 @@ impl EventHandler for AccountRefusal {
 fn refused_by_account(event: &Delivered) -> Option<(Uuid, Option<String>)> {
     let restricted = event.name == PROCESSING_RESTRICTED;
     let about = if restricted { &event.payload } else { event.payload.get("after")? };
-    // `voided`: core tự vô hiệu câu trả lời cũ (vd tài khoản về lại tay chủ sau khi bị chiếm), không phải lời từ chối của người đó.
+    // `voided`: core tự vô hiệu câu trả lời cũ (tài khoản về lại tay chủ sau khi bị chiếm, người đại diện
+    // được ghi hay đổi), không phải lời từ chối của người đó. Thư vẫn chỉ gửi khi đồng ý ghi theo ĐỊA CHỈ còn hiệu lực.
     let voided = about.get("channel").and_then(|channel| channel.as_str()) == Some("voided");
-    if !restricted && (voided || about.get("granted")?.as_bool()?) {
+    // `consent_remains`: chỉ một bên (người đó, hay người đại diện) rút phần của mình, đồng ý của bên kia vẫn còn tính. Event cũ không có trường này:
+    // mọi lần rút đều là rút hẳn. `autoxide_privacy::api::withdrawal` cũng tính vậy, nhưng chưa thuộc phần ổn định của core.
+    let remains = about.get("consent_remains").and_then(|remains| remains.as_bool());
+    let answered = voided || remains.unwrap_or(false);
+    if !restricted && (answered || about.get("granted")?.as_bool()?) {
         return None;
     }
     let user = about.get("user_id")?.as_str()?.parse().ok()?;

@@ -284,7 +284,7 @@ impl EventHandler for TermSeoService {
         else {
             return Ok(());
         };
-        let actor = modules_common::caller::doer(&event.actor);
+        let actor = modules_common::caller::doer(&event.actor, event.tenant.id());
         self.images.reconcile(&event.tenant, &actor, id, images_of(&event.tenant, id)).await
     }
 }

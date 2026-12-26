@@ -44,9 +44,9 @@ pub(crate) struct Who {
 
 impl Who {
     pub(crate) fn new(actor: Actor) -> Self {
-        // `caller::kind`: lệnh của một người đi qua MCP ghi là `agent`, như sổ của các module khác.
+        // `caller::kind_of`: lệnh của một người đi qua MCP ghi là `agent`, như sổ của các module khác.
         let kind = match actor.user_id {
-            Some(_) => caller::kind(&caller::doer(&actor)).as_str(),
+            Some(_) => caller::kind_of(&actor).as_str(),
             None => "system",
         };
         Who { actor, user_id: actor.user_id, kind: kind.to_owned() }

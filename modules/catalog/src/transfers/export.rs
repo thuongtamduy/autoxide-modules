@@ -15,7 +15,6 @@ use autoxide_kernel::exports::{
 };
 use autoxide_kernel::imports::ImportColumn;
 use autoxide_kernel::pagination::{Page, PageRequest, Pagination};
-use modules_common::csv;
 use uuid::Uuid;
 
 use super::cells::Named;
@@ -93,8 +92,7 @@ pub(super) const BRANDS: Exporter = Exporter::new(
 /// Các ô `cells`, theo thứ tự cột, thành một dòng. Mọi cột là chữ, như file nhập.
 fn row(columns: &[ExportColumn], cells: Vec<String>) -> ExportRow {
     let cells = columns.iter().zip(cells).filter(|(_, cell)| !cell.is_empty());
-    cells
-        .fold(ExportRow::new(), |row, (column, cell)| row.with(column.name(), csv::exported(&cell)))
+    cells.fold(ExportRow::new(), |row, (column, cell)| row.with(column.name(), cell))
 }
 
 fn text(value: Option<impl ToString>) -> String {

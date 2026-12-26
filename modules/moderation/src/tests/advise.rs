@@ -118,3 +118,44 @@ async fn hoi_qua_day_thi_chi_con_tu_khoa() {
     .await
     .unwrap();
 }
+
+/// "Sạch" chỉ khi mọi chữ đã được xem tới hết bằng mọi cách cửa hàng bật: chữ quá dài cho AI, AI không trả lời, hay có ảnh thì không nói vậy.
+#[tokio::test]
+async fn chi_noi_sach_khi_da_xem_het() {
+    TestDatabase::run(async |test| {
+        let stage = stage(test).await;
+        assert!(ask(&stage, "Ấm").await.is_clean());
+        assert!(!ask(&stage, "Vape").await.is_clean());
+        // AI tắt: từ khoá đọc hết chữ, dài mấy cũng vậy.
+        let (long, many) = ("ấm ".repeat(9_000), "ấm\n".repeat(401));
+        assert!(ask(&stage, &long).await.is_clean());
+        stage.turn_on(json!({})).await;
+        assert!(ask(&stage, "Ấm").await.is_clean());
+        for name in [&long, &many] {
+            let verdict = ask(&stage, name).await;
+            assert_eq!((verdict.findings.len(), verdict.outside), (0, OutsideUse::Used));
+            assert!(!verdict.is_clean());
+        }
+        // AI có báo mà bằng mã lạ: không biết nó nói gì, nên không phải là sạch.
+        for odd in [
+            r#"{"findings":[{"id":"1","group":"e-cigarettes"}]}"#,
+            r#"{"findings":[{"id":"t1","group":"la"}]}"#,
+        ] {
+            stage.robot.say(Ok(odd));
+            let verdict = ask(&stage, "Ấm").await;
+            assert_eq!((verdict.findings.len(), verdict.is_clean()), (0, false), "{odd}");
+        }
+        stage.robot.say(Err(Failure::Slow));
+        assert!(!ask(&stage, "Ấm").await.is_clean());
+
+        let checker = stage.app.api::<dyn ContentChecker>().unwrap();
+        let mut draft = ContentRecord::draft(OrgId::from_uuid(root(&stage.app)));
+        draft.text("name", Some("vi"), "Ấm");
+        draft.picture("photo", Uuid::now_v7());
+        let who = Principal::new(Uuid::from_u128(0xada), ["shop.read".to_owned()]);
+        let verdict = checker.check(&stage.tenant, &who, "shop.item", &draft, Language::Vi).await;
+        assert!(!verdict.unwrap().is_clean());
+    })
+    .await
+    .unwrap();
+}

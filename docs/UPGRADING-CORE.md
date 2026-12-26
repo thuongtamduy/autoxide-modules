@@ -10,8 +10,7 @@ hình — ghi chú nâng cấp nằm trong `CHANGELOG.md` của core.
   `files`, `address`… của core, các module ở đây dùng `api` của chúng) trong `[workspace.dependencies]` của
   `Cargo.toml`, cùng một mốc. CI đọc mốc từ đó (`scripts/core-ref.sh`).
 - Module chỉ dùng **API ổn định** của core (`xtask/stable-surface.txt`, `docs/COMPATIBILITY.md` mục "Rust API for
-  modules"), không dùng `autoxide_kernel::unstable::…` (ngoại lệ ghi ở `docs/DECISIONS.md`). `autoxide_address::api` mà `customers` dùng
-  chưa thuộc phần ổn định (`docs/CORE-REQUESTS.md`): bản core mới thì xem lại `modules/customers/src/addresses.rs`.
+  modules"), không dùng `autoxide_kernel::unstable::…` (ngoại lệ ghi ở `docs/DECISIONS.md`).
 - `cargo autoxide check` đúng mốc mới chỉ ra chỗ vi phạm luật mới của core, kèm cách sửa.
 
 ## Các bước

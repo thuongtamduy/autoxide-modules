@@ -1,43 +1,9 @@
-//! Ô của file nhập: gỡ dấu chặn công thức, đọc số, đúng / sai, `mã|tên`. Đọc file CSV và gỡ dấu chặn ở đầu ô là việc của core (khung nhập của
-//! kernel); đây chỉ là chữ TRONG một ô. Ô của file xuất: `modules_common::csv::exported`.
+//! Ô của file nhập: đọc số, đúng / sai, `mã|tên`. Đọc file CSV, thêm và gỡ dấu chặn công thức là việc của
+//! core (khung nhập, khung xuất của kernel); đây chỉ là chữ TRONG một ô.
 
 use autoxide_kernel::error::FieldError;
 
 use crate::text;
-
-/// Excel và các bảng tính khác hiểu một ô (hay một đoạn sau `;`, tab, xuống dòng khi dùng dấu phân cách khác) bắt đầu
-/// bằng ký tự này là công thức. Cả dạng toàn chiều rộng.
-const TRIGGERS: [char; 8] = ['=', '+', '-', '@', '＝', '＋', '－', '＠'];
-/// Chỗ một bảng tính có thể coi là đầu ô mới.
-const BREAKS: [char; 4] = [';', '\t', '\n', '\r'];
-
-/// Đoạn này chạy như công thức, kể cả khi trước nó có khoảng trắng, ngoặc kép, dấu `'` hay ký tự vô hình.
-fn runs(segment: &str) -> bool {
-    segment
-        .trim_start_matches(|c: char| {
-            c.is_whitespace() || matches!(c, '"' | '\'' | '\u{200b}' | '\u{feff}')
-        })
-        .starts_with(TRIGGERS)
-}
-
-/// Bỏ nốt các dấu `'` của `modules_common::csv::exported` mà khung nhập của core để lại: core chỉ gỡ MỘT dấu ở đầu ô, khi phần sau nó là công thức theo luật của core.
-pub(super) fn unguard(text: &str) -> String {
-    let segments = text.split_inclusive(BREAKS).enumerate();
-    let segments = segments.map(|(at, segment)| match segment.strip_prefix('\'') {
-        // Đầu ô mà core coi là công thức thì core đã gỡ dấu của nó rồi: dấu còn lại là chữ của người dùng.
-        Some(rest) if at == 0 && core_takes_off(rest) => segment,
-        Some(rest) if runs(rest) => rest,
-        _ => segment,
-    });
-    segments.collect()
-}
-
-/// Core có gỡ dấu `'` đứng trước `rest` ở đầu ô không. Hẹp hơn [`runs`]: core không nhìn qua dấu ngoặc kép.
-fn core_takes_off(rest: &str) -> bool {
-    let bare = rest.trim_start_matches('\'');
-    let blank = |c: char| c.is_whitespace() || matches!(c, '\u{200b}' | '\u{feff}');
-    bare.trim_start_matches(blank).starts_with(TRIGGERS)
-}
 
 /// Excel đổi dãy số dài thành `4.00638E+12` khi lưu; nhận vào là mất mã.
 pub(super) fn mangled_by_spreadsheet(value: &str) -> bool {
@@ -111,32 +77,6 @@ impl Named {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // Dấu mà core thêm ở đầu ô lúc xuất thì chính core gỡ lúc nhập, nên ở đây không thấy dấu đó.
-    #[test]
-    fn go_dung_dau_chan_cua_file_xuat() {
-        for raw in [
-            "=1+1",
-            "+84901",
-            "-5",
-            "@SUM(A1)",
-            "＝1",
-            "'=1",
-            "\"=1",
-            "'\"=1",
-            "''=1",
-            "a;=1",
-            "a;'=1",
-            "a\n  +1",
-            "a\n'-b",
-            "a=b - c",
-            "'nháy đơn",
-            "x\t=1",
-            "",
-        ] {
-            assert_eq!(unguard(modules_common::csv::exported(raw).trim()), raw, "{raw:?}");
-        }
-    }
 
     #[test]
     fn doc_o() {

@@ -483,7 +483,7 @@ impl EntryService {
 impl EventHandler for EntryService {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         let Some(entry_id) = events::subject_id(event, "content.entry:") else { return Ok(()) };
-        let principal = modules_common::caller::doer(&event.actor);
+        let principal = modules_common::caller::doer(&event.actor, event.tenant.id());
         self.held.settle_body(&event.tenant, &principal, entry_id, &[]).await
     }
 }

@@ -1,0 +1,12 @@
+# Tool MCP và endpoint REST cùng việc mà tên khác nhau (luật `mcp-parity` của `cargo autoxide check`). Dòng: `<tool> <METHOD> <đường dẫn>`.
+# Tên theo quy ước (`<module>.<tên>` và `<module>_<tên>`) tự khớp, không cần ghi.
+content.archive POST /api/v1/content/entries/{id}/archive
+content.create_draft POST /api/v1/content/entries
+content.find_redirect GET /api/v1/content/redirects
+content.get_ai_label GET /api/v1/content/entries/{id}/ai
+content.publish POST /api/v1/content/entries/{id}/publish
+content.rename_placement PUT /api/v1/content/placements/{key}
+content.schedule_entry POST /api/v1/content/entries/{id}/schedules
+content.set_ai_label PUT /api/v1/content/entries/{id}/ai
+content.unarchive POST /api/v1/content/entries/{id}/unarchive
+content.unpublish POST /api/v1/content/entries/{id}/unpublish

@@ -1,0 +1,55 @@
+# Chỗ lệch có chủ đích giữa REST và tool MCP (luật `mcp-parity` của `cargo autoxide check`). Dòng: `rest-only <METHOD> <đường dẫn> # lý do`
+# hay `permission <tool> # lý do`. Có tool rồi thì xoá dòng.
+
+# Việc của người, agent không có tool (`docs/DECISIONS.md`).
+rest-only POST /api/v1/catalog/documents/{id}/confirm # người xác nhận giấy tờ và chịu trách nhiệm về nó; agent chỉ nhập bản nháp
+rest-only POST /api/v1/catalog/documents/{id}/withdraw # người xác nhận giấy tờ và chịu trách nhiệm về nó; agent chỉ nhập bản nháp
+rest-only POST /api/v1/catalog/rules # xếp nhóm luật và đặt quy tắc là quyết định của người; agent đọc bằng get_category_rules, get_sale_law và gợi ý
+rest-only DELETE /api/v1/catalog/rules/{id} # xếp nhóm luật và đặt quy tắc là quyết định của người; agent đọc bằng get_category_rules, get_sale_law và gợi ý
+rest-only PUT /api/v1/catalog/categories/{id}/rule-groups # xếp nhóm luật và đặt quy tắc là quyết định của người; agent đọc bằng get_category_rules, get_sale_law và gợi ý
+rest-only PUT /api/v1/catalog/products/{id}/label-exemption # xếp nhóm luật và đặt quy tắc là quyết định của người; agent đọc bằng get_category_rules, get_sale_law và gợi ý
+rest-only GET /api/v1/catalog/documents/{id}/file # nội dung file không đi qua hội thoại của agent
+rest-only GET /api/v1/catalog/products/{id}/variants/{variant_id}/digital-files/{file_id}/content # nội dung file không đi qua hội thoại của agent
+
+# Agent đã đọc được cùng dữ liệu bằng tool khác.
+rest-only GET /api/v1/catalog/brands/{id} # list_brands trả cùng các trường
+rest-only GET /api/v1/catalog/documents/{id} # list_product_documents trả cùng giấy tờ
+rest-only GET /api/v1/catalog/products/{id}/versions/{version_id} # get_product_at trả nội dung sản phẩm ở một thời điểm
+rest-only GET /api/v1/catalog/rules # get_category_rules, get_sale_law trả các quy tắc và nhóm
+rest-only GET /api/v1/catalog/rules/law/groups/{code} # get_category_rules, get_sale_law trả các quy tắc và nhóm
+rest-only POST /api/v1/catalog/addresses/check # get_addresses nói chỗ sai của bộ đang dùng; thử một bộ mới là việc của trang cài đặt
+
+# CHƯA có tool: mở dần, có rồi thì xoá dòng.
+rest-only GET /api/v1/catalog/restrictions/{id} # chưa có tool: chi tiết một lệnh ẩn (bản chụp lúc ẩn) xem ở trang quản trị; agent xem danh sách bằng list_catalog_restrictions
+rest-only PATCH /api/v1/catalog/documents/{id} # chưa có tool: sửa, xoá bản nháp giấy tờ ở trang quản trị; agent nhập bản mới được
+rest-only DELETE /api/v1/catalog/documents/{id} # chưa có tool: sửa, xoá bản nháp giấy tờ ở trang quản trị; agent nhập bản mới được
+rest-only POST /api/v1/catalog/documents/{id}/erase-holder # chưa có tool: việc không lấy lại được; ở REST agent phải chờ người duyệt
+rest-only POST /api/v1/catalog/products/{id}/variants/{variant_id}/digital-files/{file_id}/recall # chưa có tool: việc không lấy lại được; ở REST agent phải chờ người duyệt
+rest-only DELETE /api/v1/catalog/trash/products/{id} # chưa có tool: việc không lấy lại được; ở REST agent phải chờ người duyệt
+rest-only POST /api/v1/catalog/restrictions/{id}/erase-evidence # chưa có tool: việc không lấy lại được; ở REST agent phải chờ người duyệt
+rest-only GET /api/v1/catalog/trash/products # chưa có tool: xem phần đã xoá, lịch sử giá và lịch sử danh mục ở trang quản trị
+rest-only GET /api/v1/catalog/price-history # chưa có tool: xem phần đã xoá, lịch sử giá và lịch sử danh mục ở trang quản trị
+rest-only GET /api/v1/catalog/categories/{id}/shown-at # chưa có tool: xem phần đã xoá, lịch sử giá và lịch sử danh mục ở trang quản trị
+rest-only GET /api/v1/catalog/categories/{id}/versions # chưa có tool: xem phần đã xoá, lịch sử giá và lịch sử danh mục ở trang quản trị
+rest-only GET /api/v1/catalog/categories/{id}/versions/{version_id} # chưa có tool: xem phần đã xoá, lịch sử giá và lịch sử danh mục ở trang quản trị
+rest-only PATCH /api/v1/catalog/attributes/{id} # chưa có tool: sửa, xoá cấu trúc cửa hàng làm ở trang quản trị; agent tạo mới được
+rest-only DELETE /api/v1/catalog/attributes/{id} # chưa có tool: sửa, xoá cấu trúc cửa hàng làm ở trang quản trị; agent tạo mới được
+rest-only PATCH /api/v1/catalog/brands/{id} # chưa có tool: sửa, xoá cấu trúc cửa hàng làm ở trang quản trị; agent tạo mới được
+rest-only DELETE /api/v1/catalog/brands/{id} # chưa có tool: sửa, xoá cấu trúc cửa hàng làm ở trang quản trị; agent tạo mới được
+rest-only PATCH /api/v1/catalog/categories/{id} # chưa có tool: sửa, xoá cấu trúc cửa hàng làm ở trang quản trị; agent tạo mới được
+rest-only POST /api/v1/catalog/categories/{id}/move # chưa có tool: sửa, xoá cấu trúc cửa hàng làm ở trang quản trị; agent tạo mới được
+rest-only DELETE /api/v1/catalog/categories/{id} # chưa có tool: sửa, xoá cấu trúc cửa hàng làm ở trang quản trị; agent tạo mới được
+rest-only DELETE /api/v1/catalog/collections/{id} # chưa có tool: sửa, xoá cấu trúc cửa hàng làm ở trang quản trị; agent tạo mới được
+rest-only PUT /api/v1/catalog/collections/{id}/products # chưa có tool: sửa, xoá cấu trúc cửa hàng làm ở trang quản trị; agent tạo mới được
+rest-only PUT /api/v1/catalog/brands/{id}/logo # chưa có tool: đặt ảnh và chữ mô tả ảnh ở trang quản trị
+rest-only PUT /api/v1/catalog/categories/{id}/image # chưa có tool: đặt ảnh và chữ mô tả ảnh ở trang quản trị
+rest-only PUT /api/v1/catalog/products/{id}/images # chưa có tool: đặt ảnh và chữ mô tả ảnh ở trang quản trị
+rest-only PUT /api/v1/catalog/products/{id}/images/{file_id}/alts # chưa có tool: đặt ảnh và chữ mô tả ảnh ở trang quản trị
+rest-only GET /api/v1/catalog/price-lists # chưa có tool: bảng giá làm ở trang quản trị; agent đặt giá bằng set_price, plan_price
+rest-only POST /api/v1/catalog/price-lists # chưa có tool: bảng giá làm ở trang quản trị; agent đặt giá bằng set_price, plan_price
+rest-only PATCH /api/v1/catalog/price-lists/{id} # chưa có tool: bảng giá làm ở trang quản trị; agent đặt giá bằng set_price, plan_price
+rest-only DELETE /api/v1/catalog/price-lists/{id} # chưa có tool: bảng giá làm ở trang quản trị; agent đặt giá bằng set_price, plan_price
+rest-only DELETE /api/v1/catalog/products/{id}/variants/{variant_id}/price # chưa có tool: bảng giá làm ở trang quản trị; agent đặt giá bằng set_price, plan_price
+rest-only DELETE /api/v1/catalog/products/{id}/variants/{variant_id} # chưa có tool: gỡ biến thể, bảo hành và lấy sản phẩm khỏi thùng rác ở trang quản trị
+rest-only DELETE /api/v1/catalog/products/{id}/warranty # chưa có tool: gỡ biến thể, bảo hành và lấy sản phẩm khỏi thùng rác ở trang quản trị
+rest-only POST /api/v1/catalog/trash/products/{id}/restore # chưa có tool: gỡ biến thể, bảo hành và lấy sản phẩm khỏi thùng rác ở trang quản trị

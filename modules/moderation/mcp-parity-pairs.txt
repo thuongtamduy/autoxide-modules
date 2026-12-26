@@ -1,0 +1,9 @@
+# Tool MCP và endpoint REST cùng việc mà tên khác nhau (luật `mcp-parity` của `cargo autoxide check`). Dòng: `<tool> <METHOD> <đường dẫn>`.
+# Tên theo quy ước (`<module>.<tên>` và `<module>_<tên>`) tự khớp, không cần ghi.
+moderation.dismiss_review_item POST /api/v1/moderation/items/{id}/dismiss
+moderation.get_ai_settings GET /api/v1/moderation/ai
+moderation.get_review_item GET /api/v1/moderation/items/{id}
+moderation.list_default_keywords GET /api/v1/moderation/defaults
+moderation.list_review_items GET /api/v1/moderation/items
+moderation.reopen_review_item POST /api/v1/moderation/items/{id}/reopen
+moderation.switch_default_keyword PUT /api/v1/moderation/defaults/{code}
