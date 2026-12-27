@@ -57,7 +57,7 @@ use orders::api::Orders;
 use crate::batches::{Generator, MakeCodes};
 use crate::config::Config;
 use crate::guard::Guesses;
-use crate::jobs::{Moved, OrderChanged, Reconcile, StartDay};
+use crate::jobs::{CatchUp, Moved, OrderChanged, Reconcile, StartDay};
 use crate::moderation::Declared;
 use crate::offers::plug::Plug;
 use crate::people::{Customers, People};
@@ -98,6 +98,7 @@ impl Module for PromotionsModule {
         .permissions(permissions::all())
         .events(events::all())
         .schedules(jobs::schedules())
+        .after_missed_events(jobs::CATCH_UP)
         .retention(retention())
         .translation("vi", include_str!("../locales/vi.json"))
         .error_docs(ERROR_DOCS)
@@ -124,6 +125,7 @@ impl Module for PromotionsModule {
             outbox: context.kernel()?,
             jobs: context.kernel()?,
             guesses: Guesses::new()?,
+            plans: context.kernel()?,
             config: self.config,
         });
         #[cfg(test)]
@@ -139,6 +141,7 @@ impl Module for PromotionsModule {
         context.subscribe(moved.allowed_while_read_only())?;
         context.job(JobRegistration::new(MakeCodes::KIND, Arc::new(Generator(service.clone()))))?;
         context.job(JobRegistration::new(jobs::RECONCILE, Arc::new(Reconcile(service.clone()))))?;
+        context.job(JobRegistration::new(jobs::CATCH_UP, Arc::new(CatchUp(service.clone()))))?;
         let notices = notice::start(context)?;
         let start_day = StartDay { service: service.clone(), notices };
         context.job(JobRegistration::new(jobs::START_DAY, Arc::new(start_day)))?;

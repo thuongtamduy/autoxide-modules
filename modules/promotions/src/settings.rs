@@ -1,6 +1,10 @@
 //! Cách dùng chung khuyến mại của một nút, và ai là thương nhân thực hiện. Mỗi nút đặt phần của mình; chỗ bỏ trống lấy của nút trên gần nhất, rồi tới mặc định ở đây.
+//!
+//! Tách khách thì core chép phần của các nút trên xuống nút gốc mới, nên một nút có thể có nhiều dòng: dòng của chính nó, rồi các bản chép từ gần tới xa. Đặt lại là thay hết. Gộp về
+//! thì bản chép bị bỏ vì khách nhận còn giữ bản gốc (cùng ID).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{AcceptedBy, Executor, Queries, Tenant, TenantKey};
@@ -73,9 +77,31 @@ where
     Tenant: AcceptedBy<D::Access>,
 {
     let find = db.find::<Settings>().filter(Settings::ORG_ID.is_in(chain.iter().copied()));
-    let mut rows: HashMap<Uuid, Settings> =
-        find.all().await?.into_iter().map(|row| (row.org_id, row)).collect();
-    Ok(chain.iter().filter_map(|org| rows.remove(org)).collect())
+    let mut rows = find.all().await?;
+    let distance = |row: &Settings| chain.iter().position(|org| *org == row.org_id);
+    let copied = |row: &Settings| row.home_id != row.org_id;
+    // ID ở cuối để hai dòng giống nhau mọi mặt vẫn luôn một thứ tự.
+    rows.sort_by_key(|row| {
+        (distance(row), copied(row), Reverse(row.level), Reverse(row.updated_at), row.id)
+    });
+    Ok(rows)
+}
+
+/// Phần nút `org` đang đặt, gộp mọi dòng của nó.
+fn own_of(near: &[Settings], org: Uuid) -> Option<Settings> {
+    let own: Vec<Settings> = near.iter().filter(|row| row.org_id == org).cloned().collect();
+    let first = own.first()?.clone();
+    let seller = seller_in(&own);
+    Some(Settings {
+        max_percent: own.iter().find_map(|row| row.max_percent),
+        max_codes: own.iter().find_map(|row| row.max_codes),
+        seller_name: seller.name,
+        seller_address: seller.address,
+        seller_phone: seller.phone,
+        area: seller.area,
+        updated_at: own.iter().map(|row| row.updated_at).max().unwrap_or(first.updated_at),
+        ..first
+    })
 }
 
 fn sharing_in(near: &[Settings]) -> Sharing {
@@ -156,7 +182,7 @@ impl PromotionService {
         Tenant: AcceptedBy<D::Access>,
     {
         let near = near(db, &scope::chain(db, tenant, org).await?).await?;
-        let own = near.iter().find(|row| row.org_id == org).cloned();
+        let own = own_of(&near, org);
         Ok(SettingsView { org_id: org, own, sharing: sharing_in(&near), seller: seller_in(&near) })
     }
 
@@ -190,13 +216,21 @@ impl PromotionService {
             // Lần đặt đầu tiên chưa có dòng nào để khoá.
             transaction.lock_key(&format!("promotions.settings:{org}")).await?;
             let find = transaction.find::<Settings>().filter(Settings::ORG_ID.eq(org));
-            let before = find.for_update().one().await?;
-            let current = before.as_ref().map_or(Timestamp::UNIX_EPOCH, |row| row.updated_at);
+            let rows = find.for_update().all().await?;
+            let newest = rows.iter().map(|row| row.updated_at).max();
+            let current = newest.unwrap_or(Timestamp::UNIX_EPOCH);
+            let chain = scope::chain(&transaction, tenant, org).await?;
             unchanged(expected, current)?;
             let after = Settings {
-                id: before.as_ref().map_or_else(Uuid::now_v7, |row| row.id),
+                // Dòng của chính nút thì giữ ID, để gộp về không thành hai dòng. Chỉ có bản chép thì ID mới: mang ID của nút trên cũ thì lúc gộp về nó bị coi là chính dòng đó và mất.
+                id: rows
+                    .iter()
+                    .find(|row| row.home_id == org)
+                    .map_or_else(Uuid::now_v7, |row| row.id),
                 tenant_id: TenantKey::new(tenant.id()),
                 org_id: org,
+                home_id: org,
+                level: i32::try_from(chain.len()).unwrap_or(i32::MAX),
                 max_percent: *percent,
                 max_codes: input.max_codes,
                 seller_name: input.seller.name.clone(),
@@ -205,9 +239,7 @@ impl PromotionService {
                 area: input.seller.area.clone(),
                 updated_at: next_version(current),
             };
-            if before.is_some() {
-                transaction.delete::<Settings>().filter(Settings::ID.eq(after.id)).exec().await?;
-            }
+            transaction.delete::<Settings>().filter(Settings::ORG_ID.eq(org)).exec().await?;
             transaction.insert(after.clone()).exec().await?;
             let event = SettingsChanged {
                 org_id: org,

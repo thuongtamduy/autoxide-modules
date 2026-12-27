@@ -9,7 +9,10 @@ use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Outbox;
 use autoxide_kernel::job::JobQueue;
+use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Duration, TimeZone, Timestamp};
+// Core chưa có bản ổn định; vì sao cần: `docs/DECISIONS.md`, mục Module `promotions`.
+use autoxide_kernel::unstable::entitlement::EntitlementsHandle;
 use catalog::api::Catalog;
 use content::api::Content;
 use customers::api::Customers;
@@ -34,7 +37,17 @@ pub(crate) struct PromotionService {
     pub(crate) outbox: Outbox,
     pub(crate) jobs: JobQueue,
     pub(crate) guesses: Guesses,
+    /// Gói của khách có module này không.
+    pub(crate) plans: EntitlementsHandle,
     pub(crate) config: Config,
+}
+
+impl PromotionService {
+    /// Khách `tenant` còn dùng module này không. Phần cắm vào `orders` không đi qua route của module nên core không chặn hộ: gói mất `promotions` thì cửa hàng không bật tắt được gì nữa, và một
+    /// chương trình không ai dừng được thì không được giảm tiền tiếp.
+    pub(crate) async fn serves(&self, tenant: &TenantContext) -> Result<bool, Error> {
+        self.plans.module_enabled(tenant.id(), "promotions").await
+    }
 }
 
 /// Ai lập, để ghi vào dòng.

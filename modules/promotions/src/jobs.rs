@@ -4,6 +4,7 @@
 //! - `promotions.start_day`, mỗi ngày: khớp mọi lượt đang giữ với đơn của nó, bỏ dấu cũ, báo chương trình sắp hết hạn.
 //! - Event của `orders`: đơn thành, giao xong, huỷ.
 //! - Sau tách / gộp khách: khớp lại, và làm nốt các lần sinh mã còn dở.
+//! - `promotions.catch_up`: module vừa chạy lại sau khi bị tắt (cả khi gói của khách không có nó): khớp lại những gì các event đã lỡ nói.
 
 use std::sync::Arc;
 
@@ -18,6 +19,7 @@ use crate::service::PromotionService;
 
 pub(crate) const RECONCILE: &str = "promotions.reconcile";
 pub(crate) const START_DAY: &str = "promotions.start_day";
+pub(crate) const CATCH_UP: &str = "promotions.catch_up";
 
 /// Event của `orders` làm đổi một lượt dùng.
 pub(crate) const ORDER_EVENTS: [&str; 4] = [
@@ -52,6 +54,17 @@ impl JobHandler for Reconcile {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         self.0.check_orders(tenant, false).await
+    }
+}
+
+pub(crate) struct CatchUp(pub(crate) Arc<PromotionService>);
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for CatchUp {
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        let Some(tenant) = &job.tenant else { return Ok(()) };
+        check_all(&self.0, tenant).await?;
+        self.0.align_people(tenant, true).await
     }
 }
 
@@ -92,6 +105,8 @@ pub(crate) struct Moved(pub(crate) Arc<PromotionService>);
 impl EventHandler for Moved {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         self.0.resume_batches(&event.tenant).await?;
-        check_all(&self.0, &event.tenant).await
+        check_all(&self.0, &event.tenant).await?;
+        // Hồ sơ gộp, xoá ở khách kia trong lúc tách: chỉ nay mới thấy. Vừa GỘP thì mọi hồ sơ đã ở đây, nên hồ sơ không có là đã xoá; vừa TÁCH thì có thể nó ở lại khách cũ.
+        self.0.align_people(&event.tenant, event.payload["kind"] == "merge").await
     }
 }

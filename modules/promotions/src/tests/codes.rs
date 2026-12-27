@@ -271,3 +271,84 @@ async fn kiem_dau_vao_cua_ma() {
     .await
     .unwrap();
 }
+
+/// Bỏ hẳn một mã: không ai dùng được nữa, chữ của nó trống cho chương trình khác, đơn cũ giữ khoản giảm và lượt vẫn đếm.
+#[tokio::test]
+async fn bo_han_mot_ma() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 100_000).await;
+        let (program, code) = store.runs_with_code("TET", json!({}), json!({})).await;
+        let own = |code: &str| Some(json!({"program_id": program, "code": code, "terms": {}}));
+        let spare = id(&ok(&store, "boss", "POST", NEW, own("CHUADUNG")).await);
+        let order = store.guest_buys(&[(&pan, 1)], typed(&["TET"])).await;
+        refused(
+            &store,
+            "reader",
+            "DELETE",
+            &format!("{NEW}/{code}"),
+            None,
+            (403, "permission_denied"),
+        )
+        .await;
+        for id in [&code, &spare] {
+            let (status, answer) =
+                call(&store, "boss", "DELETE", &format!("{NEW}/{id}"), None).await;
+            assert_eq!(status.as_u16(), 204, "{answer}");
+        }
+        // Mã chưa ai dùng thì mất hẳn; mã đã dùng thì dòng còn, không còn chữ, và không sửa, không bật lại được.
+        refused(
+            &store,
+            "boss",
+            "GET",
+            &format!("{NEW}/{spare}"),
+            None,
+            (404, "promotions.code_not_found"),
+        )
+        .await;
+        let seen = get(&store, &format!("{NEW}/{code}")).await;
+        assert_eq!(
+            (&seen["code"], &seen["active"], &seen["used_count"]),
+            (&json!(null), &json!(false), &json!(1))
+        );
+        let again = Some(json!({"terms": {"active": true}}));
+        refused(
+            &store,
+            "boss",
+            "PUT",
+            &format!("{NEW}/{code}"),
+            again,
+            (404, "promotions.code_not_found"),
+        )
+        .await;
+        let cart = store.guest_cart(&[(&pan, 1)]).await;
+        for raw in ["TET", &format!("-{}", code.replace('-', ""))] {
+            let quote = store.quote("", Some(&cart), typed(&[raw])).await;
+            assert_eq!(quote["refused_codes"][0]["reason"], "not_usable", "{raw}");
+        }
+        // Chữ TET dùng lại được; huỷ đơn cũ vẫn trả lượt vào mã cũ.
+        ok(&store, "boss", "POST", NEW, own("TET")).await;
+        store.step(&order, "cancel").await;
+        assert_eq!(minor(&get(&store, &format!("{NEW}/{code}")).await, "used_count"), 0);
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Câu giải thích chép vào đơn theo ngôn ngữ của người mua: không nói thì theo hồ sơ của họ.
+#[tokio::test]
+async fn ngon_ngu_theo_ho_so() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 100_000).await;
+        store.runs(json!({"title_en": "Ten percent off"})).await;
+        let me = json!({"name": "Lan Example", "email": "lan@example.com", "phone": "0912345678", "locale": "en"});
+        ok(&store, "lan", "PATCH", "/customers/me", Some(me)).await;
+        store.fills("lan", &[(&pan, 1)]).await;
+        let quote = store.quote("lan", None, json!({})).await;
+        assert_eq!(quote["discounts"][0]["label"], "Ten percent off", "{quote}");
+    })
+    .await
+    .unwrap();
+}

@@ -172,10 +172,6 @@ impl PromotionService {
         // Nhân viên cũng không được dò mã ở đây.
         let key = format!("staff:{}", principal.user_id());
         let guesser = Guesser::one(&key);
-        let counted = self.guesses.count(tenant, guesser, &input.codes).await?;
-        let limited = counted.retry_after.is_some();
-        let codes: &[String] = if limited { &[] } else { &input.codes };
-
         let currency = self.catalog.currency(tenant).await?;
         let (mut buyer, mut price_list) = (Buyer::default(), None);
         if let Some(id) = input.customer_id {
@@ -193,7 +189,15 @@ impl PromotionService {
         buyer.first_order = input.first_order;
         let priced = self.priced(tenant, input.org_id, currency, price_list, &input.lines).await?;
         let lines: Vec<Line> = priced.into_iter().map(|(_, _, line)| line).collect();
-        let ready = self.ready(tenant, input.org_id, currency, buyer, &lines, codes, also).await?;
+        let (org, codes) = (input.org_id, &input.codes);
+        let mut ready =
+            self.ready(tenant, org, currency, buyer, &lines, codes, also.clone()).await?;
+        // Mã mở được chương trình nào thì lý do nằm ở bước của chương trình đó: nhân viên được xem chương trình.
+        let limited = !codes.is_empty()
+            && self.guesses.judge(tenant, guesser, &ready.unknown).await?.is_some();
+        if limited {
+            ready = self.ready(tenant, org, currency, buyer, &lines, &[], also).await?;
+        }
         let goods = ready.goods()?;
         let fee = input.shipping_fee_minor.unwrap_or_default();
         let on_fee = shipping(&ready.basket, &ready.rules, &goods, fee)?;
@@ -249,14 +253,16 @@ impl PromotionService {
                 }
             })
             .collect();
-        // Mã mở được chương trình nào thì lý do nằm ở bước của chương trình đó: nhân viên được xem chương trình.
-        let known: Vec<String> = ready.rules.iter().filter_map(|rule| rule.code.clone()).collect();
-        self.guesses.forgive(tenant, guesser, &counted, &known).await?;
         let refused = match limited {
             true => input.codes.iter().map(|code| (code.clone(), TOO_MANY)).collect(),
             false => {
                 let unknown = ready.unknown.iter();
-                unknown.map(|code| (code.clone(), super::plug::NOT_USABLE)).collect()
+                let unknown = unknown.map(|code| (code.clone(), super::plug::NOT_USABLE));
+                let spare = ready.spare.iter().flatten().map(|(alive, code)| {
+                    let combined = crate::engine::Reason::NotCombined.as_str();
+                    (code.clone(), if *alive { combined } else { super::plug::NOT_USABLE })
+                });
+                unknown.chain(spare).collect()
             }
         };
         let here: Vec<Uuid> = lines.iter().map(|line| line.variant_id).collect();

@@ -2,6 +2,7 @@
 //!
 //! Xoá là gỡ ID khỏi dòng: lượt dùng và số tiền ở lại cho các con số của cửa hàng, không còn nói về ai. Người đó dùng tài khoản mới thì được tính như người mới.
 
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use autoxide_kernel::db::{Cond, Queries as _};
@@ -17,6 +18,9 @@ use crate::service::PromotionService;
 
 pub(crate) const CUSTOMER_MERGED: &str = "customers.customer_merged";
 pub(crate) const CUSTOMER_DELETED: &str = "customers.customer_deleted";
+
+/// Số dòng mỗi lần đối chiếu: vừa một câu hỏi `orders`.
+const ASKED: u64 = 200;
 
 pub(crate) struct People;
 
@@ -111,6 +115,90 @@ impl SubjectData for People {
     async fn erase(&self, tenant: &TenantContext, subject: &Subject) -> Result<(), Error> {
         let Subject::Contact(id) = subject else { return Ok(()) };
         move_customer(tenant, *id, None).await
+    }
+}
+
+/// Đơn và khách mua đơn đó, như sổ này đang ghi.
+type Buyers = Vec<(Uuid, Option<Uuid>)>;
+
+impl PromotionService {
+    /// Khớp khách hàng ghi ở mọi dòng của sổ với `orders` và `customers`, để giới hạn mỗi người không bị vượt và ID của người đã xoá không ở lại. `complete`: mọi hồ sơ của khách thuê này đều ở
+    /// đây, nên hồ sơ không có là đã bị xoá; không thì để nguyên ID, có thể hồ sơ đang ở khách khác.
+    ///
+    /// `orders` biết trước: đơn đi cùng nút bán, và việc gộp hay xoá hồ sơ xảy ra ở đâu thì đơn ở đó được sửa.
+    pub(crate) async fn align_people(
+        &self,
+        tenant: &TenantContext,
+        complete: bool,
+    ) -> Result<(), Error> {
+        let mut after = Uuid::nil();
+        loop {
+            let read = tenant.db().read_latest();
+            let find = read.find::<UsedOrder>().filter(UsedOrder::ID.gt(after));
+            let find = find.filter(UsedOrder::CUSTOMER_ID.is_not_null());
+            let find = find.order_asc(UsedOrder::ID).limit(ASKED);
+            let rows: Buyers = find.select((UsedOrder::ID, UsedOrder::CUSTOMER_ID)).all().await?;
+            let Some((last, _)) = rows.last() else { break };
+            after = *last;
+            self.align_buyers(tenant, rows, complete).await?;
+        }
+        after = Uuid::nil();
+        loop {
+            let read = tenant.db().read_latest();
+            let find = read.find::<Use>().filter(Use::ID.gt(after));
+            let find = find.filter(Use::CUSTOMER_ID.is_not_null()).order_asc(Use::ID).limit(ASKED);
+            let rows = find.select((Use::ID, Use::ORDER_ID, Use::CUSTOMER_ID)).all().await?;
+            let Some((last, ..)) = rows.last() else { return Ok(()) };
+            after = *last;
+            let rows = rows.into_iter().map(|(_, order, customer)| (order, customer)).collect();
+            self.align_buyers(tenant, rows, complete).await?;
+        }
+    }
+
+    async fn align_buyers(
+        &self,
+        tenant: &TenantContext,
+        rows: Buyers,
+        complete: bool,
+    ) -> Result<(), Error> {
+        let ids: BTreeSet<Uuid> = rows.iter().map(|(order, _)| *order).collect();
+        let ids: Vec<Uuid> = ids.into_iter().collect();
+        let orders = self.orders.orders(tenant, &ids).await?;
+        let orders: HashMap<Uuid, Option<Uuid>> =
+            orders.into_iter().map(|order| (order.id, order.customer_id)).collect();
+        let wanted: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = rows
+            .into_iter()
+            .map(|(order, was)| (order, was, orders.get(&order).copied().unwrap_or(was)))
+            .collect();
+        let asked: BTreeSet<Uuid> = wanted.iter().filter_map(|(_, _, now)| *now).collect();
+        let asked: Vec<Uuid> = asked.into_iter().collect();
+        let mut known = HashMap::new();
+        for ids in asked.chunks(customers::api::IDS_MAX) {
+            known.extend(self.customers.customers(tenant, ids).await?);
+        }
+        for (order, was, now) in wanted {
+            let stays = now.and_then(|id| match known.get(&id) {
+                Some(customer) => Some(customer.id),
+                None => (!complete).then_some(id),
+            });
+            if stays == was {
+                continue;
+            }
+            // Đơn đã bỏ dấu người mua thì tài khoản cũng vậy.
+            let erased = stays.is_none();
+            let work = move || async move {
+                let transaction = tenant.db().begin_write().await?;
+                let update = transaction.update::<UsedOrder>().set(UsedOrder::CUSTOMER_ID, stays);
+                let update = if erased { update.set(UsedOrder::USER_ID, None) } else { update };
+                update.filter(UsedOrder::ID.eq(order)).exec().await?;
+                let update = transaction.update::<Use>().set(Use::CUSTOMER_ID, stays);
+                let update = if erased { update.set(Use::USER_ID, None) } else { update };
+                update.filter(Use::ORDER_ID.eq(order)).exec().await?;
+                transaction.commit().await
+            };
+            tenant.db().write_with_retry(work).await?;
+        }
+        Ok(())
     }
 }
 

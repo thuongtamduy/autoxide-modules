@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use autoxide_kernel::db::Queries as _;
+use autoxide_kernel::db::{Cond, Queries as _};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
@@ -95,7 +95,10 @@ impl PromotionService {
         for program in page.data.iter().filter(|one| one.trigger == trigger::CODE) {
             let find = read.find::<Code>().filter(Code::PROGRAM_ID.eq(program.id));
             let find = find.filter(Code::BATCH_ID.is_null()).filter(Code::MAX_USES.is_null());
-            let find = find.filter(Code::ACTIVE.eq(true));
+            // Lọc hạn trong câu hỏi: mã cũ đã hết hạn không được chiếm chỗ của mã đang dùng được.
+            let open =
+                Cond::any().with(Code::EXPIRES_AT.is_null()).with(Code::EXPIRES_AT.gt(Some(now)));
+            let find = find.filter(Code::ACTIVE.eq(true)).filter(open);
             let rows = find.order_asc(Code::ID).limit(CODES_SHOWN).all().await?;
             let rows = rows.into_iter().filter(|row| usable(row, now)).map(|row| row.code);
             codes.insert(program.id, rows.collect());

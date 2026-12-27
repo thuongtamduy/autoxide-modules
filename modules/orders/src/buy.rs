@@ -206,7 +206,11 @@ impl OrderService {
         };
         let who = Who::staff(principal);
         let typist = format!("user:{}", principal.user_id());
-        let guesser = Guesser { key: &typist, many: false };
+        // Phần mềm bán hàng dùng API key nhập đơn của mọi quầy.
+        let guesser = match principal.api_key_id() {
+            Some(_) => Guesser::server(&typist, None),
+            None => Guesser::one(&typist),
+        };
         let make = move || async move {
             let choices = &input.choices;
             let order = Order {

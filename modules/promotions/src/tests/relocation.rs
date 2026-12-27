@@ -154,7 +154,10 @@ async fn don_cua_nhanh_dung_chuong_trinh_chung() {
         refused(app, "north", "POST", "/orders", Some(body), (409, "promotions.code_not_usable")).await;
         world.cancels("north", &gone).await;
         // Ở khách cũ, lượt của đơn đã đi vẫn tính, kể cả sau nhiều lượt đối soát: thà đếm dư còn hơn cho dư.
-        pass(app, Duration::from_days(2)).await;
+        // Gọi thẳng: khách này lập ra khi đồng hồ test còn ở giờ thật nên lịch hằng ngày của nó chưa tới.
+        for tenant in [&world.acme, &north] {
+            crate::jobs::check_all(&service(app), tenant).await.unwrap();
+        }
         assert_eq!(world.count("boss", &program).await, (3, 30_000));
         world.cancels("boss", &stays).await;
         assert_eq!(world.count("boss", &program).await, (2, 20_000));

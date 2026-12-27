@@ -5,7 +5,7 @@ use std::sync::Arc;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::http::{
-    NoStore, Params, Path, Query, Routes, Schema, State, ValidJson, Validate, endpoint,
+    NoContent, NoStore, Params, Path, Query, Routes, Schema, State, ValidJson, Validate, endpoint,
 };
 use autoxide_kernel::pagination::{Page, PageQuery, PageRequest};
 use autoxide_kernel::response::{Created, Data, Problem};
@@ -30,6 +30,7 @@ pub(super) fn routes(service: Arc<PromotionService>) -> Routes {
         search_code,
         get_code,
         update_code,
+        remove_code,
         list_code_batches,
         create_code_batch,
         get_code_batch
@@ -118,8 +119,9 @@ pub(crate) struct CodeResponse {
     id: Uuid,
     program_id: Uuid,
     batch_id: Option<Uuid>,
+    /// `null` when the code was removed, or when you may add and change codes but not read them.
     #[schema(example = "TET2027")]
-    code: String,
+    code: Option<String>,
     max_uses: Option<i64>,
     max_uses_per_buyer: Option<i64>,
     /// Orders that use it and were not cancelled.
@@ -140,7 +142,7 @@ impl From<Code> for CodeResponse {
             id: row.id,
             program_id: row.program_id,
             batch_id: row.batch_id,
-            code: row.code,
+            code: Some(row.code).filter(|text| !text.starts_with('-')),
             max_uses: row.max_uses,
             max_uses_per_buyer: row.max_uses_per_buyer,
             used_count: row.used_count,
@@ -150,6 +152,14 @@ impl From<Code> for CodeResponse {
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
+    }
+}
+
+impl CodeResponse {
+    /// Không kèm mã khi người gọi không được đọc mã.
+    pub(crate) fn shown(row: Code, may_read: bool) -> Self {
+        let answer = CodeResponse::from(row);
+        CodeResponse { code: answer.code.filter(|_| may_read), ..answer }
     }
 }
 
@@ -209,7 +219,7 @@ pub(crate) struct CodeBatchResponse {
     quantity: i64,
     /// How many there are by now.
     made: i64,
-    /// `queued` (they are being made) or `done`.
+    /// `queued` (they are being made) or `done`; ending the promotion stops the rest.
     status: String,
     prefix: String,
     length: i32,
@@ -372,7 +382,36 @@ async fn update_code(
     let expected = if_match.required()?;
     let terms = input.terms.into();
     let row = service.update_code(&tenant, &principal, id, terms, expected).await?;
-    Ok(Tagged { version: row.updated_at, data: row.into() })
+    let may_read = service.may_read_codes(&tenant, &principal, row.program_id).await?;
+    Ok(Tagged { version: row.updated_at, data: CodeResponse::shown(row, may_read) })
+}
+
+/// Remove a discount code for good.
+///
+/// Requires `promotions.codes.manage` at the unit of its promotion and the `If-Match` header. Nobody can use it any more, and its letters are free for another promotion, also
+/// when this one is over. Orders that used it keep their discount. An AI agent's call waits for a person's approval.
+#[endpoint(
+    delete,
+    path = "/codes/{id}",
+    permission = "promotions.codes.manage", approval = "agent",
+    params(("id" = Uuid, Path, description = "Id of the code."), ("If-Match" = String, Header, description = "The `version` you read (`*`: whatever the version). Missing: `428`; someone changed it since: `412`.")),
+    responses(
+        (status = 204, description = "Removed."),
+        (status = 404, description = "Nothing with this id; code `promotions.code_not_found`.", body = Problem),
+        (status = 412, description = "It changed since you read it; code `precondition_failed`.", body = Problem),
+        (status = 428, description = "`If-Match` is missing; code `precondition_required`.", body = Problem),
+    )
+)]
+async fn remove_code(
+    State(service): State<Arc<PromotionService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+    if_match: IfMatch,
+) -> Result<NoContent, Error> {
+    principal.may_attempt(&CODES_MANAGE)?;
+    service.remove_code(&tenant, &principal, id, if_match.required()?).await?;
+    Ok(NoContent)
 }
 
 /// List batches of discount codes.

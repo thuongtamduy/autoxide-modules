@@ -139,7 +139,7 @@ impl CodeSnapshot {
     }
 }
 
-/// Payload of `promotions.code_changed`: `before` is missing when it was just added.
+/// Payload of `promotions.code_changed`: `before` is missing when it was just added, `after` when it was removed.
 #[derive(Debug, Serialize, Schema)]
 pub(crate) struct CodeChanged(pub Change<CodeSnapshot>);
 

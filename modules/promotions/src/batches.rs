@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::codes::{CODE_MAX, CodeTerms, USES_MAX, code_row, normalized, takes_codes};
-use crate::entity::{Batch, Code, Program, batch_status};
+use crate::entity::{Batch, Code, Program, batch_status, status};
 use crate::errors::{batch_not_found, program_not_found};
 use crate::events::{CodesGenerated, program_subject};
 use crate::permissions::{CODES_MANAGE, PROMOTIONS_READ};
@@ -198,9 +198,22 @@ impl PromotionService {
     async fn make_some(&self, tenant: &TenantContext, id: Uuid) -> Result<bool, Error> {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
-            let find = transaction.find::<Batch>().filter(Batch::ID.eq(id)).for_update();
-            let Some(batch) = find.one().await? else { return Ok(false) };
+            let find = || transaction.find::<Batch>().filter(Batch::ID.eq(id));
+            let Some(seen) = find().one().await? else { return Ok(false) };
+            // Khoá chương trình trước, như mọi lệnh khác: bản nháp đang bị xoá thì đợi rồi thấy nó không còn, không để lại mã mồ côi.
+            let locked = transaction.find::<Program>().filter(Program::ID.eq(seen.program_id));
+            let Some(program) = locked.for_update().one().await? else { return Ok(false) };
+            let Some(batch) = find().for_update().one().await? else { return Ok(false) };
             if batch.status == batch_status::DONE {
+                return Ok(false);
+            }
+            if program.status == status::ENDED {
+                // Chương trình đã đóng hẳn: mã sinh thêm không mở được gì.
+                let update = transaction.update::<Batch>();
+                let update = update.set(Batch::STATUS, batch_status::DONE.to_owned());
+                let update = update.set(Batch::UPDATED_AT, Timestamp::now());
+                update.filter(Batch::ID.eq(id)).exec().await?;
+                transaction.commit().await?;
                 return Ok(false);
             }
             let count = (batch.wanted - batch.made).min(CHUNK);
@@ -223,11 +236,11 @@ impl PromotionService {
             transaction.insert_many(rows).exec().await?;
             let made = batch.made + count;
             let done = made >= batch.wanted;
-            let status = if done { batch_status::DONE } else { batch_status::QUEUED };
+            let now_is = if done { batch_status::DONE } else { batch_status::QUEUED };
             let update = transaction.update::<Batch>();
             let update = update
                 .set(Batch::MADE, made)
-                .set(Batch::STATUS, status.to_owned())
+                .set(Batch::STATUS, now_is.to_owned())
                 .set(Batch::UPDATED_AT, Timestamp::now());
             update.filter(Batch::ID.eq(id)).exec().await?;
             if done {

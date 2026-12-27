@@ -192,6 +192,9 @@ impl PromotionService {
         enabled: bool,
         reason: Option<&str>,
     ) -> Result<Switch, Error> {
+        // Hỏi quyền trước khi tìm chương trình: người ngoài nút không được biết ID nào có thật.
+        let read = tenant.db().read_latest();
+        principal.require_at(&read, &PROMOTIONS_PUBLISH, scope::target(unit)).await?;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let program = lock_program(&transaction, id).await?;

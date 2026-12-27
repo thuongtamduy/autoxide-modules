@@ -17,7 +17,7 @@ use super::Shopfront;
 use super::views::{MyOrderResponse, OrderTaxRateResponse, by_rate, my_view};
 use crate::api::Guesser;
 use crate::buy::{Checkout, asked};
-use crate::cart::{CartView, owner};
+use crate::cart::{CartView, Owner, owner};
 use crate::limits::{Limited, caller};
 use crate::pricing::{Place, PricedLine};
 use crate::purchase::{Choices, Destination, Purchase};
@@ -561,7 +561,8 @@ async fn quote_checkout(
         ..Choices::default()
     };
     let (key, many) = caller("codes", principal.as_ref(), &client);
-    let guesser = Guesser { key: &key, many };
+    let cart = mine.as_ref().map(Owner::name);
+    let guesser = if many { Guesser::server(&key, cart.as_deref()) } else { Guesser::one(&key) };
     let quote = state.service.quote(&tenant, &place, mine.as_ref(), &choices, guesser).await?;
     Ok(NoStore(Data { data: QuoteResponse::new(quote)? }))
 }
@@ -616,7 +617,8 @@ async fn check_out(
     };
     let service = &state.service;
     let (key, many) = caller("codes", principal.as_ref(), &client);
-    let guesser = Guesser { key: &key, many };
+    let cart = mine.as_ref().map(Owner::name);
+    let guesser = if many { Guesser::server(&key, cart.as_deref()) } else { Guesser::one(&key) };
     let placed = service
         .checkout(&tenant, principal.as_ref(), &place, mine.as_ref(), &checkout, guesser)
         .await?;

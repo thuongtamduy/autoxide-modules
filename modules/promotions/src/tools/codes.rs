@@ -5,14 +5,14 @@ use std::sync::Arc;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::http::{Schema, Validate};
-use autoxide_kernel::mcp::Tool;
+use autoxide_kernel::mcp::{Deleted, Tool};
 use autoxide_kernel::pagination::Page;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{IdInput, expected, newest_first};
+use super::{IdInput, VersionedInput, expected, newest_first};
 use crate::codes::CodeFilter;
 use crate::http::codes::{
     CodeBatchResponse, CodeResponse, CodeTermsRequest, CreateCodeBatchRequest, CreateCodeRequest,
@@ -189,7 +189,8 @@ pub(super) fn codes(service: &Arc<PromotionService>) -> Vec<Tool> {
                         let expected = expected(&input.version)?;
                         let (id, terms) = (input.id, input.terms.into());
                         let row = service.update_code(&tenant, &principal, id, terms, expected).await?;
-                        Ok::<CodeResponse, Error>(row.into())
+                        let may_read = service.may_read_codes(&tenant, &principal, row.program_id).await?;
+                        Ok::<CodeResponse, Error>(CodeResponse::shown(row, may_read))
                     }
                 }
             },
@@ -197,6 +198,24 @@ pub(super) fn codes(service: &Arc<PromotionService>) -> Vec<Tool> {
         .requires(CODES_MANAGE)
         .requires_approval_for_agent()
         .idempotent(),
+        Tool::new(
+            "remove_code",
+            "Remove a discount code for good. Orders that used it keep their discount; its letters are free again.",
+            {
+                let service = service.clone();
+                move |tenant: TenantContext, principal: Principal, input: VersionedInput| {
+                    let service = service.clone();
+                    async move {
+                        let expected = expected(&input.version)?;
+                        service.remove_code(&tenant, &principal, input.id, expected).await?;
+                        Ok::<Deleted, Error>(Deleted::new(input.id))
+                    }
+                }
+            },
+        )
+        .requires(CODES_MANAGE)
+        .requires_approval_for_agent()
+        .destructive(),
         Tool::new(
             "list_code_batches",
             "List batches of discount codes, newest first.",
@@ -330,6 +349,7 @@ pub(super) fn reports(service: &Arc<PromotionService>) -> Vec<Tool> {
             },
         )
         .requires(PROMOTIONS_MANAGE)
+        .requires_approval_for_agent()
         .idempotent(),
     ]
 }

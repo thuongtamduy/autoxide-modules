@@ -85,13 +85,13 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** khoá giỏ và mã mở đơn đi trong thân request, nên các lệnh ĐỌC giỏ, đọc đơn của khách vãng lai là `POST`.
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
-### Hỏi giới hạn số lần mà không tính thêm lần nào, trong phần ổn định
+### Hỏi gói của khách có module nào không, trong phần ổn định
 
-- **Cần gì:** `Throttle::check` (nay là API thử nghiệm) vào `xtask/stable-surface.txt`.
-- **Vì sao chung:** luồng hai bước nào cũng gặp: bước một đếm lần thử, bước hai chỉ cần biết đã quá mức chưa. Không có khái niệm ngành; chạy trên cả hai database.
-- **Module dùng:** `promotions` (ngay: hỏi phí giao sau khi đã đếm mã ở bước tiền hàng); `engage`, `orders` (có thể).
-- **Tạm thời trong module:** `promotions/src/guard.rs` đếm một lần rồi trả lại (`hit` + `refund`): đúng, nhưng tốn hai lệnh ghi, và người đang ở đúng mức trần bị khoá sớm một lần.
-- **Ngày ghi / báo điều phối:** 26/12/2026
+- **Cần gì:** một cách ổn định để module hỏi "khách này đang dùng được module tôi không" (nay chỉ có `unstable::entitlement::EntitlementsHandle::module_enabled`), hoặc core tự chặn phần đóng góp, phần cắm của module mà gói không có.
+- **Vì sao chung:** core chặn route, tool, event, job của module không có trong gói, nhưng không chặn được lời gọi qua trait từ module khác. Module nào cắm vào module khác cũng gặp; không có khái niệm ngành; không chạm database.
+- **Module dùng:** `promotions` (ngay: cắm giảm giá vào `orders`); `shipping` (cắm phí giao), `finance` (sau).
+- **Tạm thời trong module:** `promotions/src/service.rs`, hàm `serves`, dùng API thử nghiệm ở đúng một chỗ.
+- **Ngày ghi / báo điều phối:** 27/12/2026
 
 ## Core đã có, module chưa dùng
 

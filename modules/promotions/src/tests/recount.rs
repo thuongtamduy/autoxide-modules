@@ -104,12 +104,11 @@ impl Plan {
     }
 }
 
+/// Từng chương trình trừ bao nhiêu trên từng dòng.
+type Cuts = Vec<(usize, Vec<(usize, i64)>)>;
+
 /// (trừ trên từng dòng của từng chương trình trên hàng, trừ trên phí của từng chương trình).
-fn model(
-    rows: &[Row],
-    plans: &[Plan],
-    fee: i64,
-) -> (Vec<(usize, Vec<(usize, i64)>)>, Option<(usize, i64)>) {
+fn model(rows: &[Row], plans: &[Plan], fee: i64) -> (Cuts, Option<(usize, i64)>) {
     let mut left: Vec<i64> = rows.iter().map(|row| row.amount).collect();
     // Giá trước khuyến mại của phần hàng mà tiền ở dòng trả cho; đã giảm giá bao nhiêu; quà tính vào dòng; số món đã tặng hẳn.
     let mut base: Vec<i64> = rows.iter().map(|row| row.normal).collect();
@@ -646,7 +645,7 @@ async fn don_ngau_nhien_1() {
 }
 #[tokio::test]
 async fn don_ngau_nhien_2() {
-    TestDatabase::run(async |test| rounds(test, 2_026_1226).await).await.unwrap();
+    TestDatabase::run(async |test| rounds(test, 20_261_226).await).await.unwrap();
 }
 #[tokio::test]
 async fn don_ngau_nhien_3() {

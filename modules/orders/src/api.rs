@@ -353,12 +353,20 @@ pub struct Guesser<'a> {
     pub key: &'a str,
     /// A website server that asks for all its buyers: allow far more.
     pub many: bool,
+    /// Which of that server's buyers, when known: so that one who guesses does not lock out the others. Like `key`, nothing in it can be read
+    /// back.
+    pub buyer: Option<&'a str>,
 }
 
 impl<'a> Guesser<'a> {
     /// One person or address, named by `key`.
     pub fn one(key: &'a str) -> Self {
-        Guesser { key, many: false }
+        Guesser { key, many: false, buyer: None }
+    }
+
+    /// A server that asks for all its buyers, `buyer` among them.
+    pub fn server(key: &'a str, buyer: Option<&'a str>) -> Self {
+        Guesser { key, many: true, buyer }
     }
 }
 

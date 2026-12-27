@@ -292,6 +292,10 @@ pub(crate) struct Settings {
     pub id: Uuid,
     pub tenant_id: TenantKey,
     pub org_id: Uuid,
+    /// Nút đã đặt dòng này. Khác `org_id`: bản core chép từ một nút TRÊN xuống nút gốc mới lúc tách khách, để tách không gỡ giới hạn nào.
+    pub home_id: Uuid,
+    /// Nút đặt đứng ở tầng mấy, 1 là gốc: trong các bản chép ở cùng một nút, tầng sâu hơn là nút gần hơn.
+    pub level: i32,
     /// Phần vạn tiền hàng của một đơn.
     pub max_percent: Option<i32>,
     pub max_codes: Option<i32>,

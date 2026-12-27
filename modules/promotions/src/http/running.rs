@@ -261,11 +261,12 @@ async fn list_unit_programs(
 
 /// Turn a promotion on or off for one unit.
 ///
-/// Requires `promotions.publish` at that unit, not at the unit of the promotion. It counts for the unit and those below it, unless one of them says otherwise.
+/// Requires `promotions.publish` at that unit, not at the unit of the promotion. It counts for the unit and those below it, unless one of them says otherwise. An AI
+/// agent's call waits for a person's approval.
 #[endpoint(
     put,
     path = "/units/{org_id}/programs/{id}",
-    permission = "promotions.publish",
+    permission = "promotions.publish", approval = "agent",
     params(("org_id" = Uuid, Path, description = "Id of the unit."), ("id" = Uuid, Path, description = "Id of a promotion of this unit or one above.")),
     request_body = SwitchUnitProgramRequest,
     responses(

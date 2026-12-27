@@ -47,7 +47,7 @@ async fn du_tool_cho_moi_viec_cua_nhan_vien() {
         names.sort();
         client.cancel().await.unwrap();
         assert_eq!(names, expected);
-        assert_eq!(names.len(), 26, "{names:?}");
+        assert_eq!(names.len(), 27, "{names:?}");
     })
     .await
     .unwrap();

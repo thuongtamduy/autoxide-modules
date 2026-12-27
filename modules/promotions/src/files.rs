@@ -231,8 +231,12 @@ impl ImportHandler for CodesImport {
         let program = row.uuid("program_id").unwrap_or_default();
         let program = self.0.program_for(tenant, principal, &CODES_MANAGE, program).await?;
         takes_codes(&program)?;
-        let taken = tenant.db().read_latest();
-        if taken.find::<Code>().filter(Code::CODE.eq(code.clone())).exists().await? {
+        // Chạy thử không ghi gì nên làm bao nhiêu lần cũng được: chỉ nói mã đã có khi người nhập đọc được mã đó, không thì đây là chỗ dò mã của chi nhánh khác. Lúc ghi thật thì vẫn bị từ chối.
+        let read = tenant.db().read_latest();
+        let taken = read.find::<Code>().filter(Code::CODE.eq(code.clone())).one().await?;
+        if let Some(taken) = taken
+            && self.0.may_read_codes(tenant, principal, taken.program_id).await?
+        {
             return Err(crate::codes::code_exists());
         }
         Ok(code_row(tenant, &Maker::of(principal), program.id, code, &terms))
@@ -276,7 +280,7 @@ impl ExportHandler for CodesExport {
         Ok(found.map(|row| {
             ExportRow::new()
                 .with("program_id", row.program_id)
-                .with("code", row.code)
+                .with("code", Some(row.code).filter(|text| !text.starts_with('-')))
                 .with("max_uses", row.max_uses)
                 .with("max_uses_per_buyer", row.max_uses_per_buyer)
                 .with("expires_at", row.expires_at)

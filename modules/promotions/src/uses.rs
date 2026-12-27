@@ -31,6 +31,7 @@ const MARK_KEPT: Duration = Duration::from_days(7);
 const ASKED: u64 = 200;
 /// Ngân sách đã dùng tới chừng này phần trăm thì coi như hết: phần còn lại hiếm khi đủ cho một đơn.
 const NEARLY: i128 = 95;
+const USUAL: i128 = 3;
 
 /// Tên khoản giảm trong đơn: chương trình, và mã đã mở nó.
 pub(crate) fn reference(program: Uuid, code: Option<Uuid>) -> String {
@@ -73,11 +74,13 @@ fn wanted(uses: &DiscountUse<'_>) -> Result<BTreeMap<Uuid, Wanted>, Error> {
     Ok(all)
 }
 
-/// Hết lượt, hay gần hết tiền.
+/// Hết lượt, hay gần hết tiền: đã dùng 95%, hoặc phần còn lại không đủ cho một đơn trung bình (tính khi đã có vài đơn, để một đơn lớn đầu tiên không thành báo động).
 pub(crate) fn is_used_up(program: &Program) -> bool {
     program.max_uses.is_some_and(|most| program.used_count >= most)
         || program.budget_minor.is_some_and(|budget| {
-            i128::from(program.used_minor) * 100 >= i128::from(budget) * NEARLY
+            let (budget, used) = (i128::from(budget), i128::from(program.used_minor));
+            let count = i128::from(program.used_count);
+            used * 100 >= budget * NEARLY || (count >= USUAL && (budget - used) * count < used)
         })
 }
 

@@ -22,6 +22,13 @@ const TABLES: [&str; 7] = [
 /// (bảng, tên index, cột). Danh sách nào cũng có một index bắt đầu bằng các cột `=` rồi tới cột sắp.
 const INDEXES: &[(&str, &str, &[&str])] = &[
     ("promotions_program", "promotions_program_list_idx", &["tenant_id", "id"]),
+    // Danh sách và file xuất của cả khách, không lọc theo chương trình.
+    ("promotions_batch", "promotions_batch_all_idx", &["tenant_id", "id"]),
+    ("promotions_code", "promotions_code_all_idx", &["tenant_id", "id"]),
+    ("promotions_use", "promotions_use_all_idx", &["tenant_id", "id"]),
+    ("promotions_use", "promotions_use_unit_idx", &["tenant_id", "unit_id", "id"]),
+    // Không duy nhất: sau khi tách, nút gốc mới còn giữ bản chép của các nút từng ở trên nó (`settings.rs`).
+    ("promotions_settings", "promotions_settings_org_idx", &["tenant_id", "org_id"]),
     ("promotions_program", "promotions_program_org_idx", &["tenant_id", "org_id", "id"]),
     // Chương trình đang chạy ở một nơi bán, mỗi lần tính một giỏ.
     (
@@ -55,7 +62,6 @@ const UNIQUE: &[(&str, &str, &[&str])] = &[
     ("promotions_batch", "promotions_batch_key_unique", &["tenant_id", "program_id", "key"]),
     ("promotions_code", "promotions_code_unique", &["tenant_id", "code"]),
     ("promotions_use", "promotions_use_unique", &["tenant_id", "order_id", "program_id"]),
-    ("promotions_settings", "promotions_settings_org_unique", &["tenant_id", "org_id"]),
 ];
 
 pub(crate) struct Base;
@@ -235,6 +241,8 @@ fn one_use() -> Table {
 fn settings() -> Table {
     table("promotions_settings")
         .column(schema::uuid("org_id"))
+        .column(schema::uuid("home_id"))
+        .column(schema::integer("level"))
         .column(schema::integer_null("max_percent"))
         .column(schema::integer_null("max_codes"))
         .column(schema::string_len_null("seller_name", 200))

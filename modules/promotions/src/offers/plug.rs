@@ -93,73 +93,74 @@ impl PromotionService {
         self.ready(tenant, org, query.currency, buyer, &lines, codes, None).await
     }
 
-    async fn goods_offers(
+    /// Khoản giảm trên tiền hàng với các mã `codes`, và mã nào bị từ chối vì sao.
+    async fn goods_answer(
         &self,
         tenant: &TenantContext,
-        query: DiscountQuery<'_>,
-    ) -> Result<DiscountAnswer, Error> {
-        let counted = self.guesses.count(tenant, query.guesser, query.codes).await?;
-        let limited = counted.retry_after;
-        if let Some(seconds) = limited.filter(|_| !query.preview) {
-            return Err(too_many_attempts(seconds));
-        }
-        let codes = if limited.is_some() { &[] } else { query.codes };
-        let ready = self.ready_for(tenant, &query, codes).await?;
+        query: &DiscountQuery<'_>,
+        codes: &[String],
+    ) -> Result<(Vec<DiscountOffer>, Vec<RefusedCode>), Error> {
+        let ready = self.ready_for(tenant, query, codes).await?;
         let steps = ready.goods()?;
         let mut refused: Vec<RefusedCode> =
             ready.unknown.iter().map(|code| RefusedCode::new(code, NOT_USABLE)).collect();
-        if limited.is_some() {
-            refused.extend(query.codes.iter().map(|code| RefusedCode::new(code, TOO_MANY)));
-        }
-        let mut right = Vec::new();
         for step in &steps {
-            let Some(code) = &ready.rules[step.rule].code else { continue };
-            match step.result {
-                Ok(_) => right.push(code.clone()),
-                Err(reason) => {
-                    refused.push(RefusedCode::new(code, told(reason, ready.listed[step.rule])))
-                }
-            }
+            let why = step.result.as_ref().err().copied();
+            refuse(&ready, step.rule, why, &mut refused);
         }
         // Mã của phí giao: chưa biết phí nên chưa giảm gì, nhưng thiếu điều kiện khác thì biết ngay.
         for (at, rule) in ready.rules.iter().enumerate() {
-            let Some(code) = rule.code.as_ref().filter(|_| rule.benefit.is_on_shipping()) else {
-                continue;
-            };
-            match needs(&ready.basket, rule)? {
-                None => right.push(code.clone()),
-                Some(reason) => {
-                    refused.push(RefusedCode::new(code, told(reason, ready.listed[at])))
-                }
+            if rule.benefit.is_on_shipping() {
+                refuse(&ready, at, needs(&ready.basket, rule)?, &mut refused);
             }
-        }
-        // Chỉ mã không nói lên điều gì mới tính là đoán sai.
-        let open =
-            refused.iter().filter(|one| ![NOT_USABLE, TOO_MANY].contains(&one.reason.as_str()));
-        right.extend(open.map(|one| one.code.clone()));
-        self.guesses.forgive(tenant, query.guesser, &counted, &right).await?;
-        if let Some(error) = refusal(&refused).filter(|_| !query.preview) {
-            return Err(error);
         }
         let language = Language::of(query.locale);
         let offers = steps.iter().filter_map(|step| {
             step.result.as_ref().ok().map(|cut| offer(&ready, step.rule, cut, language))
         });
-        Ok(DiscountAnswer::new(offers.collect()).refusing(refused))
+        Ok((offers.collect(), refused))
     }
 
-    async fn fee_offers(
+    async fn goods_offers(
         &self,
         tenant: &TenantContext,
         query: DiscountQuery<'_>,
+    ) -> Result<DiscountAnswer, Error> {
+        if !self.serves(tenant).await? {
+            let refused: Vec<RefusedCode> =
+                query.codes.iter().map(|code| RefusedCode::new(code, NOT_USABLE)).collect();
+            return match refusal(&refused).filter(|_| !query.preview) {
+                Some(error) => Err(error),
+                None => Ok(DiscountAnswer::new(Vec::new()).refusing(refused)),
+            };
+        }
+        let (mut offers, mut refused) = self.goods_answer(tenant, &query, query.codes).await?;
+        if !query.codes.is_empty()
+            && let Some(seconds) =
+                self.guesses.judge(tenant, query.guesser, guessed(&refused)).await?
+        {
+            if !query.preview {
+                return Err(too_many_attempts(seconds));
+            }
+            // Bỏ hết những gì vừa biết về các mã, tính lại như không gõ mã nào.
+            (offers, _) = self.goods_answer(tenant, &query, &[]).await?;
+            refused = query.codes.iter().map(|code| RefusedCode::new(code, TOO_MANY)).collect();
+        }
+        if let Some(error) = refusal(&refused).filter(|_| !query.preview) {
+            return Err(error);
+        }
+        Ok(DiscountAnswer::new(offers).refusing(refused))
+    }
+
+    async fn fee_answer(
+        &self,
+        tenant: &TenantContext,
+        query: &DiscountQuery<'_>,
+        codes: &[String],
         applied: &[AppliedDiscount],
         fee: i64,
-    ) -> Result<DiscountAnswer, Error> {
-        // Quá mức thì `goods_offers` vừa từ chối mọi mã: không được mở mã nào ở đây.
-        let limited =
-            !query.codes.is_empty() && self.guesses.is_limited(tenant, query.guesser).await?;
-        let codes = if limited { &[] } else { query.codes };
-        let ready = self.ready_for(tenant, &query, codes).await?;
+    ) -> Result<(Vec<DiscountOffer>, Vec<RefusedCode>), Error> {
+        let ready = self.ready_for(tenant, query, codes).await?;
         let taken: Vec<Uuid> = applied
             .iter()
             .filter_map(|one| from_reference(one.reference.as_deref()?))
@@ -171,22 +172,68 @@ impl PromotionService {
         let steps: Vec<Step> = shipping(&ready.basket, &ready.rules, &goods, fee)?;
         let mut refused = Vec::new();
         for step in &steps {
-            let rule = &ready.rules[step.rule];
-            // Mã thiếu điều kiện khác thì `goods_offers` đã nêu.
-            if let (Some(code), Err(reason)) = (&rule.code, &step.result)
-                && needs(&ready.basket, rule)?.is_none()
+            // Mã thiếu điều kiện khác thì `goods_answer` đã nêu.
+            if let Err(reason) = step.result
+                && needs(&ready.basket, &ready.rules[step.rule])?.is_none()
             {
-                refused.push(RefusedCode::new(code, told(*reason, ready.listed[step.rule])));
+                refuse(&ready, step.rule, Some(reason), &mut refused);
             }
-        }
-        if let Some(error) = refusal(&refused).filter(|_| !query.preview) {
-            return Err(error);
         }
         let language = Language::of(query.locale);
         let offers = steps.iter().filter_map(|step| {
             step.result.as_ref().ok().map(|cut| offer(&ready, step.rule, cut, language))
         });
-        Ok(DiscountAnswer::new(offers.collect()).refusing(refused))
+        Ok((offers.collect(), refused))
+    }
+
+    async fn fee_offers(
+        &self,
+        tenant: &TenantContext,
+        query: DiscountQuery<'_>,
+        applied: &[AppliedDiscount],
+        fee: i64,
+    ) -> Result<DiscountAnswer, Error> {
+        if !self.serves(tenant).await? {
+            return Ok(DiscountAnswer::new(Vec::new()));
+        }
+        // Bị khoá thì `goods_offers` vừa từ chối mọi mã: không được mở mã nào ở đây.
+        let locked =
+            !query.codes.is_empty() && self.guesses.locked(tenant, query.guesser).await?.is_some();
+        let codes = if locked { &[] } else { query.codes };
+        let (mut offers, mut refused) =
+            self.fee_answer(tenant, &query, codes, applied, fee).await?;
+        if !refused.is_empty()
+            && let Some(seconds) =
+                self.guesses.judge(tenant, query.guesser, guessed(&refused)).await?
+        {
+            if !query.preview {
+                return Err(too_many_attempts(seconds));
+            }
+            (offers, _) = self.fee_answer(tenant, &query, &[], applied, fee).await?;
+            refused = refused.iter().map(|one| RefusedCode::new(&one.code, TOO_MANY)).collect();
+        }
+        if let Some(error) = refusal(&refused).filter(|_| !query.preview) {
+            return Err(error);
+        }
+        Ok(DiscountAnswer::new(offers).refusing(refused))
+    }
+}
+
+/// Mã không nói lên điều gì: chỉ chúng mới tính là đoán sai.
+fn guessed(refused: &[RefusedCode]) -> impl Iterator<Item = &String> {
+    refused.iter().filter(|one| one.reason == NOT_USABLE).map(|one| &one.code)
+}
+
+/// Ghi lý do cho các mã của chương trình `at`; `why` rỗng: nó áp dụng, hay còn chờ biết phí giao.
+fn refuse(ready: &Ready, at: usize, why: Option<Reason>, refused: &mut Vec<RefusedCode>) {
+    let why = why.map(|reason| told(reason, ready.open[at]));
+    if let (Some(code), Some(why)) = (&ready.rules[at].code, why) {
+        refused.push(RefusedCode::new(code, why));
+    }
+    for (alive, code) in &ready.spare[at] {
+        // Mã còn dùng được mà thua mã khác của chính chương trình đó. Chương trình không dùng được thì mọi mã của nó nói cùng một câu.
+        let own = if *alive { why.unwrap_or(Reason::NotCombined.as_str()) } else { NOT_USABLE };
+        refused.push(RefusedCode::new(code, own));
     }
 }
 

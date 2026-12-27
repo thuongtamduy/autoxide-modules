@@ -134,11 +134,12 @@ async fn get_promotion_settings(
 
 /// Set how a unit combines promotions.
 ///
-/// Requires `promotions.manage` at the unit and the `If-Match` header. Replaces everything the unit set; what is omitted follows the unit above. Counts for new orders.
+/// Requires `promotions.manage` at the unit and the `If-Match` header. Replaces everything the unit set; what is omitted follows the unit above. Counts for new orders. An
+/// AI agent's call waits for a person's approval.
 #[endpoint(
     put,
     path = "/settings/{org_id}",
-    permission = "promotions.manage",
+    permission = "promotions.manage", approval = "agent",
     params(("org_id" = Uuid, Path, description = "Id of the unit."), ("If-Match" = String, Header, description = "The `version` you read (`*`: whatever the version). Missing: `428`; someone changed it since: `412`.")),
     request_body = OwnPromotionSettings,
     responses(

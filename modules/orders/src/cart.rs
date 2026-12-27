@@ -34,6 +34,16 @@ pub(crate) enum Owner {
     Session(String),
 }
 
+impl Owner {
+    /// Tên để đếm số lần của riêng người mua này; không đọc ngược ra khoá giỏ được.
+    pub(crate) fn name(&self) -> String {
+        match self {
+            Owner::Account(user) => format!("user:{user}"),
+            Owner::Session(hash) => format!("cart:{hash}"),
+        }
+    }
+}
+
 /// Người mua của request này: tài khoản đang đăng nhập, không thì khoá giỏ gửi kèm. `None`: chưa có giỏ nào.
 ///
 /// Phiên đăng nhập của chính họ mới tính là tài khoản: API key của máy chủ website gọi hộ mọi người thì dùng khoá giỏ, như khách vãng lai.

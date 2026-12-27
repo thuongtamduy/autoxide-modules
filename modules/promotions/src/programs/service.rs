@@ -342,8 +342,9 @@ impl PromotionService {
                     "This promotion was already turned on once and stays on record: end it instead.",
                 ));
             }
-            transaction.delete::<Code>().filter(Code::PROGRAM_ID.eq(id)).exec().await?;
+            // Lần sinh mã trước, mã sau: cùng thứ tự với job đang sinh và với việc xoá tài khoản.
             transaction.delete::<Batch>().filter(Batch::PROGRAM_ID.eq(id)).exec().await?;
+            transaction.delete::<Code>().filter(Code::PROGRAM_ID.eq(id)).exec().await?;
             transaction.delete::<Switch>().filter(Switch::PROGRAM_ID.eq(id)).exec().await?;
             transaction.delete::<Program>().filter(Program::ID.eq(id)).exec().await?;
             let event = ProgramDeleted(Change::deleted(ProgramSnapshot::of(&before)));

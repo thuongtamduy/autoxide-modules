@@ -16,7 +16,9 @@ pub(crate) const FINISHED: &str = "kernel.relocation_finished";
 
 pub(crate) fn relocation() -> Relocation {
     Relocation::new()
-        .by_org(&["promotions_program", "promotions_order", "promotions_settings"])
+        .by_org(&["promotions_program", "promotions_order"])
+        // Mức giảm tối đa và thương nhân đặt ở nút trên vẫn phải giữ cho nhánh vừa tách: không thì chương trình đang chạy của nó bỗng giảm quá mức.
+        .binding_below(&["promotions_settings"])
         .follow("promotions_switch", "program_id", "promotions_program")
         .follow("promotions_batch", "program_id", "promotions_program")
         .follow("promotions_code", "program_id", "promotions_program")

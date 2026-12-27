@@ -22,12 +22,12 @@ use crate::programs::{Target, from_json, is_live};
 use crate::service::PromotionService;
 use crate::settings::{Sharing, sharing};
 
-/// Một chương trình, và mã đã mở nó.
+/// Một chương trình, và các mã đã gõ mở được nó, theo thứ tự gõ. Rỗng: chương trình tự áp dụng.
 #[derive(Debug, Clone)]
 pub(crate) struct Opened {
     pub program: Program,
     /// Mã như đã gõ, và dòng của nó.
-    pub code: Option<(String, Code)>,
+    pub codes: Vec<(String, Code)>,
 }
 
 pub(crate) struct Found {
@@ -126,17 +126,22 @@ impl PromotionService {
         let mut opened: BTreeMap<Uuid, Opened> = BTreeMap::new();
         let mut unknown = Vec::new();
         for program in programs.values().filter(|one| one.trigger == trigger::AUTOMATIC) {
-            opened.insert(program.id, Opened { program: program.clone(), code: None });
+            opened.insert(program.id, Opened { program: program.clone(), codes: Vec::new() });
         }
+        let mut seen = BTreeSet::new();
         for (raw, code) in typed {
+            // Cùng một mã gõ hai kiểu là một mã.
+            if !seen.insert(code.clone()) {
+                continue;
+            }
             let row = rows.get(&code).filter(|row| usable(row, now));
             let program = row.and_then(|row| programs.get(&row.program_id));
             let program = program.filter(|one| one.trigger == trigger::CODE);
             match (row, program) {
-                // Hai mã của cùng một chương trình, hay cùng một mã gõ hai kiểu: chỉ một mã được dùng.
-                (Some(row), Some(program)) if !opened.contains_key(&program.id) => {
-                    let code = Some((raw.clone(), row.clone()));
-                    opened.insert(program.id, Opened { program: program.clone(), code });
+                (Some(row), Some(program)) => {
+                    let new = || Opened { program: program.clone(), codes: Vec::new() };
+                    let one = opened.entry(program.id).or_insert_with(new);
+                    one.codes.push((raw.clone(), row.clone()));
                 }
                 _ => unknown.push(raw.clone()),
             }
@@ -151,11 +156,22 @@ impl PromotionService {
         buyer: Buyer,
         opened: Vec<Opened>,
         day: Date,
-    ) -> Result<Vec<Rule>, Error> {
+    ) -> Result<Vec<Judged>, Error> {
         let used = self.uses_of(tenant, buyer, &opened).await?;
         let mut groups: Option<Option<Uuid>> = None;
         let mut rules = Vec::with_capacity(opened.len());
-        for Opened { program, code } in opened {
+        for Opened { program, codes } in opened {
+            // Mỗi chương trình một mã mỗi đơn: mã đầu tiên còn dùng được. Mã đã chết đứng trước không được che mã sống đứng sau, và cũng không được trả lời khác mã không có.
+            let alive = |(_, row): &(String, Code)| spent_code(row, buyer, &used.codes).is_none();
+            let chosen = codes.iter().position(alive).unwrap_or(0);
+            let (mut code, mut spare) = (None, Vec::new());
+            for (at, one) in codes.into_iter().enumerate() {
+                if at == chosen {
+                    code = Some(one);
+                } else {
+                    spare.push((alive(&one), one.0));
+                }
+            }
             let wanted: BTreeSet<Uuid> = from_json(&program.group_ids)?;
             let mut closed = None;
             if !wanted.is_empty() {
@@ -191,7 +207,10 @@ impl PromotionService {
                 true => law::cap(Form::of(&benefit), &program.exemption, day)?,
                 false => None,
             };
-            rules.push(Rule {
+            // Lý do thật chỉ nói cho mã mà website tự đưa ra (`shop.rs`); mã riêng của ai đó thì trả lời như mã không có.
+            let shown = |row: &Code| row.batch_id.is_none() && row.max_uses.is_none();
+            let open = program.listed && code.as_ref().is_none_or(|(_, row)| shown(row));
+            let rule = Rule {
                 id: program.id,
                 benefit,
                 cap: program.cap_minor,
@@ -212,7 +231,8 @@ impl PromotionService {
                 closed,
                 title: program.title,
                 title_en: program.title_en,
-            });
+            };
+            rules.push(Judged { rule, open, spare });
         }
         Ok(rules)
     }
@@ -242,7 +262,7 @@ impl PromotionService {
             let rows = find.select((Use::PROGRAM_ID, count::<Use>())).group_by(Use::PROGRAM_ID);
             used.programs = rows.all().await?.into_iter().collect();
         }
-        let codes = opened.iter().filter_map(|one| one.code.as_ref()).map(|(_, code)| code);
+        let codes = opened.iter().flat_map(|one| &one.codes).map(|(_, code)| code);
         for code in codes.filter(|code| code.max_uses_per_buyer.is_some()) {
             let find = read.find::<Use>().filter(mine()).filter(counted());
             let count = find.filter(Use::CODE_ID.eq(Some(code.id))).count().await?;
@@ -250,6 +270,16 @@ impl PromotionService {
         }
         Ok(used)
     }
+}
+
+/// Một chương trình đã xét xong phần của người mua.
+#[derive(Debug, Clone)]
+pub(crate) struct Judged {
+    pub rule: Rule,
+    /// Lý do không được dùng nói ra được.
+    pub open: bool,
+    /// Mã khác của cùng chương trình, đã gõ nhưng không dùng tới; `true`: chính nó thì còn dùng được.
+    pub spare: Vec<(bool, String)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -263,21 +293,35 @@ pub(crate) fn usable(code: &Code, now: Timestamp) -> bool {
     code.active && code.expires_at.is_none_or(|end| now < end)
 }
 
-/// Hết lượt chưa. Giới hạn mỗi người mà không biết là ai thì phải đăng nhập.
-fn spent(program: &Program, code: Option<&Code>, buyer: Buyer, used: &Used) -> Option<Reason> {
-    let full = |most: Option<i64>, used: i64| most.is_some_and(|most| used >= most);
-    if full(program.max_uses, program.used_count)
-        || full(program.budget_minor, program.used_minor)
-        || code.is_some_and(|code| full(code.max_uses, code.used_count))
-    {
-        return Some(Reason::UsedUp);
-    }
+fn full(most: Option<i64>, used: i64) -> bool {
+    most.is_some_and(|most| used >= most)
+}
+
+/// Giới hạn mỗi người mà không biết là ai thì phải đăng nhập.
+fn spent_by(buyer: Buyer, most: Option<i64>, used: Option<&i64>) -> Option<Reason> {
     let known = buyer.customer_id.is_some() || buyer.user_id.is_some();
-    let mine = |most: Option<i64>, used: Option<&i64>| match most {
+    match most {
         Some(_) if !known => Some(Reason::SignIn),
         Some(most) if used.copied().unwrap_or(0) >= most => Some(Reason::UsedUp),
         _ => None,
-    };
-    mine(per_buyer(program), used.programs.get(&program.id))
-        .or_else(|| code.and_then(|code| mine(code.max_uses_per_buyer, used.codes.get(&code.id))))
+    }
+}
+
+/// Riêng mã này hết lượt chưa.
+fn spent_code(code: &Code, buyer: Buyer, used: &HashMap<Uuid, i64>) -> Option<Reason> {
+    if full(code.max_uses, code.used_count) {
+        return Some(Reason::UsedUp);
+    }
+    spent_by(buyer, code.max_uses_per_buyer, used.get(&code.id))
+}
+
+/// Chương trình, hay mã đã mở nó, hết lượt chưa.
+fn spent(program: &Program, code: Option<&Code>, buyer: Buyer, used: &Used) -> Option<Reason> {
+    if full(program.max_uses, program.used_count) || full(program.budget_minor, program.used_minor)
+    {
+        return Some(Reason::UsedUp);
+    }
+    let own = used.programs.get(&program.id);
+    spent_by(buyer, per_buyer(program), own)
+        .or_else(|| code.and_then(|code| spent_code(code, buyer, &used.codes)))
 }

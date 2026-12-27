@@ -115,7 +115,7 @@ hiệu lực; không viết số vào code. Mã giảm giá không bao giờ và
 
 | Thứ | Ở module này |
 | --- | --- |
-| MCP | Có: mọi endpoint của nhân viên có tool cùng tên. Agent bật chương trình, thêm hay nới mã, sinh mã thì chờ người duyệt; lời khai với pháp luật thì chỉ một người đang đăng nhập |
+| MCP | Có: mọi endpoint của nhân viên có tool cùng tên. Agent bật chương trình, bật tắt ở một nút, đổi mức giảm tối đa, thêm, sửa, bỏ, sinh mã thì chờ người duyệt; lời khai với pháp luật thì chỉ một người đang đăng nhập |
 | AI | Có (`moderation.rs`): tên và thể lệ hiện cho người mua, chỉ ra ngoài khi đang công khai. Tên nội bộ, ghi chú, mã, căn cứ pháp lý: không quét |
 | Thông báo | Có (`notice.rs`): sắp hết hạn; hết lượt hay gần hết ngân sách. Mỗi chương trình một lần cho mỗi việc |
 | Nhập / xuất file | Có, CSV qua khung của core: nhập mã; xuất mã, lượt dùng, chương trình (đủ số liệu cho hồ sơ), có bộ lọc. Nhập chương trình: không cần, phải qua phép kiểm luật trước khi bật |

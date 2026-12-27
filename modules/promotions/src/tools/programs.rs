@@ -342,6 +342,7 @@ pub(super) fn running(service: &Arc<PromotionService>) -> Vec<Tool> {
             },
         )
         .requires(PROMOTIONS_PUBLISH)
+        .requires_approval_for_agent()
         .idempotent(),
     ]
 }

@@ -7,7 +7,7 @@ pub(crate) const NAME_MAX: usize = 200;
 pub(crate) const KEY_MAX: usize = 100;
 
 /// Ký tự không nhìn thấy hay đảo chiều chữ: dùng để giả tên, giấu chữ.
-fn is_hidden(character: char) -> bool {
+pub(crate) fn is_hidden(character: char) -> bool {
     character.is_control()
         || matches!(character, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
             | '\u{180b}'..='\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'

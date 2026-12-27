@@ -49,8 +49,10 @@ pub(crate) struct Ready {
     pub rules: Vec<Rule>,
     /// Mã gõ vào mà không mở được chương trình nào, như đã gõ.
     pub unknown: Vec<String>,
-    /// Cùng thứ tự `rules`: chương trình hiện công khai, nên lý do không được dùng nói ra được.
-    pub listed: Vec<bool>,
+    /// Cùng thứ tự `rules`: lý do không được dùng nói ra được.
+    pub open: Vec<bool>,
+    /// Cùng thứ tự `rules`: mã khác của cùng chương trình (`load::Judged`).
+    pub spare: Vec<Vec<(bool, String)>>,
 }
 
 impl Ready {
@@ -78,26 +80,38 @@ impl PromotionService {
         if let Some(program) = also
             && !found.programs.iter().any(|one| one.program.id == program.id)
         {
-            found.programs.push(Opened { program, code: None });
+            found.programs.push(Opened { program, codes: Vec::new() });
         }
         let day = day_of(now);
         let policy = RuleBook::vietnam().and_then(|book| book.policy_on(day));
         let policy = policy.map_err(Error::internal)?;
-        if found.programs.is_empty() {
+        // Có gõ mã thì nạp hàng như thường: mã không có không được trả lời nhanh hơn mã có thật mà không dùng được.
+        if found.programs.is_empty() && codes.is_empty() {
             let basket = Basket::new(currency, policy, Vec::new());
             return Ok(Ready {
                 basket,
                 rules: Vec::new(),
                 unknown: found.unknown,
-                listed: Vec::new(),
+                open: Vec::new(),
+                spare: Vec::new(),
             });
         }
         let items = self.items(tenant, lines, day).await?;
         let mut basket = Basket::new(currency, policy, items);
         let Sharing { max_percent, max_codes } = found.sharing;
         (basket.order_cap, basket.max_codes) = (max_percent, max_codes);
-        let listed = found.programs.iter().map(|one| one.program.listed).collect();
-        let rules = self.rules(tenant, buyer, found.programs, day).await?;
-        Ok(Ready { basket, rules, unknown: found.unknown, listed })
+        let mut ready = Ready {
+            basket,
+            rules: Vec::new(),
+            unknown: found.unknown,
+            open: Vec::new(),
+            spare: Vec::new(),
+        };
+        for one in self.rules(tenant, buyer, found.programs, day).await? {
+            ready.rules.push(one.rule);
+            ready.open.push(one.open);
+            ready.spare.push(one.spare);
+        }
+        Ok(ready)
     }
 }

@@ -199,6 +199,7 @@ async fn nhan_vien_khong_do_duoc_ma() {
         for n in 0..20 {
             assert_eq!(ask(&format!("SAI{n}")).await["refused_codes"][0]["reason"], "not_usable");
         }
+        assert_eq!(ask("SAI20").await["refused_codes"][0]["reason"], "too_many_attempts");
         let seen = ask("DUNGMA").await;
         assert_eq!((minor(&seen, "discount_minor"), &seen["refused_codes"][0]["reason"]), (0, &json!("too_many_attempts")));
     })

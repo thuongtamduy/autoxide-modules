@@ -19,10 +19,14 @@ mod programs;
 mod races;
 mod recount;
 mod relocation;
+mod rights;
 mod settling;
 mod shop;
+mod split;
+mod stress;
 mod tables;
 mod tools;
+mod typing;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
