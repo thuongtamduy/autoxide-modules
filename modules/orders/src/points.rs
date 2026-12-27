@@ -11,7 +11,7 @@ use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::{Delivered, EventHandler};
-use autoxide_kernel::job::{JobContext, JobHandler};
+use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler};
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use catalog::api::MAX_IDS;
 use customers::api::{
@@ -20,6 +20,7 @@ use customers::api::{
 };
 use modules_common::{caller, scope};
 use modules_money::Money;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::balance;
@@ -177,7 +178,6 @@ impl OrderService {
         let groups = self.groups(tenant, parts.values().flatten()).await?;
         let mut found = Vec::with_capacity(orders.len());
         for order in orders {
-            let Some(customer) = order.customer_id else { continue };
             let currency = balance::currency(&order)?;
             let own = parts.remove(&order.id).unwrap_or_default();
             let mut points: HashMap<Uuid, i64> = HashMap::new();
@@ -211,7 +211,7 @@ impl OrderService {
             let goods = goods.collect::<Result<Vec<_>, Error>>()?;
             let at = order.placed_at.unwrap_or(order.created_at);
             let unit = OrgId::from_uuid(order.org_id);
-            let purchase = Purchase::new(order.id, unit, customer, currency, at);
+            let purchase = Purchase::new(order.id, unit, order.customer_id, currency, at);
             // Đơn đọc trước, phần đọc sau: phần có mới hơn thì tin sau vẫn ghi đè.
             let purchase = purchase.as_of(order.updated_at).with_parts(goods);
             found.push(match (order.status.as_str(), order.completed_at) {
@@ -296,8 +296,28 @@ impl EventHandler for Told {
     }
 }
 
-/// Core xếp job này khi module chạy lại sau khi bị tắt, cho khách thuê đã có event trong lúc đó (vd vừa gộp với khách thuê khác).
+/// Core xếp job này khi module chạy lại sau khi bị tắt, cho khách thuê đã có event trong lúc đó; module tự xếp khi khách thuê vừa nhận dữ liệu của khách thuê khác.
 pub(crate) const CATCH_UP: &str = "orders.points_catch_up";
+
+/// Khách thuê vừa nhận dữ liệu của khách thuê khác: hồ sơ có thể đã được gộp ở bên kia trong lúc đơn ở bên này.
+#[derive(Debug, Serialize, Deserialize)]
+struct CatchUp {}
+
+impl Job for CatchUp {
+    const KIND: &'static str = CATCH_UP;
+}
+
+pub(crate) struct Moved(pub(crate) Arc<OrderService>);
+
+#[autoxide_kernel::async_trait]
+impl EventHandler for Moved {
+    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
+        let transaction = event.tenant.db().begin_write().await?;
+        let options = EnqueueOptions::default();
+        self.0.jobs.enqueue(&transaction, &event.tenant, &CatchUp {}, options).await?;
+        transaction.commit().await
+    }
+}
 
 pub(crate) struct Missed(pub(crate) Arc<OrderService>);
 
@@ -305,7 +325,10 @@ pub(crate) struct Missed(pub(crate) Arc<OrderService>);
 impl JobHandler for Missed {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         match &job.tenant {
-            Some(tenant) => self.0.loyalty.check_orders(tenant).await,
+            Some(tenant) => {
+                self.0.follow_merged(tenant).await?;
+                self.0.loyalty.check_orders(tenant).await
+            }
             None => Ok(()),
         }
     }
@@ -323,8 +346,8 @@ impl Purchases for Bought {
         }
         let read = tenant.db().read_latest();
         let find = read.find::<Order>().filter(Order::ID.is_in(ids.iter().copied()));
-        let find = find.filter(placed()).filter(Order::CUSTOMER_ID.is_not_null());
-        let rows = find.order_asc(Order::ID).all().await?;
+        // Cả đơn không còn ghi khách: dữ liệu người mua trên đơn đã xoá theo yêu cầu, nhưng điểm của nó thì vẫn phải về đúng.
+        let rows = find.filter(placed()).order_asc(Order::ID).all().await?;
         self.service()?.purchases_of(tenant, rows).await
     }
 

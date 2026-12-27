@@ -25,6 +25,7 @@ mod law;
 mod levels;
 mod lost;
 mod loyal;
+mod loyal_random;
 mod matching;
 mod minima;
 mod moderation;

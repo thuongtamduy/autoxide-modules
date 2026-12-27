@@ -4,7 +4,7 @@
 //! chỉ được theo dõi để làm đúng điều họ đã nhận.
 
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::db::{AcceptedBy, Cond, Handle, Queries as _, Tenant, TenantKey, TenantTx};
+use autoxide_kernel::db::{AcceptedBy, Handle, Queries as _, Tenant, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::pagination::{Page, PageRequest};
@@ -15,7 +15,6 @@ use uuid::Uuid;
 use super::book::{self, Book, Note, Slot};
 use super::entity::{
     Bucket, Entry, Member, PointsOrder, PointsUse, Tier, TierChange, cause, kind, never,
-    order_status,
 };
 use super::orders::expiry;
 use super::plan::redeem;
@@ -267,15 +266,9 @@ impl CustomerService {
         via: &str,
         identity_number: Option<String>,
     ) -> Result<(), Error> {
-        let today = today();
-        let rules = rules_on(transaction, today).await?.ok_or_else(no_program)?;
-        // Chương trình đã hết hạn tích điểm thì không nhận người mới: họ không được gì cả.
-        if !rules.earns_on(today) {
-            return Err(no_program());
-        }
         let known = member_of(transaction, customer.id).await?;
         let now = Timestamp::now();
-        let member = match known {
+        let known = match known {
             Some(member) if member.left_at.is_none() => {
                 if identity_number.is_some() && identity_number != member.identity_number {
                     let update = transaction.update::<Member>();
@@ -284,10 +277,20 @@ impl CustomerService {
                 }
                 return Ok(());
             }
+            known => known,
+        };
+        let today = today();
+        let rules = rules_on(transaction, today).await?.ok_or_else(no_program)?;
+        // Chương trình đã ngừng thì không nhận người mới. Đang là hội viên thì ở trên: gửi lại lệnh vẫn được.
+        if !rules.open_on(today) {
+            return Err(no_program());
+        }
+        let member = match known {
             // Vào lại: nợ điểm cũ còn đó. Hạng xét lại trên chi tiêu trong kỳ, kể cả đơn trước lúc rời.
             Some(member) => Member {
                 joined_at: now,
                 counts_from: now,
+                era: Uuid::now_v7(),
                 joined_via: via.to_owned(),
                 left_at: None,
                 identity_number,
@@ -300,6 +303,7 @@ impl CustomerService {
                 customer_id: customer.id,
                 joined_at: now,
                 counts_from: now,
+                era: Uuid::now_v7(),
                 joined_via: via.to_owned(),
                 left_at: None,
                 identity_number,
@@ -379,15 +383,6 @@ impl CustomerService {
             ..member
         };
         replace_member(transaction, &member).await?;
-        // Đơn đang đi dở không tích điểm nữa, kể cả khi họ vào lại.
-        let update = transaction.update::<PointsOrder>().set(PointsOrder::EARN_POINTS, 0);
-        let update = update.filter(PointsOrder::CUSTOMER_ID.eq(customer.id));
-        // Đơn hoàn tất mà chưa được điểm nào (chưa trả đủ tiền) cũng vậy.
-        let unpaid = Cond::all()
-            .with(PointsOrder::STATUS.eq(order_status::DONE.to_owned()))
-            .with(PointsOrder::EARNED.eq(0));
-        let open = PointsOrder::STATUS.eq(order_status::OPEN.to_owned());
-        update.filter(Cond::any().with(open).with(unpaid)).exec().await?;
         self.tell_member(transaction, tenant, actor, customer, "left").await
     }
 
@@ -460,6 +455,7 @@ impl CustomerService {
         let version = &rules.version;
         if points > 0 {
             let slot = Slot {
+                era: book.member.era,
                 value_minor: version.point_value_minor,
                 currency: version.currency.clone(),
                 expires_on: expiry(today, version.expiry_months),
@@ -648,7 +644,13 @@ impl CustomerService {
         };
         let today = today();
         let rules = rules_on(transaction, today).await?;
-        book::join(transaction, source, target.id).await?;
+        // Cả hai đang tham gia thì điểm của hai bên là một: phần của nguồn sang lần tham gia của đích. Bên đã rời thì giữ lần của nó: điểm ở đó đã mất.
+        let both = own.as_ref().filter(|own| own.left_at.is_none() && theirs.left_at.is_none());
+        let eras = (theirs.era, both.map_or(theirs.era, |own| own.era));
+        book::join(transaction, source, target.id, eras).await?;
+        let update = transaction.update::<PointsOrder>().set(PointsOrder::ERA, eras.1);
+        let update = update.filter(PointsOrder::CUSTOMER_ID.eq(source));
+        update.filter(PointsOrder::ERA.eq(eras.0)).exec().await?;
         transaction
             .update::<PointsOrder>()
             .set(PointsOrder::CUSTOMER_ID, target.id)
@@ -683,7 +685,12 @@ impl CustomerService {
             (better.tier_id, better.tier_until, better.tier_fixed);
         let merged = Member {
             joined_at: own.joined_at.min(theirs.joined_at),
-            counts_from: own.counts_from.max(theirs.counts_from),
+            // Người đã rời mà mua hàng thì đơn đó không tính, và cũng không có trong sổ.
+            counts_from: match own.left_at.is_none() && theirs.left_at.is_none() {
+                true => own.counts_from.max(theirs.counts_from),
+                false => now,
+            },
+            era: if own.left_at.is_some() { theirs.era } else { own.era },
             left_at: own.left_at.and(theirs.left_at),
             identity_number: own.identity_number.clone().or(theirs.identity_number.clone()),
             reviewed_version: None,

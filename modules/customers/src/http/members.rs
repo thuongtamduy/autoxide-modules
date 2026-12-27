@@ -129,6 +129,7 @@ pub(crate) struct LoyaltyMembershipResponse {
     measured: i64,
     tier_months: Option<i32>,
     /// The last characters of the identity paper they gave, if any.
+    #[schema(extensions(("x-data-class" = json!("sensitive"))))]
     identity_number_end: Option<String>,
 }
 
@@ -284,6 +285,7 @@ pub(crate) struct JoinLoyaltyRequest {
     /// `true`: the terms (`GET /customers/public/loyalty`) were read and accepted. Say there that purchases are counted for points and tiers.
     pub(crate) agreed: bool,
     /// Number of an identity paper, 6 to 20 letters and digits; only when the shop collects it.
+    #[schema(extensions(("x-data-class" = json!("sensitive"))))]
     pub(crate) identity_number: Option<String>,
 }
 

@@ -14,6 +14,7 @@ mod program;
 mod races;
 mod random;
 mod review;
+mod review2;
 mod rights;
 mod tiers;
 
@@ -337,11 +338,12 @@ pub(super) async fn audit(tenant: &TenantContext) {
         let held: i64 = buckets.iter().filter(|b| b.customer_id == id).map(|b| b.points).sum();
         let booked: i64 = entries.iter().filter(|e| e.customer_id == id).map(|e| e.points).sum();
         assert_eq!((held, booked), (member.points, member.points), "customer {id}");
-        // Nợ và điểm cùng tiền tệ không cùng tồn tại, trừ phần lẻ không đủ một điểm của ngăn kia.
+        // Nợ và điểm cùng tiền tệ không cùng tồn tại; điểm chỉ có ở lần tham gia này.
         let own = || buckets.iter().filter(|b| b.customer_id == id);
-        let owed: i64 = own().filter(|b| b.points < 0).map(|b| -b.points * b.value_minor).sum();
-        let cheapest = own().filter(|b| b.points > 0).map(|b| b.value_minor).min();
-        assert!(owed == 0 || cheapest.is_none_or(|one| owed < one), "customer {id} owes {owed}");
+        for one in own().filter(|b| b.points > 0) {
+            assert!(member.left_at.is_none() && one.era == member.era && one.gone == 0, "{one:?}");
+            assert!(own().all(|b| b.points >= 0 || b.currency != one.currency), "customer {id}");
+        }
     }
     for bucket in &buckets {
         assert!(bucket.gone >= 0, "{bucket:?}");

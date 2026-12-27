@@ -287,11 +287,13 @@ impl CustomerService {
                 let problem = FieldError::new(field("points"), "range", "must be 1 to {max}");
                 problems.push(problem.with_param("max", POINTS_MAX));
             }
+            let mut typed = false;
             let found = match row.cell("customer").as_deref().and_then(named) {
                 Some(Named::Id(id)) => Some(id),
                 Some(Named::Contact(kind, value)) => {
                     let find = read.find::<Contact>().filter(Contact::KIND.eq(kind.to_owned()));
                     let holder = find.filter(Contact::VALUE.eq(value)).one().await?;
+                    typed = holder.as_ref().is_some_and(|holder| holder.self_typed);
                     holder.map(|holder| holder.customer_id)
                 }
                 None => None,
@@ -308,6 +310,15 @@ impl CustomerService {
                 ));
                 continue;
             };
+            // Ai cũng gõ được số của người khác vào hồ sơ của mình: không đưa điểm cho người chỉ vì họ đã gõ nó.
+            if typed {
+                problems.push(FieldError::new(
+                    field("customer"),
+                    "not_checked",
+                    "was typed by the owner of an account and nobody checked it: make sure who it is, then name the customer by id",
+                ));
+                continue;
+            }
             if wanted.insert(id, points.unwrap_or_default()).is_some() {
                 problems.push(FieldError::new(
                     field("customer"),

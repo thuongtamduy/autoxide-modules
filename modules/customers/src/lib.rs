@@ -135,7 +135,7 @@ impl Module for CustomersModule {
 }
 
 /// Giữ gì, tới bao giờ. Hồ sơ giữ tới khi bị xoá: lâu không mua thì xoá cần biết lần mua cuối, là việc của module đơn hàng (`docs/DECISIONS.md`).
-fn retention() -> [RetentionPolicy; 3] {
+fn retention() -> [RetentionPolicy; 4] {
     [
         RetentionPolicy::new(
             "customers.profile",
@@ -152,9 +152,14 @@ fn retention() -> [RetentionPolicy; 3] {
         ),
         RetentionPolicy::new(
             "customers.loyalty",
-            "Members of the loyalty programme: points, what every completed order counted for, tiers and their history, and the number of an identity paper when \
-             the shop collects it. Kept as long as the customer; the paper number until they leave the programme.",
+            "Members of the loyalty programme: points, what every completed order counted for, tiers and their history. Kept as long as the customer.",
             DataCategory::Basic,
+            Keep::UntilDeleted,
+        ),
+        RetentionPolicy::new(
+            "customers.identity_number",
+            "The number of the identity paper of members of the loyalty programme, only when the shop turned it on. Kept until they leave the programme.",
+            DataCategory::Sensitive,
             Keep::UntilDeleted,
         ),
     ]

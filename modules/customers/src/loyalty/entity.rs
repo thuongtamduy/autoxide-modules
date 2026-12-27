@@ -90,6 +90,8 @@ pub(crate) struct Member {
     pub joined_at: Timestamp,
     /// Đơn đặt trước lúc này mà chưa có trong sổ thì không tính: người đặt lúc đó chưa tham gia. Bằng `joined_at`, trừ khi hồ sơ đã được gộp.
     pub counts_from: Timestamp,
+    /// Lần tham gia này. Điểm của lần trước đã mất lúc rời: ngăn điểm, đơn của chúng mang lần của chúng, nên trả hàng của đơn cũ không chạm tới điểm mới.
+    pub era: Uuid,
     /// [`crate::entity::source`]: ai cho vào.
     pub joined_via: String,
     /// Đã rời: điểm mất, không tích thêm. Dòng ở lại để người còn nợ điểm không xoá nợ bằng cách vào lại.
@@ -115,6 +117,8 @@ pub(crate) struct Member {
 pub(crate) struct Bucket {
     pub tenant_id: TenantKey,
     pub customer_id: Uuid,
+    /// [`Member::era`] lúc nhận.
+    pub era: Uuid,
     /// Một điểm của ngăn này bớt được chừng này tiền: đổi quy tắc không đổi giá trị điểm đã có.
     pub value_minor: i64,
     pub currency: String,
@@ -158,6 +162,8 @@ pub(crate) struct PointsOrder {
     pub id: Uuid,
     pub tenant_id: TenantKey,
     pub customer_id: Uuid,
+    /// [`Member::era`] lúc đặt.
+    pub era: Uuid,
     /// Nút bán của đơn.
     pub unit_id: Uuid,
     pub currency: String,

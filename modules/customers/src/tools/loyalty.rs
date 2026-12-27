@@ -77,6 +77,7 @@ struct EnrolInput {
     /// `true`: the customer read the terms and agreed.
     agreed: bool,
     /// Number of an identity paper; only when the shop collects it.
+    #[schema(extensions(("x-data-class" = json!("sensitive"))))]
     identity_number: Option<String>,
 }
 

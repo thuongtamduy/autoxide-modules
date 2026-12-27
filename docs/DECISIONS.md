@@ -2305,7 +2305,7 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 | `customers_loyalty`, `customers_loyalty_version`, `customers_loyalty_tier` | Chương trình (một cho cả khách thuê) và các bộ quy tắc có ngày bắt đầu, mỗi bộ có các hạng của nó. `tier_id` không đổi qua các bộ |
 | `customers_member` | Hội viên: số dư, hạng, hạn giữ hạng |
 | `customers_points_entry` | Sổ cái: chỉ ghi thêm |
-| `customers_points_bucket` | Ngăn điểm: (giá trị một điểm, tiền tệ, ngày hết hạn) → còn bao nhiêu |
+| `customers_points_bucket` | Ngăn điểm: (lần tham gia, giá trị một điểm, tiền tệ, ngày hết hạn) → còn bao nhiêu, đã mất bao nhiêu |
 | `customers_points_order`, `customers_points_use` | Mỗi đơn của hội viên một dòng: quy tắc chép lúc đặt, đã dùng, đã trả, đã tích; và điểm đã dùng lấy từ ngăn nào |
 | `customers_points_mark` | Lần đặt đã bị bỏ trước khi lệnh lấy điểm của nó tới; sống 7 ngày |
 | `customers_tier_change` | Lịch sử hạng |
@@ -2322,8 +2322,9 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 - Phải tự tham gia (hay nhân viên ghi là họ đã đồng ý) mới tích điểm. Đơn đặt trước khi tham gia, đơn của khách vãng lai không tính.
 - Tích khi đơn HOÀN TẤT và đã trả đủ tiền, trên tiền hàng sau mọi khoản giảm, đã gồm thuế, không tính phí giao; làm tròn xuống một lần cho cả đơn. Trả hàng, hoàn tiền, đảo khoản đã ghi: tính lại số ĐÁNG có của cả đơn rồi ghi phần chênh.
 - Hết hạn vào cuối tháng thứ N sau tháng nhận (`expiry_months`, bỏ trống: không hết hạn). Dùng điểm sắp hết hạn trước.
-- **Đòi lại điểm đã tiêu thì số dư âm;** điểm có sau bù trước, còn nợ thì chưa dùng được điểm. Bù bằng điểm khác giá trị thì tính theo tiền, phần lẻ có lợi cho khách. Điểm đã hết hạn thì không đòi lại.
+- **Đòi lại điểm đã tiêu thì số dư âm;** điểm có sau bù trước, còn nợ thì chưa dùng được điểm. Mọi món nợ cùng tiền tệ gộp lại rồi bù theo TIỀN; bù xong mà khách còn điểm thì phần nợ lẻ, không đáng một điểm, bỏ cho khách: không thì vài trăm đồng nợ khoá cả số điểm lớn. Điểm đã hết hạn thì không đòi lại.
 - Điểm về vì đơn huỷ thì dùng được ít nhất 30 ngày nữa, dù hạn cũ đã qua.
+- **Mỗi lần tham gia là một lần riêng** (`era`): ngăn điểm và đơn mang lần của chúng. Rời là đóng ngăn, nên trả hàng, huỷ, đảo tiền của đơn đặt trước lúc rời không chạm tới điểm có sau khi vào lại (hay điểm của hồ sơ mà nó gộp vào).
 - Rời chương trình: mất điểm, mất hạng, đơn đang đi dở (hay hoàn tất mà chưa trả đủ tiền) không tích, điểm của đơn huỷ sau đó chỉ bù nợ chứ không về; nợ thì còn, để không ai rời rồi vào lại mà xoá nợ. Vào lại thì hạng xét ngay trên chi tiêu trong kỳ, kể cả đơn trước lúc rời: đó là đơn thật của họ.
 - **Trả điểm theo TIỀN, không theo số điểm:** một đơn có thể dùng điểm của hai giá trị. Trả một món thì điểm về đáng đúng số tiền điểm đã bớt cho món đó, phần không đủ một điểm chờ lần trả sau.
 
@@ -2343,7 +2344,7 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 - Hạng cho: hệ số tích điểm (`earn_percent`, 100 đến 1000), bảng giá, và quyền lợi bằng chữ. `promotions` nhắm được chương trình vào hạng: `group_ids` nhận cả `tier_id`.
 - Hạng là một phép cộng và so sánh theo quy tắc đã công bố, người mua xem được số của mình (`measured`, còn thiếu bao nhiêu), và có người sửa được. Không đoán gì về người đó.
 
-**Gộp hồ sơ:** điểm cộng lại, nợ bù vào, đơn và lịch sử theo sang, giữ hạng cao hơn rồi xét lại trên chi tiêu cộng của cả hai. Khoá của lệnh điều chỉnh, của file nhập đi theo, nên gửi lại vẫn không cộng hai lần. Đơn mà hồ sơ không phải hội viên đặt trước lúc gộp thì không tính.
+**Gộp hồ sơ:** điểm cộng lại, nợ bù vào, đơn và lịch sử theo sang, giữ hạng cao hơn rồi xét lại trên chi tiêu cộng của cả hai. Khoá của lệnh điều chỉnh, của file nhập đi theo, nên gửi lại vẫn không cộng hai lần. Đơn đặt trước lúc gộp mà không có trong sổ (người đặt lúc đó chưa tham gia, hay đã rời) thì không tính, kể cả khi đi lại mọi đơn sau này.
 
 **Tách / gộp khách thuê:** điểm, hạng đi theo KHÁCH, không theo đơn.
 
@@ -2358,7 +2359,11 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 - Theo dõi `GET /customers/loyalty/report`: phần đã trả lại so với tiền hàng trong 12 tháng. Module chặn quy tắc vượt 50%, nhưng tổng của chương trình CỘNG với khuyến mại khác thì cửa hàng tự lo.
 - Tách: khách ở nút trên vẫn mua ở nhánh thì điểm ở lại với họ; khách đi theo nhánh mà còn đơn ở nút trên thì điểm của đơn đó treo tới khi gộp về, muốn trả ngay thì điều chỉnh tay (và nhớ khi gộp về đơn đó sẽ được khớp thêm lần nữa). Gắn lại bảng giá của hạng.
 - Gộp: báo hội viên của bên vừa gộp là quy tắc và hạng từ nay theo bên nhận. Điểm hai bên khác giá trị vẫn dùng chung được. Quy tắc của bên nhận còn chờ ngày bắt đầu thì tới ngày đó điểm mới dùng được: muốn giữ quy tắc của bên kia thì xoá bộ đang chờ trước khi gộp.
+- Cửa hàng rất nhiều đơn vừa gộp xong mà tách hay gộp tiếp: chờ các job `customers.loyalty_catch_up` chạy hết đã, vì core đợi việc đang chờ rồi mới dời, quá giờ thì lượt đó hỏng (không mất điểm).
+- Job `customers.loyalty_catch_up` ở hàng đợi lỗi: một đơn không khớp được sau nhiều lần thử; sửa nguyên nhân rồi cho chạy lại.
 - Gộp về: tài khoản người mua bị xoá ở bên này TRONG LÚC hồ sơ của họ ở bên kia thì hồ sơ (cả điểm) vẫn còn khi về, vì hai bên lúc đó là hai bên kiểm soát dữ liệu khác nhau. Xem lại các yêu cầu xoá đã nhận trong lúc tách rồi xoá hồ sơ tương ứng.
+
+**AI agent:** lệnh sửa điểm chờ người duyệt, nhưng agent được giao quyền nhập đơn, ghi nhận tiền và hoàn tất đơn ở `orders` thì đơn nó làm cũng sinh điểm, như đơn của nhân viên. Không muốn vậy thì đừng giao agent quyền ghi nhận tiền (`orders.payments.write`).
 
 **Giới hạn:** không hẹn ngày điểm bắt đầu dùng được; không có điểm cho việc khác ngoài mua hàng (sinh nhật, giới thiệu): nhân viên cộng tay; không tặng, không chuyển điểm giữa hai người; điểm chỉ trừ ở đơn cùng tiền tệ với chương trình.
 
@@ -2413,7 +2418,7 @@ Mỗi lần đọc hồ sơ, địa chỉ, ghi chú, xuất file ghi vào nhật
 - **Thông báo:** `customers.duplicates_waiting`, mỗi sáng một tin cho người gộp được khi có hồ sơ MỚI nghi trùng; không nêu tên. Trang quản trị phải có trang `/customers?duplicates=true`. Cho chính người mua có tài khoản, chỉ trong ứng dụng: `customers.tier_up`, `customers.tier_down`, `customers.points_expiring` (30 ngày trước, mỗi ngày hết hạn một tin); website phải có trang `/account/membership`. Không báo nhân viên việc gì của chương trình: không có gì chờ người xử lý.
 - **Xuất CSV** dựng ngay trong request, tối đa 20.000 dòng hay 8 MiB, quá thì báo để chia nhỏ. Không qua khung xuất của core vì khung giữ file trên máy chủ (thêm một chỗ phải xoá khi khách đòi xoá) và chưa nhận bộ lọc. Không có địa chỉ, ghi chú trong file. Nhóm, nhãn của đơn vị ngoài phạm vi người xuất thì ghi ID. Hội viên (`customers.members`) và sổ điểm (`customers.points`) thì qua khung của core, có bộ lọc: file chỉ có ID khách nên không vướng điều trên.
 - **Nhập CSV** tối đa 5.000 dòng, chạy thử, lỗi theo dòng, chỉ THÊM: ai đã có thì bỏ qua và đếm. Bắt buộc nói dữ liệu lấy từ đâu, lưu cùng từng hồ sơ. Cột nhóm, trạng thái của file xuất bị từ chối chứ không lờ đi.
-- **Nhập số dư điểm mang sang** (`POST /customers/points/import`): CSV hai cột, tối đa 2.000 dòng, chạy thử, có dòng sai thì chưa cộng cho ai, gửi lại cùng tên file không cộng hai lần.
+- **Nhập số dư điểm mang sang** (`POST /customers/points/import`): CSV hai cột, tối đa 2.000 dòng, chạy thử, có dòng sai thì chưa cộng cho ai, gửi lại cùng tên file không cộng hai lần. Khách nêu bằng ID, email hay số điện thoại; email, số do chủ tài khoản TỰ GÕ mà chưa ai kiểm thì bị từ chối (`not_checked`): ai cũng gõ được số của người khác. Nhập danh sách khách trước thì hồ sơ của nhân viên giữ các số đó.
 - **MCP:** mọi việc quản trị, trừ nhập / xuất file (cả danh sách khách không đi qua hội thoại AI). Sửa điểm, đặt hạng, cho rời chương trình, soạn quy tắc: lệnh của AI agent chờ người duyệt; nhập số dư thì agent bị từ chối.
 
 ### Dữ liệu cá nhân
@@ -2789,7 +2794,8 @@ giao hàng không cần `orders.read`. Người mua không cần permission nào
 - Yêu cầu xoá, ba bước: đơn đã đóng thì bỏ ngay email, số điện thoại, mọi ghi chú (cả của nhân viên trong lịch sử, khoản tiền), liên kết tài khoản, mã mở đơn (đơn đang làm thì làm khi nó đóng); tên và địa chỉ giữ đủ 3 năm (dữ liệu hợp đồng); không ai yêu cầu thì mọi thứ riêng tư tự bỏ sau hạn giữ chứng từ 10 năm (tính dư một năm vì luật đếm từ cuối năm kế toán). Con
   số, dòng hàng, tỉnh không bao giờ đổi. Bản xuất nói trước phần nào còn giữ và vì sao.
 - Giới hạn: ghi chú viết SAU khi đơn đã xoá dữ liệu cá nhân thì ở lại tới hết hạn giữ hợp đồng (3 năm từ lúc đặt), yêu cầu xoá lại cũng không bỏ sớm hơn. Đáng để ý nhất là lý do đảo khoản tiền ghi nhầm, vì bắt buộc phải viết: đừng ghi tên, số điện thoại của người mua ở đó.
-- `customers` gộp hai hồ sơ thì đơn chuyển sang hồ sơ ở lại, để lọc, xuất, xoá theo khách không sót.
+- `customers` gộp hai hồ sơ thì đơn chuyển sang hồ sơ ở lại, để lọc, xuất, xoá theo khách không sót. Gộp hồ sơ ở khách thuê khác, hay lúc module bị tắt, thì event không tới: sau mỗi lần gộp khách thuê và khi module chạy lại, `orders.points_catch_up` hỏi lại mọi khách đang có đơn.
+- Đơn đã bỏ dữ liệu người mua theo yêu cầu vẫn trả lời `customers` về điểm (theo ID đơn): điểm của hội viên vẫn phải về đúng khi trả hàng.
 - Email, số trên đơn của MỘT TÀI KHOẢN do chủ tài khoản gõ: người nêu địa chỉ đó chỉ được biết có mấy đơn nhắc tới nó, không nhận nội dung; yêu cầu xoá thì gỡ đúng địa chỉ đó khỏi các đơn đã đóng. Giới hạn: đơn của người khác còn đang làm lúc yêu cầu thì giữ số người nhận tới khi đóng, và không tự gỡ sau đó; yêu cầu lại là gỡ. Luật này còn nguyên sau khi tài khoản bị xoá (`by_account`).
 - Event, thông báo không mang tên, liên hệ, địa chỉ, ghi chú: chỉ ID, số đơn, trạng thái, số tiền.
 

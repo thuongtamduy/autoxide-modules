@@ -3,7 +3,8 @@
 //!
 //! - **Bên gọi khoá dòng khách trước** (thứ tự khoá của module). Hai đơn tranh cùng số điểm vì vậy xếp hàng, và mọi con số đọc sau khi đã khoá.
 //! - **Điểm giữ giá trị và hạn của lúc nhận:** một ngăn là các điểm cùng giá trị, cùng ngày hết hạn. Đổi quy tắc không chạm tới điểm đã có.
-//! - **Đòi lại điểm đã tiêu** thì số dư âm; điểm tích sau đó bù trước. **Điểm đã hết hạn thì không đòi lại**: `gone` nhớ ngăn đã mất bao nhiêu.
+//! - **Đòi lại điểm đã tiêu** thì số dư âm; điểm tích sau đó bù trước. **Điểm đã hết hạn, đã mất lúc rời thì không đòi lại**: `gone` nhớ ngăn đã mất bao nhiêu.
+//! - **Mỗi lần tham gia có ngăn của nó** (`era`): trong một ngăn, hoặc điểm còn dùng được, hoặc đã mất hết, không bao giờ lẫn.
 
 use std::collections::BTreeSet;
 
@@ -24,6 +25,8 @@ pub(crate) const GRACE_DAYS: i64 = 30;
 /// Ngăn điểm: giá trị một điểm, tiền tệ, ngày cuối còn dùng được.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Slot {
+    /// Lần tham gia ([`Member::era`]).
+    pub era: Uuid,
     pub value_minor: i64,
     pub currency: String,
     pub expires_on: Date,
@@ -31,7 +34,8 @@ pub(crate) struct Slot {
 
 impl Slot {
     fn holds(&self, bucket: &Bucket) -> bool {
-        self.value_minor == bucket.value_minor
+        self.era == bucket.era
+            && self.value_minor == bucket.value_minor
             && self.currency == bucket.currency
             && self.expires_on == bucket.expires_on
     }
@@ -96,6 +100,7 @@ impl<'a> Book<'a> {
             self.buckets.push(Bucket {
                 tenant_id: TenantKey::new(self.tenant.id()),
                 customer_id: self.member.customer_id,
+                era: slot.era,
                 value_minor: slot.value_minor,
                 currency: slot.currency.clone(),
                 expires_on: slot.expires_on,
@@ -146,6 +151,9 @@ impl<'a> Book<'a> {
     /// Cộng `points` điểm vào ngăn `slot`.
     pub(crate) fn grant(&mut self, kind: &str, slot: &Slot, points: i64, about: &Note) {
         let points = points.clamp(0, POINTS_MAX);
+        if points == 0 {
+            return;
+        }
         let at = self.slot(slot);
         self.buckets[at].points += points;
         self.write(kind, points, Some(slot.expires_on), about);
@@ -158,6 +166,7 @@ impl<'a> Book<'a> {
             let bucket = self.touch(*at);
             bucket.points -= points;
             let slot = Slot {
+                era: bucket.era,
                 value_minor: bucket.value_minor,
                 currency: bucket.currency.clone(),
                 expires_on: bucket.expires_on,
@@ -186,10 +195,24 @@ impl<'a> Book<'a> {
         self.write(kind::REVERSE, -points, None, about);
     }
 
-    /// Đòi lại rồi lại được hưởng: phần từng bỏ qua vì hết hạn thì vẫn là đã hết hạn.
+    /// Số điểm ngăn `slot` đang nợ.
+    pub(crate) fn owed(&self, slot: &Slot) -> i64 {
+        let bucket = self.buckets.iter().find(|bucket| slot.holds(bucket));
+        bucket.map_or(0, |bucket| -bucket.points.min(0))
+    }
+
+    /// Đòi lại rồi lại được hưởng: phần từng bỏ qua vì đã mất thì vẫn là đã mất. Ngăn đó đang nợ vì một đơn khác đã phải trả thay phần này thì nay hết nợ chừng ấy.
     pub(crate) fn regain(&mut self, slot: &Slot, points: i64) {
+        if points == 0 {
+            return;
+        }
         let at = self.slot(slot);
-        self.buckets[at].gone += points;
+        let bucket = &mut self.buckets[at];
+        bucket.gone += points;
+        let cleared = bucket.gone.min(-bucket.points.min(0));
+        bucket.gone -= cleared;
+        bucket.points += cleared;
+        self.write(kind::CONVERT, cleared, None, &Note::default());
     }
 
     /// Trả điểm về các ngăn đã lấy, để tổng TIỀN mà mọi điểm đã trả bớt được lên tới `minor`; ngăn hết hạn muộn nhất trước. Theo tiền chứ không theo số điểm, vì một đơn có thể dùng điểm
@@ -199,6 +222,7 @@ impl<'a> Book<'a> {
         uses: &mut [PointsUse],
         minor: i64,
         today: Date,
+        era: Uuid,
         about: &Note,
     ) {
         let soonest = today.checked_add_days(GRACE_DAYS).unwrap_or(today);
@@ -212,11 +236,11 @@ impl<'a> Book<'a> {
             }
             left -= back * one.value_minor;
             one.returned += back;
-            let slot = Slot {
-                value_minor: one.value_minor,
-                currency: one.currency.clone(),
-                expires_on: one.expires_on.max(soonest),
-            };
+            // Đơn của lần tham gia trước: điểm về ngăn cũ, nơi chỉ còn bù nợ được (`close`).
+            let expires_on =
+                if self.lives(era) { one.expires_on.max(soonest) } else { one.expires_on };
+            let (value_minor, currency) = (one.value_minor, one.currency.clone());
+            let slot = Slot { era, value_minor, currency, expires_on };
             self.grant(kind::REFUND, &slot, back, about);
         }
     }
@@ -243,33 +267,57 @@ impl<'a> Book<'a> {
         }
     }
 
-    /// Lấy điểm đang có bù vào nợ. Cùng giá trị thì một đổi một; khác giá trị (quy tắc đã đổi, hay hai khách thuê gộp lại) thì theo tiền, lẻ có lợi cho khách.
-    pub(crate) fn settle(&mut self) {
-        for debt in 0..self.buckets.len() {
-            for from in 0..self.buckets.len() {
-                let (owed, held) = (&self.buckets[debt], &self.buckets[from]);
-                if owed.points >= 0 {
-                    break;
-                }
-                if held.points <= 0 || held.currency != owed.currency {
-                    continue;
-                }
-                let (missing, value, own) = (-owed.points, owed.value_minor, held.value_minor);
-                let money = i128::from(missing) * i128::from(value);
-                let fits = i64::try_from(money / i128::from(own.max(1))).unwrap_or(i64::MAX);
-                let pay = held.points.min(fits);
-                if pay == 0 {
-                    continue;
-                }
-                let paid = i128::from(pay) * i128::from(own);
-                // Tròn lên: phần lẻ của lần đổi là của khách.
-                let value = i128::from(value.max(1));
-                let covered = i64::try_from((paid + value - 1) / value).unwrap_or(missing);
-                let covered = covered.min(missing);
-                self.touch(from).points -= pay;
-                self.touch(debt).points += covered;
-                self.write(kind::CONVERT, covered - pay, None, &Note::default());
+    /// Điểm nhận trong lần tham gia `era` còn dùng được.
+    pub(crate) fn lives(&self, era: Uuid) -> bool {
+        self.member.left_at.is_none() && self.member.era == era
+    }
+
+    /// Lấy điểm đang có bù vào nợ, từng tiền tệ, tính theo TIỀN: mọi món nợ gộp lại, nên nhiều món nhỏ không khoá được số điểm lớn. Bù xong mà còn điểm thì phần nợ lẻ, không đáng một điểm, bỏ cho
+    /// khách. Vì vậy nợ và điểm cùng tiền tệ không bao giờ cùng tồn tại.
+    fn settle(&mut self) {
+        let currencies: BTreeSet<String> =
+            self.buckets.iter().map(|one| one.currency.clone()).collect();
+        for currency in currencies {
+            let worth = |points: i64, value: i64| i128::from(points) * i128::from(value.max(1));
+            let own = |one: &Bucket| one.currency == currency;
+            let debts = (0..self.buckets.len()).filter(|at| self.buckets[*at].points < 0);
+            let mut debts: Vec<usize> = debts.filter(|at| own(&self.buckets[*at])).collect();
+            let held = (0..self.buckets.len()).filter(|at| self.buckets[*at].points > 0);
+            let mut held: Vec<usize> = held.filter(|at| own(&self.buckets[*at])).collect();
+            if debts.is_empty() || held.is_empty() {
+                continue;
             }
+            debts.sort_by_key(|at| self.buckets[*at].expires_on);
+            // Điểm của lần tham gia trước đằng nào cũng mất nên trả nợ trước; rồi tới điểm sắp hết hạn.
+            held.sort_by_key(|at| {
+                (self.lives(self.buckets[*at].era), self.buckets[*at].expires_on)
+            });
+            let owed: i128 = debts
+                .iter()
+                .map(|at| &self.buckets[*at])
+                .map(|one| worth(-one.points, one.value_minor))
+                .sum();
+            let (mut paid, mut moved, mut spare) = (0_i128, 0_i64, false);
+            for at in held {
+                let (points, value) = (self.buckets[at].points, self.buckets[at].value_minor);
+                let fits = i64::try_from((owed - paid) / worth(1, value)).unwrap_or(i64::MAX);
+                let pay = points.min(fits);
+                spare |= pay < points;
+                paid += worth(pay, value);
+                moved -= pay;
+                self.touch(at).points -= pay;
+            }
+            for at in debts {
+                let (missing, value) = (-self.buckets[at].points, self.buckets[at].value_minor);
+                let part = paid.min(worth(missing, value));
+                paid -= part;
+                // Tròn lên: phần lẻ của lần đổi là của khách.
+                let whole = (part + worth(1, value) - 1) / worth(1, value);
+                let covered = if spare { missing } else { i64::try_from(whole).unwrap_or(missing) };
+                moved += covered;
+                self.touch(at).points += covered;
+            }
+            self.write(kind::CONVERT, moved, None, &Note::default());
         }
     }
 
@@ -281,11 +329,15 @@ impl<'a> Book<'a> {
     /// Ghi mọi thay đổi. Trả số điểm số dư đã đổi so với lúc mở, và hội viên sau khi ghi.
     pub(crate) async fn close(mut self) -> Result<(i64, Member), Error> {
         self.settle();
+        // Điểm vừa về ngăn của một lần tham gia đã hết (đơn cũ bị huỷ sau khi rời) mà không còn nợ nào để bù: mất như mọi điểm khác lúc rời.
+        let (left, era) = (self.member.left_at.is_some(), self.member.era);
+        self.lose(kind::FORFEIT, |bucket| left || bucket.era != era);
         for at in std::mem::take(&mut self.touched) {
             let bucket = self.buckets[at].clone();
             let key = [
                 Bucket::TENANT_ID.key(),
                 Bucket::CUSTOMER_ID.key(),
+                Bucket::ERA.key(),
                 Bucket::VALUE_MINOR.key(),
                 Bucket::CURRENCY.key(),
                 Bucket::EXPIRES_ON.key(),
@@ -311,14 +363,20 @@ impl<'a> Book<'a> {
     }
 }
 
-/// Dồn các ngăn và dòng sổ của `source` sang `target`, hai dòng khách đã khoá. Số dư của `target` tính lại ở [`Book::close`] của lần mở sau.
-pub(crate) async fn join(transaction: &TenantTx, source: Uuid, target: Uuid) -> Result<(), Error> {
+/// Dồn các ngăn và dòng sổ của `source` sang `target`, hai dòng khách đã khoá; điểm của lần tham gia `eras.0` nay thuộc lần `eras.1`. Số dư của `target` tính lại ở [`Book::close`] của lần mở sau.
+pub(crate) async fn join(
+    transaction: &TenantTx,
+    source: Uuid,
+    target: Uuid,
+    eras: (Uuid, Uuid),
+) -> Result<(), Error> {
     let find = transaction.find::<Bucket>().filter(Bucket::CUSTOMER_ID.eq(source));
     for bucket in find.all().await? {
         let (points, gone) = (bucket.points, bucket.gone);
         let key = [
             Bucket::TENANT_ID.key(),
             Bucket::CUSTOMER_ID.key(),
+            Bucket::ERA.key(),
             Bucket::VALUE_MINOR.key(),
             Bucket::CURRENCY.key(),
             Bucket::EXPIRES_ON.key(),
@@ -327,7 +385,8 @@ pub(crate) async fn join(transaction: &TenantTx, source: Uuid, target: Uuid) -> 
             Bucket::POINTS.set_to(Bucket::POINTS.expr() + autoxide_kernel::db::Expr::value(points)),
             Bucket::GONE.set_to(Bucket::GONE.expr() + autoxide_kernel::db::Expr::value(gone)),
         ];
-        let moved = Bucket { customer_id: target, ..bucket };
+        let era = if bucket.era == eras.0 { eras.1 } else { bucket.era };
+        let moved = Bucket { customer_id: target, era, ..bucket };
         transaction.insert(moved).on_conflict_set(key, set).exec().await?;
     }
     transaction.delete::<Bucket>().filter(Bucket::CUSTOMER_ID.eq(source)).exec().await?;

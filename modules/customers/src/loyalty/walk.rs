@@ -40,6 +40,8 @@ pub(crate) enum Walk {
     Recent,
     /// Lần đặt chưa thành đã lâu.
     Lost,
+    /// Đúng một đơn ([`Leg::after`]) mà lượt đi hết mọi đơn không ghi được: job riêng, core thử lại nhiều lần rồi báo người vận hành.
+    One,
 }
 
 /// Một chặng. Core tự xếp loại job này, với thân rỗng, khi module chạy lại.
@@ -81,6 +83,12 @@ impl CustomerService {
         leg: Leg,
     ) -> Result<Option<Uuid>, Error> {
         let Some(purchases) = self.purchases() else { return Ok(None) };
+        if leg.walk == Walk::One {
+            for purchase in purchases.purchases(tenant, &[leg.after]).await? {
+                self.settle_purchase(tenant, &purchase, true).await?;
+            }
+            return Ok(None);
+        }
         let started = Instant::now();
         let mut after = leg.after;
         for _ in 0..PAGES {
@@ -107,7 +115,11 @@ impl CustomerService {
         let ids = purchases.ids_after(tenant, after).await?;
         for ids in ids.chunks(ASKED) {
             for purchase in purchases.purchases(tenant, ids).await? {
-                later(self.settle_purchase(tenant, &purchase, true).await, purchase.id);
+                if let Err(error) = self.settle_purchase(tenant, &purchase, true).await {
+                    // Không lượt nào sau này chắc chắn đi qua đơn này nữa.
+                    later(Err(error), purchase.id);
+                    self.plan(tenant, Leg { walk: Walk::One, after: purchase.id }).await?;
+                }
             }
         }
         Ok(ids.last().copied())

@@ -34,14 +34,15 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | `earn_points` | `law` | The fastest tier would give back more than half of what members pay (Circular 39/2025/TT-BCT, Article 3). |
 | `tiers` | `length` | More than 10 tiers. |
 | `tiers.<n>.threshold` | `order` | Not higher than the tier before it. |
-| `tiers.<n>.name`, `tiers.<n>.id` | `repeated` | Used by another tier. |
-| `tiers.<n>.id`, `tier_id` | `not_found` | Not a tier of earlier rules, or not one of the rules in force. |
+| `tiers.<n>.name`, `tiers.<n>.tier_id` | `repeated` | Used by another tier. |
+| `tiers.<n>.tier_id`, `tier_id` | `not_found` | Not a tier of earlier rules, or not one of the rules in force. |
 | `currency`, `tier_basis`, `reason` | `choice` | Not one of the documented values. |
 | `until` | `date` | Not a day from today on, within 10 years. |
 | `agreed` | `required` | Must be `true`: the customer has read the terms and wants to take part. |
 | `identity_number` | `not_collected` / `format` | The tenant setting `customers.collect_identity_number` is off (the default); not 6 to 20 letters and digits. |
 | `key` | `format` | Not 1 to 100 letters, digits, `-`, `_`, `.` or `:`. |
-| `lines.<n>.customer` | `not_found` / `not_a_member` / `repeated` | No such customer where you may look; does not take part yet and `enrol` was not sent; also on an earlier line. |
+| `lines.<n>.customer` | `not_found` / `not_a_member` / `repeated` / `not_checked` | No such customer where you may look; does not take part yet and `enrol` was not sent; also on an earlier line; the address or number was typed by the owner of an account and nobody checked it: name them by id. |
+| `lines.<n>.points` | `changed` | The file of this `key` already gave this customer another number. |
 
 | Code | Status | Meaning | What to do |
 | ---- | ------ | ------- | ---------- |

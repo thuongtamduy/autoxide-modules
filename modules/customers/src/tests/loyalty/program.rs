@@ -100,7 +100,7 @@ async fn gia_tri_sai_bi_tu_choi() {
             ),
             (
                 json!({"tiers": [{"name": "A", "threshold": 5, "tier_id": unknown}]}),
-                vec!["tiers.0.id:not_found"],
+                vec!["tiers.0.tier_id:not_found"],
             ),
             (
                 json!({"tiers": [{"name": "A", "threshold": 5, "earn_percent": 99}]}),

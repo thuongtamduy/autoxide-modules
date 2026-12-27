@@ -205,6 +205,7 @@ mod tests {
         Bucket {
             tenant_id: TenantKey::new(TenantId::from_uuid(Uuid::nil())),
             customer_id: Uuid::nil(),
+            era: Uuid::nil(),
             value_minor: value,
             currency: "VND".to_owned(),
             expires_on,

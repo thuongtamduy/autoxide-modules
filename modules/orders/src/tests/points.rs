@@ -479,3 +479,6 @@ async fn khong_giao_duoc_va_tra_truoc_khi_hoan_tat() {
 fn vietnam_day() -> String {
     (Timestamp::now() + Duration::from_hours(7)).date_utc().format("%Y-%m-%d").to_string()
 }
+
+#[path = "points_moving.rs"]
+mod moving;

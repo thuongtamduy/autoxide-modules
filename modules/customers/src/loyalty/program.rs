@@ -48,9 +48,9 @@ impl Rules {
         self.tiers.iter().find(|tier| Some(tier.tier_id) == id)
     }
 
-    /// Ngày `day` còn tích điểm.
-    pub(crate) fn earns_on(&self, day: Date) -> bool {
-        self.version.earn_points > 0 && self.version.ends_on.is_none_or(|last| day <= last)
+    /// Ngày `day` chương trình chưa ngừng: nhận người mới, và đơn đặt hôm đó tích điểm.
+    pub(crate) fn open_on(&self, day: Date) -> bool {
+        self.version.ends_on.is_none_or(|last| day <= last)
     }
 
     /// Tên chương trình theo ngôn ngữ của người mua.
@@ -225,7 +225,11 @@ impl VersionInput {
                 ));
             }
             if tier.id.is_some_and(|id| !ids.insert(id)) {
-                problems.push(FieldError::new(field("id"), "repeated", "is used by another tier"));
+                problems.push(FieldError::new(
+                    field("tier_id"),
+                    "repeated",
+                    "is used by another tier",
+                ));
             }
         }
     }
@@ -546,7 +550,7 @@ async fn known_tiers(transaction: &TenantTx, input: &[TierInput]) -> Result<(), 
     let unknown = |tier: &TierInput| tier.id.is_some_and(|id| !known.contains(&id));
     let problems = input.iter().enumerate().filter(|(_, tier)| unknown(tier)).map(|(at, _)| {
         FieldError::new(
-            format!("tiers.{at}.id"),
+            format!("tiers.{at}.tier_id"),
             "not_found",
             "is not a tier of earlier rules: omit it for a new tier",
         )

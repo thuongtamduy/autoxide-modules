@@ -22,6 +22,7 @@ mod other_units;
 mod overview;
 mod plugs;
 mod points;
+mod points_versions;
 mod privacy;
 mod races;
 mod random;

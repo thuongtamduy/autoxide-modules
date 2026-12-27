@@ -336,7 +336,8 @@ pub struct Purchase {
     pub id: Uuid,
     /// The unit that sells.
     pub org_id: OrgId,
-    pub customer_id: Uuid,
+    /// `None`: not known any more, the person asked for their data to be removed from the order.
+    pub customer_id: Option<Uuid>,
     pub currency: Currency,
     pub state: PurchaseState,
     /// The buyer owes nothing.
@@ -354,14 +355,14 @@ impl Purchase {
     pub fn new(
         id: Uuid,
         org_id: OrgId,
-        customer_id: Uuid,
+        customer_id: impl Into<Option<Uuid>>,
         currency: Currency,
         placed_at: Timestamp,
     ) -> Self {
         Purchase {
             id,
             org_id,
-            customer_id,
+            customer_id: customer_id.into(),
             currency,
             state: PurchaseState::Open,
             paid: false,

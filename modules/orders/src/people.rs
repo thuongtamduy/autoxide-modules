@@ -252,6 +252,21 @@ impl EventHandler for Merged {
         // Hồ sơ ở lại có thể đã gộp tiếp vào hồ sơ khác mà event này tới muộn: hỏi hồ sơ cuối cùng.
         let last = self.0.customers.customers(tenant, &[gone]).await?;
         let stays = last.get(&gone).map_or(stays, |customer| customer.id);
+        self.0.hand_over(tenant, gone, stays).await
+    }
+}
+
+/// Số khách hỏi `customers` mỗi lần.
+const ASKED: u64 = if cfg!(test) { 2 } else { 500 };
+
+impl OrderService {
+    /// Đơn của hồ sơ `gone` nay thuộc hồ sơ `stays`.
+    async fn hand_over(
+        &self,
+        tenant: &TenantContext,
+        gone: Uuid,
+        stays: Uuid,
+    ) -> Result<(), Error> {
         let attempt = || async move {
             let transaction = tenant.db().begin_write().await?;
             let update = transaction.update::<Order>().set(Order::CUSTOMER_ID, Some(stays));
@@ -259,6 +274,25 @@ impl EventHandler for Merged {
             transaction.commit().await
         };
         tenant.db().write_with_retry(attempt).await
+    }
+
+    /// Hỏi lại mọi khách đang có đơn: hồ sơ gộp ở khách thuê khác, hay lúc module bị tắt, thì event của lần gộp không tới đây.
+    pub(crate) async fn follow_merged(&self, tenant: &TenantContext) -> Result<(), Error> {
+        let mut after = Uuid::nil();
+        loop {
+            let read = tenant.db().read_latest();
+            let find = read.find::<Order>().filter(Order::CUSTOMER_ID.gt(Some(after)));
+            let find = find.select((Order::CUSTOMER_ID,)).group_by(Order::CUSTOMER_ID);
+            let found = find.order_asc(Order::CUSTOMER_ID).limit(ASKED).all().await?;
+            let ids: Vec<Uuid> = found.into_iter().filter_map(|(id,)| id).collect();
+            let Some(last) = ids.last() else { return Ok(()) };
+            after = *last;
+            for (asked, customer) in self.customers.customers(tenant, &ids).await? {
+                if customer.id != asked {
+                    self.hand_over(tenant, asked, customer.id).await?;
+                }
+            }
+        }
     }
 }
 

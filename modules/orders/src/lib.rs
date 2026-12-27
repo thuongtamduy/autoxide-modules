@@ -125,6 +125,9 @@ impl Module for OrdersModule {
             let heard = Subscription::new(event, told.clone());
             context.subscribe(heard.allowed_while_read_only())?;
         }
+        let moved = Arc::new(points::Moved(service.clone()));
+        let moved = Subscription::new(relocation::FINISHED, moved);
+        context.subscribe(moved.allowed_while_read_only())?;
         let missed = Arc::new(points::Missed(service.clone()));
         context.job(JobRegistration::new(points::CATCH_UP, missed))?;
         let expire = Arc::new(Expire(service.clone()));

@@ -110,6 +110,7 @@ fn members(plan: &mut Plan) {
             .column(schema::uuid("customer_id"))
             .column(schema::timestamp_with_time_zone("joined_at"))
             .column(schema::timestamp_with_time_zone("counts_from"))
+            .column(schema::uuid("era"))
             .column(schema::string_len("joined_via", 16))
             .column(schema::timestamp_with_time_zone_null("left_at"))
             .column(schema::string_len_null("identity_number", 32))
@@ -159,12 +160,20 @@ fn points(plan: &mut Plan) {
         Table::new("customers_points_bucket")
             .column(schema::uuid("tenant_id"))
             .column(schema::uuid("customer_id"))
+            .column(schema::uuid("era"))
             .column(schema::big_integer("value_minor"))
             .column(schema::string_len("currency", 3))
             .column(schema::date("expires_on"))
             .column(schema::big_integer("points"))
             .column(schema::big_integer("gone"))
-            .primary_key(["tenant_id", "customer_id", "value_minor", "currency", "expires_on"]),
+            .primary_key([
+                "tenant_id",
+                "customer_id",
+                "era",
+                "value_minor",
+                "currency",
+                "expires_on",
+            ]),
     );
     // Lượt hết hạn mỗi ngày, và báo trước cho khách.
     plan.create_index(
@@ -210,6 +219,7 @@ fn orders(plan: &mut Plan) {
             .column(schema::uuid("id"))
             .column(schema::uuid("tenant_id"))
             .column(schema::uuid("customer_id"))
+            .column(schema::uuid("era"))
             .column(schema::uuid("unit_id"))
             .column(schema::string_len("currency", 3))
             .column(schema::string_len("status", 16))
