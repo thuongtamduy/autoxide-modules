@@ -347,7 +347,8 @@ pub struct CarrierMessage<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CarrierUpdate {
-    /// Names this one message, 1 to 200 characters: the carrier's own id of it, or a hash of its content. The same id again changes nothing.
+    /// Names this one message, 1 to 200 characters: the carrier's own id of it, or a hash of its content. The same id, code, status and
+    /// cash again changes nothing; the same id with another status or sum is another message.
     pub event_id: String,
     pub tracking_code: String,
     /// `None`: only the cash is told. [`Waiting`](ParcelStatus::Waiting) and [`Ready`](ParcelStatus::Ready) say nothing and are ignored.
