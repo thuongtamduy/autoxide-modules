@@ -200,3 +200,65 @@ async fn xoa_theo_ho_so_con_tai_khoan() {
     .await
     .unwrap();
 }
+
+async fn named(app: &TestApp) -> usize {
+    let tenant = app.default_tenant();
+    let read = tenant.db().read_latest();
+    let user = Some(Uuid::from_u128(LAN));
+    let uses = read.find::<Use>().filter(Use::USER_ID.eq(user)).count().await.unwrap();
+    let orders =
+        read.find::<UsedOrder>().filter(UsedOrder::USER_ID.eq(user)).count().await.unwrap();
+    usize::try_from(uses + orders).unwrap()
+}
+
+/// Tài khoản chưa có hồ sơ khách: xoá tài khoản trong lúc lệnh lấy lượt còn trên đường. Lượt khớp hằng tuần có dọn không.
+#[tokio::test]
+async fn xoa_tai_khoan_luc_dang_dat() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let program = store.runs(json!({})).await;
+        let root = root(&store);
+        let payload = json!({"before": {"id": Uuid::from_u128(LAN)}, "after": null});
+        People
+            .handle(&Delivered::new(store.default_tenant(), "auth", USER_DELETED, payload))
+            .await
+            .unwrap();
+        let applied = [::orders::api::AppliedDiscount::new(Some(program), 10_000, None)];
+        let mut uses = ::orders::api::DiscountUse::new(
+            root,
+            autoxide_kernel::currency::Currency::VND,
+            90_000,
+            &applied,
+        );
+        uses.user_id = Some(Uuid::from_u128(LAN));
+        service(&store).take_uses(&store.default_tenant(), Uuid::now_v7(), uses).await.unwrap();
+        for _ in 0..9 {
+            pass(&store, Duration::from_hours(23)).await;
+        }
+        assert_eq!(named(&store).await, 0);
+    })
+    .await
+    .unwrap();
+}
+
+/// Đơn của tài khoản chưa có hồ sơ khách; `orders` bỏ tên sau hạn giữ chứng từ. Sổ này có theo không.
+#[tokio::test]
+async fn het_han_giu_chung_tu() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 100_000).await;
+        store.runs(json!({})).await;
+        let order = store.buys("lan", &[(&pan, 1)], json!({})).await;
+        for step in ["confirm", "ship", "deliver"] {
+            store.step(&order, step).await;
+        }
+        store.clock().advance(Duration::from_days(366 * 12));
+        for _ in 0..9 {
+            pass(&store, Duration::from_hours(23)).await;
+        }
+        let me = call(&store, "lan", "GET", "/orders/me", None).await.1;
+        assert_eq!((me["data"].as_array().unwrap().len(), named(&store).await), (0, 0));
+    })
+    .await
+    .unwrap();
+}

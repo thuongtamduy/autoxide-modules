@@ -329,8 +329,8 @@ fn qua_cua_nhieu_chuong_trinh_cong_lai() {
     let rules = [gift(1, 2, &[1]), gift(2, 2, &[1]), gift(3, 2, &[2])];
     let all = results(&cart, &rules);
     assert_eq!(all[0].as_ref().unwrap().amount, 100_000);
-    // Một món đã được tặng nên chỉ còn hai món mua: không đủ một bộ nữa.
-    assert_eq!(all[1], Err(Reason::BuyMore));
+    // Một món đã được tặng nên chỉ còn hai món mua: không đủ một bộ nữa. Chính nó thì dùng được, nên lý do là thua khoản khác.
+    assert_eq!(all[1], Err(Reason::NotCombined));
     assert_eq!(all[2].as_ref().unwrap().amount, 100_000);
     let free = Rule {
         legal_cap: Some(5_000),

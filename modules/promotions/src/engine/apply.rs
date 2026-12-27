@@ -155,12 +155,13 @@ fn buy_get(
     let gift = rule.benefit.is_gift();
     // Số món còn dựa vào được để có quà này.
     let open = |at: usize| {
-        let taken = match (rule.is_at_cost(), gift) {
-            (true, _) => state.reserved[at] + state.carrying[at],
-            (false, true) => state.reserved[at],
-            (false, false) => 0,
-        };
-        (paid(at) - taken).max(0)
+        if rule.is_at_cost() {
+            state.unladen(basket, at)
+        } else if gift {
+            (paid(at) - state.reserved[at]).max(0)
+        } else {
+            paid(at)
+        }
     };
     let own = rule.gifts.is_empty();
     let from: Vec<usize> = if own {
@@ -178,8 +179,14 @@ fn buy_get(
         return Ok(Err(Reason::GiftMissing));
     }
     // Bỏ dòng đã tặng hết TRƯỚC khi xếp: đơn giá của không món nào thì không so với ai được.
-    let there = |at: &usize| paid(*at) > 0 && state.price[*at] > 0;
-    let mut cheapest: Vec<usize> = from.into_iter().filter(there).collect();
+    // Món chỉ được giảm giá mà đợt giảm sẵn đã tới hạn mức của luật thì cũng bỏ qua: chọn nó thì người mua mất cả ưu đãi.
+    let cap = rule.legal_cap.filter(|_| rule.enforce && !gift);
+    let mut cheapest = Vec::with_capacity(from.len());
+    for at in from.into_iter().filter(|at| paid(*at) > 0 && state.price[*at] > 0) {
+        if cap.map_or(Ok(1), |cap| state.room(basket, at, cap))? > 0 {
+            cheapest.push(at);
+        }
+    }
     let listed = |at: usize| (basket.items[at].amount, basket.items[at].quantity);
     cheapest.sort_by(|a, b| {
         // Cùng giá bán thì lấy món còn nguyên giá.
@@ -219,19 +226,8 @@ fn buy_get(
 
 /// Số món của dòng `at` còn tặng được: món mà chương trình trước đòi phải mua thì phải ở lại, đủ số, và đủ để quà nó đang mang không quá hạn mức.
 fn givable(basket: &Basket, state: &State, at: usize) -> i64 {
-    let item = &basket.items[at];
-    let mut kept = i128::from(state.bound[at]);
-    let reserved = i128::from(state.reserved[at]);
-    if let Some(cap) = state.tight[at].filter(|_| state.charged[at] > 0) {
-        let worth = i128::from(item.normal) * i128::from(cap);
-        let carried = i128::from(state.charged[at]) * i128::from(item.quantity) * i128::from(WHOLE);
-        if worth == 0 {
-            return 0;
-        }
-        // Chia rồi lấy lên: thiếu một phần của một món cũng phải giữ cả món đó.
-        kept = kept.max(carried / worth + i128::from(carried % worth > 0));
-    }
-    i64::try_from(i128::from(state.paid(basket, at)) - reserved - kept).unwrap_or(0).max(0)
+    let kept = state.bound[at].max(state.loaded(basket, at));
+    (state.paid(basket, at) - state.reserved[at]).saturating_sub(kept).max(0)
 }
 
 /// Giá trị hiện giờ của các món `units`, theo dòng.
@@ -420,6 +416,11 @@ fn limit(
             } else if *share > room {
                 past = add(currency, [past, less(currency, *share, room)?])?;
             }
+        }
+        // Phần quà vượt đã tính trên cả món quà; trần nào đó vừa hạ nó xuống thì chỉ phần còn lại mới vượt.
+        if let Some(gift) = set.as_ref().and_then(|set| set.gift.as_ref()).filter(|_| over > 0) {
+            let most = less(currency, add(currency, gift.iter().copied())?, over)?;
+            over = less(currency, add(currency, shares.iter().copied())?, most)?.max(0);
         }
         over = over.max(past);
         // Giảm một số tiền đã hứa: phần một dòng không nhận được thì dồn sang dòng còn chỗ. Giảm phần trăm thì không: dòng kia đã được đúng phần trăm của nó.

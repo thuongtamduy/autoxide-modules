@@ -18,7 +18,7 @@ mod choose;
 pub(crate) mod explain;
 mod shipping;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::error::Error;
@@ -57,6 +57,8 @@ pub(crate) struct Basket {
     pub max_codes: usize,
     /// `positions[i]`: dòng `items[i]` đứng thứ mấy trong giỏ của bên gọi.
     pub positions: Vec<usize>,
+    /// Công nhiều nhất để tìm bộ khuyến mại lợi nhất cho giỏ này. Nhiều giỏ trong một request thì chia nhau.
+    pub work: usize,
 }
 
 impl Basket {
@@ -64,7 +66,15 @@ impl Basket {
         let mut numbered: Vec<(usize, Item)> = items.into_iter().enumerate().collect();
         numbered.sort_by_key(|(_, item)| item.variant_id);
         let (positions, items) = numbered.into_iter().unzip();
-        Basket { currency, policy, items, order_cap: None, max_codes: usize::MAX, positions }
+        Basket {
+            currency,
+            policy,
+            items,
+            order_cap: None,
+            max_codes: usize::MAX,
+            positions,
+            work: choose::MOST_WORK,
+        }
     }
 }
 
@@ -371,6 +381,25 @@ impl State {
         Ok(room.clamp(0, self.price[at].max(0)))
     }
 
+    /// Số món phải trả tiền của dòng `at` cần có để quà nó đang mang không quá hạn mức. Chia rồi lấy lên: thiếu một phần của một món cũng cần cả món đó.
+    fn loaded(&self, basket: &Basket, at: usize) -> i64 {
+        let item = &basket.items[at];
+        let Some(cap) = self.tight[at].filter(|_| self.charged[at] > 0) else { return 0 };
+        let worth = i128::from(item.normal) * i128::from(cap);
+        let whole = i128::from(crate::sums::WHOLE);
+        let carried = i128::from(self.charged[at]) * i128::from(item.quantity) * whole;
+        if worth == 0 {
+            return item.quantity;
+        }
+        i64::try_from(carried / worth + i128::from(carried % worth > 0)).unwrap_or(i64::MAX)
+    }
+
+    /// Số món của dòng `at` chưa mang quà nào.
+    fn unladen(&self, basket: &Basket, at: usize) -> i64 {
+        let laden = self.loaded(basket, at).max(self.carrying[at]);
+        (self.paid(basket, at) - self.reserved[at]).saturating_sub(laden).max(0)
+    }
+
     fn take(&mut self, basket: &Basket, rule: &Rule, cut: &Cut) -> Result<(), Error> {
         let currency = basket.currency;
         for (at, off) in &cut.own {
@@ -448,6 +477,16 @@ fn share_sets(basket: &Basket, steps: &mut [Step], end: &State) -> Result<(), Er
     Ok(())
 }
 
+/// Lý do này còn đổi được khi `rule` đứng sau các khoản khác không.
+fn may_change(rule: &Rule, reason: Reason) -> bool {
+    rule.closed.is_none()
+        && match reason {
+            Reason::UsedUp => true,
+            Reason::NothingLeft => matches!(rule.benefit, Benefit::BuyGet { .. }),
+            _ => false,
+        }
+}
+
 /// Các bước áp dụng, đúng thứ tự, rồi tới các chương trình không áp dụng.
 pub(crate) fn goods(basket: &Basket, rules: &[Rule]) -> Result<Vec<Step>, Error> {
     let mut order: Vec<usize> =
@@ -455,22 +494,37 @@ pub(crate) fn goods(basket: &Basket, rules: &[Rule]) -> Result<Vec<Step>, Error>
     order.sort_by_key(|at| rules[*at].order());
     let start = State::new(basket)?;
     let mut refused = Vec::new();
-    // Giá trị của từng chương trình khi đứng một mình. Ngân sách không đủ cho nó khi đứng một mình thì có thể vẫn đủ khi đứng sau khoản khác.
+    // Giá trị của từng chương trình khi đứng một mình. Ngân sách không đủ cho nó khi đứng một mình thì có thể vẫn đủ khi đứng sau khoản khác; "mua X tặng Y" không
+    // giảm được món rẻ nhất thì có thể giảm được món kế khi món đó đã được khoản khác tặng.
     let mut open: Vec<(usize, i64)> = Vec::new();
+    let mut alone: BTreeMap<usize, Reason> = BTreeMap::new();
     for at in order {
         match apply::one(basket, &rules[at], &start)? {
             Ok(cut) => open.push((at, cut.amount)),
-            Err(Reason::UsedUp) if rules[at].closed.is_none() => open.push((at, 0)),
+            Err(reason) if may_change(&rules[at], reason) => {
+                open.push((at, 0));
+                alone.insert(at, reason);
+            }
             Err(reason) => refused.push(Step { rule: at, result: Err(reason) }),
         }
     }
     let mut steps = choose::best(basket, rules, &open, &start)?;
     let taken: BTreeSet<usize> = steps.iter().map(|step| step.rule).collect();
-    let lost = open.iter().filter(|(at, _)| !taken.contains(at));
-    refused.extend(lost.map(|(at, value)| {
-        let reason = if *value == 0 { Reason::UsedUp } else { Reason::NotCombined };
-        Step { rule: *at, result: Err(reason) }
-    }));
+    let lost = open.iter().map(|(at, _)| *at).filter(|at| !taken.contains(at));
+    refused.extend(lost.map(|at| Step { rule: at, result: Err(Reason::NotCombined) }));
+    // Đứng một mình thì không dùng được: nói lý do đó. Dùng được mà rồi không giảm gì: thua khoản khác, chứ không phải người mua thiếu điều kiện nào.
+    for step in steps.iter_mut().chain(&mut refused) {
+        if let Err(reason) = &mut step.result {
+            let own = alone.get(&step.rule).copied();
+            let late = open.iter().any(|(at, _)| *at == step.rule);
+            *reason = match (own, late, *reason) {
+                (Some(own), _, _) => own,
+                (None, true, Reason::NothingLeft) => Reason::NothingLeft,
+                (None, true, _) => Reason::NotCombined,
+                (None, false, reason) => reason,
+            };
+        }
+    }
     steps.append(&mut refused);
     // Khoản áp dụng trước, giữ thứ tự trừ; còn lại theo thứ tự cố định để câu trả lời không đổi giữa hai lần hỏi.
     steps.sort_by_key(|step| match step.result {

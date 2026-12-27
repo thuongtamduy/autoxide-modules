@@ -420,6 +420,11 @@ impl OrderService {
         // Chưa chọn cách giao thì chưa biết phí, nên chưa hỏi được khuyến mại phí giao.
         let settled = goods.is_empty() || shipping.is_some();
         if let Some(plug) = plug.filter(|_| settled) {
+            // Mã vừa bị từ chối thì không hỏi lại: bên giảm giá có thể từ chối vì người này gõ quá nhiều mã, và hỏi lần nữa là cho họ xét thêm một lần.
+            let turned_down = |code: &&String| refused.iter().any(|one| one.code == **code);
+            let codes: Vec<String> =
+                codes.iter().filter(|code| !turned_down(code)).cloned().collect();
+            let query = DiscountQuery { codes: &codes, ..query };
             let answer =
                 self.shipping_offers(tenant, plug, query, &discounts, fee.as_ref()).await?;
             for offer in &answer.offers {

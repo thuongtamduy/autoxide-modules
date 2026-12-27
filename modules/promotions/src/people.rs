@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use autoxide_kernel::db::{Cond, Queries as _};
+use autoxide_kernel::db::{Col, Cond, Queries as _, Record};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
 use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler};
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::entity::{Batch, Code, Program, Use, UsedOrder};
+use crate::entity::{Batch, Code, Program, Use, UsedOrder, use_status};
 use crate::service::PromotionService;
 
 pub(crate) const CUSTOMER_MERGED: &str = "customers.customer_merged";
@@ -160,8 +160,14 @@ impl SubjectData for People {
     }
 }
 
-/// Đơn và khách mua đơn đó, như sổ này đang ghi.
-type Buyers = Vec<(Uuid, Option<Uuid>)>;
+/// Đơn, và hồ sơ khách cùng tài khoản mua đơn đó, như sổ này đang ghi; lượt của nó còn tính không.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Bought {
+    order: Uuid,
+    customer: Option<Uuid>,
+    user: Option<Uuid>,
+    counts: bool,
+}
 
 /// Khớp khách hàng ghi ở mọi dòng của sổ với `orders` và `customers`, từng phần mỗi job: sổ lớn tới đâu cũng làm hết, máy chủ dừng thì làm tiếp từ chỗ cũ.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -193,6 +199,14 @@ impl JobHandler for Matcher {
     }
 }
 
+/// Cột `column` đang là `value`, kể cả khi trống: trong SQL thì `= NULL` không bao giờ đúng.
+fn same<R: Record>(column: Col<R, Option<Uuid>>, value: Option<Uuid>) -> Cond<R> {
+    match value {
+        Some(_) => column.eq(value),
+        None => column.is_null(),
+    }
+}
+
 impl PromotionService {
     /// Xếp job khớp người mua, từ đầu hay làm tiếp.
     pub(crate) async fn match_buyers(
@@ -214,61 +228,91 @@ impl PromotionService {
         let read = tenant.db().read_latest();
         if !at.uses {
             let find = read.find::<UsedOrder>().filter(UsedOrder::ID.gt(at.after));
-            let find = find.filter(UsedOrder::CUSTOMER_ID.is_not_null());
+            let named = Cond::any().with(UsedOrder::CUSTOMER_ID.is_not_null());
+            let find = find.filter(named.with(UsedOrder::USER_ID.is_not_null()));
             let find = find.order_asc(UsedOrder::ID).limit(ASKED);
-            let rows: Buyers = find.select((UsedOrder::ID, UsedOrder::CUSTOMER_ID)).all().await?;
-            let Some((last, _)) = rows.last().copied() else {
+            let rows = find.all().await?;
+            let Some(last) = rows.last().map(|row| row.id) else {
                 return Ok(Some(MatchBuyers { uses: true, after: Uuid::nil() }));
             };
-            self.align_buyers(tenant, rows).await?;
+            let rows = rows.into_iter().map(|row| Bought {
+                order: row.id,
+                customer: row.customer_id,
+                user: row.user_id,
+                counts: row.status != use_status::RELEASED,
+            });
+            self.align_buyers(tenant, rows.collect()).await?;
             return Ok(Some(MatchBuyers { uses: false, after: last }));
         }
         let find = read.find::<Use>().filter(Use::ID.gt(at.after));
-        let find = find.filter(Use::CUSTOMER_ID.is_not_null()).order_asc(Use::ID).limit(ASKED);
-        let rows = find.select((Use::ID, Use::ORDER_ID, Use::CUSTOMER_ID)).all().await?;
-        let Some((last, ..)) = rows.last().copied() else { return Ok(None) };
-        let rows = rows.into_iter().map(|(_, order, customer)| (order, customer)).collect();
-        self.align_buyers(tenant, rows).await?;
+        let named = Cond::any().with(Use::CUSTOMER_ID.is_not_null());
+        let find = find.filter(named.with(Use::USER_ID.is_not_null()));
+        let find = find.order_asc(Use::ID).limit(ASKED);
+        let rows = find.all().await?;
+        let Some(last) = rows.last().map(|row| row.id) else { return Ok(None) };
+        let rows = rows.into_iter().map(|row| Bought {
+            order: row.order_id,
+            customer: row.customer_id,
+            user: row.user_id,
+            counts: row.status != use_status::RELEASED,
+        });
+        self.align_buyers(tenant, rows.collect()).await?;
         Ok(Some(MatchBuyers { uses: true, after: last }))
     }
 
     /// Đơn đi cùng nút bán, và việc gộp hay xoá hồ sơ xảy ra ở đâu thì đơn ở đó được sửa, nên `orders` biết trước:
-    /// - đơn không còn nêu ai mua: người đó đã đòi xoá dữ liệu, bỏ mọi dấu;
+    /// - đơn không còn nêu hồ sơ khách: người đó đã đòi xoá dữ liệu, bỏ mọi dấu; đơn không còn nêu tài khoản thì bỏ tài khoản;
     /// - không thì theo hồ sơ mà đơn nêu, đã gộp thì theo hồ sơ ở lại;
-    /// - hồ sơ không tìm thấy thì ĐỂ NGUYÊN: có thể nó ở khách khác (nhánh đang tách). Bỏ ID là cho người đó thêm một lượt.
-    async fn align_buyers(&self, tenant: &TenantContext, rows: Buyers) -> Result<(), Error> {
-        let ids: BTreeSet<Uuid> = rows.iter().map(|(order, _)| *order).collect();
+    /// - hồ sơ hay đơn không tìm thấy thì ĐỂ NGUYÊN: có thể nó ở khách khác (nhánh đang tách). Bỏ ID là cho người đó thêm một lượt. Lượt đã trả thì không còn tính cho ai, nên bỏ được.
+    ///
+    /// Chỉ đổi hay bỏ, không bao giờ ghi ID vào chỗ đang trống: ID ở đó có thể vừa bị xoá.
+    async fn align_buyers(
+        &self,
+        tenant: &TenantContext,
+        rows: BTreeSet<Bought>,
+    ) -> Result<(), Error> {
+        let ids: BTreeSet<Uuid> = rows.iter().map(|row| row.order).collect();
         let ids: Vec<Uuid> = ids.into_iter().collect();
         let orders = self.orders.orders(tenant, &ids).await?;
-        let orders: HashMap<Uuid, Option<Uuid>> =
-            orders.into_iter().map(|order| (order.id, order.customer_id)).collect();
-        let wanted: BTreeSet<(Uuid, Option<Uuid>, Option<Uuid>)> = rows
-            .into_iter()
-            .map(|(order, was)| (order, was, orders.get(&order).copied().unwrap_or(was)))
+        let orders: HashMap<Uuid, (Option<Uuid>, Option<Uuid>)> =
+            orders.into_iter().map(|one| (one.id, (one.customer_id, one.user_id))).collect();
+        // Người mua theo đơn, hay theo dòng này khi không thấy đơn.
+        let named = |row: &Bought| match orders.get(&row.order) {
+            Some(named) => *named,
+            None if row.counts => (row.customer, row.user),
+            None => (None, None),
+        };
+        let asked: BTreeSet<Uuid> = rows
+            .iter()
+            .filter(|row| row.customer.is_some())
+            .filter_map(|row| named(row).0)
             .collect();
-        let asked: BTreeSet<Uuid> = wanted.iter().filter_map(|(_, _, now)| *now).collect();
         let asked: Vec<Uuid> = asked.into_iter().collect();
         let mut known = HashMap::new();
         for ids in asked.chunks(customers::api::IDS_MAX) {
             known.extend(self.customers.customers(tenant, ids).await?);
         }
-        for (order, was, now) in wanted {
-            let stays = now.map(|id| known.get(&id).map_or(id, |customer| customer.id));
-            if stays == was {
+        for row in rows {
+            let (customer, user) = named(&row);
+            let Bought { order, customer: was, user: account, .. } = row;
+            let stays = customer.filter(|_| was.is_some());
+            let stays = stays.map(|id| known.get(&id).map_or(id, |customer| customer.id));
+            let erased = was.is_some() && stays.is_none();
+            let kept = account.filter(|_| !erased && user == account);
+            if (stays, kept) == (was, account) {
                 continue;
             }
-            let erased = stays.is_none();
             let work = move || async move {
                 let transaction = tenant.db().begin_write().await?;
                 // Chỉ sửa dòng còn đúng như lúc đọc: người đó có thể vừa bị xoá, và ID đã xoá không được ghi trở lại.
                 let update = transaction.update::<UsedOrder>().set(UsedOrder::CUSTOMER_ID, stays);
-                let update = if erased { update.set(UsedOrder::USER_ID, None) } else { update };
-                let update = update.filter(UsedOrder::ID.eq(order));
-                update.filter(UsedOrder::CUSTOMER_ID.eq(was)).exec().await?;
+                let update = update.set(UsedOrder::USER_ID, kept).filter(UsedOrder::ID.eq(order));
+                let update = update.filter(same(UsedOrder::CUSTOMER_ID, was));
+                update.filter(same(UsedOrder::USER_ID, account)).exec().await?;
                 let update = transaction.update::<Use>().set(Use::CUSTOMER_ID, stays);
-                let update = if erased { update.set(Use::USER_ID, None) } else { update };
-                let update = update.filter(Use::ORDER_ID.eq(order));
-                update.filter(Use::CUSTOMER_ID.eq(was)).exec().await?;
+                let update = update.set(Use::USER_ID, kept).filter(Use::ORDER_ID.eq(order));
+                let update = update.filter(same(Use::CUSTOMER_ID, was));
+                update.filter(same(Use::USER_ID, account)).exec().await?;
                 transaction.commit().await
             };
             tenant.db().write_with_retry(work).await?;

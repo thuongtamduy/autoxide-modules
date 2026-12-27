@@ -301,6 +301,7 @@ pub trait Discounts: Send + Sync {
 
     /// The discounts on the delivery fee, once the buyer chose a way to deliver; `applied` is what [`offers`](Self::offers) took off the goods.
     /// `fee_minor` is 0 when nothing is delivered or the delivery is free: then only say which codes are left without a use. Every offer is on the fee.
+    /// Codes that [`offers`](Self::offers) refused are not asked again.
     async fn shipping(
         &self,
         tenant: &TenantContext,
@@ -346,8 +347,8 @@ pub struct DiscountQuery<'a> {
 }
 
 /// Whose guesses are counted together. An account is one, wherever it types: at the website, in an order entered by staff, in a trial. What its
-/// API keys type is counted apart, so that a mistake of the person does not stop the software that uses a key; and what a website server types
-/// for its buyers is counted for that key alone, so that it does not stop the tills.
+/// API keys type is counted apart, all its keys together: so that a mistake of the person does not stop the software that uses a key, and more
+/// keys give no more guesses. What a website server types for its buyers and what the software of the shop types are two counts.
 #[derive(Clone)]
 pub struct Typist {
     key: String,
@@ -359,8 +360,8 @@ impl Typist {
     pub fn of(principal: &Principal) -> Self {
         let user = principal.user_id();
         match principal.api_key_id() {
-            Some(key) => Typist {
-                key: format!("codes:key:{key}"),
+            Some(_) => Typist {
+                key: format!("codes:website:{user}"),
                 software: Some(format!("codes:software:{user}")),
             },
             None => Typist { key: format!("codes:user:{user}"), software: None },
@@ -601,6 +602,8 @@ pub struct OrderInfo {
     pub number: String,
     pub org_id: Uuid,
     pub customer_id: Option<Uuid>,
+    /// The account that bought; `None` too when the order no longer says whose it was.
+    pub user_id: Option<Uuid>,
     /// `pending`, `confirmed`, `preparing`, `shipped`, `delivered`, `completed` or `cancelled`.
     pub status: String,
     /// `unpaid`, `partially_paid`, `paid`, `partially_refunded` or `refunded`.

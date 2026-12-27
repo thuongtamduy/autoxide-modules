@@ -4,6 +4,7 @@
 //! của `orders`, nên phần cắm vào được thử như lúc chạy thật. [`audit`] soát lại mọi con số đếm; gọi nó ở cuối mọi kịch bản.
 
 mod baskets;
+mod buyable;
 mod buyers;
 mod buying;
 mod codes;
@@ -14,8 +15,10 @@ mod first;
 mod guessing;
 mod holding;
 mod isolation;
+mod laden;
 mod law;
 mod levels;
+mod lost;
 mod moderation;
 mod money;
 mod moves;

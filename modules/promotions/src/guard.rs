@@ -6,7 +6,7 @@
 //! - **Câu trả lời chỉ ra khỏi đây sau khi đếm xong**, và mỗi người chỉ được xét chừng [`AT_ONCE`] mã cùng một lúc: bắn cả nghìn lệnh cùng lúc không biết thêm được bao nhiêu.
 //! - **Một tài khoản** gõ ở đâu cũng đếm chung: website, nhập đơn, thử giỏ. API key của nó đếm riêng, nên người gõ nhầm không làm các quầy dừng lại.
 //! - **Máy chủ của website** gõ hộ mọi người mua: đếm riêng từng giỏ, nên một kẻ dò chỉ khoá chính giỏ của nó. Trần chung của máy chủ đầy (một kẻ mở cả nghìn giỏ) thì mỗi giỏ chỉ còn được sai
-//!   MỘT lần; mã đúng ngay lần đầu vẫn dùng được, nên website không ngừng nhận mã. Mở giỏ mới cũng có trần của `orders`, nên dò tiếp chậm hẳn.
+//!   MỘT lần mỗi giờ; mã đúng ngay lần đầu vẫn dùng được, nên website không ngừng nhận mã. Vậy nhiều nhất mỗi giờ là 20.000 mã, cộng một mã cho mỗi giỏ đang có.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -64,7 +64,8 @@ impl Guesses {
         }
         match guesser.buyer {
             Some(buyer) => vec![
-                (&self.person, format!("{}:{buyer}", guesser.key)),
+                // Chỉ tên giỏ: đổi API key không được thêm lần gõ nào cho cùng một giỏ.
+                (&self.person, format!("buyer:{buyer}")),
                 (&self.server, guesser.key.to_owned()),
             ],
             None => vec![(&self.software, format!("{}:-", guesser.key))],

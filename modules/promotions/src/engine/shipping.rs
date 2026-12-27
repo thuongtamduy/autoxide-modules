@@ -4,7 +4,7 @@
 use autoxide_kernel::error::Error;
 use modules_money::{Discount, Money, Ratio};
 
-use super::{Basket, Benefit, Cut, Lowered, Reason, Rule, Step, covered, needs, normal_of};
+use super::{Basket, Benefit, Cut, Lowered, Reason, Rule, State, Step, covered, needs, normal_of};
 use crate::sums::{self, add, at_most, less};
 
 /// `goods`: các bước đã xét trên tiền hàng, như [`super::goods`] trả. `fee`: phí giao đã gồm thuế.
@@ -14,18 +14,11 @@ pub(crate) fn shipping(
     goods: &[Step],
     fee: i64,
 ) -> Result<Vec<Step>, Error> {
-    // Hàng đã mua thật mà còn chỗ cho quà, và quà đã tính vào nó.
-    let mut paid: Vec<i64> = basket.items.iter().map(|item| item.quantity).collect();
-    let mut gifts = vec![0; basket.items.len()];
-    for cut in goods.iter().filter_map(|step| step.result.as_ref().ok()) {
-        for (at, units) in &cut.given {
-            paid[*at] -= units;
-        }
-        for (at, units) in &cut.reserved {
-            paid[*at] -= units;
-        }
-        for (at, value) in &cut.charged {
-            gifts[*at] = add(basket.currency, [gifts[*at], *value])?;
+    // Sổ hàng sau các khoản trên tiền hàng.
+    let mut state = State::new(basket)?;
+    for step in goods {
+        if let Ok(cut) = &step.result {
+            state.take(basket, &rules[step.rule], cut)?;
         }
     }
     let mut order: Vec<usize> =
@@ -33,7 +26,7 @@ pub(crate) fn shipping(
     order.sort_by_key(|at| rules[*at].order());
     let mut steps = Vec::with_capacity(order.len());
     for at in order {
-        steps.push(Step { rule: at, result: one(basket, &rules[at], (&paid, &gifts), fee)? });
+        steps.push(Step { rule: at, result: one(basket, &rules[at], &state, fee)? });
     }
     let amount = |step: &Step| step.result.as_ref().map_or(0, |cut| cut.amount);
     // Cái đứng trước thắng khi bằng nhau.
@@ -51,7 +44,7 @@ pub(crate) fn shipping(
 fn one(
     basket: &Basket,
     rule: &Rule,
-    (paid, gifts): (&[i64], &[i64]),
+    state: &State,
     fee: i64,
 ) -> Result<Result<Cut, Reason>, Error> {
     if let Some(reason) = needs(basket, rule)? {
@@ -81,9 +74,11 @@ fn one(
         let lines = covered(basket, rule);
         let mut normal = 0;
         for at in &lines {
-            normal = add(currency, [normal, normal_of(basket, *at, paid[*at].max(0))?])?;
+            // Món đã mua để có quà khai theo giá vốn thì không mang thêm gì.
+            let units = (state.paid(basket, *at) - state.reserved[*at]).max(0);
+            normal = add(currency, [normal, normal_of(basket, *at, units)?])?;
         }
-        let given = add(currency, lines.iter().map(|at| gifts[*at]))?;
+        let given = add(currency, lines.iter().map(|at| state.charged[*at]))?;
         let room = less(currency, at_most(currency, normal, cap)?, given)?.max(0);
         if amount > room && rule.enforce {
             amount = room;
@@ -91,6 +86,10 @@ fn one(
         } else if amount > room {
             over = less(currency, amount, room)?;
         }
+    } else if rule.is_at_cost()
+        && covered(basket, rule).iter().all(|at| state.unladen(basket, *at) == 0)
+    {
+        return Ok(Err(Reason::NothingLeft));
     }
     if amount == 0 {
         return Ok(Err(Reason::NothingLeft));

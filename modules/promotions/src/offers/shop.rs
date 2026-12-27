@@ -151,7 +151,8 @@ impl PromotionService {
             if let Some(item) = item {
                 let (order_cap, max_codes) = (ready.basket.order_cap, ready.basket.max_codes);
                 let basket = Basket::new(currency, ready.basket.policy, vec![item.clone()]);
-                let basket = Basket { order_cap, max_codes, ..basket };
+                let work = (basket.work / lines.len().max(1)).max(1);
+                let basket = Basket { order_cap, max_codes, work, ..basket };
                 for step in engine::goods(&basket, &ready.rules)? {
                     let Ok(cut) = step.result else { continue };
                     let id = ready.rules[step.rule].id;

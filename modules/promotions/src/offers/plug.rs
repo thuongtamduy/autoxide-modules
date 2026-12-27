@@ -180,7 +180,9 @@ impl PromotionService {
         let mut goods = ready.goods()?;
         goods.retain(|step| taken.contains(&ready.rules[step.rule].id));
         let steps: Vec<Step> = shipping(&ready.basket, &ready.rules, &goods, fee)?;
-        let mut refused = Vec::new();
+        // `orders` chỉ hỏi lại mã chưa bị từ chối; mã nay không mở được gì (vừa hết hạn, hay bên gọi hỏi thẳng) thì cũng là một lần gõ sai.
+        let mut refused: Vec<RefusedCode> =
+            ready.unknown.iter().map(|code| RefusedCode::new(code, NOT_USABLE)).collect();
         for step in &steps {
             // Mã thiếu điều kiện khác thì `goods_answer` đã nêu.
             if let Err(reason) = step.result

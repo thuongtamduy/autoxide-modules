@@ -331,3 +331,130 @@ async fn cho_ro_ri() {
     .await
     .unwrap();
 }
+
+/// Khoá "quá nhiều mã đang xét cùng lúc" (5 giây): `goods_offers` từ chối mọi mã, `fee_offers` có xét không.
+#[tokio::test]
+async fn ma_phi_giao_khi_dang_ban() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 100_000).await;
+        store.runs_with_code("SH137", free_ship(), json!({"max_uses": 1})).await;
+        store.fills("lan", &[(&pan, 1)]).await;
+        let (service, tenant) = (service(&store), store.default_tenant());
+        let key = format!("codes:user:{}", Uuid::from_u128(LAN));
+        let codes: Vec<String> = (0..61).map(|n| format!("P{n}")).collect();
+        assert!(
+            service.guesses.enter(&tenant, Guesser::one(&key), &codes).await.unwrap().is_some()
+        );
+        let mut found = Vec::new();
+        for ten in 0..30 {
+            let codes: Vec<String> = (0..10).map(|n| format!("SH{:03}", ten * 10 + n)).collect();
+            let quote = store.quote("lan", None, json!({"discount_codes": codes})).await;
+            assert!(why(&quote).iter().all(|one| one == "too_many_attempts"), "{quote}");
+            for one in quote["discounts"].as_array().unwrap() {
+                found.push((text(&one["code"]), minor(&quote, "shipping_minor")));
+            }
+        }
+        store.clock().advance(Duration::from_secs(6));
+        let after = why(&store.quote("lan", None, typed(&["SAIHAN"])).await);
+        assert_eq!(
+            (found, after),
+            (vec![], vec!["not_usable".to_owned()]),
+            "300 mã đã được xét mà không tính lần nào"
+        );
+    })
+    .await
+    .unwrap();
+}
+
+/// Như trên mà chỉ dùng REST: mười mã đệm đã biết là sai (không tính lại), gửi nhiều lệnh cùng lúc cho đầy chỗ, rồi dò trong năm giây đó.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn do_ma_phi_giao_chi_bang_rest() {
+    TestDatabase::run(async |test| {
+        let store = Arc::new(store(test).await);
+        let pan = store.goods("CHAO", 100_000).await;
+        store.runs_with_code("SH437", free_ship(), json!({"max_uses": 1})).await;
+        store.fills("lan", &[(&pan, 1)]).await;
+        let pads: Vec<String> = (0..10).map(|n| format!("PAD{n}")).collect();
+        let pads = json!({"discount_codes": pads});
+        let (mut found, mut asked, mut next) = (Vec::new(), 0, 0);
+        for _ in 0..40 {
+            let tasks: Vec<_> = (0..24)
+                .map(|_| {
+                    let (store, clock, pads) = (store.clone(), store.clock().clone(), pads.clone());
+                    tokio::spawn(async move { clock.run(store.quote("lan", None, pads)).await })
+                })
+                .collect();
+            for task in tasks {
+                task.await.unwrap();
+            }
+            // Trong lúc bị chặn vài giây: mỗi lệnh mười mã mới. Hết chặn thì dừng, để không mã nào bị tính.
+            while next < 60
+                && why(&store.quote("lan", None, pads.clone()).await)[0] == "too_many_attempts"
+            {
+                let codes: Vec<String> =
+                    (0..10).map(|n| format!("SH{:03}", next * 10 + n)).collect();
+                let quote = store.quote("lan", None, json!({"discount_codes": codes})).await;
+                next += 1;
+                asked += 10;
+                found.extend(
+                    quote["discounts"].as_array().unwrap().iter().map(|one| text(&one["code"])),
+                );
+            }
+            store.clock().advance(Duration::from_secs(6));
+            if next >= 60 {
+                break;
+            }
+        }
+        let after = why(&store.quote("lan", None, typed(&["SAIHAN"])).await);
+        assert_eq!(
+            found,
+            Vec::<String>::new(),
+            "đã hỏi {asked} mã trong vài giây; sau đó gõ sai thì {after:?}"
+        );
+    })
+    .await
+    .unwrap();
+}
+
+/// Một nhân viên không có quyền gì về khuyến mại tự tạo API key (core cho 100 key một tài khoản): số mã sai được trả lời trong một giờ, với MỘT giỏ.
+#[tokio::test]
+async fn nhieu_api_key_cua_mot_nhan_vien() {
+    TestDatabase::run(async |test| {
+        let staff = autoxide_kernel::access::Principal::new(
+            Uuid::from_u128(0x5e),
+            ["catalog.read".to_owned()],
+        );
+        let mut all = people(builder(test));
+        let names: Vec<String> = (0..5).map(|n| format!("key{n}")).collect();
+        for (n, name) in names.iter().enumerate() {
+            all =
+                all.principal(name, staff.clone().via_api_key(Uuid::from_u128(0x700 + n as u128)));
+        }
+        let store = stock_up(all.build().await.unwrap()).await;
+        let pan = store.goods("CHAO", 100_000).await;
+        let cart = store.guest_cart(&[(&pan, 1)]).await;
+        let mut told = 0;
+        for name in &names {
+            for part in 0..3 {
+                let codes: Vec<String> = (0..10).map(|n| format!("{name}X{part}X{n}")).collect();
+                let quote = store.quote(name, Some(&cart), json!({"discount_codes": codes})).await;
+                told += why(&quote).iter().filter(|one| *one == "not_usable").count();
+            }
+        }
+        assert!(
+            told <= 20,
+            "một tài khoản, một giỏ, năm API key: {told} mã sai được trả lời trong một giờ"
+        );
+    })
+    .await
+    .unwrap();
+}
+
+fn why(quote: &Value) -> Vec<String> {
+    quote["refused_codes"].as_array().unwrap().iter().map(|one| text(&one["reason"])).collect()
+}
+
+fn free_ship() -> Value {
+    json!({"title": "Miễn phí giao", "benefit": {"kind": "shipping_percent", "percent": "100"}})
+}

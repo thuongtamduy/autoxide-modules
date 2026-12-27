@@ -12,8 +12,10 @@ use autoxide_kernel::error::Error;
 
 use super::{Basket, Rule, State, Step, stack, total_of};
 
-/// Công tìm nhiều nhất cho mỗi giỏ: số lần áp một chương trình × số dòng. Quá mức thì tìm gần đúng, và dừng ở bộ tốt nhất đã thấy.
-const MOST_WORK: usize = 300_000;
+/// Công tìm nhiều nhất cho mỗi giỏ, chừng vài chục mili giây. Quá mức thì tìm gần đúng, và dừng ở bộ tốt nhất đã thấy.
+pub(crate) const MOST_WORK: usize = 300_000;
+/// Phần công của một lần áp một chương trình mà giỏ nhỏ tới đâu cũng tốn, tính bằng số dòng.
+const EACH: usize = 8;
 
 /// `open`: chương trình dùng được, đúng thứ tự áp dụng, cùng giá trị khi đứng một mình. Trả các bước của bộ được chọn; chương trình ngoài bộ thì vắng mặt.
 pub(super) fn best(
@@ -39,8 +41,7 @@ pub(super) fn best(
     let steps = stack(basket, rules, &chosen, start)?;
     let total = total_of(basket, &steps)?;
     let mut found = Found { chosen, total };
-    let lines = basket.items.len().max(1);
-    match search.tries(0, &mut Vec::new(), MOST_WORK / lines) {
+    match search.effort(0, &mut Vec::new(), basket.work) {
         Some(_) => search.all(0, &mut Vec::new(), (start, 0), &mut found)?,
         None => search.near(start, &mut found)?,
     }
@@ -80,18 +81,19 @@ impl Search<'_> {
         rivals(self.basket, self.rules, chosen, at).is_empty()
     }
 
-    /// Xét hết thì phải áp một chương trình bao nhiêu lần; `None`: quá `most`.
-    fn tries(&self, next: usize, chosen: &mut Vec<usize>, most: usize) -> Option<usize> {
+    /// Công để xét hết: mỗi lần áp một chương trình, và mỗi lần bỏ qua nó; `None`: quá `most`.
+    fn effort(&self, next: usize, chosen: &mut Vec<usize>, most: usize) -> Option<usize> {
         let Some(at) = self.order.get(next).copied() else { return Some(0) };
-        let mut count = 0;
+        let mut work = 1;
         if self.fits(chosen, at) {
-            let most = most.checked_sub(1)?;
+            work += self.basket.items.len() + EACH;
+            let most = most.checked_sub(work)?;
             chosen.push(at);
-            let with = self.tries(next + 1, chosen, most);
+            let with = self.effort(next + 1, chosen, most);
             chosen.pop();
-            count = with? + 1;
+            work += with?;
         }
-        Some(count + self.tries(next + 1, chosen, most.checked_sub(count)?)?)
+        Some(work + self.effort(next + 1, chosen, most.checked_sub(work)?)?)
     }
 
     /// Mọi bộ được phép gồm `chosen` (đã trừ `sum`, còn lại `state`) và một phần của các chương trình từ `next`. Hai bộ giống nhau ở phần đầu thì phần đó chỉ tính một lần.
@@ -129,10 +131,10 @@ impl Search<'_> {
             better = false;
             for at in &self.order {
                 for other in self.changes(&found.chosen, *at) {
-                    if work >= MOST_WORK {
+                    if work >= self.basket.work {
                         return Ok(());
                     }
-                    work += other.len().max(1) * self.basket.items.len();
+                    work += other.len().max(1) * (self.basket.items.len() + EACH);
                     let tried = stack(self.basket, self.rules, &other, start)?;
                     let total = total_of(self.basket, &tried)?;
                     if total > found.total {
