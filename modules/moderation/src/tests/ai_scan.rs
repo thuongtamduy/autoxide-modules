@@ -81,6 +81,9 @@ impl Provider for Robot {
     }
 }
 
+/// Lỗi của kho file giả; để riêng vì đây không phải mã lỗi của module này.
+const AWAY: &str = "files.away";
+
 /// `files` giả: mở được đúng các file đã đặt, dưới đúng khoá liên kết. Phần thứ hai: ID những file chưa ai công khai. Phần thứ ba: file mà
 /// chủ nó thôi công khai đúng lúc nó được đọc. Phần thứ tư: từng lần hỏi "còn công khai không" sắp tới có hỏng không.
 #[derive(Default)]
@@ -176,7 +179,7 @@ impl Files for Drawer {
     async fn public_now(&self, _: &TenantContext, ids: &[Uuid]) -> Result<HashSet<Uuid>, Error> {
         let mut fails = self.3.lock().unwrap();
         if !fails.is_empty() && fails.remove(0) {
-            return Err(Error::unavailable("files.away", "The file store is away."));
+            return Err(Error::unavailable(AWAY, "The file store is away."));
         }
         let private = self.1.lock().unwrap();
         Ok(ids.iter().copied().filter(|id| !private.contains(id)).collect())
