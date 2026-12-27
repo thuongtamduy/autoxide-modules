@@ -121,6 +121,7 @@ impl Module for ShippingModule {
             directory: context.kernel()?,
             webhooks: (*context.require::<InboundWebhooks>()?).clone(),
             carriers: carriers::Carriers::new(context)?,
+            hanging: webhooks::Hanging::default(),
             labels: labels::LabelFiles {
                 store: autoxide_files::api::RecordFiles::new(context),
                 attached: context.require::<dyn autoxide_files::api::Attachments>().ok(),

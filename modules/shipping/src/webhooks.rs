@@ -12,6 +12,7 @@ use autoxide_kernel::secret::sha256;
 use autoxide_kernel::tenancy::{CrossTenant, LinkTenants, TenantContext, TenantId};
 use autoxide_kernel::time::{Duration, Timestamp};
 use modules_common::scope;
+use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -20,7 +21,7 @@ use crate::entity::{Account, Parcel};
 use crate::jobs::FollowUpdates;
 use crate::service::ShippingService;
 use crate::text::tracking_key;
-use crate::updates::{Begun, EVENT_MAX, Taken, Voice, Wanted, note};
+use crate::updates::{Begun, EVENT_MAX, Taken, Voice, Wanted, forgotten, note};
 
 /// Một request nêu nhiều hơn chừng này tin thì không phải là một tin nhắn, mà là một file.
 const UPDATES_MAX: usize = 500;
@@ -28,17 +29,46 @@ const UPDATES_MAX: usize = 500;
 /// Chờ các khách khác trả lời một câu hỏi phụ. Khách không trả lời kịp thì coi như đang tạm nghỉ.
 pub(crate) const ASK_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 
-/// Câu trả lời của một khách trong hạn chờ; `None`: nó lỗi hay không trả lời kịp. Chỉ bọc việc ĐỌC, vì hết giờ là cắt ngang.
-async fn in_time<T>(ask: impl Future<Output = Result<T, Error>>) -> Option<T> {
-    match tokio::time::timeout(ASK_WAIT, ask).await {
-        Ok(Ok(answer)) => Some(answer),
-        Ok(Err(error)) => {
-            tracing::warn!(code = error.code(), "a tenant did not answer about a parcel");
-            None
+/// Khách vừa để hết hạn chờ thì chừng này sau mới hỏi lại: mỗi tin chờ nó một lần thì vài chục tin là hết giờ của cả lượt job.
+const HANGING: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Các khách vừa không trả lời kịp, và lúc đó.
+#[derive(Default)]
+pub(crate) struct Hanging(std::sync::Mutex<HashMap<TenantId, std::time::Instant>>);
+
+impl Hanging {
+    fn since(
+        &self,
+        change: impl FnOnce(&mut HashMap<TenantId, std::time::Instant>) -> bool,
+    ) -> bool {
+        // Khoá bị "nhiễm độc" (một luồng panic lúc đang giữ) vẫn dùng được: bảng này sai thì chỉ là hỏi thừa một lần.
+        change(&mut self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// Câu trả lời của khách `tenant` trong hạn chờ; `None`: nó lỗi hay không trả lời kịp. Chỉ bọc việc ĐỌC, vì hết giờ là cắt ngang.
+    async fn ask<T>(
+        &self,
+        tenant: TenantId,
+        ask: impl Future<Output = Result<T, Error>>,
+    ) -> Option<T> {
+        if self.since(|all| all.get(&tenant).is_some_and(|at| at.elapsed() < HANGING)) {
+            return None;
         }
-        Err(_) => {
-            tracing::warn!("a tenant did not answer about a parcel in time");
-            None
+        let answer = tokio::time::timeout(ASK_WAIT, ask).await;
+        self.since(|all| match answer {
+            Ok(_) => all.remove(&tenant).is_some(),
+            Err(_) => all.insert(tenant, std::time::Instant::now()).is_none(),
+        });
+        match answer {
+            Ok(Ok(answer)) => Some(answer),
+            Ok(Err(error)) => {
+                tracing::warn!(code = error.code(), "a tenant did not answer about a parcel");
+                None
+            }
+            Err(_) => {
+                tracing::warn!("a tenant did not answer about a parcel in time");
+                None
+            }
         }
     }
 }
@@ -73,6 +103,8 @@ pub(crate) enum Spread {
     Waits,
     /// Đã hỏi mọi khách, không ai có mã đó.
     Nowhere,
+    /// Có kiện mang mã đó, nhưng tin kể chuyện cũ tới mức không còn biết nó đã làm chưa.
+    Old,
 }
 
 /// Các khách nói gì về một tin đã làm.
@@ -150,6 +182,11 @@ impl ShippingService {
                 {
                     return Ok(Spread::Waits);
                 }
+                Sought::Found(_, parcel)
+                    if forgotten(said) && !told.begun.iter().any(|one| one.is(Some(&parcel))) =>
+                {
+                    return Ok(Spread::Old);
+                }
                 Sought::Found(tenant, parcel) => {
                     return Ok(
                         match self.receive(&tenant, voice, said, *parcel, &told.begun).await {
@@ -213,7 +250,7 @@ impl ShippingService {
                 continue;
             }
             asked.push(tenant.id());
-            match in_time(self.begun(&tenant, voice, said)).await {
+            match self.hanging.ask(tenant.id(), self.begun(&tenant, voice, said)).await {
                 Some(rows) => {
                     for (begun, waiting) in rows {
                         if waiting {
@@ -265,7 +302,7 @@ impl ShippingService {
                     continue;
                 }
                 let find = self.parcel_booked(&tenant, voice.carrier, voice.homes, key, wanted);
-                match in_time(find).await {
+                match self.hanging.ask(tenant.id(), find).await {
                     Some(Some(parcel)) => return Ok(Sought::Found(tenant, Box::new(parcel))),
                     Some(None) => {}
                     // Khách này hỏng thì cũng như đang tạm nghỉ: vẫn hỏi các khách khác.
@@ -301,9 +338,16 @@ impl ShippingService {
                     return Ok(true);
                 }
             }
-            Ok(false)
+            Ok::<bool, Error>(false)
         };
-        Ok(in_time(ask).await.unwrap_or(false))
+        match tokio::time::timeout(ASK_WAIT, ask).await {
+            Ok(Ok(given)) => Ok(given),
+            Ok(Err(error)) => {
+                tracing::warn!(code = error.code(), "a tenant did not answer about a parcel");
+                Ok(false)
+            }
+            Err(_) => Ok(false),
+        }
     }
 
     /// Một khách khác `own` đang giữ kiện mang mã `key` hãng trả cho tài khoản của `home`.

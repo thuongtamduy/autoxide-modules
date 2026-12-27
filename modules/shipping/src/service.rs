@@ -23,6 +23,7 @@ use crate::carriers::Carriers;
 use crate::errors::site_not_found;
 use crate::labels::LabelFiles;
 use crate::permissions::SHIPPING_READ;
+use crate::webhooks::Hanging;
 
 /// Ngoài phạm vi đọc thì 404, đọc được mà không làm được thì 403.
 pub(crate) const UNIT: scope::Unit = scope::Unit::read_with(&SHIPPING_READ);
@@ -39,6 +40,7 @@ pub(crate) struct ShippingService {
     pub(crate) webhooks: InboundWebhooks,
     pub(crate) carriers: Carriers,
     pub(crate) labels: LabelFiles,
+    pub(crate) hanging: Hanging,
     /// Tin vừa nhận, để test làm theo ngay mà không chạy mọi job theo lịch cùng lúc (`tests/kit.rs`).
     #[cfg(test)]
     pub(crate) heard: std::sync::Mutex<Vec<(TenantContext, Vec<Uuid>)>>,

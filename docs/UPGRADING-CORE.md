@@ -50,7 +50,7 @@ dựng gói.
 
 ### v0.9.0
 
-- **Trước đêm đầu tiên:** `docs/DECISIONS.md`, mục "Vận hành": job dọn dữ liệu của người đã mất tài khoản nay chạy qua mọi module.
+- **Trước đêm đầu tiên:** `docs/DECISIONS.md`, mục "Vận hành": job dọn dữ liệu của người đã mất tài khoản nay chạy qua mọi module. Từng tách khách thuê thì đọc cả phần nói về khách cũ: đừng xoá hẳn nó.
 - **Địa chỉ nhận tin của hãng vận chuyển phải dán lại** (`GET /shipping/carriers`): đường dẫn giữ nguyên nhưng phần mã cuối khác. Hãng gửi tới địa chỉ cũ nhận `404`.
 - **Bộ nối tới hãng, cổng thanh toán** (module ngoài repo này) phải sửa cùng lúc:
   - `orders`: bỏ `plug_payments`, `plug_shipping`, `plug_discounts`; đưa phần của mình bằng `context.contribute::<dyn Payments>`, `context.provide::<dyn ShippingRates>` (khai `provides` trong `manifest`), `context.provide::<dyn Discounts>`. Bộ nối không tự hỏi gói của khách nữa.

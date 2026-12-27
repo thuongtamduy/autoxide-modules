@@ -85,7 +85,8 @@ async fn khach_giu_ma_tam_nghi() {
         }
         assert_eq!(typo.ours().await, waits(), "tiền của kiện khác vào đơn gõ nhầm mã");
         let kept = rows(&typo.acme).await;
-        assert_eq!(kept, [("waiting".to_owned(), None, None)], "một tin một dòng, còn chờ");
+        let why = Some("shipping.update_undecided".to_owned());
+        assert_eq!(kept, [("waiting".to_owned(), None, why)], "một tin một dòng, còn chờ");
         turn(&typo.app, &typo.north, "active").await;
         pass(&typo.app, Duration::from_mins(20)).await;
         assert_eq!((typo.theirs().await, typo.ours().await), (done(), waits()));
@@ -119,8 +120,8 @@ async fn khach_nghi_han() {
             pass(&typo.app, Duration::from_days(9)).await;
         }
         let kept = rows(&typo.acme).await;
-        let unknown = Some("shipping.tracking_code_unknown".to_owned());
-        assert!(kept.is_empty() || kept == [("refused".to_owned(), None, unknown)], "{kept:?}");
+        let why = Some("shipping.update_undecided".to_owned());
+        assert!(kept.is_empty() || kept == [("refused".to_owned(), None, why)], "{kept:?}");
         assert_eq!(typo.ours().await, waits());
         for _ in 0..13 {
             pass(&typo.app, Duration::from_days(10)).await;

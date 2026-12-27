@@ -389,17 +389,19 @@ pub struct CarrierUpdate {
     /// cash again changes nothing; the same id with another status or sum is another message. Empty or too long: a hash of the content is used.
     pub event_id: String,
     pub tracking_code: String,
-    /// `None`: only the cash is told. [`Waiting`](ParcelStatus::Waiting) and [`Ready`](ParcelStatus::Ready) say nothing and are ignored.
+    /// `None`: only the cash is told. [`Waiting`](ParcelStatus::Waiting), [`Ready`](ParcelStatus::Ready) and [`Cancelled`](ParcelStatus::Cancelled) change
+    /// nothing: cancelling is up to the shop.
     pub status: Option<ParcelStatus>,
     /// When it happened, not when it was sent: the day of a delivery decides its tax rates. Except for a delivery, an update older than what is known
-    /// goes to the journey and changes nothing.
+    /// goes to the journey and changes nothing. A carrier that only tells the day: the end of that day (a time to come counts as now), never its start,
+    /// which may be before the parcel was made. Older than 58 days: a person has to decide.
     pub at: Timestamp,
     /// Why a delivery failed: one of the reasons of `POST /api/v1/shipping/parcels/{id}/status`; anything else becomes `other`.
     pub reason: Option<String>,
     /// Name of a depot or an area, at most 200 characters. Buyers see it, so never a person or a phone number.
     pub place: Option<String>,
     /// The cash taken from the buyer, all of it: the first amount above 0 becomes a payment of the order, another one later waits for a person. 0 counts
-    /// only once the parcel is delivered.
+    /// only once the parcel is delivered. Below 0 or above 999 999 999 999 999: a person is told that the amount cannot be read.
     pub collected_minor: Option<i64>,
 }
 

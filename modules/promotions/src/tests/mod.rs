@@ -32,6 +32,7 @@ mod moves;
 mod notices;
 mod overview;
 mod plan_flips;
+mod plan_lost;
 mod privacy;
 mod programs;
 mod races;

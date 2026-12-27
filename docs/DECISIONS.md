@@ -188,9 +188,13 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
 ## Vận hành
 
 - **Đêm đầu sau khi lên core 0.9.0, dữ liệu của người đã mất tài khoản bị dọn ở MỌI module** (27/12/2026). Job `privacy.forget_gone` (02:00 giờ Việt Nam) hỏi từng module đang giữ dấu của ai (`PersonalData::people`), rồi cho mọi module xoá phần của người không còn tài khoản ở khách nào. Trước đó job chỉ nhìn sổ của
-  `privacy`. Dọn rồi không lấy lại được: tên người lập đơn, lập phiếu kho, viết ghi chú, bình luận, giỏ hàng, hồ sơ khách gắn với tài khoản đó.
+  `privacy`. Dọn rồi không lấy lại được: hồ sơ khách gắn với tài khoản đó; email, số điện thoại, ghi chú trên đơn đã đóng của họ; giỏ hàng; bài gửi form lúc đăng nhập; đăng ký bản tin; bình luận; hồ sơ tác giả kèm ảnh; và tên họ ở chỗ người lập đơn, lập phiếu kho, viết ghi chú. Lịch đăng bài đang chờ mà họ
+  đặt thì bị huỷ, đợt bản tin họ hẹn thì không gửi: đúng như lúc xoá một tài khoản ở chính khách này.
   - **Trước đêm đó, người vận hành phải chắc bảng tài khoản đủ.** Database chính từng khôi phục từ bản sao lưu cũ, hay từng chuyển tài khoản giữa hai hệ thống, thì phải có lại đủ tài khoản TRƯỚC khi job chạy; chưa chắc thì tắt module `privacy` tới khi xong.
   - Khôi phục database về sau cũng vậy: có lại tài khoản trước, rồi mới bật worker.
+  - **Khách đã TÁCH ra dựa vào tài khoản ở khách cũ.** Tách nhánh chỉ mang theo tài khoản có vai trò trong nhánh; tài khoản của người mua ở lại khách cũ, còn hồ sơ và đơn của họ sang khách mới và vẫn mang ID đó. Từ bản này, người mua xoá tài khoản ở khách cũ thì trong một ngày khách mới cũng bỏ hồ sơ và liên hệ trên đơn đã
+    đóng của họ (tên, địa chỉ trên đơn còn, như mọi lần xoá). Đó là hợp đồng của core: người đã xoá tài khoản thì không khách nào còn giữ dữ liệu gắn với tài khoản đó.
+    **Nên ĐỪNG xoá hẳn khách cũ khi khách tách ra từ nó còn bán hàng:** mọi người mua chưa có tài khoản ở khách mới bị coi là đã mất tài khoản, và khách mới mất hồ sơ, liên hệ của họ ngay đêm đó. Muốn dừng khách cũ thì cho tạm nghỉ, đừng xoá (đã ghi `docs/CORE-REQUESTS.md`).
 - **Địa chỉ nhận tin của hãng vận chuyển đổi ở bản này** (27/12/2026): cửa hàng đã dán địa chỉ ở trang của hãng thì lấy lại ở `GET /shipping/carriers` và dán lại (vì sao: Module `shipping`, "Hãng vận chuyển").
 - **Module chỉ nêu ID chắc chắn là tài khoản:** cột do chính module ghi từ người đang gọi. Không nêu ID người ta gõ vào (tài khoản gắn với hồ sơ tác giả), hồ sơ khách không có tài khoản, thư đăng ký nhận tin của người vãng lai, người ký lệnh hạn chế theo luật (giữ làm bằng chứng). Nêu nhầm thì dữ liệu thật bị xoá trong đêm.
   - Đổi lại, người CHỈ có những dấu không được nêu, mà tài khoản nằm ở khách khác, thì không có lượt nào dọn: hồ sơ tác giả gắn với một tài khoản của khách cha ở lại tới khi người quản lý xoá nó (`DELETE /content/authors/{id}`). Người đó xoá tài khoản thì xoá luôn hồ sơ tác giả.
@@ -306,8 +310,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
   với menu `header` riêng của nhánh và chặn cả lượt tách. Tiền tố địa chỉ cũng vậy, và người vận hành không có lệnh xoá dòng trùng.
 - **Lùi migration sau lượt tách đầu tiên:** lùi `m0006` của `engage` là mất sổ khách cũ, HMAC của người đã từ chối rồi xoá dữ liệu không còn khớp: đừng lùi. Lùi
   `m0007` của `engage`, `m0031` của `content` báo lỗi khi hai khách trong một database cùng giữ một dòng chép.
-- `created_by`, người viết bình luận, tài khoản liên kết của tác giả… giữ ID tài khoản của khách cũ; tài khoản đó xoá ở khách cũ thì khách mới (một bên kiểm soát
-  dữ liệu khác) không biết, phải tự xử lý yêu cầu gửi tới mình.
+- `created_by`, người viết bình luận… giữ ID tài khoản của khách cũ. Tài khoản đó xoá ở khách cũ (và không còn ở khách nào) thì lượt dọn mỗi đêm của core cũng dọn ở khách mới: xem mục "Vận hành". Tài khoản liên kết của hồ sơ tác giả thì không (người ta gõ vào, module không nêu): khách mới tự xử lý yêu cầu gửi tới mình.
 - Menu của nhánh trỏ tới một chuyên mục ở nút trên mà không bài nào của nhánh gắn: chuyên mục đó ở lại, website bỏ qua mục menu. Mục trỏ tới hàng hoá (`catalog`) cũng vậy: hàng của
   nhánh đi cùng và giữ ID nên mục vẫn đúng; danh mục, thương hiệu ở nút trên mà hàng của nhánh đang dùng được chép sang với ID cũ nên mục cũng đúng; sản phẩm, bộ sưu tập ở nút trên ở lại
   thì mục khuất, gộp về thì hiện lại. Mục không bị xoá, người sửa menu của khách mới tự bỏ.
@@ -1371,8 +1374,8 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     thì 409 `content.image_not_public` nêu ID các ảnh. Chọn chặn thay vì tự công khai file: công khai một file là chia sẻ
     không hạn, quyền riêng của `files` (`files.share_permanent`) mà người đăng bài có thể không có. Người đăng KHÔNG cần
     quyền trên file. Hỏi `files` trước transaction, so lại trong transaction (ảnh vừa đổi: 412), và chỉ báo lỗi ảnh sau khi
-    đã kiểm quyền trên mục. `public_files` đọc có thể trễ một chút (bản sao đọc): vừa công khai xong mà đăng bị 409 thì gửi
-    lại.
+    đã kiểm quyền trên mục. Hỏi bằng `public_now` (từ core 0.9.0) nên không trễ
+    theo bản sao đọc: vừa công khai xong là đăng được, vừa thôi công khai là bị 409.
   - **Ảnh nhiều cỡ:** cạnh mỗi địa chỉ có một đối tượng `PublicImage` (`og_image`, `featured_image`, `photo`, `image`, `mobile_image`, và ngay trong
     `body_images`; `menus`: `feature.image`): địa chỉ, rộng, cao, `sizes` từ hẹp tới rộng, đủ dựng `srcset`. Giữ các trường `…_url` cũ: chỉ cần `src` thì
     dùng chúng. Không lưu gì: ảnh thu nhỏ dựng xong sau lúc tải lên thì tự có thêm. Rộng / cao là `null` với ảnh tải lên trước core 0.5.0.
@@ -2598,7 +2601,7 @@ Event, cùng transaction: `inventory.stock_changed` (kèm số thứ tự để 
   **Khoá trùng làm lượt gộp bị từ chối:** hàng của đơn nằm hết ở kho nhánh thì lần giữ đi theo nhánh; đơn ở lại mà giữ lại bằng đúng khoá cũ thì hai khách có hai lần giữ cùng khoá. Gỡ: ở khách mà nút bán của lần giữ không còn, nhả nó nếu còn giữ, trả khoá (`POST /holds/{id}/free-key`, tool `free_hold_key`, quyền
   `inventory.manage` ở mọi kho của nó), rồi gộp lại. Hàng nằm ở nhiều nhánh cùng tách thì làm ở từng khách. Chỉ trả khoá khi lượt gộp báo trùng: đơn không tìm ra lần giữ bằng khoá đó nữa, nên phần còn giữ của nó mang về từ khách kia, và hàng hoàn, là việc của người: lần giữ có khoá đã trả thì nhả, trừ, hoàn qua REST, MCP được, dù do module nào lập.
   Hoàn hàng gọi lại qua lượt tách: phiếu hoàn mang khoá có thể đã theo kho sang khách kia, nên lệnh gọi lại ở khách cũ ghi thêm một lần hoàn ở kho của nó. Đừng gọi lại lệnh hoàn cũ sau khi tách.
-  **Giới hạn đã biết:** tài khoản bị xoá ở khách cũ trong lúc nhánh đang là khách riêng thì tên chỉ được bỏ ở dữ liệu khách cũ đang có. Gộp về, dòng sổ và phiếu của nhánh mang lại ID của người đã xoá (chỉ ID, không có tên hay liên hệ). Tài khoản đó cũng có ở khách mới thì xoá ở đó trước khi gộp là sạch.
+  **Giới hạn đã biết:** tài khoản bị xoá ở khách cũ trong lúc nhánh đang là khách riêng thì tên chỉ được bỏ ở dữ liệu khách cũ đang có. Lượt dọn mỗi đêm bỏ nốt ID đó ở nhánh, hay ở khách nhận sau khi gộp về; trong vòng một ngày ID còn ở dòng sổ và phiếu (chỉ ID, không có tên hay liên hệ).
   **Gộp về:** mỗi dòng mang trạng thái của nó về cùng kho, nên phần đã trừ, đã nhả hay còn giữ ở mỗi bên đều đúng, dù một hay cả hai bên đã đổi; tóm tắt của lần giữ được tính lại ngay sau lượt gộp. Hai bên gia hạn khác nhau thì hạn xa nhất thắng. Trước đây trạng thái nằm ở lần
   giữ và bản của khách nhận thắng cả cụm, nên phần kho bên kia đã trừ vẫn bị coi là đang giữ. Không dùng hook gộp của core: móc sửa dòng có ở cả hai bên lúc gộp (`RelocationCheck`) chưa thuộc phần ổn định, và để dòng tự mang trạng thái thì không cần tới nó.
   Database đã tách, gộp bằng bản trước: migration `m0002_hold_parts` lấy trạng thái từng dòng từ SỔ KHO (sổ đi theo kho nên luôn đúng), lượt đối soát ghi lại phần tóm tắt. Dừng hết máy chủ bản cũ trước khi nâng qua migration này: lần giữ do bản cũ trừ hay nhả sau đó vẫn đọc ra là đang giữ. Đang có nhánh tách dở thì gộp về trước khi nâng: tổng số đã giữ của lần giữ cũ lấy từ các dòng đang thấy, nên không biết phần ở khách kia.
@@ -2900,7 +2903,7 @@ Do phiên thiết kế `shipping` chốt 26/12/2026 (phần 1). Việc để l�
 | Cách giao, vùng giao, bảng phí, nơi gửi hàng, kiện hàng và hành trình của nó, nói chuyện với hãng vận chuyển, ghi nhận tiền thu hộ và chỗ lệch với hãng | Đơn, địa chỉ người nhận, thuế, khoản tiền của đơn: `orders`. Trừ kho, nhập lại: `inventory`, do `orders` gọi. Bộ nối tới từng hãng, tài khoản và khoá ở hãng: module bộ nối, ngoài repo này. Tiền hãng chuyển về, phí trả hãng: `finance` |
 
 - **Trung lập với hãng.** Repo này không có bộ nối nào, chỉ có hợp đồng `shipping::api::Carrier`. Bộ nối là một module khởi động TRƯỚC `shipping`, góp phần của nó bằng `contribute::<dyn shipping::api::Carrier>` (27/12/2026, thay `plug_carrier`): địa chỉ nhận tin phải khai lúc khởi động. Gói của khách không có bộ nối thì hãng đó không hiện, không chọn mới được, không có giá; kiện đã đặt vẫn nghe tin, huỷ, in nhãn được. Đăng ký sau `shipping` thì bộ nối không được dùng và có một dòng log lỗi. Chưa có bộ nối nào thì "tự giao" (`own`) và "nhận tại cửa hàng" (`pickup`) chạy trọn vẹn; mã vận đơn gõ tay, trạng thái bấm tay hay nhập bằng file.
-- **Kiện không giữ tên, số điện thoại, địa chỉ người nhận.** Lúc đặt vận đơn thì hỏi `orders` rồi gửi thẳng cho hãng. Vì vậy xoá, hết hạn dữ liệu của người mua chỉ phải làm ở một chỗ. Kiện giữ mã tỉnh, xã để thống kê.
+- **Kiện không giữ tên, số điện thoại, địa chỉ người nhận.** Lúc đặt vận đơn thì hỏi `orders` rồi gửi thẳng cho hãng. Vì vậy xoá, hết hạn dữ liệu của người mua chỉ phải làm ở một chỗ; ngoại lệ duy nhất là nhãn giữ để in lại, tự xoá sau 3 ngày. Kiện giữ mã tỉnh, xã để thống kê.
 - **Một chiều:** `shipping` gọi `orders`; `orders` chỉ biết trait `ShippingRates`. `shipping` nghe event của `orders` để theo kịp khi người ta bấm ở màn hình đơn.
 
 ### Cách giao và phí
@@ -2963,10 +2966,11 @@ Do phiên thiết kế `shipping` chốt 26/12/2026 (phần 1). Việc để l�
 - **Tin ghi lại trước rồi mới làm theo** (`shipping_update`): mỗi tin một dòng theo mã tin của hãng + mã vận đơn + nội dung (trạng thái, số tiền), nên gửi lại không làm hai lần. Tin về mã chưa ai biết (hãng báo trước cả câu trả lời đặt) chờ ba ngày rồi bị bỏ, có lý do; gõ mã sau đó rồi nhờ hãng gửi lại thì tin được làm. Giữ 60 ngày. Bộ nối đưa tin thiếu mã tin (hay mã quá dài) thì lấy nội dung làm mã; thiếu mã vận đơn thì tin không nói về kiện nào, bỏ và ghi log.
 - **Gói của khách không có bộ nối thì không chọn MỚI hãng đó được** (`shipping.carrier_not_available`), kể cả khi nhân viên nêu thẳng cách giao. Đơn mà người mua đã chọn hãng đó lúc còn dùng được thì vẫn gửi: họ đã trả phí theo cách đó, và kiện đã đặt thì vẫn phải theo dõi, in nhãn, huỷ được.
 - Hãng báo "đã về", "mất": đơn chưa đóng, chờ người xem hàng và nói còn bán lại được không. Hãng báo "đã huỷ", "chờ lấy": không làm gì, vì huỷ kiện là lệnh của cửa hàng.
-- **Nhãn** hỏi hãng một lần rồi giữ 3 ngày ở `files` (`RecordFiles::store`, bản ghi `shipping.parcel:<id>`; 27/12/2026), để in lại được khi hãng không trả lời; `?again=true` thì hỏi lại hãng. Có quyền riêng (`shipping.labels.read`), và mỗi lần đọc đều vào nhật ký đọc dữ liệu cá nhân.
+- **Nhãn** hỏi hãng một lần rồi giữ 3 ngày ở `files`, tới khi hàng đi (`RecordFiles::store`, bản ghi `shipping.parcel:<id>`; 27/12/2026), để in lại được khi hãng không trả lời; `?again=true` thì hỏi lại hãng. Có quyền riêng (`shipping.labels.read`), và mỗi lần đọc đều vào nhật ký đọc dữ liệu cá nhân.
   - **Nhãn là dữ liệu cá nhân của NGƯỜI MUA**, nên file không ghi tên nhân viên bấm in (`uploaded_by`): nếu ghi thì nó nằm trong file của họ và trong bản xuất dữ liệu của họ. Ngoài module này chỉ người có `files.manage` thấy file. Hết 3 ngày thì không đưa ra nữa, và job của core xoá hẳn trong vòng một giờ.
   - Giữ không được (`files` tắt, hết chỗ, không nhận loại file đó, chưa quét xong virus, kho file không trả lời trong 5 giây) thì nhãn vẫn tới tay người bấm, lần sau hỏi lại hãng. Gói không có `files` thì vẫn giữ được: đó là file của `shipping`, không phải của người dùng.
-  - **Bản giữ chỉ đúng với địa chỉ và số tiền thu hộ lúc in.** Đơn đang khác với điều hãng cầm thì lần nào cũng hỏi hãng (người làm có thể vừa sửa ở trang của hãng), và báo hãng đã có địa chỉ hay số tiền mới thì bản cũ không được đưa ra nữa: dán nhãn cũ là hàng tới nhầm nhà, hay thu nhầm tiền.
+  - **Bản giữ chỉ đúng với địa chỉ và số tiền thu hộ lúc in.** Đơn đang khác với điều hãng cầm thì lần nào cũng hỏi hãng và không giữ câu trả lời (người làm có thể vừa sửa ở trang của hãng), và báo hãng đã có địa chỉ hay số tiền mới thì bản cũ không được đưa ra nữa: dán nhãn cũ là hàng tới nhầm nhà, hay thu nhầm tiền.
+  - **Hàng đã đi thì không đưa bản giữ ra nữa**, vì người mua có thể đã đòi xoá dữ liệu. File còn lại tự xoá trong 3 ngày kể từ lúc in, chỉ người có `files.manage` thấy.
   - Sau khi tách, bản đang giữ đi theo kiện: khách mới in lại được dù vận đơn là của tài khoản cũ.
 
 ### Thu hộ
@@ -3013,6 +3017,10 @@ ID nhân viên: xuất cho họ, bỏ khi tài khoản bị xoá. Ghi chú có t
 - **Một tin của hãng làm ở đúng một kiện.** Chưa ai làm thì tin chỉ theo MÃ, không thuộc kiện nào, và ở khách đã nhận nó (tách nhánh không mang nó đi): sửa mã, huỷ kiện, tách hay gộp thì lượt sau tìm lại từ đầu. Bắt tay làm thì nó gắn vào kiện trong chính transaction ghi điều đầu tiên, và từ đó làm nốt ở kiện ấy dù mã có sửa. Cùng hãng, mã tin, mã vận đơn và nội dung (trạng thái, số tiền) là cùng một tin, dù tới qua địa chỉ nào; trừ khi mã do hãng trả cho hai tài khoản khác nhau. Nói khác thì là tin khác: hai tài khoản trùng số, hay hãng sửa lại điều đã báo. Trước khi tìm kiện thì hỏi mọi khách xem tin đã có kiện nào nhận chưa; khách không trả lời trong 4 giây, tạm nghỉ hay hỏng là khách CHƯA trả lời.
   - **Chưa hỏi đủ mọi khách thì chỉ kiện có mã DO HÃNG TRẢ mới nghe tin ngay.** Kiện có mã người gõ thì tin chờ (tối đa 60 ngày), và người vẫn ghi trạng thái, tiền bằng tay được. Tin từng đưa sang khách khác, hay kể chuyện xảy ra trước lúc kiện được lập (mã được hãng cấp lại), thì mã nào cũng chờ. Đổi lại: một nhánh vừa tách mà tạm nghỉ thì tin về mã gõ tay của khách cũ tới chậm; vì tiền ghi nhầm đơn khó gỡ hơn tin tới chậm.
   - Nhánh đã tách đi quá 180 ngày thì không phải chờ nó nữa: kiện đặt trước lúc tách đã xong từ lâu.
+  - **Tin đang chờ nói vì sao** (27/12/2026): `shipping.update_undecided` (chưa hỏi đủ, hay hai tài khoản có cùng mã, kể cả mã gõ tay, sau khi gộp), `shipping.update_handed_over` (từng đưa sang khách khác). Hết 60 ngày thì bị bỏ, lý do còn nguyên.
+  - **Tin kể chuyện cũ hơn 58 ngày thì không tự làm** (`shipping.update_too_old`): sổ tin giữ 60 ngày, nên cũ hơn thế thì không còn biết tin đã làm chưa, mà làm lần nữa là ghi tiền hai lần. Người so với hãng rồi ghi tay.
+  - **Số tiền không có thật** (âm, quá lớn): phần trạng thái của tin vẫn làm, tin mang `shipping.update_amount_unreadable` để người hỏi hãng.
+  - Khách vừa để hết 4 giây thì một phút sau mới hỏi lại, để một nhánh treo không ăn hết giờ của lượt job. Core theo dấu tối đa 32 khách từ một khách: tách ra nhiều hơn thế thì kiện ở nhánh thứ 33 trở đi không nghe được tin gửi tới địa chỉ cũ, người ghi tay.
   Tin chỉ nói được về những tài khoản mà chữ ký nắm LÚC nhận, đi qua bao nhiêu khách cũng vậy.
 - **Vì vậy phải xử lý hết `to_book` trước khi tách:** vận đơn đặt bằng tài khoản cũ mà chưa kịp biết mã thì tin của nó nằm ở khách CŨ (`GET /shipping/updates?state=waiting`), và người ghi trạng thái, tiền ở kiện bằng tay.
 - **Tin đang chờ lúc gộp** chỉ nói được về tài khoản đã gửi nó: chữ ký của nó kiểm bằng khoá cũ.
@@ -3033,7 +3041,7 @@ ID nhân viên: xuất cho họ, bỏ khi tài khoản bị xoá. Ghi chú có t
 | Luật 48/2024/QH15 Điều 7 khoản 2; NĐ 254/2026/NĐ-CP Điều 9 khoản 1 (01/7/2026) [G] | Phí thu thêm thuộc giá tính thuế; hoá đơn lúc giao | Phí đã gồm thuế; ngày giao thật chốt thuế |
 | NĐ 52/2024/NĐ-CP Điều 3 khoản 17, Điều 8 khoản 7, Điều 22 [G] | Thu hộ là dịch vụ trung gian phải có phép | Chỉ ghi nhận số hãng báo (suy luận: phần mềm ghi sổ không phải là thu hộ) |
 | Luật TMĐT Điều 34 khoản 5, 6 [G] | Hãng được thu hộ, phải cấp hành trình | Hành trình, tiền thu hộ của kiện |
-| Luật 91/2025/QH15 Điều 17, 19; NĐ 356/2025/NĐ-CP Điều 7 (01/01/2026) [G] | Chuyển dữ liệu cho bên giao hàng: thoả thuận, đúng mục đích | Chỉ gửi hãng lúc đặt vận đơn, không giữ bản nào. Thoả thuận với hãng là việc của cửa hàng |
+| Luật 91/2025/QH15 Điều 17, 19; NĐ 356/2025/NĐ-CP Điều 7 (01/01/2026) [G] | Chuyển dữ liệu cho bên giao hàng: thoả thuận, đúng mục đích | Chỉ gửi hãng lúc đặt vận đơn; bản duy nhất giữ lại là nhãn để in, 3 ngày, không đưa ra nữa khi hàng đã đi. Thoả thuận với hãng là việc của cửa hàng |
 | Luật Bưu chính 49/2010/QH12 Điều 7, 12, 25, 26 [C]; NĐ 47/2011/NĐ-CP Điều 15a (sửa bởi NĐ 25/2022/NĐ-CP) [G]; NĐ 174/2026/NĐ-CP Điều 11 [G] | Hàng cấm gửi; khai đúng nội dung bưu gửi; tự giao hàng của mình không phải xin phép (suy luận) | Gửi hãng tên, SKU, số lượng từng món; hàng cấm bán đã chặn ở `catalog` |
 | NĐ 444/2026/NĐ-CP Điều 63, 65 (01/02/2027) [G] | Mức phạt cho các dòng trên | Các dòng trên cửa hàng không tắt được |
 

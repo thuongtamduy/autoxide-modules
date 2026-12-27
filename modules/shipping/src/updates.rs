@@ -30,6 +30,12 @@ const UNKNOWN_DAYS: i64 = 3;
 pub(crate) const UNKNOWN: &str = "shipping.tracking_code_unknown";
 /// Mã `problem` của một tin mà trước đây đã đưa sang khách khác, đang chờ hay đã thôi chờ: chỉ làm khi mọi khách trả lời là chưa ai làm nó.
 const HANDED_OVER: &str = "shipping.update_handed_over";
+/// Chưa biết chắc tin nói về kiện nào: có khách chưa trả lời, hay hai tài khoản có cùng mã. Ghi ngay khi bắt đầu chờ, để người xem thấy.
+const UNDECIDED: &str = "shipping.update_undecided";
+/// Tin kể chuyện cũ hơn sổ tin: không còn biết nó đã làm chưa, nên người xem phải quyết.
+const TOO_OLD: &str = "shipping.update_too_old";
+/// Hãng báo một số tiền không có thật (âm, quá lớn): phần còn lại của tin vẫn làm, còn tiền thì người phải hỏi hãng.
+const AMOUNT_UNREADABLE: &str = "shipping.update_amount_unreadable";
 
 /// Kiện nào mang mã của một tin. Xét lần lượt ([`Wanted::ALL`]) và ở MỌI khách trước khi sang mức sau, nên mã thật luôn thắng mã gõ nhầm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,7 +128,7 @@ impl ShippingService {
         }
         // Sau khi gộp, hai tài khoản của khách này có thể trùng số ở hãng, mà tin không nói nó của tài khoản nào: thà để người xem còn hơn ghi tiền vào đơn của người khác.
         let one = rows.first().map(|row| row.booked_in);
-        if wanted == Wanted::Given && rows.iter().any(|row| Some(row.booked_in) != one) {
+        if rows.iter().any(|row| Some(row.booked_in) != one) {
             return Err(Error::internal("two accounts at a carrier have the same tracking code"));
         }
         let of = |home: &Uuid| {
@@ -237,8 +243,14 @@ impl ShippingService {
         let who = Who::recorded(row.created_by, &row.created_by_kind);
         let answer = self.follow_update(tenant, &who, &parcel, &row).await;
         let (state, problem) = match answer {
-            Ok(Outcome::Late) => (update_state::LATE, None),
-            Ok(_) => (update_state::APPLIED, None),
+            // Tin chỉ báo tiền mà số tiền không đọc được thì chưa làm được gì cả.
+            Ok(_) if unreadable(&row) && row.status.is_none() => {
+                (update_state::REFUSED, row.problem.clone())
+            }
+            Ok(Outcome::Late) => {
+                (update_state::LATE, row.problem.clone().filter(|_| unreadable(&row)))
+            }
+            Ok(_) => (update_state::APPLIED, row.problem.clone().filter(|_| unreadable(&row))),
             // Kiện vừa theo nhánh của nó sang khách khác: tin còn nguyên, lượt sau đưa nó theo.
             Err(error) if row.parcel_id.is_none() && error.code() == parcel_not_found().code() => {
                 return Err(error);
@@ -269,20 +281,33 @@ impl ShippingService {
         let voice = Voice { carrier: &row.source, homes };
         let said = &said_again(&row);
         let handed = row.problem.as_deref() == Some(HANDED_OVER);
-        let days = match self.spread(voice, said, handed).await? {
+        let (days, why) = match self.spread(voice, said, handed).await? {
             // Kiện là của chính dòng này thì nó tự đóng khi làm được.
             Spread::Done(done) if done == id => return Ok(()),
             // Sang dòng khác (ở khách kia, hay của tài khoản kia) thì dòng này xong.
             Spread::Done(_) => {
                 return self.close_update(tenant, &row, None, update_state::APPLIED, None).await;
             }
-            Spread::Waits => UPDATE_DAYS,
-            Spread::Nowhere => UNKNOWN_DAYS,
+            Spread::Old => (0, TOO_OLD),
+            Spread::Waits => (UPDATE_DAYS, UNDECIDED),
+            Spread::Nowhere => (UNKNOWN_DAYS, UNKNOWN),
         };
-        if row.created_at < Timestamp::now() - Duration::from_days(days) {
-            // Bỏ rồi vẫn phải nhớ là từng đưa sang khách khác: hãng gửi lại thì luật "chờ đủ mọi khách" còn nguyên.
-            let problem = if handed { HANDED_OVER } else { UNKNOWN };
-            self.close_update(tenant, &row, None, update_state::REFUSED, Some(problem)).await?;
+        // Bỏ rồi vẫn phải nhớ là từng đưa sang khách khác: hãng gửi lại thì luật "chờ đủ mọi khách" còn nguyên. Tin quá cũ thì gửi lại vẫn là quá cũ, không cần nhớ.
+        let why = if handed && why != TOO_OLD { HANDED_OVER } else { why };
+        if days == 0 || row.created_at < Timestamp::now() - Duration::from_days(days) {
+            return self.close_update(tenant, &row, None, update_state::REFUSED, Some(why)).await;
+        }
+        if why == UNDECIDED && row.problem.is_none() {
+            let work = move || async move {
+                let transaction = tenant.db().begin_write().await?;
+                let update = transaction.update::<Update>();
+                let update = update.set(Update::PROBLEM, Some(why.to_owned()));
+                let update = update.filter(Update::ID.eq(id)).filter(Update::PROBLEM.is_null());
+                let waiting = Update::STATE.eq(update_state::WAITING.to_owned());
+                update.filter(waiting).exec().await?;
+                transaction.commit().await
+            };
+            tenant.db().write_with_retry(work).await?;
         }
         Ok(())
     }
@@ -454,7 +479,8 @@ pub(crate) async fn note(
         restock: None,
         note: None,
         state: update_state::WAITING.to_owned(),
-        problem: None,
+        problem: (said.collected_minor.is_some() && collected(said).is_none())
+            .then(|| AMOUNT_UNREADABLE.to_owned()),
         created_by: None,
         created_by_kind: CARRIER.to_owned(),
         created_at: now,
@@ -494,6 +520,7 @@ pub(crate) async fn note(
         // từ lần nhắc này. Từng đưa đi thì phải nhớ: khách đã nhận nó có thể đang không trả lời được, và làm lần nữa ở đây là ghi tiền hai lần.
         let problem = (rank == Rank::Forwarded || known.problem.as_deref() == Some(HANDED_OVER))
             .then(|| HANDED_OVER.to_owned());
+        let problem = problem.or(row.problem);
         update = update
             .set(Update::CREATED_AT, now)
             .set(Update::STATE, update_state::WAITING.to_owned())
@@ -529,6 +556,15 @@ fn rank(row: &Update) -> Rank {
 /// Số tiền hãng báo, nếu là một số có thật.
 fn collected(said: &CarrierUpdate) -> Option<i64> {
     said.collected_minor.filter(|sum| (0..=AMOUNT_MAX).contains(sum))
+}
+
+fn unreadable(row: &Update) -> bool {
+    row.problem.as_deref() == Some(AMOUNT_UNREADABLE)
+}
+
+/// Tin kể chuyện cũ hơn sổ tin (trừ đi vài ngày cho giờ của hãng lệch): nó có thể đã làm rồi mà dòng của nó đã dọn. Dòng dọn sau [`UPDATE_DAYS`] kể từ lúc làm, mà không tin nào được làm trước khi chuyện của nó xảy ra, nên tin mới hơn mốc này thì dòng chắc chắn còn.
+pub(crate) fn forgotten(said: &CarrierUpdate) -> bool {
+    said.at < Timestamp::now() - Duration::from_days(UPDATE_DAYS - 2)
 }
 
 /// Dòng `row` nói đúng điều `said` nói. Cùng số mà nói khác thì là một tin khác: của tài khoản khác trùng số, hay hãng sửa lại điều đã báo.
@@ -579,7 +615,8 @@ fn said_again(row: &Update) -> CarrierUpdate {
     said.status = row.status.as_deref().and_then(Status::parse);
     said.reason.clone_from(&row.reason);
     said.place.clone_from(&row.place);
-    said.collected_minor = row.collected_minor;
+    // Số không đọc được vẫn là số không đọc được khi tin sang khách khác.
+    said.collected_minor = if unreadable(row) { Some(-1) } else { row.collected_minor };
     said
 }
 

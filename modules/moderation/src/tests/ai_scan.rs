@@ -82,9 +82,14 @@ impl Provider for Robot {
 }
 
 /// `files` giả: mở được đúng các file đã đặt, dưới đúng khoá liên kết. Phần thứ hai: ID những file chưa ai công khai. Phần thứ ba: file mà
-/// chủ nó thôi công khai đúng lúc nó được đọc.
+/// chủ nó thôi công khai đúng lúc nó được đọc. Phần thứ tư: từng lần hỏi "còn công khai không" sắp tới có hỏng không.
 #[derive(Default)]
-pub(crate) struct Drawer(pub Mutex<Vec<Sheet>>, pub Mutex<Vec<Uuid>>, pub Mutex<Option<Uuid>>);
+pub(crate) struct Drawer(
+    pub Mutex<Vec<Sheet>>,
+    pub Mutex<Vec<Uuid>>,
+    pub Mutex<Option<Uuid>>,
+    pub Mutex<Vec<bool>>,
+);
 
 /// Khoá liên kết, ID file, kiểu nội dung, nội dung.
 type Sheet = (String, Uuid, &'static str, Vec<u8>);
@@ -169,6 +174,10 @@ impl Files for Drawer {
     }
 
     async fn public_now(&self, _: &TenantContext, ids: &[Uuid]) -> Result<HashSet<Uuid>, Error> {
+        let mut fails = self.3.lock().unwrap();
+        if !fails.is_empty() && fails.remove(0) {
+            return Err(Error::unavailable("files.away", "The file store is away."));
+        }
         let private = self.1.lock().unwrap();
         Ok(ids.iter().copied().filter(|id| !private.contains(id)).collect())
     }

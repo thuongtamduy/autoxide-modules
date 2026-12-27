@@ -10,7 +10,7 @@ use autoxide_address::api::AdministrativeUnits;
 use autoxide_address::api::testing::FakeAdministrativeUnits;
 use autoxide_auth::api::{Accounts, NewAccount};
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::tenancy::{TenantContext, root_of};
+use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, root_of};
 use autoxide_kernel::time::Duration;
 use autoxide_kernel::unstable::db::SqlQueries as _;
 use autoxide_testkit::http::Method;
@@ -437,4 +437,112 @@ async fn khach_con_chung_database() {
 #[tokio::test]
 async fn khach_con_database_rieng() {
     TestDatabase::run(async |test| check(test, true).await).await.unwrap();
+}
+
+async fn raw(app: &TestApp, who: &str, method: &str, uri: &str, body: Value) -> (u16, Value) {
+    let method = Method::from_name(method).unwrap();
+    let mut request = app.request(method, &format!("/api/v1{uri}")).token(who);
+    request = request.header("if-match", "*");
+    if !body.is_null() {
+        request = request.json(body);
+    }
+    let answer = request.send().await.unwrap();
+    let json = if answer.body().is_empty() { Value::Null } else { answer.json() };
+    (answer.status_code().as_u16(), json)
+}
+
+/// Nhánh đã tách thành khách riêng, tài khoản của người mua ở lại khách cũ. Người đó xoá tài khoản ở khách cũ thì khách mới cũng dọn, như ghi ở `docs/DECISIONS.md`, mục "Vận hành"; chưa xoá thì không mất gì.
+#[tokio::test]
+async fn nguoi_mua_xoa_tai_khoan_o_khach_cu_sau_khi_tach() {
+    TestDatabase::run(async |test| {
+        let mails = std::env::temp_dir().join(format!("axm-split-{}", Uuid::now_v7()));
+        let all = |id: u128| Principal::with_all_permissions(Uuid::from_u128(id));
+        let app = TestApp::builder(test)
+            .setting("AUTOXIDE_MAIL_FILE_DIR", &mails.display().to_string())
+            .setting("AUTOXIDE_HTTP_PUBLIC_URL", "https://api.example.com")
+            .setting("AUTOXIDE_SECRET_KEY", "khoa-chi-dung-trong-test-0123456789-abcdef")
+            .setting("APP_CATALOG_LAW_PACK", "none")
+            .tenant("acme")
+            .placement("spare")
+            .principal_in("acme", "boss", all(0xd90))
+            .module(autoxide_mail::module())
+            .module(autoxide_auth::module())
+            .module(autoxide_privacy::module())
+            .module(content::module())
+            .module(catalog::module())
+            .provide::<dyn AdministrativeUnits>(Arc::new(FakeAdministrativeUnits::sample()))
+            .module(customers::module())
+            .module(inventory::module())
+            .module(orders::module())
+            .build()
+            .await
+            .unwrap();
+        let acme = app.tenant("acme").await.unwrap();
+        let north = OrgId::from_uuid(Uuid::now_v7());
+        let write = autoxide_testkit::all_tenants(acme.database()).begin_write().await.unwrap();
+        let root = OrgTree::insert_root(&write, acme.id()).await.unwrap();
+        OrgTree::insert(&write, acme.id(), north, root, 8).await.unwrap();
+        write.commit().await.unwrap();
+        let north = north.as_uuid();
+
+        let accounts = app.api::<dyn Accounts>().unwrap();
+        let account = NewAccount::new("mua@example.com".to_owned(), "Lan Example");
+        let buyer = accounts.create(&acme, account).await.unwrap().id;
+        app.users().set("mua", Principal::with_all_permissions(buyer).in_tenant(acme.id()));
+
+        let goods = json!({"kind": "physical", "org_id": north, "tax_category": "vat.standard_reducible",
+            "translations": [{"locale": "vi", "name": "Chảo", "unit": "cái"}],
+            "variants": [{"sku": "CHAO", "price": {"amount_minor": 100_000}}]});
+        let goods = call(&app, "boss", "POST", "/catalog/products", goods).await;
+        let variant = id(&goods["variants"][0]);
+        call(&app, "boss", "POST", &format!("/catalog/products/{}/put-on-sale", id(&goods)), Value::Null).await;
+        let house = json!({"code": "A", "name": "Kho", "org_id": north});
+        let house = id(&call(&app, "boss", "POST", "/inventory/warehouses", house).await);
+        let stock = json!({"warehouse_id": house, "kind": "receipt", "reason": "purchase", "lines": [{"variant_id": variant, "quantity": 9}]});
+        call(&app, "boss", "POST", "/inventory/movements", stock).await;
+
+        // Người mua tự lập hồ sơ; hồ sơ của nhánh nhận tài khoản đó (gộp hai hồ sơ của cùng một người).
+        let me = json!({"name": "Lan Example", "phone": "0912345679", "email": "mua@example.com"});
+        let own = id(&call(&app, "mua", "PATCH", "/customers/me", me).await);
+        let card = json!({"name": "Lan Example", "org_id": north});
+        let card = id(&call(&app, "boss", "POST", "/customers", card).await);
+        let merge = json!({"source_id": own, "source_version": "*", "account_verified": true});
+        call(&app, "boss", "POST", &format!("/customers/{card}/merge"), merge).await;
+        let seen = call(&app, "boss", "GET", &format!("/customers/{card}"), Value::Null).await;
+        assert_eq!(seen["user_id"], json!(buyer));
+
+        let split = app.split_tenant("acme", OrgId::from_uuid(north), "acme-north", "spare").await.unwrap();
+        app.users().set("north", all(0xd91).in_tenant(split.id()));
+        // Đơn này ký với công ty MỚI, sau khi tách.
+        let sell = async |key: &str| {
+            let order = json!({"key": key, "org_id": north, "customer_id": card, "name": "Lan Example", "phone": "0912345679",
+                "address": {"province_code": "01", "commune_code": "00004", "line": "1"}, "shipping_fee_minor": 0,
+                "lines": [{"variant_id": variant, "quantity": 1}], "payment_method": "cod"});
+            let order = id(&call(&app, "north", "POST", "/orders", order).await);
+            for step in ["confirm", "ship", "deliver"] {
+                call(&app, "north", "POST", &format!("/orders/{order}/{step}"), json!({})).await;
+            }
+            order
+        };
+        let order = sell("1").await;
+        two_days_later(&app).await;
+        let before = call(&app, "north", "GET", &format!("/orders/{order}"), Value::Null).await;
+        let (known, _) = raw(&app, "north", "GET", &format!("/customers/{card}"), Value::Null).await;
+        assert_eq!(known, 200);
+
+        assert_eq!(before["buyer"]["email"], "mua@example.com");
+        // Người đó xoá tài khoản ở công ty CŨ.
+        call(&app, "boss", "DELETE", &format!("/auth/users/{buyer}"), Value::Null).await;
+        two_days_later(&app).await;
+        let after = call(&app, "north", "GET", &format!("/orders/{order}"), Value::Null).await;
+        let (known, _) =
+            raw(&app, "north", "GET", &format!("/customers/{card}"), Value::Null).await;
+        assert_eq!(known, 404, "hồ sơ khách");
+        let left = &after["buyer"];
+        assert_eq!((&left["email"], &left["phone"]), (&Value::Null, &Value::Null), "{left}");
+        // Đơn vẫn còn, với tên trên chứng từ.
+        assert_eq!(left["name"], before["buyer"]["name"]);
+    })
+    .await
+    .unwrap();
 }

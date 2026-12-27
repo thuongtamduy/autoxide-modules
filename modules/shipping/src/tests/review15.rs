@@ -525,7 +525,7 @@ async fn khong_nhanh_nao_dung() {
     TestDatabase::run(async |test| nhanh_dung(test, None, true).await).await.unwrap();
 }
 
-/// Sau khi gộp, hai kiện gõ cùng mã bằng hai tài khoản; cùng một tin tới cả địa chỉ cũ lẫn mới, nhiều bản cùng lúc, cùng job. Mỗi tin một dòng, một chặng.
+/// Sau khi gộp, cùng một tin (hai kiện cùng mã ở hai tài khoản thì để người xem: `review19.rs`) tới cả địa chỉ cũ lẫn mới, nhiều bản cùng lúc, cùng job. Mỗi tin một dòng, một chặng.
 #[tokio::test]
 async fn dong_thoi_hai_dia_chi() {
     TestDatabase::run(async |test| {
@@ -537,7 +537,7 @@ async fn dong_thoi_hai_dia_chi() {
         app.merge_tenant("acme", "big", top.a).await.unwrap();
         drain(&app).await;
         let new = hook_of(&app, "big").await;
-        let (two, _) = packed(&app, "big", &b, Some("X1")).await;
+        let (two, _) = packed(&app, "big", &b, Some("X2")).await;
         let signer = big.id();
         for turn in 0..6 {
             let when = format!("2026-12-20T03:0{turn}:00Z");
@@ -564,8 +564,7 @@ async fn dong_thoi_hai_dia_chi() {
         places.sort();
         assert_eq!(places, ["m0", "m1", "m2", "m3", "m4", "m5"]);
         assert_eq!(rows(&big).await.len(), 6, "{:?}", rows(&big).await);
-        let sums = paid(&app, "big", &one).await + paid(&app, "big", &two).await;
-        assert!(sums == 1_000 || sums == 2_000, "{sums}");
+        assert_eq!((paid(&app, "big", &one).await, paid(&app, "big", &two).await), (1_000, 0));
     })
     .await
     .unwrap();

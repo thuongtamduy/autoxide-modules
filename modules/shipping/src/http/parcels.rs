@@ -348,7 +348,7 @@ async fn list_parcels(
     responses(
         (status = 201, description = "The parcel.", body = Data<FullParcelResponse>),
         (status = 404, description = "No such order (`shipping.order_not_found`) or way to deliver (`shipping.service_not_found`).", body = Problem),
-        (status = 409, description = "The order is not accepted yet or already over (`shipping.order_not_ready`), waits for the money of the buyer (`shipping.order_not_paid`), may not be paid in cash (`shipping.cash_not_allowed`), has no goods to send (`shipping.nothing_to_send`), already has another parcel (`shipping.parcel_exists`), the way to deliver the buyer chose is gone (`shipping.service_gone`), or the tracking code is taken (`shipping.tracking_code_taken`).", body = Problem),
+        (status = 409, description = "The order is not accepted yet or already over (`shipping.order_not_ready`), waits for the money of the buyer (`shipping.order_not_paid`), may not be paid in cash (`shipping.cash_not_allowed`), has no goods to send (`shipping.nothing_to_send`), already has another parcel (`shipping.parcel_exists`), the way to deliver the buyer chose is gone (`shipping.service_gone`), the shop cannot use the carrier of the one you chose (`shipping.carrier_not_available`), or the tracking code is taken (`shipping.tracking_code_taken`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]
@@ -603,7 +603,7 @@ pub(crate) struct LabelQuery {
 /// Get the label of a parcel.
 ///
 /// Requires `shipping.labels.read` at the unit that sells: it shows the name, phone number and address of the buyer. The carrier is asked once; the
-/// label is then kept 3 days for printing again, also when the carrier does not answer. Every request is in the log of personal data reads.
+/// label is then kept for 3 days, or until the goods leave, for printing again, also when the carrier does not answer. Every request is in the log of personal data reads.
 #[endpoint(
     get,
     path = "/parcels/{id}/label",

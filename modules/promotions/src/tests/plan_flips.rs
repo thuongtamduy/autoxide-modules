@@ -151,7 +151,7 @@ async fn goi_doi_o_moi_lan_hoi() {
         audit_tenant(&acme).await;
         let read = acme.db().read_latest();
         let live = read.find::<UsedOrder>().filter(UsedOrder::STATUS.ne(use_status::RELEASED.to_owned())).count().await.unwrap();
-        assert_eq!(i64::try_from(kept).unwrap(), i64::try_from(live).unwrap(), "lượt mã kẹt hay thiếu");
+        assert_eq!(i64::from(kept), live, "lượt mã kẹt hay thiếu");
 
         // Người mua: xem rồi đặt đúng tổng đã thấy, gói đổi ở mọi chỗ giữa lúc đó.
         for has in [true, false] {

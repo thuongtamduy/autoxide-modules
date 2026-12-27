@@ -2,7 +2,8 @@
 //!
 //! - Nhãn có tên, số điện thoại, địa chỉ người mua. Nên file thuộc về KIỆN, không về nhân viên bấm in (đó không phải dữ liệu của họ, và không được nằm trong file của họ); tự xoá sau [`KEEP`]; ngoài module này chỉ
 //!   người có quyền `files.manage` thấy nó; mỗi lần đọc qua đây vẫn vào nhật ký đọc dữ liệu cá nhân.
-//! - Nhãn chỉ đúng với vận đơn, địa chỉ và số tiền thu hộ lúc in: tên file mang cả ba, nên nhân viên báo hãng đã có địa chỉ hay số tiền mới thì bản cũ không được đưa ra nữa. Kiện còn lệch với hãng thì hỏi hãng mỗi lần.
+//! - Nhãn chỉ đúng với vận đơn, địa chỉ và số tiền thu hộ lúc in: tên file mang cả ba, nên nhân viên báo hãng đã có địa chỉ hay số tiền mới thì bản cũ không được đưa ra nữa.
+//! - Chỉ giữ, và chỉ đưa bản giữ, khi hàng CHƯA đi và đơn khớp với điều hãng cầm ([`steady`]). Đang lệch thì nhãn nói gì không biết được; hàng đi rồi thì người mua có thể đã đòi xoá dữ liệu.
 //! - `files` tắt, không có trong gói, hết chỗ, không nhận loại file đó, hay chưa quét xong virus: vẫn đưa nhãn của hãng như thường, chỉ là không giữ được.
 
 use autoxide_files::api::{Attachments, FileInfo, NewFile, RecordFiles, RecordKey};
@@ -17,12 +18,13 @@ use futures_util::TryStreamExt as _;
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::api::CarrierLabel;
+use crate::api::{CarrierLabel, ParcelStatus as Status};
 use crate::bookings::{by_hand, reference, within};
 use crate::entity::{Parcel, booking};
 use crate::errors::{carrier_silent, is_refusal, parcel_not_found};
 use crate::permissions::SHIPPING_LABELS;
 use crate::service::{ShippingService, UNIT};
+use crate::steps::status_of;
 
 /// Đủ để in lại trong lúc hàng còn ở cửa hàng; sau đó hỏi hãng.
 const KEEP: Duration = Duration::from_days(LABEL_DAYS as i64);
@@ -54,10 +56,11 @@ fn booking_name(parcel: &Parcel) -> String {
     format!("label-{name}")
 }
 
-/// Hãng đang cầm địa chỉ hay số tiền khác với đơn: người làm có thể vừa sửa ở trang của hãng mà chưa báo ở đây.
-fn differs(parcel: &Parcel) -> bool {
-    parcel.address_at != parcel.asked_address_at
-        || parcel.asked_minor.is_some_and(|asked| asked != parcel.cash_minor)
+/// Hàng còn ở cửa hàng, và hãng cầm đúng địa chỉ, số tiền của đơn. Đang lệch thì người làm có thể vừa sửa ở trang của hãng mà chưa báo ở đây.
+fn steady(parcel: &Parcel) -> bool {
+    matches!(status_of(parcel), Status::Waiting | Status::Ready)
+        && parcel.address_at == parcel.asked_address_at
+        && parcel.asked_minor.is_none_or(|asked| asked == parcel.cash_minor)
 }
 
 /// Đọc, ghi kho file mà treo thì thôi: người đang chờ in vẫn có nhãn của hãng.
@@ -109,6 +112,7 @@ impl LabelFiles {
         parcel: &Parcel,
         label: &CarrierLabel,
         ending: &str,
+        asked: Timestamp,
     ) -> Result<(), Error> {
         let record = RecordKey::new("shipping.parcel", parcel.id)?;
         let name = booking_name(parcel);
@@ -117,7 +121,8 @@ impl LabelFiles {
         content.truncate(16);
         let file = format!("{name}-{content}.{ending}");
         let newest = self.newest(tenant, parcel).await?;
-        if newest.as_ref().is_some_and(|newest| newest.name == file) {
+        // Có bản được giữ sau lúc bắt đầu hỏi thì câu trả lời này tới muộn: có thể là nhãn trước lúc sửa ở trang của hãng.
+        if newest.as_ref().is_some_and(|newest| newest.name == file || newest.created_at >= asked) {
             return Ok(());
         }
         // Khoá gồm bản đang là mới nhất: hai người bấm cùng lúc thì một file, còn hãng quay về nhãn của lần trước nữa thì vẫn là một file mới.
@@ -148,9 +153,9 @@ impl ShippingService {
                 "Only a parcel booked with a connected carrier has a label.",
             ));
         }
-        let kept = match again || differs(&parcel) {
-            true => None,
-            false => in_time(self.labels.kept(tenant, &parcel)).await.unwrap_or_else(|error| {
+        let kept = match !again && steady(&parcel) {
+            false => None,
+            true => in_time(self.labels.kept(tenant, &parcel)).await.unwrap_or_else(|error| {
                 tracing::debug!(code = error.code(), "a kept label cannot be read");
                 None
             }),
@@ -173,6 +178,7 @@ impl ShippingService {
         parcel: &Parcel,
     ) -> Result<CarrierLabel, Error> {
         let carrier = self.carrier_of(tenant, parcel)?;
+        let asked = Timestamp::now();
         let label = within(carrier.label(tenant, reference(parcel))).await.map_err(|error| {
             if is_refusal(&error) {
                 return error;
@@ -183,7 +189,11 @@ impl ShippingService {
         let Some((_, ending)) = kind_of(label.content_type) else {
             return Err(Error::internal("a carrier answered a label of an unknown type"));
         };
-        if let Err(error) = in_time(self.labels.keep(tenant, parcel, &label, ending)).await {
+        if !steady(parcel) {
+            return Ok(label);
+        }
+        let keep = self.labels.keep(tenant, parcel, &label, ending, asked);
+        if let Err(error) = in_time(keep).await {
             tracing::warn!(code = error.code(), "a label is not kept for printing again");
         }
         Ok(label)

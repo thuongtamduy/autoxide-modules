@@ -53,6 +53,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** dùng bản thử nghiệm, chỉ phần này (`DECISIONS.md`, mục Cách làm).
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
+### Xoá hẳn một khách không phải là mọi người ở đó xoá tài khoản
+
+- **Cần gì:** `privacy.forget_gone` phân biệt "người đó xoá tài khoản" với "khách nắm tài khoản bị xoá hẳn". Khách đã tách ra còn giữ dữ liệu của những tài khoản chỉ có ở khách cũ thì: chặn hay cảnh báo lúc xoá khách cũ (nêu số người), hoặc chép tài khoản sang trước, hoặc coi họ là người không còn tài khoản mà không dọn.
+- **Vì sao chung:** module nào khai `PersonalData::people` cũng gặp; tách khách là việc của core. Không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `customers`, `orders`, `engage`, `promotions` (ngay).
+- **Tạm thời trong module:** dặn người vận hành cho khách cũ tạm nghỉ, đừng xoá (`DECISIONS.md`, "Vận hành").
+- **Ngày ghi / báo điều phối:** 27/12/2026
+
 ### Bỏ app thì core bỏ các phần module đã góp
 
 - **Cần gì:** lúc các module dừng (app của test bị bỏ, máy chủ tắt), core bỏ các `SettingGuard`, và mọi phần góp khác nó đang giữ, như đã làm với danh sách bên xử lý dữ liệu; hoặc `TestApp` báo khi bỏ app mà module còn sống.

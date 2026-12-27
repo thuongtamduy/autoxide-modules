@@ -5,6 +5,7 @@
 //! bốn module thật: `server/tests/moderation.rs`.
 
 mod advise;
+mod ai_away;
 mod ai_limits;
 mod ai_scan;
 mod ai_settings;
