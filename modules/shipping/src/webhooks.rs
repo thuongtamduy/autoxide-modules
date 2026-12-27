@@ -26,6 +26,9 @@ const PURPOSE: &str = "shipping.webhook";
 /// Một request nêu nhiều hơn chừng này tin thì không phải là một tin nhắn, mà là một file.
 const UPDATES_MAX: usize = 500;
 
+/// Chờ các khách khác trả lời một câu hỏi phụ lúc người đang gõ mã.
+const ASK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Mở khách ghi trong địa chỉ, và các khách dữ liệu của nó đã sang.
 pub(crate) const RECEIVE: CrossTenant = CrossTenant::new(
     "shipping.receive_updates",
@@ -64,6 +67,8 @@ pub(crate) struct Spread<'u> {
     pub held: Vec<&'u CarrierUpdate>,
     /// Có khách đang tạm nghỉ nên chưa hỏi được.
     pub blocked: bool,
+    /// Các dòng đã ghi cho những tin có kiện nhận.
+    pub done: Vec<Uuid>,
 }
 
 impl ShippingService {
@@ -95,16 +100,17 @@ impl ShippingService {
         Ok(false)
     }
 
-    /// Đưa các tin tới kiện của chúng, ở bất cứ khách nào đang giữ kiện đặt bằng tài khoản của `homes`.
+    /// Đưa các tin tới kiện của chúng, ở bất cứ khách nào đang giữ kiện đặt bằng tài khoản của `homes`. `moved`: tin đang chờ, chưa ai làm, do job đưa đi.
     pub(crate) async fn spread<'u>(
         &self,
         carrier: &str,
         homes: &[Uuid],
         left: Vec<&'u CarrierUpdate>,
+        moved: bool,
     ) -> Result<Spread<'u>, Error> {
-        let mut spread = Spread { left, held: Vec::new(), blocked: false };
+        let mut spread = Spread { left, held: Vec::new(), blocked: false, done: Vec::new() };
         for wanted in Wanted::ALL {
-            self.spread_to(carrier, homes, wanted, &mut spread).await?;
+            self.spread_to(carrier, homes, (wanted, moved), &mut spread).await?;
         }
         Ok(spread)
     }
@@ -114,7 +120,7 @@ impl ShippingService {
         &self,
         carrier: &str,
         homes: &[Uuid],
-        wanted: Wanted,
+        (wanted, moved): (Wanted, bool),
         spread: &mut Spread<'_>,
     ) -> Result<(), Error> {
         let mut asked: Vec<TenantId> = Vec::new();
@@ -133,10 +139,11 @@ impl ShippingService {
                 }
                 asked.push(tenant.id());
                 for update in std::mem::take(&mut spread.left) {
-                    match self.receive(&tenant, carrier, homes, update, wanted).await? {
+                    let taken = self.receive(&tenant, carrier, homes, update, wanted, moved);
+                    match taken.await? {
                         Taken::No => spread.left.push(update),
                         Taken::Held => spread.held.push(update),
-                        Taken::Done => {}
+                        Taken::Done(row) => spread.done.push(row),
                     }
                 }
             }
@@ -154,23 +161,53 @@ impl ShippingService {
         Ok(())
     }
 
-    /// Mã `key` hãng đã trả cho một kiện nay ở khách khác, đặt bằng tài khoản của khách này trước khi tách. Người đang gõ nó vào một kiện ở đây là gõ nhầm. Chỉ hỏi được khách đang mở.
+    /// Mã `key` hãng đã trả cho một kiện nay ở khách khác, đặt bằng tài khoản khách này đang nắm. Người đang gõ nó vào một kiện ở đây là gõ nhầm. Khách kia tạm nghỉ hay đang hỏng thì không biết được, và
+    /// đó không phải là lý do chặn người đang gõ.
     pub(crate) async fn given_elsewhere(
         &self,
         tenant: &TenantContext,
         carrier: &str,
         key: &str,
     ) -> Result<bool, Error> {
-        let own = tenant.id();
-        let token = home_token(own.as_uuid());
+        let own = tenant.id().as_uuid();
+        let mut homes = homes_of(tenant).await?;
+        homes.retain(|home| *home != own);
+        homes.push(own);
+        let ask = async {
+            for home in &homes {
+                if self.given_away(own, carrier, *home, key).await? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        let answer: Result<bool, Error> = match tokio::time::timeout(ASK_WAIT, ask).await {
+            Ok(answer) => answer,
+            Err(_) => Ok(false),
+        };
+        Ok(answer.unwrap_or_else(|error| {
+            tracing::warn!(code = error.code(), "a tenant did not say whose a tracking code is");
+            false
+        }))
+    }
+
+    /// Một khách khác `own` đang giữ kiện mang mã `key` hãng trả cho tài khoản của `home`.
+    async fn given_away(
+        &self,
+        own: Uuid,
+        carrier: &str,
+        home: Uuid,
+        key: &str,
+    ) -> Result<bool, Error> {
+        let token = home_token(home);
         let link = self.directory.link_tenants(&RECEIVE, None, &token)?;
         let mut link = link.ok_or_else(unknown)?;
         while let Some(other) = link.next().await? {
-            if other.id() == own {
+            if other.id().as_uuid() == own {
                 continue;
             }
-            let homes = [own.as_uuid()];
-            if self.parcel_booked(&other, carrier, &homes, key, Wanted::Given).await?.is_some() {
+            let given = Wanted::Given;
+            if self.parcel_booked(&other, carrier, &[home], key, given).await?.is_some() {
                 return Ok(true);
             }
         }
@@ -232,7 +269,7 @@ impl ShippingService {
         if left.len() < count {
             tracing::error!(carrier, "a carrier sent updates without a usable id or code");
         }
-        let spread = self.spread(carrier, &homes, left).await?;
+        let spread = self.spread(carrier, &homes, left, false).await?;
         // Chưa ai biết mã đó, hay khách giữ kiện đang không nhận được: giữ ở đây, job đưa đi sau.
         for update in spread.held.into_iter().chain(spread.left) {
             if self.keep(&keeper, carrier, &homes, update).await? == Taken::Held {

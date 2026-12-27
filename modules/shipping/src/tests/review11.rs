@@ -248,7 +248,7 @@ async fn gan_roi_tach() {
         busy(&app, &acme, &parcel).await;
         drain(&app).await;
         let middle = rows(&acme).await;
-        assert!(middle[0].1.is_some() && middle[0].0 == "waiting", "{middle:?}");
+        assert!(middle[0].1.is_none() && middle[0].0 == "waiting", "{middle:?}");
         let north = app.split_tenant("acme", tree.a, "north", "spare").await.unwrap();
         app.users().set("north", boss().in_tenant(north.id()));
         for _ in 0..3 {
@@ -261,7 +261,8 @@ async fn gan_roi_tach() {
         let order = ok(&app, "north", "GET", &format!("/orders/{}", id(&order)), None).await;
         let paid = minor(&order["amounts"], "paid_minor");
         assert_eq!((&seen["status"], paid), (&json!("delivered"), 125_000));
-        assert!(rows(&acme).await.is_empty());
+        // Tin chưa ai làm thì ở lại với khách nắm tài khoản, rồi đi tới khách đang giữ kiện.
+        assert_eq!(rows(&acme).await, [("applied".to_owned(), None, None)]);
         assert_eq!(rows(&north).await.len(), 1);
         audit(&app).await;
     })

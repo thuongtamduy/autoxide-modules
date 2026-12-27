@@ -32,6 +32,7 @@ use crate::problems::{self, CARRIER_DISAGREES};
 use crate::said::{Said, check_said};
 use crate::service::{ShippingService, UNIT, Who, micros, next_version};
 use crate::steps::{Verdict, has_left, is_over, judge, status_of};
+use crate::updates::claim;
 
 /// Ý định dở quá chừng này thì lệnh đã ghi nó không còn chạy nữa.
 pub(crate) const STUCK: Duration = Duration::from_mins(2);
@@ -75,6 +76,9 @@ pub(crate) struct Step {
     pub restock: Option<bool>,
     /// Đơn nói không thì kiện không chuyển.
     pub strict: bool,
+    /// Tin (`shipping_update`) nói điều này: gắn vào kiện cùng transaction với điều đầu tiên ghi theo nó.
+    #[serde(skip)]
+    pub told_by: Option<Uuid>,
 }
 
 impl Step {
@@ -88,6 +92,7 @@ impl Step {
             collected_minor: None,
             restock: None,
             strict: false,
+            told_by: None,
         }
     }
 
@@ -366,6 +371,9 @@ impl ShippingService {
             if let Some(since) = before.doing_at {
                 let stuck = since <= Timestamp::now() - STUCK;
                 return if stuck { Ok(Begun::Left) } else { Err(busy()) };
+            }
+            if let Some(update) = step.told_by {
+                claim(&transaction, update, &before).await?;
             }
             let to = step.status();
             let settles = step.settles() && !before.settled;
