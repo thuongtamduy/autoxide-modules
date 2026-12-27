@@ -270,3 +270,25 @@ async fn mot_so_o_hai_dong() {
     .await
     .unwrap();
 }
+
+/// Một lần chọn nêu tối đa 200 biến thể.
+#[tokio::test]
+async fn chon_qua_nhieu_dong() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let house = warehouse(&app, "K", json!({})).await;
+        let phone = goods(&app, "MAY").await;
+        post(&app, receipt(&house, &phone, 1)).await;
+        let held = hold(&app, "orders:1", &[of(&phone, 1)]).await;
+        let lines: Vec<Value> =
+            (0..201).map(|_| json!({"variant_id": Uuid::now_v7(), "serials": []})).collect();
+        let body = json!({"warehouse_id": house, "lines": lines});
+        let uri = format!("/holds/{}/serials", held.id);
+        let answer =
+            refused(&app, "ada", "PUT", &uri, Some(body), (422, "validation_failed")).await;
+        assert_eq!(problems(&answer), ["lines:length"]);
+        ok(&app, "ada", "PUT", &uri, Some(json!({"warehouse_id": house, "lines": []}))).await;
+    })
+    .await
+    .unwrap();
+}

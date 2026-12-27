@@ -26,7 +26,7 @@ use crate::errors::{hold_not_found, refuse, serial_not_found, variant_not_found}
 use crate::events::SerialsChanged;
 use crate::hold_parts::shrink;
 use crate::leaving::{Shift, follow_pieces, promised_before, spoken_for};
-use crate::movements::{LINES_MAX, LotInput, outgoing};
+use crate::movements::{LINES_MAX, LotInput, check_line_count, outgoing};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ, INVENTORY_WRITE};
 use crate::service::{InventoryService, UNIT, house_for, share_houses};
 use crate::standing::{lines_of, standing};
@@ -546,6 +546,11 @@ impl InventoryService {
     ) -> Result<i64, Error> {
         let mut problems = Vec::new();
         let mut wanted: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
+        // Rỗng là bỏ chọn hết.
+        if !pieces.is_empty() {
+            check_line_count(pieces.len(), &mut problems);
+            refuse(std::mem::take(&mut problems))?;
+        }
         for (at, piece) in pieces.iter().enumerate() {
             let field = format!("lines.{at}.serials");
             let codes = check_codes(&field, &piece.codes, PICKED_MAX, &mut problems);

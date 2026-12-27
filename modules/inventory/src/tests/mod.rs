@@ -28,6 +28,7 @@ mod races;
 mod random;
 mod rejoin;
 mod relocation;
+mod selling_units;
 mod serials;
 mod serials_and_lots;
 mod settings;

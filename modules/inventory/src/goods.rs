@@ -159,14 +159,27 @@ impl Goods {
         self.get(id).is_some_and(|info| info.kind == BUNDLE)
     }
 
-    /// Biến thể nào trong số đã hỏi mà nơi ở nút `org` không thấy: không có thật, không thuộc nút đó hay nút trên, hay còn nháp ở nút trên (trừ với người làm được việc ở
-    /// chính nút của hàng). Gọi TRƯỚC transaction: nó hỏi `catalog`.
+    /// Biến thể nào trong số đã hỏi mà nơi BÁN ở nút `org` không thấy ([`hidden`](Self::hidden)). Nút gốc bán cho cả khách, như website cả khách: hàng của chi nhánh nào
+    /// cũng thấy.
     pub(crate) async fn hidden_at(
         &self,
         catalog: &dyn Catalog,
         tenant: &TenantContext,
         principal: &Principal,
         org: Uuid,
+    ) -> Result<BTreeSet<Uuid>, Error> {
+        self.hidden(catalog, tenant, principal, org, org == scope::root(tenant)).await
+    }
+
+    /// Biến thể không có thật, không thuộc nút `org` hay nút trên (trừ khi `everywhere`), hay còn nháp ở nút khác (trừ với người làm được việc ở chính nút của hàng). Gọi
+    /// TRƯỚC transaction: nó hỏi `catalog`.
+    async fn hidden(
+        &self,
+        catalog: &dyn Catalog,
+        tenant: &TenantContext,
+        principal: &Principal,
+        org: Uuid,
+        everywhere: bool,
     ) -> Result<BTreeSet<Uuid>, Error> {
         let db = &tenant.db().read_latest();
         let chain = scope::chain(db, tenant, org).await?;
@@ -175,22 +188,36 @@ impl Goods {
         let products: BTreeSet<Uuid> = doubtful.map(|info| info.product_id).collect();
         let products: Vec<Uuid> = products.into_iter().collect();
         let mut drafts = HashSet::new();
+        // Quyền ở mỗi nút hỏi một lần, dù nút đó có bao nhiêu hàng nháp.
+        let mut works_at: HashMap<Uuid, bool> = HashMap::new();
         for ids in products.chunks(MAX_IDS) {
             for product in catalog.products(tenant, ids).await? {
-                if product.status == "draft"
-                    && !scope::allows(principal, db, &INVENTORY_WRITE, product.org_id).await?
-                {
+                if product.status != "draft" {
+                    continue;
+                }
+                let works = match works_at.get(&product.org_id) {
+                    Some(known) => *known,
+                    None => {
+                        let works =
+                            scope::allows(principal, db, &INVENTORY_WRITE, product.org_id).await?;
+                        works_at.insert(product.org_id, works);
+                        works
+                    }
+                };
+                if !works {
                     drafts.insert(product.id);
                 }
             }
         }
         let hidden = known()
-            .filter(|info| !chain.contains(&info.org_id) || drafts.contains(&info.product_id))
+            .filter(|info| {
+                !(everywhere || chain.contains(&info.org_id)) || drafts.contains(&info.product_id)
+            })
             .map(|info| info.id);
         Ok(hidden.chain(self.asked.iter().copied().filter(|id| !self.is_there(*id))).collect())
     }
 
-    /// Nơi ở nút `org` thấy được mọi biến thể đã hỏi. Không có thật, của nút khác, hay còn nháp: một câu trả lời, về ID nhỏ nhất trong số đó. Báo riêng từng loại thì
+    /// Nơi BÁN ở nút `org` thấy được mọi biến thể đã hỏi. Không có thật, của nút khác, hay còn nháp: một câu trả lời, về ID nhỏ nhất trong số đó. Báo riêng từng loại thì
     /// hỏi hai ID một lúc là dò được ID có thật.
     pub(crate) async fn ensure_visible_at(
         &self,
@@ -199,11 +226,10 @@ impl Goods {
         principal: &Principal,
         org: Uuid,
     ) -> Result<(), Error> {
-        let hidden = self.hidden_at(catalog, tenant, principal, org).await?;
-        hidden.first().map_or(Ok(()), |id| Err(variant_not_found(*id)))
+        refuse_hidden(&self.hidden_at(catalog, tenant, principal, org).await?)
     }
 
-    /// Như [`ensure_visible_at`](Self::ensure_visible_at), và đều là hàng có tồn. Xét loại sau cùng: hàng của nút khác thì câu trả lời không nói nó là loại gì.
+    /// KHO ở nút `org` nhận được mọi biến thể đã hỏi: của nút đó hay nút trên, và đều là hàng có tồn. Xét loại sau cùng: hàng của nút khác thì câu trả lời không nói nó là loại gì.
     pub(crate) async fn ensure_seen_at(
         &self,
         catalog: &dyn Catalog,
@@ -211,9 +237,13 @@ impl Goods {
         principal: &Principal,
         org: Uuid,
     ) -> Result<(), Error> {
-        self.ensure_visible_at(catalog, tenant, principal, org).await?;
+        refuse_hidden(&self.hidden(catalog, tenant, principal, org, false).await?)?;
         self.asked.iter().try_for_each(|id| self.stocked(*id).map(drop))
     }
+}
+
+fn refuse_hidden(hidden: &BTreeSet<Uuid>) -> Result<(), Error> {
+    hidden.first().map_or(Ok(()), |id| Err(variant_not_found(*id)))
 }
 
 /// Món trong các combo thuộc `ids`, theo combo.

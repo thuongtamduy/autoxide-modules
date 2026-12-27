@@ -11,7 +11,7 @@ use autoxide_kernel::event::Change;
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
 use autoxide_kernel::time::Timestamp;
 use modules_common::scope;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api::{HoldRequest, Quantity, Shortage};
@@ -32,7 +32,7 @@ use crate::standing::{
 use crate::warehouses::usable_locked;
 
 /// Thứ đã xin giữ, để biết lệnh gọi lại có đúng là lệnh cũ không.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Asked {
     org_id: Uuid,
     warehouse_id: Option<Uuid>,
@@ -48,6 +48,12 @@ pub(crate) fn asked(
 ) -> Result<String, Error> {
     let lines = lines.iter().map(|(id, quantity)| (*id, *quantity)).collect();
     serde_json::to_string(&Asked { org_id, warehouse_id, lines }).map_err(Error::internal)
+}
+
+/// Các biến thể bên gọi đã nêu, gồm cả combo và dịch vụ (chúng không có dòng giữ của riêng mình). Chữ của bản cũ không đọc được thì coi như không biết.
+pub(crate) fn asked_before(asked: &str) -> BTreeSet<Uuid> {
+    let asked: Option<Asked> = serde_json::from_str(asked).ok();
+    asked.map(|asked| asked.lines.into_iter().map(|(id, _)| id).collect()).unwrap_or_default()
 }
 
 /// Cộng dồn các dòng theo biến thể.
