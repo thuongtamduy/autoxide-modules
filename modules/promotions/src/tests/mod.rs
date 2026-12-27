@@ -11,11 +11,13 @@ mod guessing;
 mod isolation;
 mod law;
 mod moderation;
+mod money;
 mod notices;
 mod overview;
 mod privacy;
 mod programs;
 mod races;
+mod recount;
 mod relocation;
 mod settling;
 mod shop;
@@ -346,6 +348,12 @@ impl Store {
             "lines": [{"variant_id": variant, "quantity": 1000}]});
         ok(self, "boss", "POST", "/inventory/movements", Some(body)).await;
         (product, variant)
+    }
+
+    /// Soạn một chương trình ở gốc, chưa bật; trả ID.
+    async fn drafts(&self, change: Value) -> String {
+        let body = json!({"org_id": root(self).as_uuid(), "program": plan(change)});
+        id(&ok(self, "boss", "POST", "/promotions/programs", Some(body)).await)
     }
 
     /// Soạn và bật một chương trình ở gốc; trả ID.

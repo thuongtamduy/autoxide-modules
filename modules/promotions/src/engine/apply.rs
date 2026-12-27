@@ -9,7 +9,7 @@ use modules_money::{Discount, Line, Money, Ratio, RoundingMode};
 use super::{
     Basket, Benefit, CountBy, Cut, Lowered, Reason, Rule, State, Tier, TierPrice, covered, needs,
 };
-use crate::sums::{self, WHOLE, add, at_most, less, part, split, times};
+use crate::sums::{self, WHOLE, add, at_most, less, part, split};
 
 /// Phần của từng dòng, cùng thứ tự và số dòng với giỏ.
 type Shares = Vec<i64>;
@@ -18,9 +18,25 @@ type Shares = Vec<i64>;
 struct Raw {
     base: i64,
     shares: Shares,
+    /// Của "mua X tặng Y": đã qua trần của luật.
+    set: Option<SetCut>,
+}
+
+/// Phần riêng của "mua X tặng Y".
+struct SetCut {
+    /// Tính vào hạn mức ở dòng nào.
+    counted: Shares,
+    /// Số món được tặng hẳn của từng dòng; rỗng khi món đó chỉ được giảm giá.
+    given: Shares,
     free: i64,
     lowered: bool,
     over: i64,
+}
+
+impl Raw {
+    fn new(base: i64, shares: Shares) -> Raw {
+        Raw { base, shares, set: None }
+    }
 }
 
 pub(super) fn one(
@@ -47,16 +63,9 @@ pub(super) fn one(
         Benefit::AmountEach(off) => {
             let mut shares = vec![0; state.left.len()];
             for at in &covered {
-                let off = times(currency, *off, basket.items[*at].quantity)?;
-                shares[*at] = off.min(state.left[*at]);
+                shares[*at] = up_to(*off, basket.items[*at].quantity, state.left[*at]);
             }
-            Ok(Raw {
-                base: left_of(basket, state, &covered)?,
-                shares,
-                free: 0,
-                lowered: false,
-                over: 0,
-            })
+            Ok(Raw::new(left_of(basket, state, &covered)?, shares))
         }
         Benefit::BuyGet { buy, get, percent, max_sets } => {
             buy_get(basket, rule, state, covered, (*buy, *get), *percent, *max_sets)?
@@ -73,6 +82,12 @@ pub(super) fn one(
 
 fn ratio(share: i32) -> Result<Ratio, Error> {
     Ratio::per_ten_thousand(share.into()).map_err(sums::unexpected)
+}
+
+/// `each` nhân `quantity`, nhiều nhất `most`: mức giảm khai lớn vô lý thì vẫn chỉ là cả dòng, không làm hỏng phép tính của cả giỏ.
+fn up_to(each: i64, quantity: i64, most: i64) -> i64 {
+    let whole = i128::from(each) * i128::from(quantity);
+    i64::try_from(whole).map_or(most, |whole| whole.min(most))
 }
 
 fn left_of(basket: &Basket, state: &State, lines: &[usize]) -> Result<i64, Error> {
@@ -98,7 +113,7 @@ fn simple(
     for (at, line) in lines.iter().zip(&answer.lines) {
         shares[*at] = line.discount.minor();
     }
-    Ok(Raw { base: left_of(basket, state, lines)?, shares, free: 0, lowered: false, over: 0 })
+    Ok(Raw::new(left_of(basket, state, lines)?, shares))
 }
 
 /// So đơn giá hai dòng mà không chia: `left / quantity`.
@@ -139,42 +154,128 @@ fn buy_get(
     }
     let mut cheapest = gifts.clone();
     cheapest.sort_by(|a, b| cheaper(basket, state, *a, *b));
-    let (mut value, mut normal_free, mut wanted) = (0, 0, free);
-    for at in cheapest {
-        let item = &basket.items[at];
-        let units = wanted.min(item.quantity);
-        if units == 0 {
-            break;
-        }
-        let of = |amount: i64| part(currency, amount, (units, item.quantity), RoundingMode::HalfUp);
-        value = add(currency, [value, of(state.left[at])?])?;
-        normal_free = add(currency, [normal_free, of(item.normal)?])?;
-        wanted -= units;
-    }
-    value = part(currency, value, (percent.into(), WHOLE.into()), RoundingMode::HalfUp)?;
+    let picked = pick(basket, &cheapest, free);
     let mut lines = covered.clone();
     lines.extend(gifts.iter().filter(|at| !covered.contains(at)));
     lines.sort_unstable();
-    // Quà không được quá trần của luật trên giá trị hàng phải MUA, không phải trên cả bộ.
-    let (mut lowered, mut over) = (false, 0);
+    let set = if rule.benefit.is_gift() {
+        gift(basket, rule, state, &covered, &picked, own, sets.saturating_mul(buy))?
+    } else {
+        cheaper_goods(basket, rule, state, &picked, percent)?
+    };
+    let base = left_of(basket, state, &lines)?;
+    let value = add(currency, set.counted.iter().copied())?.min(base);
+    let weights: Vec<i64> = lines.iter().map(|at| state.left[*at]).collect();
+    let mut shares = vec![0; state.left.len()];
+    for (at, share) in lines.iter().zip(split(currency, value, &weights)?) {
+        shares[*at] = share;
+    }
+    Ok(Ok(Raw { base, shares, set: Some(SetCut { free, ..set }) }))
+}
+
+/// Lấy `wanted` món theo thứ tự `lines`: (dòng, số món).
+fn pick(basket: &Basket, lines: &[usize], mut wanted: i64) -> Vec<(usize, i64)> {
+    let mut picked = Vec::new();
+    for at in lines {
+        let units = wanted.min(basket.items[*at].quantity);
+        if units <= 0 {
+            break;
+        }
+        picked.push((*at, units));
+        wanted -= units;
+    }
+    picked
+}
+
+/// Món tặng hẳn. Quà không được quá trần của luật trên giá trị các món phải mua để có nó, KHÔNG phải trên mọi món cùng loại trong giỏ: mua thêm một cái không làm quà đắt gấp đôi thành đúng luật.
+fn gift(
+    basket: &Basket,
+    rule: &Rule,
+    state: &State,
+    covered: &[usize],
+    picked: &[(usize, i64)],
+    own: bool,
+    bought: i64,
+) -> Result<SetCut, Error> {
+    let currency = basket.currency;
+    let none = || vec![0; state.left.len()];
+    let of = |amount: i64, (at, units): (usize, i64), mode: RoundingMode| {
+        part(currency, amount, (units, basket.items[at].quantity), mode)
+    };
+    let (mut given, mut value) = (none(), 0);
+    for one in picked {
+        given[one.0] = one.1;
+        value = add(currency, [value, of(state.left[one.0], *one, RoundingMode::HalfUp)?])?;
+    }
+    // Hàng phải mua là những món ĐẮT nhất, theo giá trước mọi đợt giảm.
+    let price = |at: usize, other: usize| {
+        i128::from(basket.items[at].normal) * i128::from(basket.items[other].quantity)
+    };
+    let mut dearest = covered.to_vec();
+    dearest.sort_by(|a, b| price(*b, *a).cmp(&price(*a, *b)).then(a.cmp(b)));
+    let earning = pick(basket, &dearest, bought);
+    let mut normals = none();
+    for one in &earning {
+        normals[one.0] = of(basket.items[one.0].normal, *one, RoundingMode::HalfUp)?;
+    }
+    let (mut lowered, mut over, mut weights) = (false, 0, normals.clone());
     if let Some(cap) = rule.legal_cap {
-        let normal = add(currency, covered.iter().map(|at| basket.items[*at].normal))?;
-        let paid = if own { less(currency, normal, normal_free)? } else { normal };
-        let given = add(currency, covered.iter().map(|at| state.gifts[*at]))?;
-        let most = less(currency, at_most(currency, paid, cap)?, given)?.max(0);
+        let fresh = earning.iter().all(|(at, _)| state.gifts[*at] == 0 && state.given[*at] == 0);
+        let most = if fresh {
+            // Trần trên tổng, không cộng các phần đã làm tròn xuống: quà vừa đúng hạn mức không hụt một đồng.
+            at_most(currency, add(currency, normals.iter().copied())?, cap)?
+        } else {
+            for (at, _) in &earning {
+                let item = &basket.items[*at];
+                // Món đã tặng hẳn, ở đây hay ở chương trình trước, không phải hàng được mua.
+                let free = state.given[*at] + if own { given[*at] } else { 0 };
+                let paid = (*at, (item.quantity - free).max(0));
+                let paid = of(item.normal, paid, RoundingMode::Down)?;
+                let room = less(currency, at_most(currency, paid, cap)?, state.gifts[*at])?;
+                weights[*at] = at_most(currency, normals[*at], cap)?.min(room.max(0));
+            }
+            add(currency, weights.iter().copied())?
+        };
         if value > most && rule.enforce {
             (value, lowered) = (most, true);
         } else if value > most {
-            over = less(currency, value, most)?;
+            (over, weights) = (less(currency, value, most)?, normals);
         }
     }
-    let base = left_of(basket, state, &lines)?;
-    let weights: Vec<i64> = lines.iter().map(|at| state.left[*at]).collect();
-    let mut shares = vec![0; state.left.len()];
-    for (at, share) in lines.iter().zip(split(currency, value.min(base), &weights)?) {
-        shares[*at] = share;
+    Ok(SetCut { counted: split(currency, value, &weights)?, given, free: 0, lowered, over })
+}
+
+/// Món chỉ được giảm `percent`, vẫn thu tiền: là giảm GIÁ của chính món đó, nên trần của luật xét trên từng món được giảm.
+fn cheaper_goods(
+    basket: &Basket,
+    rule: &Rule,
+    state: &State,
+    picked: &[(usize, i64)],
+    percent: i32,
+) -> Result<SetCut, Error> {
+    let currency = basket.currency;
+    let of = |amount: i64, (at, units): (usize, i64), mode: RoundingMode| {
+        part(currency, amount, (units, basket.items[at].quantity), mode)
+    };
+    let prices = picked.iter().map(|one| of(state.left[one.0], *one, RoundingMode::HalfUp));
+    let prices = prices.collect::<Result<Vec<i64>, Error>>()?;
+    let share = (percent.into(), WHOLE.into());
+    let value =
+        part(currency, add(currency, prices.iter().copied())?, share, RoundingMode::HalfUp)?;
+    let mut counted = vec![0; state.left.len()];
+    let (mut lowered, mut over) = (false, 0);
+    for (one, mut off) in picked.iter().zip(split(currency, value, &prices)?) {
+        if let Some(cap) = rule.legal_cap {
+            let room = of(state.room(basket, one.0, cap)?, *one, RoundingMode::Down)?;
+            if off > room && rule.enforce {
+                (off, lowered) = (room, true);
+            } else if off > room {
+                over = add(currency, [over, less(currency, off, room)?])?;
+            }
+        }
+        counted[one.0] = off;
     }
-    Ok(Ok(Raw { base, shares, free, lowered, over }))
+    Ok(SetCut { counted, given: vec![0; state.left.len()], free: 0, lowered, over })
 }
 
 fn tiers(
@@ -213,8 +314,9 @@ fn tiers(
             }
             TierPrice::Each(price) => {
                 for at in &lines {
-                    let whole = times(currency, price, basket.items[*at].quantity)?;
-                    shares[*at] = less(currency, state.left[*at], whole)?.max(0);
+                    let left = state.left[*at];
+                    let whole = up_to(price, basket.items[*at].quantity, left);
+                    shares[*at] = less(currency, left, whole)?;
                 }
             }
         }
@@ -224,7 +326,7 @@ fn tiers(
         return Ok(Err(Reason::BuyMore));
     }
     let base = left_of(basket, state, &reached)?;
-    Ok(Ok(Raw { base, shares, free: 0, lowered: false, over: 0 }))
+    Ok(Ok(Raw::new(base, shares)))
 }
 
 /// Hạ `shares` xuống tổng `most`, mỗi phần theo tỉ lệ của nó nên không phần nào tăng.
@@ -245,7 +347,7 @@ fn limit(
     raw: Raw,
 ) -> Result<Result<Cut, Reason>, Error> {
     let currency = basket.currency;
-    let Raw { base, mut shares, free, lowered: by_law, mut over } = raw;
+    let Raw { base, mut shares, set } = raw;
     if add(currency, shares.iter().copied())? == 0 {
         return Ok(Err(Reason::NothingLeft));
     }
@@ -260,23 +362,34 @@ fn limit(
     {
         lowered.push(Lowered::Order);
     }
-    let mut law = by_law;
-    // Trần của quà tính trên hàng phải mua, đã xét ở `buy_get`: chia quà xuống giá cả bộ không biến nó thành giảm giá.
-    let on_lines = rule.legal_cap.filter(|_| !matches!(rule.benefit, Benefit::BuyGet { .. }));
-    if let Some(cap) = on_lines {
+    let (mut law, mut over) = set.as_ref().map_or((false, 0), |set| (set.lowered, set.over));
+    // "Mua X tặng Y" đã qua trần ở trên: chia tiền xuống cả bộ không biến phần của hàng phải mua thành giảm giá của nó.
+    if let (Some(cap), None) = (rule.legal_cap, &set) {
+        let wanted = add(currency, shares.iter().copied())?;
+        let mut rooms = vec![0; shares.len()];
         let mut past = 0;
         for (at, share) in shares.iter_mut().enumerate().filter(|(_, share)| **share > 0) {
-            let item = &basket.items[at];
-            // Phần đã giảm trước đó, kể cả đợt giảm giá của `catalog`, cùng tính vào trần.
-            let already = less(currency, item.normal, state.left[at])?;
-            let room = less(currency, at_most(currency, item.normal, cap)?, already)?.max(0);
+            rooms[at] = state.room(basket, at, cap)?;
+            let room = rooms[at];
             if *share > room && rule.enforce {
                 (*share, law) = (room, true);
             } else if *share > room {
                 past = add(currency, [past, less(currency, *share, room)?])?;
             }
         }
-        over = over.max(past);
+        over = past;
+        // Giảm một số tiền đã hứa: phần một dòng không nhận được thì dồn sang dòng còn chỗ. Giảm phần trăm thì không: dòng kia đã được đúng phần trăm của nó.
+        if law && matches!(rule.benefit, Benefit::Amount(_)) {
+            for (at, share) in shares.iter().enumerate() {
+                rooms[at] = less(currency, rooms[at], *share)?;
+            }
+            let short = less(currency, wanted, add(currency, shares.iter().copied())?)?;
+            let more = short.min(add(currency, rooms.iter().copied())?);
+            for (share, more) in shares.iter_mut().zip(split(currency, more, &rooms)?) {
+                *share = add(currency, [*share, more])?;
+            }
+            law = more < short;
+        }
     }
     if law {
         lowered.push(Lowered::Law);
@@ -288,6 +401,19 @@ fn limit(
     if rule.budget_left.is_some_and(|left| amount > left) {
         return Ok(Err(Reason::UsedUp));
     }
-    let lines = shares.into_iter().enumerate().filter(|(_, share)| *share > 0).collect();
-    Ok(Ok(Cut { base, amount, lines, lowered, free, over: over.min(amount) }))
+    let (counted, given, free) = match set {
+        Some(set) => (split(currency, amount, &set.counted)?, set.given, set.free),
+        None => (shares.clone(), Vec::new(), 0),
+    };
+    let some = |values: Shares| values.into_iter().enumerate().filter(|(_, one)| *one > 0);
+    Ok(Ok(Cut {
+        base,
+        amount,
+        lines: some(shares).collect(),
+        counted: some(counted).collect(),
+        given: some(given).collect(),
+        lowered,
+        free,
+        over: over.min(amount),
+    }))
 }

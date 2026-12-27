@@ -141,7 +141,7 @@ impl PromotionService {
             if !price.tax_included {
                 continue;
             }
-            let before = price.compare_at_minor.map(|before| times(currency, before, *quantity));
+            let before = price.regular_minor.map(|before| times(currency, before, *quantity));
             let line = Line {
                 variant_id: *id,
                 product_id: info.product_id,

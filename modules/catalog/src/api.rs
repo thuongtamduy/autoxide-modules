@@ -446,6 +446,10 @@ pub struct ListPrice {
     pub amount_minor: i64,
     /// The higher price shown crossed out, for display only: one really charged.
     pub compare_at_minor: Option<i64>,
+    /// While a temporary price applies: the lasting price this buyer would pay here without any temporary price (the price really charged
+    /// before it, when that is higher), tax included. Whoever limits how far a price may go down measures from it, not from
+    /// `compare_at_minor`, which can be missing. `None`: the price is a lasting one.
+    pub regular_minor: Option<i64>,
     /// Whether `amount_minor` includes tax.
     pub tax_included: bool,
     /// The price list it comes from; `None`: the price for everyone (also when the list has none that is lower).

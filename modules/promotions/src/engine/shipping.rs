@@ -1,9 +1,10 @@
-//! Khuyến mại trên phí giao: nhiều nhất MỘT chương trình, cái lợi nhất.
+//! Khuyến mại trên phí giao: nhiều nhất MỘT chương trình, cái lợi nhất, dùng chung với mọi khoản trên tiền hàng. Phí chỉ biết sau khi tiền hàng đã chốt nên không so hai bên được; để
+//! "không dùng chung" của tiền hàng chặn cả phí giao thì một khoản bớt 1.000 đ làm người mua mất 30.000 đ phí giao.
 
 use autoxide_kernel::error::Error;
 use modules_money::{Discount, Money, Ratio};
 
-use super::{Basket, Benefit, Cut, Lowered, Reason, Rule, Step, covered, gift_by_line, needs};
+use super::{Basket, Benefit, Cut, Lowered, Reason, Rule, Step, covered, needs};
 use crate::sums::{self, add, at_most, less};
 
 /// `goods`: các bước đã xét trên tiền hàng, như [`super::goods`] trả. `fee`: phí giao đã gồm thuế.
@@ -14,29 +15,17 @@ pub(crate) fn shipping(
     fee: i64,
 ) -> Result<Vec<Step>, Error> {
     let mut gifts = vec![0; basket.items.len()];
-    let mut applied = Vec::new();
-    for (rule, cut) in
-        goods.iter().filter_map(|step| Some((&rules[step.rule], step.result.as_ref().ok()?)))
-    {
-        applied.push(rule);
-        if matches!(rule.benefit, Benefit::BuyGet { .. }) {
-            for (total, own) in gifts.iter_mut().zip(gift_by_line(basket, rule, cut.amount)?) {
-                *total = add(basket.currency, [*total, own])?;
-            }
+    for step in goods.iter().filter(|step| rules[step.rule].benefit.is_gift()) {
+        for (at, own) in step.result.iter().flat_map(|cut| &cut.counted) {
+            gifts[*at] = add(basket.currency, [gifts[*at], *own])?;
         }
     }
     let mut order: Vec<usize> =
         (0..rules.len()).filter(|at| rules[*at].benefit.is_on_shipping()).collect();
     order.sort_by_key(|at| rules[*at].order());
-    let alone = applied.iter().any(|rule| rule.exclusive);
     let mut steps = Vec::with_capacity(order.len());
     for at in order {
-        let rule = &rules[at];
-        let result = match one(basket, rule, &gifts, fee)? {
-            Ok(_) if alone || (rule.exclusive && !applied.is_empty()) => Err(Reason::NotCombined),
-            result => result,
-        };
-        steps.push(Step { rule: at, result });
+        steps.push(Step { rule: at, result: one(basket, &rules[at], &gifts, fee)? });
     }
     let amount = |step: &Step| step.result.as_ref().map_or(0, |cut| cut.amount);
     // Cái đứng trước thắng khi bằng nhau.
@@ -98,5 +87,14 @@ fn one(
     if rule.budget_left.is_some_and(|left| amount > left) {
         return Ok(Err(Reason::UsedUp));
     }
-    Ok(Ok(Cut { base: fee, amount, lines: Vec::new(), lowered, free: 0, over }))
+    Ok(Ok(Cut {
+        base: fee,
+        amount,
+        lines: Vec::new(),
+        counted: Vec::new(),
+        given: Vec::new(),
+        lowered,
+        free: 0,
+        over,
+    }))
 }

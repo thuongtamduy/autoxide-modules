@@ -196,10 +196,7 @@ fn discount_lines(good: &[PricedLine], plain: &Totals) -> Vec<DiscountLine> {
             product_id: info.product_id,
             quantity: line.quantity,
             amount_minor: parts.iter().map(|part| part.amount_minor).sum(),
-            before_minor: price
-                .compare_at_minor
-                .filter(|_| price.tax_included)
-                .and_then(|one| one.checked_mul(line.quantity)),
+            before_minor: price.regular_minor.and_then(|one| one.checked_mul(line.quantity)),
             from_price_list: price.price_list_id.is_some(),
             tax_category: info.tax_category.clone(),
         })
@@ -313,7 +310,10 @@ impl OrderService {
             lines: &looked_at,
             codes: &codes,
             guesser: order.guesser,
-            locale: order.locale,
+            // Câu giải thích chép vào đơn cùng ngôn ngữ với thư gửi người mua: không nói thì theo hồ sơ của họ.
+            locale: order
+                .locale
+                .or(buyer.customer.as_ref().and_then(|customer| customer.locale.as_deref())),
             preview: order.preview,
         };
         let DiscountAnswer { offers, mut refused } = match plug {

@@ -27,15 +27,7 @@ pub(crate) enum Form {
 
 impl Form {
     pub(crate) fn of(benefit: &Benefit) -> Form {
-        match benefit {
-            Benefit::Percent(_)
-            | Benefit::Amount(_)
-            | Benefit::AmountEach(_)
-            | Benefit::Tiers { .. } => Form::PriceCut,
-            Benefit::BuyGet { .. } | Benefit::ShippingPercent(_) | Benefit::ShippingAmount(_) => {
-                Form::Gift
-            }
-        }
+        if benefit.is_gift() { Form::Gift } else { Form::PriceCut }
     }
 }
 

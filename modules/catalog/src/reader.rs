@@ -267,6 +267,7 @@ impl Catalog for Reader {
                 currency: query.currency,
                 amount_minor: charged.offer.amount_minor,
                 compare_at_minor: charged.compare_at_minor,
+                regular_minor: charged.regular_minor,
                 tax_included: charged.offer.tax_included,
                 price_list_id: charged.offer.price_list_id,
                 ends_at: charged.offer.until.filter(|_| charged.offer.temporary),

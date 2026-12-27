@@ -3,23 +3,23 @@
 //! **Thứ tự:** (1) khuyến mại trên dòng / nhóm hàng, (2) trên cả đơn, (3) phí giao. Trong một bước: `priority` nhỏ trước, rồi chương trình lập trước. Mỗi khoản tính trên số CÒN LẠI
 //! sau khoản trước.
 //!
-//! **Loại trừ nhau:** cùng nhóm loại trừ thì chỉ khoản lợi nhất cho người mua; chương trình "không dùng chung" được so với cả bộ dùng chung, bên nào lợi hơn thì lấy. Mã gõ quá số cho
-//! phép thì giữ những mã lợi nhất. Bằng nhau thì theo thứ tự ở trên.
+//! **Loại trừ nhau** (`choose.rs`): chỉ giữa các khoản trên tiền hàng. Phí giao đứng riêng, vì nó chỉ biết sau khi tiền hàng đã chốt: mỗi đơn nhiều nhất một khoản, dùng chung được với
+//! mọi khoản trên tiền hàng.
 //!
 //! **Trần**, theo thứ tự: trần của chương trình, trần của cả đơn, rồi trần của luật trên từng dòng (`law.rs`). Trần của luật áp cuối nên không gì vượt qua nó được.
 //!
 //! Dòng hàng xếp theo ID biến thể trước khi tính ([`Basket::new`]): thứ tự bỏ vào giỏ không đổi được một đồng nào.
 
 mod apply;
+mod choose;
 pub(crate) mod explain;
 mod shipping;
 
-use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::error::Error;
-use modules_money::{Policy, TaxTreatment};
+use modules_money::{Policy, RoundingMode, TaxTreatment};
 use uuid::Uuid;
 
 pub(crate) use shipping::shipping;
@@ -93,6 +93,14 @@ pub(crate) enum Benefit {
 impl Benefit {
     pub(crate) fn is_on_shipping(&self) -> bool {
         matches!(self, Benefit::ShippingPercent(_) | Benefit::ShippingAmount(_))
+    }
+
+    /// Theo luật là quà (không thu tiền), không phải bán giá thấp hơn. "Mua A thì B giảm 90%" vẫn thu tiền của B, nên là giảm giá của B.
+    pub(crate) fn is_gift(&self) -> bool {
+        match self {
+            Benefit::BuyGet { percent, .. } => *percent >= crate::sums::WHOLE,
+            other => other.is_on_shipping(),
+        }
     }
 }
 
@@ -275,6 +283,10 @@ pub(crate) struct Cut {
     pub amount: i64,
     /// Theo dòng của [`Basket::items`], mỗi dòng nhiều nhất một lần, không có dòng 0 đồng. Rỗng khi là phí giao.
     pub lines: Vec<(usize, i64)>,
+    /// Cũng số tiền đó nhưng tính vào hạn mức của luật ở dòng nào: quà thì ở hàng phải mua, giảm giá thì ở món được giảm. Khác `lines` khi "mua X tặng Y" chia tiền trên cả bộ.
+    pub counted: Vec<(usize, i64)>,
+    /// Số món được tặng hẳn của từng dòng.
+    pub given: Vec<(usize, i64)>,
     pub lowered: Vec<Lowered>,
     /// Số món được giảm, với "mua X tặng Y".
     pub free: i64,
@@ -290,24 +302,17 @@ pub(crate) struct Step {
     pub result: Result<Cut, Reason>,
 }
 
-/// Giá trị quà `amount` của `rule` tính cho từng dòng hàng phải mua. Hạn mức quà của luật là trên MỘT đơn vị hàng, nên quà của các chương trình khác nhau trên cùng dòng phải cộng lại.
-fn gift_by_line(basket: &Basket, rule: &Rule, amount: i64) -> Result<Vec<i64>, Error> {
-    let mut given = vec![0; basket.items.len()];
-    let lines = covered(basket, rule);
-    let weights: Vec<i64> = lines.iter().map(|at| basket.items[*at].normal).collect();
-    let shares = crate::sums::split(basket.currency, amount, &weights)?;
-    for (at, share) in lines.into_iter().zip(shares) {
-        given[at] = share;
-    }
-    Ok(given)
-}
-
 /// Số còn lại trong lúc tính.
 #[derive(Debug, Clone)]
 struct State {
     left: Vec<i64>,
-    /// Quà đã tặng trên từng dòng.
+    /// Giá trước mọi đợt giảm của phần hàng mà tiền ở dòng này trả cho, và đã giảm GIÁ của nó chừng nào (kể cả đợt giảm sẵn của `catalog`, không kể quà). Hạn mức giảm giá đo trên cặp này.
+    base: Vec<i64>,
+    cuts: Vec<i64>,
+    /// Quà đã tặng nhờ mua từng dòng. Hạn mức quà của luật là trên MỘT đơn vị hàng, nên quà của các chương trình khác nhau trên cùng dòng phải cộng lại.
     gifts: Vec<i64>,
+    /// Số món của từng dòng đã được tặng hẳn.
+    given: Vec<i64>,
     /// Trần của cả đơn còn chừng này.
     order_room: Option<i64>,
 }
@@ -317,25 +322,81 @@ impl State {
         let currency = basket.currency;
         let whole = crate::sums::add(currency, basket.items.iter().map(|item| item.amount))?;
         let room = basket.order_cap.map(|cap| crate::sums::at_most(currency, whole, cap));
+        let cuts = basket.items.iter();
+        let cuts = cuts.map(|item| crate::sums::less(currency, item.normal, item.amount));
         Ok(State {
             left: basket.items.iter().map(|item| item.amount).collect(),
+            base: basket.items.iter().map(|item| item.normal).collect(),
+            cuts: cuts.collect::<Result<_, _>>()?,
             gifts: vec![0; basket.items.len()],
+            given: vec![0; basket.items.len()],
             order_room: room.transpose()?,
         })
     }
 
+    /// Còn giảm giá được bao nhiêu trên dòng `at`.
+    fn room(&self, basket: &Basket, at: usize, cap: i32) -> Result<i64, Error> {
+        let most = crate::sums::at_most(basket.currency, self.base[at], cap)?;
+        Ok(crate::sums::less(basket.currency, most, self.cuts[at])?.max(0))
+    }
+
     fn take(&mut self, basket: &Basket, rule: &Rule, cut: &Cut) -> Result<(), Error> {
         let currency = basket.currency;
-        if matches!(rule.benefit, Benefit::BuyGet { .. }) {
-            for (total, own) in self.gifts.iter_mut().zip(gift_by_line(basket, rule, cut.amount)?) {
-                *total = crate::sums::add(currency, [*total, own])?;
-            }
-        }
+        let before = self.left.clone();
         for (at, off) in &cut.lines {
             self.left[*at] = crate::sums::less(currency, self.left[*at], *off)?;
         }
         if let Some(room) = &mut self.order_room {
             *room = crate::sums::less(currency, *room, cut.amount)?;
+        }
+        let gift = rule.benefit.is_gift();
+        let counts = if gift { &mut self.gifts } else { &mut self.cuts };
+        for (at, off) in &cut.counted {
+            counts[*at] = crate::sums::add(currency, [counts[*at], *off])?;
+        }
+        if gift {
+            self.pool(basket, rule, cut, &before)?;
+        }
+        Ok(())
+    }
+
+    /// Sau khi tặng: tiền còn lại của cả bộ là tiền trả cho hàng phải MUA, dù một phần nằm ở dòng món tặng. Mọi dòng của bộ vì vậy mang chung mức đã giảm của hàng phải mua, lấy dòng giảm
+    /// sâu nhất. Nhờ thế tặng trước hay giảm giá trước cũng dừng ở cùng một số, và không ai giảm tiếp "món tặng" để hàng phải mua xuống dưới giá thấp nhất luật cho.
+    fn pool(
+        &mut self,
+        basket: &Basket,
+        rule: &Rule,
+        cut: &Cut,
+        before: &[i64],
+    ) -> Result<(), Error> {
+        let currency = basket.currency;
+        let mut paid: BTreeSet<usize> = covered(basket, rule).into_iter().collect();
+        for (at, units) in &cut.given {
+            self.given[*at] += units;
+            // Quà bị trần hạ xuống thì người mua vẫn trả một phần cho chính nó.
+            if !cut.lowered.is_empty() {
+                paid.insert(*at);
+            }
+        }
+        // (đã giảm, còn lại) của dòng giảm sâu nhất: so hai phân số bằng nhân chéo.
+        let deeper = |one: &(i64, i64), other: &(i64, i64)| {
+            let cross = |a: i64, b: i64| i128::from(a) * i128::from(b);
+            cross(one.0, other.1).cmp(&cross(other.0, one.1))
+        };
+        let depths = paid.iter().map(|at| (self.cuts[*at], before[*at])).filter(|one| one.0 > 0);
+        let deepest = depths.max_by(deeper);
+        for at in cut.lines.iter().map(|(at, _)| *at).chain(paid) {
+            let left = self.left[at];
+            let own = match deepest {
+                None => 0,
+                // Hàng phải mua đã giảm hết tiền: không còn chỗ nào.
+                Some((_, 0)) => {
+                    (self.base[at], self.cuts[at]) = (left, left);
+                    continue;
+                }
+                Some(depth) => crate::sums::part(currency, left, depth, RoundingMode::Up)?,
+            };
+            (self.base[at], self.cuts[at]) = (crate::sums::add(currency, [left, own])?, own);
         }
         Ok(())
     }
@@ -348,7 +409,7 @@ pub(crate) fn goods(basket: &Basket, rules: &[Rule]) -> Result<Vec<Step>, Error>
     order.sort_by_key(|at| rules[*at].order());
     let start = State::new(basket)?;
     let mut refused = Vec::new();
-    // Giá trị của từng chương trình khi đứng một mình: chỉ để so các khoản loại trừ nhau.
+    // Giá trị của từng chương trình khi đứng một mình.
     let mut open: Vec<(usize, i64)> = Vec::new();
     for at in order {
         match apply::one(basket, &rules[at], &start)? {
@@ -356,48 +417,10 @@ pub(crate) fn goods(basket: &Basket, rules: &[Rule]) -> Result<Vec<Step>, Error>
             Err(reason) => refused.push(Step { rule: at, result: Err(reason) }),
         }
     }
-    let mut drop = |at: usize| refused.push(Step { rule: at, result: Err(Reason::NotCombined) });
-
-    let mut codes: Vec<(usize, i64)> =
-        open.iter().copied().filter(|(at, _)| rules[*at].code.is_some()).collect();
-    // Sắp ổn định: bằng tiền thì giữ thứ tự áp dụng.
-    codes.sort_by_key(|(_, value)| Reverse(*value));
-    for (at, _) in codes.into_iter().skip(basket.max_codes) {
-        open.retain(|(one, _)| *one != at);
-        drop(at);
-    }
-    let mut kept: Vec<(usize, i64)> = Vec::new();
-    for (at, value) in open {
-        let same = |(one, _): &(usize, i64)| {
-            rules[at].group.is_some() && rules[*one].group == rules[at].group
-        };
-        match kept.iter().position(same) {
-            Some(rival) if kept[rival].1 >= value => drop(at),
-            Some(rival) => {
-                drop(kept.remove(rival).0);
-                kept.push((at, value));
-            }
-            None => kept.push((at, value)),
-        }
-    }
-    let (alone, together): (Vec<_>, Vec<_>) =
-        kept.into_iter().partition(|(at, _)| rules[*at].exclusive);
-    let mut order: Vec<usize> = together.into_iter().map(|(at, _)| at).collect();
-    order.sort_by_key(|at| rules[*at].order());
-    let mut steps = stack(basket, rules, &order, start.clone())?;
-    // `max_by_key` lấy cái SAU khi bằng nhau, nên đi ngược để cái đứng trước thắng.
-    let best = alone.iter().rev().max_by_key(|(_, value)| *value).copied();
-    let total = crate::sums::add(basket.currency, steps.iter().filter_map(amount_of))?;
-    match best {
-        Some((at, value)) if value > total => {
-            let losers = steps.iter().filter(|step| step.result.is_ok()).map(|step| step.rule);
-            losers.for_each(&mut drop);
-            steps.retain(|step| step.result.is_err());
-            alone.iter().map(|(one, _)| *one).filter(|one| *one != at).for_each(&mut drop);
-            steps.splice(0..0, stack(basket, rules, &[at], start)?);
-        }
-        _ => alone.iter().map(|(at, _)| *at).for_each(&mut drop),
-    }
+    let mut steps = choose::best(basket, rules, &open, &start)?;
+    let taken: BTreeSet<usize> = steps.iter().map(|step| step.rule).collect();
+    let lost = open.iter().map(|(at, _)| *at).filter(|at| !taken.contains(at));
+    refused.extend(lost.map(|at| Step { rule: at, result: Err(Reason::NotCombined) }));
     steps.append(&mut refused);
     // Khoản áp dụng trước, giữ thứ tự trừ; còn lại theo thứ tự cố định để câu trả lời không đổi giữa hai lần hỏi.
     steps.sort_by_key(|step| match step.result {
@@ -407,8 +430,9 @@ pub(crate) fn goods(basket: &Basket, rules: &[Rule]) -> Result<Vec<Step>, Error>
     Ok(steps)
 }
 
-fn amount_of(step: &Step) -> Option<i64> {
-    step.result.as_ref().ok().map(|cut| cut.amount)
+fn total_of(basket: &Basket, steps: &[Step]) -> Result<i64, Error> {
+    let amounts = steps.iter().filter_map(|step| step.result.as_ref().ok());
+    crate::sums::add(basket.currency, amounts.map(|cut| cut.amount))
 }
 
 /// Trừ lần lượt các chương trình `order`.
@@ -416,8 +440,9 @@ fn stack(
     basket: &Basket,
     rules: &[Rule],
     order: &[usize],
-    mut state: State,
+    start: &State,
 ) -> Result<Vec<Step>, Error> {
+    let mut state = start.clone();
     let mut steps = Vec::with_capacity(order.len());
     for at in order {
         let result = apply::one(basket, &rules[*at], &state)?;

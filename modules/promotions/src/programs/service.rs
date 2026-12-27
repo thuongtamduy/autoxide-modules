@@ -296,8 +296,9 @@ impl PromotionService {
             unchanged(expected, before.updated_at)?;
             can_change(&before)?;
             let mut after = fill(before.clone(), input, checked)?;
-            // Thông báo đã gửi nói về nội dung cũ.
+            // Thông báo đã gửi và lời khai được vượt hạn mức nói về nội dung cũ: "toàn thực phẩm tươi" không còn đúng khi đổi sang bán chảo.
             (after.notified_on, after.notice_reference) = (None, None);
+            (after.exemption, after.exemption_reference) = (NO_EXEMPTION.to_owned(), None);
             // Hạn mới thì nhắc lại từ đầu.
             after.told = 0;
             after.updated_at = next_version(before.updated_at);

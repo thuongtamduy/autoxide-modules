@@ -78,6 +78,8 @@ fn is_lower(one: &Offer, other: &Offer) -> Option<bool> {
 pub(crate) struct Decision {
     pub offer: Offer,
     pub compare_at_minor: Option<i64>,
+    /// Đang trả giá tạm thời: giá sẽ trả nếu không có giá tạm thời nào, đã gồm thuế. Không phải để hiện.
+    pub regular_minor: Option<i64>,
 }
 
 /// Giá mạnh nhất trong `offers` theo luật 2–4.
@@ -127,7 +129,20 @@ pub(crate) fn decide(offers: &[Offer], when: When) -> Option<Decision> {
     };
     let compare_at_minor =
         compare_at::shown(compare_at::TYPED, offer.typed_minor, charged, offer.amount_minor);
-    Some(Decision { offer: offer.clone(), compare_at_minor })
+    // Tính lại từ các giá lâu dài chứ không lấy giá ghi trong sổ: sổ ghi chậm một nhịp, và không ghi khi lúc đợt bắt đầu hàng chưa bán.
+    // Giá lâu dài bị hạ trong lúc đợt giảm đang chạy thì vẫn đo từ giá đã thu thật trước đợt.
+    let regular_minor = match offer.temporary {
+        true => lasting(offers, when).max(offer.before_minor.filter(|_| offer.tax_included)),
+        false => None,
+    };
+    Some(Decision { offer: offer.clone(), compare_at_minor, regular_minor })
+}
+
+fn lasting(offers: &[Offer], when: When) -> Option<i64> {
+    let lasting: Vec<Offer> = offers.iter().filter(|offer| !offer.temporary).cloned().collect();
+    let offer = decide(&lasting, when)?.offer;
+    // Không biết thuế thì `orders` cũng tính như không chịu thuế.
+    Some(offer.with_tax_minor.unwrap_or(offer.amount_minor))
 }
 
 /// Lúc gần nhất sau `now` mà một giá bắt đầu hay kết thúc.
@@ -180,6 +195,33 @@ mod tests {
 
     fn group(offer: Offer) -> Offer {
         Offer { price_list_id: Some(Uuid::from_u128(9)), ..offer }
+    }
+
+    /// Giá để đo mức giảm: luôn có khi đang trả giá tạm thời, dù giá gạch không có; đúng của người mua này, kể cả người trong nhóm có bảng giá.
+    #[test]
+    fn gia_truoc_dot_tam_thoi() {
+        let of = |offers: &[Offer]| decide(offers, When::At(at(10))).unwrap().regular_minor;
+        assert_eq!(of(&[list(200, 2)]), None, "đang trả giá lâu dài");
+        // Sổ chưa ghi giá trước đợt.
+        assert_eq!(of(&[list(200, 2), sale(100, 2, 0, 20)]), Some(200));
+        assert_eq!(of(&[list(200, 2), offer(180, 0), sale(100, 0, 0, 20)]), Some(180));
+        // Đợt trước 120 vừa hết, đợt này 110: vẫn đo từ giá lâu dài.
+        let ended = Offer { before_minor: Some(200), ..sale(120, 2, 0, 5) };
+        let now = Offer { before_minor: Some(120), ..sale(110, 2, 5, 20) };
+        assert_eq!(of(&[list(200, 2), ended, now]), Some(200));
+        // Giá lâu dài bị hạ giữa đợt: người ta đã trả 200.
+        let running = Offer { before_minor: Some(200), ..sale(100, 2, 0, 20) };
+        assert_eq!(of(&[list(110, 2), running]), Some(200));
+        // Giá tạm thời của bảng giá: đo từ giá lâu dài của chính bảng đó.
+        let own = [list(250, 2), group(offer(200, 2)), group(sale(100, 2, 0, 20))];
+        assert_eq!(of(&own), Some(200));
+        assert_eq!(of(&[list(250, 2), group(sale(100, 2, 0, 20))]), Some(250));
+        // Giá sỉ chưa gồm thuế: trả số đã gồm thuế.
+        let untaxed =
+            Offer { tax_included: false, with_tax_minor: Some(216), ..group(offer(200, 2)) };
+        let cheap =
+            Offer { tax_included: false, with_tax_minor: Some(108), ..group(sale(100, 2, 0, 20)) };
+        assert_eq!(of(&[list(250, 2), untaxed, cheap]), Some(216));
     }
 
     /// Bảng thứ tự ưu tiên: mỗi dòng là các giá cùng có, và giá phải ra lúc 08:10. Giá niêm yết ở nút cách nút bán 2 bậc.

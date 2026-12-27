@@ -311,15 +311,9 @@ fn phi_giao() {
     // Dịch vụ tặng kèm: không quá 50% hàng được khuyến mại.
     let legal = Rule { legal_cap: Some(5_000), ..free() };
     assert_eq!(of(&[legal], 80_000), [Ok(50_000)]);
-    // Khoản trên tiền hàng không dùng chung thì phí giao cũng không giảm; và ngược lại.
+    // "Không dùng chung" chỉ giữa các khoản trên tiền hàng: bớt 1.000 đ không được làm người mua mất 30.000 đ phí giao.
     let goods_rule = Rule { exclusive: true, ..rule(3, Benefit::Amount(1_000)) };
-    assert_eq!(of(&[free(), goods_rule], 30_000), [Err(Reason::NotCombined)]);
-    let alone = Rule { exclusive: true, ..free() };
-    assert_eq!(
-        of(&[alone.clone(), rule(3, Benefit::Amount(1_000))], 30_000),
-        [Err(Reason::NotCombined)]
-    );
-    assert_eq!(of(&[alone], 30_000), [Ok(30_000)]);
+    assert_eq!(of(&[free(), goods_rule], 30_000), [Ok(30_000)]);
 }
 
 /// Hạn mức quà tính trên một đơn vị hàng: hai chương trình quà, hay quà cộng miễn phí giao, trên CÙNG hàng thì cộng lại mà so; trên hàng khác nhau thì không dính nhau.
@@ -345,6 +339,138 @@ fn qua_cua_nhieu_chuong_trinh_cong_lai() {
     // 600.000 tiền hàng cho 300.000 quà; đã tặng 100.000 thì phí giao được miễn nhiều nhất 200.000.
     assert_eq!(fee(std::slice::from_ref(&free), 400_000), Ok(300_000));
     assert_eq!(fee(&[free, gift(1, 2, &[1])], 400_000), Ok(200_000));
+}
+
+/// Hạn mức quà là trên các món phải mua để có quà: mua thêm một cái không làm quà bằng cả giá món mua thành đúng luật.
+#[test]
+fn qua_tinh_tren_mon_phai_mua() {
+    let one = |buy, max_sets| {
+        let benefit = Benefit::BuyGet { buy, get: 1, percent: 10_000, max_sets };
+        let rule = Rule { legal_cap: Some(5_000), ..on(rule(1, benefit), &[1]) };
+        Rule { gifts: BTreeSet::from([key(2)]), ..rule }
+    };
+    for bought in [1, 2, 5] {
+        let cart = basket(vec![item(1, bought, bought * 100_000), item(2, 1, 100_000)]);
+        assert_eq!(only(&cart, &one(1, Some(1))).unwrap().0, 50_000, "mua {bought}");
+        if bought > 1 {
+            assert_eq!(
+                only(&cart, &one(2, Some(1))).unwrap().0,
+                100_000,
+                "mua 2, quà vừa đúng 50%"
+            );
+        }
+    }
+    // Giá lẻ: ba món 33.335, mua 2 tặng 1 vừa đúng 50%, không hụt một đồng vì làm tròn.
+    let three = basket(vec![item(1, 1, 33_335), item(2, 1, 33_335), item(3, 1, 33_335)]);
+    let benefit = Benefit::BuyGet { buy: 2, get: 1, percent: 10_000, max_sets: None };
+    let cut = results(&three, &[Rule { legal_cap: Some(5_000), ..rule(1, benefit) }]).remove(0);
+    let cut = cut.unwrap();
+    assert_eq!((cut.amount, cut.lowered.len()), (33_335, 0));
+}
+
+/// "Mua A, giảm 90% cho B" vẫn thu tiền của B: là giảm giá của B, nên B không được dưới nửa giá, và cộng chung với khoản giảm khác trên B.
+#[test]
+fn mua_kem_giam_gia_la_giam_gia() {
+    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), ..rule };
+    let with = |percent| {
+        let benefit = Benefit::BuyGet { buy: 1, get: 1, percent, max_sets: None };
+        legal(Rule { gifts: BTreeSet::from([key(2)]), ..on(rule(1, benefit), &[1]) })
+    };
+    let cart = basket(vec![item(1, 1, 1_000_000), item(2, 1, 100_000)]);
+    let cut = results(&cart, &[with(9_000)]).remove(0).unwrap();
+    assert_eq!(
+        (cut.amount, cut.counted, cut.lowered),
+        (50_000, vec![(1, 50_000)], vec![Lowered::Law])
+    );
+    // Tặng hẳn B thì là quà, tính trên A.
+    let cut = results(&cart, &[with(10_000)]).remove(0).unwrap();
+    assert_eq!((cut.amount, cut.counted, cut.given), (100_000, vec![(0, 100_000)], vec![(1, 1)]));
+    // B đã nửa giá thì mã giảm riêng B không còn gì; mã giảm A thì còn.
+    let on_b = legal(on(rule(2, Benefit::Amount(30_000)), &[2]));
+    let on_a = legal(on(rule(3, Benefit::Amount(30_000)), &[1]));
+    let all = results(&cart, &[with(5_000), on_b, on_a]);
+    assert_eq!(
+        all.iter().map(|one| one.as_ref().map(|cut| cut.amount)).collect::<Vec<_>>(),
+        [Ok(50_000), Err(&Reason::NothingLeft), Ok(30_000)]
+    );
+    // Giảm 50% cộng "món thứ hai nửa giá": thứ tự nào cũng dừng ở 50%.
+    let two = basket(vec![item(1, 2, 200_000)]);
+    let second = |priority| {
+        let benefit = Benefit::BuyGet { buy: 1, get: 1, percent: 5_000, max_sets: None };
+        legal(Rule { priority, include: BTreeSet::from([key(1)]), ..rule(1, benefit) })
+    };
+    let half = legal(Rule { priority: 5, ..on(rule(2, Benefit::Percent(5_000)), &[1]) });
+    for priority in [1, 9] {
+        let steps = goods(&two, &[second(priority), half.clone()]).unwrap();
+        let all: i64 =
+            steps.iter().filter_map(|step| Some(step.result.as_ref().ok()?.amount)).sum();
+        assert_eq!(all, 100_000, "{steps:#?}");
+    }
+}
+
+/// Quà chia tiền xuống dòng món tặng: tiền còn ở dòng đó là của hàng phải mua, nên không giảm tiếp trên nó được khi hàng phải mua đã ở nửa giá.
+#[test]
+fn giam_sau_khi_tang_khong_vuot_han_muc() {
+    let mut half_price = item(1, 1, 500_000);
+    half_price.normal = 1_000_000;
+    let cart = basket(vec![half_price, item(2, 1, 100_000)]);
+    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), ..rule };
+    let benefit = Benefit::BuyGet { buy: 1, get: 1, percent: 10_000, max_sets: None };
+    let gift = legal(Rule { gifts: BTreeSet::from([key(2)]), ..on(rule(1, benefit), &[1]) });
+    let coupon = legal(rule(2, Benefit::Percent(1_000)));
+    let all = results(&cart, &[gift, coupon]);
+    assert_eq!(all[0].as_ref().unwrap().amount, 100_000);
+    assert_eq!(all[1], Err(Reason::NothingLeft), "món giá 1.000.000 đang ở đúng 500.000");
+}
+
+/// Giảm một số tiền: phần mà một dòng đã chạm hạn mức không nhận được thì dồn sang dòng còn chỗ.
+#[test]
+fn phan_bi_cat_don_sang_dong_con_cho() {
+    let mut sale = item(1, 1, 100_000);
+    sale.normal = 200_000;
+    let two = basket(vec![sale, item(2, 1, 100_000)]);
+    let off = |benefit| Rule { legal_cap: Some(5_000), ..rule(1, benefit) };
+    let cut = results(&two, &[off(Benefit::Amount(40_000))]).remove(0).unwrap();
+    assert_eq!((cut.lines, cut.lowered.len()), (vec![(1, 40_000)], 0));
+    let cut = results(&two, &[off(Benefit::Amount(70_000))]).remove(0).unwrap();
+    assert_eq!((cut.lines, cut.lowered), (vec![(1, 50_000)], vec![Lowered::Law]));
+    // Phần trăm thì dòng 2 đã được đúng phần của nó.
+    let cut = results(&two, &[off(Benefit::Percent(2_000))]).remove(0).unwrap();
+    assert_eq!(cut.lines, vec![(1, 20_000)]);
+}
+
+/// Mức khai lớn vô lý chỉ là "cả dòng", không làm hỏng phép tính của cả giỏ.
+#[test]
+fn muc_giam_lon_vo_ly() {
+    let one = basket(vec![item(1, 100_000, 100_000)]);
+    let each = rule(1, Benefit::AmountEach(crate::sums::AMOUNT_MAX));
+    assert_eq!(only(&one, &each), Ok((100_000, vec![(0, 100_000)])));
+    let steps = vec![Tier { from: 1, price: TierPrice::Each(crate::sums::AMOUNT_MAX) }];
+    let tiers = rule(1, Benefit::Tiers { by: CountBy::All, steps });
+    assert_eq!(only(&one, &tiers), Err(Reason::NothingLeft));
+}
+
+/// Khoản thắng rồi chính nó bị loại ở bước sau không được kéo theo khoản nó đã thắng.
+#[test]
+fn chon_bo_loi_nhat() {
+    let one = basket(vec![item(1, 1, 100_000)]);
+    let ten = |number, off| rule(number, Benefit::Amount(off));
+    let grouped = |number, off| Rule { group: Some("g".to_owned()), ..ten(number, off) };
+    let coded = |rule: Rule| Rule { code: Some(format!("M{}", rule.id.as_u128())), ..rule };
+    let off = |cart: &Basket, rules: &[Rule]| -> i64 {
+        results(cart, rules).iter().filter_map(|one| Some(one.as_ref().ok()?.amount)).sum()
+    };
+    let alone = Rule { exclusive: true, ..grouped(3, 9_000) };
+    assert_eq!(off(&one, &[grouped(1, 8_000), ten(2, 5_000), alone]), 13_000);
+    let mut few = one.clone();
+    few.max_codes = 1;
+    let codes = [grouped(1, 12_000), coded(grouped(2, 10_000)), coded(ten(3, 9_000))];
+    assert_eq!(off(&few, &codes), 21_000);
+    let two = basket(vec![item(1, 1, 60_000), item(2, 1, 100_000)]);
+    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), ..rule };
+    let first = legal(Rule { priority: 1, ..on(rule(1, Benefit::Percent(5_000)), &[1]) });
+    let (a, b) = (legal(on(grouped(2, 30_000), &[1])), legal(on(grouped(3, 29_000), &[2])));
+    assert_eq!(off(&two, &[first, a, b]), 59_000);
 }
 
 /// Số ngẫu nhiên của test: cùng hạt giống thì cùng dãy, nên một lần đỏ thì lặp lại được.
@@ -424,7 +550,7 @@ fn random_rule(dice: &mut Dice, number: u128) -> Rule {
 #[test]
 fn tinh_chat_dung_voi_moi_gio() {
     let mut dice = Dice(0x1234_5678_9abc_def1);
-    let mut applied = 0;
+    let (mut applied, mut worse, mut compared) = (0, 0, 0);
     for round in 0..4_000 {
         let items: Vec<Item> =
             (0..dice.between(1, 6)).map(|n| random_item(&mut dice, 1 + n as u128)).collect();
@@ -447,6 +573,7 @@ fn tinh_chat_dung_voi_moi_gio() {
         applied += won.len();
         let mut off = vec![0; cart.items.len()];
         let mut price_cut = vec![(0, false); cart.items.len()];
+        let (mut given, mut unlimited) = (vec![0; cart.items.len()], false);
         for (rule, cut) in &won {
             assert_eq!(cut.lines.iter().map(|one| one.1).sum::<i64>(), cut.amount, "{}", place());
             assert!(cut.amount > 0 && cut.amount <= cut.base, "{}", place());
@@ -459,9 +586,17 @@ fn tinh_chat_dung_voi_moi_gio() {
                 assert!(rule.with_price_lists || !item.from_price_list, "{}", place());
                 assert!(item.tags.is_disjoint(&rule.exclude), "{}", place());
                 off[*at] += amount;
-                if !matches!(rule.benefit, Benefit::BuyGet { .. }) {
+            }
+            assert_eq!(cut.counted.iter().map(|one| one.1).sum::<i64>(), cut.amount, "{}", place());
+            let free = rule.legal_cap.is_none() || !rule.enforce;
+            unlimited |= free;
+            for (at, units) in &cut.given {
+                given[*at] += units;
+            }
+            if !rule.benefit.is_gift() {
+                for (at, amount) in &cut.counted {
                     price_cut[*at].0 += amount;
-                    price_cut[*at].1 |= rule.legal_cap.is_none() || !rule.enforce;
+                    price_cut[*at].1 |= free;
                 }
             }
         }
@@ -474,6 +609,17 @@ fn tinh_chat_dung_voi_moi_gio() {
                 assert!(2 * (item.normal - item.amount + cut) <= item.normal, "{}", place());
             }
         }
+        // Cả giỏ: mọi hàng phải trả tiền (không kể món tặng hẳn) được trả ít nhất nửa giá trước khuyến mại, dù giảm giá và quà xếp chồng theo thứ tự nào.
+        let sold_cheap = cart.items.iter().any(|item| 2 * item.amount < item.normal);
+        if !unlimited && !sold_cheap {
+            let floor: i64 = cart
+                .items
+                .iter()
+                .zip(&given)
+                .map(|(item, free)| item.normal * (item.quantity - free).max(0) / item.quantity / 2)
+                .sum();
+            assert!(whole - off.iter().sum::<i64>() >= floor, "sàn {floor}: {}", place());
+        }
         if let Some(cap) = cart.order_cap {
             assert!(off.iter().sum::<i64>() * 10_000 <= whole * i64::from(cap), "{}", place());
         }
@@ -485,6 +631,18 @@ fn tinh_chat_dung_voi_moi_gio() {
         let groups: Vec<&String> = won.iter().filter_map(|(rule, _)| rule.group.as_ref()).collect();
         assert_eq!(groups.iter().collect::<BTreeSet<_>>().len(), groups.len(), "{}", place());
         assert!(won.len() == 1 || won.iter().all(|(rule, _)| !rule.exclusive), "{}", place());
+
+        // Bỏ bớt chương trình nào đi người mua cũng không được giảm nhiều hơn: thêm khuyến mại không bao giờ làm ai thiệt.
+        let total = |steps: &[Step]| -> i64 {
+            steps.iter().filter_map(|step| Some(step.result.as_ref().ok()?.amount)).sum()
+        };
+        for skip in 0..rules.len() {
+            let mut fewer = rules.clone();
+            fewer.remove(skip);
+            let less = total(&goods(&cart, &fewer).unwrap());
+            worse += usize::from(less > total(&steps) + 1);
+            compared += 1;
+        }
 
         // Thứ tự bỏ vào giỏ, thứ tự nạp chương trình không đổi một đồng nào.
         let (mut items, mut order) = (items, (0..rules.len()).collect::<Vec<_>>());
@@ -499,5 +657,6 @@ fn tinh_chat_dung_voi_moi_gio() {
         let twice = goods(&again, &turned).unwrap();
         assert_eq!(answers(&twice, &turned), answers(&steps, &rules), "{}", place());
     }
+    assert_eq!(worse, 0, "trên {compared} lần so");
     assert!(applied > 2_000, "bộ sinh phải đụng tới phép tính: {applied}");
 }

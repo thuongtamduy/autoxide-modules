@@ -50,11 +50,7 @@ impl PromotionService {
                 product_id: line.product_id,
                 quantity: line.quantity,
                 amount: line.amount,
-                // Giá của bảng giá là giá thường của nhóm đó, không phải một đợt giảm.
-                normal: line
-                    .before
-                    .filter(|_| !line.from_price_list)
-                    .map_or(line.amount, |before| before.max(line.amount)),
+                normal: line.before.map_or(line.amount, |before| before.max(line.amount)),
                 from_price_list: line.from_price_list,
                 tax: tax(line.tax_category.as_deref(), day),
                 // Hàng vừa bị xoá thì không biết nó là gì: không khuyến mại.

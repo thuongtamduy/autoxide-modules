@@ -110,6 +110,15 @@ pub(crate) fn check(input: ProgramInput) -> Result<(ProgramInput, Checked), Erro
     if exclusion_group.as_ref().is_some_and(|group| group.len() > 64) {
         found.push(FieldError::new("exclusion_group", "length", "must be at most 64 characters"));
     }
+    if matches!(input.benefit.kind.as_str(), kind::SHIPPING_PERCENT | kind::SHIPPING_AMOUNT) {
+        // Mỗi đơn vốn chỉ một khoản trên phí giao, và nó luôn đi cùng các khoản trên tiền hàng: nhận hai trường này là hứa điều phép tính không làm.
+        if input.exclusive {
+            found.push(unused("exclusive"));
+        }
+        if exclusion_group.is_some() {
+            found.push(unused("exclusion_group"));
+        }
+    }
     if input.ends_at <= input.starts_at {
         found.push(FieldError::new("ends_at", "range", "must be after `starts_at`"));
     } else if input.ends_at > input.starts_at + LENGTH_MAX {

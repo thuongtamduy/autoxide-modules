@@ -145,9 +145,11 @@ pub(crate) struct ProgramRequest {
     /// 0 to 10000: lower ones are taken off first. Default 100.
     #[schema(minimum = 0, maximum = 10000)]
     priority: Option<i32>,
-    /// `true`: never together with another promotion; the buyer gets whichever is worth more. Default `false`.
+    /// `true`: never together with another promotion on goods; the buyer gets whichever is worth more. Default `false`. Not for promotions
+    /// on the delivery fee: an order gets one of those at most, next to whatever it gets on goods.
     exclusive: Option<bool>,
-    /// Of the promotions with the same group, an order gets the best one only.
+    /// Of the promotions on goods with the same group, an order gets one only: the choice that takes most off the order. Not for promotions
+    /// on the delivery fee.
     #[schema(example = "season")]
     exclusion_group: Option<String>,
     /// It holds from this moment.

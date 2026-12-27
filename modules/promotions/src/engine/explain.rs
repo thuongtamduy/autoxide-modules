@@ -86,7 +86,16 @@ pub(crate) fn sentence(rule: &Rule, cut: &Cut, currency: Currency, language: Lan
         }
         Benefit::BuyGet { buy, get, percent: of, .. } => {
             let free = cut.free;
+            let partly = cut.lowered.contains(&Lowered::Law);
             match (vi, *of == WHOLE) {
+                (true, true) if partly => {
+                    format!(
+                        "Mua {buy} tặng {get}: {free} món được tặng một phần giá, chia đều vào giá cả bộ"
+                    )
+                }
+                (false, true) if partly => {
+                    format!("Buy {buy} get {get} free: {free} partly free, shared out over the set")
+                }
                 (true, true) => {
                     format!("Mua {buy} tặng {get}: {free} món được tặng, chia đều vào giá cả bộ")
                 }

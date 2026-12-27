@@ -56,6 +56,8 @@ fn promised(benefit: &Benefit, own_gifts: bool) -> Option<i64> {
                 TierPrice::Each(_) => None,
             })
             .max(),
+        // Món được giảm vẫn thu tiền: là giảm giá của chính món đó.
+        Benefit::BuyGet { percent, .. } if !benefit.is_gift() => Some((*percent).into()),
         // Tặng cùng thứ hàng: giá món tặng bằng giá món mua, nên tỉ lệ là của số lượng. Làm tròn LÊN: lố một phần vạn cũng là lố.
         Benefit::BuyGet { buy, get, percent, .. } if own_gifts => {
             let value = get.saturating_mul((*percent).into());
@@ -316,7 +318,12 @@ mod tests {
         assert_eq!(of(2, 1, WHOLE), 5_000, "mua 2 tặng 1 vừa đúng 50%");
         assert_eq!(of(1, 1, 5_000), 5_000, "món thứ hai nửa giá");
         assert_eq!(of(3, 2, WHOLE), 6_667);
-        assert_eq!(of(7, 3, 9_999), 4_286);
+        assert_eq!(of(7, 3, WHOLE), 4_286);
+        assert_eq!(
+            of(7, 3, 9_999),
+            9_999,
+            "món thứ tám giảm 99,99% là giảm giá món đó, không phải quà"
+        );
         let gift = Benefit::BuyGet { buy: 1, get: 1, percent: WHOLE, max_sets: None };
         assert_eq!(promised(&gift, false), None, "món tặng khác thì tuỳ giá");
     }
