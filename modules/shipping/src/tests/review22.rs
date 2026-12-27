@@ -121,7 +121,7 @@ async fn im_dung_cau_ma_go() {
         let (two_order, _) = packed(&app, "boss", &b, Some("X1")).await;
         // Dòng của kiện 1 đọc ra là lỗi: chỉ câu nào trả nó về mới hỏng.
         let write = autoxide_testkit::all_tenants(north.database()).begin_write().await.unwrap();
-        if std::env::var("TEST_DATABASE_URL").is_ok() {
+        if test.backend() != autoxide_kernel::config::DatabaseBackend::Sqlite {
             let sql = "ALTER TABLE shipping_parcel ALTER COLUMN number DROP NOT NULL";
             write.sql(sql).execute().await.unwrap();
             let sql = write.sql("UPDATE shipping_parcel SET number = NULL WHERE id = :id");
@@ -471,7 +471,7 @@ async fn index_danh_sach() {
         let store = store(test).await;
         store.app.clock().set(at("2026-12-20T09:00:00Z"));
         store.tells(news("1", "KHONGAI", "delivered", "2026-12-20T08:00:00Z", None)).await;
-        let postgres = std::env::var("TEST_DATABASE_URL").is_ok();
+        let postgres = test.backend() != autoxide_kernel::config::DatabaseBackend::Sqlite;
         let all = autoxide_testkit::all_tenants(store.database());
         let write = all.begin_write().await.unwrap();
         let rest = "org_id, homes, source, event_key, parcel_id, tracking_key, status, happened_at, reason, place, collected_minor, restock, note, state";
