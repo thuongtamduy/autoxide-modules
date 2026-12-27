@@ -135,13 +135,13 @@ impl ShippingService {
         }
     }
 
-    /// Ghi số tiền sắp nhờ hãng thu và bản địa chỉ sắp gửi, TRƯỚC khi gọi: câu trả lời có mất thì vẫn biết hãng đang cầm gì, và lần hỏi lại nói y như lần đầu. `None`: không còn gì để đặt.
+    /// Ghi số tiền sắp nhờ hãng thu và bản địa chỉ sắp gửi, TRƯỚC khi gọi: câu trả lời có mất thì vẫn biết hãng đang cầm gì, và lần hỏi lại nói y như lần đầu. Kèm lúc hỏi lần trước. `None`: không còn gì để đặt.
     async fn about_to_book(
         &self,
         tenant: &TenantContext,
         id: Uuid,
         order: &OrderInfo,
-    ) -> Result<Option<Parcel>, Error> {
+    ) -> Result<Option<(Parcel, Option<Timestamp>)>, Error> {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_parcel(&transaction, id).await?;
@@ -151,6 +151,7 @@ impl ShippingService {
             }
             let mut after = next(&before);
             after.asks = before.asks.saturating_add(1);
+            after.asked_at = Some(Timestamp::now());
             if before.asked_minor.is_none() {
                 after.asked_minor = Some(before.cash_minor);
                 after.asked_address_at = order.address_changed_at;
@@ -164,7 +165,7 @@ impl ShippingService {
             }
             save(&transaction, &after).await?;
             transaction.commit().await?;
-            Ok(Some(after))
+            Ok(Some((after, before.asked_at)))
         };
         tenant.db().write_with_retry(work).await
     }
@@ -203,7 +204,7 @@ impl ShippingService {
             }
             Err(error) => return Err(error),
         };
-        let Some(asked) = self.about_to_book(tenant, id, &order).await? else {
+        let Some((asked, earlier)) = self.about_to_book(tenant, id, &order).await? else {
             return self.read_parcel(tenant, id).await;
         };
         match self.ask_to_book(tenant, carrier.as_ref(), &package, &asked).await {
@@ -215,7 +216,8 @@ impl ShippingService {
                 {
                     return self.booked(tenant, who, &asked, found).await;
                 }
-                self.booking_refused(tenant, who, &asked, error.code()).await?;
+                let quiet = earlier.is_none_or(|at| at <= Timestamp::now() - STUCK);
+                self.booking_refused(tenant, who, &asked, error.code(), quiet).await?;
                 Err(error)
             }
             Err(error) => Err(error),
@@ -436,15 +438,16 @@ impl ShippingService {
         self.booking_answered(tenant, who, seen, to, problem, false).await
     }
 
-    /// Chính hãng nói không. Chắc chắn không có vận đơn nào thì quên điều đã nhờ: lệnh này là lệnh duy nhất, hay các lệnh trước đã lâu tới mức hãng tìm cũng không thấy.
+    /// Chính hãng nói không. Chắc chắn không có vận đơn nào thì quên điều đã nhờ: lệnh này là lệnh duy nhất, hay các lệnh trước đã lâu (`quiet`) mà hãng tìm cũng không thấy.
     async fn booking_refused(
         &self,
         tenant: &TenantContext,
         who: &Who,
         seen: &Parcel,
         code: &str,
+        quiet: bool,
     ) -> Result<Parcel, Error> {
-        self.booking_answered(tenant, who, seen, booking::REFUSED, Some(code), true).await
+        self.booking_answered(tenant, who, seen, booking::REFUSED, Some(code), quiet).await
     }
 
     async fn booking_answered(
@@ -454,7 +457,7 @@ impl ShippingService {
         seen: &Parcel,
         to: &str,
         problem: Option<&str>,
-        by_carrier: bool,
+        none_made: bool,
     ) -> Result<Parcel, Error> {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
@@ -463,12 +466,10 @@ impl ShippingService {
                 return Ok(before);
             }
             let mut after = next(&before);
-            let old = before.booking_at <= Timestamp::now() - STUCK;
-            // Từ hai lệnh trở lên thì `book` đã hỏi `find` rồi; ai đó vừa hỏi thêm sau lệnh này thì chưa chắc.
-            let alone = before.asks <= 1 || (before.asks == seen.asks && old);
-            if (by_carrier && alone) || to == booking::NONE {
+            // Ai đó vừa hỏi thêm sau lệnh này thì chưa chắc.
+            if (none_made && before.asks == seen.asks) || to == booking::NONE {
                 (after.asked_minor, after.asked_address_at) = (None, None);
-                after.asks = 0;
+                (after.asks, after.asked_at) = (0, None);
             }
             after.booking = to.to_owned();
             after.booking_at = after.updated_at;
@@ -563,7 +564,10 @@ impl ShippingService {
             // `elsewhere` mà tài khoản lại là của mình (tách rồi gộp về): vận đơn có thể đang sống ở hãng, nên cũng phải nhờ hãng huỷ.
             let at_carrier =
                 [booking::TO_BOOK, booking::BOOKED, booking::TO_CANCEL, booking::ELSEWHERE];
-            let calls = at_carrier.contains(&before.booking.as_str()) || may_be_booked(&before);
+            // `refused` mà có mã của hãng: đặt lại một vận đơn đã có (tách rồi gộp về) nhưng chưa tới lượt hỏi.
+            let known = before.booking == booking::REFUSED && before.code_given;
+            let calls =
+                known || at_carrier.contains(&before.booking.as_str()) || may_be_booked(&before);
             if !outside && calls {
                 self.carrier_of(tenant, &before)?;
             }

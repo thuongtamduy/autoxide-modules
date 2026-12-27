@@ -348,7 +348,7 @@ async fn list_parcels(
     responses(
         (status = 201, description = "The parcel.", body = Data<FullParcelResponse>),
         (status = 404, description = "No such order (`shipping.order_not_found`) or way to deliver (`shipping.service_not_found`).", body = Problem),
-        (status = 409, description = "The order is not accepted yet or already over (`shipping.order_not_ready`), waits for the money of the buyer (`shipping.order_not_paid`), has no goods to send (`shipping.nothing_to_send`), already has another parcel (`shipping.parcel_exists`), the way to deliver the buyer chose is gone (`shipping.service_gone`), or the tracking code is taken (`shipping.tracking_code_taken`).", body = Problem),
+        (status = 409, description = "The order is not accepted yet or already over (`shipping.order_not_ready`), waits for the money of the buyer (`shipping.order_not_paid`), may not be paid in cash (`shipping.cash_not_allowed`), has no goods to send (`shipping.nothing_to_send`), already has another parcel (`shipping.parcel_exists`), the way to deliver the buyer chose is gone (`shipping.service_gone`), or the tracking code is taken (`shipping.tracking_code_taken`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]
@@ -389,8 +389,9 @@ async fn get_parcel(
 
 /// Correct a parcel.
 ///
-/// Requires `shipping.write` at the unit that sells and the `If-Match` header. Once a connected carrier booked it, only
-/// `carrier_cash_minor`, `carrier_has_address` and the note can change.
+/// Requires `shipping.write` at the unit that sells and the `If-Match` header. Once a connected carrier booked it, or was
+/// asked and has not said, only `carrier_cash_minor`, `carrier_has_address` and the note can change. A tracking code somebody typed can be corrected
+/// or removed (an empty text), and so can the size of that parcel.
 #[endpoint(
     patch,
     path = "/parcels/{id}",
@@ -463,7 +464,7 @@ async fn list_parcel_history(
         (status = 200, description = "The parcel now.", body = Data<ParcelResponse>),
         (status = 403, description = "The day is too long ago for you, or you may not record cash (`permission_denied`); an AI agent sent `collected_minor` (`shipping.cash_needs_person`).", body = Problem),
         (status = 404, description = "No parcel with this id; code `shipping.parcel_not_found`.", body = Problem),
-        (status = 409, description = "Not possible from where it is (`shipping.wrong_status`), another step is being recorded (`shipping.parcel_busy`), its order was cancelled (`shipping.order_cancelled`), or an `orders.…` code: the order cannot follow.", body = Problem),
+        (status = 409, description = "Not possible from where it is (`shipping.wrong_status`), another step is being recorded (`shipping.parcel_busy`), its order was cancelled (`shipping.order_cancelled`) or may not be paid in cash (`shipping.cash_not_allowed`), or an `orders.…` code: the order cannot follow.", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]
@@ -492,7 +493,7 @@ async fn record_parcel_status(
     responses(
         (status = 200, description = "The parcel now.", body = Data<ParcelResponse>),
         (status = 404, description = "No parcel with this id; code `shipping.parcel_not_found`.", body = Problem),
-        (status = 409, description = "It already left (`shipping.wrong_status`), another step is being recorded (`shipping.parcel_busy`), it was booked with another account (`shipping.booked_elsewhere`), the carrier is not connected any more (`shipping.carrier_not_available`), or the carrier refused, with its own code.", body = Problem),
+        (status = 409, description = "It already left (`shipping.wrong_status`), another step is being recorded (`shipping.parcel_busy`), somebody booked it on the page of the carrier (`shipping.booked_by_hand`), it was booked with another account (`shipping.booked_elsewhere`), the carrier is not connected any more (`shipping.carrier_not_available`), or the carrier refused, with its own code.", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]

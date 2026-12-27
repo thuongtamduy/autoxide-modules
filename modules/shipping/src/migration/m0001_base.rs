@@ -332,6 +332,7 @@ fn parcel() -> Table {
         .column(amount("cash_minor"))
         .column(amount_null("asked_minor"))
         .column(amount("asks"))
+        .column(at_null("asked_at"))
         .column(at_null("address_at"))
         .column(at_null("asked_address_at"))
         .column(schema::date_null("expected_from"))

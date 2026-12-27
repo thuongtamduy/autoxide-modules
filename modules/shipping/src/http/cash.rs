@@ -158,7 +158,7 @@ async fn get_collection(
     responses(
         (status = 200, description = "The collection now.", body = Data<CashCollectionResponse>),
         (status = 404, description = "Nothing with this id; code `shipping.cash_not_found`.", body = Problem),
-        (status = 409, description = "The goods have not left (`shipping.wrong_status`), or another amount is recorded (`shipping.cash_already_recorded`).", body = Problem),
+        (status = 409, description = "The goods have not left (`shipping.wrong_status`), another amount is recorded (`shipping.cash_already_recorded`), or the order may not be paid in cash (`shipping.cash_not_allowed`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]

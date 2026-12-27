@@ -616,6 +616,7 @@ pub(crate) fn blank_parcel() -> Parcel {
         cash_minor: 0,
         asked_minor: None,
         asks: 0,
+        asked_at: None,
         address_at: None,
         asked_address_at: None,
         expected_from: None,

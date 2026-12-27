@@ -68,7 +68,7 @@
   "shipping.parcel_back.body": "Hãng vận chuyển báo kiện {parcel} đã quay về hoặc bị mất. Hãy xem hàng và ghi còn bán lại được không: đơn còn mở tới lúc đó.",
   "shipping.parcel_back.short": "Kiện {parcel} đã quay về",
   "shipping.parcel_back.title": "Kiện {parcel} đã quay về",
-  "shipping.parcel_booked": "Hãng vận chuyển đã nhận kiện này như hiện tại. Muốn đổi kích thước hay mã vận đơn, hãy huỷ kiện và lập kiện mới.",
+  "shipping.parcel_booked": "Hãng vận chuyển đã nhận kiện này như hiện tại, hoặc đã được nhờ mà chưa trả lời. Muốn đổi kích thước hay mã vận đơn, hãy huỷ kiện và lập kiện mới.",
   "shipping.parcel_busy": "Một bước khác của kiện này đang được ghi. Hãy xem lại kiện sau giây lát.",
   "shipping.parcel_exists": "Đơn này đã có kiện {number}. Hãy huỷ kiện đó trước nếu muốn gửi cách khác.",
   "shipping.parcel_failed.body": "Lần này chúng tôi chưa giao được đơn {number} của bạn. Mở đơn để xem lý do và bước tiếp theo.",

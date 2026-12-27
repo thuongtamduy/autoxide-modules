@@ -76,6 +76,8 @@ impl ShippingService {
         let find = read.find::<Parcel>().filter(Parcel::TRACKING_KEY.eq(Some(key.to_owned())));
         let find = find.filter(Parcel::CARRIER.eq(Some(carrier.to_owned())));
         let find = find.filter(Parcel::CODE_GIVEN.eq(wanted == Wanted::Given));
+        // Hãng đã nói mã đó là của kiện khác, có thể đang ở một khách không hỏi được lúc này.
+        let find = find.filter(Parcel::CODE_LOST.eq(false));
         let accounts = homes.iter().copied().map(Some);
         let mut rows = find.filter(Parcel::BOOKED_IN.is_in(accounts)).all().await?;
         if wanted != Wanted::Given {
@@ -178,6 +180,14 @@ impl ShippingService {
             let known =
                 find.filter(Update::TRACKING_KEY.eq(row.tracking_key.clone())).one().await?;
             if let Some(known) = known {
+                // Tin đang chờ mà nay có người gõ mã của nó: từ đây nó là tin của kiện này, làm chưa được thì lượt sau làm.
+                if let Some(parcel) = parcel_id.filter(|_| known.parcel_id.is_none()) {
+                    let update = transaction.update::<Update>();
+                    let update = update.set(Update::PARCEL_ID, Some(parcel));
+                    let update = update.set(Update::ORG_ID, row.org_id);
+                    update.filter(Update::ID.eq(known.id)).exec().await?;
+                    transaction.commit().await?;
+                }
                 return Ok(known.id);
             }
             transaction.insert(row.clone()).exec().await?;
@@ -263,6 +273,13 @@ impl ShippingService {
             let said = &said_again(&row);
             let spread = self.spread(&row.source, &homes, vec![said]).await?;
             if spread.left.is_empty() && spread.held.is_empty() {
+                // Sang một dòng khác (ở khách kia, hay của tài khoản kia) thì dòng này xong; nếu kiện là của chính dòng này thì nó tự đóng khi làm được.
+                let read = tenant.db().read_latest();
+                let mine = read.find::<Update>().filter(Update::ID.eq(id));
+                let taken = mine.filter(Update::PARCEL_ID.is_not_null()).exists().await?;
+                if taken {
+                    return Ok(());
+                }
                 return self.close_update(tenant, &row, None, update_state::APPLIED, None).await;
             }
             blocked = spread.blocked || !spread.held.is_empty();

@@ -354,6 +354,7 @@ impl ShippingService {
             // Đặt ở trang của hãng bằng tay thì họ đã khai số đang nợ.
             asked_minor: (booking == booking::BOOKED).then(|| cash_of(order)),
             asks: 0,
+            asked_at: None,
             address_at: order.address_changed_at,
             asked_address_at: order.address_changed_at,
             expected_from: promised.map(|(first, _)| first),
@@ -562,7 +563,7 @@ impl ShippingService {
                 if fixed || (new_code.is_some() && live) {
                     return Err(Error::conflict(
                         "shipping.parcel_booked",
-                        "The carrier booked this parcel as it is. Cancel it and make a new one to change its size or tracking code.",
+                        "The carrier booked this parcel as it is, or was asked to and has not said yet. Cancel it and make a new one to change its size or tracking code.",
                     ));
                 }
                 if before.carrier.is_some() {
@@ -655,7 +656,7 @@ fn rewrite(
             let state = if has_left(status_of(after)) { booking::NONE } else { booking::REFUSED };
             after.booking = state.to_owned();
             (after.asked_minor, after.asked_address_at) = (None, None);
-            after.asks = 0;
+            (after.asks, after.asked_at) = (0, None);
             problems::settle_booking(after, None);
         }
     }

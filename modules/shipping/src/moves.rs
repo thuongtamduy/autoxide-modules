@@ -163,6 +163,7 @@ pub(crate) async fn save(transaction: &TenantTx, after: &Parcel) -> Result<(), E
         .set(Parcel::CASH_MINOR, after.cash_minor)
         .set(Parcel::ASKED_MINOR, after.asked_minor)
         .set(Parcel::ASKS, after.asks)
+        .set(Parcel::ASKED_AT, after.asked_at)
         .set(Parcel::ADDRESS_AT, after.address_at)
         .set(Parcel::ASKED_ADDRESS_AT, after.asked_address_at)
         .set(Parcel::PROVINCE_CODE, after.province_code.clone())
