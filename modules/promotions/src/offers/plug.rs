@@ -201,9 +201,8 @@ impl PromotionService {
         let mut refused: Vec<RefusedCode> =
             ready.unknown.iter().map(|code| RefusedCode::new(code, NOT_USABLE)).collect();
         for step in &steps {
-            let Err(reason) = step.result else { continue };
-            // Mã thiếu điều kiện khác thì `goods_answer` đã nêu.
-            if locked || needs(&ready.basket, &ready.rules[step.rule])?.is_none() {
+            // Lý do gì cũng nêu: mã đã hỏng ở bước trước thì không được hỏi lại, nên mã hỏng ở đây là vừa hỏng xong (đơn khác vừa lấy lượt cuối).
+            if let Err(reason) = step.result {
                 refuse(&ready, step.rule, Some(reason), &mut refused);
             }
         }

@@ -400,10 +400,9 @@ fn limit(
     let cap = if rule.benefit.is_gift() { rule.cut_cap } else { rule.legal_cap };
     if let (Some(cap), false) = (cap, given) {
         let wanted = add(currency, shares.iter().copied())?;
-        // Phần trăm làm tròn nửa lên, trần làm tròn xuống: 50% của 99.999 lệch nhau một đồng mỗi dòng. Vẫn hạ xuống, nhưng không gọi đó là vượt hạn mức.
-        let crumbs = i64::try_from(shares.iter().filter(|share| **share > 0).count()).unwrap_or(0);
         let mut rooms = vec![0; shares.len()];
-        let (mut past, mut cut) = (0, false);
+        // Phần trăm làm tròn nửa lên, trần làm tròn xuống: 50% của 99.999 lệch nhau một đồng. Vẫn hạ xuống, nhưng mọi dòng chỉ lệch chừng đó thì không gọi là vượt hạn mức.
+        let (mut past, mut cut, mut beyond) = (0, false, false);
         for (at, share) in shares.iter_mut().enumerate().filter(|(_, share)| **share > 0) {
             rooms[at] = state.room(basket, at, cap)?;
             if let Some(set) = &set {
@@ -412,6 +411,7 @@ fn limit(
                 rooms[at] = part(currency, rooms[at], units, RoundingMode::Down)?;
             }
             let room = rooms[at];
+            beyond |= *share > room.saturating_add(1);
             if *share > room && rule.enforce {
                 (*share, cut) = (room, true);
             } else if *share > room {
@@ -423,7 +423,7 @@ fn limit(
             let most = less(currency, add(currency, gift.iter().copied())?, over)?;
             over = less(currency, add(currency, shares.iter().copied())?, most)?.max(0);
         }
-        if past > crumbs {
+        if beyond {
             over = over.max(past);
         }
         // Giảm một số tiền đã hứa: phần một dòng không nhận được thì dồn sang dòng còn chỗ. Giảm phần trăm thì không: dòng kia đã được đúng phần trăm của nó.
@@ -438,8 +438,7 @@ fn limit(
             }
             cut = more < short;
         }
-        let short = less(currency, wanted, add(currency, shares.iter().copied())?)?;
-        law |= cut && short > crumbs;
+        law |= cut && beyond;
     }
     if law {
         lowered.push(Lowered::Law);

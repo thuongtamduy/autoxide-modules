@@ -5,11 +5,13 @@
 
 mod answers;
 mod baskets;
+mod between;
 mod buyable;
 mod buyers;
 mod buying;
 mod claims;
 mod codes;
+mod crumbs;
 mod doors;
 mod engine;
 mod erasing;
@@ -35,6 +37,7 @@ mod races;
 mod recount;
 mod relocation;
 mod rights;
+mod sets;
 mod settling;
 mod shop;
 mod split;
