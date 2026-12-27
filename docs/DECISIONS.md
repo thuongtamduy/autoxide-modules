@@ -1935,7 +1935,9 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
 - **Danh sách của người bán** (`GET /products?stock=in_stock|out_of_stock`, tool `list_products`): chỉ tính kho đang bật ở các nút người đó có `catalog.read` (chỉ còn hay hết, không con số nào; số tồn cần `inventory.read`). "Hết" là từng có ở một kho mà nay không biến thể đang bật nào còn; hàng chưa từng vào kho, hàng số, dịch vụ, combo không ở bên nào.
 - **Danh sách công khai** (`in_stock=true`, cả bộ lọc và số đếm): không đi cùng `count=true`; cùng luật "kho nào phục vụ nơi nào" với `inventory`; hàng số, dịch vụ luôn còn; combo còn khi món nào cũng còn, không xét số lượng của từng món. Đi cùng thuộc tính và khoảng giá thì CÙNG một biến thể phải đạt hết, nên giá hiện ra là giá của biến thể còn hàng.
 - **Chỉ để lọc:** chậm hơn kho một nhịp, không biết kho của nút đang khoá, không tính hàng cho đặt trước. Trang sản phẩm vẫn hỏi `GET /inventory/public/availability`; lúc đặt thì `inventory` quyết.
-- **Kho lập trước bản này** (`inventory` lên `main` cùng ngày, trước m0029 vài giờ): event cũ không được giao lại, nên bộ lọc chỉ biết kho từ lần ĐỔI cài đặt kế tiếp của nó, và biết hàng từ lần hết hay có lại kế tiếp. Máy chủ đã có kho thật thì tới lúc đó đừng dùng `in_stock` ở website.
+- **Kho và hàng có từ trước m0029** (event cũ không được giao lại): `inventory` kể lại tình trạng lúc này bằng event riêng `inventory.state_restated` (`inventory/src/replay.rs`), mỗi event một lô 200 kho hay 200 dòng tồn. Không dùng lại `stock_out`, `stock_back`: không có gì vừa hết nên không ai được báo.
+  Tự chạy một lần cho mỗi khách ngay khi máy chủ bản mới lên (bảng `inventory_replay` nhớ khách nào xong), chạy lại sau khi khách nhận dữ liệu tách / gộp. Người vận hành gọi lại bất kỳ lúc nào: `POST /inventory/replay`, tool `inventory.replay_stock`, cần `inventory.manage` ở nút gốc. Chạy lại vô hại: bên nghe so số thứ tự sổ kho, cũ hơn thì bỏ.
+  Vài phút đầu sau khi nâng, khách có nhiều hàng có thể thấy bộ lọc `in_stock` chưa đủ hàng.
 - Tách, gộp khách: theo nút của kho, như chính kho đó.
 
 ### Tra nhiều SKU một lần
@@ -1951,7 +1953,7 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
   nghĩa và thiếu mã của biến thể đã tắt. Ô `q` của danh sách giữ cách khớp cũ (chuỗi liền, ở bất kỳ đâu), nên hai nơi có thể ra khác nhau khi gõ giữa từ hay nhiều từ rời.
   Gộp khách thì tính lại khoá của danh mục: danh mục hai bên cùng giữ có thể vừa nhận thêm tên ở ngôn ngữ của bên kia.
 - **Khi nâng máy chủ:** dừng hết bản cũ rồi mới `migrate up`. Bản cũ chạy tiếp sau migration ghi hàng, danh mục, thương hiệu mà không ghi khoá, nên chúng không tìm ra được cho tới lần sửa sau.
-- **Số liệu:** `catalog.sale_stopped`, `catalog.sale_at_risk` bằng số dòng `GET /sale-issues` với `state` tương ứng, cho cùng người và cùng nút.
+- **Số liệu:** `catalog.sale_stopped`, `catalog.sale_at_risk` bằng số dòng `GET /sale-issues` với `state` tương ứng, `catalog.rules_to_review` bằng số dòng `GET /rules?review=true`, cho cùng người và cùng nút.
 
 ### Nhập / xuất file CSV
 
@@ -2077,7 +2079,20 @@ Căn cứ và luật như mục nhãn AI của `content` (Luật 134/2025/QH15 �
   không nhận tiền mặt khi `no_cash`. `age_declaration`: website hỏi tên, tuổi trước khi cho xem hàng.
 - **Rượu, bia bán trên mạng (gói luật 2026-12-26.1, do AI rà 26/12/2026):** ngoài tuổi 18 có hai quy tắc. `age_declaration` (NĐ 24/2020 Điều 6 khoản 1): người xem khai TÊN và TUỔI trước khi thấy, tìm thấy hàng. `no_cash` (Luật 44/2019 Điều 16 khoản 4): không nhận tiền mặt, kể cả lúc giao.
   Cả hai có trong điều kiện bán (`api`, trang sản phẩm; danh sách công khai có `min_age`, `age_declaration`), không chặn việc mở bán, combo có món như vậy thì cũng vậy. Cửa hàng tự đặt được hai loại quy tắc này cho hàng khác.
-  Máy chủ không biết ai đang xem trang công khai nên **website phải hỏi**: che tên, ảnh, giá cho tới khi khai đủ, không đưa hàng này vào chỗ dành cho người dưới 18 tuổi (khoản 2), và lúc giao kiểm tuổi người nhận khi nghi ngờ (khoản 3, việc của người giao).
+  Máy chủ không biết ai đang xem trang công khai nên **website phải hỏi**: xem "Việc của giao diện" ngay dưới.
+- **Vận hành: cửa hàng tự đặt quy tắc tuổi cho rượu, bia.** Từ bản 26/12/2026 chỉ hàng mang `no_cash` mới không nhận tiền mặt; tuổi 18 không còn kéo theo việc đó. Danh mục nằm trong nhóm rượu, bia của gói luật thì tự có; cửa hàng chỉ tự đặt `min_age` thì KHÔNG. Chương trình nêu ra chứ không tự sửa, vì không đoán được hàng 18+ có phải rượu, bia không:
+  số liệu tổng quan `catalog.rules_to_review` và danh sách `GET /catalog/rules?review=true` là các quy tắc tuổi từ 18 đang áp dụng mà không có `no_cash` phủ hết hàng của nó, và danh mục không ở trong nhóm luật nào tự đòi tuổi (`rules/review.rs`). Là rượu, bia thì xếp danh mục vào nhóm của gói luật (nên làm), hay thêm quy tắc `no_cash` cho cùng danh mục, cùng nút. Hàng 18+ khác thì bỏ qua được.
+  Gói luật tắt (`APP_CATALOG_LAW_PACK=none`, máy chủ không bán gì ở Việt Nam) thì không nêu gì.
+
+**Việc của giao diện (website, app): hàng phải khai tuổi, và lọc hàng còn**
+
+1. `age_declaration = true` (danh sách công khai và trang sản phẩm, trong điều kiện bán): hỏi TÊN và TUỔI trước khi cho xem, tìm thấy hàng. Chưa khai đủ, hay chưa đủ `min_age`, thì che tên, ảnh, giá ở mọi chỗ: danh sách, ô tìm, gợi ý, giỏ. Máy chủ không tự che vì không biết ai đang xem.
+2. Không đưa hàng này vào trang, khu vực, quảng cáo dành cho người dưới 18 tuổi (NĐ 24/2020/NĐ-CP Điều 6 khoản 2).
+3. Lúc đặt: `POST /orders/checkout/quote` trả `address_required = true` thì hỏi địa chỉ cư trú của người mua kể cả khi họ chọn tự đến nhận; ghi rõ là nơi ở, không phải nơi giao. `min_age` khác `null` thì hỏi lại và gửi `confirm_age`.
+4. Chỉ hiện cách trả tiền có trong `payment_methods` của quote; đừng tự thêm tiền mặt. Trang nhân viên: đơn có `no_cash = true` thì ẩn "tiền mặt" ở chỗ ghi tiền; máy chủ cũng từ chối (`orders.cash_not_allowed`).
+5. Trang giao hàng nhắc kiểm tuổi người nhận khi nghi ngờ (khoản 3).
+6. `in_stock=true` chỉ để lọc, chậm hơn kho một nhịp: trang sản phẩm vẫn hỏi `GET /inventory/public/availability`. Không gửi cùng `count=true`.
+7. Trang quản trị nên hiện `catalog.rules_to_review` cạnh `catalog.sale_at_risk`, bấm vào mở danh sách `review=true`.
 - **Cấm bán trên mạng** hiện chặn cả việc mở bán trong `catalog`, vì mọi hàng đang bán đều lên website. Khi có `pos` thì xét tách "bán tại quầy".
 - **Kích cỡ lô khi test:** `readiness/job.rs` dùng lô 2, 2 lượt khi `cfg!(test)`, để phần job nối tiếp chạy thật mà không phải tạo hàng nghìn sản phẩm.
 - **Ngày của quy tắc và giấy tờ** nhận từ năm 1900 (`check_day`): trước đó gần như chắc là gõ nhầm. Không có hạn thì bỏ trống; 31/12/9999 cũng nhận.
@@ -2132,6 +2147,7 @@ Căn cứ, nguồn, thời hạn 6 / 24 / 48 giờ, luật nhập liệu và h�
   tuỳ chọn, thuộc tính, biến thể kèm lượng tịnh và hạn dùng, bảo hành, trạng thái bán). Hàng số chỉ chép số file, dung lượng, điều kiện tải như trang công khai, không bao giờ tên hay ID file bán. Chữ chép nguyên văn vì thương hiệu, thuộc tính, quy tắc nằm ở bảng khác. Hàng chưa từng mở bán, danh mục chưa từng hiện thì không ghi. Thêm trường nào vào trang công khai thì
   thêm vào `versions/snapshot.rs` kèm `#[serde(default)]`.
 - **Giá không chép:** `GET /products/{id}/shown-at?at=…&org_id=…` ghép bản lúc đó với giá dựng lại từ sổ lịch sử giá (K5) tại nút đó. `restricted`: lúc đó đang có lệnh ẩn, hay gói luật không cho trưng bày ngày đó (theo nhóm mà danh mục đang mang hôm nay, sổ không giữ nhóm của ngày cũ).
+- **Hai cờ thêm sau (`age_declaration`, `no_cash`)** chỉ ghi khi `true`: bản của hàng khác giữ nguyên từng chữ, nên nâng cấp không đẻ ra bản mới cho mọi hàng. Hàng có cờ thì được ghi thêm đúng một bản sau khi nâng.
 - **Lúc ghi:** cùng transaction với lệnh sửa sản phẩm, danh mục. Thứ nằm ngoài sản phẩm đổi (thương hiệu, định nghĩa thuộc tính, quy tắc, giấy tờ, gói luật và ngày hiệu lực của nó, nút dời chỗ, tách / gộp; món trong một combo) thì job
   `catalog.keep_versions` ghi trong một, hai phút, lấy đúng giờ đổi. Đổi hai lần trước khi job kịp chạy thì chỉ bản sau được ghi. Một dòng CSV sửa nhiều phần thì
   để lại vài bản cách nhau dưới một giây; chỉ bản cuối từng công khai.
@@ -2705,7 +2721,7 @@ giao hàng không cần `orders.read`. Người mua không cần permission nào
 | Luật 91/2025/QH15 Điều 14 khoản 2, 5, Điều 19 (01/01/2026) [G] | Được không xoá phần luật buộc giữ, phải báo | Ba bước ở trên, bản xuất nói phần còn giữ |
 | NĐ 52/2024/NĐ-CP Điều 8 khoản 7 (01/7/2024) [G] | Cấm trung gian thanh toán không phép | Chỉ ghi kết quả; cổng là đối tác có giấy phép |
 | TT 18/2024/TT-NHNN Điều 17 khoản 4; NĐ 356/2025/NĐ-CP Điều 4 [G] | Bảo mật thông tin thẻ; là dữ liệu nhạy cảm | Không nhận, không lưu |
-| Luật 44/2019/QH14 Điều 16 khoản 4; NĐ 24/2020/NĐ-CP Điều 6 [G] | Rượu, bia bán trên mạng: khai tên, tuổi; không tiền mặt | Tên bắt buộc khi đặt, xác nhận tuổi; đơn website có hàng mang `no_cash` (`catalog`: rượu, bia, hay cửa hàng tự đặt) không nhận `cod`. Hàng 18 tuổi trở lên khác thì nhận, từ 26/12/2026: trước đó `catalog` chỉ nói tuổi nên áp rộng hơn luật. Cửa hàng bán rượu, bia mà chỉ tự đặt quy tắc tuổi, không xếp nhóm của gói luật, thì phải tự đặt thêm quy tắc `no_cash`. **Còn thiếu:** Điều 6 khoản 1 đòi cả địa chỉ của người mua; đơn nhận tại cửa hàng hiện không hỏi địa chỉ |
+| Luật 44/2019/QH14 Điều 16 khoản 4; NĐ 24/2020/NĐ-CP Điều 6 [G] | Rượu, bia bán trên mạng: người mua khai tên, tuổi, địa chỉ cư trú; không tiền mặt | Tên bắt buộc khi đặt, xác nhận tuổi; hàng mang `age_declaration` thì địa chỉ bắt buộc cả khi tự đến nhận (số điện thoại thì không: luật không đòi), giữ trên đơn, không gửi cho bên giao hàng. Đơn website, hay đơn nhân viên nhập để GIAO, có hàng mang `no_cash` thì không chọn được `cod`, và nhân viên không ghi thu tiền mặt được (`orders.cash_not_allowed`; cờ ghi lên đơn lúc đặt, m0002). Đơn nhân viên nhập cho khách lấy tại cửa hàng là bán tại chỗ nên không bị cả hai (suy luận). Đơn đặt trước m0002 giữ như cũ. Hoàn tiền mặt thì được. Do AI rà 27/12/2026 |
 | NĐ 444/2026/NĐ-CP Điều 52, 53, 65, 66 (01/02/2027) [G] | Mức phạt cho các dòng trên | Các dòng trên cửa hàng không tắt được |
 
 Nguồn: Công báo và chinhphu.vn (các bản hợp nhất 187, 180, 154/2026/VBHN-LQ-VPQH, 114/VBHN-VPQH, 123/2026/VBHN-NĐ-NHNN; bản ký NĐ 254, 444/2026, TT 91/2026). **Tra lại:** đầu 01/2027 (hướng dẫn chuyển 8% sang 10%), 01/02/2027 (NĐ 444), 01/3/2027 (Luật 62/2026 sửa Luật Kế toán), 01/7/2027 (Luật 27/2026).

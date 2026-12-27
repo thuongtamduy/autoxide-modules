@@ -168,6 +168,10 @@ pub(crate) struct CategoryRulesQuery {
 pub(crate) struct RuleListQuery {
     /// Only rules set on exactly this category.
     category_id: Option<Uuid>,
+    /// `true`: only `min_age` rules in force of 18 years or more that leave cash allowed. If those goods are alcohol, put their category in
+    /// its group of the law pack, or add a `no_cash` rule; other goods for adults may be paid in cash.
+    #[serde(default)]
+    review: bool,
 }
 
 /// Get the rules of law products must meet.
@@ -294,7 +298,8 @@ async fn list_rules(
 ) -> Result<Page<ShopRuleResponse>, Error> {
     principal.may_attempt(&CATALOG_READ)?;
     let request = PageRequest::try_from(page)?;
-    let page = service.list(&tenant, &principal, filter.category_id, &request).await?;
+    let page =
+        service.list(&tenant, &principal, filter.category_id, filter.review, &request).await?;
     let data = page.data.iter().map(ShopRuleResponse::of).collect::<Result<_, _>>()?;
     Ok(Page { data, pagination: page.pagination })
 }

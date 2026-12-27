@@ -15,6 +15,7 @@ mod http;
 pub(crate) mod leaving;
 pub(crate) mod pack;
 pub(crate) mod public;
+mod review;
 pub(crate) mod service;
 pub(crate) mod shown;
 #[cfg(test)]
@@ -25,6 +26,7 @@ use std::sync::Arc;
 
 use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
+use autoxide_kernel::figures::FigureSource;
 use autoxide_kernel::module::{Manifest, StartContext};
 
 use crate::Core;
@@ -46,6 +48,7 @@ pub(crate) fn start(context: &mut StartContext<'_>, core: &Core) -> Result<(), E
     let service = service::RuleService::new(outbox, jobs, core.shops.clone(), attributes);
     let service = Arc::new(service);
     context.tools(tools::all(&service, &core.shops))?;
+    context.contribute::<dyn FigureSource>(Arc::new(review::ToReview(core.shops.clone())))?;
     context.routes(http::pack_routes(core.shops.clone()))?;
     context.routes(http::routes(service))
 }

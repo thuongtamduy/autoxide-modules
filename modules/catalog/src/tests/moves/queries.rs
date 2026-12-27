@@ -222,7 +222,7 @@ async fn measure(app: &TestApp) -> BTreeMap<String, Vec<String>> {
                 Some(figures) => {
                     let of = |one: &&Value| one["id"].as_str().unwrap().starts_with("catalog.");
                     let ours: Vec<&Value> = figures.iter().filter(of).collect();
-                    assert_eq!(ours.len(), 2, "{body}");
+                    assert_eq!(ours.len(), 3, "{body}");
                     assert!(ours.iter().all(|one| one["available"] == true), "{body}");
                 }
                 None => {
