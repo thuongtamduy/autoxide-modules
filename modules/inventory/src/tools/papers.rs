@@ -17,6 +17,7 @@ use crate::http::counts::{
     CountLineRequest, CountLineResponse, CountReasonRequest, CountResponse, StartCountRequest,
     ToCountResponse, count_status_filter, line_page, reasons, sheet_page,
 };
+use crate::http::exact;
 use crate::http::holds::{
     ChangeHoldRequest, CreateHoldRequest, HoldLineRequest, HoldResponse, ReturnHoldRequest,
     hold_filter, quantities,
@@ -130,7 +131,7 @@ pub(crate) struct ReceiveTransferInput {
     /// The lines where less or more arrived than was sent. Those not named arrived in full; with `more_coming`, nothing of them arrived yet.
     #[schema(inline)]
     lines: Option<Vec<ReceivedLineRequest>>,
-    /// `true`: the rest is still on its way. Default `false`: what is missing now is a discrepancy.
+    /// `true`: the rest is still on its way; then `version` must not be `*`. Default `false`: what is missing now is a discrepancy.
     more_coming: Option<bool>,
     /// `true`: also take in more than was sent. Default `false`.
     accept_extra: Option<bool>,
@@ -412,7 +413,10 @@ pub(super) fn transfers(service: &Arc<InventoryService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: ReceiveTransferInput| {
                 let service = receive.clone();
                 async move {
-                    let (id, expected) = (input.id, expected(&input.version)?);
+                    let (id, mut expected) = (input.id, expected(&input.version)?);
+                    if input.more_coming == Some(true) {
+                        expected = Some(exact(expected)?);
+                    }
                     let input = ReceiveTransferRequest {
                         lines: input.lines,
                         more_coming: input.more_coming,

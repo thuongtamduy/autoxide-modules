@@ -38,6 +38,7 @@ mod review5_stock;
 mod review6;
 mod review7;
 mod review9;
+mod serials;
 mod settings;
 mod splitting;
 mod staff;

@@ -22,6 +22,7 @@ use crate::movements::{
     movement, outgoing, reason,
 };
 use crate::permissions::INVENTORY_COSTS_MANAGE;
+use crate::requests::{COSTS, Once};
 use crate::service::{InventoryService, house_for};
 use crate::warehouses::usable;
 use crate::worth::{Worth, wrong};
@@ -111,15 +112,23 @@ impl InventoryService {
         &self,
         tenant: &TenantContext,
         principal: &Principal,
+        key: Option<String>,
         input: CostInput,
     ) -> Result<Movement, Error> {
         let input = &check(input)?;
+        let once = &Once::new(COSTS, key.as_deref(), input)?;
         let currency = self.catalog.currency(tenant).await?;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let permission = &INVENTORY_COSTS_MANAGE;
             let house = house_for(&transaction, principal, permission, input.warehouse_id).await?;
-            let made = self.value(&transaction, tenant, principal, &house, input, currency).await?;
+            let id = Uuid::now_v7();
+            if let Some(id) = once.claim(&transaction, &house, id).await? {
+                let find = transaction.find::<Movement>().filter(Movement::ID.eq(id));
+                return find.one().await?.ok_or_else(|| Error::internal("a movement vanished"));
+            }
+            let made =
+                self.value(&transaction, tenant, principal, &house, input, currency, id).await?;
             transaction.commit().await?;
             Ok(made)
         };
@@ -127,6 +136,7 @@ impl InventoryService {
     }
 
     /// Phần ghi của [`set_costs`](Self::set_costs), cho cả file nhập.
+    #[expect(clippy::too_many_arguments)]
     pub(crate) async fn value(
         &self,
         transaction: &TenantTx,
@@ -135,6 +145,7 @@ impl InventoryService {
         house: &Warehouse,
         input: &CostInput,
         currency: Currency,
+        id: Uuid,
     ) -> Result<Movement, Error> {
         let who = Who::of(principal);
         let variants: BTreeSet<Uuid> = input.lines.iter().map(|line| line.variant_id).collect();
@@ -147,7 +158,7 @@ impl InventoryService {
             note: input.note.clone(),
             ..MovementInput::made(house.id, kind::COST, reason::COST, reference)
         };
-        let movement = movement(tenant, &who, house, kind::COST, &made);
+        let movement = Movement { id, ..movement(tenant, &who, house, kind::COST, &made) };
         let paper = Paper {
             kind: kind::COST,
             reason: made.reason,
@@ -179,11 +190,12 @@ impl InventoryService {
         Ok(movement)
     }
 
-    /// Giá bình quân của `query.variant_ids` ở các kho phục vụ nơi bán.
+    /// Giá bình quân của `query.variant_ids` ở các kho phục vụ nơi bán. `reader`: người hỏi, thì chỉ tính các kho mà họ được xem giá; module khác hỏi thì `None`.
     pub(crate) async fn unit_costs_at(
         &self,
         tenant: &TenantContext,
         query: StockQuery<'_>,
+        reader: Option<&Principal>,
     ) -> Result<Vec<UnitCost>, Error> {
         if query.variant_ids.len() > MAX_IDS {
             return Err(too_many());
@@ -195,13 +207,20 @@ impl InventoryService {
         let goods = Goods::load(self.catalog.as_ref(), tenant, asked.iter().copied()).await?;
         let combos: Vec<Uuid> = asked.iter().copied().filter(|id| goods.is_bundle(*id)).collect();
         let combos = bundles(self.catalog.as_ref(), tenant, &combos).await?;
+        // Món không có tồn (dịch vụ, hàng số) không có giá vốn ở kho: bỏ qua nó, không phải là thiếu giá.
         let inside = combos.values().flatten().map(|(id, _)| *id);
+        let parts = Goods::load(self.catalog.as_ref(), tenant, inside.clone()).await?;
         let single: BTreeSet<Uuid> = asked.iter().copied().chain(inside).collect();
         let read = tenant.db().read_latest();
         OrgTree::ensure_exists(&read, tenant.id(), query.org_id).await?;
         let mut houses = usable(&read, tenant, query.org_id.as_uuid()).await?;
         if let Some(only) = query.warehouse_id {
             houses.retain(|house| house.id == only);
+        }
+        if let Some(reader) = reader {
+            let units = houses.iter().map(|house| house.org_id);
+            let seen = self.units_with_costs(tenant, reader, units).await?;
+            houses.retain(|house| seen.contains(&house.org_id));
         }
         let find = read.find::<Lot>().filter(Lot::VARIANT_ID.is_in(single));
         let find = find.filter(Lot::WAREHOUSE_ID.is_in(houses.iter().map(|house| house.id)));
@@ -217,7 +236,7 @@ impl InventoryService {
         let mut answers = Vec::new();
         for id in asked {
             let found = match combos.get(&id) {
-                Some(contents) => together(contents, &known)?.map(|cost| (cost, 0)),
+                Some(contents) => together(contents, &parts, &known)?.map(|cost| (cost, 0)),
                 None => match known.get(&id).copied().flatten() {
                     Some(worth) => worth.average()?.map(|cost| (cost, worth.costed())),
                     None => None,
@@ -237,10 +256,14 @@ impl InventoryService {
 /// Giá vốn của một combo: từng món trong nó. Thiếu giá một món thì không biết.
 fn together(
     contents: &[(Uuid, i64)],
+    goods: &Goods,
     known: &BTreeMap<Uuid, Option<Worth>>,
 ) -> Result<Option<Money>, Error> {
     let mut total: Option<Money> = None;
     for (part, each) in contents {
+        if goods.get(*part).is_some() && !goods.is_tracked(*part) {
+            continue;
+        }
         let Some(worth) = known.get(part).copied().flatten() else { return Ok(None) };
         let Some(cost) = worth.cost() else { return Ok(None) };
         let ratio = Ratio::new(*each, worth.costed()).map_err(wrong)?;

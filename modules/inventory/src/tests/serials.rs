@@ -3,11 +3,6 @@
 use super::*;
 use crate::api::{Piece, ReturnRequest};
 
-fn with_serials(mut body: Value, codes: &[&str]) -> Value {
-    body["lines"][0]["serials"] = json!(codes);
-    body
-}
-
 /// `số trạng_thái` các chiếc ở kho, theo số.
 async fn pieces(app: &TestApp, house: &str) -> Vec<String> {
     let rows = listed(app, "ada", &format!("/serials?warehouse_id={house}")).await;
@@ -225,10 +220,12 @@ async fn di_theo_xe() {
             (got(1, Value::Null, true), "lines.0.serials:required"),
             (got(1, json!(["D"]), true), "lines.0.serials:not_found"),
         ] {
-            let answer = refused(&app, "kim", "POST", &receive, body, (422, "validation_failed")).await;
+            let uri = format!("/inventory{receive}");
+            let version = sent["version"].as_str().unwrap();
+            let (_, answer) = call(&app, "kim", "POST", &uri, version, body).await;
             assert_eq!(problems(&answer), [problem]);
         }
-        ok(&app, "kim", "POST", &receive, got(1, json!(["b"]), true)).await;
+        part_came(&app, "kim", &id(&sent), got(1, json!(["b"]), true).unwrap()).await;
         assert_eq!(pieces(&app, &to).await, ["B in_stock"]);
         // Chuyến cuối thiếu một chiếc: A tới, C thì không.
         ok(&app, "kim", "POST", &receive, got(1, json!(["A"]), false)).await;
@@ -245,6 +242,29 @@ async fn di_theo_xe() {
         ok(&app, "kim", "POST", &format!("/transfers/{back}/receive"), Some(json!({}))).await;
         assert_eq!(pieces(&app, &from).await, ["A in_stock", "B in_stock", "C gone", "D in_stock"]);
         assert_eq!(pieces(&app, &to).await, ["A moved", "B moved"]);
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Một chiếc không lên xe hai lần: hai dòng của một phiếu nêu cùng một số thì không có phiếu, kể cả khi lô còn chiếc chưa ghi số.
+#[tokio::test]
+async fn mot_so_o_hai_dong() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let from = warehouse(&app, "A", json!({})).await;
+        let to = warehouse(&app, "B", json!({})).await;
+        for (sku, codes) in [("MAY", ["A", "B"].as_slice()), ("CHAO", ["A"].as_slice())] {
+            let variant = goods(&app, sku).await;
+            post(&app, with_serials(receipt(&from, &variant, 2), codes)).await;
+            let line = |code: &str| json!({"variant_id": variant, "quantity": 1, "serials": [code]});
+            let body = json!({"from_warehouse_id": from, "to_warehouse_id": to, "lines": [line("A"), line("a")]});
+            let answer = refused(&app, "ada", "POST", "/transfers", Some(body), (422, "validation_failed")).await;
+            assert_eq!(problems(&answer), ["lines.1.serials:repeated"]);
+            assert_eq!(numbers(&app, &from, &variant).await, (2, 0, 2));
+        }
+        assert_eq!(pieces(&app, &from).await, ["A in_stock", "A in_stock", "B in_stock"]);
         audit(&app).await;
     })
     .await

@@ -1,4 +1,4 @@
-//! Khoá chống làm hai lần của các lệnh LẬP phiếu (phiếu nhập xuất, chuyển kho, đơn mua): cùng khoá thì trả lại phiếu đã lập. Có ở thân lệnh, nên REST và MCP như nhau và
+//! Khoá chống làm hai lần của các lệnh LẬP phiếu (phiếu nhập xuất, chuyển kho, đơn mua, khai giá vốn): cùng khoá thì trả lại phiếu đã lập. Có ở thân lệnh, nên REST và MCP như nhau và
 //! khoá sống mãi; `Idempotency-Key` của core chỉ giữ một thời gian và chỉ ở HTTP.
 //!
 //! Khoá là riêng của từng kho và từng lệnh: hai kho không đụng nhau, và hai khách gộp lại không bao giờ trùng.
@@ -16,6 +16,7 @@ use crate::keys::checked;
 pub(crate) const MOVEMENT: &str = "movement";
 pub(crate) const TRANSFER: &str = "transfer";
 pub(crate) const PURCHASE: &str = "purchase";
+pub(crate) const COSTS: &str = "costs";
 
 /// Khoá đã kiểm và thứ lệnh xin, đã băm.
 #[derive(Debug, Clone)]

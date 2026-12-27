@@ -19,7 +19,6 @@ use autoxide_kernel::event::Change;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
-use catalog::api::VariantInfo;
 use modules_common::scope;
 use uuid::Uuid;
 
@@ -27,6 +26,7 @@ use crate::book::{Book, Cost, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slo
 use crate::entity::{Count, CountLine, Lot, Stock, Warehouse, count_status, kind};
 use crate::errors::{count_not_found, refuse, text, warehouse_not_found};
 use crate::events::{CountChanged, CountSnapshot};
+use crate::goods::Traits;
 use crate::movements::{
     LOT_COLUMNS, LotFields, LotInput, MovementInput, NOTE_MAX, REASONS, REFERENCE_MAX,
     check_line_count, check_lot, incoming, movement, reason,
@@ -104,7 +104,7 @@ pub(crate) fn check_counted(field: &str, counted: i64, problems: &mut Vec<FieldE
 /// Số đếm của một lô.
 struct Counted<'a> {
     slot: Slot,
-    info: &'a VariantInfo,
+    info: &'a Traits,
     lot: Option<&'a LotInput>,
     counted: i64,
     expected: i64,
@@ -210,9 +210,9 @@ impl InventoryService {
         // Người chỉ có quyền đếm cũng mở được phiếu mình đếm.
         let counts = scope::allows(principal, &read, &INVENTORY_COUNT, row.org_id).await?
             || scope::allows(principal, &read, &INVENTORY_ADJUST, row.org_id).await?;
-        if !counts {
-            let hidden = || count_not_found(id);
-            scope::read(principal, &read, &INVENTORY_READ, row.org_id, hidden).await?;
+        // Người chỉ đếm ở nhánh khác nhận 404 như với ID bịa.
+        if !counts && !scope::allows(principal, &read, &INVENTORY_READ, row.org_id).await? {
+            return Err(count_not_found(id));
         }
         Ok(row)
     }
@@ -224,11 +224,15 @@ impl InventoryService {
         principal: &Principal,
         row: &Count,
     ) -> Result<bool, Error> {
-        if !row.blind || row.status == count_status::POSTED {
+        if row.status == count_status::POSTED {
             return Ok(true);
         }
         let read = tenant.db().read_latest();
-        scope::allows(principal, &read, &INVENTORY_ADJUST, row.org_id).await
+        if scope::allows(principal, &read, &INVENTORY_ADJUST, row.org_id).await? {
+            return Ok(true);
+        }
+        // Người chỉ đếm thì phiếu nào cũng như phiếu mù: không thì họ tự mở một phiếu thường để xem số.
+        Ok(!row.blind && scope::allows(principal, &read, &INVENTORY_READ, row.org_id).await?)
     }
 
     /// Các lô phải đếm trong phiếu `id`, theo sổ: hàng ở khu của phiếu mà lô còn hàng hay còn giữ. Thứ tìm thấy ngoài danh sách này vẫn ghi được.
@@ -336,7 +340,6 @@ impl InventoryService {
         expected: Option<Timestamp>,
     ) -> Result<Count, Error> {
         let lines = check_lines(lines)?;
-        let goods = self.goods(tenant, lines.iter().map(|line| line.variant_id)).await?;
         let read = tenant.db().read_latest();
         let row = read.find::<Count>().filter(Count::ID.eq(id)).one().await?;
         let row = row.ok_or_else(|| count_not_found(id))?;
@@ -344,6 +347,8 @@ impl InventoryService {
         if !scope::allows(principal, &read, &INVENTORY_ADJUST, row.org_id).await? {
             UNIT.require_at(principal, &read, &INVENTORY_COUNT, row.org_id, hidden).await?;
         }
+        let variants = lines.iter().map(|line| line.variant_id);
+        let goods = self.goods_here(tenant, row.warehouse_id, variants).await?;
         goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, row.org_id).await?;
         let (lines, goods) = (&lines, &goods);
         let work = move || async move {
@@ -362,7 +367,7 @@ impl InventoryService {
             let mut rows = Vec::new();
             let mut problems = Vec::new();
             for (at, line) in lines.iter().enumerate() {
-                let info = goods.stocked(line.variant_id)?;
+                let info = &goods.stocked(line.variant_id)?;
                 let lot = line.lot.clone().unwrap_or_default();
                 let known = lots.iter().find(|known| {
                     !known.promise && known.variant_id == line.variant_id && known.code == lot.code
@@ -451,7 +456,8 @@ impl InventoryService {
                 CountLine { reason: why.map(|one| one.reason.clone()), ..line }
             })
             .collect();
-        let goods = self.goods(tenant, lines.iter().map(|line| line.variant_id)).await?;
+        let variants = lines.iter().map(|line| line.variant_id);
+        let goods = self.goods_here(tenant, seen.warehouse_id, variants).await?;
         let who = Who::of(principal);
         let (seen, lines, goods, who) = (&seen, &lines, &goods, &who);
         let work = move || async move {
@@ -493,7 +499,7 @@ impl InventoryService {
                     manufactured_on: line.manufactured_on,
                     expires_on: line.expires_on,
                 });
-                let info = goods.stocked(line.variant_id)?;
+                let info = &goods.stocked(line.variant_id)?;
                 let (lot_field, day) =
                     (format!("lines.{at}.lot"), format!("lines.{at}.lot.expires_on"));
                 let fields = LotFields { lot: &lot_field, expires_on: &day };
@@ -550,7 +556,7 @@ impl InventoryService {
         who: &Who,
         book: &mut Book<'_>,
         house: &Warehouse,
-        info: &VariantInfo,
+        info: &Traits,
         line: CountLineInput,
         seen: Option<(i64, i64)>,
         reference: Option<String>,

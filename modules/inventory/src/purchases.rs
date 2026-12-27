@@ -350,6 +350,8 @@ impl InventoryService {
         let seen = self.purchase_to_change(tenant, principal, id).await?;
         let goods = self.goods(tenant, input.lines.iter().map(|line| line.variant_id)).await?;
         goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, seen.org_id).await?;
+        // Người không xem được giá đọc đơn thấy giá trống: gửi lại chỗ trống đó không phải là muốn xoá giá.
+        let sees = !self.units_with_costs(tenant, principal, [seen.org_id]).await?.is_empty();
         let (input, who) = (&input, &Who::of(principal));
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
@@ -383,7 +385,8 @@ impl InventoryService {
             let find = PurchaseLine::PURCHASE_ID.eq(id);
             for known in &lines {
                 let kept = input.lines.iter().find(|line| line.variant_id == known.variant_id);
-                if kept.map_or(0, |line| line.quantity) < known.received {
+                // Về thừa rồi mà để nguyên số đặt thì được: chỉ không được hạ xuống dưới số đã về.
+                if kept.map_or(0, |line| line.quantity) < known.received.min(known.quantity) {
                     return Err(Error::conflict(
                         "inventory.purchase_line_received",
                         "{received} of the variant `{variant_id}` already arrived, so the purchase cannot have fewer.",
@@ -402,6 +405,9 @@ impl InventoryService {
                         id: known.id,
                         received: known.received,
                         open: line.quantity > known.received,
+                        unit_cost_minor: new
+                            .unit_cost_minor
+                            .or(known.unit_cost_minor.filter(|_| !sees)),
                         ..new
                     },
                     None => new,
@@ -547,7 +553,7 @@ impl InventoryService {
                 let field = format!("lines.{at}.unit_cost_minor");
                 check_currency(&book, slot, lot, cost, currency, &field)?;
             }
-            let lot_id = incoming(&mut book, slot, goods.stocked(variant_id)?, lot, fields)?;
+            let lot_id = incoming(&mut book, slot, &goods.stocked(variant_id)?, lot, fields)?;
             let cost = match cost {
                 Some(cost) => Cost::Of(Worth::new(line.quantity, cost)?),
                 None => Cost::Unknown,

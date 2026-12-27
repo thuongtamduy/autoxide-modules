@@ -16,7 +16,7 @@ use autoxide_kernel::version::{IfMatch, Tagged};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{choice, version};
+use super::{choice, exact, version};
 use crate::entity::{Transfer, TransferLine, transfer_status};
 use crate::goods::{Goods, GoodsName};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ, INVENTORY_WRITE};
@@ -110,9 +110,9 @@ pub(crate) struct ReceiveTransferRequest {
     /// The lines where less or more arrived than was sent. Those not named arrived in full; with `more_coming`, nothing of them arrived yet.
     #[schema(inline)]
     pub(crate) lines: Option<Vec<ReceivedLineRequest>>,
-    /// `true`: the rest is still on its way, and the transfer stays open. Default `false`: what is missing now is a discrepancy.
+    /// `true`: the rest is still on its way, and the transfer stays open; then give the exact version, not `*`, so that a delivery sent twice comes in once. Default `false`: what is missing now is a discrepancy.
     pub(crate) more_coming: Option<bool>,
-    /// `true`: also take in more than was sent; that is a discrepancy too. Default `false`.
+    /// `true`: also take in more than was sent; that is a discrepancy too. Default `false`. An AI agent may not send it.
     pub(crate) accept_extra: Option<bool>,
 }
 
@@ -414,7 +414,10 @@ async fn receive_transfer(
     ValidJson(input): ValidJson<ReceiveTransferRequest>,
 ) -> Result<Tagged<TransferResponse>, Error> {
     principal.may_attempt(&INVENTORY_WRITE)?;
-    let expected = if_match.required()?;
+    let mut expected = if_match.required()?;
+    if input.more_coming == Some(true) {
+        expected = Some(exact(expected)?);
+    }
     let row = service.receive_transfer(&tenant, &principal, id, input.into(), expected).await?;
     Ok(Tagged { version: row.updated_at, data: response(&service, &tenant, row).await? })
 }

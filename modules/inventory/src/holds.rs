@@ -3,9 +3,9 @@
 //! Mỗi lệnh khoá dòng `inventory_reservation` trước, rồi các dòng tồn (`book.rs`), nên hai lệnh trên cùng một lần giữ đi lần lượt: nhả và trừ cùng
 //! lúc thì một bên thắng, bên kia thấy lần giữ đã đóng. Đang giữ hay đã đóng do các DÒNG nói (`standing.rs`). Hai lệnh giữ cùng khoá: chỉ mục duy nhất của khoá bắt lệnh sau chờ lệnh trước.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
-use autoxide_kernel::db::{AcceptedBy, Cond, Queries, Tenant, TenantKey, TenantTx, sum};
+use autoxide_kernel::db::{AcceptedBy, Cond, Queries, Tenant, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Change;
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
@@ -15,13 +15,14 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::api::{HoldRequest, Quantity, Shortage};
-use crate::book::{Book, Cost, Delta, Missing, Paper, QUANTITY_MAX, Slot, Who, is_expired, today};
+use crate::book::{Book, Cost, Delta, Missing, Paper, QUANTITY_MAX, Slot, Who};
 use crate::entity::{Reservation, ReservationLine, Warehouse, hold_status, kind};
 use crate::errors::{hold_key_in_use, hold_not_found, refuse, warehouse_not_found};
 use crate::events::HoldSnapshot;
 use crate::expiry;
 use crate::goods;
 use crate::keys::{Key, freed, reference};
+use crate::leaving::{chosen, promised_before, take_out};
 use crate::movements::{check_line_count, check_quantity, reason};
 use crate::serials::{go_with_hold, picked, unpick};
 use crate::service::{InventoryService, skipped};
@@ -29,7 +30,6 @@ use crate::standing::{
     Locked, incomplete, is_due, is_elsewhere, lines_of, lost_a_part, refuse_incomplete, standing,
 };
 use crate::warehouses::usable_locked;
-use crate::worth::Worth;
 
 /// Thứ đã xin giữ, để biết lệnh gọi lại có đúng là lệnh cũ không.
 #[derive(Serialize)]
@@ -523,10 +523,13 @@ impl InventoryService {
         row: &Reservation,
         lines: &[ReservationLine],
     ) -> Result<(), Error> {
+        // Chỉ các chiếc của biến thể đi lần này; chiếc của món khác vẫn để dành.
+        let mut serials = picked(transaction, row.id).await?;
+        serials.retain(|serial| lines.iter().any(|line| line.variant_id == serial.variant_id));
         let earlier = promised_before(transaction, book, lines).await?;
-        let gone = take_out(book, row, lines, &earlier)?;
+        let gone = take_out(book, row, lines, &earlier, &chosen(&serials))?;
         let by_lot = gone.iter().map(|((_, lot_id), (quantity, _))| (*lot_id, *quantity));
-        go_with_hold(transaction, book, row.id, &by_lot.collect()).await?;
+        go_with_hold(transaction, book, row.id, &serials, &by_lot.collect()).await?;
         let ids = ReservationLine::ID.is_in(lines.iter().map(|line| line.id));
         transaction.delete::<ReservationLine>().filter(ids).exec().await?;
         let mut after = Vec::new();
@@ -605,93 +608,4 @@ fn line(
         cost_minor: 0,
         cost_currency: None,
     })
-}
-
-/// Số đã đặt trước ở cùng chỗ TRƯỚC lần giữ này mà còn chờ, theo ID chỗ đặt trước. Thứ tự là số thứ tự sổ lúc giữ, cấp khi đang
-/// giữ khoá dòng tồn, nên không phụ thuộc đồng hồ của máy chủ nào.
-async fn promised_before(
-    transaction: &TenantTx,
-    book: &Book<'_>,
-    lines: &[ReservationLine],
-) -> Result<HashMap<Uuid, i64>, Error> {
-    let own: Vec<_> = lines.iter().filter(|line| is_promise(book, line)).collect();
-    if own.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let before = own.into_iter().fold(Cond::any(), |before, line| {
-        let here = Cond::all().with(ReservationLine::LOT_ID.eq(line.lot_id));
-        before.with(here.with(ReservationLine::SEQUENCE.lt(line.sequence)))
-    });
-    let find = transaction.find::<ReservationLine>().filter(before);
-    let find = find.filter(ReservationLine::STATUS.eq(hold_status::HELD.to_owned()));
-    let rows = find.select((ReservationLine::LOT_ID, sum(ReservationLine::QUANTITY)));
-    Ok(rows.group_by(ReservationLine::LOT_ID).all().await?.into_iter().collect())
-}
-
-pub(crate) fn is_promise(book: &Book<'_>, line: &ReservationLine) -> bool {
-    book.lot(slot_of(line), line.lot_id).is_some_and(|lot| lot.promise)
-}
-
-/// Thứ đã rời kho: bao nhiêu cái của lô nào, đáng bao nhiêu.
-type Gone = BTreeMap<(Slot, Uuid), (i64, Worth)>;
-
-/// Lấy hàng đã giữ ra: đúng lô đã giữ khi nó còn hạn và còn đủ, không thì đổi sang lô khác. Phần đặt trước chỉ lấy được hàng còn lại sau khi chừa đủ
-/// cho các đơn đặt trước tới sớm hơn (`earlier`). Trả thứ thật sự đã đi, kèm giá vốn.
-fn take_out(
-    book: &mut Book<'_>,
-    row: &Reservation,
-    lines: &[ReservationLine],
-    earlier: &HashMap<Uuid, i64>,
-) -> Result<Gone, Error> {
-    let today = today(Timestamp::now());
-    let sale = hold_paper(kind::SALE, reason::ORDER, row);
-    let swap = hold_paper(kind::RELEASE, reason::LOT_REPLACED, row);
-    let mut gone = Gone::new();
-    let mut add = |slot: Slot, lot_id: Uuid, quantity: i64, worth: Worth| {
-        let own = gone.entry((slot, lot_id)).or_insert((0, Worth::UNKNOWN));
-        // Hai phần của cùng một lô luôn cùng thứ tiền.
-        let both = own.1.plus(worth)?;
-        *own = (own.0 + quantity, both.ok_or_else(|| Error::internal("a lot in two currencies"))?);
-        Ok::<_, Error>(())
-    };
-    // (chỗ, số lượng, số phải chừa lại, có phải phần đặt trước không)
-    let mut homeless: Vec<(Slot, i64, i64, bool)> = Vec::new();
-    for line in lines {
-        let slot = slot_of(line);
-        let lot = book.lot(slot, line.lot_id);
-        let good = lot
-            .is_some_and(|lot| !is_expired(lot.expires_on, today) && lot.on_hand >= line.quantity);
-        if good {
-            let out = Delta { on_hand: -line.quantity, reserved: -line.quantity };
-            let worth = book.apply(slot, line.lot_id, out, &sale, Cost::Unknown)?;
-            add(slot, line.lot_id, line.quantity, worth)?;
-        } else {
-            let less = Delta::reserved(-line.quantity);
-            book.apply(slot, line.lot_id, less, &swap, Cost::Unknown)?;
-            let kept = earlier.get(&line.lot_id).copied().unwrap_or(0);
-            homeless.push((slot, line.quantity, kept, is_promise(book, line)));
-        }
-    }
-    // Phần đã giữ thật (phải đổi lô) lấy trước phần đặt trước.
-    homeless.sort_by_key(|(.., promise)| *promise);
-    for (slot, quantity, kept, promise) in homeless {
-        // Đơn đã giữ thật mà lô hết hạn hay bị mất đứng trước mọi đơn đặt trước.
-        let kept = if promise { kept + book.owed(slot) } else { kept };
-        let (_, left) = book.pick(slot, quantity.saturating_add(kept));
-        let left = left.min(quantity);
-        let (parts, _) = book.pick(slot, quantity);
-        if left > 0 {
-            return Err(Error::conflict(
-                "inventory.goods_not_here",
-                "The goods of the variant `{variant_id}` held for this order are not in the warehouse: {left} missing.",
-            )
-            .with_param("variant_id", slot.variant_id)
-            .with_param("left", left));
-        }
-        for (lot_id, part) in parts {
-            let worth = book.apply(slot, lot_id, Delta::on_hand(-part), &sale, Cost::Unknown)?;
-            add(slot, lot_id, part, worth)?;
-        }
-    }
-    Ok(gone)
 }

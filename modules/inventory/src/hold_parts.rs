@@ -13,10 +13,9 @@ use crate::api::{HoldRequest, Quantity, Shortage};
 use crate::book::{Book, Cost, Delta, Missing, Who};
 use crate::entity::{Request, Reservation, ReservationLine, Warehouse, hold_status, kind};
 use crate::goods;
-use crate::holds::{
-    add_up, asked, closed, hold_paper, holding_houses, is_promise, set_aside, slot_of,
-};
+use crate::holds::{add_up, asked, closed, hold_paper, holding_houses, set_aside, slot_of};
 use crate::keys::{Key, checked};
+use crate::leaving::{chosen, is_promise, share};
 use crate::movements::reason;
 use crate::serials::{picked, unpick};
 use crate::service::{InventoryService, share_houses};
@@ -93,6 +92,34 @@ async fn remember_part(
     transaction.insert_many(requests).exec().await.map(drop)
 }
 
+/// Đổi đơn có thể kéo thêm kho vào lần giữ: khoá của các phần đã giao phải có ở cả kho đó, không thì tách khách rồi, bên không có khoá sẽ trừ lần nữa.
+async fn spread_parts(transaction: &TenantTx, row: &Reservation) -> Result<(), Error> {
+    let find = transaction.find::<Request>().filter(Request::COMMAND.eq(PART.to_owned()));
+    let known = find.filter(Request::DOCUMENT_ID.eq(row.id)).all().await?;
+    if known.is_empty() {
+        return Ok(());
+    }
+    let lines = lines_of(transaction, row.id).await?;
+    let houses: BTreeMap<Uuid, Uuid> =
+        lines.iter().map(|line| (line.warehouse_id, line.org_id)).collect();
+    let keys: BTreeMap<&str, &Request> =
+        known.iter().map(|known| (known.key.as_str(), known)).collect();
+    let mut missing = Vec::new();
+    for (key, request) in keys {
+        for (warehouse_id, org_id) in &houses {
+            if !known.iter().any(|one| one.key == key && one.warehouse_id == *warehouse_id) {
+                missing.push(Request {
+                    id: Uuid::now_v7(),
+                    org_id: *org_id,
+                    warehouse_id: *warehouse_id,
+                    ..request.clone()
+                });
+            }
+        }
+    }
+    transaction.insert_many(missing).exec().await.map(drop)
+}
+
 /// Giảm số của một dòng đang giữ còn `left`; 0 thì bỏ dòng.
 async fn shrink(transaction: &TenantTx, id: Uuid, left: i64) -> Result<(), Error> {
     let own = ReservationLine::ID.eq(id);
@@ -104,7 +131,7 @@ async fn shrink(transaction: &TenantTx, id: Uuid, left: i64) -> Result<(), Error
 }
 
 impl InventoryService {
-    /// Trừ kho MỘT PHẦN của lần giữ; phần còn lại vẫn giữ. Gọi lại cùng `part_key` thì không trừ thêm. Các chiếc đã chọn (`pick_serials`) đi cùng phần này.
+    /// Trừ kho MỘT PHẦN của lần giữ; phần còn lại vẫn giữ. Gọi lại cùng `part_key` thì không trừ thêm. Các chiếc đã chọn (`pick_serials`) của những món đi lần này đi cùng.
     pub(crate) async fn commit_part(
         &self,
         tenant: &TenantContext,
@@ -132,35 +159,23 @@ impl InventoryService {
             let stocks = held.iter().filter(|line| wanted.contains_key(&line.variant_id));
             let stocks: Vec<Uuid> = stocks.map(|line| line.stock_id).collect();
             let mut book = Book::open_rows(&transaction, tenant, &self.outbox, who, stocks).await?;
-            let chosen: BTreeSet<Uuid> =
-                picked(&transaction, row.id).await?.iter().map(|serial| serial.lot_id).collect();
+            let picked = chosen(&picked(&transaction, row.id).await?);
             let mut gone = Vec::new();
             for (variant_id, quantity) in wanted {
-                let own = held.iter().filter(|line| line.variant_id == *variant_id);
-                let mut own: Vec<_> = own.collect();
-                // Hàng có thật trước hàng đặt trước; lô có chiếc đã chọn trước lô khác; rồi theo thứ tự đã giữ.
-                own.sort_by_key(|line| {
-                    let promise = is_promise(&book, line);
-                    (promise, !chosen.contains(&line.lot_id), line.sequence, line.id)
-                });
-                let mut left = *quantity;
-                for line in own {
-                    let part = line.quantity.min(left);
-                    if part == 0 {
-                        break;
-                    }
-                    left -= part;
+                let own = held.iter().filter(|line| line.variant_id == *variant_id).cloned();
+                let own: Vec<ReservationLine> = own.collect();
+                let (parts, left) = share(&book, &own, &picked, *quantity);
+                if left > 0 {
+                    return Err(part_too_large(*variant_id, left));
+                }
+                for (line, part) in own.into_iter().zip(parts).filter(|(_, part)| *part > 0) {
                     if part == line.quantity {
-                        gone.push(line.clone());
+                        gone.push(line);
                         continue;
                     }
                     shrink(&transaction, line.id, line.quantity - part).await?;
                     // Phần đi mang số thứ tự của dòng gốc: tới lượt nó trong hàng đợi đặt trước không đổi.
-                    let id = Uuid::now_v7();
-                    gone.push(ReservationLine { id, quantity: part, ..line.clone() });
-                }
-                if left > 0 {
-                    return Err(part_too_large(*variant_id, left));
+                    gone.push(ReservationLine { id: Uuid::now_v7(), quantity: part, ..line });
                 }
             }
             self.send_out(&transaction, &mut book, &row, &gone).await?;
@@ -263,6 +278,7 @@ impl InventoryService {
                     return Ok(Err(short));
                 }
             }
+            spread_parts(&transaction, &row).await?;
             let update = transaction
                 .update::<Reservation>()
                 .set(Reservation::ASKED, asked.clone())

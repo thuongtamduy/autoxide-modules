@@ -376,7 +376,7 @@ impl<'a> Book<'a> {
     }
 
     /// Như [`pick`](Self::pick), kể cả lô còn quá ít ngày để bán: xuất dùng, chuyển kho.
-    fn pick_free(&self, slot: Slot, quantity: i64) -> (Vec<(Uuid, i64)>, i64) {
+    pub(crate) fn pick_free(&self, slot: Slot, quantity: i64) -> (Vec<(Uuid, i64)>, i64) {
         self.pick_from(slot, quantity, |lot| lot.on_hand - lot.reserved)
     }
 

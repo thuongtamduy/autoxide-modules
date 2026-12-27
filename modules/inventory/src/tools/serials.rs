@@ -12,13 +12,12 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::newest_first;
-use crate::http::holds::HoldResponse;
 use crate::http::serials::{
-    PiecesRequest, RegisterSerialsRequest, RegisteredResponse, RemoveSerialsRequest,
-    RemovedResponse, SerialMoveResponse, SerialResponse, pieces, serial_filter,
+    PickedResponse, PiecesRequest, RegisterSerialsRequest, RegisteredResponse,
+    RemoveSerialsRequest, RemovedResponse, SerialMoveResponse, SerialResponse, pieces,
+    serial_filter,
 };
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ, INVENTORY_WRITE};
-use crate::provided::one;
 use crate::serials::SerialFilter;
 use crate::service::InventoryService;
 
@@ -158,9 +157,9 @@ pub(super) fn all(service: &Arc<InventoryService>) -> Vec<Tool> {
                 async move {
                     let PickSerialsInput { id, warehouse_id, lines } = input;
                     let pieces = pieces(lines);
-                    let row =
+                    let picked =
                         service.pick_serials(&tenant, &principal, id, warehouse_id, pieces).await?;
-                    Ok::<HoldResponse, Error>(one(&tenant, row).await?.into())
+                    Ok::<_, Error>(PickedResponse { picked })
                 }
             },
         )

@@ -6,7 +6,7 @@ use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::tenancy::TenantContext;
-use catalog::api::{Catalog, MAX_IDS, VariantInfo};
+use catalog::api::{Catalog, MAX_IDS, ShelfLife, VariantInfo};
 use modules_common::scope;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -30,9 +30,34 @@ pub(crate) struct GoodsName {
     pub unit: String,
 }
 
+/// Điều kho cần biết về một biến thể có tồn.
+#[derive(Debug, Clone)]
+pub(crate) struct Traits {
+    pub sku: String,
+    pub track_lots: bool,
+    pub track_expiry: bool,
+    pub shelf_life: Option<ShelfLife>,
+}
+
+impl From<&VariantInfo> for Traits {
+    fn from(info: &VariantInfo) -> Self {
+        Traits {
+            sku: info.sku.clone(),
+            track_lots: info.track_lots,
+            track_expiry: info.track_expiry,
+            shelf_life: info.shelf_life.clone(),
+        }
+    }
+}
+
 /// Các biến thể đã hỏi, theo ID.
 #[derive(Debug, Default)]
-pub(crate) struct Goods(HashMap<Uuid, VariantInfo>);
+pub(crate) struct Goods {
+    known: HashMap<Uuid, VariantInfo>,
+    /// Hàng đang nằm trong kho mà `catalog` ở khách này không có: sản phẩm của nút trên ở lại khách cũ khi nhánh tách ra. Theo lô hay không thì nhìn
+    /// các lô đang có. Chỉ lệnh lấy hàng ra, đếm, sửa sổ nhận nó.
+    left: HashMap<Uuid, Traits>,
+}
 
 /// Thứ phải giữ hay trừ của các dòng đã nêu, sau khi tách combo.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -55,15 +80,21 @@ impl Goods {
             let found = catalog.variants(tenant, ids, None).await?;
             goods.extend(found.into_iter().map(|info| (info.id, info)));
         }
-        Ok(Goods(goods))
+        Ok(Goods { known: goods, left: HashMap::new() })
     }
 
     pub(crate) fn one(info: VariantInfo) -> Self {
-        Goods(HashMap::from([(info.id, info)]))
+        Goods { known: HashMap::from([(info.id, info)]), left: HashMap::new() }
+    }
+
+    /// Thêm hàng chỉ còn trong kho.
+    pub(crate) fn with_left(mut self, left: HashMap<Uuid, Traits>) -> Self {
+        self.left = left;
+        self
     }
 
     pub(crate) fn get(&self, id: Uuid) -> Option<&VariantInfo> {
-        self.0.get(&id)
+        self.known.get(&id)
     }
 
     pub(crate) fn name(&self, id: Uuid) -> Option<GoodsName> {
@@ -76,7 +107,10 @@ impl Goods {
     }
 
     /// Biến thể `id`, nếu nó có tồn được.
-    pub(crate) fn stocked(&self, id: Uuid) -> Result<&VariantInfo, Error> {
+    pub(crate) fn stocked(&self, id: Uuid) -> Result<Traits, Error> {
+        if let Some(left) = self.left.get(&id) {
+            return Ok(left.clone());
+        }
         let info = self.get(id).ok_or_else(|| variant_not_found(id))?;
         if info.kind != PHYSICAL {
             return Err(Error::conflict(
@@ -85,7 +119,7 @@ impl Goods {
             )
             .with_param("id", id));
         }
-        Ok(info)
+        Ok(info.into())
     }
 
     pub(crate) fn is_tracked(&self, id: Uuid) -> bool {
@@ -107,10 +141,10 @@ impl Goods {
     ) -> Result<(), Error> {
         let db = &tenant.db().read_latest();
         let chain = scope::chain(db, tenant, org).await?;
-        if let Some(info) = self.0.values().find(|info| !chain.contains(&info.org_id)) {
+        if let Some(info) = self.known.values().find(|info| !chain.contains(&info.org_id)) {
             return Err(variant_not_found(info.id));
         }
-        let doubtful = self.0.values().filter(|info| info.org_id != org && !info.sellable);
+        let doubtful = self.known.values().filter(|info| info.org_id != org && !info.sellable);
         let products: BTreeSet<Uuid> = doubtful.map(|info| info.product_id).collect();
         let products: Vec<Uuid> = products.into_iter().collect();
         let mut drafts = HashSet::new();
@@ -123,7 +157,7 @@ impl Goods {
                 }
             }
         }
-        match self.0.values().find(|info| drafts.contains(&info.product_id)) {
+        match self.known.values().find(|info| drafts.contains(&info.product_id)) {
             Some(info) => Err(variant_not_found(info.id)),
             None => Ok(()),
         }

@@ -24,7 +24,6 @@ use autoxide_kernel::imports::{
 };
 use autoxide_kernel::module::{Manifest, StartContext};
 use autoxide_kernel::tenancy::TenantContext;
-use catalog::api::VariantInfo;
 use modules_common::caller;
 use modules_money::Money;
 use uuid::Uuid;
@@ -33,7 +32,7 @@ use crate::book::{Book, Missing, Slot, Who};
 use crate::counts::{CountLineInput, check_counted};
 use crate::entity::Warehouse;
 use crate::errors::{needs_person, refuse, text};
-use crate::goods::Goods;
+use crate::goods::{Goods, Traits};
 use crate::movements::{LotInput, MovementLine, REFERENCE_MAX, check_lot, check_quantity};
 use crate::permissions::INVENTORY_ADJUST;
 use crate::service::{InventoryService, UNIT, house_for, share_houses};
@@ -136,12 +135,13 @@ fn by_a_person(principal: &Principal) -> Result<(), Error> {
 #[derive(Clone)]
 pub(crate) struct Place {
     warehouse_id: Uuid,
-    info: VariantInfo,
+    variant_id: Uuid,
+    info: Traits,
 }
 
 impl Place {
     fn slot(&self) -> Slot {
-        Slot { variant_id: self.info.id, warehouse_id: self.warehouse_id }
+        Slot { variant_id: self.variant_id, warehouse_id: self.warehouse_id }
     }
 }
 
@@ -178,13 +178,14 @@ impl InventoryService {
             )])
         };
         let info = info.ok_or_else(missing)?;
-        let goods = Goods::one(info.clone());
-        goods.stocked(info.id)?;
+        let variant_id = info.id;
+        let goods = Goods::one(info);
+        let info = goods.stocked(variant_id)?;
         let seen = goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, house.org_id);
         seen.await.map_err(|error| {
             if error.code() == "inventory.variant_not_found" { missing() } else { error }
         })?;
-        Ok(Place { warehouse_id: house.id, info })
+        Ok(Place { warehouse_id: house.id, variant_id, info })
     }
 }
 
@@ -318,7 +319,7 @@ impl ImportHandler for OpeningImport {
         refuse(problems)?;
         let place = self.0.place(context, row, &INVENTORY_ADJUST).await?;
         let serials = Vec::new();
-        let line = MovementLine { variant_id: place.info.id, quantity, lot, unit_cost, serials };
+        let line = MovementLine { variant_id: place.variant_id, quantity, lot, unit_cost, serials };
         let currency = self.0.catalog.currency(context.tenant()).await?;
         let row = OpeningRow { place, line, reference, currency };
         if context.dry_run() {
@@ -432,7 +433,7 @@ impl ImportHandler for CountImport {
         }
         refuse(problems)?;
         let place = self.0.place(context, row, &INVENTORY_ADJUST).await?;
-        let variant_id = place.info.id;
+        let variant_id = place.variant_id;
         let line = counted.map(|counted| CountLineInput { variant_id, lot, counted });
         let row = CountRow {
             place,

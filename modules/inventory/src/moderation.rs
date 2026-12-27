@@ -48,6 +48,7 @@ pub(crate) const FIELDS: &[ContentField] = &[
             "SendTransferRequest.serials",
             "SetCostsRequest.code",
             "SetCostsRequest.currency",
+            "SetCostsRequest.key",
             "SetCostsRequest.reference",
             "SettleTransferRequest.serials",
             "StartCountRequest.reference",

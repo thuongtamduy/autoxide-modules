@@ -118,17 +118,19 @@ impl InventoryService {
         for (variant, quantity) in wanted {
             let mut left = *quantity;
             // Phần của những chiếc đã nêu số về trước, vào đúng lô của chúng.
-            let pieces = |line: &ReservationLine| {
-                named.iter().filter(|serial| serial.lot_id == line.lot_id).count()
-            };
+            let mut pieces: HashMap<Uuid, i64> = HashMap::new();
+            for serial in named {
+                *pieces.entry(serial.lot_id).or_default() += 1;
+            }
             let mut own: Vec<_> = lines.iter().filter(|line| line.variant_id == *variant).collect();
-            own.sort_by_key(|line| (pieces(line) == 0, line.id));
+            own.sort_by_key(|line| line.id);
             for line in &own {
-                let part = i64::try_from(pieces(line)).unwrap_or(i64::MAX);
-                let part = part.min(line.quantity - line.returned).min(left);
+                // Hai dòng cùng lô (giao từng phần): mỗi chiếc chỉ thuộc một dòng.
+                let Some(count) = pieces.get_mut(&line.lot_id) else { continue };
+                let part = (*count).min(line.quantity - line.returned).min(left);
                 if part > 0 {
                     parts.push((line, part));
-                    left -= part;
+                    (left, *count) = (left - part, *count - part);
                 }
             }
             for line in &own {
@@ -173,6 +175,15 @@ impl InventoryService {
         let mut book =
             Book::open(transaction, tenant, &self.outbox, who, &found, &variants, missing).await?;
         lock_codes(transaction, named.iter().map(|serial| serial.variant_id)).await?;
+        // Đọc lại sau khoá: kho cũ có thể vừa ghi lại đúng số này cho hàng ở đó, mà kho đó không nằm trong `book` khi hàng về kho khác.
+        let find = transaction.find::<Serial>().filter(Serial::HOLD_ID.eq(Some(row.id)));
+        let find = find.filter(Serial::STATE.eq(serial_state::SOLD.to_owned()));
+        let find = find.filter(Serial::ID.is_in(named.iter().map(|serial| serial.id)));
+        let still: HashSet<Uuid> =
+            find.select((Serial::ID,)).all().await?.into_iter().map(|(id,)| id).collect();
+        if let Some(gone) = named.iter().find(|serial| !still.contains(&serial.id)) {
+            return Err(did_not_leave(&gone.code));
+        }
         let mut back: HashSet<Uuid> = HashSet::new();
         let mut kept: Vec<(Uuid, i64, Worth)> = Vec::new();
         // Mỗi kho một phiếu hoàn; khoá chống trùng chỉ một phiếu mang được, và nó cùng transaction với các phiếu kia.

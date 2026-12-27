@@ -22,6 +22,9 @@ impl PersonalData for People {
         let movements = find.order_asc(Movement::ID);
         let movements = movements.select((Movement::ID, Movement::KIND, Movement::CREATED_AT));
         let movements = movements.all().await?;
+        let find = read.find::<Entry>().filter(Entry::CREATED_BY.eq(Some(user_id)));
+        let find = find.order_asc(Entry::ID);
+        let entries = find.select((Entry::ID, Entry::KIND, Entry::CREATED_AT)).all().await?;
         let find = read.find::<Transfer>();
         let find = find.filter(
             Cond::any()
@@ -50,6 +53,9 @@ impl PersonalData for People {
         let mine = |by: Option<Uuid>| by == Some(user_id);
         Ok(json!({
             "movements": movements.iter()
+                .map(|(id, kind, at)| json!({"id": id, "kind": kind, "created_at": at}))
+                .collect::<Vec<_>>(),
+            "stock_ledger": entries.iter()
                 .map(|(id, kind, at)| json!({"id": id, "kind": kind, "created_at": at}))
                 .collect::<Vec<_>>(),
             "transfers": transfers.iter()

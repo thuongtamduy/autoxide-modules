@@ -54,13 +54,16 @@ pub(crate) struct SetCostsRequest {
     reference: Option<String>,
     /// At most 500 characters. Do not write personal data here.
     note: Option<String>,
+    /// Your own key, at most 100 letters, digits, `-`, `_`, `.` and `:`: the same key again for the same warehouse changes nothing more and answers what
+    /// is there. Give one with `add_minor`, or a repeated call adds twice.
+    key: Option<String>,
     /// 1 to 200 lines: all are written, or none.
     #[schema(inline, min_items = 1, max_items = 200)]
     lines: Vec<CostLineRequest>,
 }
 
 impl SetCostsRequest {
-    pub(crate) fn input(self) -> Result<CostInput, Error> {
+    pub(crate) fn split(self) -> Result<(Option<String>, CostInput), Error> {
         let currency = Currency::parse(&self.currency).map_err(|_| {
             Error::validation(vec![FieldError::new(
                 "currency",
@@ -84,12 +87,13 @@ impl SetCostsRequest {
             let lot = line.lot.map(Into::into);
             lines.push(CostLine { variant_id: line.variant_id, lot, cost });
         }
-        Ok(CostInput {
+        let input = CostInput {
             warehouse_id: self.warehouse_id,
             reference: self.reference,
             note: self.note,
             lines,
-        })
+        };
+        Ok((self.key, input))
     }
 }
 
@@ -143,14 +147,14 @@ pub(crate) async fn unit_costs(
     principal.require_at(&tenant.db().read(), &INVENTORY_COSTS_READ, at).await?;
     let mut query = StockQuery::new(OrgId::from_uuid(org_id), variant_ids);
     query.warehouse_id = warehouse_id;
-    let found = service.unit_costs_at(tenant, query).await?;
+    let found = service.unit_costs_at(tenant, query, Some(principal)).await?;
     Ok(found.into_iter().map(Into::into).collect())
 }
 
 /// Get what variants cost.
 ///
-/// Requires `inventory.costs.read` at that unit. The average of the goods now in the warehouses the unit sells from. Left out: variants with no goods whose cost is
-/// known.
+/// Requires `inventory.costs.read` at that unit. The average of the goods now in the warehouses the unit sells from, as far as you may see costs there. Left out:
+/// variants with no goods whose cost is known.
 #[endpoint(
     get,
     path = "/unit-costs",
@@ -176,7 +180,8 @@ async fn get_unit_costs(
 /// Set what goods in stock cost.
 ///
 /// Requires `inventory.costs.manage` at the unit of the warehouse. For goods that came without a cost, a bill that came after the goods, or a mistake. Only the goods
-/// still in the lot change; those that left keep the cost they left with. An AI agent's call waits for a person's approval.
+/// still in the lot change; those that left keep the cost they left with. An AI agent's call waits for a person's approval. Retry
+/// safely with a `key`.
 #[endpoint(
     post,
     path = "/costs",
@@ -185,7 +190,7 @@ async fn get_unit_costs(
     responses(
         (status = 201, description = "Set. The lines are in the ledger: `GET /inventory/ledger?source_id=<id>`.", body = Data<MovementResponse>),
         (status = 404, description = "No warehouse (`inventory.warehouse_not_found`) or lot (`inventory.lot_not_found`) like that.", body = Problem),
-        (status = 409, description = "The lot has no goods (`inventory.not_on_hand`); something is added to a cost that is not known (`inventory.cost_unknown`); the goods would cost less than nothing (`inventory.cost_below_zero`) or more than this system counts (`inventory.cost_too_large`).", body = Problem),
+        (status = 409, description = "The lot has no goods (`inventory.not_on_hand`); something is added to a cost that is not known (`inventory.cost_unknown`); the goods would cost less than nothing (`inventory.cost_below_zero`) or more than this system counts (`inventory.cost_too_large`); the `key` was used for something else (`inventory.key_reused`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]
@@ -196,6 +201,7 @@ async fn set_costs(
     ValidJson(input): ValidJson<SetCostsRequest>,
 ) -> Result<Created<MovementResponse>, Error> {
     principal.may_attempt(&INVENTORY_COSTS_MANAGE)?;
-    let row = service.set_costs(&tenant, &principal, input.input()?).await?;
+    let (key, input) = input.split()?;
+    let row = service.set_costs(&tenant, &principal, key, input).await?;
     Ok(Created::new(format!("/inventory/ledger?source_id={}", row.id), row.into()))
 }

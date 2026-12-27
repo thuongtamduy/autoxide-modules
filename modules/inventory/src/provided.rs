@@ -181,7 +181,7 @@ impl Inventory for Provided {
         tenant: &TenantContext,
         query: StockQuery<'_>,
     ) -> Result<Vec<UnitCost>, Error> {
-        self.0.unit_costs_at(tenant, query).await
+        self.0.unit_costs_at(tenant, query, None).await
     }
 
     async fn find_hold(

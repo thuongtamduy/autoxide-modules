@@ -1,14 +1,14 @@
 //! Phiếu nhập, xuất, điều chỉnh do người lập, và tồn đầu kỳ từ file. Mỗi phiếu ở một kho, ghi trong một transaction: hoặc mọi dòng, hoặc không
 //! dòng nào.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use autoxide_kernel::access::{ActorKind, Principal, ScopedPermission};
 use autoxide_kernel::db::{TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Timestamp};
-use catalog::api::{ShelfLife, VariantInfo};
+use catalog::api::ShelfLife;
 use modules_money::Money;
 use uuid::Uuid;
 
@@ -17,10 +17,10 @@ use autoxide_kernel::db::Queries as _;
 use modules_common::caller;
 
 use crate::book::{Book, Cost, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
-use crate::entity::{Movement, Warehouse, kind, serial_state};
+use crate::entity::{Lot, Movement, Warehouse, kind, serial_state};
 use crate::errors::{needs_person, refuse, text};
 use crate::events::{MovementPosted, MovementSnapshot};
-use crate::goods::Goods;
+use crate::goods::{Goods, Traits};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_WRITE};
 use crate::requests::{MOVEMENT, Once};
 use crate::serials::{arrive, check_codes, leave, lock_codes, take_named};
@@ -47,6 +47,9 @@ pub(crate) const REASONS: [&str; 13] = [
     "display",
     "other",
 ];
+/// Hàng mất đi mà không có chứng từ nào đối chiếu được: người ghi được, AI agent thì phải có người duyệt (`adjust_stock`).
+const UNPROVEN: [&str; 3] = ["damage", "expired", "other"];
+
 /// Lý do hệ thống tự ghi.
 pub(crate) mod reason {
     pub(crate) const OPENING: &str = "opening";
@@ -204,7 +207,7 @@ pub(crate) const LOT_COLUMNS: LotFields<'static> =
 pub(crate) fn incoming(
     book: &mut Book<'_>,
     slot: Slot,
-    info: &VariantInfo,
+    info: &Traits,
     lot: Option<&LotInput>,
     fields: LotFields<'_>,
 ) -> Result<Uuid, Error> {
@@ -375,13 +378,20 @@ impl InventoryService {
         let (input, kind) = check(input)?;
         let once = &Once::new(MOVEMENT, input.key.clone().as_deref(), &input)?;
         let currency = self.catalog.currency(tenant).await?;
-        let goods = self.goods(tenant, input.lines.iter().map(|line| line.variant_id)).await?;
+        let variants = input.lines.iter().map(|line| line.variant_id);
+        let goods = if kind == kind::RECEIPT {
+            self.goods(tenant, variants).await?
+        } else {
+            self.goods_here(tenant, input.warehouse_id, variants).await?
+        };
+        // Mất, tìm thấy, ghi sai là sửa sổ: quyền điều chỉnh, dù ghi dưới tên phiếu nhập hay phiếu xuất.
+        let corrects = kind == kind::ADJUSTMENT || reason::is_correction(&input.reason);
         let permission: &ScopedPermission =
-            if kind == kind::ADJUSTMENT { &INVENTORY_ADJUST } else { &INVENTORY_WRITE };
+            if corrects { &INVENTORY_ADJUST } else { &INVENTORY_WRITE };
         let org = self.unit_of_house(tenant, principal, permission, input.warehouse_id).await?;
         // Điều chỉnh là chỗ che được mất hàng: AI agent thì phải đi đường chờ người duyệt (`adjust_stock`).
         if !approved
-            && (kind == kind::ADJUSTMENT || input.take_held)
+            && (corrects || input.take_held || UNPROVEN.contains(&input.reason.as_str()))
             && caller::kind(principal) == ActorKind::Agent
         {
             return Err(needs_person());
@@ -416,6 +426,38 @@ impl InventoryService {
     ) -> Result<Goods, Error> {
         let ids: BTreeSet<Uuid> = ids.into_iter().collect();
         let goods = Goods::load(self.catalog.as_ref(), tenant, ids.iter().copied()).await?;
+        ids.iter().try_for_each(|id| goods.stocked(*id).map(drop))?;
+        Ok(goods)
+    }
+
+    /// Như [`goods`](Self::goods), cho lệnh lấy hàng ra, đếm hay sửa sổ ở kho `warehouse_id`: hàng đang có sổ ở kho này thì nhận cả khi `catalog` không còn
+    /// biết nó. Không thì sau khi tách khách, tồn của sản phẩm thuộc nút trên không ai đưa về 0 được.
+    pub(crate) async fn goods_here(
+        &self,
+        tenant: &TenantContext,
+        warehouse_id: Uuid,
+        ids: impl IntoIterator<Item = Uuid>,
+    ) -> Result<Goods, Error> {
+        let ids: BTreeSet<Uuid> = ids.into_iter().collect();
+        let goods = Goods::load(self.catalog.as_ref(), tenant, ids.iter().copied()).await?;
+        let unknown = ids.iter().copied().filter(|id| goods.get(*id).is_none());
+        let unknown: Vec<Uuid> = unknown.collect();
+        let mut left = HashMap::new();
+        if !unknown.is_empty() {
+            let read = tenant.db().read_latest();
+            let find = read.find::<Lot>().filter(Lot::WAREHOUSE_ID.eq(warehouse_id));
+            let find = find.filter(Lot::VARIANT_ID.is_in(unknown)).filter(Lot::PROMISE.eq(false));
+            for (id, code) in find.select((Lot::VARIANT_ID, Lot::CODE)).all().await? {
+                let traits = left.entry(id).or_insert_with(|| Traits {
+                    sku: id.to_string(),
+                    track_lots: false,
+                    track_expiry: false,
+                    shelf_life: None,
+                });
+                traits.track_lots |= !code.is_empty();
+            }
+        }
+        let goods = goods.with_left(left);
         ids.iter().try_for_each(|id| goods.stocked(*id).map(drop))?;
         Ok(goods)
     }
@@ -455,7 +497,7 @@ impl InventoryService {
             let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };
             let lot = line.lot.as_ref();
             if grows(line) {
-                let info = goods.stocked(line.variant_id)?;
+                let info = &goods.stocked(line.variant_id)?;
                 let (lot_field, day) =
                     (format!("lines.{at}.lot"), format!("lines.{at}.lot.expires_on"));
                 let fields = LotFields { lot: &lot_field, expires_on: &day };
@@ -529,7 +571,7 @@ impl InventoryService {
         tenant: &TenantContext,
         principal: &Principal,
         house: &Warehouse,
-        info: &VariantInfo,
+        info: &Traits,
         line: MovementLine,
         reference: Option<String>,
         currency: Currency,

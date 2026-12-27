@@ -31,7 +31,7 @@ async fn phieu_nhan_mot_phan_qua_luot_tach() {
         let (up, up_gone) = (send(&world, &world.branch, &world.top, 6).await, send(&world, &world.branch, &world.top, 5).await);
         let (down, down_gone) = (send(&world, &world.top, &world.branch, 4).await, send(&world, &world.top, &world.branch, 3).await);
         for sent in [&up, &up_gone, &down, &down_gone] {
-            ok(app, "ada", "POST", &uri(sent, "receive"), some(sent, 2, true)).await;
+            part_came(app, "ada", &id(sent), some(sent, 2, true).unwrap()).await;
         }
         // Nhận thiếu, chưa ai giải quyết.
         let odd = send(&world, &world.branch, &world.top, 7).await;

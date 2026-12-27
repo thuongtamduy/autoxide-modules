@@ -512,7 +512,7 @@ fn stock(service: &Arc<InventoryService>) -> Vec<Tool> {
         Tool::new(
             "post_movement",
             "Receive goods (`receipt`) or take them out (`issue`). All lines or none. It cannot be changed afterwards, only corrected by another one: be \
-             sure of the numbers. Goods of a purchase: `receive_purchase`. A correction (`adjustment`) or `take_held` is refused here: use `adjust_stock`, \
+             sure of the numbers. Goods of a purchase: `receive_purchase`. A correction or a write-off (`adjustment`, `take_held`, the reasons `loss`, `found`, `correction`, `damage`, `expired`, `other`) is refused here: use `adjust_stock`, \
              which a person approves. Give a `key`, so that the same call twice writes once.",
             move |tenant: TenantContext, principal: Principal, input: PostMovementRequest| {
                 let service = movement.clone();

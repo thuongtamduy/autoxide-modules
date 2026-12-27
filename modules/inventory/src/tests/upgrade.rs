@@ -1,6 +1,8 @@
 //! Nâng database có dữ liệu của phần 1 (`m0001`–`m0003`) lên bản hiện tại, lùi, rồi nâng lại: hàng cũ chưa có giá vốn, bán tới ngày cuối như trước, phiếu chuyển
 //! cũ không mở ra thành "chờ giải quyết".
 
+use std::cell::Cell;
+
 use autoxide_kernel::database::Database;
 use autoxide_kernel::db::{Queries as _, Record, TenantKey};
 use autoxide_kernel::tenancy::TenantId;
@@ -187,4 +189,91 @@ async fn nang_tu_phan_mot() {
         );
     };
     TestDatabase::run_upgrade(crate::module(), &released, seed, check).await.unwrap();
+}
+
+/// Lùi rồi nâng lại `m0004` khi có phiếu đã giao cho khách khác sau khi nhận một phần, phiếu huỷ nửa chừng, và phiếu còn đi đường.
+#[tokio::test]
+async fn lui_roi_nang_lai() {
+    let released = ["m0001_base", "m0002_hold_parts", "m0003_replay"];
+    let times = Cell::new(0);
+    let check = async |database: &autoxide_kernel::database::Database, (): &()| {
+        times.set(times.get() + 1);
+        let org = Uuid::from_u128(1);
+        let tenant_id = TenantKey::new(TenantId::from_uuid(org));
+        let now = Timestamp::now();
+        if times.get() == 1 {
+            let write = autoxide_testkit::all_tenants(database).begin_write().await.unwrap();
+            for (n, status, returned, lost) in
+                [(1_u128, "handed_over", 0, 3), (2, "received", 3, 0), (3, "in_transit", 0, 0)]
+            {
+                write
+                    .insert(Transfer {
+                        id: Uuid::from_u128(n),
+                        tenant_id,
+                        org_id: org,
+                        from_warehouse_id: Uuid::from_u128(3),
+                        to_warehouse_id: Uuid::from_u128(6),
+                        to_org_id: org,
+                        status: status.to_owned(),
+                        reference: None,
+                        note: None,
+                        created_by: None,
+                        created_by_kind: "user".to_owned(),
+                        sent_at: now,
+                        closed_at: None,
+                        closed_by: None,
+                        discrepancy: false,
+                        settled_at: None,
+                        settled_by: None,
+                        updated_at: now,
+                    })
+                    .exec()
+                    .await
+                    .unwrap();
+                write
+                    .insert(TransferLine {
+                        id: Uuid::from_u128(n + 100),
+                        tenant_id,
+                        transfer_id: Uuid::from_u128(n),
+                        to_warehouse_id: Uuid::from_u128(6),
+                        variant_id: Uuid::from_u128(4),
+                        lot_id: Uuid::from_u128(10),
+                        lot_code: String::new(),
+                        manufactured_on: None,
+                        expires_on: None,
+                        quantity: 5,
+                        received: Some(2),
+                        extra: 0,
+                        returned,
+                        lost,
+                        sent_costed: 0,
+                        sent_cost_minor: 0,
+                        sent_cost_currency: None,
+                        costed: 0,
+                        cost_minor: 0,
+                        cost_currency: None,
+                        open: status == "in_transit",
+                    })
+                    .exec()
+                    .await
+                    .unwrap();
+            }
+            write.commit().await.unwrap();
+            return;
+        }
+        let read = autoxide_testkit::all_tenants(database).read();
+        let lines: Vec<TransferLine> = read.find().order_asc(TransferLine::ID).all().await.unwrap();
+        let parts: Vec<_> = lines
+            .iter()
+            .map(|line| {
+                (line.quantity, line.received, line.returned, line.lost, line.missing(), line.open)
+            })
+            .collect();
+        // (gửi, nhận, về, mất, còn thiếu, mở): phiếu còn trên đường chỉ còn phần chưa nhận.
+        assert_eq!(
+            parts,
+            [(5, Some(2), 3, 0, 0, false), (2, Some(2), 0, 0, 0, false), (3, None, 0, 0, 3, true)]
+        );
+    };
+    TestDatabase::run_upgrade(crate::module(), &released, async |_| (), check).await.unwrap();
 }

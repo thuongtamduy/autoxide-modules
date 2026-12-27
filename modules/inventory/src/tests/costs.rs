@@ -213,3 +213,88 @@ async fn khong_quyen_thi_khong_thay_gia() {
     .await
     .unwrap();
 }
+
+/// Gọi lại lần cộng cước cùng khoá thì cộng một lần; cùng khoá mà nội dung khác thì báo.
+#[tokio::test]
+async fn cong_cuoc_mot_lan() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        post(&app, priced(&house, &pan, 10, 100)).await;
+        let add = |minor: i64| {
+            let mut body = setting(&house, &pan, json!({"add_minor": minor}));
+            body["key"] = json!("CUOC-1");
+            Some(body)
+        };
+        let first = ok(&app, "ada", "POST", "/costs", add(500)).await;
+        assert_eq!(ok(&app, "ada", "POST", "/costs", add(500)).await["id"], first["id"]);
+        assert_eq!(worth(&app, &house, &pan).await, (10, 1_500));
+        refused(&app, "ada", "POST", "/costs", add(501), (409, "inventory.key_reused")).await;
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Combo có một món là dịch vụ: giá vốn của combo là của các món CÓ giá vốn.
+#[tokio::test]
+async fn gia_von_combo_co_dich_vu() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        post(&app, priced(&house, &pan, 3, 100)).await;
+        let make = async |kind: &str, sku: &str| {
+            let body = json!({"kind": kind, "translations": [{"locale": "vi", "name": sku}], "variants": [{"sku": sku, "price": {"amount_minor": 5}}]});
+            let (_, made) = call(&app, "ada", "POST", "/catalog/products", "*", Some(body)).await;
+            (id(&made["data"]), id(&made["data"]["variants"][0]))
+        };
+        let (gift, wrap) = make("service", "GOI").await;
+        call(&app, "ada", "POST", &format!("/catalog/products/{gift}/put-on-sale"), "*", None).await;
+        let (product, set) = make("bundle", "BO").await;
+        let inside = json!({"components": [{"variant_id": pan, "quantity": 2}, {"variant_id": wrap, "quantity": 1}]});
+        let uri = format!("/catalog/products/{product}/variants/{set}/components");
+        let (status, answer) = call(&app, "ada", "PUT", &uri, "*", Some(inside)).await;
+        assert!(status.is_success(), "{answer}");
+        let ids = [uuid(&set)];
+        let tenant = app.default_tenant();
+        let costs = orders(&app).unit_costs(&tenant, StockQuery::new(root(&app), &ids)).await.unwrap();
+        assert_eq!(costs.first().map(|one| one.amount_minor), Some(200));
+    })
+    .await
+    .unwrap();
+}
+
+/// Số rất lớn: từ chối, không 5xx, không tràn.
+#[tokio::test]
+async fn so_rat_lon() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        let bad = async |name: &str, uri: &str, version: &str, body: Value| {
+            let (status, answer) = call(&app, "ada", "POST", &format!("/inventory{uri}"), version, Some(body)).await;
+            assert!(status.as_u16() < 500, "{name} {answer}");
+        };
+        bad("nhap", "/movements", "*", priced(&house, &pan, 4, i64::MAX)).await;
+        bad("nhap to", "/movements", "*", priced(&house, &pan, 1_000_000_000, 9_000_000_000)).await;
+        post(&app, priced(&house, &pan, 3, 3_000_000_000_000_000)).await;
+        bad("vuot tran", "/movements", "*", priced(&house, &pan, 1, 1)).await;
+        for minor in [i64::MIN, i64::MAX, -1] {
+            let add = json!({"warehouse_id": house, "currency": "VND", "lines": [{"variant_id": pan, "add_minor": minor}]});
+            bad("cong gia", "/costs", "*", add).await;
+        }
+        let lid = goods(&app, "VUNG").await;
+        for (currency, rate) in [("VND", None), ("USD", Some("99999999999999999")), ("USD", Some("0")), ("USD", Some("0.000000000000000000000001"))] {
+            let body = json!({"warehouse_id": house, "currency": currency, "lines": [{"variant_id": lid, "quantity": 2}, {"variant_id": pan, "quantity": 1}]});
+            let order = ok(&app, "ada", "POST", "/purchases", Some(body)).await;
+            let mut come = json!({"extra_cost_minor": i64::MAX, "lines": [
+                {"line_id": order["lines"][0]["id"], "quantity": 2, "total_cost_minor": i64::MAX}, {"line_id": order["lines"][1]["id"], "quantity": 1, "total_cost_minor": i64::MAX}]});
+            if let Some(rate) = rate {
+                come["exchange_rate"] = json!(rate);
+            }
+            bad("ve hang", &format!("/purchases/{}/receive", id(&order)), order["version"].as_str().unwrap(), come).await;
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

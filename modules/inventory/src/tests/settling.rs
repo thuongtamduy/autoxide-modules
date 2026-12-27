@@ -32,6 +32,9 @@ impl Way {
     async fn receive(&self, sent: &Value, received: i64, more: Value) -> Value {
         let mut body =
             json!({"lines": [{"line_id": sent["lines"][0]["id"], "received": received}]});
+        if more["more_coming"] == true {
+            return part_came(&self.app, "kim", &id(sent), body).await;
+        }
         for (name, value) in more.as_object().unwrap() {
             body[name] = value.clone();
         }
@@ -258,6 +261,68 @@ async fn bao_nguoi_cua_kho_di() {
         let (numbers, link) = FakeNotifier::content_for(odd[0], &[tree.a.as_uuid()]).unwrap();
         assert_eq!((&numbers["missing"], &numbers["extra"]), (&json!(2), &json!(0)));
         assert!(link.unwrap().starts_with("/inventory/transfers/"));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+async fn value(app: &TestApp, house: &str, variant: &str) -> (i64, i64) {
+    let row = stock(app, house, variant).await;
+    let cost = &row["cost"];
+    (cost["goods"].as_i64().unwrap_or(0), cost["amount_minor"].as_i64().unwrap_or(0))
+}
+
+/// Về thừa ở chuyến SAU chuyến đã nhận đủ dòng đó, rồi trừ bù ở kho đi: tổng giá vốn hai kho phải còn nguyên.
+#[tokio::test]
+async fn hang_thua_khong_mat_tien() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (from, to) =
+            (warehouse(&app, "A", json!({})).await, warehouse(&app, "B", json!({})).await);
+        let (pan, lid) = (goods(&app, "CHAO").await, goods(&app, "VUNG").await);
+        post(&app, priced(&from, &pan, 20, 100)).await;
+        post(&app, priced(&from, &lid, 20, 100)).await;
+        let body = json!({"from_warehouse_id": from, "to_warehouse_id": to,
+            "lines": [{"variant_id": pan, "quantity": 5}, {"variant_id": lid, "quantity": 5}]});
+        let sent = ok(&app, "ada", "POST", "/transfers", Some(body)).await;
+        let line = |variant: &str| {
+            let lines = sent["lines"].as_array().unwrap();
+            id(lines.iter().find(|line| line["variant_id"] == variant).unwrap())
+        };
+        let own = format!("/transfers/{}", id(&sent));
+        let first = json!({"lines": [{"line_id": line(&pan), "received": 5}]});
+        part_came(&app, "ada", &id(&sent), first).await;
+        let last = json!({"accept_extra": true, "lines": [{"line_id": line(&pan), "received": 1}, {"line_id": line(&lid), "received": 6}]});
+        ok(&app, "ada", "POST", &format!("{own}/receive"), Some(last)).await;
+        ok(&app, "ada", "POST", &format!("{own}/settle"), Some(json!({"deduct_extra": true}))).await;
+        audit(&app).await;
+        let (a, b) = (value(&app, &from, &pan).await, value(&app, &to, &pan).await);
+        let (c, d) = (value(&app, &from, &lid).await, value(&app, &to, &lid).await);
+        assert_eq!((a.1 + b.1, c.1 + d.1), (2_000, 2_000));
+    })
+    .await
+    .unwrap();
+}
+
+/// Về thừa mà kho đi ghi đủ số sê-ri: phiếu không đoán chiếc nào đã đi nhầm; điều chỉnh đúng chiếc rồi đóng phần lệch.
+#[tokio::test]
+async fn tru_bu_hang_ghi_du_so() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (from, to) =
+            (warehouse(&app, "A", json!({})).await, warehouse(&app, "B", json!({})).await);
+        let phone = goods(&app, "MAY").await;
+        post(&app, with_serials(receipt(&from, &phone, 3), &["A", "B", "C"])).await;
+        let body = json!({"from_warehouse_id": from, "to_warehouse_id": to, "lines": [{"variant_id": phone, "quantity": 1, "serials": ["A"]}]});
+        let sent = ok(&app, "ada", "POST", "/transfers", Some(body)).await;
+        let own = format!("/transfers/{}", id(&sent));
+        let last = json!({"accept_extra": true, "lines": [{"line_id": id(&sent["lines"][0]), "received": 2}]});
+        ok(&app, "ada", "POST", &format!("{own}/receive"), Some(last)).await;
+        refused(&app, "ada", "POST", &format!("{own}/settle"), Some(json!({"deduct_extra": true})), (409, "inventory.serials_required")).await;
+        let lost = json!({"warehouse_id": from, "reason": "correction", "lines": [{"variant_id": phone, "quantity": -1, "serials": ["B"]}]});
+        ok(&app, "ada", "POST", "/adjustments", Some(lost)).await;
+        ok(&app, "ada", "POST", &format!("{own}/settle"), Some(json!({"deduct_extra": false}))).await;
         audit(&app).await;
     })
     .await

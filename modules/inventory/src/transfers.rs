@@ -5,21 +5,21 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use autoxide_kernel::access::Principal;
+use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_kernel::db::{Col, Executor, Queries as _, TenantKey, TenantLatest, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Change;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
-use modules_common::scope;
+use modules_common::{caller, scope};
 use uuid::Uuid;
 
 use crate::book::{Book, Cost, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
 use crate::entity::{
     Serial, Transfer, TransferLine, Warehouse, kind, serial_state, transfer_status,
 };
-use crate::errors::{refuse, text, transfer_not_found, warehouse_not_found};
+use crate::errors::{needs_person, refuse, text, transfer_not_found, warehouse_not_found};
 use crate::events::{TransferChanged, TransferSnapshot};
 use crate::movements::{
     LotInput, NOTE_MAX, REFERENCE_MAX, check_line_count, check_lot, check_quantity, reason,
@@ -92,12 +92,19 @@ fn check(input: TransferInput) -> Result<(TransferInput, Vec<Option<LotInput>>),
     check_line_count(input.lines.len(), &mut problems);
     let mut lots = Vec::new();
     let mut serials = Vec::new();
+    let mut seen = HashSet::new();
     for (at, line) in input.lines.iter().enumerate() {
         check_quantity(format!("lines.{at}.quantity"), line.quantity, &mut problems);
         let lot = line.lot.clone().map(|code| LotInput { code, ..LotInput::default() });
         lots.push(check_lot(&format!("lines.{at}.lot"), lot, &mut problems));
         let field = format!("lines.{at}.serials");
-        serials.push(check_codes(&field, &line.serials, line.quantity, &mut problems));
+        let codes = check_codes(&field, &line.serials, line.quantity, &mut problems);
+        // Trong một dòng thì `check_codes` đã xét; đây là một chiếc nêu ở hai dòng.
+        let own: HashSet<&String> = codes.iter().collect();
+        if own.into_iter().any(|code| !seen.insert((line.variant_id, code.clone()))) {
+            problems.push(FieldError::new(field, "repeated", "must be named once"));
+        }
+        serials.push(codes);
     }
     refuse(problems)?;
     let lines = input.lines.into_iter().zip(serials);
@@ -172,7 +179,8 @@ impl InventoryService {
     ) -> Result<Transfer, Error> {
         let (input, lots) = check(input)?;
         let once = &Once::new(TRANSFER, key.as_deref(), &input)?;
-        let goods = self.goods(tenant, input.lines.iter().map(|line| line.variant_id)).await?;
+        let variants = input.lines.iter().map(|line| line.variant_id);
+        let goods = self.goods_here(tenant, input.from_warehouse_id, variants).await?;
         let from_org = self
             .unit_of_house(tenant, principal, &INVENTORY_WRITE, input.from_warehouse_id)
             .await?;
@@ -273,6 +281,9 @@ impl InventoryService {
                     extra: 0,
                     returned: 0,
                     lost: 0,
+                    sent_costed: worth.costed(),
+                    sent_cost_minor: worth.minor(),
+                    sent_cost_currency: worth.code(),
                     costed: worth.costed(),
                     cost_minor: worth.minor(),
                     cost_currency: worth.code(),
@@ -305,6 +316,10 @@ impl InventoryService {
         input: Receiving,
         expected: Option<Timestamp>,
     ) -> Result<Transfer, Error> {
+        // Hàng thừa là hàng không có chứng từ: agent mà nhận được thì tự tạo tồn được.
+        if input.accept_extra && caller::kind(principal) == ActorKind::Agent {
+            return Err(needs_person());
+        }
         let who = Who::of(principal);
         let input = check_receiving(input)?;
         let (input, who) = (&input, &who);
@@ -348,11 +363,12 @@ impl InventoryService {
                     };
                     let lot_id = book.lot_for(slot, &facts)?;
                     // Hàng thừa là hàng cùng lô mà kho đi đếm sót: đáng giá như phần đã ghi.
-                    let more = if extra > 0 && left > 0 {
-                        worth_of(&line)?.alike(left, extra)?
-                    } else {
-                        Worth::UNKNOWN
-                    };
+                    let at_start = Worth::read(
+                        line.sent_costed,
+                        line.sent_cost_minor,
+                        line.sent_cost_currency.as_deref(),
+                    )?;
+                    let more = at_start.alike(line.quantity, extra)?;
                     let all = worth.plus(more)?.unwrap_or(worth);
                     book.apply(slot, lot_id, Delta::on_hand(count), &paper, Cost::Of(all))?;
                     let named = input.lines.iter().find(|one| one.line_id == line.id);

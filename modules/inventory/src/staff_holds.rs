@@ -270,6 +270,9 @@ impl InventoryService {
         let read = tenant.db().read_latest();
         let row = read.find::<Reservation>().filter(Reservation::ID.eq(id)).one().await?;
         let row = row.ok_or_else(hold_not_found)?;
+        // Giữ thêm hàng là bán thêm: nút bán đang khoá thì không, như lúc lập.
+        let target = scope::target(row.org_id);
+        principal.require_write_at_unlocked(&read, &INVENTORY_WRITE, target).await?;
         let named = HoldKey::new(REST, &key.key);
         let mut request = HoldRequest::new(named, OrgId::from_uuid(row.org_id), &input.lines);
         request.warehouse_id = input.warehouse_id;

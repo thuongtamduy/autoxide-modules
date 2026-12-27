@@ -14,10 +14,11 @@ use uuid::Uuid;
 
 use super::{IdInput, VersionedInput, expected, natural, newest_first};
 use crate::http::costs::{SetCostsRequest, UnitCostResponse, unit_costs};
+use crate::http::exact;
 use crate::http::movements::MovementResponse;
 use crate::http::purchases::{
     ArrivedLineRequest, CreatePurchaseRequest, PurchaseLineRequest, PurchaseResponse,
-    ReceivePurchaseRequest, UpdatePurchaseRequest, exact, purchase_filter, response, responses,
+    ReceivePurchaseRequest, UpdatePurchaseRequest, purchase_filter, response, responses,
 };
 use crate::http::suppliers::{CreateSupplierRequest, SupplierResponse};
 use crate::permissions::{
@@ -358,7 +359,8 @@ pub(super) fn costs(service: &Arc<InventoryService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: SetCostsRequest| {
                 let service = set.clone();
                 async move {
-                    let row = service.set_costs(&tenant, &principal, input.input()?).await?;
+                    let (key, input) = input.split()?;
+                    let row = service.set_costs(&tenant, &principal, key, input).await?;
                     Ok::<MovementResponse, Error>(row.into())
                 }
             },

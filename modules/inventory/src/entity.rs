@@ -338,6 +338,10 @@ pub(crate) struct TransferLine {
     /// Phần thiếu đã được tìm thấy ở kho đi, và phần thiếu đã coi là mất.
     pub returned: i64,
     pub lost: i64,
+    /// Giá vốn của cả dòng lúc gửi, không đổi nữa: hàng về thừa ở chuyến sau vẫn biết nó đáng bao nhiêu.
+    pub sent_costed: i64,
+    pub sent_cost_minor: i64,
+    pub sent_cost_currency: Option<String>,
     /// Giá vốn của phần chưa nhận.
     pub costed: i64,
     pub cost_minor: i64,

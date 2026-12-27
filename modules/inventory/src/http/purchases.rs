@@ -18,7 +18,7 @@ use modules_money::Ratio;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{LotRequest, choice, version};
+use super::{LotRequest, choice, exact, version};
 use crate::entity::{Purchase, purchase_status};
 use crate::goods::{Goods, GoodsName};
 use crate::permissions::{INVENTORY_PURCHASE, INVENTORY_READ, INVENTORY_WRITE};
@@ -521,17 +521,6 @@ async fn close_purchase(
     let row = service.close_purchase(&tenant, &principal, id, expected).await?;
     let version = row.updated_at;
     Ok(Tagged { version, data: response(&service, &tenant, &principal, row).await? })
-}
-
-/// Phiên bản phải nêu đúng: `*` thì lệnh gọi lại sẽ nhập hàng lần nữa.
-pub(crate) fn exact(expected: Option<Timestamp>) -> Result<Timestamp, Error> {
-    expected.ok_or_else(|| {
-        Error::validation(vec![FieldError::new(
-            "version",
-            "exact",
-            "must be the `version` you read, not `*`: sending the same delivery twice would take the goods in twice",
-        )])
-    })
 }
 
 /// Take in goods of a purchase.

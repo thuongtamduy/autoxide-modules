@@ -10,19 +10,23 @@ mod costs;
 mod counts;
 mod daily;
 mod files;
+mod guards;
 mod hold_parts;
 mod holds;
 mod listing;
 mod movements;
 mod moving;
+mod moving_twice;
 mod org;
 mod overview;
 mod paper_races;
 mod purchases;
 mod races;
+mod random;
 mod rejoin;
 mod relocation;
 mod serials;
+mod serials_and_lots;
 mod settings;
 mod settling;
 mod tables;
@@ -135,6 +139,19 @@ async fn refused(
     answer
 }
 
+/// Một chuyến của phiếu chuyển tới, phần còn lại đang trên đường: phải nêu đúng phiên bản vừa đọc. Trả phiếu.
+async fn part_came(app: &TestApp, who: &str, transfer: &str, body: Value) -> Value {
+    let own = format!("/transfers/{transfer}");
+    let version = ok(app, who, "GET", &own, None).await["version"].clone();
+    let uri = format!("/inventory{own}/receive");
+    let mut body = body;
+    body["more_coming"] = json!(true);
+    let (status, answer) =
+        call(app, who, "POST", &uri, version.as_str().unwrap(), Some(body)).await;
+    assert!(status.is_success(), "{who} {uri}: {answer}");
+    answer["data"].clone()
+}
+
 /// Mọi dòng của một danh sách.
 async fn listed(app: &TestApp, who: &str, uri: &str) -> Vec<Value> {
     let (status, page) = call(app, who, "GET", &format!("/inventory{uri}"), "*", None).await;
@@ -216,6 +233,11 @@ fn priced(house: &str, variant: &str, quantity: i64, unit: i64) -> Value {
 fn lot_receipt(house: &str, variant: &str, quantity: i64, lot: &str, expires_on: &str) -> Value {
     let mut body = receipt(house, variant, quantity);
     body["lines"][0]["lot"] = json!({"code": lot, "expires_on": expires_on});
+    body
+}
+
+fn with_serials(mut body: Value, codes: &[&str]) -> Value {
+    body["lines"][0]["serials"] = json!(codes);
     body
 }
 
@@ -343,11 +365,8 @@ async fn audit_tenant(tenant: &TenantContext) -> usize {
             assert_eq!(lot.serials, pieces, "{place}");
             assert!(lot.serials <= lot.on_hand, "{place}");
         }
-        let expired: i64 = own
-            .iter()
-            .filter(|lot| book::is_expired(lot.sell_until, book::today(stock.updated_at)))
-            .map(|lot| lot.on_hand)
-            .sum();
+        let expired: i64 =
+            own.iter().map(|lot| book::unsellable(lot, book::today(stock.updated_at))).sum();
         let left = book::available(stock, expired);
         assert_eq!(stock.level, book::level_of(left, stock.low_threshold), "{place}");
     }

@@ -193,9 +193,10 @@ impl From<Movement> for MovementResponse {
 
 /// Receive, issue or correct stock.
 ///
-/// Requires `inventory.write` at the unit of the warehouse for a receipt or an issue, `inventory.adjust` for an adjustment. A posted movement
+/// Requires `inventory.write` at the unit of the warehouse for a receipt or an issue; `inventory.adjust` for an adjustment, and for the reasons `loss`, `found` and
+/// `correction`, which correct the ledger. A posted movement
 /// cannot be changed: post another one the other way round. Retry safely with a `key`, or with an `Idempotency-Key` header. An AI agent
-/// may not post an `adjustment` nor `take_held` here: `POST /inventory/adjustments` waits for a person's approval.
+/// may not do that here, nor send `take_held` or the reasons `damage`, `expired` and `other`: `POST /inventory/adjustments` waits for a person's approval.
 #[endpoint(
     post,
     path = "/movements",
@@ -203,7 +204,7 @@ impl From<Movement> for MovementResponse {
     request_body = PostMovementRequest,
     responses(
         (status = 201, description = "Posted.", body = Data<MovementResponse>),
-        (status = 403, description = "An AI agent sent an adjustment or `take_held`; code `inventory.needs_a_person`.", body = Problem),
+        (status = 403, description = "An AI agent corrects stock, takes goods held for orders, or writes off goods; code `inventory.needs_a_person`.", body = Problem),
         (status = 404, description = "No warehouse (`inventory.warehouse_not_found`), variant (`inventory.variant_not_found`) or lot (`inventory.lot_not_found`) like that.", body = Problem),
         (status = 409, description = "The variant has no stock of its own (`inventory.not_stocked`); there are fewer goods than this takes out (`inventory.not_on_hand`); they are held for orders (`inventory.held_for_orders`); the lot has other dates (`inventory.lot_mismatch`); the stock would become too large (`inventory.quantity_too_large`, `inventory.cost_too_large`); the pieces that leave must be named (`inventory.serials_required`) or are not there (`inventory.serial_not_here`); a serial number is already in stock (`inventory.serial_in_stock`); the `key` was used for something else (`inventory.key_reused`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),

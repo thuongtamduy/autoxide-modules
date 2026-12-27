@@ -231,6 +231,8 @@ impl OrderService {
             let back = match error.code() {
                 // Hàng còn đang giữ cho đơn, chỉ là chưa về hay vừa bị mất. Lần giữ có thể vừa lập với hạn ngắn: job đối soát nới hạn cho nó.
                 "inventory.goods_not_here" => stock::TO_KEEP,
+                // Hàng có số sê-ri mà người lấy hàng chưa chọn (hay chọn chưa khớp) chiếc nào đi: chọn xong bấm giao lại, trong lúc đó vẫn sửa, huỷ đơn được.
+                "inventory.serials_required" | "inventory.serial_in_other_lot" => stock::TO_KEEP,
                 "orders.not_enough_stock" | "orders.goods_not_held" => stock::SHORT,
                 // Lỗi tạm: giữ ý định, bấm lại hay job làm tiếp.
                 _ => return Err(error),

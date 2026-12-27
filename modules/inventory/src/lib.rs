@@ -5,7 +5,7 @@
 //! (for the server). Everything else stays private.
 //!
 //! Đọc theo thứ tự: `entity.rs` (bảng) → `worth.rs` (phép tính giá vốn) → `book.rs` (chỗ duy nhất ghi số tồn, giá vốn và sổ) → `serials.rs` (từng chiếc) → `standing.rs` (lần giữ đang ở
-//! đâu) → `holds.rs`, `hold_parts.rs`, `movements.rs`, `purchases.rs`, `transfers.rs`, `settle.rs`, `counts.rs`, `costs.rs` (các lệnh dùng nó) → `availability.rs` (bán được bao nhiêu).
+//! đâu) → `holds.rs`, `hold_parts.rs`, `leaving.rs`, `movements.rs`, `purchases.rs`, `transfers.rs`, `settle.rs`, `counts.rs`, `costs.rs` (các lệnh dùng nó) → `availability.rs` (bán được bao nhiêu).
 
 pub mod api;
 mod availability;
@@ -24,6 +24,7 @@ mod hold_parts;
 mod holds;
 mod http;
 mod keys;
+mod leaving;
 mod migration;
 mod moderation;
 mod movements;
@@ -126,6 +127,12 @@ impl Module for InventoryModule {
             "inventory.doers",
             "The account that wrote a line of the stock ledger, or made or closed a movement, a purchase, a hold, a transfer or a stock count: kept with it \
              until that account is deleted. The quantities stay: they are the books of the shop.",
+            DataCategory::Basic,
+            Keep::UntilDeleted,
+        ), RetentionPolicy::new(
+            "inventory.suppliers",
+            "Code, name and tax code of a supplier: about a person only when the supplier trades in their own name. Kept with the purchases until staff \
+             overwrites them.",
             DataCategory::Basic,
             Keep::UntilDeleted,
         )])

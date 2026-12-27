@@ -85,7 +85,7 @@ async fn cung_khoa_cung_luc() {
     .unwrap();
 }
 
-/// Sáu người cùng nhận mỗi người 2 cái của phiếu 10 cái: đúng năm người được. Rồi bốn người cùng giải quyết một phần lệch: đúng một.
+/// Sáu lời gọi cùng nhận một chuyến 2 cái: đúng một lời được, và năm chuyến thì vừa hết phiếu 10 cái. Rồi bốn người cùng giải quyết một phần lệch: đúng một.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn nhan_tung_phan_cung_luc() {
     TestDatabase::run(async |test| {
@@ -101,8 +101,14 @@ async fn nhan_tung_phan_cung_luc() {
         let line = &sent["lines"][0]["id"];
         let some = json!({"more_coming": true, "lines": [{"line_id": line, "received": 2}]});
         let uri = format!("/transfers/{}/receive", id(&sent));
-        let answers = together((0..6).map(|_| asking(&app, "POST", &uri, "*", some.clone()))).await;
-        assert_eq!(passed(&answers), 5, "{answers:?}");
+        assert_eq!(asking(&app, "POST", &uri, "*", some.clone()).await.0, 422);
+        for _ in 0..5 {
+            let now = ok(&app, "ada", "GET", &format!("/transfers/{}", id(&sent)), None).await;
+            let version = now["version"].as_str().unwrap();
+            let works = (0..6).map(|_| asking(&app, "POST", &uri, version, some.clone()));
+            let answers = together(works).await;
+            assert_eq!(passed(&answers), 1, "{answers:?}");
+        }
         let row = stock(&app, &to, &pan).await;
         assert_eq!((&row["on_hand"], &row["cost"]["amount_minor"]), (&json!(10), &json!(110)));
 

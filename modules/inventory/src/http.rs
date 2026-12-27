@@ -112,6 +112,17 @@ impl GoodsCost {
     }
 }
 
+/// Phiên bản phải nêu đúng: `*` thì lệnh nhận hàng gọi lại sẽ nhập hàng lần nữa.
+pub(crate) fn exact(expected: Option<Timestamp>) -> Result<Timestamp, Error> {
+    expected.ok_or_else(|| {
+        Error::validation(vec![FieldError::new(
+            "version",
+            "exact",
+            "must be the `version` you read, not `*`: sending the same delivery twice would take the goods in twice",
+        )])
+    })
+}
+
 /// Giá trị một bộ lọc phải nằm trong danh sách cố định.
 pub(crate) fn choice(
     field: &'static str,

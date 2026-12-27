@@ -306,3 +306,26 @@ async fn tre_hen_thi_bao() {
     .await
     .unwrap();
 }
+
+/// Về thừa rồi chỉ sửa ghi chú: gửi lại đúng các dòng vừa đọc.
+#[tokio::test]
+async fn sua_don_da_ve_thua() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let house = warehouse(&app, "K1", json!({})).await;
+        let (pan, lid) = (goods(&app, "CHAO").await, goods(&app, "VUNG").await);
+        let lines = json!([{"variant_id": pan, "quantity": 5}, {"variant_id": lid, "quantity": 5}]);
+        let body = json!({"warehouse_id": house, "lines": lines});
+        let order = ok(&app, "ada", "POST", "/purchases", Some(body)).await;
+        let own = format!("/purchases/{}", id(&order));
+        let come = json!({"accept_more": true, "lines": [{"line_id": order["lines"][0]["id"], "quantity": 6}]});
+        let version = order["version"].as_str().unwrap();
+        let (status, _) = call(&app, "ada", "POST", &format!("/inventory{own}/receive"), version, Some(come)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, answer) = call(&app, "ada", "PUT", &format!("/inventory{own}"), "*", Some(json!({"note": "gọi lại", "lines": lines}))).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["data"]["lines"][0]["received"], 6);
+    })
+    .await
+    .unwrap();
+}

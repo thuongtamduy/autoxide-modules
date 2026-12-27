@@ -15,11 +15,9 @@ use autoxide_kernel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::holds::HoldResponse;
 use super::{LotRequest, choice};
 use crate::entity::{Serial, SerialMove, serial_state};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ, INVENTORY_WRITE};
-use crate::provided::one;
 use crate::serials::{NamedPieces, SerialFilter};
 use crate::service::InventoryService;
 
@@ -123,6 +121,13 @@ pub(crate) struct RegisteredResponse {
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub(crate) struct RemovedResponse {
     pub(crate) removed: i64,
+}
+
+/// What was picked.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct PickedResponse {
+    /// How many pieces are now picked for the order in this warehouse.
+    pub(crate) picked: i64,
 }
 
 /// Pieces of one variant.
@@ -301,7 +306,7 @@ async fn remove_serials(
     params(("id" = Uuid, Path, description = "Id of the hold.")),
     request_body = PickSerialsRequest,
     responses(
-        (status = 200, description = "The hold.", body = Data<HoldResponse>),
+        (status = 200, description = "Picked. The pieces: `GET /inventory/serials?hold_id=<id>`.", body = Data<PickedResponse>),
         (status = 404, description = "No hold with this id has goods in this warehouse; code `inventory.hold_not_found`.", body = Problem),
         (status = 409, description = "Nothing is held any more (`inventory.hold_closed`); a number is not in this warehouse or was picked for another order (`inventory.serial_not_here`); it is in another lot than the one held, or more are named than are held (`inventory.serial_in_other_lot`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
@@ -313,10 +318,10 @@ async fn pick_serials(
     principal: Principal,
     Path(id): Path<Uuid>,
     ValidJson(input): ValidJson<PickSerialsRequest>,
-) -> Result<Data<HoldResponse>, Error> {
+) -> Result<Data<PickedResponse>, Error> {
     principal.may_attempt(&INVENTORY_WRITE)?;
     let PickSerialsRequest { warehouse_id, lines } = input;
     let pieces = pieces(lines);
-    let row = service.pick_serials(&tenant, &principal, id, warehouse_id, pieces).await?;
-    Ok(Data { data: one(&tenant, row).await?.into() })
+    let picked = service.pick_serials(&tenant, &principal, id, warehouse_id, pieces).await?;
+    Ok(Data { data: PickedResponse { picked } })
 }

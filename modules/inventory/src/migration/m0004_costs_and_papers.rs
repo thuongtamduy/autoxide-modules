@@ -104,6 +104,9 @@ fn columns() -> Vec<(&'static str, schema::Column, &'static str)> {
         (TRANSFER_LINE, number("extra"), "extra"),
         (TRANSFER_LINE, number("returned"), "returned"),
         (TRANSFER_LINE, number("lost"), "lost"),
+        (TRANSFER_LINE, number("sent_costed"), "sent_costed"),
+        (TRANSFER_LINE, number("sent_cost_minor"), "sent_cost_minor"),
+        (TRANSFER_LINE, schema::string_len_null("sent_cost_currency", 3), "sent_cost_currency"),
         (TRANSFER_LINE, number("costed"), "costed"),
         (TRANSFER_LINE, number("cost_minor"), "cost_minor"),
         (TRANSFER_LINE, currency(), "cost_currency"),
@@ -133,7 +136,7 @@ impl Migration for CostsAndPapers {
         plan.sql("UPDATE inventory_lot SET sell_until = expires_on WHERE expires_on IS NOT NULL");
         // Phiếu cũ: đã huỷ là hàng đã về hết; nhận thiếu thì phần thiếu đã được coi là mất, không mở ra chờ giải quyết nữa.
         plan.sql(format!(
-            "UPDATE inventory_transfer_line SET returned = quantity WHERE {}",
+            "UPDATE inventory_transfer_line SET returned = quantity - COALESCE(received, 0) WHERE {}",
             of_transfer("cancelled")
         ));
         plan.sql(format!(
@@ -169,6 +172,19 @@ impl Migration for CostsAndPapers {
         for table in TABLES.iter().rev() {
             plan.drop_table(table);
         }
+        // Bản trước nhận hay huỷ CẢ dòng một lần: phiếu đã nhận một phần thì chỉ để lại phần còn trên đường, không thì phần đã nhận vào kho lần nữa.
+        let open = of_transfer("in_transit");
+        plan.sql(format!(
+            "DELETE FROM inventory_transfer_line WHERE quantity = COALESCE(received, 0) AND {open}"
+        ));
+        plan.sql(format!(
+            "UPDATE inventory_transfer_line SET quantity = quantity - received, received = NULL WHERE received IS NOT NULL AND {open}"
+        ));
+        // Phần đã về kho đi của phiếu nhận một phần: bản trước không có chỗ ghi, và nâng lại thì nó không được thành hàng mất.
+        plan.sql(format!(
+            "UPDATE inventory_transfer_line SET quantity = quantity - returned WHERE quantity > returned AND {}",
+            of_transfer("received")
+        ));
         // Bản trước không biết phiếu nào đã giao luôn cho khách khác: với nó thì phiếu đó đã xong.
         plan.sql("UPDATE inventory_transfer SET status = 'cancelled' WHERE status = 'handed_over'");
         // Dòng sổ chỉ đổi giá vốn không có chỗ ở bản trước, mà bỏ nó đi thì số thứ tự thủng: ghi lại thành điều chỉnh 0.

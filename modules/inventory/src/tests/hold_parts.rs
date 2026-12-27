@@ -1,5 +1,7 @@
 //! Giao một phần của lần giữ, đổi thứ đang giữ: qua trait (module khác) và qua REST (quầy). Tất cả hay không gì, gọi lại không làm thêm.
 
+use autoxide_kernel::time::Timestamp;
+
 use super::*;
 use crate::api::{HoldStatus, ReturnRequest};
 
@@ -187,6 +189,51 @@ async fn quay_lam_nhu_module() {
             .await;
         }
         audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Đặt trước 2, đổi thành 5, hàng về đúng 5: phải giao được.
+#[tokio::test]
+async fn doi_them_dat_truoc_roi_giao() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let house = warehouse(&app, "K1", json!({"allow_backorder": true})).await;
+        let pan = goods(&app, "CHAO").await;
+        hold(&app, "orders:1", &[of(&pan, 2)]).await;
+        let lines = [of(&pan, 5)];
+        assert!(matches!(change(&app, &lines).await, Ok(Held::Held(_))));
+        let tenant = app.default_tenant();
+        post(&app, receipt(&house, &pan, 5)).await;
+        let gone = orders(&app).commit(&tenant, Actor::system(), named("orders:1")).await;
+        audit(&app).await;
+        assert!(gone.is_ok(), "{:?}", gone.map_err(|error| error.to_string()));
+    })
+    .await
+    .unwrap();
+}
+
+/// Giữ 5 ở lô A; cửa hàng đặt số ngày hạn tối thiểu (lô A thôi bán cho đơn mới); một cái của A vỡ; lô B có thêm 1: đơn cũ phải giao được 4 + 1.
+#[tokio::test]
+async fn lo_ngan_han_vo_mot_cai() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        app.clock().set(Timestamp::parse_rfc3339("2027-06-01T03:00:00Z").unwrap());
+        let house = warehouse(&app, "K1", json!({})).await;
+        let milk = milk(&app, "SUA").await;
+        post(&app, lot_receipt(&house, &milk, 5, "A", "2027-06-20")).await;
+        hold(&app, "orders:1", &[of(&milk, 5)]).await;
+        let own = format!("/warehouses/{house}/stock/{milk}/settings");
+        ok(&app, "ada", "PUT", &own, Some(json!({"min_days_left": 30}))).await;
+        let mut lost = adjustment(&house, &milk, -1);
+        lost["lines"][0]["lot"] = json!({"code": "A"});
+        (lost["take_held"], lost["reason"]) = (json!(true), json!("damage"));
+        post(&app, lost).await;
+        post(&app, lot_receipt(&house, &milk, 1, "B", "2027-12-01")).await;
+        let tenant = app.default_tenant();
+        let gone = orders(&app).commit(&tenant, Actor::system(), named("orders:1")).await;
+        assert!(gone.is_ok(), "{:?}", gone.map_err(|error| error.to_string()));
     })
     .await
     .unwrap();

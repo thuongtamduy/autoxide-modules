@@ -128,12 +128,13 @@ impl CostImport {
                 reference: row.reference.clone(),
                 note: None,
                 lines: vec![CostLine {
-                    variant_id: row.place.info.id,
+                    variant_id: row.place.variant_id,
                     lot: row.lot.clone(),
                     cost: NewCost::Each(row.cost),
                 }],
             };
-            self.0.value(transaction, tenant, principal, house, &input, row.currency).await?;
+            let id = Uuid::now_v7();
+            self.0.value(transaction, tenant, principal, house, &input, row.currency, id).await?;
         }
         Ok(())
     }
