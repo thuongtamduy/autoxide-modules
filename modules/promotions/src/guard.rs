@@ -5,7 +5,8 @@
 //! - **Đang bị khoá thì không xét mã nào**, cũng không ghi là đã thử: mã gõ lúc bị khoá thì hết khoá gõ lại vẫn phải tính như mã mới.
 //! - **Câu trả lời chỉ ra khỏi đây sau khi đếm xong**, và mỗi người chỉ được xét chừng [`AT_ONCE`] mã cùng một lúc: bắn cả nghìn lệnh cùng lúc không biết thêm được bao nhiêu.
 //! - **Một tài khoản** gõ ở đâu cũng đếm chung: website, nhập đơn, thử giỏ. API key của nó đếm riêng, nên người gõ nhầm không làm các quầy dừng lại.
-//! - **Máy chủ của website** gõ hộ mọi người mua: đếm riêng từng giỏ, nên một kẻ dò chỉ khoá chính giỏ của nó. Giỏ đã bị khoá thì không cộng thêm vào trần chung của máy chủ.
+//! - **Máy chủ của website** gõ hộ mọi người mua: đếm riêng từng giỏ, nên một kẻ dò chỉ khoá chính giỏ của nó. Trần chung của máy chủ đầy (một kẻ mở cả nghìn giỏ) thì mỗi giỏ chỉ còn được sai
+//!   MỘT lần; mã đúng ngay lần đầu vẫn dùng được, nên website không ngừng nhận mã. Mở giỏ mới cũng có trần của `orders`, nên dò tiếp chậm hẳn.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -61,11 +62,13 @@ impl Guesses {
         if !guesser.many {
             return vec![(&self.person, guesser.key.to_owned())];
         }
-        let within = match guesser.buyer {
-            Some(buyer) => (&self.person, format!("{}:{buyer}", guesser.key)),
-            None => (&self.software, format!("{}:-", guesser.key)),
-        };
-        vec![within, (&self.server, guesser.key.to_owned())]
+        match guesser.buyer {
+            Some(buyer) => vec![
+                (&self.person, format!("{}:{buyer}", guesser.key)),
+                (&self.server, guesser.key.to_owned()),
+            ],
+            None => vec![(&self.software, format!("{}:-", guesser.key))],
+        }
     }
 
     /// Trước khi xét các mã `codes`: người gõ có phải chờ không, bao nhiêu giây. Được xét thì xong phải gọi [`leave`](Self::leave).
@@ -121,9 +124,9 @@ impl Guesses {
         let counted = self.counted(guesser);
         let wrong: BTreeSet<String> = wrong.into_iter().map(|code| normalized(code)).collect();
         for code in wrong {
-            let Some((_, who)) = counted.first() else { continue };
+            let Some((_, narrow)) = counted.first() else { continue };
             // Bảng của core băm khoá này với khoá bí mật của máy chủ: không đọc ngược ra mã được.
-            if !self.again.hit(tenant, &format!("again:{who}:{code}")).await?.is_allowed() {
+            if !self.again.hit(tenant, &format!("again:{narrow}:{code}")).await?.is_allowed() {
                 continue;
             }
             for (throttle, who) in &counted {
@@ -132,10 +135,11 @@ impl Guesses {
                 }
                 if guesser.many && *who == guesser.key {
                     tracing::warn!(
-                        "a website server typed so many wrong discount codes that all its codes are refused for an hour"
+                        "a website server typed so many wrong discount codes that the cart of each further wrong code is refused for an hour"
                     );
                 }
-                let _ = self.close.hit(tenant, &closed(who)).await?;
+                // Chỉ khoá người vừa gõ, kể cả khi cái đầy là trần chung của máy chủ: khoá cả máy chủ thì một kẻ mở nhiều giỏ làm mọi người mua khác mất mã.
+                let _ = self.close.hit(tenant, &closed(narrow)).await?;
                 return self.locked(tenant, guesser).await;
             }
         }
@@ -149,10 +153,11 @@ impl Guesses {
         tenant: &TenantContext,
         guesser: Guesser<'_>,
     ) -> Result<Option<u64>, Error> {
-        for (_, who) in self.counted(guesser) {
-            if let Outcome::Limited { retry_after } = self.look.hit(tenant, &closed(&who)).await? {
-                return Ok(Some(retry_after));
-            }
+        let who = self.counted(guesser).into_iter().next().map(|(_, who)| closed(&who));
+        if let Some(who) = who
+            && let Outcome::Limited { retry_after } = self.look.hit(tenant, &who).await?
+        {
+            return Ok(Some(retry_after));
         }
         Ok(None)
     }

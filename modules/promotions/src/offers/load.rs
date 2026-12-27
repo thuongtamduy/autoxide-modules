@@ -55,6 +55,18 @@ pub(crate) fn counted() -> Cond<Use> {
     Use::STATUS.ne(use_status::RELEASED.to_owned())
 }
 
+/// Người mua này đang có một lượt "đơn đầu tiên", của bất cứ chương trình nào. Lúc xem giá và lúc lấy lượt hỏi cùng một câu: giá đã hiện mà lúc đặt lần nào cũng bị từ chối thì họ không mua được gì.
+pub(crate) async fn had_first<D: Queries>(db: &D, mine: Cond<Use>) -> Result<bool, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
+    let find = db.find::<Use>().filter(mine).filter(counted());
+    let used = find.select((Use::PROGRAM_ID, count::<Use>())).group_by(Use::PROGRAM_ID);
+    let used = used.all().await?.into_iter().map(|(program, _)| program);
+    let first = db.find::<Program>().filter(Program::ID.is_in(used));
+    first.filter(Program::FIRST_ORDER.eq(true)).exists().await
+}
+
 /// Số lượt nhiều nhất của một người: của chương trình, và "đơn đầu tiên" thì không bao giờ quá một.
 pub(crate) fn per_buyer(program: &Program) -> Option<i64> {
     let own = program.max_uses_per_buyer;
@@ -193,6 +205,7 @@ impl PromotionService {
                 closed = match buyer.first_order {
                     None => Some(Reason::SignIn),
                     Some(false) => Some(Reason::NotFirstOrder),
+                    Some(true) if used.first => Some(Reason::NotFirstOrder),
                     Some(true) => None,
                 };
             }
@@ -275,6 +288,9 @@ impl PromotionService {
             let rows = rows.all().await?;
             used.codes = rows.into_iter().filter_map(|(id, count)| Some((id?, count))).collect();
         }
+        if typed || opened.iter().any(|one| one.program.first_order) {
+            used.first = had_first(&read, mine()).await?;
+        }
         Ok(used)
     }
 }
@@ -293,6 +309,8 @@ pub(crate) struct Judged {
 struct Used {
     programs: HashMap<Uuid, i64>,
     codes: HashMap<Uuid, i64>,
+    /// Đã có lượt "đơn đầu tiên".
+    first: bool,
 }
 
 /// Mã còn dùng được, chưa xét ai dùng.

@@ -68,18 +68,21 @@ async fn orders_json(
     Ok(found.collect())
 }
 
-/// Gỡ hồ sơ khách `gone` khỏi sổ, hay đổi sang hồ sơ `stays`.
+/// Gỡ hồ sơ khách `gone` khỏi sổ, hay đổi sang hồ sơ `stays`. `forget`: chính người đó đòi xoá dữ liệu, nên bỏ cả tài khoản, như `orders` làm với đơn của họ.
 async fn move_customer(
     tenant: &TenantContext,
     gone: Uuid,
     stays: Option<Uuid>,
+    forget: bool,
 ) -> Result<(), Error> {
     let work = move || async move {
         let transaction = tenant.db().begin_write().await?;
         // Cùng thứ tự khoá với `uses.rs`: dòng đơn trước, lượt dùng sau.
         let update = transaction.update::<UsedOrder>().set(UsedOrder::CUSTOMER_ID, stays);
+        let update = if forget { update.set(UsedOrder::USER_ID, None) } else { update };
         update.filter(UsedOrder::CUSTOMER_ID.eq(Some(gone))).exec().await?;
         let update = transaction.update::<Use>().set(Use::CUSTOMER_ID, stays);
+        let update = if forget { update.set(Use::USER_ID, None) } else { update };
         update.filter(Use::CUSTOMER_ID.eq(Some(gone))).exec().await?;
         transaction.commit().await
     };
@@ -153,7 +156,7 @@ impl SubjectData for People {
 
     async fn erase(&self, tenant: &TenantContext, subject: &Subject) -> Result<(), Error> {
         let Subject::Contact(id) = subject else { return Ok(()) };
-        move_customer(tenant, *id, None).await
+        move_customer(tenant, *id, None, true).await
     }
 }
 
@@ -286,7 +289,8 @@ impl EventHandler for Customers {
         if event.name == CUSTOMER_DELETED {
             let gone = id("customer_id").or_else(|| id("id"));
             let gone = gone.ok_or_else(|| Error::internal("a deleted customer has no id"))?;
-            return move_customer(tenant, gone, None).await;
+            let forget = event.payload["erased"].as_bool().unwrap_or(false);
+            return move_customer(tenant, gone, None, forget).await;
         }
         let (Some(gone), Some(stays)) = (id("merged_id"), id("customer_id")) else {
             return Err(Error::internal("the event of merged customers has no ids"));
@@ -294,6 +298,6 @@ impl EventHandler for Customers {
         // Hồ sơ ở lại có thể đã gộp tiếp vào hồ sơ khác mà event này tới muộn: hỏi hồ sơ cuối cùng.
         let last = self.0.customers.customers(tenant, &[gone]).await?;
         let stays = last.get(&gone).map_or(stays, |customer| customer.id);
-        move_customer(tenant, gone, Some(stays)).await
+        move_customer(tenant, gone, Some(stays), false).await
     }
 }

@@ -147,3 +147,56 @@ async fn module_tat_van_xuat_va_xoa() {
     .await
     .unwrap();
 }
+
+/// (đơn, lượt) còn nêu một tài khoản hay hồ sơ.
+async fn left(app: &TestApp) -> Vec<String> {
+    let tenant = app.default_tenant();
+    let read = tenant.db().read_latest();
+    let uses = read.find::<Use>().all().await.unwrap();
+    let orders = read.find::<UsedOrder>().all().await.unwrap();
+    let mut all: Vec<String> = uses
+        .iter()
+        .filter(|one| one.user_id.is_some() || one.customer_id.is_some())
+        .map(|one| format!("use c{:?} u{:?}", one.customer_id, one.user_id))
+        .collect();
+    all.extend(
+        orders
+            .iter()
+            .filter(|one| one.user_id.is_some() || one.customer_id.is_some())
+            .map(|one| format!("order c{:?} u{:?}", one.customer_id, one.user_id)),
+    );
+    all
+}
+
+/// Lan có tài khoản và hồ sơ khách, mua một đơn có khuyến mại, đơn đã đóng. Cửa hàng xoá dữ liệu của Lan theo yêu cầu (theo hồ sơ). `orders` bỏ cả tài khoản khỏi đơn; sổ này có bỏ không.
+#[tokio::test]
+async fn xoa_theo_ho_so_con_tai_khoan() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 100_000).await;
+        store.runs(json!({})).await;
+        ok(&store, "lan", "PATCH", "/customers/me", Some(json!({"name": "Lan"}))).await;
+        let me = ok(&store, "lan", "GET", "/customers/me", None).await;
+        let order = store.buys("lan", &[(&pan, 1)], json!({})).await;
+        drain(&store).await;
+        store.step(&order, "cancel").await;
+        let tenant = store.default_tenant();
+        let read = tenant.db().read_latest();
+        let row = read.find::<UsedOrder>().one().await.unwrap().unwrap();
+        let contact = row.customer_id.expect("đơn có hồ sơ khách");
+        assert!(row.user_id.is_some(), "{me}");
+        let subjects = store.modules().personal_data();
+        subjects.subjects().erase(&tenant, &Subject::Contact(contact)).await.unwrap();
+        drain(&store).await;
+        // `orders` không còn nói đơn này của ai.
+        let seen = store.seen(&order).await;
+        assert!(seen["customer_id"].is_null(), "{seen}");
+        let now = left(&store).await;
+        for _ in 0..9 {
+            pass(&store, Duration::from_hours(23)).await;
+        }
+        assert_eq!((now, left(&store).await), (vec![], vec![]));
+    })
+    .await
+    .unwrap();
+}

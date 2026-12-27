@@ -80,8 +80,9 @@ fn by_unit(basket: &Basket, rules: &[Rule], order: &[usize]) -> Vec<f64> {
                     (0..all.len()).filter(|x| !all[*x].free && is_gift(&all[*x])).collect()
                 };
                 from.sort_by(|a, b| {
-                    (all[*a].price - all[*b].price)
+                    (all[*a].list - all[*b].list)
                         .total_cmp(&0.0)
+                        .then(all[*b].price.total_cmp(&all[*a].price))
                         .then(all[*a].line.cmp(&all[*b].line))
                 });
                 // Món phải ở lại để quà đã tặng nhờ nó còn trong hạn mức.

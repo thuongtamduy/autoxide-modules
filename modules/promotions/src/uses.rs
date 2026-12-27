@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx, count, sum};
+use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx, sum};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::tenancy::TenantContext;
@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::entity::{Code, Program, Use, UsedOrder, use_status};
 use crate::errors::offer_changed;
 use crate::events::{ProgramUsedUp, program_subject};
-use crate::offers::load::{counted, of_buyer, per_buyer, switched_off, usable};
+use crate::offers::load::{counted, had_first, of_buyer, per_buyer, switched_off, usable};
 use crate::programs::is_live;
 use crate::service::PromotionService;
 
@@ -94,21 +94,13 @@ async fn lock_order(transaction: &TenantTx, order: Uuid) -> Result<Option<UsedOr
 /// "Đơn đầu tiên" chỉ một đơn được: `orders` không thấy các đơn khác đang đặt dở của cùng người này, sổ này thì thấy.
 ///
 /// Khoá người mua SAU khi đã khoá các chương trình, và không ai giữ khoá này mà chờ một chương trình, nên không chờ vòng.
-async fn only_first(
-    transaction: &TenantTx,
-    order: Uuid,
-    uses: &DiscountUse<'_>,
-) -> Result<(), Error> {
+async fn only_first(transaction: &TenantTx, uses: &DiscountUse<'_>) -> Result<(), Error> {
     let mine = of_buyer(uses.customer_id, uses.user_id).ok_or_else(offer_changed)?;
     for id in [uses.customer_id, uses.user_id].into_iter().flatten() {
         transaction.lock_key(&format!("promotions.first:{id}")).await?;
     }
-    let find = transaction.find::<Use>().filter(mine).filter(counted());
-    let find = find.filter(Use::ORDER_ID.ne(order));
-    let used = find.select((Use::PROGRAM_ID, count::<Use>())).group_by(Use::PROGRAM_ID);
-    let used = used.all().await?.into_iter().map(|(program, _)| program);
-    let first = transaction.find::<Program>().filter(Program::ID.is_in(used));
-    match first.filter(Program::FIRST_ORDER.eq(true)).exists().await? {
+    // Đơn đang đặt chưa có lượt nào trong sổ.
+    match had_first(transaction, mine).await? {
         true => Err(offer_changed()),
         false => Ok(()),
     }
@@ -202,7 +194,7 @@ impl PromotionService {
                     .await?;
             }
             if programs.iter().any(|program| program.first_order) {
-                only_first(&transaction, order, uses).await?;
+                only_first(&transaction, uses).await?;
             }
             self.take_codes(&transaction, wanted, uses, now).await?;
             let rows = wanted.iter().map(|(program, one)| Use {

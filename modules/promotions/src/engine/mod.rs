@@ -182,6 +182,12 @@ impl Rule {
         (!self.is_on_lines(), self.priority, self.id)
     }
 
+    /// Quà khai theo giá vốn: luật vẫn chặn ở 50% giá món phải mua, chỉ là cửa hàng tự lo vì module không biết giá vốn. Nên món mua để có quà này không được mang thêm quà nào khác:
+    /// cộng lại có quá hay không thì không ai nói được.
+    fn is_at_cost(&self) -> bool {
+        self.enforce && self.benefit.is_gift() && self.legal_cap.is_none() && self.cut_cap.is_some()
+    }
+
     /// Luật và cửa hàng cho phép áp vào dòng này.
     fn may_touch(&self, item: &Item) -> bool {
         item.promotable
@@ -296,6 +302,8 @@ pub(crate) struct Cut {
     pub given: Vec<(usize, i64)>,
     /// Giá trị quà tính vào hạn mức của từng dòng phải mua.
     pub charged: Vec<(usize, i64)>,
+    /// Số món phải mua để có một quà khai theo giá vốn: chúng không mang thêm quà khác.
+    pub reserved: Vec<(usize, i64)>,
     pub lowered: Vec<Lowered>,
     /// Số món được giảm, với "mua X tặng Y".
     pub free: i64,
@@ -324,6 +332,10 @@ struct State {
     tight: Vec<Option<i32>>,
     /// Số món của dòng mà một chương trình trước đòi phải mua: chúng không được tặng đi, không thì người ta giữ quà mà không mua gì.
     bound: Vec<i64>,
+    /// Riêng các chương trình tặng quà có tính vào hạn mức.
+    carrying: Vec<i64>,
+    /// Số món đã mua để có quà khai theo giá vốn, không tính trong `bound`.
+    reserved: Vec<i64>,
     /// Trần của cả đơn còn chừng này.
     order_room: Option<i64>,
 }
@@ -339,6 +351,8 @@ impl State {
             charged: vec![0; basket.items.len()],
             tight: vec![None; basket.items.len()],
             bound: vec![0; basket.items.len()],
+            carrying: vec![0; basket.items.len()],
+            reserved: vec![0; basket.items.len()],
             order_room: room.transpose()?,
         })
     }
@@ -372,8 +386,14 @@ impl State {
             }
         }
         // Hai chương trình cùng dựa vào một món mua được, nên lấy số lớn nhất chứ không cộng.
-        for (at, units) in &cut.bought {
+        for (at, units) in cut.bought.iter().filter(|_| cut.reserved.is_empty()) {
             self.bound[*at] = self.bound[*at].max(*units);
+            if !cut.charged.is_empty() {
+                self.carrying[*at] = self.carrying[*at].max(*units);
+            }
+        }
+        for (at, units) in &cut.reserved {
+            self.reserved[*at] += units;
         }
         if let Some(room) = &mut self.order_room {
             *room = crate::sums::less(currency, *room, cut.amount)?;
@@ -435,18 +455,22 @@ pub(crate) fn goods(basket: &Basket, rules: &[Rule]) -> Result<Vec<Step>, Error>
     order.sort_by_key(|at| rules[*at].order());
     let start = State::new(basket)?;
     let mut refused = Vec::new();
-    // Giá trị của từng chương trình khi đứng một mình.
+    // Giá trị của từng chương trình khi đứng một mình. Ngân sách không đủ cho nó khi đứng một mình thì có thể vẫn đủ khi đứng sau khoản khác.
     let mut open: Vec<(usize, i64)> = Vec::new();
     for at in order {
         match apply::one(basket, &rules[at], &start)? {
             Ok(cut) => open.push((at, cut.amount)),
+            Err(Reason::UsedUp) if rules[at].closed.is_none() => open.push((at, 0)),
             Err(reason) => refused.push(Step { rule: at, result: Err(reason) }),
         }
     }
     let mut steps = choose::best(basket, rules, &open, &start)?;
     let taken: BTreeSet<usize> = steps.iter().map(|step| step.rule).collect();
-    let lost = open.iter().map(|(at, _)| *at).filter(|at| !taken.contains(at));
-    refused.extend(lost.map(|at| Step { rule: at, result: Err(Reason::NotCombined) }));
+    let lost = open.iter().filter(|(at, _)| !taken.contains(at));
+    refused.extend(lost.map(|(at, value)| {
+        let reason = if *value == 0 { Reason::UsedUp } else { Reason::NotCombined };
+        Step { rule: *at, result: Err(reason) }
+    }));
     steps.append(&mut refused);
     // Khoản áp dụng trước, giữ thứ tự trừ; còn lại theo thứ tự cố định để câu trả lời không đổi giữa hai lần hỏi.
     steps.sort_by_key(|step| match step.result {

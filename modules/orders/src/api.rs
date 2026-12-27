@@ -346,37 +346,45 @@ pub struct DiscountQuery<'a> {
 }
 
 /// Whose guesses are counted together. An account is one, wherever it types: at the website, in an order entered by staff, in a trial. What its
-/// API keys type is counted apart, so that a mistake of the person does not stop the software that uses a key.
+/// API keys type is counted apart, so that a mistake of the person does not stop the software that uses a key; and what a website server types
+/// for its buyers is counted for that key alone, so that it does not stop the tills.
 #[derive(Clone)]
 pub struct Typist {
     key: String,
-    many: bool,
+    /// The account whose API key it is, for what is typed for no buyer.
+    software: Option<String>,
 }
 
 impl Typist {
     pub fn of(principal: &Principal) -> Self {
-        let many = principal.api_key_id().is_some();
-        let kind = if many { "key" } else { "user" };
-        Typist { key: format!("codes:{kind}:{}", principal.user_id()), many }
+        let user = principal.user_id();
+        match principal.api_key_id() {
+            Some(key) => Typist {
+                key: format!("codes:key:{key}"),
+                software: Some(format!("codes:software:{user}")),
+            },
+            None => Typist { key: format!("codes:user:{user}"), software: None },
+        }
     }
 
     /// Somebody who is not signed in. `key` names the network address; nobody can read the address back from it.
     pub fn stranger(key: String) -> Self {
-        Typist { key, many: false }
+        Typist { key, software: None }
     }
 
     /// `buyer`: for whom a website server asks, when known.
     pub fn guesser<'a>(&'a self, buyer: Option<&'a str>) -> Guesser<'a> {
-        match self.many {
-            true => Guesser::server(&self.key, buyer),
-            false => Guesser::one(&self.key),
+        match (&self.software, buyer) {
+            (None, _) => Guesser::one(&self.key),
+            (Some(_), Some(_)) => Guesser::server(&self.key, buyer),
+            (Some(software), None) => Guesser::server(software, None),
         }
     }
 }
 
 impl std::fmt::Debug for Typist {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Typist").field("many", &self.many).finish_non_exhaustive()
+        f.debug_struct("Typist").field("many", &self.software.is_some()).finish_non_exhaustive()
     }
 }
 

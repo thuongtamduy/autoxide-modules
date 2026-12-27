@@ -193,7 +193,8 @@ fn model(rows: &[Row], plans: &[Plan], fee: i64) -> (Cuts, Option<(usize, i64)>)
                 let mut cheap: Vec<usize> =
                     mine.iter().copied().filter(|one| paid[*one] > 0).collect();
                 cheap.sort_by(|a, b| {
-                    cross((price[*a], paid[*a]), (price[*b], paid[*b]))
+                    cross((rows[*a].amount, rows[*a].count), (rows[*b].amount, rows[*b].count))
+                        .then(cross((price[*b], paid[*b]), (price[*a], paid[*a])))
                         .then(rows[*a].id.cmp(&rows[*b].id))
                 });
                 // Hàng đang mang quà của chương trình khác phải ở lại đủ để quà đó không quá nửa giá của nó.

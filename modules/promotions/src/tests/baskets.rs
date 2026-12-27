@@ -463,3 +463,61 @@ async fn qua_cua_qua() {
     .await
     .unwrap();
 }
+
+/// The 0 dong sample, over REST: preview and order.
+#[tokio::test]
+async fn hang_mau_khong_lam_mat_qua() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let shirt = store.goods("SHIRT", 100_000).await;
+        let sample = store.goods("SAMPLE", 0).await;
+        store.runs(json!({"title": "Mua 2 tặng 1", "benefit": {"kind": "buy_get", "percent": null, "buy_quantity": 2, "get_quantity": 1}})).await;
+        let one = store.seen(&store.guest_buys(&[(&shirt, 3)], json!({})).await).await;
+        let two = store.seen(&store.guest_buys(&[(&shirt, 3), (&sample, 1)], json!({})).await).await;
+        assert_eq!((minor(&one["amounts"], "discount_minor"), minor(&two["amounts"], "discount_minor")), (100_000, 100_000));
+    })
+    .await
+    .unwrap();
+}
+
+/// 50% off X, buy 2 get 1 on everything.
+#[tokio::test]
+async fn tang_mon_re_nhat_theo_gia_ban() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let (x, y) = (store.goods("X", 100_000).await, store.goods("Y", 60_000).await);
+        store.runs(json!({"title": "X nửa giá", "priority": 1, "include": [{"kind": "variant", "id": x}], "benefit": {"percent": "50"}})).await;
+        store.runs(json!({"title": "Mua 2 tặng 1", "priority": 2, "benefit": {"kind": "buy_get", "percent": null, "buy_quantity": 2, "get_quantity": 1}})).await;
+        let seen = store.seen(&store.guest_buys(&[(&x, 1), (&y, 2)], json!({})).await).await;
+        assert_eq!(minor(&seen["amounts"], "discount_minor"), 110_000, "{}", seen["discounts"]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Buy A get G (50% of A, nothing declared) and buy A get H (declared `gift_at_cost`): the gifts on one A add up, whichever was created first.
+#[tokio::test]
+async fn qua_gia_von_khong_chong_len_qua_khac() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let (a, g, h) = (store.goods("A", 100_000).await, store.goods("G", 50_000).await, store.goods("H", 90_000).await);
+        let plan = |title: &str, priority: i64, gift: &str| json!({"title": title, "priority": priority, "include": [{"kind": "variant", "id": a}], "gifts": [{"kind": "variant", "id": gift}],
+            "benefit": {"kind": "buy_get", "percent": null, "buy_quantity": 1, "get_quantity": 1}});
+        let mut found = Vec::new();
+        for (first, second) in [(1, 2), (2, 1)] {
+            let plain = store.runs(plan("G", first, &g)).await;
+            let cost = store.drafts(plan("H", second, &h)).await;
+            let uri = format!("/promotions/programs/{cost}");
+            ok(&store, "boss", "PUT", &format!("{uri}/legal"), Some(json!({"exemption": "gift_at_cost", "exemption_reference": "HD-01"}))).await;
+            ok(&store, "boss", "POST", &format!("{uri}/activate"), None).await;
+            let seen = store.seen(&store.guest_buys(&[(&a, 1), (&g, 1), (&h, 1)], json!({})).await).await;
+            found.push(minor(&seen["amounts"], "discount_minor"));
+            for made in [plain, cost] {
+                ok(&store, "boss", "POST", &format!("/promotions/programs/{made}/end"), Some(json!({"reason": "other"}))).await;
+            }
+        }
+        assert_eq!(found[0], found[1], "same goods, same programs: {found:?}");
+    })
+    .await
+    .unwrap();
+}

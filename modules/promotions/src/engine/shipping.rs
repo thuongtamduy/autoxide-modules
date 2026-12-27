@@ -14,11 +14,14 @@ pub(crate) fn shipping(
     goods: &[Step],
     fee: i64,
 ) -> Result<Vec<Step>, Error> {
-    // Hàng đã mua thật, và quà đã tính vào nó.
+    // Hàng đã mua thật mà còn chỗ cho quà, và quà đã tính vào nó.
     let mut paid: Vec<i64> = basket.items.iter().map(|item| item.quantity).collect();
     let mut gifts = vec![0; basket.items.len()];
     for cut in goods.iter().filter_map(|step| step.result.as_ref().ok()) {
         for (at, units) in &cut.given {
+            paid[*at] -= units;
+        }
+        for (at, units) in &cut.reserved {
             paid[*at] -= units;
         }
         for (at, value) in &cut.charged {
@@ -104,6 +107,7 @@ fn one(
         reduced: Vec::new(),
         given: Vec::new(),
         charged: Vec::new(),
+        reserved: Vec::new(),
         lowered,
         free: 0,
         over,
