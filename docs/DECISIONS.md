@@ -60,7 +60,7 @@ Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. B�
 - Thứ tìm được có một cột khoá tìm (`search_text`, `search_key` hay `search_folded`) (`word_key` của core) ghi cùng câu với tên, và chỉ mục chữ (`create_text_index`): gõ không dấu, đầu từ, khác thứ tự đều ra, như nhau trên hai database.
 - Mỗi số một câu đếm trên index: core cho mọi nguồn của một lần hỏi chung 300 ms.
 - `screen` là khoá màn của trang quản trị. Module không khai menu điều hướng (giao diện là repo riêng), nên giao diện phải có các màn: `menus.menus`; `engage.forms`, `engage.form_submissions`, `engage.comments`,
-  `engage.newsletter_lists`, `engage.newsletter_campaigns`, `engage.newsletter_subscribers`; `moderation.items`; `customers.customers`; `inventory.warehouses`, `inventory.stock`, `inventory.lots`; `orders.orders`.
+  `engage.newsletter_lists`, `engage.newsletter_campaigns`, `engage.newsletter_subscribers`; `moderation.items`; `customers.customers`; `inventory.warehouses`, `inventory.stock`, `inventory.lots`; `orders.orders`; `promotions.programs`.
 
 **Thông báo dựng sẵn của core (từ 0.7.0) không trùng với module** (đối chiếu 25/12/2026): lượt nhập / xuất qua khung của core đã có `notifications.import_finished`, `notifications.export_finished` (và `_failed`) gửi người bấm, nên `catalog` và
 `moderation` không tự báo hai việc đó. `engage.campaigns_stopped` giữ dù máy chủ thư hỏng thì core cũng báo (`notifications.mail_server_failing`): tin của core cho người giữ cấu hình, để sửa máy chủ; tin của `engage` cho người gửi bản tin, để gửi tiếp hay huỷ đợt.
@@ -103,7 +103,7 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   (`migration_tests.rs`): schema phải đúng y bước trước, dòng và giá trị còn nguyên trừ thứ migration cố ý đổi. Bảng mới mà chưa có dữ liệu
   mẫu ở `fill` thì test đỏ. Lùi m0003 đưa mọi mục về nháp: bản trước không có bản đã đăng, để `published` thì nâng lại quản trị thấy
   "đang đăng" mà website 404 (chỉ sửa `down`, `up` và schema không đổi).
-- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ MỘT chỗ: `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
+- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ HAI chỗ: `unstable::entitlement` ở riêng `promotions` (lý do ở mục Module `promotions`, "Ai làm gì"), và `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
   của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả tám module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
   thử nghiệm khác: người xem lại phải giữ. Nâng core thì đọc kỹ phần này trước.
   Ngoài ra chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::storage::Storage` (kho file trong bộ nhớ), `unstable::config::ConfigSource` (đọc cấu hình giả),
@@ -205,6 +205,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 | Sản phẩm, bộ sưu tập, bảng giá, giấy tờ ở nút TRÊN | Ở lại. Combo của nhánh có món ở nút trên thì hết mua được tới khi thay món hay gộp về. Giấy của cơ sở cũ không dùng cho khách mới |
 | Khách của nhánh (`customers`): hồ sơ, sổ địa chỉ, ghi chú, nhãn đang mang, dấu vết hồ sơ đã gộp | Đi. Khách ở nút TRÊN ở lại, kể cả người vẫn mua ở nhánh |
 | Đơn của nhánh (`orders`): dòng, tiền, lịch sử, trả hàng, cài đặt và cách giao đặt ở nhánh | Đi theo nút bán, cả lần đặt đang dở. Giỏ ở lại. Cài đặt, cách giao ở nút TRÊN ở lại. Tài khoản người mua không có vai trò ở nhánh thì ở lại (core): đơn của họ mở bằng số và mã |
+| Khuyến mại của nhánh (`promotions`): chương trình cùng mã, lượt đã dùng, công tắc theo nút, lần sinh mã còn dở, cài đặt | Đi. Lần sinh mã làm nốt ở khách mới. Chương trình ở nút TRÊN ở lại cùng mọi lượt đã đếm; đơn của nhánh từng dùng nó giữ khoản giảm đã chép (mục Module `promotions`) |
 | Kiện hàng của nhánh (`shipping`): hành trình, tiền thu hộ, tin của hãng, cách giao, bảng phí, nơi gửi đặt ở nhánh | Đi theo nút bán, cùng đơn của nó. Vùng ở nút TRÊN mà bảng phí của nhánh đang dùng thì chép sang. Cách giao, nơi gửi ở nút trên ở lại. Tài khoản ở hãng (trong bộ nối) ở lại |
 | Nhóm, nhãn khách ở nút TRÊN | Thứ khách của nhánh đang mang được chép sang, từ đó mỗi bên sửa bản của mình. Bảng giá của nhóm ở nút trên thì ở lại: nhóm mua giá chung tới khi gắn bảng giá khác |
 | Menu, vị trí, trang, bài, chuyển hướng, tiền tố địa chỉ ở nút TRÊN | Ở lại, dù website của nhánh đang hiện nhờ |
@@ -216,7 +217,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 
 1. Chạy thử (`--dry-run`), sửa hết xung đột và đọc cảnh báo. `taken`: nhánh khác của cùng khách đã tách vào database đó và hai bên dùng chung một ảnh
    hay tài khoản; chọn database khác.
-2. Gói dịch vụ mặc định của khách mới phải có `content`, `menus`, `engage`, `catalog`, `customers`, `inventory`, `orders`, `shipping`, `moderation`. Thiếu thì dữ liệu vẫn đi đúng nhưng việc đến giờ không chạy.
+2. Gói dịch vụ mặc định của khách mới phải có `content`, `menus`, `engage`, `catalog`, `customers`, `inventory`, `orders`, `promotions`, `shipping`, `moderation`. Thiếu thì dữ liệu vẫn đi đúng nhưng việc đến giờ không chạy.
 3. Ghi lại những thứ ở nút trên mà website của nhánh đang hiện nhờ: menu, vị trí và banner, trang chung, chuyển hướng (dòng "ở lại" trong bảng).
 4. Ghi lại tiền tố địa chỉ website của nhánh đang dùng (`GET /content/addresses?site=…`).
 5. Bài, hồ sơ tác giả, menu lưu từ trước bản này: ảnh chỉ đi theo khi đã GẮN vào bản ghi. Người có `files.manage` đăng lại bài có ảnh của người khác,
@@ -226,7 +227,9 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 7. `catalog`: ghi lại tiền tố địa chỉ (`GET /catalog/addresses`), món ở nút trên trong combo của nhánh (`GET /catalog/bundles?product_id=…`), và giấy tờ ở nút
    trên mà hàng của nhánh đang dựa vào (`GET /catalog/documents`). Chạy thử báo `unique` ở `catalog_attribute`: nút trên và nhánh có hai thuộc tính CÙNG MÃ mà hàng của
    nhánh dùng cả hai; bỏ giá trị của một trong hai khỏi các sản phẩm của nhánh rồi chạy lại.
-8. Một nút đã tách rồi gộp về thì không tách lại đúng nút đó được (core từ chối vì khách cũ của nó còn trong sổ): tách một nút khác ở trên hay dưới nó.
+8. `promotions`: ghi lại chương trình ở nút trên đang chạy ở nhánh (`GET /promotions/units/{org_id}/programs`): sau khi tách, mã của chúng không còn dùng được ở nhánh.
+   Đã hứa với người mua thì lập chương trình tương đương ở khách mới, với mã khác nếu còn định gộp về.
+9. Một nút đã tách rồi gộp về thì không tách lại đúng nút đó được (core từ chối vì khách cũ của nó còn trong sổ): tách một nút khác ở trên hay dưới nó.
 
 ### TÁCH: sau
 
@@ -247,7 +250,9 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 10. `orders`, làm NGAY: đặt lại cách bán ở nút gốc mới (hướng dẫn chuyển khoản, các thời hạn, cách làm tròn thuế) và cách giao, vì đơn chuyển khoản đang chờ mất hướng dẫn mà hạn trả tiền vẫn chạy; gia hạn (`/extend`) các đơn đó.
     Đặt lại trang xem đơn `orders.link.guest_order`. Xem danh sách đơn chờ: đơn đặt trong vài phút trước khi tách không có tin báo. Đơn mà kho giữ hàng cho nó ở lại thì báo thiếu trong vòng 15 phút (`stock=short`): nhập hàng rồi
     giữ lại, hay huỷ và hoàn tiền. Hàng của các đơn đã đi mà nay quay về: nhập kho bằng tay nếu kho đã xuất nó, hay một trong các kho đó, ở lại khách cũ. Ở khách cũ: bấm giao thử hay chờ một tuần thì đơn lấy hàng ở kho vừa đi mới hiện thiếu.
-11. `shipping`: lập lại cách giao và nơi gửi trước đó dùng của nút trên, rồi làm mục "Sau khi tách" ở Module `shipping`. Trước khi tách và trước khi gộp cũng có việc, ghi ở đó.
+11. `promotions`: mức giảm tối đa, số mã và thương nhân đặt ở các nút trên đã được chép xuống nút gốc mới, nên chương trình của nhánh chạy tiếp đúng giới hạn cũ. Xem lại cho đúng doanh nghiệp mới (tên, địa chỉ,
+    điện thoại hiện cho người mua); gắn lại nhóm khách của chương trình nhắm vào nhóm ở nút trên không được chép sang.
+12. `shipping`: lập lại cách giao và nơi gửi trước đó dùng của nút trên, rồi làm mục "Sau khi tách" ở Module `shipping`. Trước khi tách và trước khi gộp cũng có việc, ghi ở đó.
 
 ### GỘP: trước
 
@@ -260,6 +265,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
    nêu `site` hiện nội dung của CẢ khách, tức cả bài đã đăng vừa gộp vào. Bản nháp không hiện ở đâu.
 3. Ghi lại cài đặt `content.*`, `engage.*`, `catalog.*` của khách SẮP GỘP: chúng không sang. Slug sản phẩm, danh mục, thương hiệu, SKU, mã vạch hai bên cùng có thì cũng báo `unique`.
    `customers`: một tài khoản có hồ sơ ở cả hai bên cũng báo `unique`; xoá hồ sơ ở một bên trước. Hai bên cùng có một email hay số điện thoại thì không chặn (xem "GỘP: sau").
+   `promotions`: hai bên cùng có một mã giảm giá thì báo `unique` ở `promotions_code`. Bỏ mã đó ở một bên (`DELETE /promotions/codes/{id}`, được cả khi chương trình đã đóng), rồi gộp; cần thì đặt mã khác.
 4. Như bước 6 của "TÁCH: trước", cho khách sắp gộp.
 
 ### GỘP: sau
@@ -271,7 +277,8 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
    gộp còn chặn. Cố ý: thà thiếu một thư. Muốn gửi lại thì bỏ chặn lần nữa.
 4. Chuyên mục, tác giả, danh mục, thương hiệu, thuộc tính, quy tắc hai bên cùng có (chép từ một lần tách trước) thì giữ bản của khách nhận. Giá trị thuộc tính của sản phẩm thì theo
    sản phẩm.
-5. `customers`: người có ở cả hai bên thành hai hồ sơ nghi trùng. Lượt kiểm 07:30 sáng hôm sau đánh dấu và báo người gộp được; hồ sơ của khách nhận giữ email và số.
+5. `promotions`: hai khách cùng có chương trình ở nút gốc thì chương trình của khách vừa gộp chỉ áp dụng ở nút mà khách đó trở thành. Lượt của đơn đã huỷ ở khách kia tự trả trong vài phút.
+6. `customers`: người có ở cả hai bên thành hai hồ sơ nghi trùng. Lượt kiểm 07:30 sáng hôm sau đánh dấu và báo người gộp được; hồ sơ của khách nhận giữ email và số.
 
 ### Link trong thư cũ
 
@@ -365,7 +372,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
 | Tách thuế khỏi giá đã gồm thuế | Chưa thuế = giá / (1 + thuế suất), làm tròn; thuế = phần còn lại | Công thức: Luật 48/2024/QH15 Điều 7 khoản 1 điểm k, Điều 11 khoản 1 điểm b; NĐ 181/2025/NĐ-CP Điều 9 khoản 2 [G]. Suy luận: dùng cho mọi giá bán lẻ đã gồm thuế, không chỉ hoá đơn ghi giá thanh toán |
 | Tính thuế trên tổng của từng mức, rồi chia xuống dòng | `per_rate` | Lựa chọn: hoá đơn phải có "tổng số tiền thuế theo từng loại thuế suất" (NĐ 254/2026/NĐ-CP Điều 10 khoản 1 điểm đ; Phụ lục mục 5 điểm c) [G], nên con số ai cũng nhân lại được là con số ghi ra. Luật không cấm tính theo dòng, nên đây là MẶC ĐỊNH: cửa hàng đổi được sang `per_line` bằng cấu hình cho khớp nhà cung cấp hoá đơn điện tử của họ (`TaxMethod::parse`, `Policy::with_tax_method`). Cài đặt đó thuộc module tính đơn hàng (`orders` / `finance`); `catalog` không cộng thuế nên không có |
 | Làm tròn tiền thuế | Nửa lên, tới 1 đồng | Tới đồng: các số TỔNG bằng đồng Việt Nam "làm tròn đến đồng", Quyết định 1233/QĐ-CT của Cục Thuế (27/8/2026) Phần I, định dạng dữ liệu kiểu số [C: bản PDF ở thuvienphapluat.vn]. Nửa lên: lựa chọn, không thấy văn bản nào nêu. Tương tự: khi dùng đơn vị tiền rút gọn, từ 5 trở lên thì thêm 1 (NĐ 174/2016/NĐ-CP Điều 4 khoản 6) [G] |
-| Giảm giá trừ trước thuế | `before_tax` | Chiết khấu thương mại: giá tính thuế là giá đã chiết khấu, NĐ 181/2025/NĐ-CP Điều 14 khoản 2; khuyến mại bằng giảm giá: Điều 6 khoản 2, CHỈ khi đã đăng ký hoặc thông báo đúng luật thương mại; không thì tính thuế như hàng biếu, tặng [G, văn bản hợp nhất 67/2026/VBHN-NĐ-BTC]. `promotions` phải kiểm điều kiện này |
+| Giảm giá trừ trước thuế | `before_tax` | Chiết khấu thương mại: giá tính thuế là giá đã chiết khấu, NĐ 181/2025/NĐ-CP Điều 14 khoản 2; khuyến mại bằng giảm giá: Điều 6 khoản 2, CHỈ khi đã đăng ký hoặc thông báo đúng luật thương mại; không thì tính thuế như hàng biếu, tặng [G, văn bản hợp nhất 67/2026/VBHN-NĐ-BTC]. `promotions` phải kiểm điều kiện này. Từ 26/6/2026 (NĐ 239/2026/NĐ-CP) giảm giá, tặng kèm, phiếu mua hàng không còn thủ tục thông báo hay đăng ký nào, nên điều kiện này đạt khi giữ đúng hạn mức (suy luận; do AI rà 26/12/2026, xem mục Module `promotions`) |
 | Làm tròn giảm giá phần trăm | Nửa lên, tới 1 đồng, tính trên tổng các dòng được giảm | Lựa chọn |
 | Đồng lẻ khi chia tiền | Phần có số dư lớn nhất; bằng nhau thì phần nhiều tiền hơn, rồi (khi chia giảm giá trong một đơn) mức thuế thấp hơn, rồi phần đứng trước | Lựa chọn |
 | Làm tròn tiền mặt | Không làm tròn. Nếu đặt bước thì chỉ xuống | Lựa chọn. Chỉ xuống vì không được bán cao hơn giá niêm yết (Luật Giá Điều 29 khoản 3) [G] |
@@ -2603,6 +2610,9 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 - **Chạy trọn vẹn khi chưa có module sau.** Phí giao: bảng phí cố định theo nút, theo tỉnh, miễn phí từ một mức. Giảm giá: nhân viên có quyền riêng gõ tay. Không có cổng: tiền mặt khi nhận, hay chuyển khoản và nhân viên xác nhận.
 - **Chỗ cắm** (`orders::api`): `Payments` (nhiều cổng, mỗi cổng một tên), `ShippingRates` (một), `Discounts` (một). Module sau `require` `dyn Orders` rồi gọi `plug_…` trong `start` của nó: cắm hai lần là lỗi khởi động. Không dùng `contribute` của kernel vì đọc
   phần góp của module đứng SAU (`later_contributions`) chưa là API ổn định.
+- **Hợp đồng `Discounts`** (mở rộng 26/12/2026 cho `promotions`): hỏi hai lần, `offers` cho tiền hàng rồi `shipping` cho phí giao, vì phí chỉ biết sau khi người mua chọn cách giao mà bảng phí lại xét tiền hàng SAU giảm. Bên cắm được trả khoản đã chia sẵn theo dòng (`Reduction::Lines`); `orders` trừ đúng
+  số đó rồi mới tính thuế, không chia lại. Mã không dùng được thì lúc xem trả `refused_codes` kèm lý do, lúc đặt là lỗi của bên cắm. Đơn chép tên khoản giảm (`reference`), số tiền tính trên đó và câu giải thích, nên sửa hay xoá chương trình không đổi đơn. Lùi `m0004_discount_copy` xoá các dòng giảm phí
+  giao khỏi sổ khoản giảm của đơn; con số của đơn không đổi. Chỉ người mua thấy lại mã họ đã gõ; nhân viên thấy tên khoản giảm và `with_code`. Mã gõ sai đếm theo `Typist`: một tài khoản một bộ đếm ở mọi chỗ gõ, API key của nó đếm riêng.
 - **Phí giao do module cắm vào chỉ thay bảng phí ở đây khi nó nói đã sẵn sàng cho nơi bán đó** (`ShippingRates::ready`): cài thêm module mà chưa đặt gì thì cửa hàng vẫn bán như cũ.
 - **`orders` gọi module khác, không ai gọi ngược**, và không bao giờ gọi trong transaction ghi.
 
@@ -2733,6 +2743,135 @@ Nguồn: Công báo và chinhphu.vn (các bản hợp nhất 187, 180, 154/2026/
 ### Phần 2
 
 Giao một phần và nhiều kiện (mỗi kiện một mốc thuế); hàng số (giao file sau khi trả tiền); đổi hàng; thông tin xuất hoá đơn; lưu phiên bản chính sách cửa hàng mà người mua đã đồng ý; đặt cọc; lúc rời cửa hàng thật khi bấm muộn; nhân viên nhánh thấy cách giao của nút trên khi nhập đơn; đơn tại quầy.
+
+## Module `promotions`
+
+Do phiên thiết kế `promotions` chốt 26/12/2026.
+
+### Ranh giới
+
+| Thuộc `promotions` | Thuộc module khác |
+| --- | --- |
+| Chương trình khuyến mại, mã giảm giá, điều kiện, giới hạn lượt và ngân sách, sổ lượt dùng, hạn mức của luật, thông tin luật buộc công khai, giá sau khuyến mại của một món | Giá bán, giá tạm thời của hàng, danh mục, thương hiệu, nhóm hàng theo luật: `catalog`. Nhóm khách: `customers`. Thuế, tổng tiền, bản chép trong đơn, giảm tay: `orders`. Làm tròn, chia tiền: `modules-money` |
+
+- Cắm vào `orders` qua `plug_discounts`. `orders` không biết gì về chương trình; module này không bao giờ sửa đơn.
+- `catalog` cũng giảm giá được (giá tạm thời). Khác nhau: giá tạm thời là GIÁ của hàng, ai xem cũng thấy, không điều kiện; khuyến mại có điều kiện, có giới hạn, hiện thành một dòng riêng trong đơn. Hai thứ dùng cùng lúc thì hạn mức của luật tính chung.
+
+### Tính tiền
+
+- **Thứ tự:** chương trình trên dòng / nhóm hàng → trên cả đơn → phí giao. Trong một bước: `priority` nhỏ trước, rồi chương trình lập trước. Mỗi khoản tính trên số CÒN LẠI sau khoản trước.
+- **Trên dòng hay trên cả đơn** suy ra từ chương trình: có `include`, hay là loại mỗi món / mua X tặng Y / giá theo số lượng thì là trên dòng.
+- **Làm tròn:** phần trăm tính trên tổng các dòng được áp dụng, nửa thì lên, chia xuống dòng theo số dư lớn nhất (`modules_money::Policy::total`). Các trần làm tròn XUỐNG: không vượt dù một đồng.
+- **Kết quả xác định:** dòng hàng xếp theo ID biến thể trước khi tính nên thứ tự bỏ vào giỏ không đổi gì; bằng nhau thì chương trình lập trước thắng. Test 4.000 giỏ và bộ chương trình ngẫu nhiên soát mọi tính chất ở đây.
+- **Loại trừ nhau, chỉ giữa các khoản trên tiền hàng:** cùng `exclusion_group` thì một khoản; số mã giảm tiền hàng mỗi đơn mặc định 1 (cài đặt của nút, 0–10); `exclusive` thì đứng một mình. Lấy bộ mà người mua được giảm nhiều nhất, tính trên số giảm thật khi xếp chồng. Giỏ có chừng chục chương trình cùng dùng được thì xét hết mọi bộ được phép (12 chương trình trên 36 dòng, 10 trên hơn 200 dòng; trang giá xét 100 món một lần thì chừng 8 chương trình mỗi món): kết quả đúng là bộ giảm TIỀN HÀNG nhiều nhất, thêm một khuyến mại không bao giờ làm ai được giảm tiền hàng ít hơn. Nhiều hơn thì tìm gần đúng, có trần công, và có thể không ra bộ lợi nhất.
+- **Phí giao đứng riêng:** tính trên hàng còn phải trả tiền (hàng đã về 0 đồng không làm ra miễn phí giao); mỗi đơn nhiều nhất một khoản, luôn đi cùng các khoản trên tiền hàng; khai `exclusive`, `exclusion_group` cho loại này là lỗi. Vì: phí chỉ biết sau khi tiền hàng đã chốt, nên không so hai bên được; để "không dùng chung" chặn cả phí giao thì một khoản bớt 1.000 đ làm
+  người mua mất 30.000 đ. Cửa hàng không cho đi cùng thì chọn hàng, giá trị đơn tối thiểu cho chương trình phí giao.
+  Quà và giảm phí giao dùng chung một hạn mức của luật mà tiền hàng xét trước, nên một món quà nhỏ có thể lấy mất chỗ của một khoản miễn phí giao lớn hơn.
+- **Trần**, theo thứ tự: của chương trình (`max_discount_minor`) → của cả đơn (`max_percent` của nút, trên tiền hàng) → của luật, áp cuối trên từng dòng.
+- **Giá trị đơn tối thiểu, số lượng tối thiểu** đo trên các dòng ĐƯỢC áp dụng, trước mọi khuyến mại: khoản này không làm khoản kia hụt điều kiện.
+- **Mua X tặng Y:** món rẻ nhất theo GIÁ BÁN của cả giỏ được giảm (không phải theo giá còn lại sau khoản khác: giá trị quà theo luật cũng là giá bán), nên thêm một món rẻ hơn vào giỏ thì món đó thành món được tặng, và website phải hiện món nào đang được tặng. Món không phải trả đồng nào không là hàng mua, cũng không chiếm chỗ của quà. Với ưu đãi chỉ giảm một phần ("món thứ hai nửa giá"), món đang giảm sẵn tới hạn mức của luật được bỏ qua, lấy món kế; món đang giảm sẵn GẦN tới hạn mức thì vẫn được chọn và chỉ được giảm nốt phần còn lại; hàng phải mua là những món đắt nhất trong số còn lại, nên không món nào vừa là hàng mua vừa là quà. Tính trên hai sổ tách hẳn: khoản giảm trừ vào ĐÚNG món được giảm (hạn mức của luật đo ở đây), xong hết mới chia tiền của nó xuống cả bộ (hàng mua và hàng tặng) như
+  combo. Trả lại món nào thì hoàn đúng phần món đó: không ai trả hàng mua, lấy lại đủ tiền mà giữ quà; hàng ngoài bộ không mang đồng nào, nên thuế và tiền hoàn của nó không đổi. Món đã được tặng hẳn không còn là hàng mua: không làm ra quà khác, không tính vào hạn mức miễn phí giao. Ngược lại, món mà một chương trình trước đòi phải MUA thì không chương trình nào sau đó tặng đi được: không thì người ta giữ quà mà không mua gì. Quà là hàng khác
+  (`gifts`) thì người mua tự bỏ vào giỏ; thiếu thì câu trả lời nói `gift_missing`. "Giảm 50% món thứ hai" là giảm GIÁ của món đó, không phải quà; quà bị một trần nào đó hạ xuống, chỉ còn tặng một phần, cũng vậy.
+- **Hai món cùng biến thể là hai vật như nhau**, chỉ có một giá chung: trong một dòng, hạn mức giảm giá xét trên cả dòng (tiền còn lại không dưới nửa giá những món phải trả tiền), không xét từng món. "Món thứ hai nửa giá" rồi thêm 30% cho cả đơn vì vậy vẫn được giảm thêm khi hai món cùng loại, còn hai món khác loại thì món nửa giá đã chạm hạn mức.
+- **Giảm một số tiền** mà một dòng đã chạm hạn mức của luật thì phần còn thiếu dồn sang dòng còn chỗ; giảm phần trăm thì không.
+- **Các chương trình khai với luật khác nhau** (một cái hạn mức 50%, một cái 100%) thì cái nào đứng trước có thể đổi kết quả: cái chặt đứng sau có thể không còn chỗ. Không thứ tự nào làm vượt hạn mức; cửa hàng đặt `priority` nếu muốn khác.
+- **Ngân sách:** còn ít hơn số phải giảm (tính khi đã đứng sau các khoản trước) thì chương trình không áp dụng cho đơn đó, không cho nửa vời: giá đã hiện không được nhỏ giọt. Dùng tới 95%, hay còn ít hơn một đơn trung bình, thì coi như hết và báo cửa hàng.
+- **Hàng giá sỉ** (giá từ bảng giá của nhóm) không được giảm thêm, trừ khi chương trình bật `with_price_lists`.
+- **Trả hàng không trả lại lượt**, và số liệu của chương trình là của lúc đặt: chương trình đã cho rồi. Chỉ đơn huỷ, tự hết hạn, hay không đặt được mới trả lượt.
+
+### Lượt dùng
+
+- Sổ có hai bảng vì khi tách khách chúng đi hai đường: `promotions_use` (một đơn, một chương trình) đi theo CHƯƠNG TRÌNH và là chỗ đếm; `promotions_order` (một đơn một dòng, khoá chính là ID đơn) đi theo ĐƠN và là chỗ chống làm hai lần.
+- `take` khoá dòng chương trình rồi mới đọc số đếm, nên không bao giờ quá giới hạn dù bao nhiêu đơn cùng lúc; hết thì trả `promotions.offer_changed`, đơn không thành và người mua xem lại giá. Trả lượt trước khi lấy để lại dấu, lệnh lấy tới sau bị từ chối.
+- Không tin thứ tự event: event của `orders` chỉ là lời nhắc đi hỏi đơn đang ở đâu. Job mỗi giờ trả lượt của lần đặt đã bỏ quá một giờ; lượt đầu ngày khớp mọi lượt đang giữ với đơn của nó.
+- **Một người mua** nhận ra bằng hồ sơ khách HAY tài khoản. Khách vãng lai không đếm được nên không được chương trình có giới hạn mỗi người hay "đơn đầu tiên" (`sign_in`). Một người lập nhiều tài khoản thì chương trình không biết: dùng thêm giới hạn tổng.
+- Thứ tự khoá: đơn → chương trình theo ID → cây tổ chức → người mua (chỉ với "đơn đầu tiên") → mã theo ID → dòng con.
+- **"Đơn đầu tiên" chỉ một đơn được**, kể cả khi có nhiều chương trình như vậy và người đó gửi nhiều đơn cùng lúc: lệnh lấy lượt khoá người mua rồi từ chối nếu họ đang có lượt "đơn đầu tiên" ở đơn khác chưa huỷ. Lúc xem giá hỏi cùng một câu, nên người đang có lượt như vậy không thấy ưu đãi mà mua giá thường. Một đơn thường và một đơn có ưu đãi này gửi cùng lúc thì cả hai cùng thành.
+
+### Mã giảm giá
+
+- Chuẩn hoá: chữ hoa, bỏ khoảng trắng và gạch ngang; 3–40 chữ cái không dấu và chữ số; duy nhất trong cả khách thuê (kể cả giữa các chi nhánh: người đặt trùng biết mã đã có người dùng, không biết của ai).
+- Mã sinh hàng loạt: 32 ký tự không nhầm lẫn, 10–20 ký tự ngẫu nhiên từ hệ điều hành (mặc định 12, tức 60 bit), chạy nền, gọi lại cùng `key` không sinh thêm. Tối đa 100.000 mã một lần, 1.000.000 mã một chương trình.
+- **Không lộ mã nào tồn tại:** mọi lý do riêng là cùng một câu `not_usable`. Hai ngoại lệ: mã đúng nhưng thua khoản khác (`not_combined`, `no_delivery_fee`), và chương trình vốn hiện công khai (`listed`) thì nói lý do thật.
+- **Giới hạn dò:** 20 mã sai KHÁC NHAU mỗi giờ cho một tài khoản (gõ ở website, nhập đơn hộ, thử giỏ đều đếm chung), một địa chỉ mạng, hay một giỏ sau API key của máy chủ website; phần mềm bán hàng dùng API key 1.000 (tính theo tài khoản có key). API key của một tài khoản đếm riêng với chính người đó, và website đếm riêng với các quầy: người quản lý gõ nhầm, hay ai đó dò mã ở website, không làm quầy nào dừng lại. Máy chủ website còn một trần chung 20.000 cho mỗi tài khoản có API key (thêm key không thêm lần gõ nào); đầy thì mỗi giỏ chỉ còn được sai một lần mỗi giờ, còn mã đúng ngay lần đầu vẫn dùng được. Vậy qua một website nhiều nhất là 20.000 mã mỗi giờ, cộng một mã cho mỗi giỏ đang có: mã tự đặt ngắn thì nên có giới hạn lượt. Mã bị từ chối ở bước tiền hàng thì không được hỏi lại ở bước phí giao. Chỉ đếm mã sai, sau khi xét và trước khi trả lời, nên bốn mươi người cùng mạng gõ mã đúng không khoá ai, và một kẻ dò không khoá cả
+  website. Mỗi người chỉ được xét 60 mã cùng một lúc, nên bắn cả nghìn lệnh cùng lúc cũng chỉ biết thêm chừng đó. Quá mức thì mã đúng cũng bị từ chối như mã sai, và mã gõ lúc bị khoá không được xét. Nhập thử file không nói mã nào của chỗ khác đã có; nhập thật thì có, vì mã
+  phải duy nhất: người có quyền thêm mã biết được mã nào đã bị đặt.
+- **Gõ nhiều mã của một chương trình:** dùng mã đầu tiên còn dùng được. Lý do thật chỉ nói cho mã mà website tự đưa ra; mã riêng thì trả lời như mã không có.
+- **Bỏ một mã** (`DELETE`) là vĩnh viễn: chữ của nó trống cho chương trình khác. Đã có đơn dùng thì dòng ở lại không còn chữ, để lượt vẫn đếm và trả được.
+- Mã lưu nguyên chữ (cửa hàng phải in, gửi, tra lại) nên đọc mã cần quyền riêng `promotions.codes.read`; `orders` cũng không hiện mã của đơn cho nhân viên (chỉ `with_code`), vì đơn huỷ thì mã lại dùng được; không có trong event, log, job, địa chỉ request, ô tìm kiếm chung.
+
+### Ai làm gì
+
+- Quyền theo nút của CHƯƠNG TRÌNH: `promotions.read`, `.write` (soạn), `.publish` (bật tắt, khai với pháp luật), `.codes.read`, `.codes.manage`, `.manage` (mức giảm tối đa, số mã, thương nhân).
+- Đang bật thì không sửa được, phải tạm dừng: người mua đang thấy nó. Đã từng bật thì không xoá được. Dừng khi đang chạy phải nêu lý do và lý do được giữ.
+- **Cửa hàng tự tắt cho mình** (`PUT /promotions/units/{org_id}/programs/{id}`): quyền xét ở nút của cửa hàng; nút gần nơi bán nhất quyết. Vì vậy người có `promotions.read` ở một nút thấy tên, mức giảm và thời hạn của chương trình ở nút trên đang chạy tới nút đó, không thấy ngân sách hay số liệu.
+- AI agent bật chương trình, bật tắt ở một nút, đổi mức giảm tối đa, thêm, sửa, bỏ, sinh mã: chờ người duyệt. Nhập mã từ file thì agent không được làm, vì tool nhập file của core không có bước duyệt. Lời khai với pháp luật: chỉ một người đang đăng nhập; sửa nội dung chương trình thì lời khai và ngày thông báo bị xoá, phải khai lại.
+- **Gói của khách không có `promotions`:** đơn mới không được giảm, mã nào cũng bị từ chối; đơn đang đặt dở vẫn xong. Vì: cửa hàng lúc đó không mở được trang nào để dừng. Đây là chỗ thứ hai (sau `unstable::content`) mã chạy thật dùng API thử nghiệm của core, `unstable::entitlement`: core
+  chưa có cách ổn định nào để một module được gọi qua trait hỏi gói của khách (`CORE-REQUESTS.md`).
+
+### Sáu thứ, và vì sao
+
+- **MCP:** mọi endpoint của nhân viên có tool cùng tên. Phần công khai không có tool: nhân viên có `list_programs`, `evaluate_basket` nói nhiều hơn.
+- **AI:** quét tên và thể lệ hiện cho người mua; chỉ ra ngoài khi chương trình đang công khai.
+- **Thông báo:** sắp hết hạn (trước `APP_PROMOTIONS_NOTICE_DAYS` ngày), vừa hết lượt hay gần hết ngân sách; mỗi việc một lần cho mỗi chương trình, gửi người bật tắt được nó.
+- **Tìm kiếm chung:** chương trình theo tên. **Không** có mã: chữ gõ ở ô chung nằm trong địa chỉ request, tức là trong nhật ký truy cập. Tra mã ở `POST /promotions/codes/search`.
+- **Nhập file:** mã. Chương trình thì không: vài cái một, có điều kiện lồng nhau, và phải qua phép kiểm luật trước khi bật.
+- **Số liệu:** 7 ngày qua có mấy đơn dùng khuyến mại, giảm bao nhiêu, doanh thu các đơn đó; theo nút BÁN.
+
+### Luật: đã cài gì (do AI rà 26/12/2026)
+
+Hạn mức, trường hợp vượt, đợt tập trung, hàng cấm, thủ tục nằm ở `law/vn.json` với ngày hiệu lực; đổi luật là đổi dữ liệu và phát hành. [G] bản gốc đã đọc.
+
+| Văn bản, điều (hiệu lực) | Nội dung | Ở module |
+| --- | --- | --- |
+| TT 39/2025/TT-BCT Điều 4 khoản 1 (01/7/2025) [G] | Giảm giá không quá 50% giá ngay trước thời gian khuyến mại | Trần trên từng dòng lúc tính, cộng cả giá tạm thời của `catalog`; và chặn lúc bật khi phần trăm đã biết là vượt. "Mua A thì B giảm 90%" vẫn thu tiền của B nên cũng là giảm giá: B không dưới nửa giá |
+| TT 39/2025 Điều 3 khoản 1, 2 [G] | Quà không quá 50% giá một đơn vị hàng được khuyến mại, và không quá 50% tổng giá trị hàng | Trần trên đúng những món phải MUA để có quà, không phải mọi món cùng loại trong giỏ; quà của nhiều chương trình trên cùng món cộng lại. Mua 1 tặng 1 vì vậy không bật được, mua 2 tặng 1 thì vừa đúng |
+| TT 39/2025 Điều 3 khoản 4, 5, Điều 4 khoản 2 [G]; QĐ 2210/QĐ-BCT 10/9/2026 [G] | Khuyến mại tập trung: tới 100%. Gồm chương trình do cơ quan nhà nước quyết định, 30 ngày trước Tết, ngày lễ. 11/11, 12/12, Black Friday KHÔNG phải | Khai `concentrated_period` (mọi ngày chạy phải nằm trong đợt có tên trong gói; có ngày ở ngoài thì không bật được, trừ khi mức giảm biết trước là vẫn trong hạn mức thường) hay `official_program` (ghi số quyết định) |
+| TT 39/2025 Điều 4 khoản 3 [G] | Bình ổn giá, thực phẩm tươi sống, phá sản / giải thể / đổi địa điểm: không có hạn mức giảm giá | Ba lời khai tương ứng, có ghi văn bản khi cần |
+| TT 39/2025 Điều 3 khoản 3 [G] | Giá trị quà: giá mua vào, giá thành, hay giá thị trường lúc công bố | Tính theo giá đang bán của món quà, trước các khuyến mại ở đây. Quà mua vào rẻ hơn thì lời khai `gift_at_cost`, ghi chứng từ. Module không biết giá vốn nên không cộng được nó với quà khác. Vì vậy, xét theo DÒNG hàng: dòng nào đã mang quà khác thì không tính vào điều kiện (giá trị, số lượng tối thiểu) của một quà hay một khoản miễn phí giao khai như vậy; và khi nó đã áp dụng thì mọi dòng của nó không mang thêm quà nào |
+| NĐ 81/2018/NĐ-CP Điều 5; Luật Thương mại Điều 100 [G] | Cấm khuyến mại rượu mọi độ cồn, thuốc lá, sữa thay thế sữa mẹ, thuốc kê đơn, hàng cấm kinh doanh | Theo nhóm hàng của `catalog`: không bao giờ được giảm, tặng, tính vào điều kiện; combo có một món như vậy cũng thế |
+| NĐ 81/2018 Điều 17, 21 sửa bởi NĐ 239/2026/NĐ-CP (26/6/2026) [G] | Giảm giá, tặng kèm, phiếu mua hàng: không phải thông báo, đăng ký, báo cáo. Bỏ giới hạn 120 ngày mỗi năm | Không đòi gì; vẫn có chỗ ghi ngày và số thông báo, và file `promotions.programs` đủ số liệu cho hồ sơ nếu luật đổi lại |
+| NĐ 81/2018 Điều 22 [G] | Không dừng trước hạn đã công bố, trừ bất khả kháng, hết số lượng đã công bố, cơ quan nhà nước yêu cầu | Dừng phải nêu lý do, giữ lại; nhắc công bố khi có giới hạn lượt hay ngân sách. Không cản: đặt nhầm giá thì phải dừng được ngay |
+| Luật Thương mại 36/2005/QH11 Điều 97 [G] | Công khai tên, địa chỉ, điện thoại thương nhân, địa bàn, thời gian, điều kiện | Chưa khai đủ thì không bật được; `GET /promotions/public/programs` trả đủ |
+| Luật TMĐT 122/2025/QH15 Điều 12 (01/7/2026) [G] | Trước khi đặt phải hiện khuyến mại | `orders` trả từng khoản kèm giải thích trong bản xem trước |
+| Luật Cạnh tranh Điều 45 khoản 6 điểm c, bản từ 01/7/2027 [G] | Số lượng còn lại, giờ đếm ngược phải đúng sự thật | `uses_left` là số thật, cũ nhất 30 giây |
+| NĐ 98/2020/NĐ-CP Điều 33; NĐ 444/2026/NĐ-CP Điều 30 (01/02/2027) [G] | Mức phạt | Vượt hạn mức mặc định chặn; đổi sang cảnh báo là cài đặt của máy chủ, cửa hàng không tự đổi được. Chế độ cảnh báo không nói gì về quà khai giá vốn: giá trị của nó là lời cửa hàng khai |
+
+Cách hiểu đã chọn, vì văn bản không nói thẳng:
+
+- **Mã giảm giá, giảm trên cả đơn, giá theo số lượng** là "bán với giá thấp hơn": phân bổ xuống dòng rồi so từng dòng.
+- **Miễn, giảm phí giao** là tặng dịch vụ kèm mua hàng: không quá 50% giá hàng được khuyến mại, cộng với quà khác.
+- **Thuốc không kê đơn** cũng chặn: Điều 5 đã bỏ nhưng nghị định xử phạt vẫn phạt.
+- "Giá ngay trước khuyến mại" là giá LÂU DÀI mà chính người mua này phải trả ở nơi bán đó nếu không có giá tạm thời nào (`catalog::api::ListPrice::regular_minor`), hay giá đã thu thật trước đợt nếu cao hơn. Không lấy giá gạch: nó để hiện, và vắng mặt trong nhiều trường hợp.
+- **Giảm giá cùng với quà:** hai hạn mức riêng, và tặng trước hay giảm trước cũng ra một số. Tiền còn lại của cả bộ không bao giờ dưới nửa giá của những món phải trả tiền.
+- **Giảm một phần phí giao** vẫn là quà như miễn hẳn, dù "giảm 90% cho món B" thì là giảm giá: phí giao là khoản đi kèm việc mua hàng, giảm một phần không thể bị coi nặng hơn miễn hẳn.
+
+Giới hạn (cửa hàng phải tự lo): bia từ 15 độ bị cấm như rượu, và vé xổ số bị cấm, mà `catalog` không có nhóm riêng cho chúng; hàng Nhà nước định giá có giá sàn, giá tối thiểu (NĐ 81 Điều 10 khoản 2, 3). Với những hàng này: đừng đưa vào chương trình, hay khai vào `exclude`; `exclude` tính cả món nằm trong combo.
+Rượu không tính vào điều kiện nào, nhưng phí giao là của cả đơn: đơn có rượu mà hàng khác đủ điều kiện thì phí giao vẫn được giảm.
+
+**Tra lại:** 06/01/2027 (hết chương trình quốc gia; thêm đợt mới vào gói khi Bộ Công Thương công bố), 01/02/2027 (NĐ 444), 01/3/2027 (ngày lễ mới 27/7, 24/11), 01/7/2027 (Luật Cạnh tranh sửa đổi), và mỗi khi Thủ tướng công bố lịch nghỉ Tết, Quốc khánh. Gói không có đợt nào cho một ngày thì hạn mức là 50%: quên cập nhật thì chặt hơn, không bao giờ lỏng hơn.
+
+### Tách, gộp khách, giao diện cần có
+
+- Chương trình đi theo nút của nó cùng mã, lượt, công tắc. Đơn của nhánh dùng chương trình ở nút TRÊN: đơn đi, lượt ở lại. Đơn giữ khoản giảm; huỷ đơn ở khách mới thì chương trình ở khách cũ vẫn đếm lượt đó (đếm dư, không bao giờ cho dư), gộp về thì tự khớp.
+- Mức giảm tối đa, số mã, thương nhân của các nút trên được chép xuống nút gốc mới (`binding_below`): tách không gỡ giới hạn nào, nút gần nhất vẫn thắng. Gộp vào khách khác thì nút trên ở đó nói thay; chỗ nào các nút đó không đặt gì thì giữ giá trị cũ thành cài đặt của nhánh.
+- Người đòi xoá dữ liệu theo hồ sơ khách thì sổ bỏ cả ID hồ sơ lẫn ID tài khoản khỏi các đơn của họ, như `orders`. Khi `orders` bỏ tên một đơn (hết hạn giữ, hay tài khoản bị xoá đúng lúc đang đặt) thì lượt khớp hằng tuần bỏ theo.
+- Hồ sơ khách gộp hay xoá ở một bên trong lúc tách, hay lúc module đang tắt: gộp về, bật lại, và mỗi Chủ nhật, sổ khớp lại theo `orders` và `customers`. Hồ sơ không tìm thấy thì để nguyên ID, vì có thể nó ở khách khác; bỏ ID là cho người đó thêm một lượt.
+- Bản chép cài đặt nhận ID mới ngay sau khi tách xong, để hai nhánh của một khách ở chung một database được. Tách nhánh thứ hai vào cùng database mà kế hoạch báo `taken` ở `promotions_settings` thì chờ vài phút cho việc nền của khách tách trước chạy xong.
+- Dời một nút sang nút trên khác: thứ tự giữa các cài đặt được đánh lại trong ngày. Dời rồi TÁCH ngay trong ngày đó thì xem lại mức giảm tối đa ở khách mới.
+- Lần đặt đang dở đúng lúc tách mà không thành, dùng chương trình ở nút trên: lượt ở khách cũ chỉ được trả khi gộp về. Nâng giới hạn lên một nếu cần.
+- Trang phải có: `/promotions/programs` (nhận `org_id`), màn `promotions.programs`. Trang bật chương trình phải hiện kết quả `GET /promotions/programs/{id}/check` kèm căn cứ.
+- Website phải hiện với mỗi khuyến mại công khai: tên, địa chỉ, điện thoại người bán, địa bàn, thời gian, điều kiện, mức giảm hay quà; và số lượt còn lại đúng như `uses_left` nếu có hiện. Trang hàng lấy giá từ `GET /promotions/public/prices`; giỏ hàng luôn lấy từ `orders`.
+- Người vận hành: khai thương nhân ở nút gốc trước khi dùng; cập nhật bản phát hành khi gói luật đổi; `APP_PROMOTIONS_LAW_PACK=none` chỉ cho máy chủ không bán gì ở Việt Nam.
+
+### Giới hạn
+
+- Báo cáo của một chương trình ở nút trên, sau khi một nhánh đã tách: tiền đã giảm vẫn gồm đơn của nhánh đó, doanh thu thì không, vì đơn đã đi.
+- Mã giảm phí giao còn ít ngân sách: chưa chọn cách giao thì chưa nói là không dùng được, vì với phí nhỏ hơn nó vẫn dùng được. Mã như vậy cũng tốn thêm vài câu hỏi database so với mã không có; dò theo cách đó bị trần 20 mã chặn. Lúc đặt hàng, gõ nó cạnh một mã đã thua khoản khác thì lỗi nói về mã đã thua.
+- **Hạ giá lâu dài trong lúc chương trình đang chạy:** luật đo từ giá ngay trước thời gian khuyến mại, module đo từ giá lâu dài hiện giờ. Giảm 50% lúc giá 200.000 rồi hạ giá còn 120.000 thì người mua trả 60.000, quá hạn mức. Muốn hạ giá lâu dài thì dừng chương trình trước.
+- Tài khoản bị xoá ở khách mới trong lúc tách mà chưa từng có hồ sơ khách: ID của nó còn ở lượt dùng nằm bên khách cũ. Hồ sơ khách bị cửa hàng xoá (không phải người đó đòi xoá dữ liệu) trong lúc module tắt: ID còn ở lượt dùng như còn ở đơn, không dẫn tới đâu.
+- Nhóm khách của chương trình (`group_ids`) không được kiểm là có thật: nhóm không còn thì không ai được dùng.
+- Giá chưa gồm thuế (bảng giá sỉ) thì `POST /promotions/evaluate` bỏ qua dòng đó; đơn thật vẫn tính đúng vì `orders` cộng thuế trước.
 
 ## Module `shipping`
 

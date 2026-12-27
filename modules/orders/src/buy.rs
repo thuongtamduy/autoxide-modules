@@ -7,6 +7,7 @@ use autoxide_kernel::tenancy::TenantContext;
 use modules_common::{caller::own_session, scope};
 use uuid::Uuid;
 
+use crate::api::{Guesser, Typist};
 use crate::cart::{Buyer, Owner};
 use crate::checkout::{Placed, Ticket};
 use crate::entity::channel;
@@ -74,6 +75,7 @@ impl OrderService {
         place: &Place,
         owner: Option<&Owner>,
         choices: &Choices,
+        guesser: Guesser<'_>,
     ) -> Result<Purchase, Error> {
         let (_, lines) = self.cart_lines(tenant, place, owner).await?;
         let wanted: Vec<(Uuid, i64)> =
@@ -88,6 +90,7 @@ impl OrderService {
             by_hand: None,
             in_person: false,
             locale,
+            guesser,
             preview,
         };
         self.purchase(tenant, order).await
@@ -101,6 +104,7 @@ impl OrderService {
         place: &Place,
         owner: Option<&Owner>,
         input: &Checkout,
+        guesser: Guesser<'_>,
     ) -> Result<Placed, Error> {
         let key = checked_key("checkout_key", &input.key)?;
         let owner = owner.ok_or_else(cart_empty)?;
@@ -141,6 +145,7 @@ impl OrderService {
                 by_hand: None,
                 in_person: false,
                 locale,
+                guesser,
                 preview,
             };
             let purchase = self.purchase(tenant, order).await?;
@@ -184,7 +189,7 @@ impl OrderService {
                 if !known {
                     return Err(no_such_customer());
                 }
-                Buyer { customer: Some(customer) }
+                Buyer { user_id: customer.user_id, customer: Some(customer) }
             }
         };
         let units = (org != scope::root(tenant)).then_some(scope::chain(&read, tenant, org).await?);
@@ -193,7 +198,7 @@ impl OrderService {
         let ticket = Ticket {
             org_id: org,
             channel: channel::STAFF,
-            user_id: buyer.customer.as_ref().and_then(|customer| customer.user_id),
+            user_id: buyer.user_id,
             customer_id: buyer.customer.as_ref().map(|customer| customer.id),
             cart_id: None,
             space: format!("staff:{org}"),
@@ -203,6 +208,8 @@ impl OrderService {
         };
         let who = Who::staff(principal);
         let in_person = modules_common::caller::own_session(principal).is_some();
+        let typist = Typist::of(principal);
+        let guesser = typist.guesser(None);
         let make = move || async move {
             let choices = &input.choices;
             let order = Order {
@@ -213,6 +220,7 @@ impl OrderService {
                 by_hand: Some(&input.by_hand),
                 in_person,
                 locale: choices.locale.as_deref(),
+                guesser,
                 preview: false,
             };
             let purchase = self.purchase(tenant, order).await?;

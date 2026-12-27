@@ -328,6 +328,7 @@ impl Catalog for Reader {
                 currency: query.currency,
                 amount_minor: charged.offer.amount_minor,
                 compare_at_minor: charged.compare_at_minor,
+                regular_minor: charged.regular_minor,
                 tax_included: charged.offer.tax_included,
                 price_list_id: charged.offer.price_list_id,
                 ends_at: charged.offer.until.filter(|_| charged.offer.temporary),
@@ -451,6 +452,7 @@ impl Catalog for Reader {
                 responsible_name: label(RESPONSIBLE_NAME),
                 responsible_address: label(RESPONSIBLE_ADDRESS),
                 prohibited_from: shown.prohibited_from,
+                groups: shown.groups.iter().cloned().collect(),
             })
         });
         Ok(infos.collect())

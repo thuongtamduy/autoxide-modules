@@ -211,7 +211,7 @@ where
         }
     }
     let units: BTreeSet<Uuid> = chains.values().flatten().copied().collect();
-    let of_groups = if shop.law && !categories.is_empty() {
+    let of_groups = if !categories.is_empty() {
         let find = db.find::<CategoryGroup>();
         let find = find.filter(CategoryGroup::CATEGORY_ID.is_in(categories.iter().copied()));
         find.filter(CategoryGroup::ORG_ID.is_in(units.iter().copied())).all().await?
@@ -248,11 +248,16 @@ where
             exemption: None,
             documents: Vec::new(),
         };
+        let mine = of_groups
+            .iter()
+            .filter(|row| above.contains(&row.category_id) && chain.contains(&row.org_id));
+        let mine = mine.map(|row| row.group_code.as_str());
         if shop.law {
-            let mine = of_groups
-                .iter()
-                .filter(|row| above.contains(&row.category_id) && chain.contains(&row.org_id));
-            of_law(subject, mine.map(|row| row.group_code.as_str()), &mut conditions)?;
+            of_law(subject, mine, &mut conditions)?;
+        } else {
+            // Gói luật tắt thì không đòi gì, nhưng hàng thuộc nhóm nào vẫn là sự thật: `promotions` theo gói riêng của nó và phải biết đâu là rượu.
+            let groups = pack::law()?.with_included(mine);
+            conditions.groups.extend(groups.into_iter().map(|group| group.code.clone()));
         }
         for rule in rules.iter().filter(|rule| chain.contains(&rule.org_id)) {
             if rule.category_id.is_none_or(|category| above.contains(&category)) {

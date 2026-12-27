@@ -15,6 +15,7 @@ mod life;
 mod moderation;
 mod money;
 mod notices;
+mod offers;
 mod other_buyers;
 mod other_tenants;
 mod other_units;
@@ -495,7 +496,9 @@ async fn audit_tenant(app: &TestApp, tenant: &TenantContext) -> usize {
         let sum = |pick: fn(&Line) -> i64| lines.iter().map(pick).sum::<i64>();
         let goods = lines.iter().filter(|line| line.kind != line_kind::SHIPPING);
         assert_eq!(goods.map(|line| line.amount_minor).sum::<i64>(), order.goods_minor, "{place}");
-        assert_eq!(sum(|line| line.discount_minor), order.discount_minor, "{place}");
+        let goods = lines.iter().filter(|line| line.kind != line_kind::SHIPPING);
+        let off = goods.map(|line| line.discount_minor).sum::<i64>();
+        assert_eq!(off, order.discount_minor, "{place}");
         assert_eq!(sum(|line| line.net_minor), order.net_minor, "{place}");
         assert_eq!(sum(|line| line.tax_minor), order.tax_minor, "{place}");
         assert_eq!(sum(|line| line.total_minor), order.total_minor, "{place}");
@@ -507,8 +510,14 @@ async fn audit_tenant(app: &TestApp, tenant: &TenantContext) -> usize {
         assert!(order.total_minor <= order.agreed_minor, "{place}");
         let find = read.find::<OrderDiscount>().filter(OrderDiscount::ORDER_ID.eq(order.id));
         let discounts = find.all().await.unwrap();
-        let taken = discounts.iter().map(|one| one.amount_minor).sum::<i64>();
-        assert_eq!(taken, order.discount_minor, "{place}\n{discounts:#?}");
+        let taken = |on_shipping: bool| {
+            let own = discounts.iter().filter(|one| one.on_shipping == on_shipping);
+            own.map(|one| one.amount_minor).sum::<i64>()
+        };
+        assert_eq!(taken(false), order.discount_minor, "{place}\n{discounts:#?}");
+        let fee = parts.iter().filter(|part| part.kind == line_kind::SHIPPING);
+        let fee = fee.map(|part| part.discount_minor).sum::<i64>();
+        assert_eq!(taken(true), fee, "{place}\n{discounts:#?}");
 
         let find = read.find::<Payment>().filter(Payment::ORDER_ID.eq(order.id));
         let payments = find.all().await.unwrap();

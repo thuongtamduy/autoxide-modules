@@ -159,7 +159,7 @@ pub(crate) struct OrderAmountsResponse {
     /// Goods before discounts, tax included.
     goods_minor: i64,
     discount_minor: i64,
-    /// Delivery fee, tax included.
+    /// Delivery fee after its discounts, tax included.
     shipping_minor: i64,
     net_minor: i64,
     tax_minor: i64,
@@ -218,9 +218,16 @@ fn amounts(view: &OrderView) -> Result<OrderAmountsResponse, Error> {
 pub(crate) struct OrderDiscountResponse {
     /// `manual` (given by staff) or `offer` (a promotion).
     source: String,
+    /// What the buyer typed. Only the buyer sees it: a cancelled order gives the code back, and then anyone who knows it can use it.
     code: Option<String>,
+    /// A code was typed for it.
+    with_code: bool,
     label: String,
     amount_minor: i64,
+    /// `true`: it lowered the delivery fee and is already off `shipping_minor`. `false`: it is part of `discount_minor`.
+    on_shipping: bool,
+    /// How it was worked out when the order was placed.
+    explanation: Option<String>,
 }
 
 impl From<&OrderDiscount> for OrderDiscountResponse {
@@ -228,10 +235,18 @@ impl From<&OrderDiscount> for OrderDiscountResponse {
         OrderDiscountResponse {
             source: row.source.clone(),
             code: row.code.clone(),
+            with_code: row.code.is_some(),
             label: row.label.clone(),
             amount_minor: row.amount_minor,
+            on_shipping: row.on_shipping,
+            explanation: row.explanation.clone(),
         }
     }
+}
+
+/// Cho nhân viên: đọc được đơn không có nghĩa là được đọc mã, mà mã của đơn đã huỷ lại dùng được.
+fn without_code(row: &OrderDiscount) -> OrderDiscountResponse {
+    OrderDiscountResponse { code: None, ..row.into() }
 }
 
 /// Where an order is delivered.
@@ -607,7 +622,7 @@ pub(crate) fn staff_view(view: OrderView) -> Result<FullOrderResponse, Error> {
         shipping: shipping.map(Into::into),
         shipping_method: order.shipping_method,
         pickup: order.pickup,
-        discounts: view.discounts.iter().map(Into::into).collect(),
+        discounts: view.discounts.iter().map(without_code).collect(),
         amounts,
         payment_method: order.payment_method,
         payments: view.payments.iter().map(Into::into).collect(),

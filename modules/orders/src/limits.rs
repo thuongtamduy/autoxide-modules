@@ -10,6 +10,8 @@ use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::throttle::{Outcome, Throttle, address_key};
 use modules_common::caller::own_session;
 
+use crate::api::Typist;
+
 const HOUR: Duration = Duration::from_secs(3600);
 
 /// Việc bị đếm, mỗi việc một trần theo giờ.
@@ -21,6 +23,22 @@ pub(crate) enum Limited {
     Lookup,
     /// Giỏ mới của khách vãng lai.
     NewCart,
+}
+
+/// Ai đang gọi, thành khoá đếm; `true`: máy chủ của website gọi hộ mọi người mua bằng API key.
+fn caller(name: &str, principal: Option<&Principal>, client: &ClientInfo) -> (String, bool) {
+    match (principal.and_then(own_session), principal, client.ip) {
+        (Some(user), _, _) => (format!("{name}:user:{user}"), false),
+        (None, Some(server), _) => (format!("{name}:key:{}", server.user_id()), true),
+        (None, None, Some(ip)) => (address_key(name, ip), false),
+        // Không biết địa chỉ (request không qua socket): chung một khoá, chặn nhầm còn hơn bỏ giới hạn.
+        (None, None, None) => (format!("{name}:unknown"), false),
+    }
+}
+
+/// Ai đang gõ mã giảm giá ở website: tài khoản, API key, hay địa chỉ mạng.
+pub(crate) fn typist(principal: Option<&Principal>, client: &ClientInfo) -> Typist {
+    principal.map_or_else(|| Typist::stranger(caller("codes", None, client).0), Typist::of)
 }
 
 pub(crate) struct Limits {
@@ -52,15 +70,9 @@ impl Limits {
             Limited::Lookup => (&self.lookup, "lookup"),
             Limited::NewCart => (&self.new_cart, "cart"),
         };
-        let person = principal.and_then(own_session);
-        let (throttle, key) = match (person, principal, client.ip) {
-            (Some(user), _, _) => (throttle, format!("{name}:user:{user}")),
-            // Máy chủ của website gọi hộ mọi người mua bằng API key: một trần riêng, rộng hơn.
-            (None, Some(server), _) => (&self.server, format!("{name}:key:{}", server.user_id())),
-            (None, None, Some(ip)) => (throttle, address_key(name, ip)),
-            // Không biết địa chỉ (request không qua socket): chung một khoá, chặn nhầm còn hơn bỏ giới hạn.
-            (None, None, None) => (throttle, format!("{name}:unknown")),
-        };
+        // Máy chủ của website: một trần riêng, rộng hơn.
+        let (key, many) = caller(name, principal, client);
+        let throttle = if many { &self.server } else { throttle };
         match throttle.hit(tenant, &key).await? {
             Outcome::Allowed => Ok(()),
             Outcome::Limited { retry_after } => Err(Error::too_many_requests(

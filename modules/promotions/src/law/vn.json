@@ -1,0 +1,55 @@
+{
+  "reviewed": "2026-12-26",
+  "sources": [
+    {"code": "tt-39-2025", "title": "Thông tư 39/2025/TT-BCT", "url": "https://congbaocdn.chinhphu.vn/CongBaoCP/VanBan/2025/6/45278/57143-1-2025855-85639-2025-tt-bct.pdf"},
+    {"code": "nd-81-2018", "title": "Nghị định 81/2018/NĐ-CP (văn bản hợp nhất 55/VBHN-BCT, đã gồm Nghị định 239/2026/NĐ-CP)", "url": "https://congbaocdn.chinhphu.vn/180507251028987904/2026/7/7/469977-1783416643_v1_1783417913_signed.pdf"},
+    {"code": "luat-thuong-mai", "title": "Luật Thương mại 36/2005/QH11 (văn bản hợp nhất 113/VBHN-VPQH)", "url": "https://congbaocdn.chinhphu.vn/CongBaoCP/VanBan/2025/8/46050/58677-1-20251293-1294113-vbhn-vpqh.pdf"},
+    {"code": "qd-2210", "title": "Quyết định 2210/QĐ-BCT ngày 10/9/2026", "url": "https://moit.gov.vn/upload/2005517/20260911/1_QD-BCT_2026_2210_896f1.pdf"},
+    {"code": "luat-lao-dong", "title": "Bộ luật Lao động 45/2019/QH14 (văn bản hợp nhất 221/2026/VBHN-LQ-VPQH)", "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/221-vbhn-vpqh.signed.pdf"}
+  ],
+  "caps": [
+    {"code": "price_cut", "form": "price_cut", "share": "50", "from": "2025-07-01", "to": null, "source": "tt-39-2025", "article": "Điều 4 khoản 1",
+     "names": {"vi": "Giảm giá không quá 50% giá ngay trước thời gian khuyến mại", "en": "A price may be cut by at most 50% of the price just before the promotion"}},
+    {"code": "gift", "form": "gift", "share": "50", "from": "2025-07-01", "to": null, "source": "tt-39-2025", "article": "Điều 3 khoản 1, 2",
+     "names": {"vi": "Giá trị hàng, dịch vụ tặng kèm không quá 50% giá hàng được khuyến mại", "en": "What is given with a purchase may be worth at most 50% of the goods bought"}}
+  ],
+  "exemptions": [
+    {"code": "concentrated_period", "forms": ["price_cut", "gift"], "share": "100", "within_periods": true, "needs_reference": false, "from": "2025-07-01", "to": null, "source": "tt-39-2025", "article": "Điều 3 khoản 4, khoản 5; Điều 4 khoản 2",
+     "names": {"vi": "Khuyến mại tập trung: chỉ trong các đợt có tên trong gói luật (lễ, tết, chương trình quốc gia)", "en": "Concentrated promotion: only on the days of the periods the law pack lists (public holidays, Tet, national programme)"}},
+    {"code": "official_program", "forms": ["price_cut", "gift"], "share": "100", "within_periods": false, "needs_reference": true, "from": "2025-07-01", "to": null, "source": "tt-39-2025", "article": "Điều 3 khoản 5 điểm a; Điều 4 khoản 2",
+     "names": {"vi": "Chương trình khuyến mại tập trung theo quyết định của cơ quan trung ương hay cấp tỉnh; ghi số quyết định", "en": "Concentrated promotion decided by a central or provincial authority; give the number of the decision"}},
+    {"code": "fresh_food", "forms": ["price_cut"], "share": null, "within_periods": false, "needs_reference": false, "from": "2025-07-01", "to": null, "source": "tt-39-2025", "article": "Điều 4 khoản 3 điểm b",
+     "names": {"vi": "Mọi hàng của chương trình là thực phẩm tươi sống", "en": "Everything in the promotion is fresh food"}},
+    {"code": "price_stabilisation", "forms": ["price_cut"], "share": null, "within_periods": false, "needs_reference": true, "from": "2025-07-01", "to": null, "source": "tt-39-2025", "article": "Điều 4 khoản 3 điểm a",
+     "names": {"vi": "Thực hiện chính sách bình ổn giá của Nhà nước; ghi văn bản", "en": "Carries out a price stabilisation policy of the State; give the document"}},
+    {"code": "closing_down", "forms": ["price_cut"], "share": null, "within_periods": false, "needs_reference": true, "from": "2025-07-01", "to": null, "source": "tt-39-2025", "article": "Điều 4 khoản 3 điểm c",
+     "names": {"vi": "Doanh nghiệp phá sản, giải thể, đổi địa điểm hay đổi ngành nghề; ghi văn bản", "en": "The business goes bankrupt, dissolves, or changes its place or line of business; give the document"}},
+    {"code": "gift_at_cost", "forms": ["gift"], "share": null, "within_periods": false, "needs_reference": true, "from": "2025-07-01", "to": null, "source": "tt-39-2025", "article": "Điều 3 khoản 3",
+     "names": {"vi": "Giá mua vào (hay giá thành, giá nhập khẩu) của món tặng không quá 50% giá bán hàng phải mua; ghi chứng từ", "en": "The gift cost the shop (bought, made or imported) at most 50% of the price of the goods to buy; give the proof"}}
+  ],
+  "periods": [
+    {"from": "2026-12-01", "to": "2027-01-05", "source": "qd-2210", "article": "Điều 1", "names": {"vi": "Chương trình khuyến mại tập trung quốc gia lần 2 năm 2026", "en": "Second national concentrated promotion of 2026"}},
+    {"from": "2027-01-07", "to": "2027-02-05", "source": "tt-39-2025", "article": "Điều 3 khoản 5 điểm b", "names": {"vi": "30 ngày ngay trước Tết Đinh Mùi", "en": "The 30 days before Tet 2027"}},
+    {"from": "2027-04-16", "to": "2027-04-16", "source": "luat-lao-dong", "article": "Điều 112 khoản 1", "names": {"vi": "Giỗ Tổ Hùng Vương 2027", "en": "Hung Kings' day 2027"}},
+    {"from": "2027-04-30", "to": "2027-05-01", "source": "luat-lao-dong", "article": "Điều 112 khoản 1", "names": {"vi": "Ngày Chiến thắng 30/4 và Quốc tế lao động 01/5 năm 2027", "en": "Victory Day and Labour Day 2027"}},
+    {"from": "2027-07-27", "to": "2027-07-27", "source": "luat-lao-dong", "article": "Điều 112 khoản 1 (bản từ 01/3/2027)", "names": {"vi": "Ngày Thương binh - Liệt sĩ 27/7/2027", "en": "War Invalids and Martyrs Day 2027"}},
+    {"from": "2027-09-02", "to": "2027-09-02", "source": "luat-lao-dong", "article": "Điều 112 khoản 1", "names": {"vi": "Quốc khánh 2027 (ngày nghỉ liền kề thêm khi có thông báo)", "en": "National Day 2027 (the second day is added once announced)"}},
+    {"from": "2027-11-24", "to": "2027-11-24", "source": "luat-lao-dong", "article": "Điều 112 khoản 1 (bản từ 01/3/2027)", "names": {"vi": "Ngày Văn hoá Việt Nam 24/11/2027", "en": "Vietnam Culture Day 2027"}}
+  ],
+  "procedures": [
+    {"forms": ["price_cut", "gift"], "needs_notice": false, "from": "2026-06-26", "to": null, "source": "nd-81-2018", "article": "Điều 17 khoản 2 điểm a; Điều 21 khoản 2",
+     "names": {"vi": "Giảm giá, tặng hàng kèm mua, phiếu mua hàng: không phải thông báo, đăng ký hay báo cáo", "en": "Price cuts, gifts with a purchase and vouchers need no notice, registration or report"}}
+  ],
+  "banned": [
+    {"code": "alcohol", "groups": ["label-07"], "from": "2018-07-15", "to": null, "source": "nd-81-2018", "article": "Điều 5 khoản 1", "names": {"vi": "Rượu, mọi độ cồn", "en": "Alcohol of any strength"}},
+    {"code": "tobacco", "groups": ["label-08", "nicotine-pouch-shisha", "e-cigarette-parts", "tobacco-materials", "tobacco-imitations", "banned-e-cigarettes"], "from": "2018-07-15", "to": null, "source": "nd-81-2018", "article": "Điều 5 khoản 1", "names": {"vi": "Thuốc lá và hàng liên quan", "en": "Tobacco and what goes with it"}},
+    {"code": "breast_milk_substitute", "groups": ["breast-milk-substitute"], "from": "2018-07-15", "to": null, "source": "nd-81-2018", "article": "Điều 5 khoản 1", "names": {"vi": "Sữa thay thế sữa mẹ", "en": "Breast-milk substitutes"}},
+    {"code": "medicine", "groups": ["label-12", "medicine-otc", "medicine-prescription", "medicine-controlled", "medicine-restricted", "vaccine"], "from": "2018-07-15", "to": null, "source": "nd-81-2018", "article": "Điều 5 khoản 1", "names": {"vi": "Thuốc. Thuốc không kê đơn cũng chặn: Điều 5 đã bỏ nhưng nghị định xử phạt vẫn phạt", "en": "Medicines. Those without prescription too: Article 5 no longer bans them, but the decree on fines still does"}},
+    {"code": "prohibited_goods", "groups": ["banned-narcotics", "banned-chemicals", "banned-wildlife", "banned-human-parts", "banned-firecrackers", "banned-national-treasures", "banned-n2o"], "from": "2006-01-01", "to": null, "source": "luat-thuong-mai", "article": "Điều 100 khoản 1, 2", "names": {"vi": "Hàng cấm kinh doanh", "en": "Goods that may not be traded"}}
+  ],
+  "duties": {
+    "disclosure": {"source": "luat-thuong-mai", "article": "Điều 97", "names": {"vi": "Phải công khai tên, địa chỉ, số điện thoại của thương nhân và địa bàn khuyến mại", "en": "The name, address and phone number of the seller and the area of the promotion must be made public"}},
+    "limits": {"source": "nd-81-2018", "article": "Điều 22 khoản 2", "names": {"vi": "Giới hạn lượt hay ngân sách chỉ dừng được chương trình sớm khi đã công bố: hãy cho hiện công khai hay ghi vào thể lệ", "en": "A limit on uses or money may end a promotion early only when it was announced: list the promotion or write it into the terms"}},
+    "early_stop": {"source": "nd-81-2018", "article": "Điều 22", "names": {"vi": "Không được dừng trước thời hạn đã công bố, trừ bất khả kháng, hết số lượng đã công bố, hay cơ quan nhà nước yêu cầu", "en": "A promotion may not stop before the announced end, except for force majeure, an announced quantity that ran out, or an order of the authorities"}}
+  }
+}

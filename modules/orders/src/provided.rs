@@ -71,6 +71,7 @@ fn info(order: Order, parts: Vec<Part>) -> Result<OrderInfo, Error> {
         number: order.number.unwrap_or_default(),
         org_id: order.org_id,
         customer_id: order.customer_id,
+        user_id: order.user_id,
         status: order.status,
         payment_status: order.payment_status,
         delivery_status: order.delivery_status,

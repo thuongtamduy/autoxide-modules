@@ -43,11 +43,23 @@ pub(crate) struct DraftLine {
     pub parts: Vec<Draft>,
 }
 
-/// Một khoản giảm giá và những dòng nó trừ vào; `None`: mọi dòng hàng. Không bao giờ trừ vào phí giao.
+/// Một khoản giảm giá và thứ nó trừ vào.
 #[derive(Debug, Clone)]
-pub(crate) struct Cut {
-    pub discount: Discount,
-    pub lines: Option<Vec<usize>>,
+pub(crate) enum Cut {
+    /// Tính trên tổng các dòng hàng này (`None`: mọi dòng hàng) rồi chia xuống chúng. Không bao giờ trừ vào phí giao.
+    Goods {
+        discount: Discount,
+        lines: Option<Vec<usize>>,
+    },
+    /// Đúng chừng này của từng dòng, bên giảm giá đã chia sẵn; combo thì chia tiếp cho các món theo số tiền.
+    Lines(Vec<(usize, i64)>),
+    Shipping(Discount),
+}
+
+impl Cut {
+    pub(crate) fn on_goods(discount: Discount) -> Cut {
+        Cut::Goods { discount, lines: None }
+    }
 }
 
 /// Kết quả của một phần.
@@ -195,18 +207,36 @@ pub(crate) fn total(
     for line in lines {
         starts.push(starts.last().copied().unwrap_or_default() + line.parts.len());
     }
-    let on_goods: Vec<Discount> = cuts
-        .iter()
-        .map(|cut| match &cut.lines {
-            Some(chosen) => {
-                let spans =
-                    chosen.iter().filter_map(|at| Some(*starts.get(*at)?..*starts.get(at + 1)?));
-                cut.discount.clone().on_lines(spans.flatten())
+    let span = |at: usize| Some(*starts.get(at)?..*starts.get(at + 1)?);
+    // Khoản giảm đã chia sẵn theo dòng thành mỗi dòng một phép trừ; `owners` nhớ phép nào của khoản nào để cộng lại.
+    let (mut owners, mut discounts) = (Vec::new(), Vec::new());
+    for (owner, cut) in cuts.iter().enumerate() {
+        let before = discounts.len();
+        match cut {
+            Cut::Goods { discount, lines: None } => {
+                discounts.push(discount.clone().on_lines(0..goods));
             }
-            None => cut.discount.clone().on_lines(0..goods),
-        })
-        .collect();
-    let answer = policy.total(&given, &on_goods).map_err(unexpected)?;
+            Cut::Goods { discount, lines: Some(chosen) } => {
+                let spans = chosen.iter().filter_map(|at| span(*at));
+                discounts.push(discount.clone().on_lines(spans.flatten()));
+            }
+            Cut::Lines(amounts) => {
+                for (at, minor) in amounts {
+                    let off = Discount::amount(Money::new(*minor, currency)).map_err(unexpected)?;
+                    discounts.push(off.on_lines(span(*at).into_iter().flatten()));
+                }
+            }
+            Cut::Shipping(discount) => {
+                discounts.push(discount.clone().on_lines(goods..known.len()));
+            }
+        }
+        owners.resize(owners.len() + discounts.len() - before, owner);
+    }
+    let answer = policy.total(&given, &discounts).map_err(unexpected)?;
+    let mut taken = vec![0; cuts.len()];
+    for (owner, off) in owners.into_iter().zip(&answer.discounts) {
+        taken[owner] = add(currency, [taken[owner], off.minor()])?;
+    }
     let mut parts = Vec::with_capacity(given.len());
     for ((line, amount), known) in answer.lines.iter().zip(&amounts).zip(&known) {
         parts.push(PartTotal::new(*amount, line.taxed, *known)?);
@@ -222,7 +252,7 @@ pub(crate) fn total(
         lines: lines.iter().map(|line| parts.by_ref().take(line.parts.len()).collect()).collect(),
         shipping_minor: fee.as_ref().map_or(0, |fee| fee.total_minor),
         shipping: fee,
-        discounts: answer.discounts.iter().map(|one| one.minor()).collect(),
+        discounts: taken,
         goods_minor: sums.amount_minor,
         discount_minor: sums.discount_minor,
         net_minor: all.net_minor,

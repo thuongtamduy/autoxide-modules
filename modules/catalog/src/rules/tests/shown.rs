@@ -72,6 +72,37 @@ async fn dieu_kien_cho_don_hang_va_combo() {
     .unwrap();
 }
 
+/// Nhóm hàng theo gói luật, kể cả nhóm được gồm; combo mang nhóm của mọi món. Module khác (khuyến mại) dựa vào đây.
+#[tokio::test]
+async fn nhom_hang_cho_module_khac() {
+    TestDatabase::run(async |test| {
+        let world = World::new(test).await;
+        let app = &world.app;
+        let other = world.grouped("Khác", &["label-other"]).await;
+        let drinks = world.grouped("Bia", &["beer"]).await;
+        let (beer, cup) =
+            (world.draft("Bia lon", &[&drinks]).await, world.draft("Cốc", &[&other]).await);
+        let mut body = simple("Bộ bia cốc", "BIACOC");
+        body["kind"] = json!("bundle");
+        let set = ok(app, "POST", "/products", Some(body)).await;
+        let slot =
+            format!("/products/{}/variants/{}/components", id(&set), id(&set["variants"][0]));
+        let part =
+            |product: &Value| json!({"variant_id": product["variants"][0]["id"], "quantity": 1});
+        ok(app, "PUT", &slot, Some(json!({"components": [part(&beer), part(&cup)]}))).await;
+        let found = conditions(&world, &[&beer, &cup, &set]).await;
+        let of = |product: &Value| {
+            let row = &found[&id(&product["variants"][0]).parse::<Uuid>().unwrap()];
+            row.groups.iter().map(String::as_str).collect::<Vec<_>>()
+        };
+        assert_eq!(of(&cup), ["label-other"]);
+        assert_eq!(of(&beer), ["beer", "label-06"]);
+        assert_eq!(of(&set), ["beer", "label-06", "label-other"]);
+    })
+    .await
+    .unwrap();
+}
+
 /// Trang công khai hiện nội dung luật buộc công khai dù người bán đã ẩn thuộc tính; không hiện thuộc tính ẩn khác.
 #[tokio::test]
 async fn trang_cong_khai_khong_giau_duoc_noi_dung_nhan() {

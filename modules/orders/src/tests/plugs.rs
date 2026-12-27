@@ -9,8 +9,9 @@ use modules_money::Discount;
 
 use super::*;
 use crate::api::{
-    DiscountOffer, DiscountQuery, Discounts, Orders, PaymentRequest, PaymentStart, Payments,
-    RefundOutcome, RefundRequest, ShippingQuery, ShippingRate, ShippingRates,
+    AppliedDiscount, DiscountAnswer, DiscountOffer, DiscountQuery, DiscountUse, Discounts, Orders,
+    PaymentRequest, PaymentStart, Payments, RefundOutcome, RefundRequest, ShippingQuery,
+    ShippingRate, ShippingRates,
 };
 
 /// Cổng thanh toán giả: ghi lại mọi lệnh, trả lời theo cờ.
@@ -77,7 +78,7 @@ impl Discounts for FakeDiscounts {
         &self,
         _: &TenantContext,
         query: DiscountQuery<'_>,
-    ) -> Result<Vec<DiscountOffer>, Error> {
+    ) -> Result<DiscountAnswer, Error> {
         let mut offers = Vec::new();
         for code in query.codes {
             if code == "GIAM10K" {
@@ -88,14 +89,24 @@ impl Discounts for FakeDiscounts {
                 return Err(no_code());
             }
         }
-        Ok(offers)
+        Ok(DiscountAnswer::new(offers))
+    }
+
+    async fn shipping(
+        &self,
+        _: &TenantContext,
+        _: DiscountQuery<'_>,
+        _: &[AppliedDiscount],
+        _: i64,
+    ) -> Result<DiscountAnswer, Error> {
+        Ok(DiscountAnswer::default())
     }
 
     async fn take(
         &self,
         _: &TenantContext,
         order_id: Uuid,
-        _: DiscountQuery<'_>,
+        _: DiscountUse<'_>,
     ) -> Result<(), Error> {
         let (mut left, mut used) = (self.left.lock().unwrap(), self.used.lock().unwrap());
         if used.contains(&order_id) {
@@ -178,7 +189,7 @@ async fn phi_va_ma_giam_gia_cua_module_khac() {
         let amounts = &order["amounts"];
         assert_eq!((minor(amounts, "discount_minor"), minor(amounts, "shipping_minor")), (10_000, 14_000));
         assert_eq!(minor(amounts, "total_minor"), 220_000);
-        assert_eq!(order["discounts"], json!([{"source": "offer", "code": "GIAM10K", "label": "Giảm 10.000 đ", "amount_minor": 10_000}]));
+        assert_eq!(order["discounts"], json!([{"source": "offer", "code": "GIAM10K", "with_code": true, "label": "Giảm 10.000 đ", "amount_minor": 10_000, "on_shipping": false, "explanation": null}]));
         assert_eq!(*fakes.discounts.used.lock().unwrap(), [uuid(&id(&order))]);
         // Lần dùng thứ hai: mã đã hết.
         let cart = store.guest_cart(&[(&pan, 2)]).await;

@@ -91,6 +91,8 @@ pub(crate) struct Shown {
     pub exemption: Option<String>,
     /// Từ ngày này không được bán nữa, khi quy tắc đã định trước.
     pub prohibited_from: Option<Date>,
+    /// Mã nhóm hàng của gói luật, gồm cả nhóm được gồm; combo: của mọi món.
+    pub groups: BTreeSet<String>,
 }
 
 impl Shown {
@@ -103,6 +105,7 @@ impl Shown {
         let mut shown = Shown {
             allowed: !evaluate::problems(full, conditions, today).iter().any(Problem::at_once),
             exemption: conditions.exemption.clone(),
+            groups: conditions.groups.clone(),
             ..Shown::default()
         };
         let mut wanted: Vec<&String> = Vec::new();
@@ -173,6 +176,7 @@ impl Shown {
     /// Thêm điều kiện của một món mà combo có `quantity` cái.
     fn add_part(&mut self, part: &Shown, quantity: i64) {
         self.allowed &= part.allowed;
+        self.groups.extend(part.groups.iter().cloned());
         self.min_age = self.min_age.max(part.min_age);
         self.age_declaration |= part.age_declaration;
         self.no_cash |= part.no_cash;

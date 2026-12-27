@@ -108,6 +108,20 @@ chiếu với kho. Thêm cột dữ liệu cá nhân thì thêm vào `people.rs`
 | Tìm kiếm chung | Có (`find.rs`): số đơn gõ đủ; email, số điện thoại chỉ khi gõ trọn |
 | Số liệu tổng quan | Có (`find.rs`): đơn chờ trả lời, doanh số hôm nay và 7 ngày, theo đơn vị được xem |
 
+## `promotions`
+
+**Phép tính ở `engine/`** là hàm thuần: không database, không đồng hồ, mọi phép tính tiền gọi `modules-money`. Loại khuyến mại mới thì thêm ở đó cùng test số tính tay, và cho bộ sinh ngẫu nhiên của `tests/engine.rs` biết nó. **Số đếm lượt chỉ đổi ở `uses.rs`.** Luật ở `law/vn.json`, có ngày
+hiệu lực; không viết số vào code. Mã giảm giá không bao giờ vào event, log, câu lỗi, địa chỉ request. Test mới gọi `audit` ở cuối: nó đối chiếu số đếm, sổ lượt và khoản giảm trong từng đơn. Thêm cột dữ liệu cá nhân thì thêm vào `people.rs`. Thứ tự khoá ghi ở đầu `service.rs`.
+
+| Thứ | Ở module này |
+| --- | --- |
+| MCP | Có: mọi endpoint của nhân viên có tool cùng tên. Agent bật chương trình, bật tắt ở một nút, đổi mức giảm tối đa, thêm, sửa, bỏ, sinh mã thì chờ người duyệt; lời khai với pháp luật thì chỉ một người đang đăng nhập |
+| AI | Có (`moderation.rs`): tên và thể lệ hiện cho người mua, chỉ ra ngoài khi đang công khai. Tên nội bộ, ghi chú, mã, căn cứ pháp lý: không quét |
+| Thông báo | Có (`notice.rs`): sắp hết hạn; hết lượt hay gần hết ngân sách. Mỗi chương trình một lần cho mỗi việc |
+| Nhập / xuất file | Có, CSV qua khung của core: nhập mã; xuất mã, lượt dùng, chương trình (đủ số liệu cho hồ sơ), có bộ lọc. Nhập chương trình: không cần, phải qua phép kiểm luật trước khi bật |
+| Tìm kiếm chung | Có (`find.rs`): chương trình theo tên. Mã: cố ý không, vì chữ gõ ở đó vào nhật ký truy cập |
+| Số liệu tổng quan | Có (`find.rs`), 7 ngày qua, theo nút bán: số đơn dùng khuyến mại, tiền đã giảm, doanh thu các đơn đó |
+
 ## `shipping`
 
 **Trạng thái của kiện chỉ đổi qua `moves.rs`** (kiện đi trước, đơn theo) và `follow.rs` (đơn đi trước, kiện theo); đi được bước nào do hàm thuần `steps::judge` quyết. Không gọi `orders` hay hãng trong transaction: ghi ý định, gọi, ghi kết quả. Tiền thu hộ chỉ qua `cash.rs`, cột `problem` chỉ qua `problems.rs`. Mọi điều

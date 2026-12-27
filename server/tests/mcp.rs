@@ -12,7 +12,7 @@ use std::process::Command;
 use autoxide_testkit::TestDatabase;
 use serde_json::Value;
 
-const MODULES: [&str; 9] = [
+const MODULES: [&str; 10] = [
     "catalog",
     "content",
     "customers",
@@ -21,6 +21,7 @@ const MODULES: [&str; 9] = [
     "menus",
     "moderation",
     "orders",
+    "promotions",
     "shipping",
 ];
 

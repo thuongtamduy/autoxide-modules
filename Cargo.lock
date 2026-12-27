@@ -3714,6 +3714,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "promotions"
+version = "0.1.0"
+dependencies = [
+ "autoxide-address",
+ "autoxide-kernel",
+ "autoxide-notifications",
+ "autoxide-testkit",
+ "catalog",
+ "content",
+ "customers",
+ "inventory",
+ "modules-common",
+ "modules-money",
+ "orders",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "prost"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4546,6 +4568,7 @@ dependencies = [
  "menus",
  "moderation",
  "orders",
+ "promotions",
  "serde_json",
  "shipping",
  "tokio",
