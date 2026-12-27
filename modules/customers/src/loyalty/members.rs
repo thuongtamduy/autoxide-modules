@@ -4,12 +4,12 @@
 //! chỉ được theo dõi để làm đúng điều họ đã nhận.
 
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::db::{AcceptedBy, Handle, Queries as _, Tenant, TenantKey, TenantTx};
+use autoxide_kernel::db::{AcceptedBy, Cond, Handle, Queries as _, Tenant, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::time::{Date, Timestamp};
+use autoxide_kernel::time::{Date, Duration, Timestamp};
 use uuid::Uuid;
 
 use super::book::{self, Book, Note, Slot};
@@ -207,8 +207,13 @@ impl CustomerService {
     ) -> Result<Membership, Error> {
         let read = tenant.db().read_latest();
         readable(&read, principal, &CUSTOMERS_READ, id).await?;
-        self.note_read(tenant, principal, "customers.member", &[id], &["points", "tier"]).await?;
-        self.membership(tenant, id).await?.ok_or_else(|| not_a_member(id))
+        let found = self.membership(tenant, id).await?.ok_or_else(|| not_a_member(id))?;
+        let mut fields = vec!["points", "tier"];
+        if found.member.identity_number.is_some() {
+            fields.push("identity_number");
+        }
+        self.note_read(tenant, principal, "customers.member", &[id], &fields).await?;
+        Ok(found)
     }
 
     /// Nhân viên cho khách tham gia. Đã tham gia rồi thì không đổi gì, trừ số giấy tờ nếu có gửi.
@@ -279,9 +284,10 @@ impl CustomerService {
                 }
                 return Ok(());
             }
-            // Vào lại: nợ điểm cũ còn đó, mọi thứ khác bắt đầu lại.
+            // Vào lại: nợ điểm cũ còn đó. Hạng xét lại trên chi tiêu trong kỳ, kể cả đơn trước lúc rời.
             Some(member) => Member {
                 joined_at: now,
+                counts_from: now,
                 joined_via: via.to_owned(),
                 left_at: None,
                 identity_number,
@@ -293,6 +299,7 @@ impl CustomerService {
                 tenant_id: TenantKey::new(tenant.id()),
                 customer_id: customer.id,
                 joined_at: now,
+                counts_from: now,
                 joined_via: via.to_owned(),
                 left_at: None,
                 identity_number,
@@ -375,7 +382,12 @@ impl CustomerService {
         // Đơn đang đi dở không tích điểm nữa, kể cả khi họ vào lại.
         let update = transaction.update::<PointsOrder>().set(PointsOrder::EARN_POINTS, 0);
         let update = update.filter(PointsOrder::CUSTOMER_ID.eq(customer.id));
-        update.filter(PointsOrder::STATUS.eq(order_status::OPEN.to_owned())).exec().await?;
+        // Đơn hoàn tất mà chưa được điểm nào (chưa trả đủ tiền) cũng vậy.
+        let unpaid = Cond::all()
+            .with(PointsOrder::STATUS.eq(order_status::DONE.to_owned()))
+            .with(PointsOrder::EARNED.eq(0));
+        let open = PointsOrder::STATUS.eq(order_status::OPEN.to_owned());
+        update.filter(Cond::any().with(open).with(unpaid)).exec().await?;
         self.tell_member(transaction, tenant, actor, customer, "left").await
     }
 
@@ -407,9 +419,9 @@ impl CustomerService {
             order_id: None,
             reason: Some(input.reason.clone()),
             note: Some(note),
-            request_key: Some(key.clone()),
+            request_key: Some(format!("adjust:{key}")),
         };
-        let (key, points) = (&key, input.points);
+        let (key, points) = (&format!("adjust:{key}"), input.points);
         let attempt = || async move {
             let transaction = tenant.db().begin_write().await?;
             let right = &LOYALTY_ADJUST;
@@ -624,7 +636,16 @@ impl CustomerService {
     ) -> Result<(), Error> {
         let theirs = member_of(transaction, source).await?;
         let own = member_of(transaction, target.id).await?;
-        let Some(theirs) = theirs else { return Ok(()) };
+        // Từ nay đơn của cả hai mang một ID khách, nên không còn biết đơn cũ nào chưa có trong sổ là của người lúc đó chưa tham gia.
+        // Cộng một tích tắc: đơn đặt cùng lúc với lượt gộp cũng là đơn cũ.
+        let now = Timestamp::now() + Duration::from_micros(1);
+        let Some(theirs) = theirs else {
+            if own.is_some() {
+                let update = transaction.update::<Member>().set(Member::COUNTS_FROM, now);
+                update.filter(Member::CUSTOMER_ID.eq(target.id)).exec().await?;
+            }
+            return Ok(());
+        };
         let today = today();
         let rules = rules_on(transaction, today).await?;
         book::join(transaction, source, target.id).await?;
@@ -649,7 +670,7 @@ impl CustomerService {
         transaction.delete::<Member>().filter(Member::CUSTOMER_ID.eq(source)).exec().await?;
         let Some(own) = own else {
             // Chỉ nguồn là hội viên: dòng của nó sang nguyên vẹn.
-            let moved = Member { customer_id: target.id, ..theirs };
+            let moved = Member { customer_id: target.id, counts_from: now, ..theirs };
             transaction.insert(moved).exec().await?;
             return Ok(());
         };
@@ -662,6 +683,7 @@ impl CustomerService {
             (better.tier_id, better.tier_until, better.tier_fixed);
         let merged = Member {
             joined_at: own.joined_at.min(theirs.joined_at),
+            counts_from: own.counts_from.max(theirs.counts_from),
             left_at: own.left_at.and(theirs.left_at),
             identity_number: own.identity_number.clone().or(theirs.identity_number.clone()),
             reviewed_version: None,

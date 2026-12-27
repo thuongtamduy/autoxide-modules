@@ -210,6 +210,9 @@ pub trait Loyalty: Send + Sync {
     /// repeat; an order this module does not know is ignored.
     async fn order_changed(&self, tenant: &TenantContext, order_id: Uuid) -> Result<(), Error>;
 
+    /// Changes of orders may have been missed (the caller was turned off): every order is compared again, in the background.
+    async fn check_orders(&self, tenant: &TenantContext) -> Result<(), Error>;
+
     /// Sets who answers questions about orders. Only while the server starts, and only once.
     fn plug_purchases(&self, purchases: Arc<dyn Purchases>) -> Result<(), Error>;
 }
@@ -339,6 +342,8 @@ pub struct Purchase {
     /// The buyer owes nothing.
     pub paid: bool,
     pub placed_at: Timestamp,
+    /// Version of the order this was read from, later for every change of it: an answer older than one already written down is ignored.
+    pub version: Timestamp,
     /// When it was closed ([`PurchaseState::Completed`]).
     pub completed_at: Option<Timestamp>,
     /// The goods, bundles taken apart, without the delivery fee.
@@ -361,6 +366,7 @@ impl Purchase {
             state: PurchaseState::Open,
             paid: false,
             placed_at,
+            version: placed_at,
             completed_at: None,
             parts: Vec::new(),
         }
@@ -371,6 +377,12 @@ impl Purchase {
         self.state = PurchaseState::Completed;
         self.completed_at = Some(at);
         self.paid = paid;
+        self
+    }
+
+    #[must_use]
+    pub fn as_of(mut self, version: Timestamp) -> Self {
+        self.version = version;
         self
     }
 

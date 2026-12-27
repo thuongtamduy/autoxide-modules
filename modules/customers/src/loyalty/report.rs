@@ -64,10 +64,14 @@ impl CustomerService {
         let find = read.find::<PointsOrder>().filter(PointsOrder::CURRENCY.eq(currency));
         let orders = find.filter(PointsOrder::COUNTED_ON.gt(Some(from)));
         let orders = orders.filter(PointsOrder::STATUS.eq(order_status::DONE.to_owned()));
-        let (counted, spent) = (PointsOrder::COUNTED_MINOR, PointsOrder::SPENT_MINOR);
-        let totals = orders.select((sum::<PointsOrder>(counted), sum::<PointsOrder>(spent)));
-        let (counted_minor, redeemed_minor) =
+        let totals = orders.select((
+            sum::<PointsOrder>(PointsOrder::COUNTED_MINOR),
+            sum::<PointsOrder>(PointsOrder::SPENT_MINOR),
+            sum::<PointsOrder>(PointsOrder::RETURNED_MINOR),
+        ));
+        let (counted_minor, spent, returned) =
             totals.all().await?.first().copied().unwrap_or_default();
+        let redeemed_minor = spent - returned;
         // Phần của tiền hàng TRƯỚC khi trừ điểm: đúng thứ luật so.
         let share = Ratio::new(redeemed_minor, (counted_minor + redeemed_minor).max(1));
         Ok(Report {

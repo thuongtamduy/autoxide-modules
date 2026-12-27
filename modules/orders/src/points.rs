@@ -11,6 +11,7 @@ use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::{Delivered, EventHandler};
+use autoxide_kernel::job::{JobContext, JobHandler};
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use catalog::api::MAX_IDS;
 use customers::api::{
@@ -210,7 +211,9 @@ impl OrderService {
             let goods = goods.collect::<Result<Vec<_>, Error>>()?;
             let at = order.placed_at.unwrap_or(order.created_at);
             let unit = OrgId::from_uuid(order.org_id);
-            let purchase = Purchase::new(order.id, unit, customer, currency, at).with_parts(goods);
+            let purchase = Purchase::new(order.id, unit, customer, currency, at);
+            // Đơn đọc trước, phần đọc sau: phần có mới hơn thì tin sau vẫn ghi đè.
+            let purchase = purchase.as_of(order.updated_at).with_parts(goods);
             found.push(match (order.status.as_str(), order.completed_at) {
                 (status::CANCELLED, _) => purchase.cancelled(),
                 (status::COMPLETED, at) => {
@@ -290,6 +293,21 @@ impl EventHandler for Told {
         let id = id.and_then(|raw| Uuid::parse_str(raw).ok());
         let id = id.ok_or_else(|| Error::internal("an event of an order has no id"))?;
         self.0.loyalty.order_changed(&event.tenant, id).await
+    }
+}
+
+/// Core xếp job này khi module chạy lại sau khi bị tắt, cho khách thuê đã có event trong lúc đó (vd vừa gộp với khách thuê khác).
+pub(crate) const CATCH_UP: &str = "orders.points_catch_up";
+
+pub(crate) struct Missed(pub(crate) Arc<OrderService>);
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for Missed {
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        match &job.tenant {
+            Some(tenant) => self.0.loyalty.check_orders(tenant).await,
+            None => Ok(()),
+        }
     }
 }
 

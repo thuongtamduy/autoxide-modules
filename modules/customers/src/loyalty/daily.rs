@@ -1,8 +1,8 @@
 //! Việc theo lịch. Tin về một đơn thì `orders` gọi thẳng `api::Loyalty::order_changed`: core không cho nghe event của một module có thể không được cài.
 //!
 //! - `customers.points_reconcile`, mỗi giờ: lần đặt đã bỏ mà điểm chưa trả (máy chủ dừng giữa chừng).
-//! - `customers.loyalty_day`, đầu mỗi ngày: bỏ điểm quá hạn, xét hạng, khớp mọi đơn chưa xong với `orders`, báo điểm sắp hết hạn.
-//! - `customers.loyalty_catch_up`: module vừa chạy lại sau khi bị tắt, hay khách thuê vừa nhận dữ liệu của khách thuê khác: đi hết mọi đơn một lượt.
+//! - `customers.loyalty_day`, đầu mỗi ngày: bỏ điểm quá hạn, xét hạng, báo điểm sắp hết hạn, và xếp lượt khớp các đơn gần đây với `orders`.
+//! - `customers.loyalty_catch_up`: đi lại các đơn, từng chặng (`walk.rs`); đi hết mọi đơn khi module vừa chạy lại sau khi bị tắt, hay khách thuê vừa nhận dữ liệu của khách thuê khác.
 
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
@@ -10,18 +10,16 @@ use std::time::Duration as StdDuration;
 use autoxide_kernel::db::{Cond, Queries as _};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Actor, Delivered, EventHandler, Subscription};
-use autoxide_kernel::job::{
-    EnqueueOptions, Job, JobContext, JobHandler, JobRegistration, Schedule,
-};
+use autoxide_kernel::job::{JobContext, JobHandler, JobRegistration, Schedule};
 use autoxide_kernel::module::StartContext;
 use autoxide_kernel::tenancy::TenantContext;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::book::Book;
 use super::entity::{Bucket, Member};
 use super::notice::Notices;
 use super::program::rules_on;
+use super::walk::{Leg, Walk};
 use crate::entity::Customer;
 use crate::law::today;
 use crate::service::CustomerService;
@@ -56,24 +54,13 @@ pub(crate) fn start(
     context.job(JobRegistration::new(START_DAY, Arc::new(start_day)))
 }
 
-/// Loại job mà core tự xếp khi module chạy lại; module tự xếp thêm sau tách / gộp.
-#[derive(Debug, Serialize, Deserialize)]
-struct Again {}
-
-impl Job for Again {
-    const KIND: &'static str = CATCH_UP;
-}
-
 struct Moved(Arc<CustomerService>);
 
 #[autoxide_kernel::async_trait]
 impl EventHandler for Moved {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         // Đi hết mọi đơn thì làm trong job: một event không được chạy quá lâu.
-        let transaction = event.tenant.db().begin_write().await?;
-        let options = EnqueueOptions::default();
-        self.0.jobs.enqueue(&transaction, &event.tenant, &Again {}, options).await?;
-        transaction.commit().await
+        self.0.plan_walk(&event.tenant, Walk::Everything).await
     }
 }
 
@@ -83,7 +70,14 @@ struct CatchUp(Arc<CustomerService>);
 impl JobHandler for CatchUp {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
-        self.0.check_everything(tenant).await?;
+        // Core xếp job này với thân rỗng (`null`): đi từ đầu.
+        let leg: Option<Leg> =
+            serde_json::from_value(job.payload.clone()).map_err(Error::internal)?;
+        let leg = leg.unwrap_or_default();
+        if self.0.walk_on(tenant, leg).await? || leg.walk != Walk::Everything {
+            return Ok(());
+        }
+        self.0.walk(tenant, Leg { walk: Walk::Lost, after: Uuid::nil() }).await?;
         self.0.review_everyone(tenant).await
     }
 }
@@ -94,7 +88,8 @@ struct Reconcile(Arc<CustomerService>);
 impl JobHandler for Reconcile {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
-        self.0.check_purchases(tenant, false).await
+        // Lần đặt nào xử lý rồi thì không còn trong danh sách, nên giờ sau đi từ đầu là đi phần còn lại.
+        self.0.walk(tenant, Leg { walk: Walk::Lost, after: Uuid::nil() }).await.map(drop)
     }
 }
 
@@ -109,11 +104,12 @@ impl JobHandler for StartDay {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         // Việc nào cũng chạy dù việc trước hỏng; rồi mới báo lỗi đầu tiên để core chạy lại cả lượt.
         let expired = self.service.expire_points(tenant).await;
-        let checked = self.service.check_purchases(tenant, true).await;
         let reviewed = self.service.review_everyone(tenant).await;
         let dropped = self.service.drop_marks(tenant).await;
         let told = self.notices.expiring_soon(tenant).await;
-        expired.and(checked).and(reviewed).and(dropped).and(told)
+        expired.and(reviewed).and(dropped).and(told)?;
+        // Sau cùng, để lượt chạy lại vì việc trên hỏng không xếp thêm.
+        self.service.plan_walk(tenant, Walk::Recent).await
     }
 }
 

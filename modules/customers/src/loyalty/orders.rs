@@ -12,7 +12,7 @@ use std::sync::Arc;
 use autoxide_kernel::db::{AcceptedBy, Handle, Queries as _, Tenant, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
-use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
+use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Duration, Timestamp};
 use uuid::Uuid;
 
@@ -20,10 +20,10 @@ use super::book::{Book, GRACE_DAYS, Note, Slot};
 use super::entity::{Mark, PointsOrder, PointsUse, kind, never, order_status};
 use super::plan::{self, Goods, month_end_after};
 use super::program::{Rules, rules_on};
+use super::walk::Walk;
 use super::{law, plan::redeem};
 use crate::api::{
-    Loyalty, PURCHASES_MAX, PointsOffer, PointsQuery, PointsSpent, Purchase, PurchaseState,
-    Purchases,
+    Loyalty, PointsOffer, PointsQuery, PointsSpent, Purchase, PurchaseState, Purchases,
 };
 use crate::entity::{Customer, Merged};
 use crate::events::PointsChanged;
@@ -31,12 +31,8 @@ use crate::law::{day_of, today};
 use crate::service::CustomerService;
 use crate::text::next_version;
 
-/// Lần đặt chưa thành sau chừng này mà `orders` không biết nó: đã bị bỏ.
-const LOST: Duration = Duration::from_hours(1);
 /// Dấu "đã bỏ trước khi lấy" giữ chừng này: lệnh lấy đi lạc không thể tới muộn hơn.
 const MARK_KEPT: Duration = Duration::from_days(7);
-/// Số đơn hỏi `orders` mỗi lần. Test chạy với lô nhỏ, để phần nhiều lô được chạy thật.
-const ASKED: usize = if cfg!(test) { 2 } else { PURCHASES_MAX };
 
 pub(crate) fn points_changed() -> Error {
     Error::conflict(
@@ -134,11 +130,14 @@ fn new_row(
         spent: 0,
         spent_minor: 0,
         returned: 0,
+        returned_minor: 0,
         counted_minor: 0,
         earned: 0,
         absorbed: 0,
+        reclaimed: 0,
         counted_on: None,
         expires_on: None,
+        seen_version: None,
         created_at: now,
         updated_at: now,
     })
@@ -149,25 +148,30 @@ fn new_row(
 struct Due {
     counted_minor: i64,
     earned: i64,
-    returned: i64,
+    /// Tiền của phần điểm phải quay về.
+    back_minor: i64,
+}
+
+/// Điều `orders` vừa nói về một đơn.
+#[derive(Debug, Clone, Copy)]
+struct News {
+    status: &'static str,
+    placed: bool,
+    counted_on: Option<Date>,
+    version: Option<Timestamp>,
 }
 
 fn due(row: &PointsOrder, purchase: &Purchase) -> Result<Due, Error> {
-    // Lần đặt tưởng đã bị bỏ mà thành đơn thật: số điểm đã trả lúc bỏ không tính là đã trả.
-    let given_back = if row.status == order_status::RELEASED { 0 } else { row.returned };
     if purchase.state == PurchaseState::Cancelled {
-        return Ok(Due { counted_minor: 0, earned: 0, returned: row.spent });
+        return Ok(Due { counted_minor: 0, earned: 0, back_minor: row.spent_minor });
     }
-    // Trả hàng: điểm đổi vào đúng những món đó quay về, theo tỉ lệ tiền chúng đã bớt.
+    // Trả hàng: điểm đổi vào đúng những món đó quay về.
     let back = purchase.parts.iter().map(|part| i128::from(part.points_returned_minor)).sum();
     let back: i128 = back;
-    let returned = match row.spent_minor {
-        0 => 0,
-        all => i128::from(row.spent) * back.min(all.into()) / i128::from(all),
-    };
-    let returned = i64::try_from(returned).map_err(Error::internal)?.max(given_back);
+    let back = back.min(row.spent_minor.into());
+    let back_minor = i64::try_from(back).map_err(Error::internal)?;
     if purchase.state != PurchaseState::Completed || !purchase.paid {
-        return Ok(Due { counted_minor: 0, earned: 0, returned });
+        return Ok(Due { counted_minor: 0, earned: 0, back_minor });
     }
     let excluded: BTreeSet<Uuid> = serde_json::from_str(&row.excluded).map_err(Error::internal)?;
     let kept = purchase.parts.iter().filter(|part| !excluded.contains(&part.id));
@@ -175,7 +179,7 @@ fn due(row: &PointsOrder, purchase: &Purchase) -> Result<Due, Error> {
     let counted_minor = i64::try_from(kept.max(0)).map_err(Error::internal)?;
     let (points, per) = (row.earn_points, row.earn_per_minor);
     let earned = plan::earned(counted_minor, points, per, row.earn_percent);
-    Ok(Due { counted_minor, earned, returned })
+    Ok(Due { counted_minor, earned, back_minor })
 }
 
 impl CustomerService {
@@ -367,26 +371,25 @@ impl CustomerService {
             if row.placed || row.status == order_status::RELEASED {
                 return Ok(());
             }
-            let due = Due { counted_minor: 0, earned: 0, returned: row.spent };
+            let due = Due { counted_minor: 0, earned: 0, back_minor: row.spent_minor };
             let released = order_status::RELEASED;
-            self.bring(&transaction, tenant, &row, due, released, false, None).await?;
+            let news = News { status: released, placed: false, counted_on: None, version: None };
+            self.bring(&transaction, tenant, &row, due, news).await?;
             transaction.commit().await
         };
         tenant.db().write_with_retry(attempt).await
     }
 
     /// Đưa sổ điểm của đơn `row` (đã khoá đơn) về đúng `due`.
-    #[expect(clippy::too_many_arguments)]
     async fn bring(
         &self,
         transaction: &TenantTx,
         tenant: &TenantContext,
         row: &PointsOrder,
         due: Due,
-        status: &str,
-        placed: bool,
-        counted_on: Option<Date>,
+        news: News,
     ) -> Result<(), Error> {
+        let News { status, placed, counted_on, version } = news;
         let today = today();
         let actor = Actor::system();
         let Some(customer) = lock_customer(transaction, row.customer_id).await? else {
@@ -397,6 +400,7 @@ impl CustomerService {
         let book = Book::open(transaction, tenant, &actor, customer.id, today).await?;
         let Some(mut book) = book else { return Ok(()) };
         let mut after = PointsOrder { placed, status: status.to_owned(), ..row.clone() };
+        after.seen_version = version.or(row.seen_version);
         let about = Note::order(row.id);
         let mut uses = uses_of(transaction, row.id).await?;
         if row.status == order_status::RELEASED && status != order_status::RELEASED {
@@ -411,17 +415,20 @@ impl CustomerService {
                 book.demand(&slot, one.returned, &about);
                 one.returned = 0;
             }
-            after.returned = 0;
         }
-        let back = (due.returned - after.returned).max(0);
-        book.give_back(&mut uses, back, today, &about);
-        after.returned += back;
+        book.give_back(&mut uses, due.back_minor, today, &about);
+        after.returned = uses.iter().map(|one| one.returned).sum();
+        after.returned_minor = uses.iter().map(|one| one.returned * one.value_minor).sum();
         for one in &uses {
             let update = transaction.update::<PointsUse>().set(PointsUse::RETURNED, one.returned);
             update.filter(PointsUse::ID.eq(one.id)).exec().await?;
         }
-        // Đã rời chương trình thì chỉ còn đòi lại, không tích thêm.
+        // Đã rời chương trình thì chỉ còn đòi lại, không tích thêm; điểm quay về bù nợ, phần dư mất như mọi điểm khác lúc rời.
         let left = book.member.left_at.is_some();
+        if left {
+            book.settle();
+            book.forfeit();
+        }
         let earned = if left { due.earned.min(row.earned) } else { due.earned };
         if after.counted_on.is_none() && counted_on.is_some() {
             after.counted_on = counted_on;
@@ -464,9 +471,14 @@ impl CustomerService {
         };
         row.earned = earned;
         if change < 0 {
-            row.absorbed += book.claw(&slot, -change, about);
+            let gone = book.claw(&slot, -change, about);
+            row.absorbed += gone;
+            row.reclaimed += -change - gone;
         } else {
-            let gone = change.min(row.absorbed);
+            // Đi ngược đúng thứ tự đã đòi (hết hạn trước, đã tiêu sau): cùng một tình trạng của đơn thì cùng một số dư, đi đường nào tới cũng vậy.
+            let back = change.min(row.reclaimed);
+            row.reclaimed -= back;
+            let gone = (change - back).min(row.absorbed);
             // Tin tới rất muộn (hai khách thuê vừa gộp lại, khoản tiền bị đảo nay đã trả): điểm nhận lúc này không được hết hạn ngay. Không có điểm nào để nhận thì ngăn cũ ở nguyên; có thì
             // phần đã hết hạn đi cùng sang ngăn mới, để lần đòi sau thấy đủ ở một chỗ.
             if change > gone && slot.expires_on < today {
@@ -497,6 +509,10 @@ impl CustomerService {
                 },
                 None => return Ok(()),
             };
+            // `orders` được hỏi TRƯỚC khi khoá: tin khác về đơn này có thể đã hỏi sau mà ghi trước.
+            if row.seen_version.is_some_and(|seen| seen > purchase.version) {
+                return Ok(());
+            }
             let cancelled = purchase.state == PurchaseState::Cancelled;
             let done = purchase.state == PurchaseState::Completed;
             // Đã huỷ là hết: không trạng thái nào trước đó quay lại được.
@@ -510,7 +526,9 @@ impl CustomerService {
                 _ => order_status::OPEN,
             };
             let counted_on = done.then(|| purchase.completed_at.map_or_else(today, day_of));
-            self.bring(&transaction, tenant, &row, due, status, true, counted_on).await?;
+            let version = Some(purchase.version);
+            let news = News { status, placed: true, counted_on, version };
+            self.bring(&transaction, tenant, &row, due, news).await?;
             transaction.commit().await
         };
         tenant.db().write_with_retry(attempt).await
@@ -529,7 +547,7 @@ impl CustomerService {
         let member = find.filter(super::entity::Member::CUSTOMER_ID.eq(customer.id)).one().await?;
         let day = day_of(purchase.placed_at);
         let member = member.filter(|member| member.left_at.is_none());
-        let member = member.filter(|member| member.joined_at <= purchase.placed_at);
+        let member = member.filter(|member| member.counts_from <= purchase.placed_at);
         let (Some(member), Some(rules)) = (member, rules_on(transaction, day).await?) else {
             return Ok(None);
         };
@@ -538,7 +556,7 @@ impl CustomerService {
         Ok(Some(row))
     }
 
-    fn purchases(&self) -> Option<&Arc<dyn Purchases>> {
+    pub(super) fn purchases(&self) -> Option<&Arc<dyn Purchases>> {
         self.purchases.get()
     }
 
@@ -560,76 +578,12 @@ impl CustomerService {
         Ok(())
     }
 
-    /// Hỏi `orders` về các đơn chưa xong trong sổ. `all`: mọi đơn; không thì chỉ các lần đặt chưa thành đã lâu.
-    pub(crate) async fn check_purchases(
-        &self,
-        tenant: &TenantContext,
-        all: bool,
-    ) -> Result<(), Error> {
-        let Some(purchases) = self.purchases() else { return Ok(()) };
-        let old = Timestamp::now() - LOST;
-        let mut after = Uuid::nil();
-        loop {
-            let read = tenant.db().read_latest();
-            let find = read.find::<PointsOrder>().filter(PointsOrder::ID.gt(after));
-            let mut find = find.filter(PointsOrder::STATUS.eq(order_status::OPEN.to_owned()));
-            if !all {
-                find = find.filter(PointsOrder::PLACED.eq(false));
-                find = find.filter(PointsOrder::CREATED_AT.lte(old));
-            }
-            let limit = u64::try_from(ASKED).unwrap_or(1);
-            let rows = find.order_asc(PointsOrder::ID).limit(limit).all().await?;
-            let Some(last) = rows.last() else { return Ok(()) };
-            after = last.id;
-            let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-            let known = purchases.purchases(tenant, &ids).await?;
-            let found: BTreeSet<Uuid> = known.iter().map(|purchase| purchase.id).collect();
-            for purchase in &known {
-                later(self.settle_purchase(tenant, purchase, false).await, purchase.id);
-            }
-            for row in rows.iter().filter(|row| !row.placed && row.created_at <= old) {
-                if found.contains(&row.id) {
-                    continue;
-                }
-                // Nút bán không còn ở khách thuê này: lần đặt đã đi theo nó lúc tách, và có thể đã thành ở đó. Giữ điểm lại.
-                let unit = OrgId::from_uuid(row.unit_id);
-                if OrgTree::contains(&read, tenant.id(), unit).await? {
-                    later(self.drop_purchase(tenant, row.id).await, row.id);
-                }
-            }
-        }
-    }
-
-    /// Đi hết mọi đơn có khách: sau khi hai khách thuê gộp lại, hay module vừa chạy lại sau khi bị tắt.
-    pub(crate) async fn check_everything(&self, tenant: &TenantContext) -> Result<(), Error> {
-        let Some(purchases) = self.purchases() else { return Ok(()) };
-        let mut after = Uuid::nil();
-        loop {
-            let ids = purchases.ids_after(tenant, after).await?;
-            let Some(last) = ids.last() else { break };
-            after = *last;
-            for ids in ids.chunks(ASKED) {
-                for purchase in purchases.purchases(tenant, ids).await? {
-                    later(self.settle_purchase(tenant, &purchase, true).await, purchase.id);
-                }
-            }
-        }
-        self.check_purchases(tenant, false).await
-    }
-
     /// Bỏ các dấu "đã bỏ trước khi lấy" đã cũ.
     pub(crate) async fn drop_marks(&self, tenant: &TenantContext) -> Result<(), Error> {
         let transaction = tenant.db().begin_write().await?;
         let delete = transaction.delete::<Mark>();
         delete.filter(Mark::CREATED_AT.lte(Timestamp::now() - MARK_KEPT)).exec().await?;
         transaction.commit().await
-    }
-}
-
-/// Một đơn hỏng không chặn các đơn khác: ghi log, lượt sau làm lại.
-fn later(result: Result<(), Error>, order: Uuid) {
-    if let Err(error) = result {
-        tracing::warn!(code = error.code(), %order, "the points of an order are checked again later");
     }
 }
 
@@ -661,6 +615,10 @@ impl Loyalty for Points {
 
     async fn order_changed(&self, tenant: &TenantContext, order_id: Uuid) -> Result<(), Error> {
         self.0.changed_purchase(tenant, order_id).await
+    }
+
+    async fn check_orders(&self, tenant: &TenantContext) -> Result<(), Error> {
+        self.0.plan_walk(tenant, Walk::Everything).await
     }
 
     fn plug_purchases(&self, purchases: Arc<dyn Purchases>) -> Result<(), Error> {

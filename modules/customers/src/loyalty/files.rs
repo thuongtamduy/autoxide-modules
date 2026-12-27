@@ -330,14 +330,25 @@ impl CustomerService {
                 ));
             }
         }
+        let import_key = format!("import:{key}");
+        let ids = wanted.keys().copied();
+        let find = read.find::<Entry>().filter(Entry::CUSTOMER_ID.is_in(ids));
+        let find = find.filter(Entry::REQUEST_KEY.eq(Some(import_key.clone())));
+        for (id, points) in find.select((Entry::CUSTOMER_ID, Entry::POINTS)).all().await? {
+            if wanted.get(&id).is_some_and(|wanted| *wanted != points) {
+                let line = lines.get(&id).copied().unwrap_or_default();
+                let problem = FieldError::new(
+                    format!("lines.{line}.points"),
+                    "changed",
+                    "is not the {points} this customer already got from the file of this name: send a changed file under a new `key`",
+                );
+                problems.push(problem.with_param("points", points));
+            }
+        }
         problems.truncate(ERRORS_MAX);
         finish(problems)?;
-        let about = &Note {
-            order_id: None,
-            reason: None,
-            note: Some(note),
-            request_key: Some(format!("import:{key}")),
-        };
+        let about =
+            &Note { order_id: None, reason: None, note: Some(note), request_key: Some(import_key) };
         let wanted: Vec<(Uuid, i64)> = wanted.into_iter().collect();
         let mut outcome = BalancesOutcome::default();
         for chunk in wanted.chunks(CHUNK) {

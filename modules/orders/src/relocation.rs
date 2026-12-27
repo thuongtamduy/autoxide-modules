@@ -8,6 +8,7 @@ use autoxide_kernel::tenancy::Relocation;
 
 use crate::jobs::{ExpireDue, RECONCILE, START_DAY};
 use crate::notice::TellNew;
+use crate::points::CATCH_UP;
 
 /// Event của core, ghi ở khách NHẬN dữ liệu khi lượt tách / gộp đã xong.
 pub(crate) const FINISHED: &str = "kernel.relocation_finished";
@@ -30,5 +31,5 @@ pub(crate) fn relocation() -> Relocation {
         .follow("orders_history", "order_id", "orders_order")
         // Khách mới đếm tiếp từ số của khách cũ, nên không cấp lại số mà đơn mang sang đã có.
         .copy_on_split(&["orders_counter"])
-        .stay_jobs(&[ExpireDue::KIND, RECONCILE, START_DAY, TellNew::KIND])
+        .stay_jobs(&[ExpireDue::KIND, RECONCILE, START_DAY, TellNew::KIND, CATCH_UP])
 }

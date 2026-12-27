@@ -97,6 +97,7 @@ impl Module for OrdersModule {
         .permissions(permissions::all())
         .events(events::all())
         .schedules(jobs::schedules())
+        .after_missed_events(points::CATCH_UP)
         .retention(retention())
         .translation("vi", include_str!("../locales/vi.json"))
         .error_docs(ERROR_DOCS)
@@ -124,6 +125,8 @@ impl Module for OrdersModule {
             let heard = Subscription::new(event, told.clone());
             context.subscribe(heard.allowed_while_read_only())?;
         }
+        let missed = Arc::new(points::Missed(service.clone()));
+        context.job(JobRegistration::new(points::CATCH_UP, missed))?;
         let expire = Arc::new(Expire(service.clone()));
         context.job(JobRegistration::new(ExpireDue::KIND, expire.clone()))?;
         context.job(JobRegistration::new(jobs::RECONCILE, Arc::new(Reconcile(service.clone()))))?;

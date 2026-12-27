@@ -5,6 +5,8 @@
 //! - **Điểm giữ giá trị và hạn của lúc nhận:** một ngăn là các điểm cùng giá trị, cùng ngày hết hạn. Đổi quy tắc không chạm tới điểm đã có.
 //! - **Đòi lại điểm đã tiêu** thì số dư âm; điểm tích sau đó bù trước. **Điểm đã hết hạn thì không đòi lại**: `gone` nhớ ngăn đã mất bao nhiêu.
 
+use std::collections::BTreeSet;
+
 use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
@@ -190,23 +192,25 @@ impl<'a> Book<'a> {
         self.buckets[at].gone += points;
     }
 
-    /// Trả `points` điểm về các ngăn đã lấy, ngăn hết hạn muộn nhất trước. `uses` được sửa theo.
+    /// Trả điểm về các ngăn đã lấy, để tổng TIỀN mà mọi điểm đã trả bớt được lên tới `minor`; ngăn hết hạn muộn nhất trước. Theo tiền chứ không theo số điểm, vì một đơn có thể dùng điểm
+    /// của hai giá trị. Phần không đủ một điểm chờ lần trả sau: trả hết đơn thì về đủ. `uses` được sửa theo.
     pub(crate) fn give_back(
         &mut self,
         uses: &mut [PointsUse],
-        points: i64,
+        minor: i64,
         today: Date,
         about: &Note,
     ) {
         let soonest = today.checked_add_days(GRACE_DAYS).unwrap_or(today);
-        let mut left = points;
-        uses.sort_by_key(|one| std::cmp::Reverse(one.expires_on));
+        // Không tràn: tổng của cả đơn là `spent_minor`.
+        let mut left = minor - uses.iter().map(|one| one.returned * one.value_minor).sum::<i64>();
+        uses.sort_by_key(|one| std::cmp::Reverse((one.expires_on, one.value_minor)));
         for one in uses {
-            let back = left.min(one.points - one.returned);
+            let back = (left / one.value_minor.max(1)).min(one.points - one.returned);
             if back <= 0 {
                 continue;
             }
-            left -= back;
+            left -= back * one.value_minor;
             one.returned += back;
             let slot = Slot {
                 value_minor: one.value_minor,
@@ -240,7 +244,7 @@ impl<'a> Book<'a> {
     }
 
     /// Lấy điểm đang có bù vào nợ. Cùng giá trị thì một đổi một; khác giá trị (quy tắc đã đổi, hay hai khách thuê gộp lại) thì theo tiền, lẻ có lợi cho khách.
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         for debt in 0..self.buckets.len() {
             for from in 0..self.buckets.len() {
                 let (owed, held) = (&self.buckets[debt], &self.buckets[from]);
@@ -327,11 +331,21 @@ pub(crate) async fn join(transaction: &TenantTx, source: Uuid, target: Uuid) -> 
         transaction.insert(moved).on_conflict_set(key, set).exec().await?;
     }
     transaction.delete::<Bucket>().filter(Bucket::CUSTOMER_ID.eq(source)).exec().await?;
-    // Khoá của lệnh điều chỉnh là theo từng khách: khách nguồn không còn thì khoá của nó cũng thôi, và không được đụng khoá của đích.
+    // Khoá của lệnh điều chỉnh, của file nhập đi theo, để gửi lại vẫn không cộng hai lần. Khoá mà hai bên cùng có (hai dòng của một file) thì của đích ở lại.
+    let keys = async |of: Uuid| {
+        let find = transaction.find::<Entry>().filter(Entry::CUSTOMER_ID.eq(of));
+        let find = find.filter(Entry::REQUEST_KEY.is_not_null());
+        find.select((Entry::ID, Entry::REQUEST_KEY)).all().await
+    };
+    let kept: BTreeSet<Option<String>> =
+        keys(target).await?.into_iter().map(|(_, key)| key).collect();
+    for (id, _) in keys(source).await?.into_iter().filter(|(_, key)| kept.contains(key)) {
+        let update = transaction.update::<Entry>().set(Entry::REQUEST_KEY, None);
+        update.filter(Entry::ID.eq(id)).exec().await?;
+    }
     transaction
         .update::<Entry>()
         .set(Entry::CUSTOMER_ID, target)
-        .set(Entry::REQUEST_KEY, None)
         .filter(Entry::CUSTOMER_ID.eq(source))
         .exec()
         .await?;

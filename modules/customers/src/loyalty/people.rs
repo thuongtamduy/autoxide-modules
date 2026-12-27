@@ -6,7 +6,7 @@ use autoxide_kernel::tenancy::TenantContext;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::entity::{Entry, Member, PointsOrder, TierChange, Version};
+use super::entity::{Bucket, Entry, Member, PointsOrder, TierChange, Version, never};
 
 /// Mọi thứ của khách `customer`. `for_staff`: kèm ghi chú nội bộ, để người xử lý yêu cầu xét.
 pub(crate) async fn whole(
@@ -23,6 +23,14 @@ pub(crate) async fn whole(
     let changes = changes.order_asc(TierChange::ID).all().await?;
     let orders = read.find::<PointsOrder>().filter(PointsOrder::CUSTOMER_ID.eq(customer));
     let orders = orders.order_asc(PointsOrder::ID).all().await?;
+    let buckets = read.find::<Bucket>().filter(Bucket::CUSTOMER_ID.eq(customer));
+    let buckets = buckets.filter(Bucket::POINTS.ne(0)).order_asc(Bucket::EXPIRES_ON).all().await?;
+    let held = |one: &Bucket| {
+        json!({
+            "points": one.points, "value_minor": one.value_minor, "currency": one.currency,
+            "expires_on": Some(one.expires_on).filter(|day| *day != never()),
+        })
+    };
     let line = |one: &Entry| {
         let mut shown = json!({
             "kind": one.kind, "points": one.points, "order_id": one.order_id, "expires_on": one.expires_on,
@@ -52,9 +60,11 @@ pub(crate) async fn whole(
     };
     Ok(json!({
         "joined_at": member.joined_at,
+        "joined_via": member.joined_via,
         "left_at": member.left_at,
         "identity_number": member.identity_number,
         "points": member.points,
+        "held": buckets.iter().map(held).collect::<Vec<_>>(),
         "tier_since": member.tier_since,
         "tier_until": member.tier_until,
         "ledger": lines.iter().map(line).collect::<Vec<_>>(),

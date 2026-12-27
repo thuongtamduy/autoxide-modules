@@ -13,6 +13,7 @@ mod people;
 mod program;
 mod races;
 mod random;
+mod review;
 mod rights;
 mod tiers;
 
@@ -46,9 +47,12 @@ pub(super) fn at(raw: &str) -> Timestamp {
 pub(super) struct FakeOrders(Mutex<BTreeMap<Uuid, (Uuid, Purchase)>>);
 
 impl FakeOrders {
+    /// Mỗi lần đổi là một phiên bản mới, như `orders` thật.
     pub(super) fn set(&self, tenant: &TenantContext, purchase: Purchase) {
-        let row = (tenant.id().as_uuid(), purchase);
-        self.0.lock().unwrap().insert(row.1.id, row);
+        let mut all = self.0.lock().unwrap();
+        let before = all.get(&purchase.id).map_or(purchase.placed_at, |(_, one)| one.version);
+        let purchase = purchase.as_of(before + Duration::from_micros(1));
+        all.insert(purchase.id, (tenant.id().as_uuid(), purchase));
     }
 
     pub(super) fn get(&self, id: Uuid) -> Purchase {
@@ -352,6 +356,11 @@ pub(super) async fn audit(tenant: &TenantContext) {
         let taken = taken.map(|one| (one.points, one.returned));
         let (points, returned) = taken.fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
         assert_eq!((points, returned), (order.spent, order.returned), "{order:?}");
+        let own_uses = uses.iter().filter(|one| one.order_id == order.id);
+        let worth =
+            own_uses.map(|one| (one.points * one.value_minor, one.returned * one.value_minor));
+        let worth = worth.fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
+        assert_eq!(worth, (order.spent_minor, order.returned_minor), "{order:?}");
         assert!(order.returned <= order.spent && order.earned >= 0 && order.absorbed >= 0);
         if order.status == order_status::RELEASED {
             assert_eq!((order.returned, order.earned), (order.spent, 0), "{order:?}");

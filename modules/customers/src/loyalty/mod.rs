@@ -20,3 +20,4 @@ pub(crate) mod plan;
 pub(crate) mod program;
 pub(crate) mod report;
 pub(crate) mod tiers;
+pub(crate) mod walk;

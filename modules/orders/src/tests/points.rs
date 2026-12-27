@@ -405,6 +405,76 @@ async fn tach_gop_khi_don_con_do() {
     .unwrap();
 }
 
+/// Hai loại điểm khác giá trị (cửa hàng đổi quy tắc), trả lại một món.
+#[tokio::test]
+async fn hai_loai_diem_tra_mot_mon() {
+    TestDatabase::run(async |test| {
+        let app = people(builder(test)).user("host", 0x4057, &host()).build().await.unwrap();
+        let store = stock_up(app).await;
+        let first = vietnam_day();
+        let mut body = rules(&first);
+        body["point_value_minor"] = json!(10);
+        ok(&store, "host", "POST", "/customers/loyalty/versions", Some(body)).await;
+        let (pan, cup) =
+            (store.goods("CHAO", 200_000, 9).await, store.goods("COC", 200_000, 9).await);
+        let lan = joins(&store, "lan", 1_000).await;
+        let next = (Timestamp::now() + Duration::from_hours(7 + 24 * 20))
+            .date_utc()
+            .format("%Y-%m-%d")
+            .to_string();
+        let mut body = rules(&next);
+        body["point_value_minor"] = json!(1_000);
+        ok(&store, "host", "POST", "/customers/loyalty/versions", Some(body)).await;
+        pass(&store, Duration::from_days(20)).await;
+        gives(&store, "host", &lan, 100).await;
+        let order = buys(&store, "lan", &[(&pan, 1), (&cup, 1)], 1_100).await;
+        finishes(&store, &order).await;
+        returns(&store, &order, 0, 1).await;
+        let after = ok(&store, "host", "GET", &format!("/customers/{lan}/membership"), None).await;
+        // Món trả lại đã được trả 55.000 đ bằng điểm; phần tích của món giữ lại ≤ 15 điểm × 1.000 đ.
+        let worth = minor(&after, "worth_minor");
+        assert!((55_000 - 1_000..=55_000 + 15_000).contains(&worth), "{worth}");
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Giao không được, và trả hàng trước khi hoàn tất, trả làm nhiều lần.
+#[tokio::test]
+async fn khong_giao_duoc_va_tra_truoc_khi_hoan_tat() {
+    TestDatabase::run(async |test| {
+        let store = club(test).await;
+        let pan = store.goods("CHAO", 99_999, 30).await;
+        let lan = joins(&store, "lan", 1_000).await;
+        let lost = buys(&store, "lan", &[(&pan, 3)], 333).await;
+        store.steps(&lost, &["confirm", "ship"]).await;
+        ok(
+            &store,
+            "boss",
+            "POST",
+            &format!("/orders/{}/undeliver", id(&lost)),
+            Some(json!({"restock": true})),
+        )
+        .await;
+        drain(&store).await;
+        assert_eq!(points(&store, "host", &lan).await, 1_000);
+        let order = buys(&store, "lan", &[(&pan, 7)], 777).await;
+        store.steps(&order, &["confirm", "ship", "deliver"]).await;
+        returns(&store, &order, 0, 2).await;
+        store.pays(&order, owed(&store, &order).await).await;
+        store.step(&order, "complete").await;
+        drain(&store).await;
+        for _ in 0..5 {
+            returns(&store, &order, 0, 1).await;
+        }
+        assert_eq!(points(&store, "host", &lan).await, 1_000);
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}
+
 /// Hôm nay ở Việt Nam, theo đồng hồ của test.
 fn vietnam_day() -> String {
     (Timestamp::now() + Duration::from_hours(7)).date_utc().format("%Y-%m-%d").to_string()

@@ -439,6 +439,14 @@ impl CustomerService {
             let version = planned(&transaction, id, expected).await?;
             transaction.delete::<Version>().filter(Version::ID.eq(id)).exec().await?;
             transaction.delete::<Tier>().filter(Tier::VERSION_ID.eq(id)).exec().await?;
+            // Bộ cuối cùng: bỏ cả chương trình. Để lại dòng trống thì lúc gộp khách thuê nó thắng chương trình thật của bên kia.
+            if !transaction.find::<Version>().exists().await? {
+                transaction
+                    .delete::<Program>()
+                    .filter(Program::ID.eq(version.program_id))
+                    .exec()
+                    .await?;
+            }
             self.tell_version(&transaction, tenant, principal, &version, "deleted").await?;
             transaction.commit().await
         };

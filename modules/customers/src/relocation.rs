@@ -35,5 +35,5 @@ pub(crate) fn relocation() -> Relocation {
         // Dấu của một lần đặt đang dở, sống vài phút.
         .ephemeral(&["customers_points_mark"])
         // Lượt kiểm của cả khách thuê; bên nhận có lượt của mình.
-        .stay_jobs(&[duplicates::KIND, daily::RECONCILE, daily::START_DAY])
+        .stay_jobs(&[duplicates::KIND, daily::RECONCILE, daily::START_DAY, daily::CATCH_UP])
 }

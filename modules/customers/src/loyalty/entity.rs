@@ -88,6 +88,8 @@ pub(crate) struct Member {
     #[record(primary_key)]
     pub customer_id: Uuid,
     pub joined_at: Timestamp,
+    /// Đơn đặt trước lúc này mà chưa có trong sổ thì không tính: người đặt lúc đó chưa tham gia. Bằng `joined_at`, trừ khi hồ sơ đã được gộp.
+    pub counts_from: Timestamp,
     /// [`crate::entity::source`]: ai cho vào.
     pub joined_via: String,
     /// Đã rời: điểm mất, không tích thêm. Dòng ở lại để người còn nợ điểm không xoá nợ bằng cách vào lại.
@@ -174,16 +176,21 @@ pub(crate) struct PointsOrder {
     pub spent: i64,
     pub spent_minor: i64,
     pub returned: i64,
+    pub returned_minor: i64,
     /// Tiền tính vào tích điểm và xét hạng: hàng được khuyến mại, sau mọi khoản giảm, trừ hàng trả.
     pub counted_minor: i64,
     /// Điểm đơn này được hưởng lúc này.
     pub earned: i64,
     /// Phần điểm bị đòi lại mà không trừ, vì chúng đã hết hạn.
     pub absorbed: i64,
+    /// Phần điểm bị đòi lại đã trừ thật, vì chúng còn đó hay đã bị tiêu.
+    pub reclaimed: i64,
     /// Ngày đơn được tính lần đầu: kỳ xét hạng và hạn điểm theo ngày này.
     pub counted_on: Option<Date>,
     /// Ngăn mà điểm của đơn nằm.
     pub expires_on: Option<Date>,
+    /// Phiên bản của đơn ở `orders` mà sổ đang khớp: câu trả lời cũ hơn thì bỏ qua.
+    pub seen_version: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

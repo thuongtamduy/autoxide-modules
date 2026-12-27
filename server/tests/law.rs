@@ -1,5 +1,8 @@
 //! `customers` (điểm thưởng) và `promotions` cùng xét một danh sách hàng luật cấm khuyến mại, nhưng không phụ thuộc nhau nên mỗi bên giữ một bản. Sửa một bên thì phải sửa bên kia.
 
+// A file under `tests/` is test code: a failure must stop at once and say where.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use serde_json::Value;
 
 fn banned(raw: &str) -> Vec<(Value, Value, Value, Value)> {

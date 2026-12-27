@@ -243,3 +243,69 @@ async fn hai_chuong_trinh_khac_nhau() {
     .await
     .unwrap();
 }
+
+/// Bên nhận từng soạn một bộ quy tắc rồi xoá: coi như chưa có chương trình, nên chương trình đang chạy của bên kia sang được.
+#[tokio::test]
+async fn ben_nhan_tung_soan_roi_xoa() {
+    TestDatabase::run(async |test| {
+        let mut world = world(test).await;
+        let other = world.club.app.tenant("other").await.unwrap();
+        let write = autoxide_testkit::all_tenants(other.database()).begin_write().await.unwrap();
+        OrgTree::insert_root(&write, other.id()).await.unwrap();
+        write.commit().await.unwrap();
+        let (acme, root) = (world.acme.clone(), world.root);
+        let club = &mut world.club;
+        club.go(&other, "other");
+        ok(club, "POST", "/loyalty/versions", "other", Some(rules(json!({})))).await;
+        let bob = club.member("Bob").await;
+        club.gives(bob, 100).await;
+        // `acme` như chưa từng có chương trình, rồi soạn một bộ cho ngày sau và xoá đi.
+        let write = acme.db().begin_write().await.unwrap();
+        write.delete::<crate::loyalty::entity::Version>().exec().await.unwrap();
+        write.delete::<crate::loyalty::entity::Tier>().exec().await.unwrap();
+        write.delete::<crate::loyalty::entity::Program>().exec().await.unwrap();
+        write.commit().await.unwrap();
+        club.go(&acme, "boss");
+        let later = Some(rules(json!({"starts_on": "2026-09-01"})));
+        let draft = ok(club, "POST", "/loyalty/versions", "boss", later).await;
+        let uri = format!("/loyalty/versions/{}", text(&draft["id"]));
+        let (status, _) =
+            call_at(club, "DELETE", &uri, "boss", None, Some(&text(&draft["version"]))).await;
+        assert_eq!(status.as_u16(), 204);
+        let acme = club.app.merge_tenant("other", "acme", root).await.unwrap();
+        club.go(&acme, "boss");
+        settle(&club.app).await;
+        assert_eq!(club.seen(bob).await["worth_minor"], 10_000);
+        assert_eq!(
+            names(&ok(club, "GET", "/loyalty/versions", "boss", None).await),
+            ["Hội bạn Ada"]
+        );
+        club.audit().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// `orders` bị tắt đúng lúc gộp: bật lại thì nó báo, và mọi đơn được khớp lại.
+#[tokio::test]
+async fn orders_tat_luc_gop() {
+    TestDatabase::run(async |test| {
+        let mut world = world(test).await;
+        let ada = world.member_at("Ada", world.root).await;
+        let moved = world.split().await;
+        let order = Purchase::new(Uuid::now_v7(), unit(&moved), ada, VND, Timestamp::now());
+        let part = PurchasePart::new(Uuid::now_v7(), 1_000_000, Some(Vec::new()));
+        let order = order.with_parts(vec![part]).completed(Timestamp::now(), true);
+        world.club.orders.set(&moved, order.clone());
+        // Tắt: lượt khớp lại sau khi gộp không thấy đơn nào.
+        world.merge_back(&[]).await;
+        assert_eq!(world.club.points(ada).await, 0);
+        world.club.orders.send(order.id, &world.acme);
+        world.club.loyalty().check_orders(&world.acme).await.unwrap();
+        settle(&world.club.app).await;
+        assert_eq!(world.club.points(ada).await, 100);
+        world.club.audit().await;
+    })
+    .await
+    .unwrap();
+}

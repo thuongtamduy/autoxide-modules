@@ -124,5 +124,6 @@
   "text:Write the rules of the loyalty programme: how points are earned and used, and the tiers.": "Soạn quy tắc của chương trình khách hàng thường xuyên: tích và dùng điểm thế nào, có những hạng nào.",
   "text:The record of a legal duty: who runs the programme, and where.": "Hồ sơ của một nghĩa vụ pháp lý: ai tổ chức chương trình, ở đâu.",
   "text:Spend the points of customers on orders entered for them.": "Tiêu điểm của khách cho đơn nhập hộ họ.",
-  "text:loyalty programme": "chương trình khách hàng thường xuyên"
+  "text:loyalty programme": "chương trình khách hàng thường xuyên",
+  "field:is not the {points} this customer already got from the file of this name: send a changed file under a new `key`": "không phải {points} điểm mà khách này đã nhận từ file cùng tên: file đã sửa thì gửi bằng `key` mới"
 }

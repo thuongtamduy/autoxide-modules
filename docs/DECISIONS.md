@@ -2324,14 +2324,16 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 - Hết hạn vào cuối tháng thứ N sau tháng nhận (`expiry_months`, bỏ trống: không hết hạn). Dùng điểm sắp hết hạn trước.
 - **Đòi lại điểm đã tiêu thì số dư âm;** điểm có sau bù trước, còn nợ thì chưa dùng được điểm. Bù bằng điểm khác giá trị thì tính theo tiền, phần lẻ có lợi cho khách. Điểm đã hết hạn thì không đòi lại.
 - Điểm về vì đơn huỷ thì dùng được ít nhất 30 ngày nữa, dù hạn cũ đã qua.
-- Rời chương trình: mất điểm, mất hạng, đơn đang đi dở không tích; nợ thì còn, để không ai rời rồi vào lại mà xoá nợ.
+- Rời chương trình: mất điểm, mất hạng, đơn đang đi dở (hay hoàn tất mà chưa trả đủ tiền) không tích, điểm của đơn huỷ sau đó chỉ bù nợ chứ không về; nợ thì còn, để không ai rời rồi vào lại mà xoá nợ. Vào lại thì hạng xét ngay trên chi tiêu trong kỳ, kể cả đơn trước lúc rời: đó là đơn thật của họ.
+- **Trả điểm theo TIỀN, không theo số điểm:** một đơn có thể dùng điểm của hai giá trị. Trả một món thì điểm về đáng đúng số tiền điểm đã bớt cho món đó, phần không đủ một điểm chờ lần trả sau.
 
 **Điểm trên đơn**
 
 - `orders` hỏi `Loyalty::price_points` khi tính giá, gọi `open_order` ở bước `placing` (lấy điểm), `drop_order` khi bỏ lần đặt, `order_changed` khi có event về đơn. `customers` không phụ thuộc `orders` (ngược lại mới đúng), nên `orders` cắm `Purchases` vào để trả lời "đơn này đang ở đâu". Core không cho nghe event của
   một module có thể vắng mặt, nên `orders` nghe event của chính nó rồi gọi sang.
-- **Không tin thứ tự event:** mỗi tin là một lần hỏi lại rồi khớp sổ. Tin tới hai lần, tới muộn, lộn xộn, hay lệnh bỏ tới trước lệnh lấy đều ra một sổ. Mỗi giờ dọn lần đặt đã đứt; mỗi ngày khớp mọi đơn chưa xong.
-- **Thứ tự:** khuyến mại, giảm tay, rồi điểm, rồi phí giao. Điểm chỉ lấy phần chỗ mà hạn mức của luật còn cho ở từng món; không trừ vào phí giao. Trừ TRƯỚC thuế, như chiết khấu thương mại.
+- **Không tin thứ tự event:** mỗi tin là một lần hỏi lại rồi khớp sổ. Tin tới hai lần, tới muộn, lộn xộn, hay lệnh bỏ tới trước lệnh lấy đều ra một sổ. Câu trả lời của `orders` mang phiên bản của đơn: cũ hơn thứ sổ đã khớp thì bỏ qua, vì hỏi trước mà ghi sau là chuyện thường. Mỗi giờ dọn lần đặt đã đứt; mỗi ngày khớp mọi đơn chưa xong và đơn hoàn tất trong 45 ngày qua. Gộp khách thuê, hay một trong hai module vừa chạy lại sau khi bị tắt, thì đi lại mọi đơn, từng chặng một phút và nhớ chỗ đã tới (`loyalty/walk.rs`).
+- **Thứ tự:** khuyến mại, giảm tay, rồi điểm, rồi phí giao. Điểm chỉ lấy phần chỗ mà hạn mức của luật còn cho ở từng món; không trừ vào phí giao. Trừ TRƯỚC thuế, như chiết khấu thương mại. **Nhân viên hạ giá một đơn SAU khi đặt** (`/lower-price`: đền hàng lỗi, sửa giá sai) thì không bị hạn mức này chặn, dù đơn có trả bằng điểm: đó là thoả thuận giá của riêng một đơn, không phải khuyến mại công bố, và cần quyền
+  `orders.discount`. Lúc ĐẶT thì khoản giảm tay vẫn chiếm chỗ trước, điểm lấy phần còn lại.
 - **Mọi khoản lấy điểm khoá dòng khách.** Hai đơn tranh một số dư: đơn sau nhận `customers.points_changed`, không giữ hàng, không để lại gì.
 - Nhân viên tiêu điểm hộ cần `customers.points.redeem` ở nút của khách; AI agent thì không được, dù có quyền.
 
@@ -2341,7 +2343,7 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 - Hạng cho: hệ số tích điểm (`earn_percent`, 100 đến 1000), bảng giá, và quyền lợi bằng chữ. `promotions` nhắm được chương trình vào hạng: `group_ids` nhận cả `tier_id`.
 - Hạng là một phép cộng và so sánh theo quy tắc đã công bố, người mua xem được số của mình (`measured`, còn thiếu bao nhiêu), và có người sửa được. Không đoán gì về người đó.
 
-**Gộp hồ sơ:** điểm cộng lại, nợ bù vào, đơn và lịch sử theo sang, giữ hạng cao hơn rồi xét lại trên chi tiêu cộng của cả hai. Khoá của lệnh điều chỉnh ở hồ sơ đã mất thì thôi, nên gửi lại lệnh cũ của hồ sơ đó sang hồ sơ còn lại là một lệnh mới.
+**Gộp hồ sơ:** điểm cộng lại, nợ bù vào, đơn và lịch sử theo sang, giữ hạng cao hơn rồi xét lại trên chi tiêu cộng của cả hai. Khoá của lệnh điều chỉnh, của file nhập đi theo, nên gửi lại vẫn không cộng hai lần. Đơn mà hồ sơ không phải hội viên đặt trước lúc gộp thì không tính.
 
 **Tách / gộp khách thuê:** điểm, hạng đi theo KHÁCH, không theo đơn.
 
@@ -2355,7 +2357,8 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 - Chi phí khách tự chịu, nếu có, và cách liên hệ khi thắc mắc: ghi vào `terms`.
 - Theo dõi `GET /customers/loyalty/report`: phần đã trả lại so với tiền hàng trong 12 tháng. Module chặn quy tắc vượt 50%, nhưng tổng của chương trình CỘNG với khuyến mại khác thì cửa hàng tự lo.
 - Tách: khách ở nút trên vẫn mua ở nhánh thì điểm ở lại với họ; khách đi theo nhánh mà còn đơn ở nút trên thì điểm của đơn đó treo tới khi gộp về, muốn trả ngay thì điều chỉnh tay (và nhớ khi gộp về đơn đó sẽ được khớp thêm lần nữa). Gắn lại bảng giá của hạng.
-- Gộp: báo hội viên của bên vừa gộp là quy tắc và hạng từ nay theo bên nhận. Điểm hai bên khác giá trị vẫn dùng chung được.
+- Gộp: báo hội viên của bên vừa gộp là quy tắc và hạng từ nay theo bên nhận. Điểm hai bên khác giá trị vẫn dùng chung được. Quy tắc của bên nhận còn chờ ngày bắt đầu thì tới ngày đó điểm mới dùng được: muốn giữ quy tắc của bên kia thì xoá bộ đang chờ trước khi gộp.
+- Gộp về: tài khoản người mua bị xoá ở bên này TRONG LÚC hồ sơ của họ ở bên kia thì hồ sơ (cả điểm) vẫn còn khi về, vì hai bên lúc đó là hai bên kiểm soát dữ liệu khác nhau. Xem lại các yêu cầu xoá đã nhận trong lúc tách rồi xoá hồ sơ tương ứng.
 
 **Giới hạn:** không hẹn ngày điểm bắt đầu dùng được; không có điểm cho việc khác ngoài mua hàng (sinh nhật, giới thiệu): nhân viên cộng tay; không tặng, không chuyển điểm giữa hai người; điểm chỉ trừ ở đơn cùng tiền tệ với chương trình.
 
