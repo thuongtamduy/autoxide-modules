@@ -1,7 +1,6 @@
 //! Phản ví dụ của lượt kiểm độc lập thứ tám: một tin làm ở đúng một kiện, kể cả khi khách tách, gộp; tin ký bằng khoá này không nói về tài khoản kia.
 
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::config::DatabaseBackend;
 
 use self::outside::SqlQueries as _;
 use super::carrier::FakeCarrier;
@@ -382,15 +381,13 @@ async fn tach_giua_luc_ghi_va_lam() {
                 answer = Some(done);
                 break;
             }
+            // Đã ghi, và đã trả kết nối ghi: đứng đúng giữa lúc ghi và lúc làm. Mỗi lần chạy tiếp chỉ đi tới lần chờ database kế, nên không vượt qua khe này được.
             if !rows(&acme).await.is_empty() {
-                // SQLite: kết nối ghi trả lại ở lần chạy sau.
-                if test.backend() == DatabaseBackend::Sqlite {
-                    let _ = std::future::poll_fn(|cx| {
-                        std::task::Poll::Ready(sending.as_mut().poll(cx).is_ready())
-                    })
-                    .await;
+                let wait = std::time::Duration::from_millis(300);
+                if let Ok(write) = tokio::time::timeout(wait, acme.db().begin_write()).await {
+                    drop(write.unwrap());
+                    break;
                 }
-                break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }

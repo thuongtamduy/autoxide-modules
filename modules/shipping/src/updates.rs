@@ -528,7 +528,11 @@ pub(crate) async fn claim(transaction: &TenantTx, id: Uuid, parcel: &Parcel) -> 
     if row.parcel_id.is_none() {
         let update = transaction.update::<Update>();
         let update = update.set(Update::PARCEL_ID, Some(parcel.id));
-        let update = update.set(Update::ORG_ID, parcel.org_id);
+        let mut update = update.set(Update::ORG_ID, parcel.org_id);
+        // Mã do hãng trả thì đã rõ tin là của tài khoản nào: tin trùng số của tài khoản khác không phải là nó.
+        if let Some(account) = parcel.booked_in.filter(|_| parcel.code_given) {
+            update = update.set(Update::HOMES, ids(&[account]));
+        }
         update.filter(Update::ID.eq(id)).exec().await?;
     }
     Ok(())
