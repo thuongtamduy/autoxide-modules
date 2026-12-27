@@ -208,8 +208,9 @@ struct PlaceState {
     org_id: Uuid,
     active: bool,
     serves: String,
-    /// Lần đổi cuối của kho, luôn tăng: so bằng nó thì hai máy chủ lệch giờ cũng không lẫn.
-    updated_at: Timestamp,
+    /// Lần đổi cuối của kho, luôn tăng: so bằng nó thì hai máy chủ lệch giờ cũng không lẫn. Vắng ở event ghi
+    /// trước khi `inventory` có trường này: khi đó dùng giờ của event.
+    updated_at: Option<Timestamp>,
 }
 
 /// Phần cần của `inventory.state_restated`.
@@ -275,7 +276,8 @@ async fn heard_place(transaction: &TenantTx, event: &Delivered) -> Result<(), Er
     if gone {
         // Xoá là việc cuối cùng của một kho, mà bản chụp mang giờ của lần đổi TRƯỚC đó: phải thắng cả event của lần đổi ấy tới muộn.
         state.active = false;
-        state.updated_at = event.occurred_at.max(state.updated_at + Duration::from_micros(1));
+        let last = state.updated_at.map(|at| at + Duration::from_micros(1));
+        state.updated_at = last.max(Some(event.occurred_at));
     }
     keep_places(transaction, event, vec![state]).await
 }
@@ -344,6 +346,7 @@ async fn keep_places(
         known.for_update().all().await?.into_iter().map(|row| (row.id, row)).collect();
     let mut fresh = Vec::new();
     for (id, state) in told {
+        let told_at = state.updated_at.unwrap_or(event.occurred_at);
         let Some(old) = known.get(&id) else {
             fresh.push(StockPlace {
                 id,
@@ -351,11 +354,11 @@ async fn keep_places(
                 org_id: state.org_id,
                 active: state.active,
                 serves: state.serves,
-                told_at: state.updated_at,
+                told_at,
             });
             continue;
         };
-        if old.told_at > state.updated_at {
+        if old.told_at > told_at {
             continue;
         }
         let update = transaction
@@ -363,7 +366,7 @@ async fn keep_places(
             .set(StockPlace::ORG_ID, state.org_id)
             .set(StockPlace::ACTIVE, state.active)
             .set(StockPlace::SERVES, state.serves)
-            .set(StockPlace::TOLD_AT, state.updated_at);
+            .set(StockPlace::TOLD_AT, told_at);
         update.filter(StockPlace::ID.eq(id)).exec().await?;
     }
     transaction.insert_many(fresh).exec().await.map(drop)
@@ -432,6 +435,21 @@ mod tests {
             assert!(!known().await, "kho đã xoá không sống lại");
             hear(PLACE_CHANGED, 7, json!({"before": place(false), "after": place(true)})).await;
             assert!(known().await);
+            // Hai máy chủ lệch đồng hồ: giờ đổi của chính kho quyết, không phải giờ của event.
+            let at = |active: bool, minute: i64| {
+                let mut place = place(active);
+                place["updated_at"] = json!(now + Duration::from_mins(minute));
+                place
+            };
+            hear(RESTATED, 30, json!({"warehouses": [at(true, 10)], "stocks": []})).await;
+            hear(PLACE_CHANGED, 20, json!({"before": at(true, 10), "after": at(false, 11)})).await;
+            assert!(!known().await);
+            hear(PLACE_CHANGED, 21, json!({"before": at(false, 11), "after": at(true, 12)})).await;
+            assert!(known().await);
+            // Xoá thắng cả event của lần đổi cuối tới muộn.
+            hear(PLACE_CHANGED, 0, json!({"before": at(true, 12), "after": null})).await;
+            hear(PLACE_CHANGED, 21, json!({"before": at(false, 11), "after": at(true, 12)})).await;
+            assert!(!known().await);
         })
         .await
         .unwrap();
