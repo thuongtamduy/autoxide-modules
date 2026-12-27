@@ -13,14 +13,13 @@ use uuid::Uuid;
 use crate::api::{CarrierUpdate, ParcelStatus as Status};
 use crate::carriers::IMPORT;
 use crate::entity::{Parcel, Update, update_state};
-use crate::errors::{busy, is_refusal};
+use crate::errors::{busy, is_refusal, parcel_not_found};
 use crate::moves::{Outcome, Right, Step, lock_parcel};
 use crate::people::UPDATE_DAYS;
 use crate::permissions::SHIPPING_READ;
 use crate::service::{CARRIER, ShippingService, Who, micros};
 use crate::steps::{REASONS, is_over, status_of};
-use crate::text::{AMOUNT_MAX, foreign, tracking_key};
-use crate::webhooks::homes_of;
+use crate::text::{AMOUNT_MAX, foreign, ids, ids_of, tracking_key};
 
 const PLACE_MAX: usize = 200;
 pub(crate) const EVENT_MAX: usize = 200;
@@ -42,6 +41,18 @@ pub(crate) enum Wanted {
 
 impl Wanted {
     pub(crate) const ALL: [Wanted; 3] = [Wanted::Given, Wanted::Typed, Wanted::Gone];
+}
+
+/// Ai đang nói: hãng nào, và chữ ký của họ nói được về những tài khoản nào.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Voice<'a> {
+    pub carrier: &'a str,
+    /// Khách ghi trong địa chỉ đã nhận tin.
+    pub issuer: Uuid,
+    /// Những khách mà bên gửi nắm tài khoản, `issuer` đứng đầu.
+    pub homes: &'a [Uuid],
+    /// Tin đang chờ, chưa ai làm, do job đưa đi.
+    pub moved: bool,
 }
 
 /// Khách đã làm gì với một tin.
@@ -91,42 +102,61 @@ impl ShippingService {
         Ok(homes.iter().find_map(of).cloned())
     }
 
-    /// Đưa tin `said` tới kiện như `wanted` ở khách `tenant`, nếu có. `homes`: những khách mà bên gửi nắm tài khoản, khách ghi trong địa chỉ đứng đầu. `moved`: job đưa đi một tin chưa ai làm.
+    /// Đưa tin `said` tới kiện như `wanted` ở khách `tenant`, nếu có.
     pub(crate) async fn receive(
         &self,
         tenant: &TenantContext,
-        carrier: &str,
-        homes: &[Uuid],
+        voice: Voice<'_>,
         said: &CarrierUpdate,
         wanted: Wanted,
-        moved: bool,
     ) -> Result<Taken, Error> {
         let key = tracking_key(&said.tracking_code);
-        let found = self.parcel_booked(tenant, carrier, homes, &key, wanted).await?;
+        let found = self.parcel_booked(tenant, voice.carrier, voice.homes, &key, wanted).await?;
         let Some(parcel) = found else { return Ok(Taken::No) };
-        self.record(tenant, carrier, homes, said, Some(parcel), moved).await
+        self.record(tenant, voice, said, Some(parcel)).await
+    }
+
+    /// Dòng của chính tin này mà khách `tenant` đã bắt tay làm cho một kiện của họ, nếu có. Hỏi MỌI khách trước khi tìm kiện: mã có thể đã sang kiện khác từ lúc đó.
+    pub(crate) async fn begun(
+        &self,
+        tenant: &TenantContext,
+        voice: Voice<'_>,
+        said: &CarrierUpdate,
+    ) -> Result<Option<Uuid>, Error> {
+        let read = tenant.db().read_latest();
+        let find = read.find::<Update>();
+        let find = find.filter(Update::EVENT_KEY.eq(said.event_id.trim().to_owned()));
+        let find = find.filter(Update::TRACKING_KEY.eq(tracking_key(&said.tracking_code)));
+        let find = find.filter(Update::SOURCE.eq(voice.carrier.to_owned()));
+        let find = find.filter(Update::ISSUER.eq(voice.issuer));
+        let find = find.filter(Update::PARCEL_ID.is_not_null()).order_asc(Update::ID);
+        let Some(row) = find.limit(1).one().await? else { return Ok(None) };
+        // Máy chủ dừng giữa chừng lần trước: hãng gửi lại thì làm nốt luôn.
+        if row.state == update_state::WAITING
+            && let Err(error) = self.work_on(tenant, row.id).await
+        {
+            tracing::warn!(code = error.code(), "an update of a parcel is worked on later");
+        }
+        Ok(Some(row.id))
     }
 
     /// Giữ tin ở khách nắm tài khoản, khi chưa kiện nào nhận được nó: job đưa đi sau ([`Self::work_or_forward`]).
     pub(crate) async fn keep(
         &self,
         tenant: &TenantContext,
-        carrier: &str,
-        homes: &[Uuid],
+        voice: Voice<'_>,
         said: &CarrierUpdate,
     ) -> Result<Taken, Error> {
-        self.record(tenant, carrier, homes, said, None, false).await
+        self.record(tenant, voice, said, None).await
     }
 
     /// Ghi tin lại trước, rồi làm theo nó cho `parcel`. Dòng ghi ở đây CHƯA thuộc kiện nào: chỉ lúc bắt tay làm nó mới gắn vào kiện ([`claim`]).
     async fn record(
         &self,
         tenant: &TenantContext,
-        carrier: &str,
-        homes: &[Uuid],
+        voice: Voice<'_>,
         said: &CarrierUpdate,
         parcel: Option<Parcel>,
-        moved: bool,
     ) -> Result<Taken, Error> {
         let key = tracking_key(&said.tracking_code);
         let event = said.event_id.trim();
@@ -144,12 +174,9 @@ impl ShippingService {
             tenant_id: TenantKey::new(tenant.id()),
             org_id: scope::root(tenant),
             space: tenant.id().as_uuid(),
-            home: parcel
-                .as_ref()
-                .and_then(|parcel| parcel.booked_in)
-                .or_else(|| homes.first().copied())
-                .unwrap_or_else(|| tenant.id().as_uuid()),
-            source: carrier.to_owned(),
+            issuer: voice.issuer,
+            homes: ids(voice.homes),
+            source: voice.carrier.to_owned(),
             event_key: event.to_owned(),
             parcel_id: None,
             tracking_key: key.clone(),
@@ -176,9 +203,9 @@ impl ShippingService {
             }
             let find = transaction.find::<Update>();
             let find = find.filter(Update::EVENT_KEY.eq(row.event_key.clone()));
-            // Không xét `space`: hai khách đã gộp có thể mỗi bên từng nhận tin này. Có xét `home`: hai tài khoản ở hãng có thể trùng cả mã tin lẫn mã vận đơn.
+            // Không xét `space`: hai khách đã gộp có thể mỗi bên từng nhận tin này. Có xét `issuer`: hai tài khoản ở hãng có thể trùng cả mã tin lẫn mã vận đơn.
             let find = find.filter(Update::SOURCE.eq(row.source.clone()));
-            let find = find.filter(Update::HOME.eq(row.home));
+            let find = find.filter(Update::ISSUER.eq(row.issuer));
             let known = find.filter(Update::TRACKING_KEY.eq(row.tracking_key.clone()));
             let mut known = known.all().await?;
             known.sort_by_key(|known| (rank(known), known.id));
@@ -186,7 +213,7 @@ impl ShippingService {
                 // Chưa ai từng làm theo tin này: nó bị bỏ vì không ai biết mã, mà nay có; hay từng đưa sang khách khác, mà khách đó đang đưa nó trở lại.
                 let again = match rank(known) {
                     Rank::Dropped => parcel_id.is_some(),
-                    Rank::Forwarded => parcel_id.is_some() && moved,
+                    Rank::Forwarded => parcel_id.is_some() && voice.moved,
                     Rank::Begun | Rank::Waiting => false,
                 };
                 if again {
@@ -222,12 +249,12 @@ impl ShippingService {
         Ok(Taken::Done(id))
     }
 
-    /// Làm theo cập nhật `id`, nếu nó còn chờ và đã biết nó nói về kiện nào.
-    pub(crate) async fn work_on(&self, tenant: &TenantContext, id: Uuid) -> Result<(), Error> {
+    /// Làm nốt cập nhật `id`, nếu nó còn chờ và đã gắn vào một kiện.
+    async fn work_on(&self, tenant: &TenantContext, id: Uuid) -> Result<(), Error> {
         self.work_for(tenant, id, None).await
     }
 
-    /// `found`: kiện vừa tìm thấy cho tin đó.
+    /// Làm theo cập nhật `id` nếu nó còn chờ. `found`: kiện vừa tìm thấy cho nó.
     async fn work_for(
         &self,
         tenant: &TenantContext,
@@ -242,21 +269,19 @@ impl ShippingService {
         }
         let parcel = match (row.parcel_id, found) {
             // Đã bắt tay làm cho kiện này thì làm nốt ở đúng kiện đó, dù mã của nó nay đã sửa.
-            (Some(parcel), _) => Some(self.read_parcel(tenant, parcel).await?),
-            (None, Some(parcel)) => Some(parcel),
-            // Hãng vừa trả lời lệnh đặt: tin về mã đó đã tới trước. Mã người gõ thì phải hỏi mọi khách trước đã.
-            (None, None) => {
-                let (homes, code) = (homes_for(tenant, &row).await?, &row.tracking_key);
-                let given = Wanted::Given;
-                self.parcel_booked(tenant, &row.source, &homes, code, given).await?
-            }
+            (Some(parcel), _) => self.read_parcel(tenant, parcel).await?,
+            (None, Some(parcel)) => parcel,
+            (None, None) => return Ok(()),
         };
-        let Some(parcel) = parcel else { return Ok(()) };
         let who = Who::recorded(row.created_by, &row.created_by_kind);
         let answer = self.follow_update(tenant, &who, &parcel, &row).await;
         let (state, problem) = match answer {
             Ok(Outcome::Late) => (update_state::LATE, None),
             Ok(_) => (update_state::APPLIED, None),
+            // Kiện vừa theo nhánh của nó sang khách khác: tin còn nguyên, lượt sau đưa nó theo.
+            Err(error) if row.parcel_id.is_none() && error.code() == parcel_not_found().code() => {
+                return Err(error);
+            }
             Err(error) if is_refusal(&error) && error.code() != "shipping.parcel_busy" => {
                 (update_state::REFUSED, Some(error.code().to_owned()))
             }
@@ -278,10 +303,11 @@ impl ShippingService {
         let Some(row) = find.filter(Update::PARCEL_ID.is_null()).one().await? else {
             return Ok(());
         };
-        let homes = homes_for(tenant, &row).await?;
-        // Khách này có khi không nắm tài khoản đó (kiện sang đây khi tách, tin tới sau): chữ ký đã kiểm bằng khoá của `home` rồi, nên tin vẫn nói được về mọi kiện đặt bằng tài khoản `home`.
+        // Khách này có khi không nắm tài khoản nào trong đó (kiện sang đây khi tách, tin tới sau): chữ ký đã kiểm lúc nhận, nên tin vẫn nói được về đúng những tài khoản đã ghi.
+        let homes = &ids_of(&row.homes);
+        let voice = Voice { carrier: &row.source, issuer: row.issuer, homes, moved: true };
         let said = &said_again(&row);
-        let spread = self.spread(&row.source, &homes, vec![said], true).await?;
+        let spread = self.spread(voice, vec![said]).await?;
         if spread.left.is_empty() && spread.held.is_empty() {
             // Kiện là của chính dòng này thì nó tự đóng khi làm được; sang dòng khác (ở khách kia, hay của tài khoản kia) thì dòng này xong.
             if spread.done.contains(&id) {
@@ -388,7 +414,7 @@ impl ShippingService {
             Ok(rows) => {
                 let mut last = Ok(());
                 for row in rows {
-                    last = last.and(self.work_on(tenant, row.id).await);
+                    last = last.and(Box::pin(self.work_or_forward(tenant, row.id)).await);
                 }
                 last
             }
@@ -466,19 +492,6 @@ pub(crate) async fn claim(transaction: &TenantTx, id: Uuid, parcel: &Parcel) -> 
         update.filter(Update::ID.eq(id)).exec().await?;
     }
     Ok(())
-}
-
-/// Tài khoản mà một tin đang chờ nói được. Nhận ở chính khách này, bằng khoá của nó, thì mọi tài khoản nó nắm. Chữ ký là của khoá khác (tin tới địa chỉ của khách cũ sau khi tách, hay nhận ở một khách nay
-/// đã gộp vào đây) thì chỉ tài khoản `home`.
-async fn homes_for(tenant: &TenantContext, row: &Update) -> Result<Vec<Uuid>, Error> {
-    let own = tenant.id().as_uuid();
-    let held = homes_of(tenant).await?;
-    let mut homes = vec![row.home];
-    if row.space == own && (row.home == own || held.contains(&row.home)) {
-        homes.push(own);
-        homes.extend(held);
-    }
-    Ok(homes)
 }
 
 /// Tin đã ghi lại, như lúc hãng nói.

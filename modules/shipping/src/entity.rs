@@ -353,8 +353,10 @@ pub(crate) struct Update {
     pub org_id: Uuid,
     /// Khách thuê đã ghi dòng này: hai khách tách từ một có thể mỗi bên giữ một bản của cùng một tin, và gộp lại vẫn được.
     pub space: Uuid,
-    /// Khách thuê có địa chỉ đã nhận tin: chỉ kiện đặt bằng tài khoản của khách đó mới nghe tin này (`Parcel::booked_in`).
-    pub home: Uuid,
+    /// Khách thuê ghi trong địa chỉ đã nhận tin. Cùng `source`, `event_key`, `tracking_key` thì là cùng một tin, ở khách nào cũng vậy; hai địa chỉ thì có thể là hai tài khoản trùng số.
+    pub issuer: Uuid,
+    /// Các tài khoản mà chữ ký của tin nói được, LÚC nhận (`text::ids`), `issuer` đứng đầu: chỉ kiện đặt bằng chúng mới nghe tin này (`Parcel::booked_in`). Gộp thêm khách sau đó không làm nó rộng ra.
+    pub homes: String,
     /// Tên hãng, hay `import`.
     pub source: String,
     pub event_key: String,

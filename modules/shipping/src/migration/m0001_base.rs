@@ -68,7 +68,7 @@ const UNIQUE: &[(&str, &str, &[&str])] = &[
     (
         "shipping_update",
         "shipping_update_unique",
-        &["tenant_id", "space", "home", "source", "event_key", "tracking_key"],
+        &["tenant_id", "space", "issuer", "source", "event_key", "tracking_key"],
     ),
 ];
 
@@ -377,7 +377,8 @@ fn update() -> Table {
         table("shipping_update")
             .column(schema::uuid("org_id"))
             .column(schema::uuid("space"))
-            .column(schema::uuid("home"))
+            .column(schema::uuid("issuer"))
+            .column(schema::text("homes"))
             .column(schema::string_len("source", 32))
             .column(schema::string_len("event_key", 200))
             .column(schema::uuid_null("parcel_id"))

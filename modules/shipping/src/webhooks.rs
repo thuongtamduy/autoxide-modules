@@ -20,7 +20,7 @@ use crate::api::{CarrierMessage, CarrierUpdate};
 use crate::entity::Account;
 use crate::service::ShippingService;
 use crate::text::tracking_key;
-use crate::updates::{EVENT_MAX, Taken, Wanted};
+use crate::updates::{EVENT_MAX, Taken, Voice, Wanted};
 
 const PURPOSE: &str = "shipping.webhook";
 /// Một request nêu nhiều hơn chừng này tin thì không phải là một tin nhắn, mà là một file.
@@ -100,31 +100,29 @@ impl ShippingService {
         Ok(false)
     }
 
-    /// Đưa các tin tới kiện của chúng, ở bất cứ khách nào đang giữ kiện đặt bằng tài khoản của `homes`. `moved`: tin đang chờ, chưa ai làm, do job đưa đi.
+    /// Đưa các tin tới kiện của chúng, ở bất cứ khách nào đang giữ kiện đặt bằng tài khoản của `voice.homes`. Tin đã có khách bắt tay làm thì thôi.
     pub(crate) async fn spread<'u>(
         &self,
-        carrier: &str,
-        homes: &[Uuid],
+        voice: Voice<'_>,
         left: Vec<&'u CarrierUpdate>,
-        moved: bool,
     ) -> Result<Spread<'u>, Error> {
         let mut spread = Spread { left, held: Vec::new(), blocked: false, done: Vec::new() };
+        self.spread_to(voice, None, &mut spread).await?;
         for wanted in Wanted::ALL {
-            self.spread_to(carrier, homes, (wanted, moved), &mut spread).await?;
+            self.spread_to(voice, Some(wanted), &mut spread).await?;
         }
         Ok(spread)
     }
 
-    /// Một mức của [`Self::spread`], theo dấu tách / gộp của từng tài khoản.
+    /// Một mức của [`Self::spread`], theo dấu tách / gộp của từng tài khoản. `None`: chỉ hỏi ai đã bắt tay làm.
     async fn spread_to(
         &self,
-        carrier: &str,
-        homes: &[Uuid],
-        (wanted, moved): (Wanted, bool),
+        voice: Voice<'_>,
+        wanted: Option<Wanted>,
         spread: &mut Spread<'_>,
     ) -> Result<(), Error> {
         let mut asked: Vec<TenantId> = Vec::new();
-        for home in homes {
+        for home in voice.homes {
             if spread.left.is_empty() {
                 return Ok(());
             }
@@ -139,8 +137,14 @@ impl ShippingService {
                 }
                 asked.push(tenant.id());
                 for update in std::mem::take(&mut spread.left) {
-                    let taken = self.receive(&tenant, carrier, homes, update, wanted, moved);
-                    match taken.await? {
+                    let taken = match wanted {
+                        Some(wanted) => self.receive(&tenant, voice, update, wanted).await?,
+                        None => {
+                            let begun = self.begun(&tenant, voice, update).await?;
+                            begun.map_or(Taken::No, Taken::Done)
+                        }
+                    };
+                    match taken {
                         Taken::No => spread.left.push(update),
                         Taken::Held => spread.held.push(update),
                         Taken::Done(row) => spread.done.push(row),
@@ -269,10 +273,11 @@ impl ShippingService {
         if left.len() < count {
             tracing::error!(carrier, "a carrier sent updates without a usable id or code");
         }
-        let spread = self.spread(carrier, &homes, left, false).await?;
+        let voice = Voice { carrier, issuer, homes: &homes, moved: false };
+        let spread = self.spread(voice, left).await?;
         // Chưa ai biết mã đó, hay khách giữ kiện đang không nhận được: giữ ở đây, job đưa đi sau.
         for update in spread.held.into_iter().chain(spread.left) {
-            if self.keep(&keeper, carrier, &homes, update).await? == Taken::Held {
+            if self.keep(&keeper, voice, update).await? == Taken::Held {
                 return Err(webhook_later());
             }
         }
