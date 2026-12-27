@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::db::{Col, Cond, Handle, InTenant, Queries, TenantKey, is_unique_violation};
+use autoxide_kernel::db::{Col, Cond, Handle, InTenant, Queries, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
@@ -147,11 +147,7 @@ fn check_new(input: &NewParcel) -> Result<NewParcel, Error> {
     Ok(NewParcel { carrier_name, tracking_code, note, ..input.clone() })
 }
 
-/// Lỗi trùng mã vận đơn, do index duy nhất nói.
-fn code_taken(error: Error) -> Error {
-    if !is_unique_violation(&error) {
-        return error;
-    }
+fn code_taken() -> Error {
     Error::conflict(
         "shipping.tracking_code_taken",
         "Another parcel of this carrier already has this tracking code.",
@@ -380,6 +376,7 @@ impl ShippingService {
                 return if same { Ok(live.id) } else { Err(parcel_exists(live)) };
             }
             let position = known.iter().map(|one| one.position).max().unwrap_or(0) + 1;
+            code_free(&transaction, parcel).await?;
             let number = format!("{}-{position}", parcel.order_number);
             let parcel = Parcel { position, number, ..parcel.clone() };
             transaction.insert(parcel.clone()).exec().await?;
@@ -394,7 +391,7 @@ impl ShippingService {
             transaction.commit().await?;
             Ok(parcel.id)
         };
-        let id = tenant.db().write_with_retry(work).await.map_err(code_taken)?;
+        let id = tenant.db().write_with_retry(work).await?;
         // Đặt trước, so với đơn sau: đơn đã được bấm giao ở màn đơn thì kiện đi ngay, mà vẫn cần vận đơn.
         self.book_or_wait(tenant, who, id).await?;
         // Đơn có thể vừa bị huỷ, hay vừa được giao tay, giữa lúc đọc nó và lúc ghi kiện: event của nó đã qua mà chưa có kiện nào để nghe.
@@ -526,7 +523,11 @@ impl ShippingService {
                 if before.carrier.is_some() {
                     remember_account(&transaction, tenant).await?;
                 }
+                let old = before.tracking_key.clone();
                 rewrite(&mut after, carrier_name.as_ref(), tracking_code.as_ref(), size, tenant);
+                if after.tracking_key != old {
+                    code_free(&transaction, &after).await?;
+                }
             }
             if asked.is_some() || change.address_told {
                 if is_over(&before) {
@@ -550,9 +551,25 @@ impl ShippingService {
             transaction.commit().await?;
             Ok(after)
         };
-        let parcel = tenant.db().write_with_retry(work).await.map_err(code_taken)?;
+        let parcel = tenant.db().write_with_retry(work).await?;
         self.view_parcel(tenant, parcel).await
     }
+}
+
+/// Mã người vừa gõ cho kiện của một hãng đã cắm vào chưa là của kiện khác. Kiện đã huỷ mà mã của nó cũng do người gõ thì nhả mã ra: đó là lần gõ nhầm.
+async fn code_free(transaction: &TenantTx, parcel: &Parcel) -> Result<(), Error> {
+    let (Some(carrier), Some(key)) = (&parcel.carrier, &parcel.tracking_key) else {
+        return Ok(());
+    };
+    // Hai người cùng gõ một mã: người sau thấy kiện của người trước.
+    transaction.lock_key(&format!("shipping.code:{carrier}:{key}")).await?;
+    let find = transaction.find::<Parcel>().filter(Parcel::TRACKING_KEY.eq(Some(key.clone())));
+    let find = find.filter(Parcel::CARRIER.eq(Some(carrier.clone())));
+    let find = find.filter(Parcel::BOOKED_IN.eq(parcel.booked_in));
+    let live = Parcel::STATUS.ne(Status::Cancelled.as_str().to_owned());
+    let taken = Cond::any().with(Parcel::CODE_GIVEN.eq(true)).with(live);
+    let known = find.filter(Parcel::ID.ne(parcel.id)).filter(taken).exists().await?;
+    if known { Err(code_taken()) } else { Ok(()) }
 }
 
 /// Ghi hãng, mã, kích thước mới vào `after`.
@@ -582,6 +599,11 @@ fn rewrite(
                 after.asked_minor = Some(after.cash_minor);
                 after.asked_address_at = after.address_at;
             }
+            problems::settle(after, None);
+        } else if after.carrier.is_some() {
+            // Xoá mã gõ nhầm: chưa có vận đơn nào, đặt lại được như kiện bị hãng từ chối.
+            after.booking = booking::REFUSED.to_owned();
+            (after.asked_minor, after.asked_address_at) = (None, None);
             problems::settle(after, None);
         }
     }

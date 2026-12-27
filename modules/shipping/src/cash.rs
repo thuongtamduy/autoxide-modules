@@ -23,7 +23,7 @@ use crate::events::{CashChanged, CashSnapshot};
 use crate::moves::{clean_again, lock_parcel};
 use crate::permissions::{SHIPPING_CASH, SHIPPING_READ};
 use crate::service::{ShippingService, UNIT, Who, next_version};
-use crate::steps::status_of;
+use crate::steps::{is_over, status_of};
 use crate::text::{self, AMOUNT_MAX};
 
 const NOTE_MAX: usize = 500;
@@ -214,7 +214,10 @@ impl ShippingService {
                 && who.user_id.is_none();
             after.other_minor = before.collected_minor.filter(|_| other);
             after.problem = other.then(|| REPORTED_TWICE.to_owned());
-            after.odd = other || collected != before.expected_minor;
+            // Kiện đã huỷ, đã về hay mất thì đáng lẽ không thu đồng nào.
+            let ended = is_over(parcel) && status_of(parcel) != Status::Delivered;
+            let wrong = collected != before.expected_minor || (ended && collected > 0);
+            after.odd = other || wrong;
             (after.checked_at, after.checked_by, after.check_note) = (None, None, None);
         } else if before.collected_minor == Some(collected) {
             return Ok(());

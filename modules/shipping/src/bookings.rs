@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::currency::Currency;
-use autoxide_kernel::db::{Queries as _, is_unique_violation};
-use autoxide_kernel::error::Error;
+use autoxide_kernel::db::{Queries as _, TenantTx, is_unique_violation};
+use autoxide_kernel::error::{Error, ErrorKind};
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use autoxide_kernel::time::Timestamp;
 use orders::api::{OrderInfo, ShipTo};
@@ -24,7 +24,7 @@ use crate::errors::{
     booked_elsewhere, busy, carrier_silent, carrier_unknown, is_refusal, parcel_not_found,
     wrong_status,
 };
-use crate::moves::{Right, Step, lock_parcel, next, save};
+use crate::moves::{Right, STUCK, Step, lock_parcel, next, save};
 use crate::permissions::{SHIPPING_LABELS, SHIPPING_WRITE};
 use crate::problems::{self, CARRIER_DISAGREES, ORDER_CANCELLED};
 use crate::senders;
@@ -59,9 +59,16 @@ fn reference(parcel: &Parcel) -> BookingRef<'_> {
     }
 }
 
+/// Gọi hãng, có hạn chờ. Theo hợp đồng `Carrier`, chỉ lỗi kiểm dữ liệu và xung đột là hãng nói "không"; mọi lỗi khác (khoá API hết hạn, sai địa chỉ của hãng) là không ai biết kết quả.
 async fn within<T>(call: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
-    let answer = tokio::time::timeout(CARRIER_WAIT, call).await;
-    answer.unwrap_or_else(|_| Err(carrier_silent()))
+    match tokio::time::timeout(CARRIER_WAIT, call).await {
+        Ok(Err(error)) if !matches!(error.kind(), ErrorKind::Validation | ErrorKind::Conflict) => {
+            tracing::warn!(code = error.code(), "a carrier did not answer");
+            Err(carrier_silent())
+        }
+        Ok(answer) => answer,
+        Err(_) => Err(carrier_silent()),
+    }
 }
 
 /// Đã nhờ hãng đặt mà chưa bao giờ biết kết quả: vận đơn có thể đang sống ở đó.
@@ -126,7 +133,8 @@ impl ShippingService {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_parcel(&transaction, id).await?;
-            if before.booking != booking::TO_BOOK || is_over(&before) {
+            // Hàng vừa đi thì không đặt nữa: lượt sau tìm.
+            if before.booking != booking::TO_BOOK || has_left(status_of(&before)) {
                 return Ok(None);
             }
             if before.asked_minor.is_some() {
@@ -135,7 +143,13 @@ impl ShippingService {
             let mut after = next(&before);
             after.asked_minor = Some(before.cash_minor);
             after.asked_address_at = order.address_changed_at;
-            after.address_at = after.address_at.max(order.address_changed_at);
+            if let Some(to) = &order.ship_to
+                && order.address_changed_at > after.address_at
+            {
+                after.address_at = order.address_changed_at;
+                after.province_code = Some(to.province_code.clone());
+                after.commune_code = Some(to.commune_code.clone());
+            }
             save(&transaction, &after).await?;
             transaction.commit().await?;
             Ok(Some(after))
@@ -183,10 +197,36 @@ impl ShippingService {
         match self.ask_to_book(tenant, carrier.as_ref(), &package, &asked).await {
             Ok(booked) => self.booked(tenant, who, &asked, booked).await,
             Err(error) if is_refusal(&error) => {
-                self.booking_refused(tenant, who, &asked, error.code()).await?;
+                // Hãng nói "không" ở lần hỏi LẠI chưa chắc là không có vận đơn: có thể chính lệnh đầu đang được làm, hay đã được làm.
+                let again = seen.asked_minor.is_some();
+                if again && let Some(found) = self.look_up(tenant, carrier.as_ref(), &asked).await?
+                {
+                    return self.booked(tenant, who, &asked, found).await;
+                }
+                let sure = !again || asked.booking_at <= Timestamp::now() - STUCK;
+                self.booking_refused(tenant, who, &asked, error.code(), sure).await?;
                 Err(error)
             }
             Err(error) => Err(error),
+        }
+    }
+
+    /// Vận đơn hãng đang có cho kiện này; `None` chỉ khi chính hãng nói không có.
+    async fn look_up(
+        &self,
+        tenant: &TenantContext,
+        carrier: &dyn Carrier,
+        parcel: &Parcel,
+    ) -> Result<Option<CarrierBooking>, Error> {
+        match within(carrier.find(tenant, reference(parcel))).await {
+            Ok(found) => found.map(usable).transpose(),
+            Err(error) => {
+                tracing::warn!(
+                    code = error.code(),
+                    "a carrier did not say whether it has a parcel"
+                );
+                Err(carrier_silent())
+            }
         }
     }
 
@@ -198,12 +238,11 @@ impl ShippingService {
         carrier: &dyn Carrier,
         seen: &Parcel,
     ) -> Result<Parcel, Error> {
-        match within(carrier.find(tenant, reference(seen))).await {
-            Ok(Some(found)) => self.booked(tenant, who, seen, usable(found)?).await,
-            Err(error) if !is_refusal(&error) => Err(error),
+        match self.look_up(tenant, carrier, seen).await? {
+            Some(found) => self.booked(tenant, who, seen, found).await,
             // Hãng không biết kiện này: hàng đi đường khác, và người cần biết là hãng sẽ không báo gì.
-            _ => {
-                let code = (!is_over(seen)).then_some(problems::NOT_BOOKED);
+            None => {
+                let code = Some(problems::NOT_BOOKED);
                 self.booking_moved(tenant, who, seen, booking::NONE, code).await
             }
         }
@@ -261,7 +300,26 @@ impl ShippingService {
         usable(within(carrier.book(tenant, request)).await?)
     }
 
+    /// Hãng có vận đơn cho kiện: ghi lại, và huỷ nó nếu trong lúc đó người ta đã huỷ kiện.
     async fn booked(
+        &self,
+        tenant: &TenantContext,
+        who: &Who,
+        seen: &Parcel,
+        answer: CarrierBooking,
+    ) -> Result<Parcel, Error> {
+        let after = self.learn(tenant, who, seen, answer).await?;
+        if after.booking == booking::TO_CANCEL {
+            // Không huỷ được ngay thì job huỷ tiếp, hay kiện đã mang điều đang vướng.
+            if let Err(error) = self.unbook(tenant, who, after.id).await {
+                tracing::warn!(code = error.code(), "a late booking is not cancelled yet");
+            }
+        }
+        self.read_parcel(tenant, after.id).await
+    }
+
+    /// Ghi vận đơn hãng vừa nói ra vào kiện.
+    async fn learn(
         &self,
         tenant: &TenantContext,
         who: &Who,
@@ -308,6 +366,7 @@ impl ShippingService {
             problems::settle(&mut after, None);
             save(&transaction, &after).await?;
             self.parcel_events(&transaction, tenant, who, Some(&before), &after).await?;
+            self.warn_typed(&transaction, tenant, who, &after).await?;
             transaction.commit().await?;
             Ok(after)
         };
@@ -322,13 +381,32 @@ impl ShippingService {
         };
         // Hãng có thể đã báo tin về mã này trước cả khi trả lời lệnh đặt.
         self.work_waiting(tenant, key).await;
-        if after.booking == booking::TO_CANCEL {
-            // Không huỷ được ngay thì job huỷ tiếp, hay kiện đã mang điều đang vướng.
-            if let Err(error) = self.unbook(tenant, who, after.id).await {
-                tracing::warn!(code = error.code(), "a late booking is not cancelled yet");
+        Ok(after)
+    }
+
+    /// Hãng vừa trả cho `real` một mã mà ai đó đã gõ vào kiện khác: từ nay tin của mã đó tới `real`, và kiện kia có người phải xem lại.
+    async fn warn_typed(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        who: &Who,
+        real: &Parcel,
+    ) -> Result<(), Error> {
+        let find = transaction.find::<Parcel>();
+        let find = find.filter(Parcel::TRACKING_KEY.eq(real.tracking_key.clone()));
+        let find = find.filter(Parcel::CARRIER.eq(real.carrier.clone()));
+        let find = find.filter(Parcel::BOOKED_IN.eq(real.booked_in));
+        let find = find.filter(Parcel::CODE_GIVEN.eq(false)).order_asc(Parcel::ID).for_update();
+        for before in find.all().await? {
+            if is_over(&before) {
+                continue;
             }
+            let mut after = next(&before);
+            problems::settle(&mut after, Some(CODE_TAKEN));
+            save(transaction, &after).await?;
+            self.parcel_events(transaction, tenant, who, Some(&before), &after).await?;
         }
-        self.read_parcel(tenant, after.id).await
+        Ok(())
     }
 
     /// Đổi trạng thái đặt của kiện nếu nó vẫn như lúc `seen`.
@@ -343,15 +421,16 @@ impl ShippingService {
         self.booking_answered(tenant, who, seen, to, problem, false).await
     }
 
-    /// Chính hãng nói không: từ đây chắc chắn không có vận đơn nào, nên quên điều đã nhờ.
+    /// Chính hãng nói không. `sure`: chắc chắn không có vận đơn nào, nên quên điều đã nhờ.
     async fn booking_refused(
         &self,
         tenant: &TenantContext,
         who: &Who,
         seen: &Parcel,
         code: &str,
+        sure: bool,
     ) -> Result<Parcel, Error> {
-        self.booking_answered(tenant, who, seen, booking::REFUSED, Some(code), true).await
+        self.booking_answered(tenant, who, seen, booking::REFUSED, Some(code), sure).await
     }
 
     async fn booking_answered(
@@ -378,7 +457,8 @@ impl ShippingService {
             if status_of(&before) == Status::Cancelled && problem.is_some() {
                 problems::hold(&mut after, CARRIER_DISAGREES);
             } else {
-                problems::settle(&mut after, problem);
+                // Kiện đã giao, đã đóng trong lúc hỏi hãng thì không còn gì để vướng về vận đơn.
+                problems::settle(&mut after, problem.filter(|_| !is_over(&before)));
             }
             save(&transaction, &after).await?;
             self.parcel_events(&transaction, tenant, who, Some(&before), &after).await?;
@@ -402,7 +482,12 @@ impl ShippingService {
             let right = Right::Staff(principal, &SHIPPING_WRITE);
             right.check(&transaction, before.org_id).await?;
             match before.booking.as_str() {
-                booking::REFUSED if status_of(&before) == Status::Waiting => {}
+                booking::REFUSED if status_of(&before) == Status::Waiting => {
+                    // Tài khoản cũ có thể đang giữ một vận đơn chưa ai biết: đặt bằng tài khoản khác là thành hai.
+                    if may_be_booked(&before) {
+                        self.carrier_of(tenant, &before)?;
+                    }
+                }
                 booking::TO_BOOK | booking::BOOKED => return Ok(()),
                 // Gộp về khách cũ rồi thì tài khoản lại là của mình: hỏi lại bằng đúng ID kiện, hãng trả lại vận đơn đã có.
                 booking::ELSEWHERE if status_of(&before) == Status::Waiting => {
@@ -524,13 +609,23 @@ impl ShippingService {
             Err(error) => Err(error),
         };
         if let Err(error) = answer {
-            if is_refusal(&error) {
+            let unknown = seen.tracking_code.is_none() && is_refusal(&error);
+            // Chưa biết mã mà hãng nói không huỷ được: hỏi xem nó có vận đơn nào. Có thì ghi mã rồi huỷ lại; không thì không có gì để huỷ.
+            let found = match self.carrier_of(tenant, seen) {
+                Ok(carrier) if unknown => Some(self.look_up(tenant, carrier.as_ref(), seen).await?),
+                _ => None,
+            };
+            if let Some(Some(found)) = found {
+                self.learn(tenant, who, seen, found).await?;
+                return Ok(None);
+            }
+            if found.is_none() && is_refusal(&error) {
                 let state = match (error.code(), &seen.tracking_code) {
                     (ELSEWHERE, _) => booking::ELSEWHERE,
                     (_, Some(_)) => booking::BOOKED,
                     (_, None) if status_of(seen) == Status::Cancelled => booking::CANCELLED,
-                    // Chưa biết mã mà hãng nói không huỷ được: hỏi lại lệnh đặt để lấy mã.
-                    (_, None) => booking::TO_BOOK,
+                    // Bộ nối của hãng đã gỡ.
+                    (_, None) => booking::REFUSED,
                 };
                 // Đơn đã huỷ mà hãng không chịu huỷ vận đơn: có người phải lấy hàng về.
                 let order = self.order_of(tenant, seen.order_id).await?;
@@ -538,7 +633,9 @@ impl ShippingService {
                 let problem = if left { ORDER_CANCELLED } else { error.code() };
                 self.booking_moved(tenant, who, seen, state, Some(problem)).await?;
             }
-            return Err(error);
+            if found.is_none() {
+                return Err(error);
+            }
         }
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;

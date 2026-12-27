@@ -321,7 +321,14 @@ impl OrderService {
                 after.commune_code = Some(to.commune_code.clone());
                 after.commune_name = Some(to.commune_name.clone());
                 after.address_line = Some(to.line.clone());
-                after.address_changed_at = Some(after.updated_at);
+                // Màn hình gửi lại cả form: y như cũ thì không phải là sửa.
+                let place = |order: &Order| {
+                    let who = (order.recipient_name.clone(), order.recipient_phone.clone());
+                    (who, order.commune_code.clone(), order.address_line.clone())
+                };
+                if place(&after) != place(&before) {
+                    after.address_changed_at = Some(after.updated_at);
+                }
             }
             save(&transaction, &after).await?;
             let action = Action::Edited;

@@ -638,9 +638,9 @@ impl ShippingService {
         if seen.doing.is_some() {
             return self.finish(tenant, id).await;
         }
-        // Lượt đầu ngày không gỡ thay người điều chỉ là lời báo ("hãng không có vận đơn"); người bấm hay bước sau thì hết.
-        let told =
-            matches!(right, Right::System) && seen.problem.as_deref() == Some(problems::NOT_BOOKED);
+        // Lượt đầu ngày không gỡ thay người điều nói về vận đơn ("hãng không có", "đặt bằng tài khoản khác"): đơn theo kịp hay không chẳng liên quan. Người bấm hay bước sau thì hết.
+        let about_booking = seen.problem.as_deref().is_some_and(problems::is_about_booking);
+        let told = matches!(right, Right::System) && about_booking;
         if seen.problem.is_none() || !has_left(status_of(&seen)) || seen.settled || told {
             return Ok(seen);
         }

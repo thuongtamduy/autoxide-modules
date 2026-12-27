@@ -26,10 +26,8 @@ impl Migration for Delivery {
             plan.alter_table(Alter::table(ORDER).add_column(column));
         }
         // Lượt đầu ngày tìm đơn quá hẹn mà chưa giao xong.
-        let late = Index::new(LATE).on(ORDER, ["tenant_id", "id"]);
-        plan.create_index(late.filter(
-            "status IN ('confirmed', 'preparing', 'shipped') AND promised_by IS NOT NULL AND late_told_at IS NULL",
-        ));
+        let late = Index::new(LATE).on(ORDER, ["tenant_id", "status", "id"]);
+        plan.create_index(late.filter("promised_by IS NOT NULL AND late_told_at IS NULL"));
     }
 
     fn down(&self, plan: &mut Plan) {

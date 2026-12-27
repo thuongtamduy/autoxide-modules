@@ -36,6 +36,8 @@ const INDEXES: &[(&str, &str, &[&str])] = &[
     ("shipping_parcel", "shipping_parcel_org_idx", &["tenant_id", "org_id", "id"]),
     ("shipping_parcel", "shipping_parcel_status_idx", &["tenant_id", "status", "id"]),
     ("shipping_parcel", "shipping_parcel_org_status_idx", &["tenant_id", "org_id", "status", "id"]),
+    ("shipping_parcel", "shipping_parcel_booking_idx", &["tenant_id", "booking", "booking_at"]),
+    ("shipping_parcel", "shipping_parcel_carrier_idx", &["tenant_id", "carrier", "id"]),
     ("shipping_parcel", "shipping_parcel_tracking_idx", &["tenant_id", "tracking_key", "id"]),
     ("shipping_parcel", "shipping_parcel_number_idx", &["tenant_id", "order_number", "id"]),
     ("shipping_parcel", "shipping_parcel_created_idx", &["tenant_id", "created_at"]),
@@ -47,6 +49,7 @@ const INDEXES: &[(&str, &str, &[&str])] = &[
     ("shipping_update", "shipping_update_list_idx", &["tenant_id", "id"]),
     ("shipping_update", "shipping_update_state_idx", &["tenant_id", "state", "id"]),
     ("shipping_update", "shipping_update_org_idx", &["tenant_id", "org_id", "id"]),
+    ("shipping_update", "shipping_update_parcel_idx", &["tenant_id", "parcel_id", "id"]),
     ("shipping_update", "shipping_update_event_idx", &["tenant_id", "event_key"]),
     ("shipping_update", "shipping_update_created_idx", &["tenant_id", "created_at"]),
     ("shipping_update", "shipping_update_tracking_idx", &["tenant_id", "tracking_key", "id"]),
@@ -61,12 +64,6 @@ const UNIQUE: &[(&str, &str, &[&str])] = &[
     ("shipping_account", "shipping_account_unique", &["tenant_id", "home"]),
     ("shipping_tariff", "shipping_tariff_unique", &["tenant_id", "service_id", "starts_at"]),
     ("shipping_parcel", "shipping_parcel_unique", &["tenant_id", "order_id", "position"]),
-    // Mã vận đơn duy nhất trong tài khoản của một khách ở một hãng. Mã người ta gõ cho hãng không cắm vào thì `booked_in` rỗng, và rỗng thì không so.
-    (
-        "shipping_parcel",
-        "shipping_parcel_booking_unique",
-        &["tenant_id", "booked_in", "carrier", "tracking_key"],
-    ),
     ("shipping_cash", "shipping_cash_unique", &["tenant_id", "parcel_id"]),
     (
         "shipping_update",
@@ -98,6 +95,13 @@ impl Migration for Base {
         for (table, name, columns) in UNIQUE {
             plan.create_index(Index::unique(*name).on(*table, columns.iter().copied()));
         }
+        // Mã vận đơn HÃNG trả là duy nhất trong tài khoản của một khách ở hãng đó. Mã người gõ thì không vào đây (`parcels::code_free`): gõ nhầm không được chiếm chỗ của mã thật, hay chặn một
+        // lượt gộp.
+        plan.create_index(
+            Index::unique("shipping_parcel_booking_unique")
+                .on("shipping_parcel", ["tenant_id", "booked_in", "carrier", "tracking_key"])
+                .filter("code_given"),
+        );
         for (table, name, columns) in INDEXES {
             plan.create_index(Index::new(*name).on(*table, columns.iter().copied()));
         }
@@ -108,12 +112,6 @@ impl Migration for Base {
                 "shipping_parcel_doing_idx",
                 &["tenant_id", "doing_at"][..],
                 "doing_at IS NOT NULL",
-            ),
-            (
-                "shipping_parcel",
-                "shipping_parcel_booking_idx",
-                &["tenant_id", "booking_at"],
-                "booking IN ('to_book', 'to_cancel')",
             ),
             (
                 "shipping_parcel",

@@ -86,31 +86,39 @@ impl ShippingService {
         // Việc của riêng server làm trước việc phải chờ hãng.
         self.record_all_cash(tenant, old).await?;
         self.work_updates(tenant).await?;
-        after = Uuid::nil();
+        self.settle_bookings(tenant, old).await
+    }
+
+    /// Vận đơn chưa đặt xong, chưa huỷ xong. Kiện lâu chưa hỏi nhất trước, và hỏi rồi thì xuống cuối hàng: vài kiện làm hãng treo không chặn mãi các kiện khác.
+    async fn settle_bookings(&self, tenant: &TenantContext, old: Timestamp) -> Result<(), Error> {
         let mut silent: HashMap<String, usize> = HashMap::new();
         loop {
-            let open = || {
-                let states = [booking::TO_BOOK, booking::TO_CANCEL].map(str::to_owned);
-                Cond::all().with(Parcel::BOOKING.is_in(states)).with(Parcel::BOOKING_AT.lte(old))
-            };
-            let rows = self.parcels_after(tenant, after, open).await?;
-            let Some((last, _)) = rows.last() else { break };
-            after = *last;
-            for (id, _) in rows {
-                let parcel = self.read_parcel(tenant, id).await?;
-                let count = silent.entry(parcel.carrier.unwrap_or_default()).or_default();
-                // Hãng đang treo thì thôi hỏi trong lượt này: hãng khác không phải đứng chờ.
-                if *count >= SILENT_MAX {
-                    continue;
-                }
-                let done = self.settle_booking(tenant, id).await;
-                if done.as_ref().is_err_and(|error| error.code() == CARRIER_SILENT) {
-                    *count += 1;
-                }
-                later(done, id);
+            let read = tenant.db().read_latest();
+            let states = [booking::TO_BOOK, booking::TO_CANCEL].map(str::to_owned);
+            let mut find = read.find::<Parcel>().filter(Parcel::BOOKING.is_in(states));
+            find = find.filter(Parcel::BOOKING_AT.lte(old));
+            // Hãng đang treo thì thôi hỏi trong lượt này: hãng khác không phải đứng chờ.
+            for (carrier, _) in silent.iter().filter(|(_, count)| **count >= SILENT_MAX) {
+                find = find.filter(Parcel::CARRIER.ne(Some(carrier.clone())));
             }
+            let find = find.order_asc(Parcel::BOOKING_AT).order_asc(Parcel::ID);
+            let Some(parcel) = find.limit(1).one().await? else { return Ok(()) };
+            let done = self.settle_booking(tenant, parcel.id).await;
+            if done.as_ref().is_err_and(|error| error.code() == CARRIER_SILENT) {
+                *silent.entry(parcel.carrier.clone().unwrap_or_default()).or_default() += 1;
+            }
+            later(done, parcel.id);
+            let (id, asked) = (parcel.id, parcel.booking_at);
+            let work = move || async move {
+                let transaction = tenant.db().begin_write().await?;
+                let update = transaction.update::<Parcel>();
+                let update = update.set(Parcel::BOOKING_AT, Timestamp::now());
+                let update = update.filter(Parcel::ID.eq(id));
+                update.filter(Parcel::BOOKING_AT.eq(asked)).exec().await?;
+                transaction.commit().await
+            };
+            tenant.db().write_with_retry(work).await?;
         }
-        Ok(())
     }
 
     async fn settle_booking(&self, tenant: &TenantContext, id: Uuid) -> Result<(), Error> {
@@ -147,7 +155,7 @@ impl ShippingService {
             let Some(last) = rows.last() else { return Ok(()) };
             after = last.id;
             for row in rows {
-                later(self.work_on(tenant, row.id).await, row.id);
+                later(self.work_or_forward(tenant, row.id).await, row.id);
             }
         }
     }
@@ -251,6 +259,12 @@ impl ShippingService {
 
     async fn mark_late(&self, tenant: &TenantContext, id: Uuid) -> Result<(), Error> {
         let who = &Who::system();
+        let parcel = self.read_parcel(tenant, id).await?;
+        let order = self.order_of(tenant, parcel.order_id).await?;
+        // Đơn trả trước còn nợ: cửa hàng đang chờ người mua, chưa ai trễ. Cùng luật với `Orders::overdue`.
+        if order.payment_method != "cod" && order.due_minor > 0 {
+            return Ok(());
+        }
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_parcel(&transaction, id).await?;

@@ -376,13 +376,21 @@ async fn ma_go_tay() {
             .tells(json!([event("1", &json!("TAY001"), "in_transit", "2026-12-20T05:00:00Z")]))
             .await;
         assert_eq!(store.seen(&parcel).await["status"], "in_transit");
-        // Hãng lại trả đúng mã đó cho kiện khác: kiện kia bị treo để người xem, không cướp mã.
+        // Hãng lại trả đúng mã đó cho kiện khác: mã của hãng là thật, còn kiện có mã gõ tay thì người phải xem lại.
         store.carrier().0.lock().unwrap().next_code = Some("TAY001".to_owned());
         let twin = store.pack(&other).await;
-        assert_eq!(
-            (&twin["booking"], &twin["problem"]),
-            (&json!("refused"), &json!("shipping.tracking_code_taken"))
-        );
+        assert_eq!((&twin["booking"], &twin["problem"]), (&json!("booked"), &Value::Null));
+        let typed = store.seen(&parcel).await;
+        assert_eq!(typed["problem"], "shipping.tracking_code_taken");
+        store
+            .tells(json!([event("2", &json!("TAY001"), "in_transit", "2026-12-20T05:30:00Z")]))
+            .await;
+        assert_eq!(store.seen(&twin).await["status"], "in_transit");
+        // Sửa mã gõ nhầm: hết vướng.
+        let uri = format!("/shipping/parcels/{}", id(&parcel));
+        let fixed = json!({"tracking_code": "TAY002"});
+        let fixed = ok(&store, "boss", "PATCH", &uri, Some(fixed)).await;
+        assert_eq!((&fixed["problem"], &fixed["tracking_code"]), (&Value::Null, &json!("TAY002")));
         assert_eq!(audit(&store).await, 2);
     })
     .await

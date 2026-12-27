@@ -20,7 +20,7 @@ use crate::api::{CarrierMessage, CarrierUpdate};
 use crate::entity::Account;
 use crate::service::ShippingService;
 use crate::text::tracking_key;
-use crate::updates::{EVENT_MAX, Wanted};
+use crate::updates::{EVENT_MAX, Taken, Wanted};
 
 const PURPOSE: &str = "shipping.webhook";
 /// Một request nêu nhiều hơn chừng này tin thì không phải là một tin nhắn, mà là một file.
@@ -49,6 +49,16 @@ fn hex(bytes: &[u8]) -> String {
 fn unhex(text: &str) -> Option<Vec<u8>> {
     let pair = |at: usize| u8::from_str_radix(text.get(at..at + 2)?, 16).ok();
     (text.len() == 64).then(|| (0..64).step_by(2).map(pair).collect())?
+}
+
+/// Kết quả đưa một mẻ tin đi các khách.
+pub(crate) struct Spread<'u> {
+    /// Chưa thấy kiện ở khách nào hỏi được.
+    pub left: Vec<&'u CarrierUpdate>,
+    /// Thấy kiện, nhưng khách giữ nó đang chỉ đọc.
+    pub held: Vec<&'u CarrierUpdate>,
+    /// Có khách đang tạm nghỉ nên chưa hỏi được.
+    pub blocked: bool,
 }
 
 impl ShippingService {
@@ -80,44 +90,51 @@ impl ShippingService {
         Ok(false)
     }
 
-    /// Đưa các tin tới từng khách đang giữ kiện đặt bằng tài khoản của `homes`, theo dấu tách / gộp của từng tài khoản. Trả những tin chưa ai nhận.
-    async fn spread<'u>(
+    /// Đưa các tin tới từng khách đang giữ kiện đặt bằng tài khoản của `homes`, theo dấu tách / gộp của từng tài khoản.
+    pub(crate) async fn spread<'u>(
         &self,
         carrier: &str,
         homes: &[Uuid],
-        mut left: Vec<&'u CarrierUpdate>,
+        left: Vec<&'u CarrierUpdate>,
         wanted: Wanted,
-    ) -> Result<Vec<&'u CarrierUpdate>, Error> {
+    ) -> Result<Spread<'u>, Error> {
+        let mut spread = Spread { left, held: Vec::new(), blocked: false };
         let mut asked: Vec<TenantId> = Vec::new();
         for home in homes {
-            if left.is_empty() {
+            if spread.left.is_empty() {
                 break;
             }
             // Dạng token nêu khách, như `link_token` viết; phần sau dấu chấm không ai đọc ở đây.
             let token = format!("t{}.home", home.simple());
             let link = self.directory.link_tenants(&RECEIVE, None, &token)?;
             let mut link = link.ok_or_else(unknown)?;
-            while !left.is_empty()
+            while !spread.left.is_empty()
                 && let Some(tenant) = link.next().await?
             {
                 if asked.contains(&tenant.id()) {
                     continue;
                 }
                 asked.push(tenant.id());
-                let mut still = Vec::new();
-                for update in left {
-                    if !self.receive(&tenant, carrier, homes, update, wanted).await? {
-                        still.push(update);
+                for update in std::mem::take(&mut spread.left) {
+                    match self.receive(&tenant, carrier, homes, update, wanted).await? {
+                        Taken::No => spread.left.push(update),
+                        Taken::Held => spread.held.push(update),
+                        Taken::Done => {}
                     }
                 }
-                left = still;
             }
-            if !left.is_empty() {
-                // Có khách chưa hỏi được: hãng gửi lại cả tin nhắn, tin nào đã nhận thì lần sau không làm gì.
-                link.ensure_complete().map_err(|error| try_later(&error))?;
+            if spread.left.is_empty() {
+                break;
+            }
+            match link.ensure_complete() {
+                // Đang bảo trì, đang được dời: chốc lát nữa là xong, hãng gửi lại cả tin nhắn; tin nào đã nhận thì lần sau không làm gì.
+                Err(error) if error.kind().status() >= 500 => return Err(try_later(&error)),
+                // Tạm nghỉ thì có thể rất lâu: không để nó chặn tin của các khách khác.
+                Err(_) => spread.blocked = true,
+                Ok(()) => {}
             }
         }
-        Ok(left)
+        Ok(spread)
     }
 
     /// Nhận một tin nhắn của hãng. Trả số tin trong đó.
@@ -163,10 +180,12 @@ impl ShippingService {
             return Err(not_theirs());
         }
         // Khách này nói được về mọi kiện đặt bằng tài khoản nó nắm: người vận hành có thể đã đổi địa chỉ ở trang của hãng sau khi gộp.
+        // Đúng khoá của nó rồi thì địa chỉ cũ của khách đã gộp cũng như địa chỉ của chính nó.
         let mut homes = vec![issuer];
-        if keeper.id().as_uuid() == issuer {
-            let more = homes_of(&keeper).await?;
-            homes.extend(more.into_iter().filter(|home| *home != issuer));
+        for home in std::iter::once(keeper.id().as_uuid()).chain(homes_of(&keeper).await?) {
+            if !homes.contains(&home) {
+                homes.push(home);
+            }
         }
         let count = updates.len();
         let mut left: Vec<&CarrierUpdate> = updates.iter().filter(|one| usable(one)).collect();
@@ -174,11 +193,19 @@ impl ShippingService {
             tracing::error!(carrier, "a carrier sent updates without a usable id or code");
         }
         // Tìm khắp nơi kiện có mã do hãng trả lời trước, rồi mới tới mã người gõ.
+        let mut kept = Vec::new();
         for wanted in [Wanted::Given, Wanted::Known] {
-            left = self.spread(carrier, &homes, left, wanted).await?;
+            let spread = self.spread(carrier, &homes, left, wanted).await?;
+            left = spread.left;
+            kept.extend(spread.held);
         }
-        for update in left {
-            self.receive(&keeper, carrier, &homes, update, Wanted::Any).await?;
+        // Chưa ai biết mã đó, hay khách giữ kiện đang không nhận được: giữ ở đây, job đưa đi sau (`work_or_forward`).
+        kept.extend(left);
+        for update in kept {
+            let taken = self.receive(&keeper, carrier, &homes, update, Wanted::Any).await?;
+            if taken == Taken::Held {
+                return Err(webhook_later());
+            }
         }
         Ok(updates.len())
     }
@@ -217,14 +244,19 @@ pub(crate) async fn remember_account(
 
 /// Tin có mã của nó và mã vận đơn, vừa cột.
 fn usable(said: &CarrierUpdate) -> bool {
-    let event = said.event_id.trim();
-    let named = !event.is_empty() && event.chars().count() <= EVENT_MAX;
-    named && !tracking_key(&said.tracking_code).is_empty()
+    let (event, key) = (said.event_id.trim(), tracking_key(&said.tracking_code));
+    // PostgreSQL không giữ được ký tự NUL, và không mã thật nào có ký tự điều khiển.
+    let clean = |text: &str| !text.is_empty() && !text.chars().any(char::is_control);
+    clean(event) && event.chars().count() <= EVENT_MAX && clean(&key)
 }
 
 /// Khách đang nghỉ, chỉ đọc hay đang được dời: hãng phải gửi lại sau. Nhiều hãng thôi gửi khi nhận 4xx, nên luôn là 503.
-pub(crate) fn try_later(error: &Error) -> Error {
+fn try_later(error: &Error) -> Error {
     tracing::warn!(code = error.code(), "a message of a carrier has to come again");
+    webhook_later()
+}
+
+fn webhook_later() -> Error {
     Error::unavailable(
         "shipping.webhook_later",
         "This shop cannot take messages now. Send it again later.",

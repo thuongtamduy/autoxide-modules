@@ -141,10 +141,14 @@ impl Carrier for FakeCarrier {
         _: &TenantContext,
         booking: BookingRef<'_>,
     ) -> Result<Option<CarrierBooking>, Error> {
-        self.does("find", |book| {
-            let known = book.bookings.get(&booking.parcel_id).filter(|(_, gone, _)| !gone);
-            known.map(|(code, ..)| CarrierBooking::new(code.clone()))
-        })
+        let mut book = self.0.lock().unwrap();
+        book.calls.push("find".to_owned());
+        // Hãng từ chối việc nào thì cũng vẫn nói thật nó đang có gì.
+        if matches!(book.mood, Mood::Down | Mood::LostAnswer) {
+            return Err(silent());
+        }
+        let known = book.bookings.get(&booking.parcel_id).filter(|(_, gone, _)| !gone);
+        Ok(known.map(|(code, ..)| CarrierBooking::new(code.clone())))
     }
 
     async fn cancel(&self, _: &TenantContext, booking: BookingRef<'_>) -> Result<(), Error> {

@@ -86,6 +86,11 @@ pub(crate) fn clear(parcel: &mut Parcel) {
     write(parcel, None);
 }
 
+/// Vướng ở vận đơn, không phải ở đơn.
+pub(crate) fn is_about_booking(code: &str) -> bool {
+    [NOT_BOOKED, "shipping.booked_elsewhere", "shipping.tracking_code_taken"].contains(&code)
+}
+
 /// Kiện đã tới cuối đường mà vẫn vướng điều không lệnh nào gỡ được: hàng đã giao cho một đơn đã huỷ, hay hãng nói khác về một kiện đã đóng.
 fn at_dead_end(parcel: &Parcel) -> bool {
     match parcel.problem.as_deref() {

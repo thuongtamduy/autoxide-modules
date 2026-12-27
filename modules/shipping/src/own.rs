@@ -12,7 +12,7 @@ use orders::api::{BuyerProof, OrderInfo};
 use uuid::Uuid;
 
 use crate::entity::{History, Parcel};
-use crate::service::ShippingService;
+use crate::service::{CARRIER, ShippingService};
 
 const HOUR: std::time::Duration = std::time::Duration::from_secs(3600);
 /// Đủ cho mọi hành trình thật.
@@ -93,6 +93,8 @@ impl ShippingService {
         for parcel in find.order_asc(Parcel::POSITION).limit(50).all().await? {
             let find = read.find::<History>().filter(History::PARCEL_ID.eq(parcel.id));
             let mut steps = find.order_desc(History::ID).limit(STEPS_MAX).all().await?;
+            // Tin của hãng tới muộn thì người mua vẫn xem được; điều nhân viên ghi mà không đổi gì (đóng việc) là chuyện trong cửa hàng.
+            steps.retain(|step| step.moved || step.created_by_kind == CARRIER);
             // Theo lúc xảy ra: tin tới muộn vẫn nằm đúng chỗ của nó.
             steps.sort_by_key(|step| (step.happened_at, step.id));
             found.push(Journey { parcel, steps });
