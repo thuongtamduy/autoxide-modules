@@ -257,7 +257,7 @@ async fn nhanh_hong_so_tin_ma_go() {
     TestDatabase::run(async |test| nhanh_hong(test, true, "shipping_update").await).await.unwrap();
 }
 
-/// `acme` (từng tách `north`) gộp vào `big`; `north` hỏng. Tin tới địa chỉ cũ về kiện của `big`, mã hãng trả.
+/// `acme` (từng tách `north`) gộp vào `big`; `north` hỏng. Tin tới địa chỉ cũ về kiện của `big`, mã hãng trả. Chữ ký nay nói thay cho hai tài khoản nên phải nghe cả `north` rồi mới biết không ai khác mang mã đó.
 #[tokio::test]
 async fn nhanh_hong_sau_khi_gop() {
     TestDatabase::run(async |test| {
@@ -276,7 +276,9 @@ async fn nhanh_hong_sau_khi_gop() {
         broken(&north, "shipping_parcel").await;
         let (status, answer) = send(&app, &old, big.id(), &delivered()).await;
         let got = (text(&see(&app, "big", &one).await["status"]), paid(&app, "big", &order).await);
-        assert_eq!((status.as_u16(), got), (200, ("delivered".to_owned(), 125_000)), "{answer}");
+        assert_eq!((status.as_u16(), got), (200, ("waiting".to_owned(), 0)), "{answer}");
+        let kept = rows(&big).await;
+        assert_eq!(kept[0].2.as_deref(), Some("shipping.update_undecided"), "{kept:?}");
     })
     .await
     .unwrap();
@@ -919,19 +921,43 @@ async fn steps(world: &mut World, seed: u64, a: &Shop, b: &Shop) -> Result<(), S
     }
     world.look().await?;
     let mut steps = Vec::new();
+    let (mut all, mut parcels): (Vec<Update>, Vec<Parcel>) = Default::default();
+    for tenant in world.tenants() {
+        let read = tenant.db().read_latest();
+        all.extend(read.find::<Update>().all().await.unwrap());
+        parcels.extend(read.find::<Parcel>().all().await.unwrap());
+    }
+    // Tin được chờ người xem chỉ khi máy thật sự không biết được: chữ ký nói thay cho nhiều tài khoản, và mã đó đang ở kiện của tài khoản khác với tài khoản đã làm tin này, hay ở kiện của hai tài khoản.
+    let unclear = |row: &Update| {
+        let signed = crate::text::ids_of(&row.homes);
+        let mut holding: Vec<Uuid> = parcels
+            .iter()
+            .filter(|one| one.tracking_key.as_deref() == Some(&row.tracking_key) && !one.code_lost)
+            .filter_map(|one| one.booked_in.filter(|account| signed.contains(account)))
+            .collect();
+        holding.sort();
+        holding.dedup();
+        let done =
+            all.iter().filter(|one| one.event_key == row.event_key && one.parcel_id.is_some());
+        let done: Vec<Uuid> = done.flat_map(|one| crate::text::ids_of(&one.homes)).collect();
+        let other = !done.is_empty() && holding.iter().any(|account| !done.contains(account));
+        signed.len() > 1 && row.problem.is_some() && (holding.len() > 1 || other)
+    };
+    let mut asked = std::collections::BTreeSet::new();
+    for row in all.iter().filter(|row| row.state == "waiting") {
+        if !unclear(row) {
+            return Err(format!("{} chờ mãi", row.event_key));
+        }
+        asked.insert(row.event_key.clone());
+    }
     for tenant in world.tenants() {
         let read = tenant.db().read_latest();
         let find = read.find::<History>().filter(History::CREATED_BY_KIND.eq("carrier".to_owned()));
         steps.extend(find.order_asc(History::ID).all().await.unwrap());
-        for row in read.find::<Update>().all().await.unwrap() {
-            if row.state == "waiting" {
-                return Err(format!("{} chờ mãi", row.event_key));
-            }
-        }
     }
     for told in &world.sent {
         let count = steps.iter().filter(|row| row.place.as_deref() == Some(&told.name)).count();
-        if count != 1 && !(told.foreign && count == 0) {
+        if count != 1 && !(count == 0 && (told.foreign || asked.contains(&told.name))) {
             return Err(format!("{} làm {count} lần", told.name));
         }
     }

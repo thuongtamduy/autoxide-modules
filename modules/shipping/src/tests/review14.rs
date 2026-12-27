@@ -304,6 +304,7 @@ async fn gui_lai_toi_dia_chi_cu_doi_chung() {
 }
 
 /// Hai tài khoản trùng mã vận đơn và mã tin. Tin của tài khoản `acme` làm xong ở kiện 1 (gõ tay). `north` gộp vào, địa chỉ tài khoản `north` ở hãng đổi sang của `acme`. Tin của tài khoản `north` về kiện 2 (mã hãng trả).
+/// Tin không nói nó của tài khoản nào, và cả hai kiện mang mã đó, nên máy không được chọn thay: người xem phải thấy.
 async fn trung_ca_hai(test: &TestDatabase, event: &str) {
     let (app, acme, tree) = acme(test).await;
     let a = shop(&app, tree.a.as_uuid(), "A").await;
@@ -327,7 +328,9 @@ async fn trung_ca_hai(test: &TestDatabase, event: &str) {
     pass(&app, Duration::from_mins(20)).await;
     let got =
         (text(&see(&app, "boss", &two).await["status"]), paid(&app, "boss", &two_order).await);
-    assert_eq!(got, ("delivered".to_owned(), 125_000), "{:?}", rows(&acme).await);
+    assert_eq!(got, ("waiting".to_owned(), 0), "{:?}", rows(&acme).await);
+    let undecided = ("waiting".to_owned(), None, Some("shipping.update_undecided".to_owned()));
+    assert!(rows(&acme).await.contains(&undecided), "{:?}", rows(&acme).await);
 }
 
 #[tokio::test]
