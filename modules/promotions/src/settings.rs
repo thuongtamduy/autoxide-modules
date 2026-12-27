@@ -1,7 +1,7 @@
 //! Cách dùng chung khuyến mại của một nút, và ai là thương nhân thực hiện. Mỗi nút đặt phần của mình; chỗ bỏ trống lấy của nút trên gần nhất, rồi tới mặc định ở đây.
 //!
 //! Tách khách thì core chép phần của các nút trên xuống nút gốc mới, nên một nút có thể có nhiều dòng: dòng của chính nó, rồi các bản chép từ gần tới xa. Đặt lại là thay hết. Gộp về
-//! thì bản chép bị bỏ vì khách nhận còn giữ bản gốc (cùng ID).
+//! thì `settle_settings` bỏ bản chép, vì nút trên thật lại nói cho nó.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -231,7 +231,10 @@ impl PromotionService {
                 tenant_id: TenantKey::new(tenant.id()),
                 org_id: org,
                 home_id: org,
-                level: above.iter().map(|row| row.level).max().unwrap_or(0).saturating_add(1),
+                // Số tầng của nút. Vừa tách hay vừa dời thì nút trên có thể đang mang số lớn hơn, tới khi `settle_settings` chạy.
+                level: above
+                    .iter()
+                    .fold(depth(&chain), |most, row| most.max(row.level.saturating_add(1))),
                 max_percent: *percent,
                 max_codes: input.max_codes,
                 seller_name: input.seller.name.clone(),
@@ -259,9 +262,15 @@ impl PromotionService {
 
     /// Sau tách, gộp, và mỗi ngày: bỏ bản chép không còn cần, và đánh lại `level` theo cây hiện giờ (nút có thể đã dời).
     ///
+    /// `renew`: bản chép ở nút gốc nhận ID mới. Core chép giữ nguyên ID, nên hai nhánh của một khách, cùng mang bản chép của nút gốc, sẽ không ở chung một database được.
+    ///
     /// Bản chép chỉ có nghĩa ở nút GỐC, nơi không còn nút nào ở trên. Khách đó gộp vào khách khác thì nút trên của nó nay nói thay; chỗ nào nút trên không đặt gì thì giữ giá trị của bản chép
     /// thành cài đặt của chính nút, để việc gộp không gỡ giới hạn nào.
-    pub(crate) async fn settle_settings(&self, tenant: &TenantContext) -> Result<(), Error> {
+    pub(crate) async fn settle_settings(
+        &self,
+        tenant: &TenantContext,
+        renew: bool,
+    ) -> Result<(), Error> {
         let read = tenant.db().read_latest();
         let orgs = read.find::<Settings>().select((Settings::ORG_ID,)).all().await?;
         let orgs: BTreeSet<Uuid> = orgs.into_iter().map(|(org,)| org).collect();
@@ -280,7 +289,7 @@ impl PromotionService {
                 let transaction = tenant.db().begin_write().await?;
                 let org = chain.first().copied().unwrap_or_default();
                 transaction.lock_key(&format!("promotions.settings:{org}")).await?;
-                settle(&transaction, chain, org).await?;
+                settle(&transaction, chain, org, renew).await?;
                 transaction.commit().await
             };
             tenant.db().write_with_retry(work).await?;
@@ -289,7 +298,17 @@ impl PromotionService {
     }
 }
 
-async fn settle(transaction: &TenantTx, chain: &[Uuid], org: Uuid) -> Result<(), Error> {
+/// Số tầng của nút đứng đầu `chain` (từ nó lên gốc); gốc là 1.
+fn depth(chain: &[Uuid]) -> i32 {
+    i32::try_from(chain.len()).unwrap_or(i32::MAX)
+}
+
+async fn settle(
+    transaction: &TenantTx,
+    chain: &[Uuid],
+    org: Uuid,
+    renew: bool,
+) -> Result<(), Error> {
     let all = near(transaction, chain).await?;
     let (mut rows, above): (Vec<Settings>, Vec<Settings>) =
         all.into_iter().partition(|row| row.org_id == org);
@@ -328,10 +347,17 @@ async fn settle(transaction: &TenantTx, chain: &[Uuid], org: Uuid) -> Result<(),
         transaction.insert(kept.clone()).exec().await?;
         rows = vec![kept];
     }
-    // `rows` xếp từ gần tới xa: dòng gần nhất mang số lớn nhất.
-    let start = above.iter().map(|row| row.level).max().unwrap_or(0);
-    for (row, level) in rows.iter().rev().zip(start.saturating_add(1)..) {
-        if row.level != level {
+    // Phần của chính nút mang số tầng của nút. Bản chép (chỉ còn ở nút gốc) mang 0, -1, -2… từ gần tới xa: luôn dưới mọi nút thật, và tách tiếp thì vẫn đúng thứ tự.
+    let mut below = 0;
+    for row in rows {
+        let copy = row.home_id != org;
+        let level = if copy { below } else { depth(chain) };
+        below -= i32::from(copy);
+        if copy && renew {
+            transaction.delete::<Settings>().filter(Settings::ID.eq(row.id)).exec().await?;
+            let row = Settings { id: Uuid::now_v7(), level, ..row };
+            transaction.insert(row).exec().await?;
+        } else if row.level != level {
             let update = transaction.update::<Settings>().set(Settings::LEVEL, level);
             update.filter(Settings::ID.eq(row.id)).exec().await?;
         }

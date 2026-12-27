@@ -117,6 +117,8 @@ fn model(rows: &[Row], plans: &[Plan], fee: i64) -> (Cuts, Option<(usize, i64)>)
     let mut price: Vec<i64> = rows.iter().map(|row| row.amount).collect();
     let mut paid: Vec<i64> = rows.iter().map(|row| row.count).collect();
     let mut gifts = vec![0; rows.len()];
+    // Số món mà một chương trình trước đòi phải mua.
+    let mut needed = vec![0; rows.len()];
     let flat: Vec<Row> = rows.iter().map(|row| Row { tax: 0, ..row.clone() }).collect();
     let regular = |at: usize, units: i64| rows[at].normal * units / rows[at].count;
     let mut taken: Cuts = Vec::new();
@@ -203,23 +205,24 @@ fn model(rows: &[Row], plans: &[Plan], fee: i64) -> (Cuts, Option<(usize, i64)>)
                     {
                         most -= 1;
                     }
-                    if gifts[one] == 0 || !free { paid[one] } else { most }
+                    if free { most.min(paid[one] - needed[one]) } else { paid[one] }
                 };
                 let reduced = take(&cheap, many * get, &spare);
                 let count: i64 = reduced.iter().map(|one| one.1).sum();
                 if count == 0 {
                     continue;
                 }
-                let mut dear = mine.clone();
-                dear.sort_by(|a, b| {
-                    let normal = |one: usize| (rows[one].normal, rows[one].count);
-                    (gifts[*a] > 0)
-                        .cmp(&(gifts[*b] > 0))
-                        .then(cross(normal(*b), normal(*a)))
-                        .then(rows[*a].id.cmp(&rows[*b].id))
-                });
                 let gone =
                     |one: usize| reduced.iter().find(|two| two.0 == one).map_or(0, |two| two.1);
+                // Còn chở được bao nhiêu quà trên mỗi món.
+                let left = |one: usize| {
+                    let stay = paid[one] - gone(one);
+                    let half = if free { 2 } else { 1 };
+                    ((regular(one, stay) / half - gifts[one]).max(0), stay)
+                };
+                let mut dear: Vec<usize> =
+                    mine.iter().copied().filter(|one| left(*one).1 > 0).collect();
+                dear.sort_by(|a, b| cross(left(*b), left(*a)).then(rows[*a].id.cmp(&rows[*b].id)));
                 let sets = (count + get - 1) / get;
                 let bought = take(&dear, sets * buy, &|one| paid[one] - gone(one));
                 let now: Units = reduced
@@ -306,6 +309,9 @@ fn model(rows: &[Row], plans: &[Plan], fee: i64) -> (Cuts, Option<(usize, i64)>)
             let charged = if free || !gift { charged } else { spread(total, &charged, &flat) };
             for (one, value) in charged {
                 gifts[one] += value;
+            }
+            for (one, own) in &bought {
+                needed[*one] = needed[*one].max(*own);
             }
             if free {
                 for (one, own) in &reduced {

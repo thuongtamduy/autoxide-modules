@@ -107,7 +107,7 @@ impl PromotionService {
             open: Vec::new(),
             spare: Vec::new(),
         };
-        for one in self.rules(tenant, buyer, found.programs, day).await? {
+        for one in self.rules(tenant, buyer, found.programs, !codes.is_empty(), day).await? {
             ready.rules.push(one.rule);
             ready.open.push(one.open);
             ready.spare.push(one.spare);

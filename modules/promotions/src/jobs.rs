@@ -101,7 +101,7 @@ impl JobHandler for StartDay {
         let checked = check_all(&self.service, tenant).await;
         let resumed = self.service.resume_batches(tenant).await;
         let dropped = self.service.drop_marks(tenant).await;
-        let settled = self.service.settle_settings(tenant).await;
+        let settled = self.service.settle_settings(tenant, false).await;
         // Mỗi tuần một lần khớp người mua trên cả sổ: đơn bỏ dấu người mua muộn (khi nó đóng) thì sổ này cũng phải bỏ.
         let matched = match weekly(Timestamp::now()) {
             true => self.service.match_buyers(tenant, MatchBuyers::default()).await,
@@ -136,7 +136,7 @@ pub(crate) struct Moved(pub(crate) Arc<PromotionService>);
 impl EventHandler for Moved {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         self.0.resume_batches(&event.tenant).await?;
-        self.0.settle_settings(&event.tenant).await?;
+        self.0.settle_settings(&event.tenant, true).await?;
         // Phần đi hết cả sổ thì làm trong job: một event không được chạy quá lâu.
         self.0.catch_up(&event.tenant).await
     }

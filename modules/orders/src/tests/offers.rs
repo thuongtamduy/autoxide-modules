@@ -146,9 +146,12 @@ async fn giam_theo_dong_va_giam_phi_giao() {
         let line = |at: usize| minor(&order["lines"][at], "discount_minor");
         assert_eq!((line(0), line(1)), (1_001, 2_000));
         assert_eq!(order["discounts"], json!([
-            {"source": "offer", "code": "DONG", "label": "Giảm theo dòng", "amount_minor": 3_001, "on_shipping": false, "explanation": "1.001 + 2.000"},
-            {"source": "offer", "code": "SHIP", "label": "Nửa phí giao", "amount_minor": 15_000, "on_shipping": true, "explanation": "50%"},
+            {"source": "offer", "code": "DONG", "with_code": true, "label": "Giảm theo dòng", "amount_minor": 3_001, "on_shipping": false, "explanation": "1.001 + 2.000"},
+            {"source": "offer", "code": "SHIP", "with_code": true, "label": "Nửa phí giao", "amount_minor": 15_000, "on_shipping": true, "explanation": "50%"},
         ]));
+        // Nhân viên không đọc được mã: đơn huỷ thì mã lại dùng được.
+        let seen = store.seen(&order).await;
+        assert_eq!((&seen["discounts"][0]["code"], &seen["discounts"][0]["with_code"]), (&Value::Null, &json!(true)));
         let heard = shelf.heard.lock().unwrap().clone();
         assert_eq!(heard.fee, 30_000);
         assert_eq!(heard.applied.iter().map(|one| one.amount_minor).collect::<Vec<_>>(), [3_001]);
@@ -262,6 +265,48 @@ async fn don_dau_tien_va_gia_truoc_dot_giam() {
         assert_eq!(heard().first_order, Some(true));
         assert_eq!((heard().lines[0].amount_minor, heard().lines[0].before_minor), (160_000, Some(200_000)));
         audit(&store).await;
+    })
+    .await
+    .unwrap();
+}
+
+#[cfg(test)]
+mod steps_of_m0003 {
+    use autoxide_kernel::migration::ModuleMigrations;
+    use autoxide_kernel::unstable::migration::Migrator;
+    use autoxide_testkit::TestApp;
+
+    fn migrator() -> Migrator {
+        Migrator::new(vec![ModuleMigrations::new("orders", crate::migration::all())]).unwrap()
+    }
+    pub(super) async fn down(app: &TestApp) {
+        assert_eq!(migrator().down(app.database(), "orders", 1).await.unwrap().len(), 1);
+    }
+    pub(super) async fn up(app: &TestApp) {
+        migrator().up(app.database()).await.unwrap();
+    }
+}
+
+/// Lùi m0003 một bước khi đang có đơn giảm cả hàng lẫn phí giao, rồi nâng lại: khoản của hàng còn, của phí giao mất dòng mà tiền đơn không đổi, đơn vẫn giao, huỷ được.
+#[tokio::test]
+async fn lui_nang_m0003_co_du_lieu() {
+    TestDatabase::run(async |test| {
+        let (store, _) = shelved(test).await;
+        let pan = store.goods("CHAO", 108_000, 9).await;
+        let (one, _) = store.guest_buys(&[(&pan, 2)], codes(&["DONG", "SHIP"])).await;
+        let (two, _) = store.guest_buys(&[(&pan, 2)], codes(&["DONG", "SHIP"])).await;
+        let before = store.seen(&one).await;
+        steps_of_m0003::down(&store).await;
+        steps_of_m0003::up(&store).await;
+        let after = store.seen(&one).await;
+        assert_eq!(before["amounts"], after["amounts"]);
+        assert_eq!(after["discounts"].as_array().unwrap().len(), 1, "{after}");
+        assert_eq!(
+            (&after["discounts"][0]["on_shipping"], &after["discounts"][0]["label"]),
+            (&json!(false), &json!("Giảm theo dòng"))
+        );
+        store.steps(&one, &["confirm", "ship", "deliver"]).await;
+        store.steps(&two, &["cancel"]).await;
     })
     .await
     .unwrap();

@@ -64,7 +64,6 @@ pub(crate) struct UseResponse {
     order_id: Uuid,
     /// The unit that sold.
     org_id: Uuid,
-    customer_id: Option<Uuid>,
     #[schema(example = "VND")]
     currency: String,
     /// What it was worked out on.
@@ -87,7 +86,6 @@ impl From<Use> for UseResponse {
             code_id: row.code_id,
             order_id: row.order_id,
             org_id: row.unit_id,
-            customer_id: row.customer_id,
             currency: row.currency,
             base_minor: row.base_minor,
             discount_minor: row.amount_minor,

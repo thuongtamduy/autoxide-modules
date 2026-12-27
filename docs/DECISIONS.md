@@ -2574,7 +2574,7 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
   phần góp của module đứng SAU (`later_contributions`) chưa là API ổn định.
 - **Hợp đồng `Discounts`** (mở rộng 26/12/2026 cho `promotions`): hỏi hai lần, `offers` cho tiền hàng rồi `shipping` cho phí giao, vì phí chỉ biết sau khi người mua chọn cách giao mà bảng phí lại xét tiền hàng SAU giảm. Bên cắm được trả khoản đã chia sẵn theo dòng (`Reduction::Lines`); `orders` trừ đúng
   số đó rồi mới tính thuế, không chia lại. Mã không dùng được thì lúc xem trả `refused_codes` kèm lý do, lúc đặt là lỗi của bên cắm. Đơn chép tên khoản giảm (`reference`), số tiền tính trên đó và câu giải thích, nên sửa hay xoá chương trình không đổi đơn. Lùi `m0003_discount_copy` xoá các dòng giảm phí
-  giao khỏi sổ khoản giảm của đơn; con số của đơn không đổi.
+  giao khỏi sổ khoản giảm của đơn; con số của đơn không đổi. Chỉ người mua thấy lại mã họ đã gõ; nhân viên thấy tên khoản giảm và `with_code`. Mã gõ sai đếm theo `Typist`: một tài khoản một bộ đếm ở mọi chỗ gõ, API key của nó đếm riêng.
 - **`orders` gọi module khác, không ai gọi ngược**, và không bao giờ gọi trong transaction ghi.
 
 ### Giỏ và đặt hàng
@@ -2725,14 +2725,16 @@ Do phiên thiết kế `promotions` chốt 26/12/2026.
 - **Làm tròn:** phần trăm tính trên tổng các dòng được áp dụng, nửa thì lên, chia xuống dòng theo số dư lớn nhất (`modules_money::Policy::total`). Các trần làm tròn XUỐNG: không vượt dù một đồng.
 - **Kết quả xác định:** dòng hàng xếp theo ID biến thể trước khi tính nên thứ tự bỏ vào giỏ không đổi gì; bằng nhau thì chương trình lập trước thắng. Test 4.000 giỏ và bộ chương trình ngẫu nhiên soát mọi tính chất ở đây.
 - **Loại trừ nhau, chỉ giữa các khoản trên tiền hàng:** cùng `exclusion_group` thì một khoản; số mã giảm tiền hàng mỗi đơn mặc định 1 (cài đặt của nút, 0–10); `exclusive` thì đứng một mình. Lấy bộ mà người mua được giảm nhiều nhất, tính trên số giảm thật khi xếp chồng. Cửa hàng có chừng chục chương trình
-  dùng được cho một giỏ thì xét hết mọi bộ: kết quả đúng là bộ lợi nhất, thêm một khuyến mại không bao giờ làm ai được giảm ít hơn. Nhiều hơn thì tìm gần đúng, có trần công, và có thể không ra bộ lợi nhất.
+  dùng được cho một giỏ thì xét hết mọi bộ: kết quả đúng là bộ giảm TIỀN HÀNG nhiều nhất, thêm một khuyến mại không bao giờ làm ai được giảm tiền hàng ít hơn. Nhiều hơn thì tìm gần đúng, có trần công, và có thể không ra bộ lợi nhất.
 - **Phí giao đứng riêng:** mỗi đơn nhiều nhất một khoản, luôn đi cùng các khoản trên tiền hàng; khai `exclusive`, `exclusion_group` cho loại này là lỗi. Vì: phí chỉ biết sau khi tiền hàng đã chốt, nên không so hai bên được; để "không dùng chung" chặn cả phí giao thì một khoản bớt 1.000 đ làm
   người mua mất 30.000 đ. Cửa hàng không cho đi cùng thì chọn hàng, giá trị đơn tối thiểu cho chương trình phí giao.
+  Quà và giảm phí giao dùng chung một hạn mức của luật mà tiền hàng xét trước, nên một món quà nhỏ có thể lấy mất chỗ của một khoản miễn phí giao lớn hơn.
 - **Trần**, theo thứ tự: của chương trình (`max_discount_minor`) → của cả đơn (`max_percent` của nút, trên tiền hàng) → của luật, áp cuối trên từng dòng.
 - **Giá trị đơn tối thiểu, số lượng tối thiểu** đo trên các dòng ĐƯỢC áp dụng, trước mọi khuyến mại: khoản này không làm khoản kia hụt điều kiện.
 - **Mua X tặng Y:** món rẻ nhất được giảm; hàng phải mua là những món đắt nhất trong số còn lại, nên không món nào vừa là hàng mua vừa là quà. Tính trên hai sổ tách hẳn: khoản giảm trừ vào ĐÚNG món được giảm (hạn mức của luật đo ở đây), xong hết mới chia tiền của nó xuống cả bộ (hàng mua và hàng tặng) như
-  combo. Trả lại món nào thì hoàn đúng phần món đó: không ai trả hàng mua, lấy lại đủ tiền mà giữ quà; hàng ngoài bộ không mang đồng nào, nên thuế và tiền hoàn của nó không đổi. Món đã được tặng hẳn không còn là hàng mua: không làm ra quà khác, không tính vào hạn mức miễn phí giao. Quà là hàng khác
+  combo. Trả lại món nào thì hoàn đúng phần món đó: không ai trả hàng mua, lấy lại đủ tiền mà giữ quà; hàng ngoài bộ không mang đồng nào, nên thuế và tiền hoàn của nó không đổi. Món đã được tặng hẳn không còn là hàng mua: không làm ra quà khác, không tính vào hạn mức miễn phí giao. Ngược lại, món mà một chương trình trước đòi phải MUA thì không chương trình nào sau đó tặng đi được: không thì người ta giữ quà mà không mua gì. Quà là hàng khác
   (`gifts`) thì người mua tự bỏ vào giỏ; thiếu thì câu trả lời nói `gift_missing`. "Giảm 50% món thứ hai" là giảm GIÁ của món đó, không phải quà; quà bị một trần nào đó hạ xuống, chỉ còn tặng một phần, cũng vậy.
+- **Hai món cùng biến thể là hai vật như nhau**, chỉ có một giá chung: trong một dòng, hạn mức giảm giá xét trên cả dòng (tiền còn lại không dưới nửa giá những món phải trả tiền), không xét từng món. "Món thứ hai nửa giá" rồi thêm 30% cho cả đơn vì vậy vẫn được giảm thêm khi hai món cùng loại, còn hai món khác loại thì món nửa giá đã chạm hạn mức.
 - **Giảm một số tiền** mà một dòng đã chạm hạn mức của luật thì phần còn thiếu dồn sang dòng còn chỗ; giảm phần trăm thì không.
 - **Ngân sách:** còn ít hơn số phải giảm thì chương trình không áp dụng cho đơn đó, không cho nửa vời: giá đã hiện không được nhỏ giọt. Dùng tới 95%, hay còn ít hơn một đơn trung bình, thì coi như hết và báo cửa hàng.
 - **Hàng giá sỉ** (giá từ bảng giá của nhóm) không được giảm thêm, trừ khi chương trình bật `with_price_lists`.
@@ -2744,19 +2746,20 @@ Do phiên thiết kế `promotions` chốt 26/12/2026.
 - `take` khoá dòng chương trình rồi mới đọc số đếm, nên không bao giờ quá giới hạn dù bao nhiêu đơn cùng lúc; hết thì trả `promotions.offer_changed`, đơn không thành và người mua xem lại giá. Trả lượt trước khi lấy để lại dấu, lệnh lấy tới sau bị từ chối.
 - Không tin thứ tự event: event của `orders` chỉ là lời nhắc đi hỏi đơn đang ở đâu. Job mỗi giờ trả lượt của lần đặt đã bỏ quá một giờ; lượt đầu ngày khớp mọi lượt đang giữ với đơn của nó.
 - **Một người mua** nhận ra bằng hồ sơ khách HAY tài khoản. Khách vãng lai không đếm được nên không được chương trình có giới hạn mỗi người hay "đơn đầu tiên" (`sign_in`). Một người lập nhiều tài khoản thì chương trình không biết: dùng thêm giới hạn tổng.
-- Thứ tự khoá: đơn → chương trình theo ID → cây tổ chức → mã theo ID → dòng con.
+- Thứ tự khoá: đơn → chương trình theo ID → cây tổ chức → người mua (chỉ với "đơn đầu tiên") → mã theo ID → dòng con.
+- **"Đơn đầu tiên" chỉ một đơn được**, kể cả khi có nhiều chương trình như vậy và người đó gửi nhiều đơn cùng lúc: lệnh lấy lượt khoá người mua rồi từ chối nếu họ đang có lượt "đơn đầu tiên" ở đơn khác chưa huỷ. Một đơn thường và một đơn có ưu đãi này gửi cùng lúc thì cả hai cùng thành.
 
 ### Mã giảm giá
 
 - Chuẩn hoá: chữ hoa, bỏ khoảng trắng và gạch ngang; 3–40 chữ cái không dấu và chữ số; duy nhất trong cả khách thuê (kể cả giữa các chi nhánh: người đặt trùng biết mã đã có người dùng, không biết của ai).
 - Mã sinh hàng loạt: 32 ký tự không nhầm lẫn, 10–20 ký tự ngẫu nhiên từ hệ điều hành (mặc định 12, tức 60 bit), chạy nền, gọi lại cùng `key` không sinh thêm. Tối đa 100.000 mã một lần, 1.000.000 mã một chương trình.
 - **Không lộ mã nào tồn tại:** mọi lý do riêng là cùng một câu `not_usable`. Hai ngoại lệ: mã đúng nhưng thua khoản khác (`not_combined`, `no_delivery_fee`), và chương trình vốn hiện công khai (`listed`) thì nói lý do thật.
-- **Giới hạn dò:** 20 mã sai KHÁC NHAU mỗi giờ cho một tài khoản, một địa chỉ mạng, hay một giỏ sau API key của máy chủ website; cả máy chủ đó 20.000. Chỉ đếm mã sai, sau khi xét và trước khi trả lời, nên bốn mươi người cùng mạng gõ mã đúng không khoá ai, và một kẻ dò không khoá cả
-  website. Mỗi người chỉ được xét 60 mã cùng một lúc, nên bắn cả nghìn lệnh cùng lúc cũng chỉ biết thêm chừng đó. Quá mức thì mã đúng cũng bị từ chối như mã sai, và mã gõ lúc bị khoá không được xét. Nhân viên thử giỏ chịu cùng trần. Nhập thử file không nói mã nào của chỗ khác đã có; nhập thật thì có, vì mã
+- **Giới hạn dò:** 20 mã sai KHÁC NHAU mỗi giờ cho một tài khoản (gõ ở website, nhập đơn hộ, thử giỏ đều đếm chung), một địa chỉ mạng, hay một giỏ sau API key của máy chủ website; phần mềm bán hàng dùng API key 1.000; cả một máy chủ 20.000. API key của một tài khoản đếm riêng với chính người đó: người quản lý gõ nhầm không làm các quầy dừng lại. Chỉ đếm mã sai, sau khi xét và trước khi trả lời, nên bốn mươi người cùng mạng gõ mã đúng không khoá ai, và một kẻ dò không khoá cả
+  website. Mỗi người chỉ được xét 60 mã cùng một lúc, nên bắn cả nghìn lệnh cùng lúc cũng chỉ biết thêm chừng đó. Quá mức thì mã đúng cũng bị từ chối như mã sai, và mã gõ lúc bị khoá không được xét. Nhập thử file không nói mã nào của chỗ khác đã có; nhập thật thì có, vì mã
   phải duy nhất: người có quyền thêm mã biết được mã nào đã bị đặt.
 - **Gõ nhiều mã của một chương trình:** dùng mã đầu tiên còn dùng được. Lý do thật chỉ nói cho mã mà website tự đưa ra; mã riêng thì trả lời như mã không có.
 - **Bỏ một mã** (`DELETE`) là vĩnh viễn: chữ của nó trống cho chương trình khác. Đã có đơn dùng thì dòng ở lại không còn chữ, để lượt vẫn đếm và trả được.
-- Mã lưu nguyên chữ (cửa hàng phải in, gửi, tra lại) nên đọc mã cần quyền riêng `promotions.codes.read`; không có trong event, log, job, địa chỉ request, ô tìm kiếm chung.
+- Mã lưu nguyên chữ (cửa hàng phải in, gửi, tra lại) nên đọc mã cần quyền riêng `promotions.codes.read`; `orders` cũng không hiện mã của đơn cho nhân viên (chỉ `with_code`), vì đơn huỷ thì mã lại dùng được; không có trong event, log, job, địa chỉ request, ô tìm kiếm chung.
 
 ### Ai làm gì
 
@@ -2814,6 +2817,7 @@ Rượu không tính vào điều kiện nào, nhưng phí giao là của cả �
 - Chương trình đi theo nút của nó cùng mã, lượt, công tắc. Đơn của nhánh dùng chương trình ở nút TRÊN: đơn đi, lượt ở lại. Đơn giữ khoản giảm; huỷ đơn ở khách mới thì chương trình ở khách cũ vẫn đếm lượt đó (đếm dư, không bao giờ cho dư), gộp về thì tự khớp.
 - Mức giảm tối đa, số mã, thương nhân của các nút trên được chép xuống nút gốc mới (`binding_below`): tách không gỡ giới hạn nào, nút gần nhất vẫn thắng. Gộp vào khách khác thì nút trên ở đó nói thay; chỗ nào các nút đó không đặt gì thì giữ giá trị cũ thành cài đặt của nhánh.
 - Hồ sơ khách gộp hay xoá ở một bên trong lúc tách, hay lúc module đang tắt: gộp về, bật lại, và mỗi Chủ nhật, sổ khớp lại theo `orders` và `customers`. Hồ sơ không tìm thấy thì để nguyên ID, vì có thể nó ở khách khác; bỏ ID là cho người đó thêm một lượt.
+- Bản chép cài đặt nhận ID mới ngay sau khi tách xong, để hai nhánh của một khách ở chung một database được. Tách nhánh thứ hai vào cùng database mà kế hoạch báo `taken` ở `promotions_settings` thì chờ vài phút cho việc nền của khách tách trước chạy xong.
 - Dời một nút sang nút trên khác: thứ tự giữa các cài đặt được đánh lại trong ngày. Dời rồi TÁCH ngay trong ngày đó thì xem lại mức giảm tối đa ở khách mới.
 - Lần đặt đang dở đúng lúc tách mà không thành, dùng chương trình ở nút trên: lượt ở khách cũ chỉ được trả khi gộp về. Nâng giới hạn lên một nếu cần.
 - Trang phải có: `/promotions/programs` (nhận `org_id`), màn `promotions.programs`. Trang bật chương trình phải hiện kết quả `GET /promotions/programs/{id}/check` kèm căn cứ.

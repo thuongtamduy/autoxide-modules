@@ -21,7 +21,7 @@
 
 use std::sync::Arc;
 
-use autoxide_kernel::access::{Risk, ScopedPermission};
+use autoxide_kernel::access::{Principal, Risk, ScopedPermission};
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
@@ -345,16 +345,51 @@ pub struct DiscountQuery<'a> {
     pub preview: bool,
 }
 
+/// Whose guesses are counted together. An account is one, wherever it types: at the website, in an order entered by staff, in a trial. What its
+/// API keys type is counted apart, so that a mistake of the person does not stop the software that uses a key.
+#[derive(Clone)]
+pub struct Typist {
+    key: String,
+    many: bool,
+}
+
+impl Typist {
+    pub fn of(principal: &Principal) -> Self {
+        let many = principal.api_key_id().is_some();
+        let kind = if many { "key" } else { "user" };
+        Typist { key: format!("codes:{kind}:{}", principal.user_id()), many }
+    }
+
+    /// Somebody who is not signed in. `key` names the network address; nobody can read the address back from it.
+    pub fn stranger(key: String) -> Self {
+        Typist { key, many: false }
+    }
+
+    /// `buyer`: for whom a website server asks, when known.
+    pub fn guesser<'a>(&'a self, buyer: Option<&'a str>) -> Guesser<'a> {
+        match self.many {
+            true => Guesser::server(&self.key, buyer),
+            false => Guesser::one(&self.key),
+        }
+    }
+}
+
+impl std::fmt::Debug for Typist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Typist").field("many", &self.many).finish_non_exhaustive()
+    }
+}
+
 /// Who types codes. Its `Debug` output hides the key.
 #[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct Guesser<'a> {
     /// The same for the same account, network address or API key. No address in it can be read back.
     pub key: &'a str,
-    /// A website server that asks for all its buyers: allow far more.
+    /// Software with an API key, for many people: allow far more.
     pub many: bool,
-    /// Which of that server's buyers, when known: so that one who guesses does not lock out the others. Like `key`, nothing in it can be read
-    /// back.
+    /// Which buyer of a website server, when known: so that one who guesses does not lock out the others. Like `key`, nothing in it can be read
+    /// back. `None` with `many`: software of the shop itself, such as that of its tills.
     pub buyer: Option<&'a str>,
 }
 

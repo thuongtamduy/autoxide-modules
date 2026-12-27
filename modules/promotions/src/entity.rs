@@ -294,7 +294,7 @@ pub(crate) struct Settings {
     pub org_id: Uuid,
     /// Nút đã đặt dòng này. Khác `org_id`: bản core chép từ một nút TRÊN xuống nút gốc mới lúc tách khách, để tách không gỡ giới hạn nào.
     pub home_id: Uuid,
-    /// Lớn hơn `level` của mọi nút trên nó: trong các bản chép ở cùng một nút, số lớn hơn là của nút gần hơn. Không phải số tầng, vì nút dời được và khách tách được.
+    /// Số tầng của nút lúc đặt (gốc là 1); bản chép ở nút gốc mang 0, -1… Trong các dòng ở cùng một nút, số lớn hơn là của nút gần hơn. Nút dời đi thì `settle_settings` đánh lại.
     pub level: i32,
     /// Phần vạn tiền hàng của một đơn.
     pub max_percent: Option<i32>,

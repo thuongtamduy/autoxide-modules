@@ -10,6 +10,8 @@ use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::throttle::{Outcome, Throttle, address_key};
 use modules_common::caller::own_session;
 
+use crate::api::Typist;
+
 const HOUR: Duration = Duration::from_secs(3600);
 
 /// Việc bị đếm, mỗi việc một trần theo giờ.
@@ -24,11 +26,7 @@ pub(crate) enum Limited {
 }
 
 /// Ai đang gọi, thành khoá đếm; `true`: máy chủ của website gọi hộ mọi người mua bằng API key.
-pub(crate) fn caller(
-    name: &str,
-    principal: Option<&Principal>,
-    client: &ClientInfo,
-) -> (String, bool) {
+fn caller(name: &str, principal: Option<&Principal>, client: &ClientInfo) -> (String, bool) {
     match (principal.and_then(own_session), principal, client.ip) {
         (Some(user), _, _) => (format!("{name}:user:{user}"), false),
         (None, Some(server), _) => (format!("{name}:key:{}", server.user_id()), true),
@@ -36,6 +34,11 @@ pub(crate) fn caller(
         // Không biết địa chỉ (request không qua socket): chung một khoá, chặn nhầm còn hơn bỏ giới hạn.
         (None, None, None) => (format!("{name}:unknown"), false),
     }
+}
+
+/// Ai đang gõ mã giảm giá ở website: tài khoản, API key, hay địa chỉ mạng.
+pub(crate) fn typist(principal: Option<&Principal>, client: &ClientInfo) -> Typist {
+    principal.map_or_else(|| Typist::stranger(caller("codes", None, client).0), Typist::of)
 }
 
 pub(crate) struct Limits {

@@ -3,14 +3,18 @@
 //! `TestApp` dựng module như server cùng `content`, `catalog`, `customers`, `inventory`, `orders` THẬT; chỉ danh mục hành chính, hộp thư và hộp thông báo là giả. Đơn hàng đi qua REST
 //! của `orders`, nên phần cắm vào được thử như lúc chạy thật. [`audit`] soát lại mọi con số đếm; gọi nó ở cuối mọi kịch bản.
 
+mod baskets;
 mod buyers;
 mod buying;
 mod codes;
+mod doors;
 mod engine;
 mod files;
 mod guessing;
+mod holding;
 mod isolation;
 mod law;
+mod levels;
 mod moderation;
 mod money;
 mod moves;
@@ -29,6 +33,7 @@ mod stress;
 mod tables;
 mod tools;
 mod typing;
+mod units;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -110,6 +115,8 @@ fn service(app: &TestApp) -> Arc<PromotionService> {
 
 /// Module này cùng mọi thứ nó cần. Chưa có người dùng nào.
 fn builder(test: &TestDatabase) -> TestAppBuilder<'_> {
+    // Đặt giờ TRƯỚC khi dựng: core chỉ chạy việc hằng ngày cho khách đã có từ trước giờ đó.
+    test.clock().set(at(OPENING));
     with_module(depended(TestApp::builder(test)).setting("APP_CATALOG_LAW_PACK", "none"))
 }
 

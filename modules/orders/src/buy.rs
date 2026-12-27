@@ -7,7 +7,7 @@ use autoxide_kernel::tenancy::TenantContext;
 use modules_common::{caller::own_session, scope};
 use uuid::Uuid;
 
-use crate::api::Guesser;
+use crate::api::{Guesser, Typist};
 use crate::cart::{Buyer, Owner};
 use crate::checkout::{Placed, Ticket};
 use crate::entity::channel;
@@ -205,12 +205,8 @@ impl OrderService {
             staff_note,
         };
         let who = Who::staff(principal);
-        let typist = format!("user:{}", principal.user_id());
-        // Phần mềm bán hàng dùng API key nhập đơn của mọi quầy.
-        let guesser = match principal.api_key_id() {
-            Some(_) => Guesser::server(&typist, None),
-            None => Guesser::one(&typist),
-        };
+        let typist = Typist::of(principal);
+        let guesser = typist.guesser(None);
         let make = move || async move {
             let choices = &input.choices;
             let order = Order {

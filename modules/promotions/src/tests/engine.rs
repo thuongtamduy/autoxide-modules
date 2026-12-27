@@ -56,6 +56,7 @@ fn rule(number: u128, benefit: Benefit) -> Rule {
         code_id: None,
         budget_left: None,
         legal_cap: None,
+        cut_cap: None,
         enforce: true,
         closed: None,
     }
@@ -257,7 +258,7 @@ fn tran_cua_don_va_ngan_sach() {
 /// Hạn mức của luật: mọi khoản giảm giá trên một dòng cộng lại, kể cả đợt giảm sẵn có của `catalog`, không quá 50% giá ngay trước khuyến mại.
 #[test]
 fn tran_cua_luat() {
-    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), ..rule };
+    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), cut_cap: Some(5_000), ..rule };
     let one = basket(vec![item(1, 1, 100_001)]);
     let cut = results(&one, &[legal(rule(1, Benefit::Percent(7_000)))]).remove(0).unwrap();
     assert_eq!(
@@ -309,7 +310,7 @@ fn phi_giao() {
     let capped = Rule { cap: Some(10_000), ..free() };
     assert_eq!(of(&[capped], 30_000), [Ok(10_000)]);
     // Dịch vụ tặng kèm: không quá 50% hàng được khuyến mại.
-    let legal = Rule { legal_cap: Some(5_000), ..free() };
+    let legal = Rule { legal_cap: Some(5_000), cut_cap: Some(5_000), ..free() };
     assert_eq!(of(&[legal], 80_000), [Ok(50_000)]);
     // "Không dùng chung" chỉ giữa các khoản trên tiền hàng: bớt 1.000 đ không được làm người mua mất 30.000 đ phí giao.
     let goods_rule = Rule { exclusive: true, ..rule(3, Benefit::Amount(1_000)) };
@@ -321,7 +322,7 @@ fn phi_giao() {
 fn qua_cua_nhieu_chuong_trinh_cong_lai() {
     let gift = |number, buy, targets: &[u128]| {
         let benefit = Benefit::BuyGet { buy, get: 1, percent: 10_000, max_sets: Some(1) };
-        on(Rule { legal_cap: Some(5_000), ..rule(number, benefit) }, targets)
+        on(Rule { legal_cap: Some(5_000), cut_cap: Some(5_000), ..rule(number, benefit) }, targets)
     };
     let cart = basket(vec![item(1, 3, 300_000), item(2, 3, 300_000)]);
     // Trên hàng 1: phải mua 200.000, quà đầu 100.000 đã đủ 50%. Hàng 2 thì còn nguyên.
@@ -331,7 +332,11 @@ fn qua_cua_nhieu_chuong_trinh_cong_lai() {
     // Một món đã được tặng nên chỉ còn hai món mua: không đủ một bộ nữa.
     assert_eq!(all[1], Err(Reason::BuyMore));
     assert_eq!(all[2].as_ref().unwrap().amount, 100_000);
-    let free = Rule { legal_cap: Some(5_000), ..rule(9, Benefit::ShippingPercent(10_000)) };
+    let free = Rule {
+        legal_cap: Some(5_000),
+        cut_cap: Some(5_000),
+        ..rule(9, Benefit::ShippingPercent(10_000))
+    };
     let fee = |rules: &[Rule], fee| {
         let steps = goods(&cart, rules).unwrap();
         let mut on_fee = shipping(&cart, rules, &steps, fee).unwrap();
@@ -347,7 +352,8 @@ fn qua_cua_nhieu_chuong_trinh_cong_lai() {
 fn qua_tinh_tren_mon_phai_mua() {
     let one = |buy, max_sets| {
         let benefit = Benefit::BuyGet { buy, get: 1, percent: 10_000, max_sets };
-        let rule = Rule { legal_cap: Some(5_000), ..on(rule(1, benefit), &[1]) };
+        let rule =
+            Rule { legal_cap: Some(5_000), cut_cap: Some(5_000), ..on(rule(1, benefit), &[1]) };
         Rule { gifts: BTreeSet::from([key(2)]), ..rule }
     };
     for bought in [1, 2, 5] {
@@ -364,7 +370,11 @@ fn qua_tinh_tren_mon_phai_mua() {
     // Giá lẻ: ba món 33.335, mua 2 tặng 1 vừa đúng 50%, không hụt một đồng vì làm tròn.
     let three = basket(vec![item(1, 1, 33_335), item(2, 1, 33_335), item(3, 1, 33_335)]);
     let benefit = Benefit::BuyGet { buy: 2, get: 1, percent: 10_000, max_sets: None };
-    let cut = results(&three, &[Rule { legal_cap: Some(5_000), ..rule(1, benefit) }]).remove(0);
+    let cut = results(
+        &three,
+        &[Rule { legal_cap: Some(5_000), cut_cap: Some(5_000), ..rule(1, benefit) }],
+    )
+    .remove(0);
     let cut = cut.unwrap();
     assert_eq!((cut.amount, cut.lowered.len()), (33_335, 0));
 }
@@ -372,7 +382,7 @@ fn qua_tinh_tren_mon_phai_mua() {
 /// "Mua A, giảm 90% cho B" vẫn thu tiền của B: là giảm giá của B, nên B không được dưới nửa giá, và cộng chung với khoản giảm khác trên B.
 #[test]
 fn mua_kem_giam_gia_la_giam_gia() {
-    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), ..rule };
+    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), cut_cap: Some(5_000), ..rule };
     let with = |percent| {
         let benefit = Benefit::BuyGet { buy: 1, get: 1, percent, max_sets: None };
         legal(Rule { gifts: BTreeSet::from([key(2)]), ..on(rule(1, benefit), &[1]) })
@@ -415,7 +425,7 @@ fn giam_sau_khi_tang_khong_vuot_han_muc() {
     let mut half_price = item(1, 1, 500_000);
     half_price.normal = 1_000_000;
     let cart = basket(vec![half_price, item(2, 1, 100_000)]);
-    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), ..rule };
+    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), cut_cap: Some(5_000), ..rule };
     let benefit = Benefit::BuyGet { buy: 1, get: 1, percent: 10_000, max_sets: None };
     let gift = legal(Rule { gifts: BTreeSet::from([key(2)]), ..on(rule(1, benefit), &[1]) });
     let coupon = legal(rule(2, Benefit::Percent(1_000)));
@@ -427,7 +437,7 @@ fn giam_sau_khi_tang_khong_vuot_han_muc() {
 /// Các ca từng tính sai khi tiền của quà nằm lẫn ở dòng của món khác. Mỗi ca: chỉ món được tặng, và món phải mua để có nó, mới liên quan tới quà.
 #[test]
 fn qua_khong_dung_toi_hang_ngoai_bo() {
-    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), ..rule };
+    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), cut_cap: Some(5_000), ..rule };
     let free = |number, buy, max_sets| {
         rule(number, Benefit::BuyGet { buy, get: 1, percent: 10_000, max_sets })
     };
@@ -481,7 +491,7 @@ fn qua_khong_dung_toi_hang_ngoai_bo() {
 /// Hạn mức 100% (đợt khuyến mại tập trung): "món thứ hai nửa giá" rồi giảm một số tiền lớn thì trừ đúng số đã nói, không dòng nào âm.
 #[test]
 fn han_muc_mot_tram_phan_tram() {
-    let national = |rule: Rule| Rule { legal_cap: Some(10_000), ..rule };
+    let national = |rule: Rule| Rule { legal_cap: Some(10_000), cut_cap: Some(10_000), ..rule };
     let cart = basket(vec![item(1, 1, 100_000), item(2, 1, 80_000)]);
     let second = Benefit::BuyGet { buy: 1, get: 1, percent: 5_000, max_sets: None };
     let rules = [
@@ -505,7 +515,7 @@ fn phan_bi_cat_don_sang_dong_con_cho() {
     let mut sale = item(1, 1, 100_000);
     sale.normal = 200_000;
     let two = basket(vec![sale, item(2, 1, 100_000)]);
-    let off = |benefit| Rule { legal_cap: Some(5_000), ..rule(1, benefit) };
+    let off = |benefit| Rule { legal_cap: Some(5_000), cut_cap: Some(5_000), ..rule(1, benefit) };
     let cut = results(&two, &[off(Benefit::Amount(40_000))]).remove(0).unwrap();
     assert_eq!((cut.lines, cut.lowered.len()), (vec![(1, 40_000)], 0));
     let cut = results(&two, &[off(Benefit::Amount(70_000))]).remove(0).unwrap();
@@ -543,7 +553,7 @@ fn chon_bo_loi_nhat() {
     let codes = [grouped(1, 12_000), coded(grouped(2, 10_000)), coded(ten(3, 9_000))];
     assert_eq!(off(&few, &codes), 21_000);
     let two = basket(vec![item(1, 1, 60_000), item(2, 1, 100_000)]);
-    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), ..rule };
+    let legal = |rule: Rule| Rule { legal_cap: Some(5_000), cut_cap: Some(5_000), ..rule };
     let first = legal(Rule { priority: 1, ..on(rule(1, Benefit::Percent(5_000)), &[1]) });
     let (a, b) = (legal(on(grouped(2, 30_000), &[1])), legal(on(grouped(3, 29_000), &[2])));
     assert_eq!(off(&two, &[first, a, b]), 59_000);
@@ -604,6 +614,8 @@ fn random_rule(dice: &mut Dice, number: u128) -> Rule {
         },
     };
     let gives = matches!(benefit, Benefit::BuyGet { .. });
+    let cap =
+        [Some(5_000), Some(5_000), Some(10_000), None][usize::try_from(dice.roll(4)).unwrap()];
     let tag = |dice: &mut Dice| BTreeSet::from([key(200 + u128::from(dice.roll(3)))]);
     Rule {
         cap: dice.one_in(4).then(|| dice.between(1, 200_000)),
@@ -618,8 +630,8 @@ fn random_rule(dice: &mut Dice, number: u128) -> Rule {
         code: dice.one_in(3).then(|| format!("MA{number}")),
         budget_left: dice.one_in(6).then(|| dice.between(0, 300_000)),
         // Thường 50%; đợt khuyến mại tập trung 100%; thực phẩm tươi sống thì không có trần.
-        legal_cap: [Some(5_000), Some(5_000), Some(10_000), None]
-            [usize::try_from(dice.roll(4)).unwrap()],
+        legal_cap: cap,
+        cut_cap: cap,
         enforce: !dice.one_in(5),
         ..rule(number, benefit)
     }

@@ -45,6 +45,29 @@ async fn uses_json(tenant: &TenantContext, which: Cond<Use>) -> Result<Vec<Value
     Ok(found.collect())
 }
 
+/// Đơn của người này mà lượt dùng nằm ở khách thuê khác (nhánh bán đã tách khỏi nơi giữ chương trình): ở đây chỉ còn dòng của đơn.
+async fn orders_json(
+    tenant: &TenantContext,
+    which: Cond<UsedOrder>,
+    uses: Cond<Use>,
+) -> Result<Vec<Value>, Error> {
+    let read = tenant.db().read_latest();
+    let known = read.find::<Use>().filter(uses).select((Use::ORDER_ID,)).all().await?;
+    let known: BTreeSet<Uuid> = known.into_iter().map(|(order,)| order).collect();
+    let rows = read.find::<UsedOrder>().filter(which).order_asc(UsedOrder::ID).all().await?;
+    let found = rows.into_iter().filter(|row| !known.contains(&row.id)).map(|row| {
+        json!({
+            "order_id": row.id,
+            "currency": row.currency,
+            "discount_minor": row.discount_minor,
+            "total_minor": row.total_minor,
+            "status": row.status,
+            "at": row.created_at,
+        })
+    });
+    Ok(found.collect())
+}
+
 /// Gỡ hồ sơ khách `gone` khỏi sổ, hay đổi sang hồ sơ `stays`.
 async fn move_customer(
     tenant: &TenantContext,
@@ -72,6 +95,12 @@ impl PersonalData for People {
         let batches = read.find::<Batch>().filter(Batch::CREATED_BY.eq(Some(user_id)));
         Ok(json!({
             "promotions_used": uses_json(tenant, Use::USER_ID.eq(Some(user_id))).await?,
+            "orders_with_promotions": orders_json(
+                tenant,
+                UsedOrder::USER_ID.eq(Some(user_id)),
+                Use::USER_ID.eq(Some(user_id)),
+            )
+            .await?,
             // Việc người này làm cho cửa hàng: chỉ con số.
             "promotions_drafted": programs.count().await?,
             "codes_added": codes.count().await?,
@@ -114,7 +143,12 @@ impl SubjectData for People {
     async fn export(&self, tenant: &TenantContext, subject: &Subject) -> Result<Value, Error> {
         let Subject::Contact(id) = subject else { return Ok(Value::Null) };
         let uses = uses_json(tenant, Use::CUSTOMER_ID.eq(Some(*id))).await?;
-        Ok(if uses.is_empty() { Value::Null } else { json!({"promotions_used": uses}) })
+        let (mine, theirs) = (UsedOrder::CUSTOMER_ID, Use::CUSTOMER_ID);
+        let orders = orders_json(tenant, mine.eq(Some(*id)), theirs.eq(Some(*id))).await?;
+        Ok(match uses.is_empty() && orders.is_empty() {
+            true => Value::Null,
+            false => json!({"promotions_used": uses, "orders_with_promotions": orders}),
+        })
     }
 
     async fn erase(&self, tenant: &TenantContext, subject: &Subject) -> Result<(), Error> {

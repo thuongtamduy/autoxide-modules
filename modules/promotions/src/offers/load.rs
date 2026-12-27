@@ -155,10 +155,18 @@ impl PromotionService {
         tenant: &TenantContext,
         buyer: Buyer,
         opened: Vec<Opened>,
+        typed: bool,
         day: Date,
     ) -> Result<Vec<Judged>, Error> {
-        let used = self.uses_of(tenant, buyer, &opened).await?;
-        let mut groups: Option<Option<Uuid>> = None;
+        // Có gõ mã thì hỏi như nhau dù mã mở được gì: số câu hỏi database không được nói mã nào có thật.
+        let used = self.uses_of(tenant, buyer, &opened, typed).await?;
+        let wants = |raw: &str| from_json::<BTreeSet<Uuid>>(raw).map(|all| !all.is_empty());
+        let grouped = opened.iter().map(|one| wants(&one.program.group_ids));
+        let grouped = grouped.collect::<Result<Vec<bool>, Error>>()?.contains(&true);
+        let group = match typed || grouped {
+            true => self.group_of(tenant, buyer).await?,
+            false => None,
+        };
         let mut rules = Vec::with_capacity(opened.len());
         for Opened { program, codes } in opened {
             // Mỗi chương trình một mã mỗi đơn: mã đầu tiên còn dùng được. Mã đã chết đứng trước không được che mã sống đứng sau, và cũng không được trả lời khác mã không có.
@@ -175,17 +183,9 @@ impl PromotionService {
             let wanted: BTreeSet<Uuid> = from_json(&program.group_ids)?;
             let mut closed = None;
             if !wanted.is_empty() {
-                let mine = match groups {
-                    Some(known) => known,
-                    None => {
-                        let found = self.group_of(tenant, buyer).await?;
-                        groups = Some(found);
-                        found
-                    }
-                };
                 if buyer.customer_id.is_none() && buyer.user_id.is_none() {
                     closed = Some(Reason::SignIn);
-                } else if !mine.is_some_and(|group| wanted.contains(&group)) {
+                } else if !group.is_some_and(|group| wanted.contains(&group)) {
                     closed = Some(Reason::NotForBuyer);
                 }
             }
@@ -203,10 +203,11 @@ impl PromotionService {
                 Ok(from_json::<Vec<Target>>(raw)?.into_iter().map(|target| target.id).collect())
             };
             let benefit = benefit_of(&program)?;
-            let legal_cap = match self.config.law {
-                true => law::cap(Form::of(&benefit), &program.exemption, day)?,
-                false => None,
+            let cap = |form| match self.config.law {
+                true => law::cap(form, &program.exemption, day),
+                false => Ok(None),
             };
+            let (legal_cap, cut_cap) = (cap(Form::of(&benefit))?, cap(Form::PriceCut)?);
             // Lý do thật chỉ nói cho mã mà website tự đưa ra (`shop.rs`); mã riêng của ai đó thì trả lời như mã không có.
             let shown = |row: &Code| row.batch_id.is_none() && row.max_uses.is_none();
             let open = program.listed && code.as_ref().is_none_or(|(_, row)| shown(row));
@@ -227,6 +228,7 @@ impl PromotionService {
                 code: code.map(|(typed, _)| typed),
                 budget_left: program.budget_minor.map(|most| (most - program.used_minor).max(0)),
                 legal_cap,
+                cut_cap,
                 enforce: self.config.enforce,
                 closed,
                 title: program.title,
@@ -249,6 +251,7 @@ impl PromotionService {
         tenant: &TenantContext,
         buyer: Buyer,
         opened: &[Opened],
+        typed: bool,
     ) -> Result<Used, Error> {
         let mut used = Used::default();
         let Some(_) = of_buyer(buyer.customer_id, buyer.user_id) else { return Ok(used) };
@@ -256,17 +259,21 @@ impl PromotionService {
         let read = tenant.db().read_latest();
         let limited = opened.iter().filter(|one| per_buyer(&one.program).is_some());
         let programs: Vec<Uuid> = limited.map(|one| one.program.id).collect();
-        if !programs.is_empty() {
+        if typed || !programs.is_empty() {
             let find = read.find::<Use>().filter(mine()).filter(counted());
             let find = find.filter(Use::PROGRAM_ID.is_in(programs));
             let rows = find.select((Use::PROGRAM_ID, count::<Use>())).group_by(Use::PROGRAM_ID);
             used.programs = rows.all().await?.into_iter().collect();
         }
         let codes = opened.iter().flat_map(|one| &one.codes).map(|(_, code)| code);
-        for code in codes.filter(|code| code.max_uses_per_buyer.is_some()) {
+        let codes = codes.filter(|code| code.max_uses_per_buyer.is_some());
+        let codes: Vec<Option<Uuid>> = codes.map(|code| Some(code.id)).collect();
+        if typed || !codes.is_empty() {
             let find = read.find::<Use>().filter(mine()).filter(counted());
-            let count = find.filter(Use::CODE_ID.eq(Some(code.id))).count().await?;
-            used.codes.insert(code.id, count);
+            let find = find.filter(Use::CODE_ID.is_in(codes));
+            let rows = find.select((Use::CODE_ID, count::<Use>())).group_by(Use::CODE_ID);
+            let rows = rows.all().await?;
+            used.codes = rows.into_iter().filter_map(|(id, count)| Some((id?, count))).collect();
         }
         Ok(used)
     }

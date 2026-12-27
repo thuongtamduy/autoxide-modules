@@ -4,6 +4,7 @@
 //! - **Chỉ mã sai mới đếm**, và đếm sau khi đã xét: bốn mươi người cùng một mạng, mỗi người một mã đúng, không ai khoá ai.
 //! - **Đang bị khoá thì không xét mã nào**, cũng không ghi là đã thử: mã gõ lúc bị khoá thì hết khoá gõ lại vẫn phải tính như mã mới.
 //! - **Câu trả lời chỉ ra khỏi đây sau khi đếm xong**, và mỗi người chỉ được xét chừng [`AT_ONCE`] mã cùng một lúc: bắn cả nghìn lệnh cùng lúc không biết thêm được bao nhiêu.
+//! - **Một tài khoản** gõ ở đâu cũng đếm chung: website, nhập đơn, thử giỏ. API key của nó đếm riêng, nên người gõ nhầm không làm các quầy dừng lại.
 //! - **Máy chủ của website** gõ hộ mọi người mua: đếm riêng từng giỏ, nên một kẻ dò chỉ khoá chính giỏ của nó. Giỏ đã bị khoá thì không cộng thêm vào trần chung của máy chủ.
 
 use std::collections::BTreeSet;
@@ -19,6 +20,8 @@ use crate::codes::normalized;
 const HOUR: Duration = Duration::from_secs(3600);
 /// Gõ nhầm vài lần, thử vài mã cũ: vẫn thừa. Dò một mã 60 bit thì không đi tới đâu.
 const PER_PERSON: u32 = 20;
+/// Phần mềm của chính cửa hàng (các quầy, nhập đơn hộ) dùng một API key.
+const PER_SOFTWARE: u32 = 1_000;
 const PER_SERVER: u32 = 20_000;
 /// Số mã đang xét cùng lúc của một người. Quá thì chờ vài giây, không phải một giờ: nhiều người thật có thể đứng sau cùng một địa chỉ.
 const AT_ONCE: u32 = 60;
@@ -26,6 +29,7 @@ const MOMENT: Duration = Duration::from_secs(5);
 
 pub(crate) struct Guesses {
     person: Throttle,
+    software: Throttle,
     server: Throttle,
     /// Mã này người này đã thử trong giờ này: xem lại giỏ hàng không tính thêm lần nào.
     again: Throttle,
@@ -42,6 +46,7 @@ impl Guesses {
         let of = |limit| Throttle::new("promotions", limit, HOUR);
         Ok(Guesses {
             person: of(PER_PERSON)?,
+            software: of(PER_SOFTWARE)?,
             server: of(PER_SERVER)?,
             again: of(1)?,
             close: of(0)?,
@@ -56,8 +61,11 @@ impl Guesses {
         if !guesser.many {
             return vec![(&self.person, guesser.key.to_owned())];
         }
-        let buyer = guesser.buyer.map(|buyer| (&self.person, format!("{}:{buyer}", guesser.key)));
-        buyer.into_iter().chain([(&self.server, guesser.key.to_owned())]).collect()
+        let within = match guesser.buyer {
+            Some(buyer) => (&self.person, format!("{}:{buyer}", guesser.key)),
+            None => (&self.software, format!("{}:-", guesser.key)),
+        };
+        vec![within, (&self.server, guesser.key.to_owned())]
     }
 
     /// Trước khi xét các mã `codes`: người gõ có phải chờ không, bao nhiêu giây. Được xét thì xong phải gọi [`leave`](Self::leave).

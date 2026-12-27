@@ -8,7 +8,7 @@ use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use catalog::api::{ListPrice, PriceQuery, VariantInfo};
 use modules_common::scope;
-use orders::api::Guesser;
+use orders::api::Typist;
 use uuid::Uuid;
 
 use super::plug::TOO_MANY;
@@ -170,8 +170,8 @@ impl PromotionService {
             None => None,
         };
         // Nhân viên cũng không được dò mã ở đây.
-        let key = format!("staff:{}", principal.user_id());
-        let guesser = Guesser::one(&key);
+        let typist = Typist::of(principal);
+        let guesser = typist.guesser(None);
         let currency = self.catalog.currency(tenant).await?;
         let (mut buyer, mut price_list) = (Buyer::default(), None);
         if let Some(id) = input.customer_id {

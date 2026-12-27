@@ -160,6 +160,8 @@ pub(crate) struct Rule {
     pub budget_left: Option<i64>,
     /// Trần của luật, theo phần vạn giá trước khuyến mại: của từng dòng với giảm giá, của hàng phải mua với quà và phí giao. `None`: không có trần.
     pub legal_cap: Option<i32>,
+    /// Trần giảm GIÁ của luật cho chương trình này. Khác `legal_cap` chỉ khi chương trình là quà: quà bị hạ xuống, không còn tặng hẳn, thì là giảm giá của món đó.
+    pub cut_cap: Option<i32>,
     /// `false`: vượt trần của luật thì chỉ ghi lại, không hạ xuống.
     pub enforce: bool,
     /// Người mua này không được dùng, hay đã hết lượt.
@@ -318,6 +320,10 @@ struct State {
     given: Vec<i64>,
     /// Giá trị quà đã tặng nhờ mua hàng của dòng. Hạn mức quà của luật là trên MỘT đơn vị hàng, nên quà của các chương trình khác nhau trên cùng hàng phải cộng lại.
     charged: Vec<i64>,
+    /// Trần chặt nhất trong các chương trình đã tính quà vào dòng.
+    tight: Vec<Option<i32>>,
+    /// Số món của dòng mà một chương trình trước đòi phải mua: chúng không được tặng đi, không thì người ta giữ quà mà không mua gì.
+    bound: Vec<i64>,
     /// Trần của cả đơn còn chừng này.
     order_room: Option<i64>,
 }
@@ -331,6 +337,8 @@ impl State {
             price: basket.items.iter().map(|item| item.amount).collect(),
             given: vec![0; basket.items.len()],
             charged: vec![0; basket.items.len()],
+            tight: vec![None; basket.items.len()],
+            bound: vec![0; basket.items.len()],
             order_room: room.transpose()?,
         })
     }
@@ -349,7 +357,7 @@ impl State {
         Ok(room.clamp(0, self.price[at].max(0)))
     }
 
-    fn take(&mut self, basket: &Basket, cut: &Cut) -> Result<(), Error> {
+    fn take(&mut self, basket: &Basket, rule: &Rule, cut: &Cut) -> Result<(), Error> {
         let currency = basket.currency;
         for (at, off) in &cut.own {
             self.price[*at] = crate::sums::less(currency, self.price[*at], *off)?;
@@ -359,6 +367,13 @@ impl State {
         }
         for (at, value) in &cut.charged {
             self.charged[*at] = crate::sums::add(currency, [self.charged[*at], *value])?;
+            if let Some(cap) = rule.legal_cap.filter(|_| rule.enforce) {
+                self.tight[*at] = Some(self.tight[*at].map_or(cap, |known| known.min(cap)));
+            }
+        }
+        // Hai chương trình cùng dựa vào một món mua được, nên lấy số lớn nhất chứ không cộng.
+        for (at, units) in &cut.bought {
+            self.bound[*at] = self.bound[*at].max(*units);
         }
         if let Some(room) = &mut self.order_room {
             *room = crate::sums::less(currency, *room, cut.amount)?;
@@ -458,7 +473,7 @@ fn stack(
     for at in order {
         let result = apply::one(basket, &rules[*at], &state)?;
         if let Ok(cut) = &result {
-            state.take(basket, cut)?;
+            state.take(basket, &rules[*at], cut)?;
         }
         steps.push(Step { rule: *at, result });
     }
