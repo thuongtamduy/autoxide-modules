@@ -1,14 +1,16 @@
-//! Báo người có quyền, qua module `notifications` của core ("nếu có"): hàng sắp hết hay đã hết, lô sắp hay vừa hết hạn.
+//! Báo người có quyền, qua module `notifications` của core ("nếu có"): hàng sắp hết hay đã hết, lô sắp hay vừa hết hạn, chuyến hàng tới nơi bị lệch số, đơn mua
+//! trễ hẹn.
 //!
 //! - **Gộp:** dòng tồn đầu tiên xuống mức thấp trong một khung giờ xếp MỘT job chạy khi hết khung; lô hết hạn báo một lần đầu ngày. Khoá của job còn
 //!   giữ sau khi nó chạy xong, nên mỗi khách tối đa một tin mỗi khung.
 //! - **Hỏi lại lúc gửi:** thứ đã nhập thêm trong lúc chờ thì không báo.
-//! - **Ai nhận:** người lập được phiếu nhập ở kho đó (`inventory.write`), kể cả quyền từ nút trên; mỗi người một tin, cộng đúng các nút họ với
-//!   tới. Câu báo chỉ có con số: danh sách tự kiểm quyền lúc mở.
+//! - **Ai nhận:** người làm được việc phải làm tiếp ở kho đó, kể cả quyền từ nút trên: nhập hàng, xuất bỏ (`inventory.write`), giải quyết chênh lệch
+//!   (`inventory.adjust`, ở kho đi), đặt hàng (`inventory.purchase`). Mỗi người một tin, cộng đúng các nút họ với tới. Câu báo chỉ có con số: danh sách tự kiểm quyền lúc mở.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use autoxide_kernel::access::ScopedPermission;
 use autoxide_kernel::db::{Queries as _, TenantTx, count};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler, Subscription};
@@ -26,17 +28,20 @@ use modules_common::parts::Parts;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::entity::{Stock, Warehouse, level};
-use crate::permissions::INVENTORY_WRITE;
+use crate::entity::{Stock, Transfer, TransferLine, Warehouse, level};
+use crate::permissions::{INVENTORY_ADJUST, INVENTORY_PURCHASE, INVENTORY_WRITE};
+use crate::transfers::lines_of;
 
 const CHANNELS: &[Channel] = &[Channel::InApp, Channel::Email];
 const WINDOW: Duration = Duration::from_hours(1);
 /// Chờ thêm sau khung, cho transaction ghi dở lúc đó kịp xong; cũng là đoạn xét lùi trước đầu khung. Thà kể thừa một dòng còn hơn sót.
 const SLACK: Duration = Duration::from_mins(2);
 
-/// Trang quản trị mở từ thông báo; giao diện phải có hai trang này (`docs/DECISIONS.md`).
+/// Trang quản trị mở từ thông báo; giao diện phải có các trang này (`docs/DECISIONS.md`).
 const STOCK_PAGE: &str = "/inventory/stock";
 const LOTS_PAGE: &str = "/inventory/lots";
+const TRANSFERS_PAGE: &str = "/inventory/transfers";
+const PURCHASES_PAGE: &str = "/inventory/purchases";
 
 pub(crate) const STOCK_LOW: NotificationKind = NotificationKind::new(
     Category::Transactional,
@@ -60,6 +65,32 @@ pub(crate) const LOTS_EXPIRING: NotificationKind = NotificationKind::new(
         "Some lots in your warehouses need attention: {soon} expire soon, {expired} have expired and still have goods. Expired goods are \
          no longer sold; open the list of lots to take them out.",
         "Lots: {soon} expire soon, {expired} expired",
+    ),
+)
+.server_only();
+
+pub(crate) const TRANSFER_DISCREPANCY: NotificationKind = NotificationKind::new(
+    Category::Transactional,
+    CHANNELS,
+    NotificationTemplate::new(
+        "inventory.transfer_discrepancy",
+        "A transfer arrived with a difference: {missing} missing, {extra} too many",
+        "Goods you sent to another warehouse arrived with a difference: {missing} missing, {extra} too many. Open the transfer and say where the \
+         difference went: found, lost, or never taken out of your stock.",
+        "Transfer: {missing} missing, {extra} too many",
+    ),
+)
+.server_only();
+
+pub(crate) const PURCHASES_LATE: NotificationKind = NotificationKind::new(
+    Category::Transactional,
+    CHANNELS,
+    NotificationTemplate::new(
+        "inventory.purchases_late",
+        "Purchases that are late: {late}",
+        "{late} purchases for your warehouses should have arrived and did not. Ask the suppliers, give them a new date, or close the purchases that \
+         will not come any more.",
+        "Purchases that are late: {late}",
     ),
 )
 .server_only();
@@ -94,6 +125,27 @@ impl Job for TellExpiring {
     const KIND: &'static str = "inventory.tell_expiring";
 }
 
+/// Báo về một phiếu chuyển tới nơi mà lệch số.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct TellTransfer {
+    id: Uuid,
+}
+
+impl Job for TellTransfer {
+    const KIND: &'static str = "inventory.tell_transfer";
+}
+
+/// Báo về các đơn mua được đánh dấu trễ ngày `day`.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct TellLate {
+    day: Date,
+    units: Vec<(Uuid, i64)>,
+}
+
+impl Job for TellLate {
+    const KIND: &'static str = "inventory.tell_late";
+}
+
 #[derive(Clone)]
 pub(crate) struct Notices {
     jobs: JobQueue,
@@ -101,12 +153,16 @@ pub(crate) struct Notices {
     installed: bool,
 }
 
-/// Khai hai loại thông báo, nghe event, đăng ký job gửi.
+/// Khai các loại thông báo, nghe event, đăng ký job gửi.
 pub(crate) fn start(context: &mut StartContext<'_>) -> Result<Notices, Error> {
     let notifier = context.optional::<dyn Notifier>()?;
     if let Some(notifier) = &notifier {
         notifier.declare(STOCK_LOW)?;
         notifier.declare(LOTS_EXPIRING)?;
+        notifier.declare(TRANSFER_DISCREPANCY)?;
+        notifier.declare(PURCHASES_LATE)?;
+        let odd = Arc::new(OddTransfers { jobs: context.kernel()? });
+        context.subscribe(Subscription::new("inventory.transfer_changed", odd))?;
         let listener = Arc::new(Listener { jobs: context.kernel()? });
         for event in WATCHED {
             context.subscribe(Subscription::new(event, listener.clone()))?;
@@ -115,7 +171,10 @@ pub(crate) fn start(context: &mut StartContext<'_>) -> Result<Notices, Error> {
     let notices = Notices { jobs: context.kernel()?, installed: notifier.is_some() };
     // Đăng ký cả khi không có `notifications`: job xếp từ trước khi nó bị gỡ phải có chỗ chạy.
     context.job(JobRegistration::new(TellLow::KIND, Arc::new(LowTeller(notifier.clone()))))?;
-    context.job(JobRegistration::new(TellExpiring::KIND, Arc::new(LotTeller(notifier))))?;
+    context.job(JobRegistration::new(TellExpiring::KIND, Arc::new(LotTeller(notifier.clone()))))?;
+    let transfers = Arc::new(TransferTeller(notifier.clone()));
+    context.job(JobRegistration::new(TellTransfer::KIND, transfers))?;
+    context.job(JobRegistration::new(TellLate::KIND, Arc::new(LateTeller(notifier))))?;
     Ok(notices)
 }
 
@@ -133,6 +192,43 @@ impl Notices {
         let job = TellExpiring { day, units: units.into_iter().collect() };
         let options = EnqueueOptions::default().unique_key(format!("{}:{day}", TellExpiring::KIND));
         self.jobs.enqueue(transaction, tenant, &job, options).await.map(drop)
+    }
+
+    pub(crate) async fn purchases_late(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        day: Date,
+        units: Vec<(Uuid, i64)>,
+    ) -> Result<(), Error> {
+        if !self.installed || units.is_empty() {
+            return Ok(());
+        }
+        let job = TellLate { day, units };
+        let options = EnqueueOptions::default().unique_key(format!("{}:{day}", TellLate::KIND));
+        self.jobs.enqueue(transaction, tenant, &job, options).await.map(drop)
+    }
+}
+
+struct OddTransfers {
+    jobs: JobQueue,
+}
+
+#[autoxide_kernel::async_trait]
+impl EventHandler for OddTransfers {
+    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
+        let of = |side: &str| event.payload.get(side).and_then(|side| side.get("discrepancy"));
+        let odd = |side: &str| of(side).and_then(|odd| odd.as_bool()).unwrap_or(false);
+        if odd("before") || !odd("after") {
+            return Ok(());
+        }
+        let id = event.payload.get("after").and_then(|after| after.get("id"));
+        let id = id.and_then(|id| id.as_str()).and_then(|id| Uuid::parse_str(id).ok());
+        let id = id.ok_or_else(|| Error::internal("a transfer event without its id"))?;
+        let options = EnqueueOptions::default().unique_key(format!("{}:{id}", TellTransfer::KIND));
+        let transaction = event.tenant.db().begin_write().await?;
+        self.jobs.enqueue(&transaction, &event.tenant, &TellTransfer { id }, options).await?;
+        transaction.commit().await
     }
 }
 
@@ -196,7 +292,8 @@ impl JobHandler for LowTeller {
             (unit, vec![("low", low), ("out", out)], format!("{STOCK_PAGE}?org_id={unit}"))
         });
         let key = from.as_unix_seconds().to_string();
-        send(notifier.as_ref(), tenant, STOCK_LOW, STOCK_PAGE, &key, shares.collect()).await
+        let what = What { kind: STOCK_LOW, page: STOCK_PAGE, holders: &INVENTORY_WRITE };
+        send(notifier.as_ref(), tenant, what, &key, shares.collect()).await
     }
 }
 
@@ -213,22 +310,73 @@ impl JobHandler for LotTeller {
             (unit, numbers, format!("{LOTS_PAGE}?org_id={unit}"))
         });
         let key = day.to_string();
-        send(notifier.as_ref(), tenant, LOTS_EXPIRING, LOTS_PAGE, &key, shares.collect()).await
+        let what = What { kind: LOTS_EXPIRING, page: LOTS_PAGE, holders: &INVENTORY_WRITE };
+        send(notifier.as_ref(), tenant, what, &key, shares.collect()).await
+    }
+}
+
+struct TransferTeller(Option<Arc<dyn Notifier>>);
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for TransferTeller {
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        let (Some(notifier), Some(tenant)) = (&self.0, &job.tenant) else { return Ok(()) };
+        let TellTransfer { id } =
+            serde_json::from_value(job.payload.clone()).map_err(Error::internal)?;
+        let read = tenant.db().read_latest();
+        let find = read.find::<Transfer>().filter(Transfer::ID.eq(id));
+        // Đã giải quyết trong lúc chờ, hay phiếu đã sang khách khác, thì thôi.
+        let Some(row) = find.filter(Transfer::DISCREPANCY.eq(true)).one().await? else {
+            return Ok(());
+        };
+        let mut lines = lines_of(&read, [id]).await?;
+        let lines = lines.remove(&id).unwrap_or_default();
+        let missing = lines.iter().map(TransferLine::missing).sum();
+        let extra = lines.iter().map(|line| line.extra).sum();
+        let numbers = vec![("missing", missing), ("extra", extra)];
+        let share = (row.org_id, numbers, format!("{TRANSFERS_PAGE}/{id}"));
+        let what =
+            What { kind: TRANSFER_DISCREPANCY, page: TRANSFERS_PAGE, holders: &INVENTORY_ADJUST };
+        send(notifier.as_ref(), tenant, what, &id.to_string(), vec![share]).await
+    }
+}
+
+struct LateTeller(Option<Arc<dyn Notifier>>);
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for LateTeller {
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        let (Some(notifier), Some(tenant)) = (&self.0, &job.tenant) else { return Ok(()) };
+        let TellLate { day, units } =
+            serde_json::from_value(job.payload.clone()).map_err(Error::internal)?;
+        let shares = units.into_iter().map(|(unit, late)| {
+            (unit, vec![("late", late)], format!("{PURCHASES_PAGE}?org_id={unit}"))
+        });
+        let what =
+            What { kind: PURCHASES_LATE, page: PURCHASES_PAGE, holders: &INVENTORY_PURCHASE };
+        send(notifier.as_ref(), tenant, what, &day.to_string(), shares.collect()).await
     }
 }
 
 /// Phần của một nút: nút, các con số, địa chỉ mở danh sách của nó.
 type Share = (Uuid, Vec<(&'static str, i64)>, String);
 
-/// Gửi cho người lập được phiếu nhập ở các nút của `shares`. `key` chống gửi hai lần khi job chạy lại.
+/// Báo gì, mở trang nào, cho người có quyền nào.
+struct What {
+    kind: NotificationKind,
+    page: &'static str,
+    holders: &'static ScopedPermission,
+}
+
+/// Gửi cho người có quyền ở các nút của `shares`. `key` chống gửi hai lần khi job chạy lại.
 async fn send(
     notifier: &dyn Notifier,
     tenant: &TenantContext,
-    kind: NotificationKind,
-    page: &str,
+    what: What,
     key: &str,
     mut shares: Vec<Share>,
 ) -> Result<(), Error> {
+    let What { kind, page, holders } = what;
     let read = tenant.db().read_latest();
     let units = shares.iter().map(|(unit, ..)| *unit);
     let here = modules_common::scope::standing(&read, tenant, units).await?;
@@ -237,7 +385,7 @@ async fn send(
     // Phần nào không gửi được thì các phần sau vẫn gửi; job chạy lại sau đó không gửi trùng, nhờ `key`.
     let mut failed = None;
     while let Some(part) = parts.next_part() {
-        let mut people = HolderUnits::new(INVENTORY_WRITE.name());
+        let mut people = HolderUnits::new(holders.name());
         for (unit, numbers, link) in &part.items {
             let share = UnitShare::new(*unit).link(link.clone());
             let share =

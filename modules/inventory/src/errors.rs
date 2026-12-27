@@ -66,10 +66,43 @@ pub(crate) fn held_for_orders(variant_id: Uuid) -> Error {
     .with_param("variant_id", variant_id)
 }
 
+/// Hàng ra mà không nói chiếc nào, trong khi những chiếc còn lại đều đã ghi số.
+pub(crate) fn serials_required(variant_id: Uuid, missing: i64) -> Error {
+    Error::conflict(
+        "inventory.serials_required",
+        "Name the serial numbers that leave: {missing} more of the variant `{variant_id}` leave than there are without a number.",
+    )
+    .with_param("variant_id", variant_id)
+    .with_param("missing", missing)
+}
+
 pub(crate) fn too_large() -> Error {
     Error::conflict(
         "inventory.quantity_too_large",
         "The stock would become larger than this system counts.",
+    )
+}
+
+pub(crate) fn supplier_not_found(id: Uuid) -> Error {
+    Error::not_found("inventory.supplier_not_found", "There is no supplier `{id}`.")
+        .with_param("id", id)
+}
+
+pub(crate) fn purchase_not_found(id: Uuid) -> Error {
+    Error::not_found("inventory.purchase_not_found", "There is no purchase `{id}`.")
+        .with_param("id", id)
+}
+
+pub(crate) fn serial_not_found(id: Uuid) -> Error {
+    Error::not_found("inventory.serial_not_found", "There is no serial number `{id}`.")
+        .with_param("id", id)
+}
+
+/// Lệnh thay đổi tồn mà không có phiếu đối ứng, do AI agent gửi: phải qua endpoint chờ người duyệt.
+pub(crate) fn needs_person() -> Error {
+    Error::forbidden(
+        "inventory.needs_a_person",
+        "An agent may not correct stock or costs here. Use `POST /inventory/adjustments`, `POST /inventory/costs` or a stock count: a person approves those.",
     )
 }
 

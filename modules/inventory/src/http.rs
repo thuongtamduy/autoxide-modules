@@ -1,11 +1,15 @@
 //! Endpoint REST của module, dưới `/api/v1/inventory`. Handler: lấy dữ liệu vào → kiểm permission → gọi service → trả envelope. Dòng `///` và
 //! `description` vào tài liệu OpenAPI, viết cho người gọi API (tiếng Anh). Kiểu vào / ra dùng chung với tool MCP (`tools.rs`).
 
+pub(crate) mod costs;
 pub(crate) mod counts;
 pub(crate) mod holds;
 pub(crate) mod movements;
 pub(crate) mod public;
+pub(crate) mod purchases;
+pub(crate) mod serials;
 pub(crate) mod stock;
+pub(crate) mod suppliers;
 pub(crate) mod transfers;
 pub(crate) mod warehouses;
 
@@ -28,7 +32,11 @@ pub(crate) fn routes(service: Arc<InventoryService>) -> Routes {
         .merge(movements::routes(service.clone()))
         .merge(holds::routes(service.clone()))
         .merge(transfers::routes(service.clone()))
-        .merge(counts::routes(service))
+        .merge(counts::routes(service.clone()))
+        .merge(costs::routes(service.clone()))
+        .merge(suppliers::routes(service.clone()))
+        .merge(purchases::routes(service.clone()))
+        .merge(serials::routes(service))
 }
 
 /// Phiên bản dạng chuỗi (`ETag` không dấu ngoặc kép).
@@ -56,7 +64,7 @@ impl From<LotRequest> for LotInput {
     }
 }
 
-/// What one unit cost. Only recorded; nothing is worked out from it here.
+/// What one unit cost, without the tax the shop gets back. The cost of the goods in stock is worked out from it.
 #[derive(Debug, Clone, Deserialize, Serialize, Schema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UnitCost {
@@ -82,6 +90,25 @@ impl UnitCost {
             )])
         })?;
         Ok(Money::new(self.amount_minor, currency))
+    }
+}
+
+/// What some goods cost together.
+#[derive(Debug, Clone, Serialize, Deserialize, Schema)]
+pub(crate) struct GoodsCost {
+    /// Of how many goods; the cost of the others is not known.
+    goods: i64,
+    /// All of them together, in the smallest unit of the currency.
+    amount_minor: i64,
+    /// ISO 4217 code.
+    #[schema(example = "VND")]
+    currency: String,
+}
+
+impl GoodsCost {
+    pub(crate) fn of(goods: i64, minor: i64, currency: Option<String>) -> Option<Self> {
+        let currency = currency.filter(|_| goods != 0)?;
+        Some(GoodsCost { goods, amount_minor: minor, currency })
     }
 }
 

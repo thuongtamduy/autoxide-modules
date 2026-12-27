@@ -6,21 +6,29 @@
 
 mod availability;
 mod batches;
+mod costs;
 mod counts;
 mod daily;
 mod files;
+mod hold_parts;
 mod holds;
 mod listing;
 mod movements;
+mod moving;
 mod org;
 mod overview;
+mod paper_races;
+mod purchases;
 mod races;
 mod rejoin;
 mod relocation;
+mod serials;
 mod settings;
+mod settling;
 mod tables;
 mod tools;
 mod transfers;
+mod upgrade;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -35,16 +43,22 @@ use uuid::Uuid;
 
 use crate::api::{Held, Hold, HoldKey, HoldRequest, Inventory, Quantity};
 use crate::book;
-use crate::entity::{Entry, Lot, ReservationLine, Stock, hold_status, kind};
+use crate::entity::{
+    Entry, Lot, Purchase, PurchaseLine, ReservationLine, Serial, Stock, Transfer, TransferLine,
+    hold_status, kind, purchase_status, serial_state, transfer_status,
+};
 use crate::reconcile::holds_adrift;
 
 /// Mọi quyền của module.
-const ALL: [&str; 5] = [
+const ALL: [&str; 8] = [
     "inventory.read",
     "inventory.write",
     "inventory.adjust",
     "inventory.manage",
     "inventory.costs.read",
+    "inventory.count",
+    "inventory.purchase",
+    "inventory.costs.manage",
 ];
 const SHOP: [&str; 5] = [
     "catalog.read",
@@ -121,6 +135,14 @@ async fn refused(
     answer
 }
 
+/// Mọi dòng của một danh sách.
+async fn listed(app: &TestApp, who: &str, uri: &str) -> Vec<Value> {
+    let (status, page) = call(app, who, "GET", &format!("/inventory{uri}"), "*", None).await;
+    assert!(status.is_success(), "{who} {uri}: {page}");
+    assert!(page["pagination"]["next_cursor"].is_null(), "{uri}: {page}");
+    page["data"].as_array().unwrap().clone()
+}
+
 fn id(value: &Value) -> String {
     value["id"].as_str().unwrap_or_else(|| panic!("{value}")).to_owned()
 }
@@ -182,6 +204,13 @@ async fn warehouse(app: &TestApp, code: &str, more: Value) -> String {
 fn receipt(house: &str, variant: &str, quantity: i64) -> Value {
     json!({"warehouse_id": house, "kind": "receipt", "reason": "purchase",
         "lines": [{"variant_id": variant, "quantity": quantity}]})
+}
+
+/// Phiếu nhập có đơn giá (đồng).
+fn priced(house: &str, variant: &str, quantity: i64, unit: i64) -> Value {
+    let mut body = receipt(house, variant, quantity);
+    body["lines"][0]["unit_cost"] = json!({"amount_minor": unit, "currency": "VND"});
+    body
 }
 
 fn lot_receipt(house: &str, variant: &str, quantity: i64, lot: &str, expires_on: &str) -> Value {
@@ -266,6 +295,8 @@ async fn audit_tenant(tenant: &TenantContext) -> usize {
     for entry in entries {
         ledger.entry(entry.stock_id).or_default().push(entry);
     }
+    let find = read.find::<Serial>().filter(Serial::STATE.eq(serial_state::IN_STOCK.to_owned()));
+    let serials = find.all().await.unwrap();
     for stock in &stocks {
         let own = lots.remove(&stock.id).unwrap_or_default();
         let lines = ledger.remove(&stock.id).unwrap_or_default();
@@ -291,10 +322,30 @@ async fn audit_tenant(tenant: &TenantContext) -> usize {
                 of_lot().map(|line| line.reserved_delta).sum(),
             );
             assert_eq!((lot.on_hand, lot.reserved), sums, "{place}");
+            // Giá vốn của lô là tổng các dòng sổ, theo từng thứ tiền; không bao giờ có giá cho nhiều cái hơn số đang có.
+            let mut costed = 0;
+            let mut worth: BTreeMap<&str, i64> = BTreeMap::new();
+            for line in of_lot() {
+                costed += line.costed_delta;
+                if let Some(code) = &line.cost_currency {
+                    *worth.entry(code).or_default() += line.cost_delta_minor;
+                }
+            }
+            worth.retain(|_, minor| *minor != 0);
+            let own = lot.cost_currency.as_deref().filter(|_| lot.cost_minor != 0);
+            let own = own.map(|code| (code, lot.cost_minor)).into_iter().collect();
+            assert_eq!((lot.costed, worth), (costed, own), "{place}");
+            assert!((0..=lot.on_hand).contains(&lot.costed) && lot.cost_minor >= 0, "{place}");
+            assert_eq!(lot.cost_currency.is_some(), lot.costed > 0, "{place}");
+            // Số chiếc có số sê-ri là số dòng đang nằm ở lô.
+            let pieces = serials.iter().filter(|one| one.lot_id == lot.id);
+            let pieces = i64::try_from(pieces.count()).unwrap();
+            assert_eq!(lot.serials, pieces, "{place}");
+            assert!(lot.serials <= lot.on_hand, "{place}");
         }
         let expired: i64 = own
             .iter()
-            .filter(|lot| book::is_expired(lot.expires_on, book::today(stock.updated_at)))
+            .filter(|lot| book::is_expired(lot.sell_until, book::today(stock.updated_at)))
             .map(|lot| lot.on_hand)
             .sum();
         let left = book::available(stock, expired);
@@ -302,7 +353,32 @@ async fn audit_tenant(tenant: &TenantContext) -> usize {
     }
     assert!(lots.is_empty() && ledger.is_empty(), "lô hay dòng sổ không thuộc dòng tồn nào");
     audit_holds(tenant).await;
+    audit_papers(tenant).await;
     total
+}
+
+/// Phiếu chuyển: số đã gửi luôn chia hết cho các phần; giá vốn ở phiếu chỉ là của phần chưa vào kho nào. Đơn mua: "đang tới" đúng với số còn chờ.
+async fn audit_papers(tenant: &TenantContext) {
+    let read = tenant.db().read_latest();
+    let papers = read.find::<Transfer>().all().await.unwrap();
+    for line in read.find::<TransferLine>().all().await.unwrap() {
+        let paper = papers.iter().find(|paper| paper.id == line.transfer_id);
+        let paper = paper.expect("dòng phiếu chuyển không có phiếu");
+        let parts =
+            [line.received.unwrap_or(0), line.extra, line.returned, line.lost, line.missing()];
+        assert!(parts.iter().all(|part| *part >= 0), "{line:#?}");
+        assert!((0..=line.missing() + line.lost).contains(&line.costed), "{line:#?}");
+        let open = paper.status == transfer_status::IN_TRANSIT && line.missing() > 0;
+        assert_eq!(line.open, open, "{paper:#?} {line:#?}");
+        let odd = paper.discrepancy || paper.status == transfer_status::IN_TRANSIT;
+        assert!(line.missing() == 0 || odd, "{paper:#?} {line:#?}");
+    }
+    let papers = read.find::<Purchase>().all().await.unwrap();
+    for line in read.find::<PurchaseLine>().all().await.unwrap() {
+        let paper = papers.iter().find(|paper| paper.id == line.purchase_id).unwrap();
+        let open = paper.status == purchase_status::OPEN && line.received < line.quantity;
+        assert_eq!(line.open, open, "{paper:#?} {line:#?}");
+    }
 }
 
 /// Hàng đang giữ: số giữ của lô bằng tổng các dòng còn giữ (cùng phép kiểm mà lượt đầu ngày chạy), và mỗi phần của lần giữ nói đúng điều sổ kho ghi.

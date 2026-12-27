@@ -248,3 +248,64 @@ async fn lo_rong_va_nham_lo() {
     .await
     .unwrap();
 }
+
+/// Đếm mù ở một khu: người đếm thấy phải đếm gì, không thấy số sổ; người chốt thấy và ghi lý do từng dòng.
+#[tokio::test]
+async fn dem_mu_theo_khu() {
+    TestDatabase::run(async |test| {
+        let app = builder(test).user("dem", 0xd, &["inventory.count"]).build().await.unwrap();
+        let house = warehouse(&app, "K1", json!({})).await;
+        let (pan, lid, pot) =
+            (goods(&app, "CHAO").await, goods(&app, "VUNG").await, goods(&app, "NOI").await);
+        for (variant, place) in [(&pan, "a-03-1"), (&lid, "A-03-2"), (&pot, "B-01")] {
+            post(&app, receipt(&house, variant, 7319)).await;
+            let uri = format!("/warehouses/{house}/stock/{variant}/settings");
+            ok(&app, "ada", "PUT", &uri, Some(json!({"location": place}))).await;
+        }
+        let body = json!({"warehouse_id": house, "location": "a-03", "blind": true});
+        let made = ok(&app, "dem", "POST", "/counts", Some(body)).await;
+        assert_eq!((&made["location"], &made["blind"]), (&json!("A-03"), &json!(true)));
+        let own = format!("/counts/{}", id(&made));
+        let sheet = listed(&app, "dem", &format!("{own}/sheet")).await;
+        let mut places: Vec<_> = sheet.iter().map(|row| row["location"].as_str().unwrap()).collect();
+        places.sort_unstable();
+        assert_eq!(places, ["A-03-1", "A-03-2"]);
+        ok(&app, "dem", "PUT", &format!("{own}/lines"), counted(&[(&pan, 7000), (&lid, 7319)])).await;
+        let all = async |who: &str| {
+            let mut all = String::new();
+            for uri in ["", "/sheet", "/lines"] {
+                all += &call(&app, who, "GET", &format!("/inventory{own}{uri}"), "*", None).await.1.to_string();
+            }
+            all
+        };
+        // Số sổ (7319) trùng số đếm của vung, nên soát chênh lệch và chữ `expected`.
+        let seen = all("dem").await;
+        assert!(!seen.contains("-319") && seen.contains("\"expected\":null") && seen.contains("\"on_hand\":null"), "{seen}");
+        assert!(!seen.contains("\"expected\":7319") && !seen.contains("\"on_hand\":7319"), "{seen}");
+        assert!(all("bob").await.contains("\"expected\":null"));
+        assert!(all("ada").await.contains("-319"));
+        assert_eq!(listed(&app, "dem", &format!("{own}/sheet")).await.iter().filter(|row| row["counted"] == true).count(), 2);
+        // Người đếm không chốt, không huỷ được, và không thấy gì khác của kho.
+        for uri in ["post", "cancel"] {
+            let body = (uri == "post").then(|| json!({}));
+            refused(&app, "dem", "POST", &format!("{own}/{uri}"), body, (403, "permission_denied")).await;
+        }
+        refused(&app, "dem", "GET", "/stock", None, (403, "permission_denied")).await;
+        assert_eq!(listed(&app, "dem", "/counts").await.len(), 1);
+
+        let lines = listed(&app, "ada", &format!("{own}/lines")).await;
+        let line = lines.iter().find(|line| line["variant_id"] == pan).unwrap();
+        let bad = json!({"reasons": [{"line_id": Uuid::now_v7(), "reason": "loss"}, {"line_id": line["id"], "reason": "xxx"}]});
+        let answer = refused(&app, "ada", "POST", &format!("{own}/post"), Some(bad), (422, "validation_failed")).await;
+        assert_eq!(problems(&answer), ["reasons.0.line_id:not_found", "reasons.1.reason:choice"]);
+        let why = json!({"reasons": [{"line_id": line["id"], "reason": "loss"}]});
+        ok(&app, "ada", "POST", &format!("{own}/post"), Some(why)).await;
+        let entries = listed(&app, "ada", &format!("/ledger?source_id={}", id(&made))).await;
+        assert_eq!((entries.len(), &entries[0]["reason"], &entries[0]["on_hand_change"]), (1, &json!("loss"), &json!(-319)));
+        // Chốt rồi thì người đếm xem được kết quả.
+        assert!(all("dem").await.contains("-319"));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

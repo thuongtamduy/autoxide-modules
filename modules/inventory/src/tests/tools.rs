@@ -1,5 +1,6 @@
 //! Tool MCP: đủ mọi việc của REST, cùng kết quả, cùng quyền, cùng mã lỗi.
 
+use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_testkit::mcp::McpClient;
 use autoxide_testkit::tool;
 
@@ -35,7 +36,7 @@ async fn du_tool_cho_moi_endpoint() {
             }
         }
         expected.sort();
-        assert!(expected.len() >= 32, "{expected:?}");
+        assert!(expected.len() >= 56, "{expected:?}");
         let names = async |who: &str| {
             let client = app.mcp(who).await.unwrap();
             let tools = client.list_all_tools().await.unwrap();
@@ -54,7 +55,7 @@ async fn du_tool_cho_moi_endpoint() {
             reading.iter().all(|name| name.contains(".get_") || name.contains(".list_")),
             "{reading:?}"
         );
-        assert_eq!(reading.len(), 14, "{reading:?}");
+        assert_eq!(reading.len(), 22, "{reading:?}");
     })
     .await
     .unwrap();
@@ -115,6 +116,7 @@ async fn tool_lam_nhu_rest() {
         let line = json!([{"variant_id": milk, "lot": {"code": "L1"}, "counted": 9}]);
         let count = done(&ada, "set_count_lines", json!({"id": count["id"], "version": count["version"], "lines": line})).await;
         assert_eq!(done(&ada, "list_count_lines", json!({"id": count["id"]})).await["data"][0]["difference"], 1);
+        assert_eq!(done(&ada, "list_count_sheet", json!({"id": count["id"]})).await["data"][0]["counted"], true);
         done(&ada, "post_count", json!({"id": count["id"], "version": count["version"]})).await;
         let count = done(&ada, "start_count", json!({"warehouse_id": house["id"]})).await;
         done(&ada, "cancel_count", json!({"id": count["id"], "version": "*"})).await;
@@ -136,4 +138,104 @@ async fn tool_lam_nhu_rest() {
     })
     .await
     .unwrap();
+}
+
+/// Các tool của phần mua hàng, giá vốn, sê-ri, giao từng phần: làm như REST.
+#[tokio::test]
+async fn tool_mua_hang_va_se_ri() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let ada = app.mcp("ada").await.unwrap();
+        let root = root(&app).as_uuid();
+        let house = warehouse(&app, "K1", json!({})).await;
+        let to = warehouse(&app, "K2", json!({})).await;
+        let pan = goods(&app, "CHAO").await;
+        let own = done(&ada, "create_supplier", json!({"code": "ncc", "name": "Một", "org_id": root})).await;
+        let change = json!({"id": own["id"], "version": own["version"], "code": "NCC", "name": "Hai", "active": true});
+        let own = done(&ada, "update_supplier", change).await;
+        assert_eq!(done(&ada, "get_supplier", json!({"id": own["id"]})).await, own);
+        assert_eq!(done(&ada, "list_suppliers", json!({"warehouse_id": house})).await["data"], json!([own]));
+
+        let line = json!([{"variant_id": pan, "quantity": 4, "unit_cost_minor": 50}]);
+        let order = done(&ada, "create_purchase", json!({"warehouse_id": house, "supplier_id": own["id"], "lines": line})).await;
+        let more = json!([{"variant_id": pan, "quantity": 5, "unit_cost_minor": 50}]);
+        let order = done(&ada, "update_purchase", json!({"id": order["id"], "version": order["version"], "lines": more})).await;
+        let come = |version: &Value| json!({"id": order["id"], "version": version, "lines": [{"line_id": order["lines"][0]["id"], "quantity": 4, "serials": ["A"]}]});
+        let (error, problem) = ask(&ada, "receive_purchase", come(&json!("*"))).await;
+        assert!(error && problem.to_string().contains("version"), "{problem}");
+        done(&ada, "receive_purchase", come(&order["version"])).await;
+        assert_eq!(done(&ada, "close_purchase", json!({"id": order["id"], "version": "*"})).await["status"], "closed");
+        let got = done(&ada, "get_purchase", json!({"id": order["id"]})).await;
+        assert_eq!(done(&ada, "list_purchases", json!({"status": "closed"})).await["data"], json!([got]));
+
+        let costs = json!({"warehouse_id": house, "currency": "VND", "lines": [{"variant_id": pan, "add_minor": 40}]});
+        done(&ada, "set_costs", costs).await;
+        let costs = done(&ada, "get_unit_costs", json!({"variant_ids": [pan]})).await;
+        assert_eq!(costs["variants"], json!([{"variant_id": pan, "amount_minor": 60, "currency": "VND", "goods": 4}]));
+
+        done(&ada, "register_serials", json!({"warehouse_id": house, "variant_id": pan, "serials": ["B", "C"]})).await;
+        assert_eq!(done(&ada, "remove_serials", json!({"warehouse_id": house, "variant_id": pan, "serials": ["C"]})).await["removed"], 1);
+        let lines = |n: i64| json!([{"variant_id": pan, "quantity": n}]);
+        let held = done(&ada, "create_hold", json!({"key": "m", "org_id": root, "lines": lines(1)})).await;
+        done(&ada, "change_hold", json!({"id": held["id"], "lines": lines(2)})).await;
+        done(&ada, "pick_serials", json!({"id": held["id"], "warehouse_id": house, "lines": [{"variant_id": pan, "serials": ["B"]}]})).await;
+        done(&ada, "commit_hold_part", json!({"id": held["id"], "key": "p", "lines": lines(1)})).await;
+        let sold = done(&ada, "list_serials", json!({"state": "sold"})).await;
+        assert_eq!(sold["data"][0]["code"], "B");
+        assert_eq!(done(&ada, "list_serial_moves", json!({"id": sold["data"][0]["id"]})).await["data"].as_array().unwrap().len(), 2);
+
+        let sending = json!({"from_warehouse_id": house, "to_warehouse_id": to, "lines": lines(2), "key": "t"});
+        let sent = done(&ada, "send_transfer", sending).await;
+        let short = json!({"id": sent["id"], "version": sent["version"], "lines": [{"line_id": sent["lines"][0]["id"], "received": 0}]});
+        let short = done(&ada, "receive_transfer", short).await;
+        let settled = done(&ada, "settle_transfer", json!({"id": short["id"], "version": short["version"]})).await;
+        assert_eq!(settled["lines"][0]["lost"], 2);
+        let fix = json!({"warehouse_id": house, "reason": "found", "lines": lines(1)});
+        assert_eq!(done(&ada, "adjust_stock", fix).await["kind"], "adjustment");
+        done(&ada, "list_reorder", json!({"warehouse_id": house})).await;
+        // Điều chỉnh qua `post_movement` thì ai gọi bằng MCP cũng bị từ chối.
+        let (error, problem) = ask(&ada, "post_movement", adjustment(&house, &pan, 1)).await;
+        assert!(error && problem.to_string().contains("inventory.needs_a_person"), "{problem}");
+        ada.cancel().await.unwrap();
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// AI agent không tự sửa được tồn hay giá vốn: lệnh có người duyệt thì chờ, lệnh không có chỗ duyệt thì từ chối.
+#[tokio::test]
+async fn agent_khong_tu_sua_ton() {
+    TestDatabase::run(async |test| {
+        let agent = Principal::new(Uuid::from_u128(0xa9), everything().into_iter().map(str::to_owned))
+            .with_actor_kind(ActorKind::Agent);
+        let app = builder(test).principal("agent", agent).build().await.unwrap();
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        post(&app, receipt(&house, &pan, 5)).await;
+        let own = |uri: &str| format!("/inventory{uri}");
+        for body in [adjustment(&house, &pan, -1), {
+            let mut body = receipt(&house, &pan, 1);
+            (body["kind"], body["reason"], body["take_held"]) = (json!("issue"), json!("sample"), json!(true));
+            body
+        }] {
+            let (status, answer) = call(&app, "agent", "POST", &own("/movements"), "*", Some(body)).await;
+            assert_eq!((status.as_u16(), &answer["code"]), (403, &json!("inventory.needs_a_person")), "{answer}");
+        }
+        let fix = json!({"warehouse_id": house, "reason": "damage", "lines": [{"variant_id": pan, "quantity": -1}]});
+        let cost = json!({"warehouse_id": house, "currency": "VND", "lines": [{"variant_id": pan, "unit_cost_minor": 1}]});
+        for (uri, body) in [("/adjustments", fix), ("/costs", cost)] {
+            let (status, answer) = call(&app, "agent", "POST", &own(uri), "*", Some(body)).await;
+            assert!(status.as_u16() != 201 && status.as_u16() < 500, "{uri}: {status} {answer}");
+        }
+        // Nhập và xuất hàng thường thì agent làm được.
+        post_as(&app, "agent", receipt(&house, &pan, 2)).await;
+        assert_eq!(numbers(&app, &house, &pan).await, (7, 0, 7));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+async fn post_as(app: &TestApp, who: &str, body: Value) {
+    ok(app, who, "POST", "/movements", Some(body)).await;
 }

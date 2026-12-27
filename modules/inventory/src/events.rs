@@ -6,7 +6,7 @@ use autoxide_kernel::time::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::entity::{Count, Reservation, Stock, Transfer, Warehouse};
+use crate::entity::{Count, Purchase, Reservation, Stock, Supplier, Transfer, Warehouse};
 
 /// A warehouse, as events tell it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Schema)]
@@ -159,6 +159,9 @@ pub(crate) struct StockSettingsSnapshot {
     pub low_threshold: Option<i64>,
     /// `null`: as the warehouse says.
     pub allow_backorder: Option<bool>,
+    pub reorder_to: Option<i64>,
+    pub min_days_left: Option<i32>,
+    pub location: Option<String>,
 }
 
 impl StockSettingsSnapshot {
@@ -169,6 +172,9 @@ impl StockSettingsSnapshot {
             variant_id: row.variant_id,
             low_threshold: row.low_threshold,
             allow_backorder: row.allow_backorder,
+            reorder_to: row.reorder_to,
+            min_days_left: row.min_days_left,
+            location: row.location.clone(),
         }
     }
 }
@@ -187,7 +193,8 @@ pub(crate) struct MovementSnapshot {
     pub id: Uuid,
     pub org_id: Uuid,
     pub warehouse_id: Uuid,
-    /// `receipt`, `issue`, `adjustment`, `return` or `count` (a row of an imported stock count).
+    /// `receipt`, `issue`, `adjustment`, `return`, `count` (a row of an imported stock count) or `cost` (what goods cost was set; the
+    /// quantities did not change).
     pub kind: String,
     pub reason: String,
     pub lines: i64,
@@ -243,8 +250,10 @@ pub(crate) struct TransferSnapshot {
     pub org_id: Uuid,
     pub from_warehouse_id: Uuid,
     pub to_warehouse_id: Uuid,
-    /// `in_transit`, `received` or `cancelled`.
+    /// `in_transit`, `received`, `cancelled` or `handed_over` (they stay in a warehouse of another tenant).
     pub status: String,
+    /// It was received with less or more than was sent, and nobody said yet where the difference is.
+    pub discrepancy: bool,
 }
 
 impl TransferSnapshot {
@@ -255,6 +264,7 @@ impl TransferSnapshot {
             from_warehouse_id: row.from_warehouse_id,
             to_warehouse_id: row.to_warehouse_id,
             status: row.status.clone(),
+            discrepancy: row.discrepancy,
         }
     }
 }
@@ -296,6 +306,83 @@ impl Event for CountChanged {
     const NAME: &'static str = "inventory.count_changed";
 }
 
+/// A supplier, as events tell it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Schema)]
+pub(crate) struct SupplierSnapshot {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub code: String,
+    pub active: bool,
+}
+
+impl SupplierSnapshot {
+    pub(crate) fn of(row: &Supplier) -> Self {
+        SupplierSnapshot {
+            id: row.id,
+            org_id: row.org_id,
+            code: row.code.clone(),
+            active: row.active,
+        }
+    }
+}
+
+/// Payload of `inventory.supplier_changed`: the supplier `before` and `after`; `before` is missing when it was added.
+#[derive(Debug, Serialize, Schema)]
+pub(crate) struct SupplierChanged(pub Change<SupplierSnapshot>);
+
+impl Event for SupplierChanged {
+    const NAME: &'static str = "inventory.supplier_changed";
+}
+
+/// A purchase, as events tell it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Schema)]
+pub(crate) struct PurchaseSnapshot {
+    pub id: Uuid,
+    /// Unit of the warehouse.
+    pub org_id: Uuid,
+    pub warehouse_id: Uuid,
+    pub supplier_id: Option<Uuid>,
+    /// `open`, `received`, `closed` or `cancelled`.
+    pub status: String,
+}
+
+impl PurchaseSnapshot {
+    pub(crate) fn of(row: &Purchase) -> Self {
+        PurchaseSnapshot {
+            id: row.id,
+            org_id: row.org_id,
+            warehouse_id: row.warehouse_id,
+            supplier_id: row.supplier_id,
+            status: row.status.clone(),
+        }
+    }
+}
+
+/// Payload of `inventory.purchase_changed`: the purchase `before` and `after`; `before` is missing when it was just made.
+#[derive(Debug, Serialize, Schema)]
+pub(crate) struct PurchaseChanged(pub Change<PurchaseSnapshot>);
+
+impl Event for PurchaseChanged {
+    const NAME: &'static str = "inventory.purchase_changed";
+}
+
+/// Payload of `inventory.serials_changed`. The numbers themselves are not in it.
+#[derive(Debug, Serialize, Schema)]
+pub(crate) struct SerialsChanged {
+    /// Unit of the warehouse.
+    pub org_id: Uuid,
+    pub warehouse_id: Uuid,
+    pub variant_id: Uuid,
+    /// `registered`, `removed` (a number written by mistake) or `picked` (for an order).
+    pub what: String,
+    /// How many pieces.
+    pub pieces: i64,
+}
+
+impl Event for SerialsChanged {
+    const NAME: &'static str = "inventory.serials_changed";
+}
+
 pub(crate) fn all() -> Vec<EventInfo> {
     vec![
         EventInfo::of::<WarehouseChanged>("A warehouse was added, changed or deleted.")
@@ -317,11 +404,13 @@ pub(crate) fn all() -> Vec<EventInfo> {
         )
         .about_tenant(),
         EventInfo::of::<StockSettingsChanged>(
-            "The low-stock threshold of a variant in a warehouse changed, or whether it may be sold before it arrives.",
+            "The settings of a variant in a warehouse changed: when it is low, how many to order, whether it may be sold before it arrives, how \
+             many days it must still keep, where it lies.",
         )
         .about_unit(),
         EventInfo::of::<MovementPosted>(
-            "Goods were received, issued, corrected by hand, returned, or counted in a file. The lines are in the stock ledger.",
+            "Goods were received, issued, corrected by hand, returned, or counted in a file, or what they cost was set. The lines are in the \
+             stock ledger.",
         )
         .about_unit(),
         EventInfo::of::<HoldChanged>(
@@ -329,10 +418,19 @@ pub(crate) fn all() -> Vec<EventInfo> {
         )
         .about_unit(),
         EventInfo::of::<TransferChanged>(
-            "Goods were sent from one warehouse to another, received there, or taken back.",
+            "Goods were sent from one warehouse to another, received there, or taken back, or what was missing was settled.",
         )
         .about_unit(),
         EventInfo::of::<CountChanged>("A stock count was started, posted or cancelled.")
             .about_unit(),
+        EventInfo::of::<SupplierChanged>("A supplier was added or changed.").about_unit(),
+        EventInfo::of::<PurchaseChanged>(
+            "Goods were ordered from a supplier, some or all of them arrived, or the rest is no longer expected.",
+        )
+        .about_unit(),
+        EventInfo::of::<SerialsChanged>(
+            "Serial numbers of goods in a warehouse were recorded, removed, or picked for an order.",
+        )
+        .about_unit(),
     ]
 }

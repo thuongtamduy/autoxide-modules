@@ -1,0 +1,265 @@
+//! Nhận hàng chuyển kho nhiều lần, thiếu, thừa, rồi giải quyết phần lệch ở kho đi. Số đã gửi luôn chia hết cho các phần (`audit_papers`), giá vốn đi cùng hàng.
+
+use autoxide_kernel::access::Scope;
+use autoxide_notifications::api::Notifier;
+use autoxide_notifications::api::testing::FakeNotifier;
+
+use super::*;
+
+struct Way {
+    app: TestApp,
+    from: String,
+    to: String,
+    pan: String,
+}
+
+impl Way {
+    async fn new(test: &TestDatabase) -> Way {
+        let app = app(test).await;
+        let from = warehouse(&app, "A", json!({})).await;
+        let to = warehouse(&app, "B", json!({})).await;
+        let pan = goods(&app, "CHAO").await;
+        post(&app, priced(&from, &pan, 20, 1_000)).await;
+        Way { app, from, to, pan }
+    }
+
+    async fn send(&self, quantity: i64) -> Value {
+        let body = json!({"from_warehouse_id": self.from, "to_warehouse_id": self.to,
+            "lines": [{"variant_id": self.pan, "quantity": quantity}]});
+        ok(&self.app, "kim", "POST", "/transfers", Some(body)).await
+    }
+
+    async fn receive(&self, sent: &Value, received: i64, more: Value) -> Value {
+        let mut body =
+            json!({"lines": [{"line_id": sent["lines"][0]["id"], "received": received}]});
+        for (name, value) in more.as_object().unwrap() {
+            body[name] = value.clone();
+        }
+        ok(&self.app, "kim", "POST", &format!("/transfers/{}/receive", id(sent)), Some(body)).await
+    }
+
+    /// (có sẵn, giá vốn) ở hai kho.
+    async fn both(&self) -> [(i64, i64); 2] {
+        let mut all = [(0, 0); 2];
+        for (at, house) in [&self.from, &self.to].into_iter().enumerate() {
+            let uri = format!("/stock?warehouse_id={house}");
+            for row in listed(&self.app, "ada", &uri).await {
+                all[at].0 += row["on_hand"].as_i64().unwrap();
+                all[at].1 += row["cost"]["amount_minor"].as_i64().unwrap_or(0);
+            }
+        }
+        all
+    }
+}
+
+fn parts(sent: &Value) -> [i64; 5] {
+    ["received", "extra", "returned", "lost", "missing"]
+        .map(|name| sent["lines"][0][name].as_i64().unwrap_or(0))
+}
+
+#[tokio::test]
+async fn nhan_nhieu_lan() {
+    TestDatabase::run(async |test| {
+        let way = Way::new(test).await;
+        let sent = way.send(10).await;
+        let got = way.receive(&sent, 4, json!({"more_coming": true})).await;
+        assert_eq!((&got["status"], parts(&got)), (&json!("in_transit"), [4, 0, 0, 0, 6]));
+        assert_eq!(way.both().await, [(10, 10_000), (4, 4_000)]);
+        assert_eq!(stock(&way.app, &way.to, &way.pan).await["incoming"], 6);
+        let got = way.receive(&sent, 6, json!({"more_coming": true})).await;
+        // Đủ rồi thì xong, dù người nhận còn nói là chờ.
+        assert_eq!(
+            (&got["status"], &got["discrepancy"], parts(&got)),
+            (&json!("received"), &json!(false), [10, 0, 0, 0, 0])
+        );
+        assert_eq!(way.both().await, [(10, 10_000), (10, 10_000)]);
+        let settle = format!("/transfers/{}/settle", id(&sent));
+        refused(
+            &way.app,
+            "ada",
+            "POST",
+            &settle,
+            Some(json!({})),
+            (409, "inventory.nothing_to_settle"),
+        )
+        .await;
+
+        // Huỷ khi đã nhận một phần: phần chưa nhận về kho đi, phần đã nhận ở lại.
+        let sent = way.send(5).await;
+        way.receive(&sent, 2, json!({"more_coming": true})).await;
+        let own = format!("/transfers/{}", id(&sent));
+        let got = ok(&way.app, "kim", "POST", &format!("{own}/cancel"), None).await;
+        assert_eq!(
+            (&got["status"], &got["discrepancy"], parts(&got)),
+            (&json!("received"), &json!(false), [2, 0, 3, 0, 0])
+        );
+        assert_eq!(way.both().await, [(8, 8_000), (12, 12_000)]);
+        audit(&way.app).await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn thieu_thi_giai_quyet_o_kho_di() {
+    TestDatabase::run(async |test| {
+        let way = Way::new(test).await;
+        let app = &way.app;
+        let sent = way.send(10).await;
+        let got = way.receive(&sent, 6, json!({})).await;
+        assert_eq!(
+            (&got["status"], &got["discrepancy"], parts(&got)),
+            (&json!("received"), &json!(true), [6, 0, 0, 0, 4])
+        );
+        // Thiếu mà phiếu đã xong thì không còn "đang tới".
+        assert_eq!(stock(app, &way.to, &way.pan).await["incoming"], 0);
+        assert_eq!(
+            listed(app, "ada", "/transfers?direction=outgoing&discrepancy=true").await.len(),
+            1
+        );
+        let settle = format!("/transfers/{}/settle", id(&sent));
+        let line = &sent["lines"][0]["id"];
+        let found =
+            |quantity: i64| Some(json!({"returned": [{"line_id": line, "quantity": quantity}]}));
+        let answer =
+            refused(app, "ada", "POST", &settle, found(5), (422, "validation_failed")).await;
+        assert_eq!(problems(&answer), ["returned.0.quantity:range"]);
+        // Thủ kho không tự xoá được phần thiếu.
+        refused(app, "kim", "POST", &settle, found(4), (403, "permission_denied")).await;
+        let done = ok(app, "ada", "POST", &settle, found(1)).await;
+        assert_eq!((&done["discrepancy"], parts(&done)), (&json!(false), [6, 0, 1, 3, 0]));
+        assert!(done["settled_at"].is_string());
+        assert_eq!(way.both().await, [(11, 11_000), (6, 6_000)]);
+        refused(app, "ada", "POST", &settle, found(0), (409, "inventory.nothing_to_settle")).await;
+        // Giá vốn của phần mất còn ở phiếu, cho kế toán.
+        let read = app
+            .default_tenant()
+            .db()
+            .read_latest()
+            .find::<TransferLine>()
+            .one()
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((read.lost, read.costed, read.cost_minor), (3, 3, 3_000));
+        audit(app).await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn thua_thi_noi_ro_co_tru_khong() {
+    TestDatabase::run(async |test| {
+        let way = Way::new(test).await;
+        let app = &way.app;
+        for (deduct, left) in [(true, (13, 13_000)), (false, (8, 8_000))] {
+            let sent = way.send(5).await;
+            let receive = format!("/transfers/{}/receive", id(&sent));
+            let body = json!({"lines": [{"line_id": sent["lines"][0]["id"], "received": 7}]});
+            let answer =
+                refused(app, "kim", "POST", &receive, Some(body), (422, "validation_failed")).await;
+            assert_eq!(problems(&answer), ["lines.0.received:range"]);
+            let got = way.receive(&sent, 7, json!({"accept_extra": true})).await;
+            assert_eq!((&got["discrepancy"], parts(&got)), (&json!(true), [5, 2, 0, 0, 0]));
+            let settle = format!("/transfers/{}/settle", id(&sent));
+            let answer =
+                refused(app, "ada", "POST", &settle, Some(json!({})), (422, "validation_failed"))
+                    .await;
+            assert_eq!(problems(&answer), ["deduct_extra:required"]);
+            ok(app, "ada", "POST", &settle, Some(json!({"deduct_extra": deduct}))).await;
+            assert_eq!(way.both().await[0], left, "{deduct}");
+        }
+        assert_eq!(way.both().await[1], (14, 14_000));
+        // Kho đi không còn đủ để trừ: không cắt bớt cho vừa.
+        let sent = way.send(8).await;
+        way.receive(&sent, 9, json!({"accept_extra": true})).await;
+        let settle = format!("/transfers/{}/settle", id(&sent));
+        refused(
+            app,
+            "ada",
+            "POST",
+            &settle,
+            Some(json!({"deduct_extra": true})),
+            (409, "inventory.not_on_hand"),
+        )
+        .await;
+        audit(app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Gửi lại cùng khoá thì vẫn một phiếu; phiếu nhập và điều chỉnh cũng vậy. Khoá riêng từng kho và từng loại lệnh.
+#[tokio::test]
+async fn cung_khoa_mot_phieu() {
+    TestDatabase::run(async |test| {
+        let way = Way::new(test).await;
+        let app = &way.app;
+        let mut body = json!({"key": "k-1", "from_warehouse_id": way.from, "to_warehouse_id": way.to,
+            "lines": [{"variant_id": way.pan, "quantity": 2}]});
+        let first = ok(app, "kim", "POST", "/transfers", Some(body.clone())).await;
+        assert_eq!(ok(app, "kim", "POST", "/transfers", Some(body.clone())).await, first);
+        body["lines"][0]["quantity"] = json!(3);
+        refused(app, "kim", "POST", "/transfers", Some(body), (409, "inventory.key_reused")).await;
+        let mut paper = receipt(&way.from, &way.pan, 5);
+        paper["key"] = json!("k-1");
+        let first = ok(app, "kim", "POST", "/movements", Some(paper.clone())).await;
+        assert_eq!(ok(app, "kim", "POST", "/movements", Some(paper.clone())).await, first);
+        paper["warehouse_id"] = json!(way.to);
+        assert_ne!(ok(app, "kim", "POST", "/movements", Some(paper)).await, first);
+        let fix = json!({"warehouse_id": way.from, "reason": "damage", "key": "k-2", "lines": [{"variant_id": way.pan, "quantity": -1}]});
+        for _ in 0..2 {
+            ok(app, "ada", "POST", "/adjustments", Some(fix.clone())).await;
+        }
+        let answer = refused(app, "ada", "POST", "/adjustments", Some(json!({"warehouse_id": way.from, "reason": "damage", "key": "có dấu", "lines": [{"variant_id": way.pan, "quantity": -1}]})), (422, "validation_failed")).await;
+        assert_eq!(problems(&answer), ["key:format"]);
+        assert_eq!((way.both().await[0].0, way.both().await[1].0), (20 - 2 + 5 - 1, 5));
+        audit(app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Chênh lệch báo cho người điều chỉnh được ở kho ĐI, một tin mỗi phiếu; giải quyết trước khi tin đi thì thôi.
+#[tokio::test]
+async fn bao_nguoi_cua_kho_di() {
+    TestDatabase::run(async |test| {
+        let notifier = Arc::new(FakeNotifier::new());
+        let tree = Tree::planned();
+        let read = [("inventory.read", Scope::Subtree), ("inventory.write", Scope::Subtree)];
+        let app = builder(test)
+            .member("south", 0x2, tree.b, &read)
+            .provide::<dyn Notifier>(notifier.clone())
+            .build()
+            .await
+            .unwrap();
+        let tree = tree.plant(&app.default_tenant()).await;
+        let from = warehouse(&app, "A", json!({"org_id": tree.a.as_uuid()})).await;
+        let to = warehouse(&app, "B", json!({"org_id": tree.b.as_uuid()})).await;
+        let pan = goods(&app, "CHAO").await;
+        post(&app, receipt(&from, &pan, 20)).await;
+        for settled in [true, false] {
+            let body = json!({"from_warehouse_id": from, "to_warehouse_id": to, "lines": [{"variant_id": pan, "quantity": 5}]});
+            let sent = ok(&app, "ada", "POST", "/transfers", Some(body)).await;
+            let own = format!("/transfers/{}", id(&sent));
+            let body = json!({"lines": [{"line_id": sent["lines"][0]["id"], "received": 3}]});
+            ok(&app, "south", "POST", &format!("{own}/receive"), Some(body)).await;
+            // Người ở kho đến không tự giải quyết được: hàng thiếu là của kho đi.
+            refused(&app, "south", "POST", &format!("{own}/settle"), Some(json!({})), (403, "permission_denied")).await;
+            if settled {
+                ok(&app, "ada", "POST", &format!("{own}/settle"), Some(json!({}))).await;
+            }
+            drain(&app).await;
+        }
+        let sent = notifier.sent();
+        let odd: Vec<_> = sent.iter().filter(|one| one.kind == "inventory.transfer_discrepancy").collect();
+        assert_eq!(odd.len(), 1);
+        let (numbers, link) = FakeNotifier::content_for(odd[0], &[tree.a.as_uuid()]).unwrap();
+        assert_eq!((&numbers["missing"], &numbers["extra"]), (&json!(2), &json!(0)));
+        assert!(link.unwrap().starts_with("/inventory/transfers/"));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

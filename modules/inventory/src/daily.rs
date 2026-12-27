@@ -1,4 +1,5 @@
-//! Lượt kiểm đầu ngày của từng khách (giờ Việt Nam): lô vừa hết hạn làm đổi mức tồn, lô sắp hết hạn thì báo, lần giữ quá hạn còn sót thì nhả, hàng đang giữ thì đối soát.
+//! Lượt kiểm đầu ngày của từng khách (giờ Việt Nam): lô vừa hết hạn làm đổi mức tồn, lô sắp hết hạn thì báo, lần giữ quá hạn còn sót thì nhả, hàng đang giữ thì đối soát, đơn mua
+//! trễ hẹn thì báo.
 //!
 //! Bán hay không KHÔNG chờ lượt này: số bán được tính theo ngày lúc hỏi. Lượt này chỉ làm mới thứ ghi sẵn (`Stock::level`) và báo người.
 
@@ -15,7 +16,7 @@ use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
 use crate::book::{Book, Who, today};
-use crate::entity::{Lot, Stock, level};
+use crate::entity::{Lot, Purchase, Stock, level, purchase_status};
 use crate::notice::{Expiring, Notices};
 use crate::service::{InventoryService, skipped};
 
@@ -56,12 +57,13 @@ impl JobHandler for StartDay {
         let due = self.service.release_due(tenant).await.map(drop);
         let expired = self.service.refresh_expired(tenant, day).await;
         let told = self.tell(tenant, day).await;
-        held.and(due).and(expired).and(told)
+        let late = self.tell_late(tenant, day).await;
+        held.and(due).and(expired).and(told).and(late)
     }
 }
 
 impl InventoryService {
-    /// Tính lại mức tồn của những dòng có lô đã hết hạn mà vẫn ghi là còn hàng. Mỗi dòng một transaction ngắn; dòng nào lỗi thì ghi log và đi tiếp.
+    /// Tính lại mức tồn của những dòng có lô đã qua ngày cuối được bán mà vẫn ghi là còn hàng. Mỗi dòng một transaction ngắn; dòng nào lỗi thì ghi log và đi tiếp.
     pub(crate) async fn refresh_expired(
         &self,
         tenant: &TenantContext,
@@ -71,7 +73,7 @@ impl InventoryService {
         let mut after = Uuid::nil();
         loop {
             let read = tenant.db().read_latest();
-            let gone = read.sub(Lot::STOCK_ID).filter(Lot::EXPIRES_ON.lt(Some(day)));
+            let gone = read.sub(Lot::STOCK_ID).filter(Lot::SELL_UNTIL.lt(Some(day)));
             let gone = gone.filter(Lot::ON_HAND.gt(0));
             let find = read.find::<Stock>().filter(Stock::ID.gt(after));
             let find =
@@ -124,6 +126,27 @@ impl StartDay {
                 update.filter(new(told)).exec().await?;
             }
             self.notices.lots_expiring(&transaction, tenant, day, units).await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await
+    }
+
+    /// Báo về các đơn mua vừa qua ngày hẹn mà hàng chưa về đủ. Mỗi đơn một lần cho mỗi ngày hẹn.
+    async fn tell_late(&self, tenant: &TenantContext, day: Date) -> Result<(), Error> {
+        let late = || {
+            Cond::all()
+                .with(Purchase::STATUS.eq(purchase_status::OPEN.to_owned()))
+                .with(Purchase::TOLD.eq(false))
+                .with(Purchase::EXPECTED_ON.lt(Some(day)))
+        };
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let find = transaction.find::<Purchase>().filter(late());
+            let rows = find.select((Purchase::ORG_ID, count::<Purchase>()));
+            let units = rows.group_by(Purchase::ORG_ID).all().await?;
+            let update = transaction.update::<Purchase>().set(Purchase::TOLD, true);
+            update.filter(late()).exec().await?;
+            self.notices.purchases_late(&transaction, tenant, day, units).await?;
             transaction.commit().await
         };
         tenant.db().write_with_retry(work).await

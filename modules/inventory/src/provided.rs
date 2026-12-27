@@ -11,14 +11,15 @@ use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
 use crate::api::{
-    Availability, Held, Hold, HoldKey, HoldLine, HoldRequest, HoldStatus, Inventory, ReturnRequest,
-    StockQuery,
+    Availability, Held, Hold, HoldKey, HoldLine, HoldRequest, HoldStatus, Inventory, LineCost,
+    Quantity, ReturnRequest, StockQuery, UnitCost,
 };
 use crate::book::Who;
 use crate::entity::{Lot, Reservation, ReservationLine, hold_status};
 use crate::keys::Key;
 use crate::service::InventoryService;
 use crate::standing::standing;
+use crate::worth::Worth;
 
 pub(crate) struct Provided(pub(crate) Arc<InventoryService>);
 
@@ -56,6 +57,7 @@ pub(crate) async fn with_lines(
             quantity: line.quantity,
             returned: line.returned,
             status: status_of(&line.status),
+            cost: line_cost(&line),
         });
         Hold {
             lines: lines.collect(),
@@ -69,6 +71,12 @@ pub(crate) async fn with_lines(
         }
     });
     Ok(holds.collect())
+}
+
+fn line_cost(line: &ReservationLine) -> Option<LineCost> {
+    let worth = Worth::read(line.costed, line.cost_minor, line.cost_currency.as_deref()).ok()?;
+    let cost = worth.cost()?;
+    Some(LineCost { goods: worth.costed(), amount_minor: cost.minor(), currency: cost.currency() })
 }
 
 /// Một lần giữ kèm dòng của nó.
@@ -141,6 +149,39 @@ impl Inventory for Provided {
     ) -> Result<Hold, Error> {
         let hold = Key::of_module(request.hold)?;
         one(tenant, self.0.take_back_goods(tenant, &Who::new(actor), &hold, request).await?).await
+    }
+
+    async fn commit_part(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        key: HoldKey<'_>,
+        part_key: &str,
+        lines: &[Quantity],
+    ) -> Result<Hold, Error> {
+        let (who, key) = (Who::new(actor), Key::of_module(key)?);
+        one(tenant, self.0.commit_part(tenant, &who, &key, part_key, lines).await?).await
+    }
+
+    async fn change(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        request: HoldRequest<'_>,
+    ) -> Result<Held, Error> {
+        let key = Key::of_module(request.key)?;
+        Ok(match self.0.change_hold(tenant, &Who::new(actor), &key, request).await? {
+            Ok(row) => Held::Held(one(tenant, row).await?),
+            Err(short) => Held::Short(short),
+        })
+    }
+
+    async fn unit_costs(
+        &self,
+        tenant: &TenantContext,
+        query: StockQuery<'_>,
+    ) -> Result<Vec<UnitCost>, Error> {
+        self.0.unit_costs_at(tenant, query).await
     }
 
     async fn find_hold(

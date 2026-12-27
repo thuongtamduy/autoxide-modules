@@ -4,35 +4,39 @@
 //! - `inventory.opening_stock`: tồn đầu kỳ. Lô đã có sổ thì dòng bị từ chối, nên nhập lại cùng file không cộng hai lần.
 //! - `inventory.stock_count`: kiểm kê. File xuất `inventory.stock` có sẵn các cột của nó: điền cột `counted` rồi nhập lại. Nhập
 //!   hai lần không trừ hai lần: lô đã được sửa số sau dòng sổ `sequence` thì dòng bị từ chối.
-//! - `inventory.ledger`: chỉ xuất. Chưa khai bộ lọc nào (`docs/CORE-REQUESTS.md`), nên file là mọi dòng người đó được xem.
+//! - Giá vốn, nhà cung cấp, số sê-ri: `files/setup.rs`. Các file xuất: `files/exports.rs`.
+//!
+//! File sửa số tồn hay giá vốn thì AI agent không nhập được: lệnh tương ứng (`adjust_stock`, `post_count`, `set_costs`) phải có người duyệt, mà khung nhập
+//! file không có bước đó.
 
-use std::collections::{BTreeSet, HashMap};
+mod exports;
+mod setup;
+
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use autoxide_kernel::access::ScopedPermission;
+use autoxide_kernel::access::{ActorKind, Principal, ScopedPermission};
 use autoxide_kernel::currency::Currency;
-use autoxide_kernel::db::{Col, Queries as _, TenantTx};
+use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::exports::{ExportColumn, ExportContext, ExportHandler, ExportRow, Exporter};
 use autoxide_kernel::imports::{
     ColumnKind, ImportColumn, ImportContext, ImportHandler, ImportRow, Importer,
 };
 use autoxide_kernel::module::{Manifest, StartContext};
-use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use catalog::api::VariantInfo;
+use modules_common::caller;
 use modules_money::Money;
 use uuid::Uuid;
 
 use crate::book::{Book, Missing, Slot, Who};
 use crate::counts::{CountLineInput, check_counted};
-use crate::entity::{Lot, Stock, Warehouse};
-use crate::errors::{refuse, text};
+use crate::entity::Warehouse;
+use crate::errors::{needs_person, refuse, text};
 use crate::goods::Goods;
 use crate::movements::{LotInput, MovementLine, REFERENCE_MAX, check_lot, check_quantity};
-use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ};
+use crate::permissions::INVENTORY_ADJUST;
 use crate::service::{InventoryService, UNIT, house_for, share_houses};
-use crate::stock::EntryFilter;
 
 const OPENING_COLUMNS: [ImportColumn; 9] = [
     ImportColumn::text("warehouse", "Code of the warehouse.").required().max_length(32),
@@ -45,9 +49,13 @@ const OPENING_COLUMNS: [ImportColumn; 9] = [
     ImportColumn::new(
         "unit_cost",
         ColumnKind::Integer,
-        "What one unit cost, in the smallest unit of the currency. Recorded, nothing is worked out from it.",
+        "What one unit cost, without the tax you get back, in the smallest unit of the currency. Empty: the cost of these goods is not known.",
     ),
-    ImportColumn::text("currency", "ISO 4217 code of `unit_cost`, such as `VND`.").max_length(3),
+    ImportColumn::text(
+        "currency",
+        "ISO 4217 code of `unit_cost`: the currency of the shop, such as `VND`.",
+    )
+    .max_length(3),
     ImportColumn::text("reference", "Number of a document elsewhere.").max_length(100),
 ];
 
@@ -103,84 +111,10 @@ pub(crate) const STOCK_COUNT: Importer = Importer::new(
     &COUNT_COLUMNS,
 );
 
-const STOCK_EXPORT_COLUMNS: [ExportColumn; 10] = [
-    ExportColumn::text("warehouse", "Code of the warehouse."),
-    ExportColumn::text("sku", "SKU of the variant; empty when it is no longer in the catalog."),
-    ExportColumn::text("name", "Name of the product and the options of the variant."),
-    ExportColumn::text("lot", "Number of the lot; empty: not tracked by lot."),
-    ExportColumn::new("manufactured_on", ColumnKind::Date, "Date of manufacture."),
-    ExportColumn::new("expires_on", ColumnKind::Date, "Last day it may be sold."),
-    ExportColumn::new(
-        "expected",
-        ColumnKind::Integer,
-        "How many are in the warehouse, by the ledger.",
-    ),
-    ExportColumn::new(
-        "sequence",
-        ColumnKind::Integer,
-        "Last line of the ledger these numbers include. Leave it as it is when you import the file.",
-    ),
-    ExportColumn::new("reserved", ColumnKind::Integer, "How many of them are held for orders."),
-    ExportColumn::new(
-        "counted",
-        ColumnKind::Integer,
-        "Empty: fill it in and import the file as a stock count.",
-    ),
-];
-
-const LEDGER_COLUMNS: [ExportColumn; 14] = [
-    ExportColumn::new("created_at", ColumnKind::Timestamp, "When."),
-    ExportColumn::text("warehouse", "Code of the warehouse."),
-    ExportColumn::text("sku", "SKU of the variant; empty when it is no longer in the catalog."),
-    ExportColumn::text("lot", "Number of the lot."),
-    ExportColumn::new(
-        "sequence",
-        ColumnKind::Integer,
-        "1, 2, 3… for each variant in each warehouse.",
-    ),
-    ExportColumn::text("kind", "Kind of the line, such as `receipt` or `sale`."),
-    ExportColumn::new(
-        "on_hand_change",
-        ColumnKind::Integer,
-        "Change of the goods in the warehouse.",
-    ),
-    ExportColumn::new(
-        "reserved_change",
-        ColumnKind::Integer,
-        "Change of the goods held for orders.",
-    ),
-    ExportColumn::new(
-        "on_hand_after",
-        ColumnKind::Integer,
-        "Goods in the warehouse after this line.",
-    ),
-    ExportColumn::text("reason", "Code of the reason."),
-    ExportColumn::text("reference", "Number of a document elsewhere, or the key of an order."),
-    ExportColumn::new(
-        "unit_cost",
-        ColumnKind::Integer,
-        "What one unit cost, in the smallest unit of the currency; empty without `inventory.costs.read`.",
-    ),
-    ExportColumn::text("currency", "Currency of `unit_cost`."),
-    ExportColumn::new("created_by", ColumnKind::Uuid, "The account that did it."),
-];
-
-pub(crate) const STOCK: Exporter = Exporter::new(
-    "inventory.stock",
-    "The stock you may see, one row for each lot of each variant in each warehouse.",
-    INVENTORY_READ.permission(),
-    &STOCK_EXPORT_COLUMNS,
-);
-
-pub(crate) const LEDGER: Exporter = Exporter::new(
-    "inventory.ledger",
-    "The stock ledger you may see, oldest line first.",
-    INVENTORY_READ.permission(),
-    &LEDGER_COLUMNS,
-);
-
 pub(crate) fn declare(manifest: Manifest) -> Manifest {
-    manifest.importers([OPENING_STOCK, STOCK_COUNT]).exporters([STOCK, LEDGER])
+    manifest
+        .importers([OPENING_STOCK, STOCK_COUNT, setup::COSTS, setup::SUPPLIERS, setup::SERIALS])
+        .exporters(exports::ALL)
 }
 
 pub(crate) fn start(
@@ -189,8 +123,13 @@ pub(crate) fn start(
 ) -> Result<(), Error> {
     context.import_handler(&OPENING_STOCK, Arc::new(OpeningImport(service.clone())))?;
     context.import_handler(&STOCK_COUNT, Arc::new(CountImport(service.clone())))?;
-    context.export_handler(&STOCK, Arc::new(StockExport(service.clone())))?;
-    context.export_handler(&LEDGER, Arc::new(LedgerExport(service.clone())))
+    setup::start(context, service)?;
+    exports::start(context, service)
+}
+
+/// File này sửa thứ mà agent chỉ sửa được khi có người duyệt.
+fn by_a_person(principal: &Principal) -> Result<(), Error> {
+    if caller::kind(principal) == ActorKind::Agent { Err(needs_person()) } else { Ok(()) }
 }
 
 /// Kho và biến thể mà một dòng nêu tên.
@@ -207,7 +146,12 @@ impl Place {
 }
 
 impl InventoryService {
-    async fn place(&self, context: &ImportContext, row: &ImportRow) -> Result<Place, Error> {
+    async fn place(
+        &self,
+        context: &ImportContext,
+        row: &ImportRow,
+        permission: &'static ScopedPermission,
+    ) -> Result<Place, Error> {
         let (tenant, principal) = (context.tenant(), context.principal());
         let code = row.text("warehouse").unwrap_or_default().trim().to_uppercase();
         let unknown = || {
@@ -220,7 +164,7 @@ impl InventoryService {
         let read = tenant.db().read_latest();
         let find = read.find::<Warehouse>().filter(Warehouse::CODE.eq(code));
         let house = find.one().await?.ok_or_else(unknown)?;
-        UNIT.require_at(principal, &read, &INVENTORY_ADJUST, house.org_id, unknown).await?;
+        UNIT.require_at(principal, &read, permission, house.org_id, unknown).await?;
         let sku = row.text("sku").unwrap_or_default().trim().to_owned();
         let found = self.catalog.variants_by_code(tenant, &sku, None).await?;
         // Mã vạch của hàng này có thể trùng SKU của hàng kia: cột này là SKU.
@@ -280,12 +224,13 @@ async fn lock_houses(
     context: &ImportContext,
     transaction: &TenantTx,
     slots: &BTreeSet<Slot>,
+    permission: &'static ScopedPermission,
 ) -> Result<Vec<Warehouse>, Error> {
     let mut houses = Vec::new();
     let ids: BTreeSet<Uuid> = slots.iter().map(|slot| slot.warehouse_id).collect();
     share_houses(transaction, ids.iter().copied()).await?;
     for id in ids {
-        houses.push(house_for(transaction, context.principal(), &INVENTORY_ADJUST, id).await?);
+        houses.push(house_for(transaction, context.principal(), permission, id).await?);
     }
     Ok(houses)
 }
@@ -312,6 +257,8 @@ pub(crate) struct OpeningRow {
     place: Place,
     line: MovementLine,
     reference: Option<String>,
+    /// Tiền tệ của cửa hàng.
+    currency: Currency,
 }
 
 impl OpeningImport {
@@ -326,7 +273,18 @@ impl OpeningImport {
         let principal = context.principal();
         let house = house_for(transaction, principal, permission, row.place.warehouse_id).await?;
         let (info, line, reference) = (&row.place.info, row.line.clone(), row.reference.clone());
-        self.0.post_opening(transaction, tenant, principal, &house, info, line, reference).await
+        self.0
+            .post_opening(
+                transaction,
+                tenant,
+                principal,
+                &house,
+                info,
+                line,
+                reference,
+                row.currency,
+            )
+            .await
     }
 }
 
@@ -335,6 +293,7 @@ impl ImportHandler for OpeningImport {
     type Row = OpeningRow;
 
     async fn check(&self, context: &ImportContext, row: &ImportRow) -> Result<OpeningRow, Error> {
+        by_a_person(context.principal())?;
         let mut problems = Vec::new();
         let (lot, reference) = lot_cells(row, &mut problems);
         let quantity = row.integer("quantity").unwrap_or_default();
@@ -357,9 +316,11 @@ impl ImportHandler for OpeningImport {
             }
         };
         refuse(problems)?;
-        let place = self.0.place(context, row).await?;
-        let line = MovementLine { variant_id: place.info.id, quantity, lot, unit_cost };
-        let row = OpeningRow { place, line, reference };
+        let place = self.0.place(context, row, &INVENTORY_ADJUST).await?;
+        let serials = Vec::new();
+        let line = MovementLine { variant_id: place.info.id, quantity, lot, unit_cost, serials };
+        let currency = self.0.catalog.currency(context.tenant()).await?;
+        let row = OpeningRow { place, line, reference, currency };
         if context.dry_run() {
             // Ghi thật rồi bỏ: bắt đúng mọi điều kiện của lần ghi, trên dữ liệu đang có.
             let transaction = context.tenant().db().begin_write().await?;
@@ -378,7 +339,7 @@ impl ImportHandler for OpeningImport {
     ) -> Result<(), Error> {
         let slots: BTreeSet<Slot> = rows.iter().map(|row| row.place.slot()).collect();
         let who = Who::of(context.principal());
-        let houses = lock_houses(context, transaction, &slots).await?;
+        let houses = lock_houses(context, transaction, &slots, &INVENTORY_ADJUST).await?;
         // Chỉ cần khoá: nó còn tới hết transaction dù `Book` này bỏ đi, và mỗi dòng mở lại `Book` của riêng nó.
         open(&self.0, context.tenant(), transaction, &who, &houses, &slots).await.map(drop)?;
         for row in &rows {
@@ -413,7 +374,7 @@ impl CountImport {
         let who = Who::of(context.principal());
         let places = rows.iter().filter(|row| row.line.is_some()).map(|row| &row.place);
         let slots: BTreeSet<Slot> = places.map(Place::slot).collect();
-        let houses = lock_houses(context, transaction, &slots).await?;
+        let houses = lock_houses(context, transaction, &slots, &INVENTORY_ADJUST).await?;
         let mut book = open(&self.0, tenant, transaction, &who, &houses, &slots).await?;
         for row in rows {
             let Some(line) = row.line.clone() else { continue };
@@ -449,6 +410,7 @@ impl ImportHandler for CountImport {
     type Row = CountRow;
 
     async fn check(&self, context: &ImportContext, row: &ImportRow) -> Result<CountRow, Error> {
+        by_a_person(context.principal())?;
         let mut problems = Vec::new();
         let (lot, reference) = lot_cells(row, &mut problems);
         let (expected, counted) = (row.integer("expected"), row.integer("counted"));
@@ -469,7 +431,7 @@ impl ImportHandler for CountImport {
             }
         }
         refuse(problems)?;
-        let place = self.0.place(context, row).await?;
+        let place = self.0.place(context, row, &INVENTORY_ADJUST).await?;
         let variant_id = place.info.id;
         let line = counted.map(|counted| CountLineInput { variant_id, lot, counted });
         let row = CountRow {
@@ -495,93 +457,5 @@ impl ImportHandler for CountImport {
         rows: Vec<CountRow>,
     ) -> Result<(), Error> {
         self.apply(context, transaction, &rows).await
-    }
-}
-
-/// Mã của các kho `ids`.
-async fn codes(
-    tenant: &TenantContext,
-    ids: impl IntoIterator<Item = Uuid>,
-) -> Result<HashMap<Uuid, String>, Error> {
-    let read = tenant.db().read_latest();
-    let find = read.find::<Warehouse>().filter(Warehouse::ID.is_in(ids));
-    Ok(find.select((Warehouse::ID, Warehouse::CODE)).all().await?.into_iter().collect())
-}
-
-struct StockExport(Arc<InventoryService>);
-
-#[autoxide_kernel::async_trait]
-impl ExportHandler for StockExport {
-    async fn page(
-        &self,
-        context: &ExportContext,
-        page: &PageRequest,
-    ) -> Result<Page<ExportRow>, Error> {
-        let (tenant, principal) = (context.tenant(), context.principal());
-        let no_owner: Option<Col<Lot, Uuid>> = None;
-        let allowed = principal.scope(&INVENTORY_READ, Lot::ORG_ID, no_owner)?;
-        let read = tenant.db().read_latest();
-        let find = read.find::<Lot>().filter(allowed).filter(Lot::PROMISE.eq(false));
-        let mut lots = find.page(Lot::ID, page).await?;
-        let find = read.find::<Stock>();
-        let find = find.filter(Stock::ID.is_in(lots.data.iter().map(|lot| lot.stock_id)));
-        let sequences = find.select((Stock::ID, Stock::SEQUENCE)).all().await?;
-        let sequences: HashMap<Uuid, i64> = sequences.into_iter().collect();
-        // Đọc lại số SAU số thứ tự: lần sửa số chen vào giữa thì có số thứ tự lớn hơn, và lúc nhập lại dòng đó bị từ chối thay vì trừ hai lần.
-        let find = read.find::<Lot>().filter(Lot::ID.is_in(lots.data.iter().map(|lot| lot.id)));
-        let mut latest: HashMap<Uuid, Lot> =
-            find.all().await?.into_iter().map(|lot| (lot.id, lot)).collect();
-        lots.data = lots.data.into_iter().filter_map(|lot| latest.remove(&lot.id)).collect();
-        let goods = lots.data.iter().map(|lot| lot.variant_id);
-        let goods = Goods::load(self.0.catalog.as_ref(), tenant, goods).await?;
-        let codes = codes(tenant, lots.data.iter().map(|lot| lot.warehouse_id)).await?;
-        Ok(lots.map(|lot| {
-            let name = goods.name(lot.variant_id);
-            let full = name.as_ref().map(|name| format!("{} {}", name.name, name.label));
-            ExportRow::new()
-                .with("warehouse", codes.get(&lot.warehouse_id).cloned())
-                .with("sku", name.map(|name| name.sku))
-                .with("name", full.map(|full| full.trim().to_owned()))
-                .with("lot", Some(lot.code).filter(|code| !code.is_empty()))
-                .with("manufactured_on", lot.manufactured_on)
-                .with("expires_on", lot.expires_on)
-                .with("expected", lot.on_hand)
-                .with("sequence", sequences.get(&lot.stock_id).copied())
-                .with("reserved", lot.reserved)
-        }))
-    }
-}
-
-struct LedgerExport(Arc<InventoryService>);
-
-#[autoxide_kernel::async_trait]
-impl ExportHandler for LedgerExport {
-    async fn page(
-        &self,
-        context: &ExportContext,
-        page: &PageRequest,
-    ) -> Result<Page<ExportRow>, Error> {
-        let (tenant, principal) = (context.tenant(), context.principal());
-        let filter = EntryFilter::default();
-        let entries = self.0.list_entries(tenant, principal, &filter, page).await?;
-        let codes = codes(tenant, entries.data.iter().map(|view| view.entry.warehouse_id)).await?;
-        Ok(entries.map(|view| {
-            let entry = view.entry;
-            ExportRow::new()
-                .with("created_at", entry.created_at)
-                .with("warehouse", codes.get(&entry.warehouse_id).cloned())
-                .with("sku", view.goods.map(|goods| goods.sku))
-                .with("lot", view.lot_code)
-                .with("sequence", entry.sequence)
-                .with("kind", entry.kind)
-                .with("on_hand_change", entry.on_hand_delta)
-                .with("reserved_change", entry.reserved_delta)
-                .with("on_hand_after", entry.on_hand_after)
-                .with("reason", entry.reason)
-                .with("reference", entry.reference)
-                .with("unit_cost", entry.unit_cost_minor)
-                .with("currency", entry.unit_cost_currency)
-                .with("created_by", entry.created_by)
-        }))
     }
 }

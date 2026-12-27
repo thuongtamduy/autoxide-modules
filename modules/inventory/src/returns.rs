@@ -1,6 +1,6 @@
 //! Nhận lại hàng của một lần giữ đã trừ. Khoá của lần hoàn là riêng của lần giữ đó, và mọi lần hoàn của nó đi lần lượt sau khoá dòng của lần giữ.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
@@ -9,20 +9,27 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::api::ReturnRequest;
-use crate::book::{Book, Delta, LotFacts, Missing, Paper, Slot, Who};
-use crate::entity::{Lot, Movement, Reservation, ReservationLine, Warehouse, hold_status, kind};
+use crate::book::{Book, Cost, Delta, LotFacts, Missing, Paper, Slot, Who};
+use crate::entity::{
+    Lot, Movement, Reservation, ReservationLine, Serial, Warehouse, hold_status, kind, serial_state,
+};
 use crate::errors::warehouse_not_found;
 use crate::holds::add_up;
 use crate::keys::{Key, reference, return_key};
 use crate::movements::{MovementInput, movement, reason};
+use crate::serials::{arrive, change_state, lock_codes, serial_code};
 use crate::service::InventoryService;
 use crate::standing::Locked;
+use crate::worth::Worth;
 
 /// Thứ đã xin hoàn, để biết lệnh gọi lại có đúng là lệnh cũ không.
 #[derive(Serialize)]
 struct AskedBack {
     warehouse_id: Option<Uuid>,
     lines: Vec<(Uuid, i64)>,
+    /// Không có thì không ghi: lệnh hoàn từ bản trước phải ra đúng chữ cũ.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    serials: Vec<(Uuid, String)>,
 }
 
 fn return_key_reused(key: &str) -> Error {
@@ -31,6 +38,15 @@ fn return_key_reused(key: &str) -> Error {
         "The key `{key}` was already used for other goods of this hold; use a new key.",
     )
     .with_param("key", key)
+}
+
+/// Chiếc này không đi theo lần giữ đó, hay đã quay về rồi.
+fn did_not_leave(code: &str) -> Error {
+    Error::conflict(
+        "inventory.serial_did_not_leave",
+        "The serial number `{code}` did not leave with this order, is already back, or more pieces are named than come back.",
+    )
+    .with_param("code", code)
 }
 
 impl InventoryService {
@@ -44,10 +60,18 @@ impl InventoryService {
     ) -> Result<Reservation, Error> {
         let key = &return_key(request.key)?;
         let wanted = &add_up(request.lines)?;
+        let mut serials: Vec<(Uuid, String)> = Vec::new();
+        for piece in request.serials {
+            serials.push((piece.variant_id, serial_code(piece.code)));
+        }
+        serials.sort();
+        serials.dedup();
         let asked = AskedBack {
             warehouse_id: request.warehouse_id,
             lines: wanted.iter().map(|(id, quantity)| (*id, *quantity)).collect(),
+            serials: serials.clone(),
         };
+        let serials = &serials;
         let asked = &serde_json::to_string(&asked).map_err(Error::internal)?;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
@@ -70,7 +94,9 @@ impl InventoryService {
                 )
                 .with_param("key", &row.key));
             }
-            self.put_back(&transaction, tenant, who, &row, &lines, wanted, &request, asked).await?;
+            let named = named(&transaction, &row, serials).await?;
+            let what = Back { wanted, named: &named, asked };
+            self.put_back(&transaction, tenant, who, &row, &lines, what, &request).await?;
             transaction.commit().await?;
             Ok(row)
         };
@@ -85,17 +111,35 @@ impl InventoryService {
         who: &Who,
         row: &Reservation,
         lines: &[ReservationLine],
-        wanted: &BTreeMap<Uuid, i64>,
+        Back { wanted, named, asked }: Back<'_>,
         request: &ReturnRequest<'_>,
-        asked: &str,
     ) -> Result<(), Error> {
         let mut parts: Vec<(&ReservationLine, i64)> = Vec::new();
         for (variant, quantity) in wanted {
             let mut left = *quantity;
-            for line in lines.iter().filter(|line| line.variant_id == *variant) {
-                let part = (line.quantity - line.returned).min(left);
+            // Phần của những chiếc đã nêu số về trước, vào đúng lô của chúng.
+            let pieces = |line: &ReservationLine| {
+                named.iter().filter(|serial| serial.lot_id == line.lot_id).count()
+            };
+            let mut own: Vec<_> = lines.iter().filter(|line| line.variant_id == *variant).collect();
+            own.sort_by_key(|line| (pieces(line) == 0, line.id));
+            for line in &own {
+                let part = i64::try_from(pieces(line)).unwrap_or(i64::MAX);
+                let part = part.min(line.quantity - line.returned).min(left);
                 if part > 0 {
                     parts.push((line, part));
+                    left -= part;
+                }
+            }
+            for line in &own {
+                let named = parts.iter().find(|(one, _)| one.id == line.id);
+                let named = named.map_or(0, |(_, part)| *part);
+                let part = (line.quantity - line.returned - named).min(left);
+                if part > 0 {
+                    match parts.iter_mut().find(|(one, _)| one.id == line.id) {
+                        Some((_, known)) => *known += part,
+                        None => parts.push((line, part)),
+                    }
                     left -= part;
                 }
             }
@@ -128,18 +172,15 @@ impl InventoryService {
         let missing = Missing::CreateOnly(&slots);
         let mut book =
             Book::open(transaction, tenant, &self.outbox, who, &found, &variants, missing).await?;
+        lock_codes(transaction, named.iter().map(|serial| serial.variant_id)).await?;
+        let mut back: HashSet<Uuid> = HashSet::new();
+        let mut kept: Vec<(Uuid, i64, Worth)> = Vec::new();
         // Mỗi kho một phiếu hoàn; khoá chống trùng chỉ một phiếu mang được, và nó cùng transaction với các phiếu kia.
         let mut key = Some(request.key.to_owned());
         for house in &found {
-            let input = MovementInput {
-                warehouse_id: house.id,
-                kind: kind::RETURN.to_owned(),
-                reason: reason::CUSTOMER_RETURN.to_owned(),
-                reference: Some(reference(row)),
-                note: None,
-                take_held: false,
-                lines: Vec::new(),
-            };
+            let number = Some(reference(row));
+            let input =
+                MovementInput::made(house.id, kind::RETURN, reason::CUSTOMER_RETURN, number);
             let first = key.take();
             let movement = Movement {
                 asked: first.is_some().then(|| asked.to_owned()),
@@ -163,15 +204,67 @@ impl InventoryService {
                     expires_on: lot.expires_on,
                 });
                 let lot_id = book.lot_for(slot, &facts.unwrap_or_default())?;
-                book.apply(slot, lot_id, Delta::on_hand(*part), &paper, None)?;
+                // Hàng về mang đúng giá vốn nó đã mang đi.
+                let out = line.quantity - line.returned;
+                let own = Worth::read(line.costed, line.cost_minor, line.cost_currency.as_deref())?;
+                let (worth, rest) = own.take(out, *part)?;
+                kept.push((line.id, line.returned + part, rest));
+                book.apply(slot, lot_id, Delta::on_hand(*part), &paper, Cost::Of(worth))?;
+                let own = named.iter().filter(|one| one.lot_id == line.lot_id);
+                let own: Vec<Serial> = own
+                    .filter(|one| !back.contains(&one.id))
+                    .take(usize::try_from(*part).unwrap_or(usize::MAX))
+                    .cloned()
+                    .collect();
+                back.extend(own.iter().map(|one| one.id));
+                let source = Some(movement.id);
+                if house.id != line.warehouse_id {
+                    let moved = serial_state::MOVED;
+                    change_state(transaction, &own, moved, None, source).await?;
+                }
+                let codes: Vec<String> = own.into_iter().map(|one| one.code).collect();
+                arrive(transaction, tenant, &mut book, slot, lot_id, &codes, source).await?;
             }
             self.record_movement(transaction, tenant, who, movement, lines).await?;
         }
-        for (line, part) in &parts {
+        if let Some(missing) = named.iter().find(|serial| !back.contains(&serial.id)) {
+            return Err(did_not_leave(&missing.code));
+        }
+        for (id, returned, rest) in kept {
             let update = transaction.update::<ReservationLine>();
-            let update = update.set(ReservationLine::RETURNED, line.returned + part);
-            update.filter(ReservationLine::ID.eq(line.id)).exec().await?;
+            let update = update
+                .set(ReservationLine::RETURNED, returned)
+                .set(ReservationLine::COSTED, rest.costed())
+                .set(ReservationLine::COST_MINOR, rest.minor())
+                .set(ReservationLine::COST_CURRENCY, rest.code());
+            update.filter(ReservationLine::ID.eq(id)).exec().await?;
         }
         book.close().await
     }
+}
+
+/// Thứ một lệnh hoàn mang về.
+struct Back<'a> {
+    wanted: &'a BTreeMap<Uuid, i64>,
+    named: &'a [Serial],
+    asked: &'a str,
+}
+
+/// Những chiếc nêu trong lệnh hoàn; chiếc nào cũng phải đã đi theo lần giữ này và chưa về.
+async fn named(
+    transaction: &TenantTx,
+    row: &Reservation,
+    serials: &[(Uuid, String)],
+) -> Result<Vec<Serial>, Error> {
+    if serials.is_empty() {
+        return Ok(Vec::new());
+    }
+    let find = transaction.find::<Serial>().filter(Serial::HOLD_ID.eq(Some(row.id)));
+    let find = find.filter(Serial::STATE.eq(serial_state::SOLD.to_owned()));
+    let out = find.order_asc(Serial::ID).all().await?;
+    let find = |(variant_id, code): &(Uuid, String)| {
+        let own = out.iter().find(|one| one.variant_id == *variant_id && one.code == *code);
+        own.cloned().ok_or_else(|| did_not_leave(code))
+    };
+    serials.iter().map(find).collect()
 }

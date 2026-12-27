@@ -1,7 +1,9 @@
 //! Tool MCP: mỗi tool cùng tên với handler REST tương ứng, có đúng permission của nó và gọi đúng một hàm service, nên không làm được gì mà REST
 //! cùng permission không làm được. Core đặt tên `inventory.<tool>`.
 
+mod buying;
 mod papers;
+mod serials;
 
 use std::sync::Arc;
 
@@ -16,15 +18,15 @@ use autoxide_kernel::version::IfMatch;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::http::movements::{MovementResponse, PostMovementRequest};
+use crate::http::movements::{AdjustStockRequest, MovementResponse, PostMovementRequest};
 use crate::http::stock::{
-    AvailabilityResponse, LedgerEntryResponse, LotResponse, StockResponse, availability,
-    entry_filter, stock_filter,
+    AvailabilityResponse, LedgerEntryResponse, LotResponse, ReorderResponse, StockResponse,
+    availability, entry_filter, stock_filter,
 };
 use crate::http::warehouses::{CreateWarehouseRequest, ReplayResponse, WarehouseResponse};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE};
 use crate::service::InventoryService;
-use crate::stock::{EntryFilter, LotFilter};
+use crate::stock::{EntryFilter, LotFilter, StockFilter, StockSettings};
 use crate::warehouses::WarehouseInput;
 
 /// Một dòng của danh sách được phân trang: `limit`, `cursor` như REST.
@@ -117,6 +119,8 @@ pub(crate) struct ListStockInput {
     variant_id: Option<Uuid>,
     /// `in_stock`, `low_stock` or `out_of_stock`.
     level: Option<String>,
+    /// Only what lies at a place that starts with this, such as `A-03`.
+    location: Option<String>,
     /// Only warehouses of this unit of the organization tree, not of the units below it.
     org_id: Option<Uuid>,
     /// Maximum number of items to return, 1 to 200. Defaults to 50.
@@ -134,7 +138,21 @@ pub(crate) struct StockInput {
     variant_id: Uuid,
 }
 
-/// When a variant is low in a warehouse, and whether it may be sold before it arrives: it replaces what is set.
+/// What to order.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ListReorderInput {
+    warehouse_id: Option<Uuid>,
+    /// Only warehouses of this unit of the organization tree, not of the units below it.
+    org_id: Option<Uuid>,
+    /// Maximum number of items to return, 1 to 200. Defaults to 50.
+    #[schema(minimum = 1, maximum = 200)]
+    limit: Option<u32>,
+    /// `pagination.next_cursor` of the previous page.
+    cursor: Option<String>,
+}
+
+/// The settings of a variant in a warehouse: they replace everything that is set, so send what should stay too.
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SetStockSettingsInput {
@@ -147,6 +165,14 @@ pub(crate) struct SetStockSettingsInput {
     low_threshold: Option<i64>,
     /// Omitted: as the warehouse says.
     allow_backorder: Option<bool>,
+    /// How many there should be after ordering more, more than `low_threshold`; omitted: just enough not to be low.
+    #[schema(minimum = 1)]
+    reorder_to: Option<i64>,
+    /// Sell only goods with at least this many days left before they expire; omitted: until their last day.
+    #[schema(minimum = 0, maximum = 3650)]
+    min_days_left: Option<i32>,
+    /// Where it lies in the warehouse, such as `A-03-2`.
+    location: Option<String>,
 }
 
 /// Whose stock to ask for.
@@ -193,12 +219,18 @@ pub(crate) struct ListLotsInput {
 pub(crate) struct ListLedgerInput {
     warehouse_id: Option<Uuid>,
     variant_id: Option<Uuid>,
-    /// `receipt`, `issue`, `adjustment`, `count`, `transfer_out`, `transfer_in`, `hold`, `release`, `sale` or `return`.
+    /// `receipt`, `issue`, `adjustment`, `count`, `transfer_out`, `transfer_in`, `hold`, `release`, `sale`, `return` or `cost`.
     kind: Option<String>,
     /// Exactly this reference, such as the key of an order.
     reference: Option<String>,
     /// Id of a movement, hold, transfer or stock count: the lines it wrote.
     source_id: Option<Uuid>,
+    /// Only lines written at this moment or later.
+    from: Option<Timestamp>,
+    /// Only lines written before this moment.
+    to: Option<Timestamp>,
+    /// Only warehouses of this unit of the organization tree, not of the units below it.
+    org_id: Option<Uuid>,
     /// Maximum number of items to return, 1 to 200. Defaults to 50.
     #[schema(minimum = 1, maximum = 200)]
     limit: Option<u32>,
@@ -212,6 +244,10 @@ pub(crate) fn all(service: &Arc<InventoryService>) -> Vec<Tool> {
     tools.extend(papers::holds(service));
     tools.extend(papers::transfers(service));
     tools.extend(papers::counts(service));
+    tools.extend(buying::suppliers(service));
+    tools.extend(buying::purchases(service));
+    tools.extend(buying::costs(service));
+    tools.extend(serials::all(service));
     tools
 }
 
@@ -334,20 +370,40 @@ fn warehouses(service: &Arc<InventoryService>) -> Vec<Tool> {
 fn stock(service: &Arc<InventoryService>) -> Vec<Tool> {
     let (list, get, settings) = (service.clone(), service.clone(), service.clone());
     let (available, lots, ledger) = (service.clone(), service.clone(), service.clone());
-    let movement = service.clone();
+    let (movement, adjust, reorder) = (service.clone(), service.clone(), service.clone());
     vec![
         Tool::new(
             "list_stock",
             "List stock: for each variant in each warehouse, how many are there, held for orders, expired, on their way and still for sale. \
-             `level: low_stock` or `out_of_stock` gives what to order.",
+             `list_reorder` gives what to order.",
             move |tenant: TenantContext, principal: Principal, input: ListStockInput| {
                 let service = list.clone();
                 async move {
-                    let (house, variant) = (input.warehouse_id, input.variant_id);
-                    let filter = stock_filter(house, variant, input.level, input.org_id)?;
+                    let filter = stock_filter(StockFilter {
+                        org_id: input.org_id,
+                        warehouse_id: input.warehouse_id,
+                        variant_id: input.variant_id,
+                        level: input.level,
+                        location: input.location,
+                    })?;
                     let page = newest_first(input.limit, input.cursor)?;
                     let page = service.list_stock(&tenant, &principal, &filter, &page).await?;
                     Ok::<Page<StockResponse>, Error>(page.map(Into::into))
+                }
+            },
+        )
+        .requires(INVENTORY_READ)
+        .read_only(),
+        Tool::new(
+            "list_reorder",
+            "List the goods that are low or out in a warehouse, with how many to order once what is on its way is counted. Nothing is ordered.",
+            move |tenant: TenantContext, principal: Principal, input: ListReorderInput| {
+                let service = reorder.clone();
+                async move {
+                    let page = newest_first(input.limit, input.cursor)?;
+                    let (org, house) = (input.org_id, input.warehouse_id);
+                    let page = service.list_reorder(&tenant, &principal, org, house, &page);
+                    Ok::<Page<ReorderResponse>, Error>(page.await?.map(Into::into))
                 }
             },
         )
@@ -369,16 +425,23 @@ fn stock(service: &Arc<InventoryService>) -> Vec<Tool> {
         .read_only(),
         Tool::new(
             "set_stock_settings",
-            "Set when a variant is low in a warehouse, and whether it may be sold before it arrives.",
+            "Set how a variant is kept in a warehouse: when it is low, how many to order then, whether it may be sold before it arrives, how many days \
+             it must still keep, and where it lies. What you leave out is cleared.",
             move |tenant: TenantContext, principal: Principal, input: SetStockSettingsInput| {
                 let service = settings.clone();
                 async move {
                     let expected = expected(&input.version)?;
                     let slot = (input.warehouse_id, input.variant_id);
-                    let (low, early) = (input.low_threshold, input.allow_backorder);
-                    let view = service
-                        .set_stock_settings(&tenant, &principal, slot, low, early, expected)
-                        .await?;
+                    let settings = StockSettings {
+                        low_threshold: input.low_threshold,
+                        allow_backorder: input.allow_backorder,
+                        reorder_to: input.reorder_to,
+                        min_days_left: input.min_days_left,
+                        location: input.location,
+                    };
+                    let view =
+                        service.set_stock_settings(&tenant, &principal, slot, settings, expected);
+                    let view = view.await?;
                     Ok::<StockResponse, Error>(view.into())
                 }
             },
@@ -429,11 +492,14 @@ fn stock(service: &Arc<InventoryService>) -> Vec<Tool> {
                 let service = ledger.clone();
                 async move {
                     let filter = entry_filter(EntryFilter {
+                        org_id: input.org_id,
                         warehouse_id: input.warehouse_id,
                         variant_id: input.variant_id,
                         kind: input.kind,
                         reference: input.reference,
                         source_id: input.source_id,
+                        from: input.from,
+                        to: input.to,
                     })?;
                     let page = newest_first(input.limit, input.cursor)?;
                     let page = service.list_entries(&tenant, &principal, &filter, &page).await?;
@@ -445,17 +511,34 @@ fn stock(service: &Arc<InventoryService>) -> Vec<Tool> {
         .read_only(),
         Tool::new(
             "post_movement",
-            "Receive goods (`receipt`), take them out (`issue`) or correct the stock by hand (`adjustment`, signed quantities; needs \
-             `inventory.adjust`). All lines or none. It cannot be changed afterwards, only corrected by another one: be sure of the numbers.",
+            "Receive goods (`receipt`) or take them out (`issue`). All lines or none. It cannot be changed afterwards, only corrected by another one: be \
+             sure of the numbers. Goods of a purchase: `receive_purchase`. A correction (`adjustment`) or `take_held` is refused here: use `adjust_stock`, \
+             which a person approves. Give a `key`, so that the same call twice writes once.",
             move |tenant: TenantContext, principal: Principal, input: PostMovementRequest| {
                 let service = movement.clone();
                 async move {
-                    let row = service.post_movement(&tenant, &principal, input.input()?).await?;
+                    let row =
+                        service.post_movement(&tenant, &principal, input.input()?, false).await?;
                     Ok::<MovementResponse, Error>(row.into())
                 }
             },
         )
         .requires(INVENTORY_WRITE)
         .or_requires(INVENTORY_ADJUST),
+        Tool::new(
+            "adjust_stock",
+            "Correct the stock by hand, with a reason and signed quantities. All lines or none. It cannot be changed afterwards, only corrected by another \
+             one: be sure of the numbers.",
+            move |tenant: TenantContext, principal: Principal, input: AdjustStockRequest| {
+                let service = adjust.clone();
+                async move {
+                    let row =
+                        service.post_movement(&tenant, &principal, input.input()?, true).await?;
+                    Ok::<MovementResponse, Error>(row.into())
+                }
+            },
+        )
+        .requires(INVENTORY_ADJUST)
+        .requires_approval_for_agent(),
     ]
 }

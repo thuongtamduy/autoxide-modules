@@ -14,13 +14,14 @@ use autoxide_kernel::time::Timestamp;
 use modules_common::scope;
 use uuid::Uuid;
 
-use crate::api::{Hold, HoldKey, HoldRequest, Quantity, ReturnRequest, Shortage};
+use crate::api::{Hold, HoldKey, HoldRequest, Piece, Quantity, ReturnRequest, Shortage};
 use crate::book::Who;
 use crate::entity::Reservation;
 use crate::errors::{hold_key_in_use, hold_not_found, not_enough};
 use crate::keys::{Key, REST, freed};
 use crate::permissions::{INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE};
 use crate::provided::{one, with_lines};
+use crate::serials::NamedPieces;
 use crate::service::{InventoryService, UNIT};
 use crate::standing::lines_of;
 
@@ -39,6 +40,14 @@ pub(crate) struct StaffReturn {
     pub key: String,
     pub lines: Vec<Quantity>,
     pub warehouse_id: Option<Uuid>,
+    pub serials: Vec<NamedPieces>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StaffChange {
+    pub lines: Vec<Quantity>,
+    pub warehouse_id: Option<Uuid>,
+    pub split: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -237,6 +246,40 @@ impl InventoryService {
         one(tenant, self.commit_hold(tenant, &Who::of(principal), &key).await?).await
     }
 
+    pub(crate) async fn commit_staff_part(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+        part_key: &str,
+        lines: &[Quantity],
+    ) -> Result<Hold, Error> {
+        let key = self.own_hold(tenant, principal, id).await?;
+        let who = Who::of(principal);
+        one(tenant, self.commit_part(tenant, &who, &key, part_key, lines).await?).await
+    }
+
+    pub(crate) async fn change_staff_hold(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+        input: StaffChange,
+    ) -> Result<Hold, Error> {
+        let key = self.own_hold(tenant, principal, id).await?;
+        let read = tenant.db().read_latest();
+        let row = read.find::<Reservation>().filter(Reservation::ID.eq(id)).one().await?;
+        let row = row.ok_or_else(hold_not_found)?;
+        let named = HoldKey::new(REST, &key.key);
+        let mut request = HoldRequest::new(named, OrgId::from_uuid(row.org_id), &input.lines);
+        request.warehouse_id = input.warehouse_id;
+        request.split = input.split;
+        match self.change_hold(tenant, &Who::of(principal), &key, request).await? {
+            Ok(row) => one(tenant, row).await,
+            Err(missing) => Err(short(&missing)),
+        }
+    }
+
     pub(crate) async fn return_staff_hold(
         &self,
         tenant: &TenantContext,
@@ -255,6 +298,12 @@ impl InventoryService {
         let mut request =
             ReturnRequest::new(input.key.trim(), HoldKey::new(REST, &hold.key), &input.lines);
         request.warehouse_id = input.warehouse_id;
+        let pieces = input.serials.iter().flat_map(|line| {
+            let codes = line.codes.iter();
+            codes.map(|code| Piece { variant_id: line.variant_id, code })
+        });
+        let pieces: Vec<Piece<'_>> = pieces.collect();
+        request.serials = &pieces;
         one(tenant, self.take_back_goods(tenant, &Who::of(principal), &hold, request).await?).await
     }
 }

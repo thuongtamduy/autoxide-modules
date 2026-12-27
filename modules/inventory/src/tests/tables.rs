@@ -50,6 +50,12 @@ async fn fill(app: &TestApp) -> (String, String) {
     let lines = json!({"lines": [{"variant_id": milk, "counted": 9, "lot": {"code": "L1"}}]});
     ok(app, "ada", "PUT", &format!("/counts/{count}/lines"), Some(lines)).await;
     ok(app, "ada", "POST", &format!("/counts/{count}/post"), Some(json!({}))).await;
+    let supplier = json!({"code": "NCC", "name": "Công ty", "org_id": root(app).as_uuid()});
+    let supplier = id(&ok(app, "ada", "POST", "/suppliers", Some(supplier)).await);
+    let order = json!({"key": "po", "warehouse_id": house, "supplier_id": supplier, "lines": [{"variant_id": milk, "quantity": 2, "unit_cost_minor": 9}]});
+    ok(app, "ada", "POST", "/purchases", Some(order)).await;
+    let pieces = json!({"warehouse_id": house, "variant_id": milk, "lot": {"code": "L1"}, "serials": ["SN-1"]});
+    ok(app, "ada", "POST", "/serials", Some(pieces)).await;
     (house, milk)
 }
 
@@ -82,7 +88,7 @@ async fn lui_ve_trong_roi_nang_lai() {
             autoxide_testkit::schema_snapshot_where(app.database(), own).await.unwrap()
         };
         let full = schema().await;
-        assert!(full.tables.len() >= 13, "{full:?}");
+        assert!(full.tables.len() >= 19, "{full:?}");
         while down(&app).await {}
         assert!(schema().await.tables.is_empty());
         up(&app).await;
@@ -131,8 +137,13 @@ async fn nguoi_lam_xuat_va_xoa() {
         let tenant = app.default_tenant();
         let ada = Uuid::from_u128(ADA);
         let data = People.export(&tenant, ada).await.unwrap();
-        for (part, rows) in [("movements", 1), ("transfers", 1), ("stock_counts", 1), ("holds", 1)]
-        {
+        for (part, rows) in [
+            ("movements", 1),
+            ("transfers", 1),
+            ("stock_counts", 1),
+            ("holds", 1),
+            ("purchases", 1),
+        ] {
             assert_eq!(data[part].as_array().unwrap().len(), rows, "{part}: {data}");
         }
         assert!(app.personal_data_modules().unwrap().contains(&"inventory"));

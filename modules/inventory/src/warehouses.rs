@@ -14,7 +14,7 @@ use modules_common::scope;
 use uuid::Uuid;
 
 use crate::entity::{
-    Count, Lot, Stock, Transfer, Warehouse, count_status, serves, transfer_status,
+    Count, Lot, Purchase, Stock, Transfer, Warehouse, count_status, serves, transfer_status,
 };
 use crate::errors::{refuse, text, warehouse_not_found};
 use crate::events::{WarehouseChanged, WarehouseSnapshot};
@@ -343,10 +343,12 @@ impl InventoryService {
             let coming = coming.filter(Transfer::STATUS.eq(transfer_status::IN_TRANSIT.to_owned()));
             let counted = transaction.find::<Count>().filter(Count::WAREHOUSE_ID.eq(id));
             let counted = counted.filter(Count::STATUS.eq(count_status::OPEN.to_owned()));
-            if used || coming.exists().await? || counted.exists().await? {
+            let ordered = transaction.find::<Purchase>().filter(Purchase::WAREHOUSE_ID.eq(id));
+            let ordered = ordered.exists().await?;
+            if used || ordered || coming.exists().await? || counted.exists().await? {
                 return Err(Error::conflict(
                     "inventory.warehouse_in_use",
-                    "This warehouse has a stock ledger, goods on their way to it or an open count, so it cannot be deleted. Turn it off instead.",
+                    "This warehouse has a stock ledger, purchases, goods on their way to it or an open count, so it cannot be deleted. Turn it off instead.",
                 ));
             }
             transaction.delete::<Lot>().filter(Lot::WAREHOUSE_ID.eq(id)).exec().await?;
