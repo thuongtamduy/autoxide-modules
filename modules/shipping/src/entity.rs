@@ -204,6 +204,8 @@ pub(crate) struct Account {
     pub org_id: Uuid,
     pub home: Uuid,
     pub created_at: Timestamp,
+    /// Tài khoản này theo một lượt gộp về đây lúc nào; `None`: của chính khách này, hay gộp từ trước khi có cột.
+    pub joined_at: Option<Timestamp>,
 }
 
 /// Một kiện của một đơn.
@@ -295,6 +297,8 @@ pub(crate) struct Parcel {
     pub closed_at: Option<Timestamp>,
     /// Chữ tự do của kiện đã bỏ (`people.rs`).
     pub cleaned_at: Option<Timestamp>,
+    /// Lần hỏi nhãn gần nhất mà hãng đã trả lời: chỉ bản giữ của đúng lần đó còn đúng (`labels.rs`).
+    pub label_asked_at: Option<Timestamp>,
     pub created_by: Option<Uuid>,
     pub created_by_kind: String,
     pub created_at: Timestamp,

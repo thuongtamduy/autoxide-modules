@@ -188,38 +188,33 @@ impl ShippingService {
         Ok(order)
     }
 
-    /// Cách giao của kiện: cách được nêu, không thì cách người mua đã chọn. `None`: đơn dùng bảng phí của `orders`.
+    /// Cách giao của kiện: cách được nêu, không thì cách người mua đã chọn. `None`: đơn dùng bảng phí của `orders`. Kèm: gói của khách không còn bộ nối của hãng đó, nên chỉ được trả kiện đã có, không được lập kiện mới.
     async fn service_for(
         &self,
         tenant: &TenantContext,
         order: &OrderInfo,
         asked: Option<Uuid>,
-    ) -> Result<Option<Service>, Error> {
+    ) -> Result<(Option<Service>, bool), Error> {
         let read = tenant.db().read_latest();
         if let Some(id) = asked {
             // Người gói hàng đổi được sang cách khác, miễn là cửa hàng này đang dùng nó.
             let all = offered(&read, tenant, order.org_id).await?;
             let service = all.into_iter().find(|one| one.id == id).ok_or_else(service_not_found)?;
-            // Gói của khách không còn bộ nối thì không chọn mới hãng đó được. Cách người mua đã chọn (và đã trả phí) thì vẫn gửi được, ở dưới.
-            if let Some(name) = &service.carrier
-                && chosen(order.shipping_code.as_deref()) != Some(id)
-                && self.carriers.offered_one(tenant, name).await?.is_none()
-            {
-                // Đơn đã có kiện: đây là gọi lại lệnh cũ, không phải chọn mới. `create_parcel` trả kiện đó, hay nói là đã có kiện khác.
-                let find = read.find::<Parcel>().filter(Parcel::ORDER_ID.eq(order.id));
-                let find = find.filter(Parcel::STATUS.ne(Status::Cancelled.as_str().to_owned()));
-                if find.count().await? == 0 {
-                    return Err(carrier_unknown());
+            // Gói của khách không còn bộ nối thì không chọn mới hãng đó được. Cách người mua đã chọn (và đã trả phí) thì vẫn gửi được.
+            let gone = match &service.carrier {
+                Some(name) if chosen(order.shipping_code.as_deref()) != Some(id) => {
+                    self.carriers.offered_one(tenant, name).await?.is_none()
                 }
-            }
-            return Ok(Some(service));
+                _ => false,
+            };
+            return Ok((Some(service), gone));
         }
-        let Some(id) = chosen(order.shipping_code.as_deref()) else { return Ok(None) };
+        let Some(id) = chosen(order.shipping_code.as_deref()) else { return Ok((None, false)) };
         let chain = scope::chain(&read, tenant, order.org_id).await?;
         let find = read.find::<Service>().filter(Service::ID.eq(id));
         // Đã xoá, hay ở lại với khách cũ khi tách: người mua đã chọn (và trả phí cho) một cách không còn nữa, nên người gói phải chọn thay, không tự đoán.
         let kept = find.filter(Service::ORG_ID.is_in(chain)).one().await?;
-        kept.map(Some).ok_or_else(|| {
+        kept.map(|kept| (Some(kept), false)).ok_or_else(|| {
             Error::conflict(
                 "shipping.service_gone",
                 "The way to deliver the buyer chose is not here any more. Say with `service_id` how to send this order.",
@@ -256,7 +251,7 @@ impl ShippingService {
                 "This order has no goods to send.",
             ));
         }
-        let service = self.service_for(tenant, order, input.service_id).await?;
+        let (service, carrier_gone) = self.service_for(tenant, order, input.service_id).await?;
         let kind = match &service {
             Some(service) => service.kind.clone(),
             None if order.pickup => kind::PICKUP.to_owned(),
@@ -385,6 +380,7 @@ impl ShippingService {
             delivery_minutes: None,
             closed_at: None,
             cleaned_at: None,
+            label_asked_at: None,
             created_by: who.user_id,
             created_by_kind: who.kind.clone(),
             created_at: now,
@@ -420,6 +416,9 @@ impl ShippingService {
                     && live.service_id == parcel.service_id
                     && (input.tracking_code.is_none() || live.tracking_key == parcel.tracking_key);
                 return if same { Ok(live.id) } else { Err(parcel_exists(live)) };
+            }
+            if carrier_gone {
+                return Err(carrier_unknown());
             }
             let position = known.iter().map(|one| one.position).max().unwrap_or(0) + 1;
             code_free(&transaction, parcel).await?;

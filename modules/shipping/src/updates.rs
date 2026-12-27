@@ -104,7 +104,8 @@ pub(crate) struct UpdateFilter {
 }
 
 impl ShippingService {
-    /// Các kiện ở khách `tenant` mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` nói tới bằng mã này: mỗi tài khoản một kiện, kiện còn đi trước kiện đã xong.
+    /// Các kiện ở khách `tenant` mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` có thể đang nói tới bằng mã này. Mã hãng trả: mỗi tài khoản một kiện, kiện còn đi trước kiện đã xong, vì hãng chỉ cấp lại một
+    /// mã khi nó đã xong. Mã người gõ thì không ai bảo đảm: mọi kiện đang mang nó, trừ kiện đã xong từ lâu.
     pub(crate) async fn parcels_booked(
         &self,
         tenant: &TenantContext,
@@ -125,11 +126,18 @@ impl ShippingService {
             let gone = wanted == Wanted::Gone;
             rows.retain(|row| (status_of(row) == Status::Cancelled) == gone);
         }
-        let of = |home: &Uuid| {
-            let mine = rows.iter().filter(|row| row.booked_in == Some(*home));
-            mine.max_by_key(|row| (!is_over(row), row.id)).cloned()
-        };
-        Ok(homes.iter().filter_map(of).collect())
+        rows.sort_by_key(|row| std::cmp::Reverse((!is_over(row), row.id)));
+        if wanted == Wanted::Given {
+            let of = |home: &Uuid| rows.iter().find(|row| row.booked_in == Some(*home)).cloned();
+            return Ok(homes.iter().filter_map(of).collect());
+        }
+        let old = Timestamp::now() - Duration::from_days(UPDATE_DAYS);
+        let mut first = true;
+        rows.retain(|row| {
+            // Không còn kiện nào khác thì hãng nói về kiện xong gần nhất, dù đã lâu.
+            std::mem::take(&mut first) || !is_over(row) || row.closed_at.is_none_or(|at| at > old)
+        });
+        Ok(rows)
     }
 
     /// Các dòng của chính tin này mà khách `tenant` đã bắt tay làm cho kiện của họ, và dòng nào còn dở (máy chủ dừng giữa chừng).
@@ -257,7 +265,7 @@ impl ShippingService {
         let voice = Voice { carrier: &row.source, homes };
         let said = &said_again(&row);
         let handed = row.problem.as_deref() == Some(HANDED_OVER);
-        let (days, why) = match self.spread(voice, said, handed).await? {
+        let (days, why) = match self.spread(tenant, voice, said, handed).await? {
             // Kiện là của chính dòng này thì nó tự đóng khi làm được.
             Spread::Done(done) if done == id => return Ok(()),
             // Sang dòng khác (ở khách kia, hay của tài khoản kia) thì dòng này xong.

@@ -208,8 +208,10 @@ pub(crate) struct ParcelUpdateResponse {
     pub happened_at: Timestamp,
     pub reason: Option<String>,
     pub place: Option<String>,
-    /// `null`: it told no amount, or one that cannot be true (then `problem` is `shipping.update_amount_unreadable`).
+    /// `null`: it told no amount, or one that cannot be true (`amount_unreadable`).
     pub collected_minor: Option<i64>,
+    /// The carrier told an amount that cannot be true (below 0, or far too large): ask it what it collected.
+    pub amount_unreadable: bool,
     /// `waiting`, `applied`, `late` (older than what was known: only added to the journey) or `refused` (see `problem`).
     pub state: String,
     pub problem: Option<String>,
@@ -230,6 +232,7 @@ impl From<Update> for ParcelUpdateResponse {
             reason: row.reason,
             place: row.place,
             collected_minor: row.collected_minor.filter(|sum| *sum != NOT_AN_AMOUNT),
+            amount_unreadable: row.collected_minor == Some(NOT_AN_AMOUNT),
             state: row.state,
             problem: row.problem,
             received_at: row.created_at,

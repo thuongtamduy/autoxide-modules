@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::api::{Carrier, CarrierUpdate, MessageCheck};
 use crate::entity::{Account, Parcel};
 use crate::jobs::FollowUpdates;
-use crate::service::ShippingService;
+use crate::service::{ShippingService, micros};
 use crate::text::tracking_key;
 use crate::updates::{Begun, EVENT_MAX, Taken, Voice, Wanted, covers, forgotten, note};
 
@@ -113,6 +113,8 @@ struct Told {
     unfinished: Vec<(TenantContext, Uuid)>,
     /// Khách không trả lời kịp: mỗi khách chỉ được chờ một lần trong cả lượt.
     silent: Vec<TenantId>,
+    /// Tài khoản đã gộp vào khách đang giữ tin này từ lâu ([`LEFT_DAYS`]).
+    settled: Vec<Uuid>,
     heard: Heard,
 }
 
@@ -146,19 +148,21 @@ impl ShippingService {
 
     /// Đưa tin `said` tới kiện của nó, ở bất cứ khách nào đang giữ kiện đặt bằng tài khoản của `voice.homes`. Tin đã có khách bắt tay làm thì thôi.
     ///
-    /// Một tin là tiền của ĐÚNG MỘT đơn, nên chỉ làm khi chắc nó của kiện nào; chưa chắc thì chờ ([`Spread::Waits`]), và người xem thấy nó đang chờ. Hai thứ làm cho không chắc:
+    /// Một tin là tiền của ĐÚNG MỘT đơn, nên chỉ làm khi chắc nó của kiện nào; chưa chắc thì chờ ([`Spread::Waits`]), và người xem thấy nó đang chờ. Ba thứ làm cho không chắc:
     ///
     /// - **Có khách không trả lời** (tạm nghỉ, hỏng): họ có thể đang giữ chính mã đó, hay đã làm chính tin này. Khi đó chỉ kiện có mã DO HÃNG TRẢ mới được nghe tin. Mã người gõ có thể gõ nhầm; tin từng đưa sang khách
     ///   khác (`handed`) hay kể chuyện trước lúc hãng nhận kiện (mã được cấp lại) thì có thể khách im lặng đã ghi tiền của nó rồi.
+    /// - **Người gõ một mã vào kiện của hai đơn**: một trong hai là gõ nhầm.
     /// - **Chữ ký nói thay cho nhiều tài khoản** (sau khi gộp khách): hai tài khoản có thể trùng số ở hãng, mà tin không nói nó của tài khoản nào. Khi đó phải nghe đủ mọi khách, và mọi kiện mang mã này phải thuộc CÙNG một tài khoản.
     pub(crate) async fn spread(
         &self,
+        tenant: &TenantContext,
         voice: Voice<'_>,
         said: &CarrierUpdate,
         handed: bool,
     ) -> Result<Spread, Error> {
         // Mã có thể đã sang kiện khác từ lúc tin được làm, nên hỏi trước khi tìm kiện.
-        let mut told = self.ask_begun(voice, said).await;
+        let mut told = self.ask_begun(tenant, voice, said).await;
         for (tenant, row) in &told.unfinished {
             if let Err(error) = self.work_on(tenant, *row).await {
                 tracing::warn!(code = error.code(), "an update of a parcel is worked on later");
@@ -179,7 +183,7 @@ impl ShippingService {
             if !told.heard.enough(handed) && (several || handed || guess) {
                 return Ok(Spread::Waits);
             }
-            let heard = self.seek(voice, wanted, said, &mut told.silent, &mut found).await?;
+            let heard = self.seek(voice, wanted, said, &mut told, &mut found).await?;
             told.heard = told.heard.and(heard);
         }
         let sure = told.heard.enough(handed);
@@ -197,10 +201,15 @@ impl ShippingService {
             });
         }
         let Some((tenant, parcel)) = found.first() else { return Ok(Spread::Nowhere) };
-        if found.iter().any(|(_, other)| other.booked_in != parcel.booked_in) {
+        let differs = |other: &Parcel| {
+            other.booked_in != parcel.booked_in
+                || (!parcel.code_given && other.order_id != parcel.order_id)
+        };
+        if found.iter().any(|(_, other)| differs(other)) {
             return Ok(Spread::Waits);
         }
-        let known = parcel.asked_at.filter(|_| parcel.code_given).unwrap_or(parcel.created_at);
+        // Mã hãng trả thì kiện mang nó từ lúc biết câu trả lời, có thể rất lâu sau khi lập.
+        let known = if parcel.code_given { parcel.booking_at } else { parcel.created_at };
         if !sure && said.at + CLOCKS_DIFFER < known {
             return Ok(Spread::Waits);
         }
@@ -220,8 +229,18 @@ impl ShippingService {
     }
 
     /// Hỏi mọi khách có thể đang giữ kiện của `voice.homes` xem họ đã bắt tay làm tin này chưa. Mỗi khách có hạn chờ riêng: khách này đứng thì vẫn hỏi khách sau, và câu trả lời nói rõ là chưa đủ.
-    async fn ask_begun(&self, voice: Voice<'_>, said: &CarrierUpdate) -> Told {
+    async fn ask_begun(
+        &self,
+        holder: &TenantContext,
+        voice: Voice<'_>,
+        said: &CarrierUpdate,
+    ) -> Told {
+        let settled = joined_long_ago(holder, voice.homes).await.unwrap_or_else(|error| {
+            tracing::warn!(code = error.code(), "the accounts of a tenant cannot be read");
+            Vec::new()
+        });
         let mut told = Told {
+            settled,
             begun: Vec::new(),
             unfinished: Vec::new(),
             silent: Vec::new(),
@@ -267,19 +286,24 @@ impl ShippingService {
                 None => told.silent.push(tenant.id()),
             }
         }
-        self.heard(&token, link.ensure_complete().is_ok(), &told.silent).await
+        self.heard(home, link.ensure_complete().is_ok(), told).await
     }
 
-    /// Các khách theo `token` đã trả lời đủ chưa. `served`: không khách nào bị bỏ qua vì đang nghỉ; `silent`: những khách không trả lời.
-    async fn heard(&self, token: &str, served: bool, silent: &[TenantId]) -> Result<Heard, Error> {
-        if served && silent.is_empty() {
+    /// Các khách theo dấu tài khoản `home` đã trả lời đủ chưa. `served`: không khách nào bị bỏ qua vì đang nghỉ.
+    async fn heard(&self, home: Uuid, served: bool, told: &Told) -> Result<Heard, Error> {
+        if served && told.silent.is_empty() {
             return Ok(Heard::ALL);
         }
+        // Core bỏ được những nhánh tách từ lâu khỏi CHÍNH khách mà dấu này nêu, không bỏ được những nhánh tách sau khi nó đã gộp. Gộp đã lâu thì mọi thứ của nó tách đi gần đây đều đi từ khách nhận: hỏi theo dấu khách đó là đủ.
+        if told.settled.contains(&home) {
+            return Ok(Heard { every: false, recent: true });
+        }
         let left = Timestamp::now() - Duration::from_days(LEFT_DAYS);
-        let mut link = self.trail(token)?.issued_at(left);
+        let token = home_token(home);
+        let mut link = self.trail(&token)?.issued_at(left);
         let mut recent = true;
         while let Some(tenant) = link.next().await? {
-            recent &= !silent.contains(&tenant.id());
+            recent &= !told.silent.contains(&tenant.id());
         }
         Ok(Heard { every: false, recent: recent && link.ensure_complete().is_ok() })
     }
@@ -290,7 +314,7 @@ impl ShippingService {
         voice: Voice<'_>,
         wanted: Wanted,
         said: &CarrierUpdate,
-        silent: &mut Vec<TenantId>,
+        told: &mut Told,
         found: &mut Vec<(TenantContext, Parcel)>,
     ) -> Result<Heard, Error> {
         let key = &tracking_key(&said.tracking_code);
@@ -304,28 +328,23 @@ impl ShippingService {
                     continue;
                 }
                 asked.push(tenant.id());
-                if silent.contains(&tenant.id()) {
+                if told.silent.contains(&tenant.id()) {
                     continue;
                 }
                 let find = self.parcels_booked(&tenant, voice.carrier, voice.homes, key, wanted);
                 match self.hanging.ask(tenant.id(), find).await {
                     Some(parcels) => {
                         found.extend(parcels.into_iter().map(|parcel| (tenant.clone(), parcel)));
-                        if voice.homes.len() == 1 && !found.is_empty() {
+                        if voice.homes.len() == 1 && wanted == Wanted::Given && !found.is_empty() {
                             return Ok(heard);
                         }
                     }
                     // Khách này hỏng thì cũng như đang tạm nghỉ: vẫn hỏi các khách khác.
-                    None => silent.push(tenant.id()),
+                    None => told.silent.push(tenant.id()),
                 }
             }
-            let served = match link.ensure_complete() {
-                // Đang bảo trì, đang được dời: chốc lát nữa là xong, lượt sau hỏi lại từ đầu.
-                Err(error) if error.kind().status() >= 500 => return Err(error),
-                // Tạm nghỉ thì có thể rất lâu.
-                served => served.is_ok(),
-            };
-            heard = heard.and(self.heard(&token, served, silent).await?);
+            let served = link.ensure_complete().is_ok();
+            heard = heard.and(self.heard(*home, served, told).await?);
         }
         Ok(heard)
     }
@@ -492,6 +511,20 @@ pub(crate) async fn homes_of(tenant: &TenantContext) -> Result<Vec<Uuid>, Error>
     Ok(rows.into_iter().map(|(home,)| home).collect())
 }
 
+/// Những tài khoản trong `homes` đã gộp vào `holder` quá [`LEFT_DAYS`] ngày. Chỉ có nghĩa khi chính `holder` cũng ở trong `homes`: các nhánh tách sau đó được hỏi theo dấu của nó.
+async fn joined_long_ago(holder: &TenantContext, homes: &[Uuid]) -> Result<Vec<Uuid>, Error> {
+    let own = holder.id().as_uuid();
+    if !homes.contains(&own) {
+        return Ok(Vec::new());
+    }
+    let left = Timestamp::now() - Duration::from_days(LEFT_DAYS);
+    let read = holder.db().read_latest();
+    let find = read.find::<Account>().filter(Account::JOINED_AT.lt(Some(left)));
+    let rows = find.select((Account::HOME,)).all().await?;
+    let rows = rows.into_iter().map(|(home,)| home);
+    Ok(rows.filter(|home| *home != own && homes.contains(home)).collect())
+}
+
 /// Ghi rằng khách này có tài khoản ở hãng, trước khi kiện đầu tiên đặt bằng nó: khách này bị gộp thì dòng đó sang khách nhận (`entity::Account`).
 pub(crate) async fn remember_account(
     transaction: &TenantTx,
@@ -512,6 +545,7 @@ pub(crate) async fn remember_account(
         org_id: scope::root(tenant),
         home: own,
         created_at: Timestamp::now(),
+        joined_at: None,
     };
     transaction.insert(row).exec().await.map(drop)
 }
@@ -539,6 +573,7 @@ pub(crate) async fn raise_accounts(tenant: &TenantContext) -> Result<(), Error> 
     let work = move || async move {
         let transaction = tenant.db().begin_write().await?;
         let update = transaction.update::<Account>().set(Account::ORG_ID, root);
+        let update = update.set(Account::JOINED_AT, Some(micros(Timestamp::now())));
         update.filter(Account::ORG_ID.ne(root)).exec().await?;
         transaction.commit().await
     };

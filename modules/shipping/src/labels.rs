@@ -8,6 +8,7 @@
 
 use autoxide_files::api::{Attachments, FileInfo, NewFile, RecordFiles, RecordKey};
 use autoxide_kernel::access::Principal;
+use autoxide_kernel::db::Cond;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::pagination::{Order, PageRequest};
@@ -23,7 +24,7 @@ use crate::bookings::{by_hand, reference, within};
 use crate::entity::{Parcel, booking};
 use crate::errors::{carrier_silent, is_refusal, parcel_not_found};
 use crate::permissions::SHIPPING_LABELS;
-use crate::service::{ShippingService, UNIT};
+use crate::service::{ShippingService, UNIT, micros};
 use crate::steps::status_of;
 
 /// Đủ để in lại trong lúc hàng còn ở cửa hàng; sau đó hỏi hãng.
@@ -56,6 +57,11 @@ fn booking_name(parcel: &Parcel) -> String {
     format!("label-{name}")
 }
 
+/// Phần đầu tên file của câu trả lời cho lệnh hỏi lúc `asked`.
+fn asked_name(name: &str, asked: Timestamp) -> String {
+    format!("{name}-{:016x}-", asked.as_unix_micros())
+}
+
 /// Hàng còn ở cửa hàng, và hãng cầm đúng địa chỉ, số tiền của đơn. Đang lệch thì người làm có thể vừa sửa ở trang của hãng mà chưa báo ở đây.
 fn steady(parcel: &Parcel) -> bool {
     matches!(status_of(parcel), Status::Waiting | Status::Ready)
@@ -77,17 +83,16 @@ impl LabelFiles {
         parcel: &Parcel,
     ) -> Result<Option<CarrierLabel>, Error> {
         let Some(attached) = &self.attached else { return Ok(None) };
+        let Some(asked) = parcel.label_asked_at else { return Ok(None) };
         let record = RecordKey::new("shipping.parcel", parcel.id)?;
         let page = attached.list(tenant, &record, &PageRequest::first(100, Order::Desc)).await?;
         let (name, old) = (booking_name(parcel), Timestamp::now() - KEEP);
+        let name = asked_name(&name, asked);
         let ours = |file: &FileInfo| {
             // Job xoá file hết hạn mỗi giờ một lần: quá hạn mà chưa xoá thì cũng coi như không còn.
             file.name.starts_with(&name) && file.created_at > old
         };
-        // Trong tên, lúc hỏi đứng ngay sau phần đầu và luôn đủ 16 chữ số, nên tên lớn nhất là lần hỏi mới nhất.
-        let all = page.data.into_iter().filter(ours);
-        let newest = all.max_by(|one, two| (&one.name, one.id).cmp(&(&two.name, two.id)));
-        let Some(newest) = newest else { return Ok(None) };
+        let Some(newest) = page.data.into_iter().find(ours) else { return Ok(None) };
         let Some((content_type, _)) = kind_of(&newest.content_type) else { return Ok(None) };
         let opened = attached.open(tenant, &record, newest.id).await?;
         let mut content = Vec::new();
@@ -111,7 +116,7 @@ impl LabelFiles {
         let name = booking_name(parcel);
         let mut content = hex(&hmac_sha256(name.as_bytes(), &label.content));
         content.truncate(16);
-        let key = format!("{name}-{:016x}-{content}", asked.as_unix_micros());
+        let key = format!("{}{content}", asked_name(&name, asked));
         let file = format!("{key}.{ending}");
         let file = NewFile::new(key, file, label.content_type, label.content.clone());
         let file = file.delete_after(Timestamp::now() + KEEP);
@@ -174,6 +179,19 @@ impl ShippingService {
         let Some((_, ending)) = kind_of(label.content_type) else {
             return Err(Error::internal("a carrier answered a label of an unknown type"));
         };
+        // Từ đây mọi bản giữ của lệnh hỏi trước đều cũ, kể cả khi bản này không giữ được. Lệnh hỏi trước mà hãng trả lời sau thì không lùi mốc này.
+        let asked = micros(asked);
+        let id = parcel.id;
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let update = transaction.update::<Parcel>();
+            let update = update.set(Parcel::LABEL_ASKED_AT, Some(asked));
+            let older = Parcel::LABEL_ASKED_AT.lt(Some(asked));
+            let older = Cond::any().with(Parcel::LABEL_ASKED_AT.is_null()).with(older);
+            update.filter(Parcel::ID.eq(id)).filter(older).exec().await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await?;
         if !steady(parcel) {
             return Ok(label);
         }
