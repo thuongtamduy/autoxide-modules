@@ -10,12 +10,11 @@ use autoxide_address::api::AdministrativeUnits;
 use autoxide_address::api::testing::FakeAdministrativeUnits;
 use autoxide_auth::api::{Accounts, NewAccount};
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::db::AllTenants;
 use autoxide_kernel::tenancy::{TenantContext, root_of};
 use autoxide_kernel::time::Duration;
 use autoxide_kernel::unstable::db::SqlQueries as _;
 use autoxide_testkit::http::Method;
-use autoxide_testkit::{ColumnSnapshot, TestApp, TestDatabase};
+use autoxide_testkit::{TestApp, TestDatabase};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -112,69 +111,272 @@ async fn works(app: &TestApp, who: &str, org: Uuid) {
     call(app, who, "POST", "/promotions/programs", program).await;
 }
 
-/// Một bảng và các cột có thể mang ID người của nó; `true`: ID nằm trong một đoạn chữ.
-type Table = (String, Vec<(String, bool)>);
+/// Thêm: bài sửa rồi hẹn đăng, bản tin, thùng rác, chuyển kho, kiểm kê; và chính `who` là người mua, có giỏ, đơn, trả hàng, tiền thu hộ, mã giảm giá, lệnh ẩn theo luật.
+async fn more(app: &TestApp, who: &str, org: Uuid) {
+    let post = call(
+        app,
+        who,
+        "POST",
+        "/content/entries",
+        json!({"kind": "post", "locale": "vi", "title": "Hai"}),
+    )
+    .await;
+    let post = id(&post);
+    call(app, who, "PATCH", &format!("/content/entries/{post}"), json!({"title": "Hai sửa"})).await;
+    call(app, who, "POST", &format!("/content/entries/{post}/request-review"), json!({})).await;
+    call(
+        app,
+        who,
+        "POST",
+        &format!("/content/entries/{post}/schedules"),
+        json!({"action": "publish", "run_at": app.clock().now() + Duration::from_days(60)}),
+    )
+    .await;
+    let up = call(
+        app,
+        who,
+        "POST",
+        "/content/entries",
+        json!({"kind": "post", "locale": "vi", "title": "Đăng"}),
+    )
+    .await;
+    let up = id(&up);
+    call(app, who, "POST", &format!("/content/entries/{up}/publish"), json!({})).await;
+    call(app, who, "POST", "/content/authors", json!({"name": format!("Tác giả {who}")})).await;
+    let list = json!({"key": format!("l-{who}"), "name": "Tin", "locale": "vi", "public": true, "consent_text": "Tôi đồng ý nhận tin."});
+    let list = call(app, who, "POST", "/engage/newsletter/lists", list).await;
+    call(
+        app,
+        who,
+        "POST",
+        "/engage/newsletter/blocked",
+        json!({"email": format!("chan-{who}@example.com")}),
+    )
+    .await;
+    call(
+        app,
+        who,
+        "POST",
+        "/engage/newsletter/campaigns",
+        json!({"list_id": list["id"], "subject": "Tin", "body_text": "Chào"}),
+    )
+    .await;
 
-/// Bảng nghiệp vụ nào còn giữ `user` ở một cột ID người, đọc thẳng lược đồ: không tin danh sách module tự nêu. Trả `bảng.cột`.
-async fn traces(everyone: &AllTenants<'_>, schema: &[Table], user: Uuid) -> Vec<String> {
+    let goods = json!({"kind": "physical", "org_id": org, "tax_category": "vat.standard_reducible",
+        "translations": [{"locale": "vi", "name": "Bỏ đi", "unit": "cái"}],
+        "variants": [{"sku": format!("BO-{who}"), "price": {"amount_minor": 100_000}, "weight_grams": 500}]});
+    let trashed = id(&call(app, who, "POST", "/catalog/products", goods.clone()).await);
+    call(app, who, "DELETE", &format!("/catalog/products/{trashed}"), Value::Null).await;
+    let mut other = goods;
+    other["variants"][0]["sku"] = json!(format!("CON-{who}"));
+    let other = call(app, who, "POST", "/catalog/products", other).await;
+    let (product, variant) = (id(&other), id(&other["variants"][0]));
+    call(app, who, "POST", &format!("/catalog/products/{product}/put-on-sale"), Value::Null).await;
+    let house = async |code: &str| {
+        let body =
+            json!({"code": format!("{code}{}", who.to_uppercase()), "name": "Kho", "org_id": org});
+        id(&call(app, who, "POST", "/inventory/warehouses", body).await)
+    };
+    let (from, to) = (house("F").await, house("T").await);
+    let lines = json!([{"variant_id": variant, "quantity": 5}]);
+    call(
+        app,
+        who,
+        "POST",
+        "/inventory/movements",
+        json!({"warehouse_id": from, "kind": "receipt", "reason": "purchase", "lines": lines}),
+    )
+    .await;
+    let one = json!([{"variant_id": variant, "quantity": 1}]);
+    call(
+        app,
+        who,
+        "POST",
+        "/inventory/holds",
+        json!({"key": format!("h-{who}"), "org_id": org, "lines": one}),
+    )
+    .await;
+    let sent = call(
+        app,
+        who,
+        "POST",
+        "/inventory/transfers",
+        json!({"from_warehouse_id": from, "to_warehouse_id": to, "lines": one}),
+    )
+    .await;
+    call(app, who, "POST", &format!("/inventory/transfers/{}/cancel", id(&sent)), json!({})).await;
+    let count =
+        id(&call(app, who, "POST", "/inventory/counts", json!({"warehouse_id": from})).await);
+    call(
+        app,
+        who,
+        "PUT",
+        &format!("/inventory/counts/{count}/lines"),
+        json!({"lines": [{"variant_id": variant, "counted": 4}]}),
+    )
+    .await;
+    call(app, who, "POST", &format!("/inventory/counts/{count}/post"), json!({})).await;
+
+    // Chính người này là người mua: hồ sơ, địa chỉ, giỏ, đơn, trả hàng.
+    call(app, who, "PATCH", "/customers/me", json!({"name": "Ada", "phone": "0912345679"})).await;
+    let service = call(app, who, "GET", "/shipping/services", Value::Null).await;
+    let service = format!("shipping:{}", id(&service[0]));
+    let address = json!({"province_code": "01", "commune_code": "00004", "line": "1"});
+    let line = json!({"variant_id": variant, "quantity": 1});
+    for (at, code) in ["placed", "cancelled"].into_iter().enumerate() {
+        call(app, who, "POST", "/orders/cart/lines", line.clone()).await;
+        let quote = call(app, who, "POST", "/orders/checkout/quote", json!({"shipping_method": service, "address": address, "discount_codes": [format!("SAI{at}")]})).await;
+        let order = json!({"checkout_key": format!("{who}-{code}"), "expected_total_minor": quote["total_minor"], "name": "Ada", "phone": "0912345678",
+            "email": "ada@example.com", "address": address, "shipping_method": service, "payment_method": "cod"});
+        let order = id(&call(app, who, "POST", "/orders/checkout", order).await["order"]);
+        if code == "cancelled" {
+            call(
+                app,
+                who,
+                "POST",
+                &format!("/orders/me/{order}/cancel"),
+                json!({"reason": "changed_mind"}),
+            )
+            .await;
+            continue;
+        }
+        call(
+            app,
+            who,
+            "POST",
+            &format!("/orders/{order}/payments"),
+            json!({"key": "p", "method": "cod", "amount_minor": 1_000}),
+        )
+        .await;
+        call(app, who, "POST", &format!("/orders/{order}/confirm"), Value::Null).await;
+        let parcel =
+            id(&call(app, who, "POST", "/shipping/parcels", json!({"order_id": order})).await);
+        for status in ["picked_up", "delivered"] {
+            call(
+                app,
+                who,
+                "POST",
+                &format!("/shipping/parcels/{parcel}/status"),
+                if status == "delivered" {
+                    json!({"status": status, "collected_minor": 1_000})
+                } else {
+                    json!({"status": status})
+                },
+            )
+            .await;
+        }
+        let cash = call(app, who, "GET", "/shipping/collections", Value::Null).await;
+        let cash = id(&cash[0]);
+        call(
+            app,
+            who,
+            "POST",
+            &format!("/shipping/collections/{cash}/record"),
+            json!({"collected_minor": 1_000}),
+        )
+        .await;
+        call(
+            app,
+            who,
+            "POST",
+            &format!("/shipping/collections/{cash}/check"),
+            json!({"note": "ổn"}),
+        )
+        .await;
+        let seen = call(app, who, "GET", &format!("/orders/{order}"), Value::Null).await;
+        let part = &seen["lines"][0]["parts"][0]["id"];
+        let ask = json!({"order_id": order, "key": "r", "reason": "damaged", "lines": [{"part_id": part, "quantity": 1}]});
+        let ask = id(&call(app, who, "POST", "/orders/returns", ask).await);
+        call(app, who, "POST", &format!("/orders/returns/{ask}/approve"), json!({})).await;
+    }
+    call(app, who, "POST", "/orders/cart/lines", line).await;
+
+    let program = json!({"org_id": org, "program": {"name": "Mã", "title": "Mã", "trigger": "code",
+        "benefit": {"kind": "percent", "percent": "10"}, "starts_at": "2099-01-01T00:00:00Z", "ends_at": "2099-01-02T00:00:00Z"}});
+    let program = id(&call(app, who, "POST", "/promotions/programs", program).await);
+    call(
+        app,
+        who,
+        "POST",
+        "/promotions/codes",
+        json!({"program_id": program, "code": format!("MA{}", who.to_uppercase()), "terms": {}}),
+    )
+    .await;
+    let law = json!({"source": "complaint", "reason": "intellectual_property", "basis": "x"});
+    call(app, who, "POST", &format!("/catalog/products/{product}/restrictions"), law.clone()).await;
+    call(app, who, "POST", &format!("/content/entries/{up}/restrictions"), law).await;
+    call(
+        app,
+        who,
+        "POST",
+        "/promotions/code-batches",
+        json!({"program_id": program, "key": "k", "quantity": 1}),
+    )
+    .await;
+}
+
+/// `bảng.cột` của MỌI cột còn chứa `user`, dạng ID hay chữ.
+async fn everywhere(tenant: &TenantContext, user: Uuid) -> Vec<String> {
+    let ours = |name: &str| {
+        [
+            "catalog_",
+            "content_",
+            "customers_",
+            "engage_",
+            "inventory_",
+            "menus_",
+            "orders_",
+            "promotions_",
+            "shipping_",
+            "moderation_",
+        ]
+        .iter()
+        .any(|own| name.starts_with(own))
+            && !["_events", "_event_deliveries", "_jobs", "_migrations"]
+                .iter()
+                .any(|end| name.ends_with(end))
+    };
+    let snapshot = autoxide_testkit::schema_snapshot_where(tenant.database(), ours).await.unwrap();
+    let everyone = autoxide_testkit::all_tenants(tenant.database());
     let mut found = Vec::new();
-    for (table, columns) in schema {
-        for (column, text) in columns {
-            // `engage` giữ ID vài ngày trong một dấu "đã quên", để bình luận đang gửi dở lúc xoá không sống lại.
-            let marked = table == "engage_comment_account";
-            let unless = if marked { " AND forgotten_at IS NULL" } else { "" };
-            let count = format!("SELECT count(*) AS total FROM {table} WHERE {column}");
+    for table in snapshot.tables {
+        for column in &table.columns {
             let read = everyone.read_latest();
-            // Người đặt lịch gửi bản tin nằm trong một bản chép quyền (chữ JSON), không phải trong cột kiểu ID.
-            let rows = if *text {
-                read.sql(&format!("{count} LIKE :user"))
-                    .bind("user", format!("%{user}%"))
-                    .all()
-                    .await
+            let (table, name) = (&table.name, &column.name);
+            let rows: Vec<(i64,)> = if column.kind.contains("uuid") {
+                read.sql(&format!("SELECT count(*) AS total FROM {table} WHERE {name} = :user")).bind("user", user).all().await
             } else {
-                read.sql(&format!("{count} = :user{unless}")).bind("user", user).all().await
-            };
-            let rows: Vec<(i64,)> = rows.unwrap();
+                read.sql(&format!("SELECT count(*) AS total FROM {table} WHERE lower(CAST({name} AS TEXT)) LIKE :one OR lower(CAST({name} AS TEXT)) LIKE :two"))
+                    .bind("one", format!("%{user}%")).bind("two", format!("%{}%", user.simple())).all().await
+            }
+            .unwrap_or_else(|error| panic!("{table}.{name}: {error}"));
             if rows[0].0 > 0 {
-                found.push(format!("{table}.{column}"));
+                found.push(format!("{table}.{name} ({})", rows[0].0));
             }
         }
     }
     found
 }
 
-/// Mọi cột có thể mang ID người trong bảng của các module nghiệp vụ. Bảng event, job là sổ của core, có hạn riêng.
-async fn person_columns(tenant: &TenantContext) -> Vec<Table> {
-    const OURS: [&str; 9] = [
-        "catalog_",
-        "content_",
-        "customers_",
-        "engage_",
-        "inventory_",
-        "menus_",
-        "orders_",
-        "promotions_",
-        "shipping_",
-    ];
-    let ours = |name: &str| {
-        OURS.iter().any(|own| name.starts_with(own))
-            && !["_events", "_event_deliveries", "_jobs", "_migrations"]
-                .iter()
-                .any(|end| name.ends_with(end))
-    };
-    let snapshot = autoxide_testkit::schema_snapshot_where(tenant.database(), ours).await.unwrap();
-    let mut found = Vec::new();
-    for table in snapshot.tables {
-        let person = |name: &str| name.ends_with("_by") || name == "user_id" || name == "author_id";
-        // `promised_by` là một ngày.
-        let person =
-            |column: &ColumnSnapshot| person(&column.name) && !column.kind.contains("date");
-        let columns = table.columns.iter().filter(|column| person(column));
-        let text =
-            |kind: &str| !kind.contains("uuid") && (kind.contains("text") || kind.contains("char"));
-        let columns = columns.map(|column| (column.name.clone(), text(&column.kind)));
-        found.push((table.name.clone(), columns.collect()));
-    }
+/// Số lần khách này được báo một tài khoản đã bị xoá.
+async fn told(tenant: &TenantContext) -> i64 {
+    let everyone = autoxide_testkit::all_tenants(tenant.database());
+    let read = everyone.read_latest();
+    let rows: Vec<(i64,)> = read
+        .sql("SELECT count(*) AS total FROM auth_events WHERE name = :name")
+        .bind("name", "auth.user_deleted".to_owned())
+        .all()
+        .await
+        .unwrap();
+    rows[0].0
+}
+
+/// Các chỗ còn chứa `user`, trừ hai thứ cố ý giữ: dấu "đã quên" 30 ngày của `engage` (để bình luận đang gửi dở lúc xoá không sống lại), và người ký lệnh ẩn theo luật.
+async fn traces(tenant: &TenantContext, user: Uuid) -> Vec<String> {
+    let mut found = everywhere(tenant, user).await;
+    found.retain(|place| {
+        !place.starts_with("engage_comment_account.") && !place.contains("_restriction.")
+    });
     found
 }
 
@@ -187,13 +389,19 @@ async fn check(test: &TestDatabase, apart: bool) {
         let account = NewAccount::new(format!("{name}@example.com"), name);
         let user = accounts.create(&parent, account).await.unwrap().id;
         app.users().set(name, Principal::with_all_permissions(user).in_tenant(child.id()));
-        works(&app, name, root_of(child.id()).as_uuid()).await;
+        let org = root_of(child.id()).as_uuid();
+        works(&app, name, org).await;
+        more(&app, name, org).await;
         users.push(user);
     }
     let [leaves, stays] = users.try_into().unwrap();
-    let everyone = autoxide_testkit::all_tenants(child.database());
-    let schema = person_columns(&child).await;
-    let before = traces(&everyone, &schema, leaves).await;
+
+    // Tài khoản còn thì không ai bị dọn, và chỉ có hai người được nêu: không ID hồ sơ khách, không ID nào khác.
+    two_days_later(&app).await;
+    let mut both = vec![leaves, stays];
+    both.sort_unstable();
+    assert_eq!(app.people_with_data(&child).await.unwrap(), both);
+    let before = traces(&child, leaves).await;
     for module in [
         "catalog_",
         "content_",
@@ -206,17 +414,19 @@ async fn check(test: &TestDatabase, apart: bool) {
     ] {
         assert!(before.iter().any(|place| place.starts_with(module)), "{module}: {before:?}");
     }
-    let same = traces(&everyone, &schema, stays).await;
 
-    // Tài khoản còn thì không ai bị dọn.
-    two_days_later(&app).await;
-    assert_eq!(traces(&everyone, &schema, leaves).await, before);
     call(&app, "owner", "DELETE", &format!("/auth/users/{leaves}"), Value::Null).await;
     two_days_later(&app).await;
-    let people = app.people_with_data(&child).await.unwrap();
-    assert!(!people.contains(&leaves) && people.contains(&stays), "{people:?}");
-    assert_eq!(traces(&everyone, &schema, leaves).await, Vec::<String>::new());
-    assert_eq!(traces(&everyone, &schema, stays).await, same, "người còn tài khoản không mất gì");
+    assert_eq!(app.people_with_data(&child).await.unwrap(), [stays]);
+    assert_eq!(traces(&child, leaves).await, Vec::<String>::new());
+    // Ai còn được nêu sau khi đã dọn thì mỗi đêm lại bị báo xoá một lần nữa.
+    let (once, same) = (told(&child).await, traces(&child, stays).await);
+    for _ in 0..2 {
+        two_days_later(&app).await;
+    }
+    assert_eq!(told(&child).await, once, "báo lại người đã dọn");
+    assert_eq!(traces(&child, stays).await, same, "người còn tài khoản không mất gì");
+    assert!(same.len() >= 20, "{same:?}");
 }
 
 #[tokio::test]

@@ -22,8 +22,8 @@ git -C "$work/core" checkout -q FETCH_HEAD
 cp "$work/core/Cargo.lock" Cargo.lock
 cp "$work/core/CHANGELOG.md" "$work/CHANGELOG.md"
 
-lines() { grep -cE "^autoxide(-[a-z]+)? = $1" Cargo.toml || true; }
-sed -i -E "s#^(autoxide(-[a-z]+)? = \{ git = \"https://github.com/thuongtamduy/autoxide\", )(tag|rev) = \"[^\"]+\" \}#\1${key} = \"${new}\" }#" Cargo.toml
+lines() { grep -cE "^autoxide(-[a-z]+)* = $1" Cargo.toml || true; }
+sed -i -E "s#^(autoxide(-[a-z]+)* = \{ git = \"https://github.com/thuongtamduy/autoxide\", )(tag|rev) = \"[^\"]+\" \}#\1${key} = \"${new}\" }#" Cargo.toml
 [ "$(lines ".*${key} = \"${new}\"")" = "$(lines "")" ] \
   || { echo "error: còn dòng autoxide* trong Cargo.toml chưa đổi được" >&2; exit 1; }
 

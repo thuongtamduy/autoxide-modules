@@ -31,6 +31,7 @@ mod money;
 mod moves;
 mod notices;
 mod overview;
+mod plan_flips;
 mod privacy;
 mod programs;
 mod races;
