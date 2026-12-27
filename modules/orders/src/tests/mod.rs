@@ -21,6 +21,7 @@ mod other_tenants;
 mod other_units;
 mod overview;
 mod plugs;
+mod points;
 mod privacy;
 mod races;
 mod random;

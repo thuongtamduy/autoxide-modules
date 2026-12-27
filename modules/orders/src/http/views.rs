@@ -216,7 +216,7 @@ fn amounts(view: &OrderView) -> Result<OrderAmountsResponse, Error> {
 /// A discount and what it took off.
 #[derive(Debug, Clone, Serialize, Deserialize, Schema)]
 pub(crate) struct OrderDiscountResponse {
-    /// `manual` (given by staff) or `offer` (a promotion).
+    /// `manual` (given by staff), `offer` (a promotion) or `points` (of the loyalty programme).
     source: String,
     /// What the buyer typed. Only the buyer sees it: a cancelled order gives the code back, and then anyone who knows it can use it.
     code: Option<String>,
@@ -228,6 +228,8 @@ pub(crate) struct OrderDiscountResponse {
     on_shipping: bool,
     /// How it was worked out when the order was placed.
     explanation: Option<String>,
+    /// Points used, for `points`.
+    points: Option<i64>,
 }
 
 impl From<&OrderDiscount> for OrderDiscountResponse {
@@ -240,6 +242,7 @@ impl From<&OrderDiscount> for OrderDiscountResponse {
             amount_minor: row.amount_minor,
             on_shipping: row.on_shipping,
             explanation: row.explanation.clone(),
+            points: row.points,
         }
     }
 }

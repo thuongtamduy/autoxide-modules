@@ -125,7 +125,7 @@ pub(crate) struct ProgramRequest {
     /// `buy_get`: what is reduced, when it is not the goods bought. The buyer puts it in the cart.
     #[schema(inline)]
     gifts: Option<Vec<TargetRequest>>,
-    /// Only for customers of these groups; omitted or empty: for everybody.
+    /// Only for customers of these groups, or of these tiers of the loyalty programme (`tiers[].tier_id` of `GET /customers/loyalty/versions`); omitted or empty: for everybody.
     group_ids: Option<Vec<Uuid>>,
     /// `true`: only for the first order of a buyer, who has to be signed in. Default `false`.
     first_order: Option<bool>,

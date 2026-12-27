@@ -16,7 +16,7 @@ use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::time::{Duration, Timestamp};
 use catalog::api::Catalog;
 use content::api::Content;
-use customers::api::Customers;
+use customers::api::{Customers, Loyalty};
 use inventory::api::Inventory;
 use modules_common::{caller, scope};
 use uuid::Uuid;
@@ -33,6 +33,8 @@ pub(crate) struct OrderService {
     pub(crate) catalog: Arc<dyn Catalog>,
     pub(crate) content: Arc<dyn Content>,
     pub(crate) customers: Arc<dyn Customers>,
+    /// Điểm thưởng và hạng, cũng của module `customers`.
+    pub(crate) loyalty: Arc<dyn Loyalty>,
     pub(crate) inventory: Arc<dyn Inventory>,
     pub(crate) addresses: Arc<dyn AdministrativeUnits>,
     pub(crate) outbox: Outbox,

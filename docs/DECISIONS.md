@@ -60,7 +60,7 @@ Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. B�
 - Thứ tìm được có một cột khoá tìm (`search_text`, `search_key` hay `search_folded`) (`word_key` của core) ghi cùng câu với tên, và chỉ mục chữ (`create_text_index`): gõ không dấu, đầu từ, khác thứ tự đều ra, như nhau trên hai database.
 - Mỗi số một câu đếm trên index: core cho mọi nguồn của một lần hỏi chung 300 ms.
 - `screen` là khoá màn của trang quản trị. Module không khai menu điều hướng (giao diện là repo riêng), nên giao diện phải có các màn: `menus.menus`; `engage.forms`, `engage.form_submissions`, `engage.comments`,
-  `engage.newsletter_lists`, `engage.newsletter_campaigns`, `engage.newsletter_subscribers`; `moderation.items`; `customers.customers`; `inventory.warehouses`, `inventory.stock`, `inventory.lots`; `orders.orders`; `promotions.programs`; `shipping.parcels`.
+  `engage.newsletter_lists`, `engage.newsletter_campaigns`, `engage.newsletter_subscribers`; `moderation.items`; `customers.customers`, `customers.members`; `inventory.warehouses`, `inventory.stock`, `inventory.lots`; `orders.orders`; `promotions.programs`; `shipping.parcels`.
 
 **Thông báo dựng sẵn của core (từ 0.7.0) không trùng với module** (đối chiếu 25/12/2026): lượt nhập / xuất qua khung của core đã có `notifications.import_finished`, `notifications.export_finished` (và `_failed`) gửi người bấm, nên `catalog` và
 `moderation` không tự báo hai việc đó. `engage.campaigns_stopped` giữ dù máy chủ thư hỏng thì core cũng báo (`notifications.mail_server_failing`): tin của core cho người giữ cấu hình, để sửa máy chủ; tin của `engage` cho người gửi bản tin, để gửi tiếp hay huỷ đợt.
@@ -207,6 +207,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 | Đơn của nhánh (`orders`): dòng, tiền, lịch sử, trả hàng, cài đặt và cách giao đặt ở nhánh | Đi theo nút bán, cả lần đặt đang dở. Giỏ ở lại. Cài đặt, cách giao ở nút TRÊN ở lại. Tài khoản người mua không có vai trò ở nhánh thì ở lại (core): đơn của họ mở bằng số và mã |
 | Khuyến mại của nhánh (`promotions`): chương trình cùng mã, lượt đã dùng, công tắc theo nút, lần sinh mã còn dở, cài đặt | Đi. Lần sinh mã làm nốt ở khách mới. Chương trình ở nút TRÊN ở lại cùng mọi lượt đã đếm; đơn của nhánh từng dùng nó giữ khoản giảm đã chép (mục Module `promotions`) |
 | Kiện hàng của nhánh (`shipping`): hành trình, tiền thu hộ, tin của hãng, cách giao, bảng phí, nơi gửi đặt ở nhánh | Đi theo nút bán, cùng đơn của nó. Vùng ở nút TRÊN mà bảng phí của nhánh đang dùng thì chép sang. Cách giao, nơi gửi ở nút trên ở lại. Tài khoản ở hãng (trong bộ nối) ở lại |
+| Điểm, hạng của khách (`customers`) | Theo khách. Quy tắc của chương trình chép sang. Điểm của đơn nằm ở bên kia thì giữ lại, gộp về mới khớp (mục Module `customers`) |
 | Nhóm, nhãn khách ở nút TRÊN | Thứ khách của nhánh đang mang được chép sang, từ đó mỗi bên sửa bản của mình. Bảng giá của nhóm ở nút trên thì ở lại: nhóm mua giá chung tới khi gắn bảng giá khác |
 | Menu, vị trí, trang, bài, chuyển hướng, tiền tố địa chỉ ở nút TRÊN | Ở lại, dù website của nhánh đang hiện nhờ |
 | Tên hiển thị của người bình luận, sổ đồng ý của `privacy`, mọi cài đặt | Ở lại |
@@ -246,7 +247,8 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 8. `catalog`: đặt lại `catalog.*` (tiền tệ bán, tiền tố đã ghi, website), nộp giấy tờ của cơ sở mới (hàng đang bán mà thiếu giấy thì ngừng bán ở lượt kiểm đầu, trong vòng một giờ, trừ khi máy chủ đặt `APP_CATALOG_RULES_GRACE_DAYS`; xem
    `GET /catalog/sale-issues`), thay món ở nút trên trong combo. Danh mục mà cha ở một nhánh KHÁC (nút của nó từng dời chỗ) thì lên cấp một và bị ĐỂ ẨN, vì khách mới không biết cha nó
    có đang ẩn không: xem lại rồi đặt `visible: true`.
-9. `customers`: đặt lại `customers.*` (thu ngày sinh, giới tính), gắn lại bảng giá cho nhóm chép từ nút trên.
+9. `customers`: đặt lại `customers.*` (thu ngày sinh, giới tính, số giấy tờ), gắn lại bảng giá cho nhóm chép từ nút trên và cho hạng. Chương trình khách hàng thường xuyên: soạn bộ quy tắc mới với tên, địa chỉ, điện thoại của doanh nghiệp mới
+   (bản chép còn nêu doanh nghiệp cũ), bắt đầu từ ngày mai.
 10. `orders`, làm NGAY: đặt lại cách bán ở nút gốc mới (hướng dẫn chuyển khoản, các thời hạn, cách làm tròn thuế) và cách giao, vì đơn chuyển khoản đang chờ mất hướng dẫn mà hạn trả tiền vẫn chạy; gia hạn (`/extend`) các đơn đó.
     Đặt lại trang xem đơn `orders.link.guest_order`. Xem danh sách đơn chờ: đơn đặt trong vài phút trước khi tách không có tin báo. Đơn mà kho giữ hàng cho nó ở lại thì báo thiếu trong vòng 15 phút (`stock=short`): nhập hàng rồi
     giữ lại, hay huỷ và hoàn tiền. Hàng của các đơn đã đi mà nay quay về: nhập kho bằng tay nếu kho đã xuất nó, hay một trong các kho đó, ở lại khách cũ. Ở khách cũ: bấm giao thử hay chờ một tuần thì đơn lấy hàng ở kho vừa đi mới hiện thiếu.
@@ -279,7 +281,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 4. Chuyên mục, tác giả, danh mục, thương hiệu, thuộc tính, quy tắc hai bên cùng có (chép từ một lần tách trước) thì giữ bản của khách nhận. Giá trị thuộc tính của sản phẩm thì theo
    sản phẩm.
 5. `promotions`: hai khách cùng có chương trình ở nút gốc thì chương trình của khách vừa gộp chỉ áp dụng ở nút mà khách đó trở thành. Lượt của đơn đã huỷ ở khách kia tự trả trong vài phút.
-6. `customers`: người có ở cả hai bên thành hai hồ sơ nghi trùng. Lượt kiểm 07:30 sáng hôm sau đánh dấu và báo người gộp được; hồ sơ của khách nhận giữ email và số.
+6. `customers`: điểm sang nguyên giá trị, quy tắc và hạng theo khách nhận: báo cho hội viên vừa sang. Người có ở cả hai bên thành hai hồ sơ nghi trùng. Lượt kiểm 07:30 sáng hôm sau đánh dấu và báo người gộp được; hồ sơ của khách nhận giữ email và số.
 7. `shipping`: đổi khoá ký hay địa chỉ nhận tin ở trang của hãng (mục "Sau khi gộp" ở Module `shipping`), và xem lại phí của các vùng hai bên cùng có.
 
 ### Link trong thư cũ
@@ -2267,7 +2269,7 @@ NĐ 52/2013, NĐ 85/2021 (thương mại điện tử) hết hiệu lực 01/7/2
 
 ## Module `customers`
 
-Khách mua hàng của cửa hàng: hồ sơ, sổ địa chỉ, nhóm, nhãn, ghi chú nội bộ; và phần chính người mua tự xem, tự sửa. Chưa có: điểm, hạng, tự phân khúc, lịch sử mua (xem "Việc sau phải nhớ").
+Khách mua hàng của cửa hàng: hồ sơ, sổ địa chỉ, nhóm, nhãn, ghi chú nội bộ; chương trình khách hàng thường xuyên (điểm, hạng); và phần chính người mua tự xem, tự sửa. Không có: tự phân khúc theo hành vi (xem "Việc sau phải nhớ"); lịch sử mua là của `orders`.
 
 ### Ranh giới
 
@@ -2275,7 +2277,8 @@ Khách mua hàng của cửa hàng: hồ sơ, sổ địa chỉ, nhóm, nhãn, g
 - **Tỉnh, xã** là của `address`: module kiểm mã lúc ghi rồi chép mã và TÊN lúc đó vào địa chỉ, nên sổ địa chỉ đọc được mà không gọi lại, và không đổi khi đơn vị hành chính đổi.
 - **Người đăng ký bản tin, người bình luận, người gửi form** là của `engage`, không tự thành khách. Đồng ý nhận quảng cáo ở `engage` và `privacy`: `customers` không giữ, không chép. Có email trong hồ sơ KHÔNG phải là được gửi quảng cáo; nhập file cũng nói rõ điều đó.
 - **Giá** là của `catalog`: nhóm khách chỉ giữ `price_list_id`. `orders` đọc nhóm qua `api::Customers` rồi đưa bảng giá vào `catalog`; bảng giá đã xoá hay tắt thì `catalog` trả giá chung.
-- `api::Customers` chỉ có ba hàm: theo ID (tối đa 500, theo được ID đã gộp), theo tài khoản, một địa chỉ. Không kiểm quyền; `Debug` không in dữ liệu cá nhân.
+- `api::Customers` chỉ có ba hàm: theo ID (tối đa 500, theo được ID đã gộp), theo tài khoản, một địa chỉ. Không kiểm quyền; `Debug` không in dữ liệu cá nhân. `Customer` mang cả nhóm lẫn hạng; bảng giá của người mua hỏi qua `Customer::price_list_id()` (của nhóm trước, rồi của hạng).
+- `api::Loyalty` là phần điểm mà `orders` gọi (mục "Chương trình khách hàng thường xuyên").
 
 ### Dữ liệu
 
@@ -2291,7 +2294,88 @@ Khách mua hàng của cửa hàng: hồ sơ, sổ địa chỉ, nhóm, nhãn, g
 - **Khoá:** dòng khách (theo ID) → nhóm / nhãn → dòng con. Gộp A vào B và B vào A cùng lúc thì chờ nhau, không kẹt. Ngoại lệ: lấy lại email, số tự gõ (`contacts::suspect`) khoá dòng khách đang giữ SAU dòng giữ, vì chưa đọc dòng giữ thì chưa biết là ai; PostgreSQL có thể báo kẹt, lệnh tự chạy lại.
 - **Nhóm, nhãn ở nút trên hay cùng nút với khách mới gán được.** Câu trả lời chỉ mang ID nhóm, nhãn: đổi tên nhóm không đổi phiên bản của từng khách, nên kèm tên thì `ETag` cũ nói sai.
 - **Hai phiên bản của một hồ sơ:** `updated_at` cho nhân viên, `profile_updated_at` cho người mua (chỉ đổi khi thứ họ thấy đổi). Một phiên bản chung thì người mua đoán được mình vừa bị chặn hay gắn nhãn, và bị 412 vô cớ.
-- **Không giữ** số căn cước, mã số thuế, ảnh, tài khoản ngân hàng: chưa có việc nào ở đây cần.
+- **Không giữ** mã số thuế, ảnh, tài khoản ngân hàng: chưa có việc nào ở đây cần. Số giấy tờ tuỳ thân của hội viên: tắt sẵn, vì sao có thì xem "Luật của chương trình".
+
+### Chương trình khách hàng thường xuyên
+
+Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng điểm để bớt tiền đơn sau, và lên hạng theo chi tiêu. **Điểm không phải tiền:** không đổi ra tiền mặt, không chuyển cho người khác, không mua được bằng tiền; module không giữ đồng nào của người mua.
+
+| Bảng | Giữ gì |
+| --- | --- |
+| `customers_loyalty`, `customers_loyalty_version`, `customers_loyalty_tier` | Chương trình (một cho cả khách thuê) và các bộ quy tắc có ngày bắt đầu, mỗi bộ có các hạng của nó. `tier_id` không đổi qua các bộ |
+| `customers_member` | Hội viên: số dư, hạng, hạn giữ hạng |
+| `customers_points_entry` | Sổ cái: chỉ ghi thêm |
+| `customers_points_bucket` | Ngăn điểm: (giá trị một điểm, tiền tệ, ngày hết hạn) → còn bao nhiêu |
+| `customers_points_order`, `customers_points_use` | Mỗi đơn của hội viên một dòng: quy tắc chép lúc đặt, đã dùng, đã trả, đã tích; và điểm đã dùng lấy từ ngăn nào |
+| `customers_points_mark` | Lần đặt đã bị bỏ trước khi lệnh lấy điểm của nó tới; sống 7 ngày |
+| `customers_tier_change` | Lịch sử hạng |
+
+**Quy tắc**
+
+- Mỗi bộ quy tắc có ngày bắt đầu (giờ Việt Nam); tới ngày rồi thì không sửa, không xoá, muốn đổi thì soạn bộ cho ngày sau. Bộ đầu tiên được bắt đầu hôm nay. Tối đa 20 bộ chờ, 10 hạng mỗi bộ. Vì sao: hội viên dựa vào điều đã công bố (NĐ 81/2018/NĐ-CP Điều 18, 22).
+- **Điểm giữ giá trị và hạn của lúc nhận.** Đổi quy tắc hay gộp khách thuê không đổi điểm đã có. Đơn đã đặt tính theo quy tắc, hạng của lúc đặt.
+- Một chương trình cho cả khách thuê, nên soạn quy tắc và xem báo cáo xét quyền ở nút GỐC.
+- Ngừng chương trình bằng `ends_on`: từ hôm sau không nhận người mới, đơn mới không tích, điểm đã có vẫn dùng được tới hạn của nó.
+
+**Điểm**
+
+- Phải tự tham gia (hay nhân viên ghi là họ đã đồng ý) mới tích điểm. Đơn đặt trước khi tham gia, đơn của khách vãng lai không tính.
+- Tích khi đơn HOÀN TẤT và đã trả đủ tiền, trên tiền hàng sau mọi khoản giảm, đã gồm thuế, không tính phí giao; làm tròn xuống một lần cho cả đơn. Trả hàng, hoàn tiền, đảo khoản đã ghi: tính lại số ĐÁNG có của cả đơn rồi ghi phần chênh.
+- Hết hạn vào cuối tháng thứ N sau tháng nhận (`expiry_months`, bỏ trống: không hết hạn). Dùng điểm sắp hết hạn trước.
+- **Đòi lại điểm đã tiêu thì số dư âm;** điểm có sau bù trước, còn nợ thì chưa dùng được điểm. Bù bằng điểm khác giá trị thì tính theo tiền, phần lẻ có lợi cho khách. Điểm đã hết hạn thì không đòi lại.
+- Điểm về vì đơn huỷ thì dùng được ít nhất 30 ngày nữa, dù hạn cũ đã qua.
+- Rời chương trình: mất điểm, mất hạng, đơn đang đi dở không tích; nợ thì còn, để không ai rời rồi vào lại mà xoá nợ.
+
+**Điểm trên đơn**
+
+- `orders` hỏi `Loyalty::price_points` khi tính giá, gọi `open_order` ở bước `placing` (lấy điểm), `drop_order` khi bỏ lần đặt, `order_changed` khi có event về đơn. `customers` không phụ thuộc `orders` (ngược lại mới đúng), nên `orders` cắm `Purchases` vào để trả lời "đơn này đang ở đâu". Core không cho nghe event của
+  một module có thể vắng mặt, nên `orders` nghe event của chính nó rồi gọi sang.
+- **Không tin thứ tự event:** mỗi tin là một lần hỏi lại rồi khớp sổ. Tin tới hai lần, tới muộn, lộn xộn, hay lệnh bỏ tới trước lệnh lấy đều ra một sổ. Mỗi giờ dọn lần đặt đã đứt; mỗi ngày khớp mọi đơn chưa xong.
+- **Thứ tự:** khuyến mại, giảm tay, rồi điểm, rồi phí giao. Điểm chỉ lấy phần chỗ mà hạn mức của luật còn cho ở từng món; không trừ vào phí giao. Trừ TRƯỚC thuế, như chiết khấu thương mại.
+- **Mọi khoản lấy điểm khoá dòng khách.** Hai đơn tranh một số dư: đơn sau nhận `customers.points_changed`, không giữ hàng, không để lại gì.
+- Nhân viên tiêu điểm hộ cần `customers.points.redeem` ở nút của khách; AI agent thì không được, dù có quyền.
+
+**Hạng**
+
+- Xét theo chi tiêu hay điểm tích được trong `tier_months` tháng gần nhất. Lên ngay khi đủ; xuống chỉ sau khi hết hạn giữ (`tier_keep_months`), dù trả hàng hay quy tắc mới khó hơn. Nhân viên đặt hạng tới một ngày, có lý do; đặt thấp hơn mức đã đạt thì quy tắc đưa lên lại.
+- Hạng cho: hệ số tích điểm (`earn_percent`, 100 đến 1000), bảng giá, và quyền lợi bằng chữ. `promotions` nhắm được chương trình vào hạng: `group_ids` nhận cả `tier_id`.
+- Hạng là một phép cộng và so sánh theo quy tắc đã công bố, người mua xem được số của mình (`measured`, còn thiếu bao nhiêu), và có người sửa được. Không đoán gì về người đó.
+
+**Gộp hồ sơ:** điểm cộng lại, nợ bù vào, đơn và lịch sử theo sang, giữ hạng cao hơn rồi xét lại trên chi tiêu cộng của cả hai. Khoá của lệnh điều chỉnh ở hồ sơ đã mất thì thôi, nên gửi lại lệnh cũ của hồ sơ đó sang hồ sơ còn lại là một lệnh mới.
+
+**Tách / gộp khách thuê:** điểm, hạng đi theo KHÁCH, không theo đơn.
+
+- Quy tắc được chép sang bên mới, từ đó mỗi bên sửa bản của mình. Khi gộp, chương trình của khách thuê NHẬN ở lại; điểm sang nguyên số, nguyên giá trị; hạng xét lại theo quy tắc ở đó.
+- Khách một bên, đơn một bên: bên giữ khách không hỏi được đơn, nên **giữ điểm lại chứ không đoán**: chưa trả điểm của đơn đã huỷ bên kia, chưa tích, chưa đòi. Gộp về thì core báo `kernel.relocation_finished` và mọi đơn được khớp lại một lượt.
+- Lần đặt đứt giữa chừng mà nút bán không còn ở đây cũng vậy: nó có thể đã thành đơn ở bên kia.
+
+**Người vận hành và cửa hàng phải làm**
+
+- Trước khi mở: soạn thể lệ (`terms`) đủ điều luật buộc công khai (bảng dưới), và cho website có trang `/account/membership`, trang công khai của chương trình (`GET /customers/public/loyalty`), ô dùng điểm ở bước đặt hàng.
+- Chi phí khách tự chịu, nếu có, và cách liên hệ khi thắc mắc: ghi vào `terms`.
+- Theo dõi `GET /customers/loyalty/report`: phần đã trả lại so với tiền hàng trong 12 tháng. Module chặn quy tắc vượt 50%, nhưng tổng của chương trình CỘNG với khuyến mại khác thì cửa hàng tự lo.
+- Tách: khách ở nút trên vẫn mua ở nhánh thì điểm ở lại với họ; khách đi theo nhánh mà còn đơn ở nút trên thì điểm của đơn đó treo tới khi gộp về, muốn trả ngay thì điều chỉnh tay (và nhớ khi gộp về đơn đó sẽ được khớp thêm lần nữa). Gắn lại bảng giá của hạng.
+- Gộp: báo hội viên của bên vừa gộp là quy tắc và hạng từ nay theo bên nhận. Điểm hai bên khác giá trị vẫn dùng chung được.
+
+**Giới hạn:** không hẹn ngày điểm bắt đầu dùng được; không có điểm cho việc khác ngoài mua hàng (sinh nhật, giới thiệu): nhân viên cộng tay; không tặng, không chuyển điểm giữa hai người; điểm chỉ trừ ở đơn cùng tiền tệ với chương trình.
+
+### Luật của chương trình (do AI rà 27/12/2026)
+
+Không phải ý kiến pháp lý. Đọc bản Công báo của ba văn bản đầu; phần ghi "suy luận" là luật không viết nguyên câu.
+
+| Văn bản, điều (hiệu lực) | Nội dung | Module làm |
+| --- | --- | --- |
+| Luật Thương mại 36/2005/QH11 Điều 92 khoản 7 (01/01/2006) | Chương trình khách hàng thường xuyên là một hình thức khuyến mại | Cả chương trình theo luật khuyến mại |
+| Luật Thương mại Điều 97 | Công khai tên hoạt động, thương nhân (tên, địa chỉ, điện thoại), thời gian, địa bàn, điều kiện, chi phí khách tự chịu | Trường bắt buộc của quy tắc; `GET /customers/public/loyalty` trả đủ |
+| NĐ 81/2018/NĐ-CP Điều 14 (15/7/2018; hợp nhất 55/VBHN-BCT, gồm NĐ 239/2026/NĐ-CP) | Xác nhận kịp thời, chính xác việc khách tham gia; thẻ, phiếu nêu tên thẻ, thông tin khách, điều kiện, số lượng hay trị giá mua làm căn cứ thưởng | Ghi thời điểm và cách tham gia; người mua xem được sổ điểm, căn cứ xét hạng |
+| NĐ 81/2018 Điều 14 khoản 2 và Luật 91/2025/QH15 Điều 3 | Bên kia kể số giấy tờ tuỳ thân trong thông tin khách; bên này chỉ cho thu thứ cần cho mục đích | Hai luật kéo hai phía: `customers.collect_identity_number` TẮT sẵn, cửa hàng quyết. Bật thì chỉ hiện bốn ký tự cuối, xoá khi khách rời |
+| NĐ 81/2018 Điều 17 khoản 2, Điều 21 khoản 2 | Hình thức này không phải thông báo, không phải báo cáo kết quả | Không làm gì |
+| NĐ 81/2018 Điều 5; Luật Thương mại Điều 100 | Rượu, thuốc lá, sữa thay thế sữa mẹ, thuốc, hàng cấm: không được khuyến mại, không được dùng để khuyến mại | Không tích điểm, không trả bằng điểm; không biết hàng thuộc nhóm nào thì coi như bị cấm (đơn cũ, hàng đã xoá). Danh sách là dữ liệu (`loyalty/law/vn.json`), giống của `promotions` và có test so hai bên |
+| TT 39/2025/TT-BCT Điều 4 khoản 1 (01/7/2025) | Mức giảm tối đa 50% giá ngay trước khuyến mại | **Điểm tính CHUNG** với mọi khoản giảm trên cùng một món (suy luận, chọn phía chặt: người mua trả bằng điểm thì giá họ trả giảm thật). Không dùng mức 100% của đợt khuyến mại tập trung cho phần điểm |
+| TT 39/2025 Điều 3 khoản 1, 2 | Hạn mức 50% trên MỘT đơn vị hàng miễn cho Điều 14; hạn mức 50% trên TỔNG giá trị hàng thì không miễn | Quy tắc mà hạng tích nhanh nhất trả lại quá 50% thì bị từ chối; báo cáo cho thấy tỉ lệ thật |
+| NĐ 81/2018 Điều 18 khoản 3, Điều 22 | Sửa, dừng chương trình không được làm mất quyền lợi người đã tham gia | Quy tắc đang chạy không sửa được; điểm giữ giá trị và hạn; hạng giữ tới hạn |
+| Công văn 6342/TCT-CS (30/12/2024), 3612/TCT-CC (2016), đọc bản tóm tắt | Tiền trừ bằng điểm trong chương trình khuyến mại đúng luật là chiết khấu thương mại, giảm giá tính thuế GTGT | Trừ trước thuế. Hoá đơn ghi khoản trừ là việc của `finance` |
+| Luật 91/2025/QH15 Điều 9, 11, 19 khoản 1 điểm d | Xử lý để thực hiện thoả thuận với chủ thể | Theo dõi chi tiêu, xếp hạng để làm đúng điều họ đã tham gia (suy luận). Không tham gia thì không ghi gì. Rời là dừng. Không dùng điểm, hạng để nhắn quảng cáo: việc đó cần đồng ý riêng |
 
 ### Trùng khách
 
@@ -2307,31 +2391,34 @@ Khách mua hàng của cửa hàng: hồ sơ, sổ địa chỉ, nhóm, nhãn, g
 
 ### Quyền
 
-`customers.read`, `.write`, `.export`, `.merge`, `.delete`, `.groups.manage`, `.notes.read`, `.notes.write`, đều theo nút. Tách như vậy vì: xem từng người khác với mang cả danh sách ra ngoài; nhóm quyết giá; ghi chú có thể nói điều tế nhị; xoá và gộp không gỡ lại được.
+`customers.read`, `.write`, `.export`, `.merge`, `.delete`, `.groups.manage`, `.notes.read`, `.notes.write`, `.points.redeem` (tiêu điểm hộ), `.loyalty.adjust` (sửa điểm, đặt hạng, cho rời chương trình), đều theo nút; `.loyalty.manage` (quy tắc, báo cáo) xét ở nút gốc. Tách như vậy vì: xem từng người khác với mang cả danh sách ra ngoài; nhóm quyết giá; ghi chú có thể nói điều tế nhị; xoá và gộp không gỡ lại được.
 Mỗi lần đọc hồ sơ, địa chỉ, ghi chú, xuất file ghi vào nhật ký đọc dữ liệu nhạy cảm của core. Lệnh sửa và gộp trả cả hồ sơ nên đòi cả `customers.read` và cũng ghi nhật ký.
 
 ### Phần của người mua (`/customers/me`)
 
 - Chỉ phiên đăng nhập của chính họ: API key, ứng dụng, AI, nhân viên hỗ trợ vào hộ bị từ chối. Tìm hồ sơ chỉ bằng ID tài khoản của phiên, không nhận ID khách từ ngoài.
+- Điểm, hạng (`/me/membership`, `/me/points`): tự tham gia, tự rời, xem sổ; không thấy lý do, ghi chú nhân viên viết khi điều chỉnh.
 - Không trả nhóm, nhãn, trạng thái, ghi chú, dấu nghi trùng. Không có tool MCP: đường này không dành cho AI.
 - Khách bị chặn vẫn xem, sửa được hồ sơ của mình (quyền của người có dữ liệu); `orders` mới là chỗ từ chối bán.
 
 ### Sáu thứ, và vì sao
 
-- **AI: không quét gì.** Hồ sơ, địa chỉ, ghi chú là dữ liệu cá nhân nên không gửi cho nhà cung cấp AI, và không ra trang nào cho người khác đọc. Tên nhóm, nhãn chỉ nhân viên thấy. Vẫn khai đủ từng trường kèm lý do ở `moderation.rs`.
+- **AI: chỉ quét chữ của chương trình** (tên, thể lệ, tên và quyền lợi của hạng), vì mọi người mua đọc. Hồ sơ, địa chỉ, ghi chú là dữ liệu cá nhân nên không gửi cho nhà cung cấp AI, và không ra trang nào cho người khác đọc. Tên nhóm, nhãn chỉ nhân viên thấy. Vẫn khai đủ từng trường kèm lý do ở `moderation.rs`.
 - **Tìm kiếm chung** chỉ trả lời khi gõ TRỌN một email hay một số điện thoại, và ghi nhật ký đọc. Ô chung hỏi mọi module mỗi lần gõ: tìm theo tên thì gõ tên để tìm bài viết cũng thành đọc dữ liệu của người mang tên đó. Tìm theo tên: `POST /customers/search`, chữ tìm nằm trong
   thân request để không vào nhật ký truy cập.
-- **Số liệu:** hồ sơ nghi trùng; khách mới trong 7 ngày. Màn `customers.customers`.
-- **Thông báo:** `customers.duplicates_waiting`, mỗi sáng một tin cho người gộp được khi có hồ sơ MỚI nghi trùng; không nêu tên. Trang quản trị phải có trang `/customers?duplicates=true`.
-- **Xuất CSV** dựng ngay trong request, tối đa 20.000 dòng hay 8 MiB, quá thì báo để chia nhỏ. Không qua khung xuất của core vì khung giữ file trên máy chủ (thêm một chỗ phải xoá khi khách đòi xoá) và chưa nhận bộ lọc. Không có địa chỉ, ghi chú trong file. Nhóm, nhãn của đơn vị ngoài phạm vi người xuất thì ghi ID.
+- **Số liệu:** hồ sơ nghi trùng; khách mới trong 7 ngày (màn `customers.customers`); hội viên (màn `customers.members`).
+- **Thông báo:** `customers.duplicates_waiting`, mỗi sáng một tin cho người gộp được khi có hồ sơ MỚI nghi trùng; không nêu tên. Trang quản trị phải có trang `/customers?duplicates=true`. Cho chính người mua có tài khoản, chỉ trong ứng dụng: `customers.tier_up`, `customers.tier_down`, `customers.points_expiring` (30 ngày trước, mỗi ngày hết hạn một tin); website phải có trang `/account/membership`. Không báo nhân viên việc gì của chương trình: không có gì chờ người xử lý.
+- **Xuất CSV** dựng ngay trong request, tối đa 20.000 dòng hay 8 MiB, quá thì báo để chia nhỏ. Không qua khung xuất của core vì khung giữ file trên máy chủ (thêm một chỗ phải xoá khi khách đòi xoá) và chưa nhận bộ lọc. Không có địa chỉ, ghi chú trong file. Nhóm, nhãn của đơn vị ngoài phạm vi người xuất thì ghi ID. Hội viên (`customers.members`) và sổ điểm (`customers.points`) thì qua khung của core, có bộ lọc: file chỉ có ID khách nên không vướng điều trên.
 - **Nhập CSV** tối đa 5.000 dòng, chạy thử, lỗi theo dòng, chỉ THÊM: ai đã có thì bỏ qua và đếm. Bắt buộc nói dữ liệu lấy từ đâu, lưu cùng từng hồ sơ. Cột nhóm, trạng thái của file xuất bị từ chối chứ không lờ đi.
-- **MCP:** mọi việc quản trị, trừ nhập / xuất file (cả danh sách khách không đi qua hội thoại AI).
+- **Nhập số dư điểm mang sang** (`POST /customers/points/import`): CSV hai cột, tối đa 2.000 dòng, chạy thử, có dòng sai thì chưa cộng cho ai, gửi lại cùng tên file không cộng hai lần.
+- **MCP:** mọi việc quản trị, trừ nhập / xuất file (cả danh sách khách không đi qua hội thoại AI). Sửa điểm, đặt hạng, cho rời chương trình, soạn quy tắc: lệnh của AI agent chờ người duyệt; nhập số dư thì agent bị từ chối.
 
 ### Dữ liệu cá nhân
 
-- **Theo tài khoản:** xuất hồ sơ và sổ địa chỉ; phần nội bộ (trạng thái, nhóm, nhãn, ghi chú) chỉ được nêu tên (`left_out`, luôn đủ bốn, kể cả khi không có gì); nhân viên xử lý yêu cầu mới thấy, và quyết đưa gì cho người hỏi. Xoá tài khoản thì xoá trọn hồ sơ, bỏ tên người đó khỏi ghi chú họ từng viết.
+- **Theo tài khoản:** xuất hồ sơ và sổ địa chỉ; phần nội bộ (trạng thái, nhóm, nhãn, ghi chú) và ghi chú của lệnh điều chỉnh điểm chỉ được nêu tên (`left_out`, luôn đủ năm, kể cả khi không có gì); nhân viên xử lý yêu cầu mới thấy, và quyết đưa gì cho người hỏi. Xoá tài khoản thì xoá trọn hồ sơ, bỏ tên người đó khỏi ghi chú họ từng viết.
 - **Theo email / số điện thoại:** hồ sơ không gắn tài khoản LÀ người đó, xuất và xoá trọn. Hồ sơ gắn tài khoản thì email là tự gõ, có thể của người khác: xuất chỉ nói hồ sơ nào ghi địa chỉ đó, xoá chỉ gỡ đúng email hay số đó. Địa chỉ nhận hàng mang số đó trong sổ của người khác cũng được xuất và xoá.
 - **Theo ID hồ sơ** (`contact`): trọn hồ sơ, theo được ID đã gộp.
+- **Điểm, hạng** đi cùng hồ sơ: xuất đủ sổ điểm, đơn đã tính, lịch sử hạng; xoá hồ sơ là xoá hết, kể cả nợ. Không giữ lại gì: chứng từ mua hàng ở `orders`. Tài khoản nhân viên bị xoá thì các dòng họ từng ghi mất tên họ, con số ở lại.
 - **Giữ tới khi bị xoá.** Tự xoá khách lâu không mua cần biết lần mua cuối, là việc của `orders`.
 - **Module bị tắt** vẫn xuất, xoá được.
 - **Giới hạn:** chữ trong ghi chú và tên người nhận hàng không dò theo email / số; người xử lý yêu cầu tự tìm.
@@ -2345,7 +2432,7 @@ Không phải ý kiến pháp lý. Đọc bản Công báo; "suy luận": luật
 | Luật 91/2025/QH15 Điều 3 (01/01/2026) | Chỉ thu đúng phạm vi, mục đích cụ thể; giữ trong thời gian phù hợp | Bắt buộc mỗi tên; ngày sinh, giới tính tắt sẵn (`customers.collect_birth_date`, `customers.collect_gender`) |
 | Luật 91/2025/QH15 Điều 9, 11, 19 khoản 1 điểm d | Xử lý để thực hiện thoả thuận với chủ thể thì không cần đồng ý; mục đích khác thì cần | Tên, liên hệ, địa chỉ để bán và giao hàng (suy luận). Ngày sinh, giới tính: cửa hàng thông báo và xin đồng ý trước khi bật. Quảng cáo: đồng ý riêng ở `engage` / `privacy` |
 | Luật 91/2025/QH15 Điều 4, 10, 13, 14; NĐ 356/2025/NĐ-CP Điều 5 (01/01/2026) | Quyền xem, sửa, xoá, nhận bản sao; trả lời tiếp nhận trong 02 ngày làm việc, thực hiện trong hạn của từng loại yêu cầu | `/customers/me` cho người có tài khoản; `privacy` của core cho mọi người, hạn do core theo dõi |
-| NĐ 356/2025/NĐ-CP Điều 3, 4 | Tên, ngày sinh, giới tính, địa chỉ liên hệ, số điện thoại là dữ liệu cơ bản. Dữ liệu theo dõi hành vi trên mạng là nhạy cảm | Khai `Basic`. Module chưa giữ hành vi; tự phân khúc sau này phải xét lại |
+| NĐ 356/2025/NĐ-CP Điều 3, 4 | Tên, ngày sinh, giới tính, địa chỉ liên hệ, số điện thoại là dữ liệu cơ bản. Dữ liệu theo dõi hành vi trên mạng là nhạy cảm | Khai `Basic`. Module giữ số tiền mua của hội viên, không giữ hành vi trên mạng; tự phân khúc sau này phải xét lại |
 | NĐ 356/2025/NĐ-CP Điều 6 khoản 3 | Thiết lập mặc định phải bảo vệ dữ liệu | Trường tuỳ chọn tắt sẵn; ghi chú, xuất file cần quyền riêng |
 | Luật 91/2025/QH15 Điều 24; Luật Trẻ em 102/2016/QH13 Điều 1 (01/6/2017); NĐ 330/2026/NĐ-CP Điều 60 (19/8/2026) | Trẻ em (dưới 16 tuổi): cần người đại diện đồng ý; vi phạm phạt 30–50 triệu đồng | Từ chối ngày sinh dưới 16 tuổi, vì chưa có chỗ ghi lời đồng ý của người đại diện. Không thu ngày sinh thì không biết tuổi: cửa hàng tự lo |
 | NĐ 392/2026/NĐ-CP (15/11/2026) sửa NĐ 356 | Không chạm Điều 5, 6 | Không đổi gì |
@@ -2354,7 +2441,7 @@ Không phải ý kiến pháp lý. Đọc bản Công báo; "suy luận": luật
 ### Việc sau phải nhớ
 
 - `orders` giữ ID khách, chép tên / địa chỉ vào đơn, từ chối khách `blocked`, lấy giá theo nhóm. Khách vãng lai đặt hàng không tạo hồ sơ: lý do ở mục Module `orders`.
-- Tự phân khúc, hạng theo hành vi mua là đánh giá con người bằng máy: xét căn cứ pháp lý riêng trước khi làm.
+- Tự phân khúc (đoán sở thích, khả năng chi trả, nguy cơ bỏ đi) là đánh giá con người bằng máy: xét căn cứ pháp lý riêng trước khi làm. Hạng hội viên không thuộc loại đó: lý do ở mục "Chương trình khách hàng thường xuyên".
 
 ## Module `moderation`
 
@@ -2612,6 +2699,8 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 - **Chạy trọn vẹn khi chưa có module sau.** Phí giao: bảng phí cố định theo nút, theo tỉnh, miễn phí từ một mức. Giảm giá: nhân viên có quyền riêng gõ tay. Không có cổng: tiền mặt khi nhận, hay chuyển khoản và nhân viên xác nhận.
 - **Chỗ cắm** (`orders::api`): `Payments` (nhiều cổng, mỗi cổng một tên), `ShippingRates` (một), `Discounts` (một). Module sau `require` `dyn Orders` rồi gọi `plug_…` trong `start` của nó: cắm hai lần là lỗi khởi động. Không dùng `contribute` của kernel vì đọc
   phần góp của module đứng SAU (`later_contributions`) chưa là API ổn định.
+- **Điểm thưởng** (27/12/2026) KHÔNG đi qua `Discounts`: chỗ cắm đó một người dùng và là của `promotions`. `orders` gọi thẳng `customers::api::Loyalty` (module nó vốn đã đứng trên) ở bốn chỗ: tính giá, lấy điểm sau khi lấy lượt khuyến mại, trả điểm khi bỏ lần đặt, và kể lại mọi event của đơn. Khoản trả bằng điểm là một dòng `points`
+  trong khoản giảm của đơn, giữ số điểm và phần chia theo dòng (m0006), nên trả một món thì phần điểm của đúng món đó về. Lùi m0006: khoản đó thành khoản giảm tay, tiền của đơn không đổi, nhưng lần trả hàng sau không trả điểm nữa.
 - **Hợp đồng `Discounts`** (mở rộng 26/12/2026 cho `promotions`): hỏi hai lần, `offers` cho tiền hàng rồi `shipping` cho phí giao, vì phí chỉ biết sau khi người mua chọn cách giao mà bảng phí lại xét tiền hàng SAU giảm. Bên cắm được trả khoản đã chia sẵn theo dòng (`Reduction::Lines`); `orders` trừ đúng
   số đó rồi mới tính thuế, không chia lại. Mã không dùng được thì lúc xem trả `refused_codes` kèm lý do, lúc đặt là lỗi của bên cắm. Đơn chép tên khoản giảm (`reference`), số tiền tính trên đó và câu giải thích, nên sửa hay xoá chương trình không đổi đơn. Lùi `m0004_discount_copy` xoá các dòng giảm phí
   giao khỏi sổ khoản giảm của đơn; con số của đơn không đổi. Chỉ người mua thấy lại mã họ đã gõ; nhân viên thấy tên khoản giảm và `with_code`. Mã gõ sai đếm theo `Typist`: một tài khoản một bộ đếm ở mọi chỗ gõ, API key của nó đếm riêng.

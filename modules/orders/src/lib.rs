@@ -31,6 +31,7 @@ mod payments;
 mod people;
 mod permissions;
 mod plugs;
+mod points;
 mod pricing;
 mod provided;
 mod purchase;
@@ -107,6 +108,7 @@ impl Module for OrdersModule {
             catalog: context.require::<dyn catalog::api::Catalog>()?,
             content: context.require::<dyn content::api::Content>()?,
             customers: context.require::<dyn customers::api::Customers>()?,
+            loyalty: context.require::<dyn customers::api::Loyalty>()?,
             inventory: context.require::<dyn inventory::api::Inventory>()?,
             addresses: context.require::<dyn AdministrativeUnits>()?,
             outbox: context.kernel()?,
@@ -115,6 +117,13 @@ impl Module for OrdersModule {
             secret: context.require::<SecretKey>()?,
             plugs: plugs::Plugs::default(),
         });
+        service.loyalty.plug_purchases(Arc::new(points::Bought(Arc::downgrade(&service))))?;
+        let told = Arc::new(points::Told(service.clone()));
+        for event in points::EVENTS {
+            // Cả khi gói của khách thuê đang chỉ đọc: event bị bỏ qua thì không giao lại.
+            let heard = Subscription::new(event, told.clone());
+            context.subscribe(heard.allowed_while_read_only())?;
+        }
         let expire = Arc::new(Expire(service.clone()));
         context.job(JobRegistration::new(ExpireDue::KIND, expire.clone()))?;
         context.job(JobRegistration::new(jobs::RECONCILE, Arc::new(Reconcile(service.clone()))))?;

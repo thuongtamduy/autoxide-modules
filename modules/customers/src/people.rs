@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::contacts::SelfTyped;
 use crate::entity::{Address, Customer, CustomerLabel, Group, Label, Merged, Note};
 use crate::events::{CustomerDeleted, CustomerUpdated, customer_subject};
+use crate::loyalty::people as loyalty;
 use crate::service::{delete_rows, save_profile};
 use crate::text::Profile;
 
@@ -41,7 +42,8 @@ impl PersonalData for People {
             None => Value::Null,
         };
         let wrote = read.find::<Note>().filter(Note::AUTHOR_ID.eq(Some(user_id))).count().await?;
-        Ok(json!({ "profile": profile, "notes_written": wrote }))
+        let adjusted = loyalty::written_by(tenant, user_id).await?;
+        Ok(json!({ "profile": profile, "notes_written": wrote, "loyalty_changes_made": adjusted }))
     }
 }
 
@@ -63,6 +65,7 @@ impl EventHandler for People {
                 .filter(Note::AUTHOR_ID.eq(Some(user_id)))
                 .exec()
                 .await?;
+            loyalty::forget_staff(&transaction, user_id).await?;
             transaction.commit().await
         };
         tenant.db().write_with_retry(attempt).await
@@ -274,9 +277,10 @@ async fn whole(
         "updated_at": customer.updated_at,
         "addresses": addresses.iter().map(address).collect::<Vec<_>>(),
     });
+    data["loyalty"] = loyalty::whole(tenant, customer.id, for_staff).await?;
     if !for_staff {
         data["updated_at"] = json!(customer.profile_updated_at);
-        data["left_out"] = json!(["status", "group", "labels", "notes"]);
+        data["left_out"] = json!(["status", "group", "labels", "notes", "loyalty_notes"]);
         return Ok(data);
     }
     let group = match customer.group_id {

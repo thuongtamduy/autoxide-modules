@@ -7,8 +7,13 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use uuid::Uuid;
 
-use crate::api::{self, AddressChoice, CustomerAddress, CustomerGroup, Customers, IDS_MAX};
+use crate::api::{
+    self, AddressChoice, CustomerAddress, CustomerGroup, CustomerTier, Customers, IDS_MAX,
+};
 use crate::entity::{Address, Customer, Group, Merged, status};
+use crate::law::today;
+use crate::loyalty::entity::Member;
+use crate::loyalty::program::rules_on;
 
 pub(crate) struct Reader;
 
@@ -88,6 +93,7 @@ async fn with_groups(
             (group.id, CustomerGroup { id: group.id, name: group.name, price_list_id })
         })
         .collect();
+    let tiers = tiers(tenant, &rows).await?;
     let shown = rows.into_iter().map(|row| {
         let customer = api::Customer {
             id: row.id,
@@ -99,8 +105,32 @@ async fn with_groups(
             locale: row.locale,
             blocked: row.status == status::BLOCKED,
             group: row.group_id.and_then(|id| groups.get(&id).cloned()),
+            tier: tiers.get(&row.id).cloned(),
         };
         (row.id, customer)
     });
     Ok(shown.collect())
+}
+
+/// Hạng của từng khách theo quy tắc hôm nay. Khách không phải hội viên thì vắng mặt, và khách thuê không có chương trình thì chỉ tốn một câu hỏi.
+async fn tiers(
+    tenant: &TenantContext,
+    rows: &[Customer],
+) -> Result<HashMap<Uuid, CustomerTier>, Error> {
+    let read = tenant.db().read_latest();
+    let members = read.find::<Member>();
+    let members = members.filter(Member::CUSTOMER_ID.is_in(rows.iter().map(|row| row.id)));
+    let members = members.filter(Member::LEFT_AT.is_null()).filter(Member::TIER_ID.is_not_null());
+    let members = members.all().await?;
+    if members.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let Some(rules) = rules_on(&read, today()).await? else { return Ok(HashMap::new()) };
+    let named = members.into_iter().filter_map(|member| {
+        let tier = rules.tier(member.tier_id)?;
+        let (name, price_list_id) = (tier.name.clone(), tier.price_list_id);
+        let shown = CustomerTier { id: tier.tier_id, name, rank: tier.rank, price_list_id };
+        Some((member.customer_id, shown))
+    });
+    Ok(named.collect())
 }

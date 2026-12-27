@@ -73,7 +73,7 @@ pub(crate) struct Buyer {
 
 impl Buyer {
     pub(crate) fn price_list(&self) -> Option<Uuid> {
-        self.customer.as_ref()?.group.as_ref()?.price_list_id
+        self.customer.as_ref()?.price_list_id()
     }
 }
 

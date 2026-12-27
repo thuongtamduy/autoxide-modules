@@ -189,7 +189,7 @@ async fn phi_va_ma_giam_gia_cua_module_khac() {
         let amounts = &order["amounts"];
         assert_eq!((minor(amounts, "discount_minor"), minor(amounts, "shipping_minor")), (10_000, 14_000));
         assert_eq!(minor(amounts, "total_minor"), 220_000);
-        assert_eq!(order["discounts"], json!([{"source": "offer", "code": "GIAM10K", "with_code": true, "label": "Giảm 10.000 đ", "amount_minor": 10_000, "on_shipping": false, "explanation": null}]));
+        assert_eq!(order["discounts"], json!([{"source": "offer", "code": "GIAM10K", "with_code": true, "label": "Giảm 10.000 đ", "amount_minor": 10_000, "on_shipping": false, "explanation": null, "points": null}]));
         assert_eq!(*fakes.discounts.used.lock().unwrap(), [uuid(&id(&order))]);
         // Lần dùng thứ hai: mã đã hết.
         let cart = store.guest_cart(&[(&pan, 2)]).await;

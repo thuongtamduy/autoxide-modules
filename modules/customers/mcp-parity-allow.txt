@@ -11,3 +11,8 @@ rest-only PATCH /api/v1/customers/me/addresses/{id} # hồ sơ của chính ngư
 rest-only DELETE /api/v1/customers/me/addresses/{id} # hồ sơ của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
 rest-only GET /api/v1/customers/export # cả danh sách khách không đi qua hội thoại của agent: bản sao ở đó không lệnh xoá nào chạm tới
 rest-only POST /api/v1/customers/import # cả danh sách khách không đi qua hội thoại của agent: bản sao ở đó không lệnh xoá nào chạm tới
+rest-only GET /api/v1/customers/me/membership # tư cách hội viên của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
+rest-only POST /api/v1/customers/me/membership # tư cách hội viên của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
+rest-only DELETE /api/v1/customers/me/membership # tư cách hội viên của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
+rest-only GET /api/v1/customers/me/points # tư cách hội viên của chính người mua: chỉ phiên đăng nhập của họ được vào, không dành cho agent
+rest-only POST /api/v1/customers/points/import # cộng điểm cho nhiều người một lúc: agent bị từ chối (`customers.import_needs_person`), và file có email, số điện thoại không đi qua hội thoại

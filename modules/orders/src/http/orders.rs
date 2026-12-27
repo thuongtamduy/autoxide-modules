@@ -150,6 +150,10 @@ pub(crate) struct CreateOrderRequest {
     #[schema(example = "cod")]
     payment_method: String,
     discount_codes: Option<Vec<String>>,
+    /// Points of the customer to use for them. Requires `customers.points.redeem` at the unit of the customer; not for AI agents.
+    // Vắng mặt thì không vào băm: lệnh gửi lại qua một lần nâng cấp vẫn là chính nó.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    points: Option<i64>,
     /// Needs `orders.discount`.
     #[schema(inline)]
     discount: Option<HandDiscountRequest>,
@@ -189,6 +193,7 @@ impl CreateOrderRequest {
                 shipping: self.shipping_method,
                 payment_method: Some(self.payment_method),
                 codes: self.discount_codes.unwrap_or_default(),
+                points: self.points,
                 note: self.note,
                 confirm_age: self.confirm_age.unwrap_or(false),
             },
@@ -331,7 +336,7 @@ async fn list_orders(
     responses(
         (status = 200, description = "The order. For a repeated request: as it is now.", body = Data<OrderStateResponse>),
         (status = 403, description = "You may not give discounts, or the shop does not sell to this customer (`orders.not_accepted`).", body = Problem),
-        (status = 409, description = "Nothing was ordered: a line cannot be bought (`orders.lines_not_sellable`), there is not enough stock (`orders.not_enough_stock`), the total is another one (`orders.total_changed`), the age is not confirmed (`orders.age_not_confirmed`), there is no way to deliver (`orders.no_shipping_method`), there are no discount codes (`orders.no_discount_codes`), the order is too large (`orders.too_many_goods`, `orders.amount_too_large`), the key placed another order (`orders.checkout_key_reused`), or it was interrupted (`orders.checkout_interrupted`: send it again).", body = Problem),
+        (status = 409, description = "Nothing was ordered: a line cannot be bought (`orders.lines_not_sellable`), there is not enough stock (`orders.not_enough_stock`), the total is another one (`orders.total_changed`), the age is not confirmed (`orders.age_not_confirmed`), there is no way to deliver (`orders.no_shipping_method`), there are no discount codes (`orders.no_discount_codes`), the order is too large (`orders.too_many_goods`, `orders.amount_too_large`), the points cannot be used (`orders.no_points`, `customers.points_not_usable`, `customers.points_changed`), the key placed another order (`orders.checkout_key_reused`), or it was interrupted (`orders.checkout_interrupted`: send it again).", body = Problem),
         (status = 422, description = "A value is missing or invalid; see `errors`.", body = Problem),
     )
 )]

@@ -230,7 +230,7 @@ async fn lock_own(transaction: &TenantTx, account: Uuid) -> Result<Customer, Err
     own.for_update().one().await?.ok_or_else(no_profile)
 }
 
-fn no_profile() -> Error {
+pub(crate) fn no_profile() -> Error {
     Error::not_found(
         "customers.profile_not_found",
         "You have no customer profile here yet: save your profile first.",

@@ -13,6 +13,7 @@ use crate::checkout::{Placed, Ticket};
 use crate::entity::channel;
 use crate::errors::cart_empty;
 use crate::permissions::{ORDERS_DISCOUNT, ORDERS_WRITE};
+use crate::points;
 use crate::pricing::{LINES_MAX, Place, QUANTITY_MAX};
 use crate::purchase::{ByHand, Choices, Order, Purchase};
 use crate::service::{OrderService, Who};
@@ -188,6 +189,9 @@ impl OrderService {
                     || scope::allows(principal, &read, &ORDERS_WRITE, unit).await?;
                 if !known {
                     return Err(no_such_customer());
+                }
+                if input.choices.points.is_some_and(|points| points > 0) {
+                    points::may_spend(principal, tenant, unit).await?;
                 }
                 Buyer { user_id: customer.user_id, customer: Some(customer) }
             }

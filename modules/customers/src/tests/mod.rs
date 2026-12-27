@@ -13,6 +13,7 @@ mod files;
 mod find;
 mod groups;
 mod isolation;
+mod loyalty;
 mod merge;
 mod migration;
 mod moderation;
@@ -35,7 +36,7 @@ use autoxide_testkit::{TestApp, TestAppBuilder, TestDatabase};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-pub(crate) const ALL: [&str; 8] = [
+pub(crate) const ALL: [&str; 11] = [
     "customers.read",
     "customers.write",
     "customers.export",
@@ -44,6 +45,9 @@ pub(crate) const ALL: [&str; 8] = [
     "customers.groups.manage",
     "customers.notes.read",
     "customers.notes.write",
+    "customers.points.redeem",
+    "customers.loyalty.adjust",
+    "customers.loyalty.manage",
 ];
 
 const API: &str = "/api/v1/customers";

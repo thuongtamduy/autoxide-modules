@@ -24,6 +24,7 @@ mod laden;
 mod law;
 mod levels;
 mod lost;
+mod loyal;
 mod matching;
 mod minima;
 mod moderation;

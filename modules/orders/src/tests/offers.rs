@@ -146,8 +146,8 @@ async fn giam_theo_dong_va_giam_phi_giao() {
         let line = |at: usize| minor(&order["lines"][at], "discount_minor");
         assert_eq!((line(0), line(1)), (1_001, 2_000));
         assert_eq!(order["discounts"], json!([
-            {"source": "offer", "code": "DONG", "with_code": true, "label": "Giảm theo dòng", "amount_minor": 3_001, "on_shipping": false, "explanation": "1.001 + 2.000"},
-            {"source": "offer", "code": "SHIP", "with_code": true, "label": "Nửa phí giao", "amount_minor": 15_000, "on_shipping": true, "explanation": "50%"},
+            {"source": "offer", "code": "DONG", "with_code": true, "label": "Giảm theo dòng", "amount_minor": 3_001, "on_shipping": false, "explanation": "1.001 + 2.000", "points": null},
+            {"source": "offer", "code": "SHIP", "with_code": true, "label": "Nửa phí giao", "amount_minor": 15_000, "on_shipping": true, "explanation": "50%", "points": null},
         ]));
         // Nhân viên không đọc được mã: đơn huỷ thì mã lại dùng được.
         let seen = store.seen(&order).await;

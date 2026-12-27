@@ -162,12 +162,18 @@ async fn theo_tai_khoan() {
             (&json!("Lan"), &json!("Nha Lan"))
         );
         // Người mua tải bản này thẳng về máy: phần nội bộ không có trong đó, và bản xuất nói rõ điều ấy, có hay không cũng nói như nhau.
-        assert_eq!(profile["left_out"], json!(["status", "group", "labels", "notes"]));
+        assert_eq!(
+            profile["left_out"],
+            json!(["status", "group", "labels", "notes", "loyalty_notes"])
+        );
         for internal in ["status", "group", "labels", "notes", "notes_count"] {
             assert!(profile.get(internal).is_none(), "{internal}");
         }
         assert!(!data.to_string().contains("NOIBO"), "{data}");
-        assert_eq!(of_account(&app, 1).await, json!({"profile": null, "notes_written": 2}));
+        assert_eq!(
+            of_account(&app, 1).await,
+            json!({"profile": null, "notes_written": 2, "loyalty_changes_made": 0})
+        );
 
         for user in [0x1a_u128, 1] {
             user_deleted(&app, user).await;

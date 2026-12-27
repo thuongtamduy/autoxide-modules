@@ -10,6 +10,7 @@ use autoxide_kernel::http::{
 use autoxide_kernel::response::{Data, Problem};
 use autoxide_kernel::routes;
 use autoxide_kernel::tenancy::{RequestDomain, TenantContext};
+use customers::api::PointsOffer;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -132,6 +133,8 @@ pub(crate) struct QuoteCheckoutRequest {
     payment_method: Option<String>,
     /// At most 10.
     discount_codes: Option<Vec<String>>,
+    /// Points of the loyalty programme the signed-in buyer wants to use. More than possible: as many as possible.
+    points: Option<i64>,
     /// Language of the product names, such as `vi`.
     #[validate(length(max = 35))]
     locale: Option<String>,
@@ -170,6 +173,10 @@ pub(crate) struct CheckOutRequest {
     payment_method: String,
     /// At most 10.
     discount_codes: Option<Vec<String>>,
+    /// Points of the loyalty programme to use, as `points.used` of the quote.
+    // Vắng mặt thì không vào băm: lệnh gửi lại qua một lần nâng cấp vẫn là chính nó.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    points: Option<i64>,
     /// For the shop, at most 1000 characters.
     note: Option<String>,
     /// `true`: the buyer says they are at least `min_age` of the quote.
@@ -296,6 +303,9 @@ pub(crate) struct QuoteResponse {
     currency: String,
     lines: Vec<CartLineResponse>,
     discounts: Vec<QuoteDiscountResponse>,
+    /// The points of the signed-in buyer; `null`: they take part in no loyalty programme here.
+    #[schema(inline)]
+    points: Option<QuotePointsResponse>,
     /// Codes of the request that give nothing. An order with one of them is refused: take them out.
     refused_codes: Vec<RefusedCodeResponse>,
     /// Ways to deliver to the address; empty when nothing has to be delivered, or when the shop does not deliver there.
@@ -339,6 +349,37 @@ pub(crate) struct QuoteDiscountResponse {
     on_shipping: bool,
     /// How it was worked out, in the language asked for when there is one.
     explanation: Option<String>,
+}
+
+/// Points of the loyalty programme on these goods.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct QuotePointsResponse {
+    /// Points the buyer has; below 0 when they owe some.
+    balance: i64,
+    /// Most points these goods take, and what they would take off.
+    usable: i64,
+    usable_minor: i64,
+    /// Points used in this quote, and what they take off: it is one of the `discounts`. Send `used` as `points` of the order.
+    used: i64,
+    used_minor: i64,
+    /// Fewest points of one order.
+    min_points: i64,
+    /// Why none is used although there are points: `no_points`, `below_minimum`, `not_for_these_goods` (the law or other discounts leave no room) or `turned_off`.
+    problem: Option<String>,
+}
+
+impl From<PointsOffer> for QuotePointsResponse {
+    fn from(offer: PointsOffer) -> Self {
+        QuotePointsResponse {
+            balance: offer.balance,
+            usable: offer.usable,
+            usable_minor: offer.usable_minor,
+            used: offer.used,
+            used_minor: offer.used_minor,
+            min_points: offer.min_points,
+            problem: offer.problem.map(str::to_owned),
+        }
+    }
 }
 
 /// A code that gives nothing here.
@@ -391,6 +432,7 @@ impl QuoteResponse {
                     explanation: one.explanation,
                 })
                 .collect(),
+            points: quote.points.map(QuotePointsResponse::from),
             refused_codes: quote
                 .refused_codes
                 .into_iter()
@@ -567,6 +609,7 @@ async fn quote_checkout(
         shipping: input.shipping_method,
         payment_method: input.payment_method,
         codes: input.discount_codes.unwrap_or_default(),
+        points: input.points,
         ..Choices::default()
     };
     let typist = typist(principal.as_ref(), &client);
@@ -590,7 +633,7 @@ async fn quote_checkout(
         (status = 200, description = "The order. For a repeated request: as it is now.", body = Data<CheckedOutResponse>),
         (status = 403, description = "The shop does not take this order; code `orders.not_accepted`.", body = Problem),
         (status = 404, description = "There is no such website; code `orders.site_not_found`.", body = Problem),
-        (status = 409, description = "Nothing was ordered: the cart is empty (`orders.cart_empty`) or changed meanwhile (`orders.cart_changed`), a line cannot be bought (`orders.lines_not_sellable`), there is not enough stock (`orders.not_enough_stock`), the total is another one (`orders.total_changed`), the shop does not deliver there (`orders.no_shipping_method`), the age is not confirmed (`orders.age_not_confirmed`), there are no discount codes (`orders.no_discount_codes`), a code gives nothing (a code of the module that gives discounts, such as `promotions.code_not_usable`), the order is too large (`orders.too_many_goods`, `orders.amount_too_large`), the key placed another order (`orders.checkout_key_reused`), or it was interrupted (`orders.checkout_interrupted`: send it again).", body = Problem),
+        (status = 409, description = "Nothing was ordered: the cart is empty (`orders.cart_empty`) or changed meanwhile (`orders.cart_changed`), a line cannot be bought (`orders.lines_not_sellable`), there is not enough stock (`orders.not_enough_stock`), the total is another one (`orders.total_changed`), the shop does not deliver there (`orders.no_shipping_method`), the age is not confirmed (`orders.age_not_confirmed`), there are no discount codes (`orders.no_discount_codes`), a code gives nothing (a code of the module that gives discounts, such as `promotions.code_not_usable`), the order is too large (`orders.too_many_goods`, `orders.amount_too_large`), the points cannot be used (`orders.no_points`, `customers.points_not_usable`, `customers.points_changed`), the key placed another order (`orders.checkout_key_reused`), or it was interrupted (`orders.checkout_interrupted`: send it again).", body = Problem),
         (status = 422, description = "A value is missing or invalid; see `errors`.", body = Problem),
         (status = 429, description = "Too many orders from this address; code `orders.too_many_requests`.", body = Problem),
     )
@@ -620,6 +663,7 @@ async fn check_out(
             shipping: input.shipping_method,
             payment_method: Some(input.payment_method),
             codes: input.discount_codes.unwrap_or_default(),
+            points: input.points,
             note: input.note,
             confirm_age: input.confirm_age.unwrap_or(false),
         },

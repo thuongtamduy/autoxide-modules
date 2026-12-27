@@ -361,7 +361,7 @@ pub(crate) struct OrderDiscount {
     pub tenant_id: TenantKey,
     pub order_id: Uuid,
     pub position: i32,
-    /// `manual`, hay `offer`: do module đã đăng ký `api::Discounts` đưa ra.
+    /// `manual`; `offer`: do module đã đăng ký `api::Discounts` đưa ra; `points`: điểm thưởng của khách (`points.rs`).
     pub source: String,
     pub code: Option<String>,
     pub label: String,
@@ -373,6 +373,10 @@ pub(crate) struct OrderDiscount {
     /// Tính trên số tiền nào, và cách tính viết ra cho người đọc.
     pub base_minor: Option<i64>,
     pub explanation: Option<String>,
+    /// Số điểm đã dùng.
+    pub points: Option<i64>,
+    /// JSON `[[vị trí dòng, số tiền], …]`: khoản trả bằng điểm chia theo dòng.
+    pub lines: Option<String>,
 }
 
 /// Tiền vào hay tiền hoàn ra. Không giữ số thẻ hay dữ liệu thẻ dưới bất kỳ dạng nào.

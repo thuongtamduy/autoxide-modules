@@ -264,6 +264,8 @@ impl OrderService {
                     reference: None,
                     base_minor: None,
                     explanation: None,
+                    points: None,
+                    lines: None,
                 };
                 transaction.insert(row).exec().await?;
             }

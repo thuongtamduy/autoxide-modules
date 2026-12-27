@@ -28,6 +28,20 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | `lines.1` | `columns` | The first line must name the columns: `name`, and any of `email`, `phone`, `birth_date`, `gender`, `locale`. |
 | `lines.<n>` | `quote` / `columns` | A quote is never closed; more cells than columns. |
 | `lines.<n>.<column>` | as above, `required`, `repeated` | The same rules for each cell; a customer needs an email address or a phone number, and each may be in the file once. |
+| `starts_on` | `date` | Rules start on a day after today; only the very first may start today. |
+| `ends_on` | `date` | Before `starts_on`. |
+| `earn_points`, `earn_per_minor`, `point_value_minor`, `max_redeem_percent`, `min_redeem_points`, `expiry_months`, `tier_months`, `tier_keep_months`, `tiers.<n>.…`, `points` | `range` | Outside the range in the message. |
+| `earn_points` | `law` | The fastest tier would give back more than half of what members pay (Circular 39/2025/TT-BCT, Article 3). |
+| `tiers` | `length` | More than 10 tiers. |
+| `tiers.<n>.threshold` | `order` | Not higher than the tier before it. |
+| `tiers.<n>.name`, `tiers.<n>.id` | `repeated` | Used by another tier. |
+| `tiers.<n>.id`, `tier_id` | `not_found` | Not a tier of earlier rules, or not one of the rules in force. |
+| `currency`, `tier_basis`, `reason` | `choice` | Not one of the documented values. |
+| `until` | `date` | Not a day from today on, within 10 years. |
+| `agreed` | `required` | Must be `true`: the customer has read the terms and wants to take part. |
+| `identity_number` | `not_collected` / `format` | The tenant setting `customers.collect_identity_number` is off (the default); not 6 to 20 letters and digits. |
+| `key` | `format` | Not 1 to 100 letters, digits, `-`, `_`, `.` or `:`. |
+| `lines.<n>.customer` | `not_found` / `not_a_member` / `repeated` | No such customer where you may look; does not take part yet and `enrol` was not sent; also on an earlier line. |
 
 | Code | Status | Meaning | What to do |
 | ---- | ------ | ------- | ---------- |
@@ -51,3 +65,16 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="customers.marks_out_of_reach"></a>`customers.marks_out_of_reach` | 409 | The customer that would go has a group or label of a unit that is not above the unit of the one that stays, so it cannot be kept. | Merge the other way round, or take the group and labels off first. |
 | <a id="customers.import_conflict"></a>`customers.import_conflict` | 409 | Others kept adding or changing the same people during the import. | Send the file again: people already added are left out. |
 | <a id="customers.export_too_large"></a>`customers.export_too_large` | 409 | More than 20000 customers, or 8 MiB, in one file. | Export in parts with `from` and `to`. |
+| <a id="customers.no_public_loyalty"></a>`customers.no_public_loyalty` | 404 | There is no loyalty programme today. | Hide the page of the programme. |
+| <a id="customers.not_taking_part"></a>`customers.not_taking_part` | 404 | The signed-in buyer does not take part in the loyalty programme, or left it. | Offer them to join: `POST /api/v1/customers/me/membership`. |
+| <a id="customers.not_a_member"></a>`customers.not_a_member` | 404 | This customer does not take part in the loyalty programme, or left it. | Enrol them once they agreed to the terms. |
+| <a id="customers.no_loyalty_program"></a>`customers.no_loyalty_program` | 409 | No rules are in force today, or the programme has ended and takes nobody in. | Write rules: `POST /api/v1/customers/loyalty/versions`. |
+| <a id="customers.loyalty_version_not_found"></a>`customers.loyalty_version_not_found` | 404 | There are no such rules. | List the rules again. |
+| <a id="customers.loyalty_version_started"></a>`customers.loyalty_version_started` | 409 | These rules are in force, or were: members rely on them. | Write new rules for a later day. |
+| <a id="customers.loyalty_day_taken"></a>`customers.loyalty_day_taken` | 409 | Other rules start on that day. | Change those, or take another day. |
+| <a id="customers.too_many_loyalty_versions"></a>`customers.too_many_loyalty_versions` | 409 | 20 sets of rules already wait for their first day. | Delete one that did not start. |
+| <a id="customers.not_enough_points"></a>`customers.not_enough_points` | 409 | You take more points than the customer has. | Read the balance again and take less. |
+| <a id="customers.points_key_reused"></a>`customers.points_key_reused` | 409 | This `key` already moved another number of points of this customer. | Use a new key for a new change. |
+| <a id="customers.points_not_usable"></a>`customers.points_not_usable` | 409 | The order cannot take that many points: the balance, the smallest number of points of an order, the share points may pay, or the limit of the law on discounts. The message says how many it takes now. | Show the price again (`points.usable` of the quote). |
+| <a id="customers.points_changed"></a>`customers.points_changed` | 409 | Between the price and the order the points were used, expired or came back, or this attempt was already given up. | Show the price again. |
+| <a id="customers.import_needs_person"></a>`customers.import_needs_person` | 403 | An AI agent sent a file of balances. | A person sends the file. |

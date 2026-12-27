@@ -84,6 +84,9 @@ impl CustomerService {
             let gone = rows.iter().position(|row| row.id == input.source);
             let source = rows.remove(gone.ok_or_else(|| not_found(input.source))?);
             let kept = rows.pop().ok_or_else(|| not_found(target))?;
+            // Trước khi hồ sơ nguồn bị xoá: điểm, hạng, đơn của nó theo sang.
+            let actor = Actor::from(principal);
+            self.merge_members(&transaction, tenant, &actor, source.id, &kept).await?;
             let merged = join(&transaction, tenant, principal, &source, &kept, input).await?;
             let event = CustomerMerged {
                 org_id: merged.org_id,

@@ -1,4 +1,4 @@
-//! Module `customers`: khách mua hàng của cửa hàng — hồ sơ, sổ địa chỉ, nhóm, nhãn, ghi chú nội bộ; và phần chính người mua tự xem, tự sửa. API only; trang
+//! Module `customers`: khách mua hàng của cửa hàng — hồ sơ, sổ địa chỉ, nhóm, nhãn, ghi chú nội bộ, điểm thưởng và hạng; và phần chính người mua tự xem, tự sửa. API only; trang
 //! quản trị và website gọi nó.
 //!
 //! A module crate shows two things to the outside: `pub mod api` (what other modules may use) and `pub fn module()`
@@ -17,6 +17,7 @@ mod groups;
 mod http;
 mod labels;
 mod law;
+mod loyalty;
 mod members;
 mod merge;
 mod migration;
@@ -36,7 +37,7 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use autoxide_address::api::AdministrativeUnits;
 use autoxide_kernel::error::Error;
@@ -47,6 +48,7 @@ use autoxide_kernel::privacy::{
     DataCategory, Keep, PersonalData, RetentionPolicy, SensitiveReads, SubjectData, USER_DELETED,
 };
 use autoxide_kernel::tenancy::TenantSettings;
+use autoxide_kernel::unstable::content::ContentSource;
 
 use crate::people::People;
 use crate::service::CustomerService;
@@ -68,9 +70,9 @@ impl Module for CustomersModule {
     fn manifest(&self) -> Manifest {
         // Tên là tiền tố của mọi thứ module sở hữu: bảng (`customers_…`), route (`/api/v1/customers`), permission, event,
         // mã lỗi, tool MCP (`customers.…`).
-        Manifest::new(
+        let manifest = Manifest::new(
             "customers",
-            "Customers: profiles, address book, groups with price lists, labels and internal notes; and the buyer's own profile.",
+            "Customers: profiles, address book, groups with price lists, labels, internal notes, loyalty points and tiers; and the buyer's own profile.",
         )
         // `auth`: event xoá tài khoản. `address`: tỉnh, xã. Không cần `catalog`: bảng giá của nhóm chỉ giữ ID.
         .depends_on(["auth", "address"])
@@ -80,27 +82,42 @@ impl Module for CustomersModule {
         .records(entity::records())
         .tenant_settings(settings::all())
         .permissions(permissions::all())
+        .provides::<dyn api::Customers>()
+        .provides::<dyn api::Loyalty>()
         .events(events::all())
-        .schedules([duplicates::schedule()])
+        .schedules([duplicates::schedule()].into_iter().chain(loyalty::daily::schedules()))
+        .after_missed_events(loyalty::daily::CATCH_UP)
         .retention(retention())
         .translation("vi", include_str!("../locales/vi.json"))
         .error_docs(ERROR_DOCS)
-        .unstable(|unstable| unstable.content([], moderation::FIELDS.iter().copied()))
+        .unstable(|unstable| {
+            unstable.content(moderation::KINDS.iter().copied(), moderation::FIELDS.iter().copied())
+        });
+        loyalty::files::declare(manifest)
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
+        // Gói luật hỏng thì server không khởi động: thà vậy còn hơn khuyến mại quá hạn mức.
+        loyalty::law::check(law::today())?;
         let reads = (*context.require::<SensitiveReads>()?).clone();
         let service = Arc::new(CustomerService {
             outbox: context.kernel()?,
             reads: reads.clone(),
             settings: settings::Settings(context.require::<dyn TenantSettings>().ok()),
             units: context.require::<dyn AdministrativeUnits>()?,
+            jobs: context.kernel()?,
+            purchases: OnceLock::new(),
         });
         context.routes(http::routes(&service))?;
         context.tools(tools::all(&service))?;
         context.contribute::<dyn FinderSource>(Arc::new(find::Customers(reads)))?;
         figures::start(context)?;
         duplicates::start(context)?;
+        let notices = loyalty::notice::start(context)?;
+        loyalty::daily::start(context, &service, notices)?;
+        loyalty::files::start(context)?;
+        context.contribute::<dyn ContentSource>(Arc::new(moderation::Declared))?;
+        context.provide::<dyn api::Loyalty>(Arc::new(loyalty::orders::Points(service)))?;
         let people = Arc::new(People { outbox: Some(context.kernel()?) });
         context.contribute::<dyn PersonalData>(people.clone())?;
         context.contribute::<dyn SubjectData>(people.clone())?;
@@ -118,7 +135,7 @@ impl Module for CustomersModule {
 }
 
 /// Giữ gì, tới bao giờ. Hồ sơ giữ tới khi bị xoá: lâu không mua thì xoá cần biết lần mua cuối, là việc của module đơn hàng (`docs/DECISIONS.md`).
-fn retention() -> [RetentionPolicy; 2] {
+fn retention() -> [RetentionPolicy; 3] {
     [
         RetentionPolicy::new(
             "customers.profile",
@@ -130,6 +147,13 @@ fn retention() -> [RetentionPolicy; 2] {
         RetentionPolicy::new(
             "customers.note",
             "Internal notes of staff about customers. Kept as long as the customer.",
+            DataCategory::Basic,
+            Keep::UntilDeleted,
+        ),
+        RetentionPolicy::new(
+            "customers.loyalty",
+            "Members of the loyalty programme: points, what every completed order counted for, tiers and their history, and the number of an identity paper when \
+             the shop collects it. Kept as long as the customer; the paper number until they leave the programme.",
             DataCategory::Basic,
             Keep::UntilDeleted,
         ),

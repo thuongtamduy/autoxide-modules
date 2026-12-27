@@ -93,3 +93,32 @@ async fn database_tu_choi_so_sai() {
     .await
     .unwrap();
 }
+
+/// Lùi bước thêm điểm trên database đã có đơn trả bằng điểm: tiền của đơn còn nguyên, khoản đó thành khoản giảm tay.
+#[tokio::test]
+async fn lui_buoc_diem_giu_tien() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 108_000, 9).await;
+        let (order, _) = store.guest_buys(&[(&pan, 1)], json!({})).await;
+        let uri = format!("/orders/{}/lower-price", id(&order));
+        let less = json!({"discount": {"amount_minor": 8_000, "label": "Khách quen"}});
+        ok(&store, "boss", "POST", &uri, Some(less)).await;
+        let tenant = store.default_tenant();
+        let write = tenant.db().begin_write().await.unwrap();
+        let update = write.update::<OrderDiscount>();
+        let update = update.set(OrderDiscount::SOURCE, "points".to_owned());
+        let update = update.set(OrderDiscount::POINTS, Some(80));
+        update.set(OrderDiscount::LINES, Some("[[0,8000]]".to_owned())).exec().await.unwrap();
+        write.commit().await.unwrap();
+        assert!(down(&store).await);
+        up(&store).await;
+        let kept: Vec<OrderDiscount> = tenant.db().read_latest().find().all().await.unwrap();
+        let kept: Vec<_> =
+            kept.iter().map(|one| (one.source.as_str(), one.amount_minor, one.points)).collect();
+        assert_eq!(kept, [("manual", 8_000, None)]);
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}

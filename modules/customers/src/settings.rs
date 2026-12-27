@@ -22,8 +22,16 @@ const GENDER: TenantSetting = TenantSetting::new(
 )
 .checked(check_switch);
 
-pub(crate) fn all() -> [TenantSetting; 2] {
-    [BIRTH_DATE, GENDER]
+const IDENTITY_NUMBER: TenantSetting = TenantSetting::new(
+    "customers.collect_identity_number",
+    "`true` or `false`: whether members of the loyalty programme may give the number of their identity paper. When unset, `false`. Decree \
+     81/2018/ND-CP, Article 14, lists it among what a loyalty card shows; Law 91/2025/QH15, Article 3, lets you keep only what you need. \
+     Decide which of the two applies to your programme, and tell members what you use it for before you turn it on.",
+)
+.checked(check_switch);
+
+pub(crate) fn all() -> [TenantSetting; 3] {
+    [BIRTH_DATE, GENDER, IDENTITY_NUMBER]
 }
 
 fn switch_value(raw: &str) -> Result<bool, FieldError> {
@@ -55,6 +63,11 @@ impl Settings {
             birth_date: self.is_on(tenant, &BIRTH_DATE).await?,
             gender: self.is_on(tenant, &GENDER).await?,
         })
+    }
+
+    /// Hội viên được ghi số giấy tờ tuỳ thân không.
+    pub(crate) async fn identity_number(&self, tenant: &TenantContext) -> Result<bool, Error> {
+        self.is_on(tenant, &IDENTITY_NUMBER).await
     }
 
     async fn is_on(

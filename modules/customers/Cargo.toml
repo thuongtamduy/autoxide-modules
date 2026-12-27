@@ -1,6 +1,6 @@
 [package]
 name = "customers"
-description = "Module customers: khách mua hàng của cửa hàng — hồ sơ, sổ địa chỉ, nhóm, nhãn, ghi chú nội bộ."
+description = "Module customers: khách mua hàng của cửa hàng — hồ sơ, sổ địa chỉ, nhóm, nhãn, ghi chú nội bộ, điểm thưởng và hạng."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,6 +20,8 @@ autoxide-notifications.workspace = true
 # `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
 autoxide-kernel = { workspace = true, features = ["unstable"] }
 modules-common.workspace = true
+# Phép tính tiền của điểm: phần giá điểm được trả, chia xuống dòng.
+modules-money = { path = "../../modules-money" }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

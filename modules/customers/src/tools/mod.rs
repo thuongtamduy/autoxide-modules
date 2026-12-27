@@ -2,10 +2,11 @@
 //!
 //! Tool đọc không khai `.read_only()`: quyền đọc của chúng là dữ liệu nhạy cảm, và core không nhận hai thứ đó cùng nhau.
 //!
-//! CỐ Ý không có tool cho: phần của chính người mua (`/me…`: chỉ phiên đăng nhập của họ được vào), và file CSV (`http/files.rs` nói vì sao).
+//! CỐ Ý không có tool cho: phần của chính người mua (`/me…`: chỉ phiên đăng nhập của họ được vào), và file CSV (`http/files.rs`, `loyalty.rs` nói vì sao).
 
 mod customers;
 mod groups;
+mod loyalty;
 mod notes;
 
 use std::sync::Arc;
@@ -24,6 +25,8 @@ pub(crate) fn all(service: &Arc<CustomerService>) -> Vec<Tool> {
     tools.extend(groups::groups(service));
     tools.extend(groups::labels(service));
     tools.extend(notes::all(service));
+    tools.extend(loyalty::rules(service));
+    tools.extend(loyalty::members(service));
     tools
 }
 

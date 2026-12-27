@@ -1,4 +1,5 @@
-//! What other modules may use: customers by id or by account, their group with its price list, and their addresses.
+//! What other modules may use: customers by id or by account, their group and tier with their price lists, their addresses; and the points of the
+//! loyalty programme for the module that takes orders ([`Loyalty`]).
 //!
 //! Another module takes the trait when it starts — `context.require::<dyn customers::api::Customers>()?` — and is registered
 //! after this one. **No function checks a permission:** the caller decides who may ask, and never hands the answer to someone who
@@ -9,10 +10,13 @@
 //! (an invoice) must be a copy of your own.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use autoxide_kernel::access::{Risk, ScopedPermission};
+use autoxide_kernel::currency::Currency;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
+use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
 /// Most ids of one call.
@@ -24,6 +28,14 @@ pub const READ: ScopedPermission = ScopedPermission::new(
     "Read customers (personal data): name, email, phone, addresses, group and labels.",
 )
 .with_risk(Risk::SensitiveData);
+
+/// The permission to spend the points of a customer for them, at the unit of the customer. A module that lets staff pay an order with points asks for
+/// it first.
+pub const REDEEM: ScopedPermission = ScopedPermission::new(
+    "customers.points.redeem",
+    "Spend the points of customers on orders entered for them.",
+)
+.with_risk(Risk::Money);
 
 /// Customers of a tenant.
 // `#[async_trait]` (kernel re-export): Rust chưa gọi được `async fn` của trait qua `dyn Trait`.
@@ -85,6 +97,29 @@ pub struct Customer {
     /// The shop does not sell to this customer any more: refuse their orders.
     pub blocked: bool,
     pub group: Option<CustomerGroup>,
+    /// Their tier in the loyalty programme; `None`: not a member, or no tier reached.
+    pub tier: Option<CustomerTier>,
+}
+
+impl Customer {
+    /// The price list of `catalog` they buy from: the one of their group, else the one of their tier.
+    pub fn price_list_id(&self) -> Option<Uuid> {
+        let group = self.group.as_ref().and_then(|group| group.price_list_id);
+        group.or_else(|| self.tier.as_ref()?.price_list_id)
+    }
+}
+
+/// The tier of a customer, as the rules in force today describe it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CustomerTier {
+    /// Stays the same when the rules change.
+    pub id: Uuid,
+    pub name: String,
+    /// 1 is the lowest.
+    pub rank: i32,
+    /// As for [`CustomerGroup::price_list_id`]. The one of the group comes first: [`Customer::price_list_id`].
+    pub price_list_id: Option<Uuid>,
 }
 
 /// The group of a customer.
@@ -125,6 +160,7 @@ impl std::fmt::Debug for Customer {
             .field("org_id", &self.org_id)
             .field("blocked", &self.blocked)
             .field("group", &self.group)
+            .field("tier", &self.tier)
             .finish_non_exhaustive()
     }
 }
@@ -132,5 +168,266 @@ impl std::fmt::Debug for Customer {
 impl std::fmt::Debug for CustomerAddress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CustomerAddress").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+/// The points of the loyalty programme, for the one module that takes orders. Points are not money: they lower the price of an order and are never
+/// paid out.
+///
+/// The module that takes orders calls [`price_points`](Self::price_points) while the buyer is looking and when they order,
+/// [`open_order`](Self::open_order) before the order becomes one (this is when points are taken), [`drop_order`](Self::drop_order) when it does not
+/// after all, [`order_changed`](Self::order_changed) whenever something happened to it, and answers questions about its orders ([`Purchases`]): what an
+/// order is worth now is always asked, so messages may come late, twice or in any order. **No function checks a permission.**
+#[autoxide_kernel::async_trait]
+pub trait Loyalty: Send + Sync {
+    /// What the points of a customer can take off these goods. The same answer for the same goods, points and day. `None`: the customer is not a member, or
+    /// there is no programme now.
+    ///
+    /// `wanted` more than what can be used: while the buyer is looking ([`PointsQuery::preview`]) as many as possible; else the error
+    /// `customers.points_not_usable`, also where `None` would be answered.
+    async fn price_points(
+        &self,
+        tenant: &TenantContext,
+        query: PointsQuery<'_>,
+    ) -> Result<Option<PointsOffer>, Error>;
+
+    /// An order of this customer is about to be placed: takes its points and notes the rules it was placed under. The same order again: nothing more
+    /// happens. Call it for every order of a customer, also without points: only orders opened here earn points.
+    ///
+    /// `customers.points_changed`: the points are no longer there, or no longer take off that much; the buyer has to look again.
+    async fn open_order(
+        &self,
+        tenant: &TenantContext,
+        purchase: &Purchase,
+        spent: Option<PointsSpent>,
+    ) -> Result<(), Error>;
+
+    /// The order was not placed after all: gives its points back. Again, or when it has none: nothing happens. It can come before an
+    /// [`open_order`](Self::open_order) of the same order that was under way: that one is then refused.
+    async fn drop_order(&self, tenant: &TenantContext, order_id: Uuid) -> Result<(), Error>;
+
+    /// Something happened to this order: it was placed, completed, cancelled or edited, goods came back, or a payment was recorded or reversed. Never inside a transaction. Safe to
+    /// repeat; an order this module does not know is ignored.
+    async fn order_changed(&self, tenant: &TenantContext, order_id: Uuid) -> Result<(), Error>;
+
+    /// Sets who answers questions about orders. Only while the server starts, and only once.
+    fn plug_purchases(&self, purchases: Arc<dyn Purchases>) -> Result<(), Error>;
+}
+
+/// The orders of the module that takes them, as this module needs them.
+#[autoxide_kernel::async_trait]
+pub trait Purchases: Send + Sync {
+    /// The placed orders `ids` (at most [`PURCHASES_MAX`]) that have a customer, in their latest committed state. Unknown ids, and orders still being placed, are left out.
+    async fn purchases(&self, tenant: &TenantContext, ids: &[Uuid])
+    -> Result<Vec<Purchase>, Error>;
+
+    /// Ids of placed orders with a customer, after the id `after`, by id, at most [`PURCHASES_MAX`]: to go through all of them once, after two tenants
+    /// were merged.
+    async fn ids_after(&self, tenant: &TenantContext, after: Uuid) -> Result<Vec<Uuid>, Error>;
+}
+
+/// Most orders of one call of [`Purchases`].
+pub const PURCHASES_MAX: usize = 200;
+
+/// What points could take off.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct PointsQuery<'a> {
+    pub customer_id: Uuid,
+    pub currency: Currency,
+    /// How many points the buyer wants to use; 0: they only ask what is possible.
+    pub wanted: i64,
+    pub lines: &'a [PointsLine],
+    /// The buyer is only looking.
+    pub preview: bool,
+    /// Language of the buyer, for the name of the programme.
+    pub locale: Option<&'a str>,
+}
+
+impl<'a> PointsQuery<'a> {
+    pub fn new(
+        customer_id: Uuid,
+        currency: Currency,
+        wanted: i64,
+        lines: &'a [PointsLine],
+    ) -> Self {
+        PointsQuery { customer_id, currency, wanted, lines, preview: false, locale: None }
+    }
+
+    /// The buyer is only looking.
+    #[must_use]
+    pub fn looking(mut self, preview: bool) -> Self {
+        self.preview = preview;
+        self
+    }
+
+    #[must_use]
+    pub fn in_language(mut self, locale: Option<&'a str>) -> Self {
+        self.locale = locale;
+        self
+    }
+}
+
+/// Goods to pay with points.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PointsLine {
+    /// What the buyer still pays for the line after every other discount, tax included.
+    pub amount_minor: i64,
+    /// What they would pay without any promotion, temporary prices included; at least `amount_minor`.
+    pub normal_minor: i64,
+    /// Groups of goods of the law (`catalog::api::SaleConditions::groups`).
+    pub groups: Vec<String>,
+}
+
+impl PointsLine {
+    pub fn new(amount_minor: i64, normal_minor: i64, groups: Vec<String>) -> Self {
+        PointsLine { amount_minor, normal_minor, groups }
+    }
+}
+
+/// What points take off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PointsOffer {
+    /// Name of the programme, for the order.
+    pub label: String,
+    /// Points the customer has; below 0 when they owe some.
+    pub balance: i64,
+    /// Most points usable for these goods; 0: none (`problem` says why).
+    pub usable: i64,
+    pub usable_minor: i64,
+    /// Points `wanted` that are used, and what they take off.
+    pub used: i64,
+    pub used_minor: i64,
+    /// `used_minor`, shared out: which line of the query, and how much.
+    pub lines: Vec<(usize, i64)>,
+    /// Fewest points of one order.
+    pub min_points: i64,
+    /// Why none is usable, as a stable code: `no_points`, `below_minimum`, `not_for_these_goods` or `turned_off`.
+    pub problem: Option<&'static str>,
+}
+
+/// Points an order uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PointsSpent {
+    pub points: i64,
+    /// What they took off.
+    pub amount_minor: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PurchaseState {
+    /// Placed (or about to be), not closed yet.
+    Open,
+    /// Delivered, paid, and the time to return it is over.
+    Completed,
+    Cancelled,
+}
+
+/// An order of a customer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Purchase {
+    pub id: Uuid,
+    /// The unit that sells.
+    pub org_id: OrgId,
+    pub customer_id: Uuid,
+    pub currency: Currency,
+    pub state: PurchaseState,
+    /// The buyer owes nothing.
+    pub paid: bool,
+    pub placed_at: Timestamp,
+    /// When it was closed ([`PurchaseState::Completed`]).
+    pub completed_at: Option<Timestamp>,
+    /// The goods, bundles taken apart, without the delivery fee.
+    pub parts: Vec<PurchasePart>,
+}
+
+impl Purchase {
+    pub fn new(
+        id: Uuid,
+        org_id: OrgId,
+        customer_id: Uuid,
+        currency: Currency,
+        placed_at: Timestamp,
+    ) -> Self {
+        Purchase {
+            id,
+            org_id,
+            customer_id,
+            currency,
+            state: PurchaseState::Open,
+            paid: false,
+            placed_at,
+            completed_at: None,
+            parts: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn completed(mut self, at: Timestamp, paid: bool) -> Self {
+        self.state = PurchaseState::Completed;
+        self.completed_at = Some(at);
+        self.paid = paid;
+        self
+    }
+
+    #[must_use]
+    pub fn cancelled(mut self) -> Self {
+        self.state = PurchaseState::Cancelled;
+        self
+    }
+
+    #[must_use]
+    pub fn with_parts(mut self, parts: Vec<PurchasePart>) -> Self {
+        self.parts = parts;
+        self
+    }
+}
+
+/// Goods of an order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PurchasePart {
+    pub id: Uuid,
+    /// What the buyer pays for it after every discount, tax included.
+    pub total_minor: i64,
+    /// What of `total_minor` came back.
+    pub returned_minor: i64,
+    /// What points took off it.
+    pub points_minor: i64,
+    /// What of `points_minor` was on goods that came back.
+    pub points_returned_minor: i64,
+    /// Groups of goods of the law it belongs to now; `None`: not known any more.
+    pub groups: Option<Vec<String>>,
+}
+
+impl PurchasePart {
+    /// Goods the buyer keeps, without points.
+    pub fn new(id: Uuid, total_minor: i64, groups: Option<Vec<String>>) -> Self {
+        let (returned_minor, points_minor, points_returned_minor) = (0, 0, 0);
+        PurchasePart {
+            id,
+            total_minor,
+            returned_minor,
+            points_minor,
+            points_returned_minor,
+            groups,
+        }
+    }
+
+    #[must_use]
+    pub fn returned(mut self, returned_minor: i64) -> Self {
+        self.returned_minor = returned_minor;
+        self
+    }
+
+    #[must_use]
+    pub fn paid_with_points(mut self, points_minor: i64, points_returned_minor: i64) -> Self {
+        self.points_minor = points_minor;
+        self.points_returned_minor = points_returned_minor;
+        self
     }
 }

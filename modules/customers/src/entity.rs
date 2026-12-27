@@ -4,6 +4,8 @@ use autoxide_kernel::db::{Record, RecordInfo, TenantKey};
 use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
+use crate::loyalty::entity as loyalty;
+
 /// Hồ sơ một khách mua hàng.
 // `scope = tenant`: handle `tenant.db()` tự thêm `tenant_id = <khách đang gọi>` vào MỌI truy vấn trên bảng này.
 #[derive(Record, Clone, PartialEq, Eq)]
@@ -170,7 +172,7 @@ pub(crate) mod source {
     pub(crate) const IMPORT: &str = "import";
 }
 
-pub(crate) fn records() -> [RecordInfo; 8] {
+pub(crate) fn records() -> [RecordInfo; 18] {
     [
         RecordInfo::of::<Customer>(),
         RecordInfo::of::<Contact>(),
@@ -180,5 +182,15 @@ pub(crate) fn records() -> [RecordInfo; 8] {
         RecordInfo::of::<CustomerLabel>(),
         RecordInfo::of::<Note>(),
         RecordInfo::of::<Merged>(),
+        RecordInfo::of::<loyalty::Program>(),
+        RecordInfo::of::<loyalty::Version>(),
+        RecordInfo::of::<loyalty::Tier>(),
+        RecordInfo::of::<loyalty::Member>(),
+        RecordInfo::of::<loyalty::Bucket>(),
+        RecordInfo::of::<loyalty::Entry>(),
+        RecordInfo::of::<loyalty::PointsOrder>(),
+        RecordInfo::of::<loyalty::PointsUse>(),
+        RecordInfo::of::<loyalty::Mark>(),
+        RecordInfo::of::<loyalty::TierChange>(),
     ]
 }

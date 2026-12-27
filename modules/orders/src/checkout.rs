@@ -199,7 +199,11 @@ impl OrderService {
 
     /// Bước 2 và 3, từ một lần đặt đã ghi.
     async fn resume(&self, tenant: &TenantContext, who: &Who, order: Order) -> Result<Step, Error> {
-        if let Err(error) = self.take_discounts(tenant, &order).await {
+        let taken = match self.take_discounts(tenant, &order).await {
+            Ok(()) => self.open_points(tenant, &order).await,
+            refused => refused,
+        };
+        if let Err(error) = taken {
             self.abandon(tenant, who, &order).await?;
             return Err(error);
         }
@@ -348,7 +352,7 @@ impl OrderService {
         self.discard(tenant, who, seen.id).await
     }
 
-    /// Trả lại mọi thứ lần đặt `id` đã lấy ở module khác: hàng đang giữ, lượt dùng mã giảm giá. Gọi bao nhiêu lần cũng được.
+    /// Trả lại mọi thứ lần đặt `id` đã lấy ở module khác: hàng đang giữ, lượt dùng mã giảm giá, điểm thưởng. Gọi bao nhiêu lần cũng được.
     async fn give_back(
         &self,
         tenant: &TenantContext,
@@ -357,6 +361,7 @@ impl OrderService {
         attempt: i32,
     ) -> Result<(), Error> {
         self.let_go(tenant, who, id, attempt).await?;
+        self.loyalty.drop_order(tenant, id).await?;
         match self.plugs.discounts() {
             Some(plug) => plug.release(tenant, id).await,
             None => Ok(()),
@@ -566,6 +571,11 @@ fn rows(
             reference: one.reference.clone(),
             base_minor: one.base_minor,
             explanation: one.explanation.clone(),
+            points: one.points,
+            lines: match one.points {
+                Some(_) => Some(serde_json::to_string(&one.lines).map_err(Error::internal)?),
+                None => None,
+            },
         });
     }
     let goods =

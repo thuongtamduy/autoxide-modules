@@ -9,7 +9,7 @@ use autoxide_kernel::db::{Cond, Queries as _};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use autoxide_kernel::time::{Date, Timestamp};
-use customers::api::AddressChoice;
+use customers::api::{AddressChoice, PointsOffer};
 use modules_money::{Discount, Money, Ratio};
 use uuid::Uuid;
 
@@ -20,6 +20,7 @@ use crate::api::{
 use crate::cart::Buyer;
 use crate::entity::{self, method, status};
 use crate::law;
+use crate::points::{self, Buying};
 use crate::pricing::{self, Place, PricedLine};
 use crate::service::OrderService;
 use crate::settings::{self, Shop};
@@ -61,6 +62,8 @@ pub(crate) struct Choices {
     pub shipping: Option<String>,
     pub payment_method: Option<String>,
     pub codes: Vec<String>,
+    /// Số điểm thưởng muốn dùng.
+    pub points: Option<i64>,
     pub note: Option<String>,
     pub confirm_age: bool,
 }
@@ -120,6 +123,9 @@ pub(crate) struct Applied {
     pub reference: Option<String>,
     pub base_minor: Option<i64>,
     pub explanation: Option<String>,
+    /// Số điểm đã dùng, và khoản này chia xuống các dòng thế nào (`points.rs`).
+    pub points: Option<i64>,
+    pub lines: Vec<(usize, i64)>,
 }
 
 impl Applied {
@@ -135,6 +141,8 @@ impl Applied {
             reference: offer.reference.as_ref().map(|reference| cut(reference, REFERENCE_MAX)),
             base_minor: offer.base_minor,
             explanation: offer.explanation.as_ref().map(|text| cut(text, EXPLANATION_MAX)),
+            points: None,
+            lines: Vec::new(),
         }
     }
 
@@ -159,6 +167,8 @@ pub(crate) struct Purchase {
     pub totals: Option<Totals>,
     pub taxed_on: Date,
     pub discounts: Vec<Applied>,
+    /// Điểm thưởng của người mua dùng được tới đâu; `None`: họ không tham gia chương trình nào.
+    pub points: Option<PointsOffer>,
     /// Mã không giảm được gì (chỉ khi xem trước).
     pub refused_codes: Vec<RefusedCode>,
     /// Mọi cách giao được; rỗng khi không có gì phải giao.
@@ -330,6 +340,22 @@ impl OrderService {
         let hand = order.by_hand.and_then(|hand| hand.discount.as_ref());
         let hand = hand.map(|hand| hand_discount(hand, currency)).transpose()?;
         cuts.extend(hand.iter().map(|(_, cut)| Cut::on_goods(cut.clone())));
+        // Điểm đứng sau mọi khoản giảm khác trên tiền hàng: chỉ lấy phần chỗ luật còn cho.
+        let buying = Buying {
+            customer: buyer.customer.as_ref().map(|customer| customer.id),
+            currency,
+            good: &good,
+            drafts: &drafts,
+            cuts: &cuts,
+            rules,
+            wanted: choices.points,
+            locale: query.locale,
+            preview: order.preview,
+        };
+        let points = self.points_offer(tenant, buying).await?;
+        let by_points = points.as_ref().and_then(|offer| points::applied(offer, query.locale));
+        let (cut, paid_with_points) = by_points.unzip();
+        cuts.extend(cut);
 
         let mut problems = Vec::new();
         let goods = pricing::stocked(
@@ -412,7 +438,10 @@ impl OrderService {
             reference: None,
             base_minor: None,
             explanation: None,
+            points: None,
+            lines: Vec::new(),
         }));
+        discounts.extend(paid_with_points);
         let taken = before.as_ref().map(|before| before.discounts.clone()).unwrap_or_default();
         for (one, taken) in discounts.iter_mut().zip(&taken) {
             one.amount_minor = *taken;
@@ -483,6 +512,7 @@ impl OrderService {
             totals,
             taxed_on,
             discounts,
+            points,
             refused_codes: refused,
             rates,
             shipping,

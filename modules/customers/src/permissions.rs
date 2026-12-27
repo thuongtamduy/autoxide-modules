@@ -43,6 +43,23 @@ pub(crate) const NOTES_WRITE: ScopedPermission = ScopedPermission::new(
     "Write, change and delete internal notes about customers.",
 );
 
+/// Khai ở `api` vì `orders` hỏi quyền này khi nhân viên nhập đơn trả bằng điểm của khách.
+pub(crate) const POINTS_REDEEM: ScopedPermission = crate::api::REDEEM;
+
+/// Tách khỏi `customers.write`: điểm đổi được thành khoản giảm, hạng đổi được giá.
+pub(crate) const LOYALTY_ADJUST: ScopedPermission = ScopedPermission::new(
+    "customers.loyalty.adjust",
+    "Add or take points of customers by hand, and set their tier.",
+)
+.with_risk(Risk::Money);
+
+/// Chương trình là một cho cả khách thuê, nên quyền này xét ở nút gốc.
+pub(crate) const LOYALTY_MANAGE: ScopedPermission = ScopedPermission::new(
+    "customers.loyalty.manage",
+    "Write the rules of the loyalty programme: how points are earned and used, and the tiers.",
+)
+.with_risk(Risk::Money);
+
 pub(crate) fn all() -> Vec<Permission> {
     [
         CUSTOMERS_READ,
@@ -53,6 +70,9 @@ pub(crate) fn all() -> Vec<Permission> {
         GROUPS_MANAGE,
         NOTES_READ,
         NOTES_WRITE,
+        POINTS_REDEEM,
+        LOYALTY_ADJUST,
+        LOYALTY_MANAGE,
     ]
     .into_iter()
     .map(ScopedPermission::permission)

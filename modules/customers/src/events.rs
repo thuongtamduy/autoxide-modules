@@ -3,6 +3,7 @@
 
 use autoxide_kernel::event::{Event, EventInfo};
 use autoxide_kernel::http::Schema;
+use autoxide_kernel::time::Date;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -121,6 +122,56 @@ event!(
     }
 );
 
+event!(
+    /// Payload of `customers.loyalty_changed`.
+    LoyaltyChanged, "customers.loyalty_changed", {
+        /// The root unit: the programme is one for the whole tenant.
+        org_id: Uuid,
+        /// The rules of the loyalty programme that changed.
+        version_id: Uuid,
+        /// `created`, `updated` or `deleted`.
+        change: String,
+        /// The first day they hold.
+        starts_on: Date,
+    }
+);
+event!(
+    /// Payload of `customers.member_changed`.
+    MemberChanged, "customers.member_changed", {
+        org_id: Uuid,
+        customer_id: Uuid,
+        /// `joined` or `left`.
+        change: String,
+    }
+);
+event!(
+    /// Payload of `customers.points_changed`: one event for one change of the balance.
+    PointsChanged, "customers.points_changed", {
+        org_id: Uuid,
+        customer_id: Uuid,
+        /// Added to the balance; negative when taken.
+        points: i64,
+        /// The balance after it; below 0 when the customer owes points.
+        balance: i64,
+        /// The order it is about, if one.
+        order_id: Option<Uuid>,
+    }
+);
+event!(
+    /// Payload of `customers.tier_changed`.
+    TierChanged, "customers.tier_changed", {
+        org_id: Uuid,
+        customer_id: Uuid,
+        from_tier_id: Option<Uuid>,
+        /// `null`: no tier any more.
+        to_tier_id: Option<Uuid>,
+        /// The new one is higher.
+        up: bool,
+        /// `reached`, `not_kept`, `staff`, `merged`, `removed` or `left`.
+        cause: String,
+    }
+);
+
 pub(crate) fn all() -> Vec<EventInfo> {
     vec![
         EventInfo::of::<CustomerCreated>("A customer was added.").about_unit(),
@@ -143,6 +194,14 @@ pub(crate) fn all() -> Vec<EventInfo> {
             "An internal note about a customer was written, changed or deleted.",
         )
         .about_unit(),
+        EventInfo::of::<LoyaltyChanged>(
+            "Rules of the loyalty programme were written, changed or deleted.",
+        )
+        .about_unit(),
+        EventInfo::of::<MemberChanged>("A customer joined or left the loyalty programme.")
+            .about_unit(),
+        EventInfo::of::<PointsChanged>("The points of a customer changed.").about_unit(),
+        EventInfo::of::<TierChanged>("A customer reached, lost or was given a tier.").about_unit(),
     ]
 }
 
@@ -152,6 +211,10 @@ pub(crate) fn customer_subject(id: Uuid) -> Option<String> {
 
 pub(crate) fn group_subject(id: Uuid) -> Option<String> {
     Some(format!("customers.group:{id}"))
+}
+
+pub(crate) fn version_subject(id: Uuid) -> Option<String> {
+    Some(format!("customers.loyalty_version:{id}"))
 }
 
 pub(crate) fn label_subject(id: Uuid) -> Option<String> {

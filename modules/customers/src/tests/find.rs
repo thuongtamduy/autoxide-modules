@@ -78,7 +78,11 @@ async fn so_lieu_bang_danh_sach() {
         shown.sort();
         assert_eq!(
             shown,
-            [("customers.duplicates".to_owned(), 1), ("customers.new".to_owned(), 2)]
+            [
+                ("customers.duplicates".to_owned(), 1),
+                ("customers.members".to_owned(), 0),
+                ("customers.new".to_owned(), 2)
+            ]
         );
         assert!(figures(&app, "lan").await.is_empty());
     })

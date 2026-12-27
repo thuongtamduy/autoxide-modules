@@ -5,13 +5,14 @@
 //! khách trước, nên xoá hay gộp một khách không để lại dòng mồ côi.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use autoxide_address::api::AdministrativeUnits;
 use autoxide_kernel::access::{Principal, ScopedPermission};
 use autoxide_kernel::db::{AcceptedBy, Cond, Handle, Queries as _, Tenant, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::{Actor, Event, Outbox};
+use autoxide_kernel::job::JobQueue;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::privacy::SensitiveReads;
 use autoxide_kernel::search::TextSearch;
@@ -20,9 +21,11 @@ use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
 use uuid::Uuid;
 
+use crate::api::Purchases;
 use crate::contacts::{self, SelfTyped};
 use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, source, status};
 use crate::events::{self, CustomerCreated, CustomerDeleted, CustomerUpdated};
+use crate::loyalty::entity::{Bucket, Entry, Member, PointsOrder, PointsUse, TierChange};
 use crate::permissions::{CUSTOMERS_DELETE, CUSTOMERS_READ, CUSTOMERS_WRITE};
 use crate::scope;
 use crate::settings::Settings;
@@ -54,6 +57,9 @@ pub(crate) struct CustomerService {
     pub(crate) reads: SensitiveReads,
     pub(crate) settings: Settings,
     pub(crate) units: Arc<dyn AdministrativeUnits>,
+    pub(crate) jobs: JobQueue,
+    /// Đơn hàng: `orders` cắm vào lúc khởi động (`api::Loyalty::plug_purchases`). Chưa cắm thì không đơn nào tích điểm.
+    pub(crate) purchases: OnceLock<Arc<dyn Purchases>>,
 }
 
 impl CustomerService {
@@ -439,6 +445,14 @@ pub(crate) async fn delete_rows(transaction: &TenantTx, ids: &[Uuid]) -> Result<
     let labels = transaction.delete::<CustomerLabel>();
     labels.filter(CustomerLabel::CUSTOMER_ID.is_in(ids())).exec().await?;
     transaction.delete::<Merged>().filter(Merged::CUSTOMER_ID.is_in(ids())).exec().await?;
+    transaction.delete::<Member>().filter(Member::CUSTOMER_ID.is_in(ids())).exec().await?;
+    transaction.delete::<Bucket>().filter(Bucket::CUSTOMER_ID.is_in(ids())).exec().await?;
+    transaction.delete::<Entry>().filter(Entry::CUSTOMER_ID.is_in(ids())).exec().await?;
+    let orders = transaction.delete::<PointsOrder>();
+    orders.filter(PointsOrder::CUSTOMER_ID.is_in(ids())).exec().await?;
+    transaction.delete::<PointsUse>().filter(PointsUse::CUSTOMER_ID.is_in(ids())).exec().await?;
+    let tiers = transaction.delete::<TierChange>();
+    tiers.filter(TierChange::CUSTOMER_ID.is_in(ids())).exec().await?;
     for id in ids() {
         contacts::release(transaction, id).await?;
     }

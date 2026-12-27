@@ -6,11 +6,14 @@ use autoxide_kernel::time::{Date, TimeZone, Timestamp};
 /// (Luật 91/2025/QH15 Điều 24, hiệu lực 01/01/2026), mà phần này chưa có chỗ ghi lời đồng ý đó, nên không nhận.
 pub(crate) const CHILD_UNDER: i32 = 16;
 
-/// Hôm nay ở Việt Nam: tuổi tính theo ngày ở đây, không theo UTC.
+/// Hôm nay ở Việt Nam: tuổi, quy tắc tích điểm và hạn điểm tính theo ngày ở đây, không theo UTC.
 pub(crate) fn today() -> Date {
+    day_of(Timestamp::now())
+}
+
+pub(crate) fn day_of(at: Timestamp) -> Date {
     // UTC+7 quanh năm.
-    let now = Timestamp::now();
-    TimeZone::fixed(7 * 3600).map_or_else(|| now.date_utc(), |zone| now.date_in(&zone))
+    TimeZone::fixed(7 * 3600).map_or_else(|| at.date_utc(), |zone| at.date_in(&zone))
 }
 
 /// Người sinh ngày `born` chưa đủ tuổi vào ngày `today`.

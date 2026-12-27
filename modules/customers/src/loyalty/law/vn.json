@@ -1,0 +1,14 @@
+{
+  "reviewed": "2026-12-27",
+  "rules": [
+    {"code": "price_cut", "share": "50", "from": "2025-07-01", "to": null, "basis": "Thông tư 39/2025/TT-BCT Điều 4 khoản 1"},
+    {"code": "program", "share": "50", "from": "2025-07-01", "to": null, "basis": "Thông tư 39/2025/TT-BCT Điều 3 khoản 2 (khoản 1 miễn cho Điều 14 Nghị định 81/2018/NĐ-CP, khoản 2 thì không)"}
+  ],
+  "banned": [
+    {"code": "alcohol", "groups": ["label-07"], "from": "2018-07-15", "to": null, "basis": "Nghị định 81/2018/NĐ-CP Điều 5 khoản 1"},
+    {"code": "tobacco", "groups": ["label-08", "nicotine-pouch-shisha", "e-cigarette-parts", "tobacco-materials", "tobacco-imitations", "banned-e-cigarettes"], "from": "2018-07-15", "to": null, "basis": "Nghị định 81/2018/NĐ-CP Điều 5 khoản 1"},
+    {"code": "breast_milk_substitute", "groups": ["breast-milk-substitute"], "from": "2018-07-15", "to": null, "basis": "Nghị định 81/2018/NĐ-CP Điều 5 khoản 1"},
+    {"code": "medicine", "groups": ["label-12", "medicine-otc", "medicine-prescription", "medicine-controlled", "medicine-restricted", "vaccine"], "from": "2018-07-15", "to": null, "basis": "Nghị định 81/2018/NĐ-CP Điều 5 khoản 1"},
+    {"code": "prohibited_goods", "groups": ["banned-narcotics", "banned-chemicals", "banned-wildlife", "banned-human-parts", "banned-firecrackers", "banned-national-treasures", "banned-n2o"], "from": "2006-01-01", "to": null, "basis": "Luật Thương mại 36/2005/QH11 Điều 100 khoản 1, 2"}
+  ]
+}

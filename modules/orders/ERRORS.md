@@ -48,6 +48,8 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="orders.total_changed"></a>`orders.total_changed` | 409 | The total is no longer the one the buyer saw; the message has the new one. Nothing was ordered. | Show a new quote, then order with its total. |
 | <a id="orders.age_not_confirmed"></a>`orders.age_not_confirmed` | 409 | Something may only be sold from an age on. | Ask the buyer, then send `confirm_age: true`. |
 | <a id="orders.no_shipping_method"></a>`orders.no_shipping_method` | 409 | The shop has no way to deliver to this address. | The shop adds one under `/orders/shipping-methods`. |
+| <a id="orders.no_points"></a>`orders.no_points` | 409 | Points were sent, but the buyer has no profile here. | Send the order without `points`, or let them sign in. |
+| <a id="orders.points_need_person"></a>`orders.points_need_person` | 403 | An AI agent wants to pay with the points of a customer. | A person enters the order, or the buyer orders it. |
 | <a id="orders.no_discount_codes"></a>`orders.no_discount_codes` | 409 | Codes were sent, but no module gives discounts here. | Send the order without codes. |
 | <a id="orders.too_many_goods"></a>`orders.too_many_goods` | 409 | More different goods than one order can hold, those inside bundles counted. | Split it into several orders. |
 | <a id="orders.amount_too_large"></a>`orders.amount_too_large` | 409 | The amounts are beyond what can be written exactly. | Split it into several orders. |

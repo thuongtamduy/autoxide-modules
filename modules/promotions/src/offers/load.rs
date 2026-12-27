@@ -175,9 +175,9 @@ impl PromotionService {
         let wants = |raw: &str| from_json::<BTreeSet<Uuid>>(raw).map(|all| !all.is_empty());
         let grouped = opened.iter().map(|one| wants(&one.program.group_ids));
         let grouped = grouped.collect::<Result<Vec<bool>, Error>>()?.contains(&true);
-        let group = match typed || grouped {
-            true => self.group_of(tenant, buyer).await?,
-            false => None,
+        let groups = match typed || grouped {
+            true => self.groups_of(tenant, buyer).await?,
+            false => Vec::new(),
         };
         let mut rules = Vec::with_capacity(opened.len());
         for Opened { program, codes } in opened {
@@ -201,7 +201,7 @@ impl PromotionService {
             if !wanted.is_empty() {
                 if buyer.customer_id.is_none() && buyer.user_id.is_none() {
                     closed = Some(Reason::SignIn);
-                } else if !group.is_some_and(|group| wanted.contains(&group)) {
+                } else if !groups.iter().any(|group| wanted.contains(group)) {
                     closed = Some(Reason::NotForBuyer);
                 }
             }
@@ -254,10 +254,13 @@ impl PromotionService {
         Ok(rules)
     }
 
-    async fn group_of(&self, tenant: &TenantContext, buyer: Buyer) -> Result<Option<Uuid>, Error> {
-        let Some(id) = buyer.customer_id else { return Ok(None) };
+    /// Nhóm khách của người mua, và hạng của họ trong chương trình khách hàng thường xuyên: hai loại ID không bao giờ trùng nhau, nên điều kiện nhận cả hai ở cùng một chỗ.
+    async fn groups_of(&self, tenant: &TenantContext, buyer: Buyer) -> Result<Vec<Uuid>, Error> {
+        let Some(id) = buyer.customer_id else { return Ok(Vec::new()) };
         let customer = self.customers.customers(tenant, &[id]).await?.remove(&id);
-        Ok(customer.and_then(|customer| customer.group).map(|group| group.id))
+        let Some(customer) = customer else { return Ok(Vec::new()) };
+        let (group, tier) = (customer.group.map(|one| one.id), customer.tier.map(|one| one.id));
+        Ok(group.into_iter().chain(tier).collect())
     }
 
     /// Lượt người mua này đã dùng: theo chương trình, và theo mã.
