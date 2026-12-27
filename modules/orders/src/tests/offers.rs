@@ -280,7 +280,13 @@ mod steps_of_m0004 {
         Migrator::new(vec![ModuleMigrations::new("orders", crate::migration::all())]).unwrap()
     }
     pub(super) async fn down(app: &TestApp) {
-        assert_eq!(migrator().down(app.database(), "orders", 1).await.unwrap().len(), 1);
+        // Lùi cả các bản xếp sau nó: số bước không được phụ thuộc bản nào đang ở cuối.
+        let all = crate::migration::all();
+        let after = all.iter().skip_while(|one| one.name() != "m0004_discount_copy").count();
+        assert!(after > 0, "không thấy m0004");
+        let steps = after.try_into().unwrap();
+        let reverted = migrator().down(app.database(), "orders", steps).await.unwrap();
+        assert_eq!(reverted.len(), after);
     }
     pub(super) async fn up(app: &TestApp) {
         migrator().up(app.database()).await.unwrap();
