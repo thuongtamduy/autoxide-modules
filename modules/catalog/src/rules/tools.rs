@@ -5,12 +5,13 @@ use std::sync::Arc;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::http::{Schema, Validate};
-use autoxide_kernel::mcp::{NoInput, Tool};
+use autoxide_kernel::mcp::{NoInput, PageInput, Tool};
+use autoxide_kernel::pagination::Page;
 use autoxide_kernel::tenancy::TenantContext;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::dto::{CategoryRulesResponse, LawPackResponse};
+use super::dto::{CategoryRulesResponse, LawPackResponse, ShopRuleResponse};
 use super::http::PreparedAttributesResponse;
 use super::service::RuleService;
 use crate::config::Shops;
@@ -26,6 +27,22 @@ pub(crate) struct CategoryRulesInput {
     org_id: Option<Uuid>,
 }
 
+/// Which rules to list.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ListRulesInput {
+    /// Only rules set on exactly this category.
+    category_id: Option<Uuid>,
+    /// `true`: only `min_age` rules in force of 18 years or more that leave cash allowed.
+    #[serde(default)]
+    review: bool,
+    /// Maximum number of items to return, 1 to 200. Defaults to 50.
+    #[schema(minimum = 1, maximum = 200)]
+    limit: Option<u32>,
+    /// `pagination.next_cursor` of the previous page.
+    cursor: Option<String>,
+}
+
 /// Which attributes to create.
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +56,7 @@ pub(crate) struct PrepareAttributesInput {
 
 pub(super) fn all(service: &Arc<RuleService>, shops: &Shops) -> Vec<Tool> {
     let (category, prepare, shops) = (service.clone(), service.clone(), shops.clone());
+    let rules = service.clone();
     vec![
         // mcp-principal: gói luật là dữ liệu công khai đi kèm chương trình, không có gì của khách.
         Tool::new(
@@ -64,6 +82,24 @@ pub(super) fn all(service: &Arc<RuleService>, shops: &Shops) -> Vec<Tool> {
                     let (id, org) = (input.category_id, input.org_id);
                     let found = service.of_category(&tenant, &principal, id, org).await?;
                     CategoryRulesResponse::of(found)
+                }
+            },
+        )
+        .requires(CATALOG_READ)
+        .read_only(),
+        Tool::new(
+            "list_rules",
+            "List the shop's own rules. With `review`: age rules that may concern alcohol; tell a person, who puts the category in its \
+             group of the law pack or adds a `no_cash` rule.",
+            move |tenant: TenantContext, principal: Principal, input: ListRulesInput| {
+                let service = rules.clone();
+                async move {
+                    let page = PageInput::new(input.limit, input.cursor, None).page()?;
+                    let (category, review) = (input.category_id, input.review);
+                    let page = service.list(&tenant, &principal, category, review, &page).await?;
+                    let data = page.data.iter().map(ShopRuleResponse::of);
+                    let data = data.collect::<Result<_, _>>()?;
+                    Ok::<_, Error>(Page { data, pagination: page.pagination })
                 }
             },
         )

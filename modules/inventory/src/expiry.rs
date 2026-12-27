@@ -96,12 +96,7 @@ impl EventHandler for LetGo {
         // Đối soát hỏng cũng không được làm mất lượt nhả.
         let checked = self.0.check_holds(&event.tenant).await;
         // Kho và hàng vừa sang: bên nghe event ở khách này có thể chưa từng nghe về chúng.
-        let again = async {
-            let transaction = event.tenant.db().begin_write().await?;
-            replay::queue(&self.0.jobs, &transaction, &event.tenant).await?;
-            transaction.commit().await
-        };
-        let again = again.await;
+        let again = replay::start_over(&self.0.jobs, &event.tenant).await;
         plan_next(&self.0.jobs, &event.tenant, None, None).await.and(checked).and(again)
     }
 }

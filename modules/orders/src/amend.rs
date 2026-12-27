@@ -14,7 +14,7 @@ use modules_money::TaxMethod;
 use uuid::Uuid;
 
 use crate::entity::{Line, Order, OrderDiscount, Part, line_kind, status};
-use crate::errors::wrong_status;
+use crate::errors::{nothing_to_deliver, wrong_status};
 use crate::history::Action;
 use crate::lifecycle::{next, stop_waiting};
 use crate::purchase::{Address, HandDiscount, hand_discount};
@@ -43,7 +43,7 @@ pub(crate) struct Correction {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct NewAddress {
     pub recipient_name: String,
-    pub recipient_phone: String,
+    pub recipient_phone: Option<String>,
     pub province_code: String,
     pub commune_code: String,
     pub line: String,
@@ -303,10 +303,14 @@ impl OrderService {
             if let Some(to) = address {
                 can_change(&before)?;
                 if before.address_line.is_none() {
-                    return Err(Error::conflict(
-                        "orders.nothing_to_deliver",
-                        "This order is not delivered to an address.",
-                    ));
+                    return Err(nothing_to_deliver());
+                }
+                if !before.pickup && to.phone.is_none() {
+                    return Err(Error::validation(vec![FieldError::new(
+                        "address.recipient_phone",
+                        "required",
+                        "is required for delivery: the carrier calls it",
+                    )]));
                 }
                 // Phí giao đã tính cho tỉnh cũ: sang tỉnh khác thì đặt đơn mới. Địa chỉ người mua khai khi tự đến nhận thì không có phí nào.
                 if !before.pickup
@@ -340,7 +344,8 @@ impl OrderService {
         problems: &mut Vec<FieldError>,
     ) -> Result<Option<Address>, Error> {
         let name = text::line("address.recipient_name", &new.recipient_name, 1, NAME_MAX, problems);
-        let phone = text::phone("address.recipient_phone", Some(&new.recipient_phone), problems);
+        let phone =
+            text::phone("address.recipient_phone", new.recipient_phone.as_deref(), problems);
         let line = text::line("address.line", &new.line, 1, 300, problems);
         let input = autoxide_address::api::AddressInput::new(
             "VN",

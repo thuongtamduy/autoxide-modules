@@ -44,6 +44,11 @@ async fn quy_tac_tuoi_can_xem_lai() {
         );
         let both: BTreeSet<String> = [north.clone(), south.clone()].into();
         assert_eq!(listed(&world, "ada").await, both);
+        let client = app.mcp("ada").await.unwrap();
+        let ask = autoxide_testkit::tool("catalog.list_rules", json!({"review": true, "limit": 50}));
+        let told = client.call_tool(ask).await.unwrap().structured_content.unwrap();
+        client.cancel().await.unwrap();
+        assert_eq!(told["data"].as_array().unwrap().iter().map(id).collect::<BTreeSet<_>>(), both);
         assert_eq!(listed(&world, "south").await, [south.clone()].into(), "nút khác không thấy");
         // Quy tắc của nhánh khác, của danh mục khác không phủ; của nút trên và danh mục trên thì phủ.
         let cash = |category: &str, org: Uuid| json!({"kind": "no_cash", "reason": "x", "category_id": category, "org_id": org});

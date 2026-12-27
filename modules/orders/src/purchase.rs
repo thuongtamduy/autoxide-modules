@@ -141,6 +141,8 @@ pub(crate) struct Order<'a> {
     pub wanted: &'a [(Uuid, i64)],
     pub choices: &'a Choices,
     pub by_hand: Option<&'a ByHand>,
+    /// Một nhân viên tự tay nhập, không phải API key hay AI nhập hộ người mua ở trên mạng.
+    pub in_person: bool,
     pub locale: Option<&'a str>,
     pub preview: bool,
 }
@@ -270,8 +272,8 @@ impl OrderService {
         let pickup = shipping.as_ref().is_some_and(|rate| rate.pickup);
         let conditions = || lines.iter().filter_map(|line| line.conditions.as_ref());
         // Mua rượu, bia trên mạng: người mua khai tên và địa chỉ cư trú kể cả khi tự đến nhận (NĐ 24/2020/NĐ-CP Điều 6 khoản 1). Hàng số, dịch vụ
-        // không có chỗ gõ địa chỉ. Đơn nhân viên nhập thì không phải người mua khai.
-        let asks_address = order.by_hand.is_none()
+        // không có chỗ gõ địa chỉ. Đơn nhân viên tự tay nhập thì không phải người mua khai.
+        let asks_address = !order.in_person
             && !goods.is_empty()
             && conditions().any(|rules| rules.age_declaration);
         let delivered = shipping.is_some() && !pickup;
@@ -324,7 +326,7 @@ impl OrderService {
         let min_age = ages.max();
         let mut payment_methods = self.payment_methods(tenant, place.org_id, &shop).await?;
         // Luật cấm tiền mặt khi bán TRÊN MẠNG. Nhân viên nhập đơn cho người đến lấy tại cửa hàng là bán tại chỗ; nhập để giao đi thì không.
-        let at_the_shop = order.by_hand.is_some() && pickup;
+        let at_the_shop = order.in_person && pickup;
         let no_cash = !at_the_shop && conditions().any(|rules| rules.no_cash);
         if no_cash {
             payment_methods.retain(|one| one != method::COD);

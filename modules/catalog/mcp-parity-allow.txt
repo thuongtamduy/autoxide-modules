@@ -15,6 +15,5 @@ rest-only GET /api/v1/catalog/products/{id}/variants/{variant_id}/digital-files/
 rest-only GET /api/v1/catalog/brands/{id} # list_brands trả cùng các trường
 rest-only GET /api/v1/catalog/documents/{id} # list_product_documents trả cùng giấy tờ
 rest-only GET /api/v1/catalog/products/{id}/versions/{version_id} # get_product_at trả nội dung sản phẩm ở một thời điểm
-rest-only GET /api/v1/catalog/rules # get_category_rules, get_sale_law trả các quy tắc và nhóm
 rest-only GET /api/v1/catalog/rules/law/groups/{code} # get_category_rules, get_sale_law trả các quy tắc và nhóm
 rest-only POST /api/v1/catalog/addresses/check # get_addresses nói chỗ sai của bộ đang dùng; thử một bộ mới là việc của trang cài đặt

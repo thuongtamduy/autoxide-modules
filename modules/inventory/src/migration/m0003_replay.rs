@@ -17,7 +17,8 @@ impl autoxide_kernel::migration::Migration for Replay {
             Table::new(TABLE)
                 .column(schema::pk_uuid("id"))
                 .column(schema::uuid("tenant_id"))
-                .column(schema::timestamp_with_time_zone("done_at")),
+                .column(schema::timestamp_with_time_zone("done_at"))
+                .column(schema::boolean("settled")),
         );
         plan.create_index(Index::unique("inventory_replay_tenant_unique").on(TABLE, ["tenant_id"]));
     }

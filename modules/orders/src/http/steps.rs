@@ -146,7 +146,7 @@ async fn prepare_order(
     responses(
         (status = 200, description = "The order now.", body = Data<OrderStateResponse>),
         (status = 404, description = "No order with this id; code `orders.order_not_found`.", body = Problem),
-        (status = 409, description = "It is not `confirmed` or `preparing` (`orders.wrong_status`), not paid (`orders.not_paid`), or its goods are not there (`orders.not_enough_stock`, `orders.goods_not_held`).", body = Problem),
+        (status = 409, description = "It is not `confirmed` or `preparing` (`orders.wrong_status`), not paid (`orders.not_paid`), fetched at the shop although you name a carrier or tracking code (`orders.nothing_to_deliver`), or its goods are not there (`orders.not_enough_stock`, `orders.goods_not_held`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]

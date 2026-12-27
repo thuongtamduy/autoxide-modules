@@ -60,7 +60,7 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="orders.not_paid"></a>`orders.not_paid` | 409 | The buyer still owes money. | Record the payment first. |
 | <a id="orders.refund_due"></a>`orders.refund_due` | 409 | The shop still owes the buyer money of this order, or a refund is still `pending`. | Give it back (`/refunds`) first, or wait for the gateway. |
 | <a id="orders.return_open"></a>`orders.return_open` | 409 | A return still waits. | Answer it, or receive its goods. |
-| <a id="orders.nothing_to_deliver"></a>`orders.nothing_to_deliver` | 409 | The order is fetched at the shop, or has nothing to deliver. | There is no address to correct. |
+| <a id="orders.nothing_to_deliver"></a>`orders.nothing_to_deliver` | 409 | The order is fetched at the shop, or has nothing to deliver. | There is no address to correct. To hand over an order the buyer fetches, send no carrier and no tracking code; to deliver it, cancel it and place one with delivery. |
 | <a id="orders.other_province"></a>`orders.other_province` | 409 | The delivery fee was worked out for another province. | Cancel the order and place a new one. |
 | <a id="orders.cash_not_allowed"></a>`orders.cash_not_allowed` | 409 | The order has goods that may not be paid in cash (alcohol sold online, or a `no_cash` rule of the shop). | Record a bank transfer, or let the buyer pay through the gateway. |
 | <a id="orders.more_than_due"></a>`orders.more_than_due` | 409 | More money than the buyer agreed to pay, what was already paid counted, and more than the order still owes; the message says how much can still be recorded. | Record that much; give the rest back to the buyer. |

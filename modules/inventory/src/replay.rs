@@ -1,7 +1,8 @@
 //! Phát lại tình trạng kho cho module giữ bản ghi riêng từ event (`catalog` lọc hàng còn / hết): mỗi kho, và mỗi dòng tồn còn hay hết, như LÚC NÀY.
 //! Event cũ không được giao lại, nên bên nghe cài sau kho thì không biết gì về kho đã có.
 //!
-//! Tự chạy một lần cho mỗi khách (bảng `inventory_replay`), chạy lại khi khách vừa nhận dữ liệu của khách khác, và khi người vận hành bấm. Chạy
+//! Tự chạy HAI lượt cho mỗi khách (bảng `inventory_replay`), lượt sau cách lượt đầu một ngày: nâng kiểu cuốn chiếu thì tiến trình bản cũ còn sống có
+//! thể nhận mất event của lượt đầu mà không ai nghe. Làm lại từ đầu khi khách vừa nhận dữ liệu của khách khác; người vận hành bấm lúc nào cũng được. Chạy
 //! lại bao nhiêu lần cũng vô hại: event mang số thứ tự sổ, bên nghe bỏ thứ cũ hơn. Event riêng chứ không phải `inventory.stock_out`: không có gì
 //! vừa hết, nên không ai được báo.
 
@@ -28,19 +29,24 @@ use crate::service::InventoryService;
 pub(crate) const FIRST: &str = "inventory.first_replay";
 /// Lịch mới thì core chạy lượt đầu ngay khi máy chủ lên; khách đã xong tốn một câu đọc mỗi ngày.
 const EVERY: Duration = Duration::from_secs(24 * 3600);
+/// Lượt thứ hai phải cách lượt đầu chừng này: bản cũ đã tắt hẳn. Ngắn hơn [`EVERY`] để lượt kế của lịch là đủ.
+const APART: autoxide_kernel::time::Duration = autoxide_kernel::time::Duration::from_hours(12);
 /// Số dòng mỗi event, mỗi transaction.
 const BATCH: u64 = if cfg!(test) { 2 } else { 200 };
 /// Quá chừng này thì để phần còn lại cho job kế: không chiếm máy chạy job của việc khác.
 const SLICE: Duration = Duration::from_secs(20);
 
-/// Khách đã được phát lại hết ít nhất một lần.
+/// Khách đã được phát lại hết ít nhất một lượt.
 #[derive(Record, Clone, Debug, PartialEq, Eq)]
 #[record(table = "inventory_replay", scope = tenant)]
 pub(crate) struct Replayed {
     #[record(primary_key)]
     pub id: Uuid,
     pub tenant_id: TenantKey,
+    /// Lượt đầu xong lúc nào.
     pub done_at: Timestamp,
+    /// Lượt thứ hai cũng đã xong: lịch thôi phát lại.
+    pub settled: bool,
 }
 
 /// Đã phát tới đâu.
@@ -75,6 +81,14 @@ pub(crate) async fn queue<D: Executor>(
     let start = Replay { at: At::Houses(Uuid::nil()) };
     let options = EnqueueOptions::default().unique_while_pending(Replay::KIND.to_owned());
     jobs.enqueue(transaction, tenant, &start, options).await.map(drop)
+}
+
+/// Khách vừa nhận dữ liệu của khách khác: coi như chưa phát lượt nào. Lượt đang chạy có thể đã đi qua chỗ của kho mới, nên lịch hôm sau còn phát nữa.
+pub(crate) async fn start_over(jobs: &JobQueue, tenant: &TenantContext) -> Result<(), Error> {
+    let transaction = tenant.db().begin_write().await?;
+    transaction.delete::<Replayed>().filter(Replayed::ID.is_not_null()).exec().await?;
+    queue(jobs, &transaction, tenant).await?;
+    transaction.commit().await
 }
 
 impl InventoryService {
@@ -145,10 +159,16 @@ impl InventoryService {
 }
 
 async fn done(transaction: &TenantTx, tenant: &TenantContext) -> Result<(), Error> {
+    let now = Timestamp::now();
+    let again = transaction.update::<Replayed>().set(Replayed::SETTLED, true);
+    if again.filter(Replayed::DONE_AT.lte(now - APART)).exec().await? > 0 {
+        return Ok(());
+    }
     let row = Replayed {
         id: Uuid::now_v7(),
         tenant_id: TenantKey::new(tenant.id()),
-        done_at: Timestamp::now(),
+        done_at: now,
+        settled: false,
     };
     let target = [Replayed::TENANT_ID.key()];
     transaction.insert(row).on_conflict_do_nothing(target).exec().await.map(drop)
@@ -173,7 +193,8 @@ pub(crate) struct FirstReplay(pub(crate) Arc<InventoryService>);
 impl JobHandler for FirstReplay {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
-        if tenant.db().read_latest().find::<Replayed>().exists().await? {
+        let read = tenant.db().read_latest();
+        if read.find::<Replayed>().filter(Replayed::SETTLED.eq(true)).exists().await? {
             return Ok(());
         }
         let transaction = tenant.db().begin_write().await?;

@@ -20,7 +20,8 @@ use uuid::Uuid;
 use crate::balance;
 use crate::entity::{Order, Return, delivery_status, method, return_status, status, stock};
 use crate::errors::{
-    already_delivered, being_shipped, goods_not_held, not_paid, order_not_found, wrong_status,
+    already_delivered, being_shipped, goods_not_held, not_paid, nothing_to_deliver,
+    order_not_found, wrong_status,
 };
 use crate::history::Action;
 use crate::permissions::ORDERS_BACKDATE;
@@ -174,6 +175,10 @@ impl OrderService {
                 status::CONFIRMED | status::PREPARING => {}
                 status::SHIPPED => return Ok(before),
                 _ => return Err(wrong_status(&before)),
+            }
+            // Đơn tự đến lấy mà gửi qua bên giao hàng là bán từ xa: phí giao, địa chỉ, cách trả tiền của nó chưa hề được xét cho việc đó.
+            if before.pickup && (parcel.carrier.is_some() || parcel.tracking_code.is_some()) {
+                return Err(nothing_to_deliver());
             }
             if is_prepaid(&before) && balance::of(&before)?.due > 0 {
                 return Err(not_paid());

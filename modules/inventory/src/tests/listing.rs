@@ -204,7 +204,12 @@ async fn kho_co_tu_truoc_khi_nang() {
         app.clock().advance(autoxide_kernel::time::Duration::from_hours(25));
         drain(&app).await;
         assert_eq!(lists().await, right);
-        // Đã xong một lần thì lịch không phát lại nữa; người vận hành thì bấm được, chỉ người quản lý cả khách.
+        // Lượt thứ hai, hôm sau: bù cho event lượt đầu bị tiến trình bản cũ nhận mất.
+        kit::forget(&app).await;
+        app.clock().advance(autoxide_kernel::time::Duration::from_hours(25));
+        drain(&app).await;
+        assert_eq!(lists().await, right);
+        // Đủ hai lượt thì lịch không phát lại nữa; người vận hành thì bấm được, chỉ người quản lý cả khách.
         kit::forget(&app).await;
         app.clock().advance(autoxide_kernel::time::Duration::from_hours(25));
         drain(&app).await;

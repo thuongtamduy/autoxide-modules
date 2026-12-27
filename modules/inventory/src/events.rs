@@ -2,6 +2,7 @@
 
 use autoxide_kernel::event::{Change, Event, EventInfo};
 use autoxide_kernel::http::Schema;
+use autoxide_kernel::time::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -19,6 +20,8 @@ pub(crate) struct WarehouseSnapshot {
     /// `own_unit`, `units_below` or `everyone`: which units may sell from it.
     pub serves: String,
     pub allow_backorder: bool,
+    /// Grows with every change: ignore what tells an earlier one than you have seen.
+    pub updated_at: Timestamp,
 }
 
 impl WarehouseSnapshot {
@@ -31,6 +34,7 @@ impl WarehouseSnapshot {
             priority: row.priority,
             serves: row.serves.clone(),
             allow_backorder: row.allow_backorder,
+            updated_at: row.updated_at,
         }
     }
 }

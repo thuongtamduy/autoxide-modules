@@ -19,7 +19,7 @@ use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::{Delivered, EventHandler, Subscription};
 use autoxide_kernel::module::{Manifest, StartContext};
 use autoxide_kernel::tenancy::{TenantContext, root_of};
-use autoxide_kernel::time::Timestamp;
+use autoxide_kernel::time::{Duration, Timestamp};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -208,6 +208,8 @@ struct PlaceState {
     org_id: Uuid,
     active: bool,
     serves: String,
+    /// Lần đổi cuối của kho, luôn tăng: so bằng nó thì hai máy chủ lệch giờ cũng không lẫn.
+    updated_at: Timestamp,
 }
 
 /// Phần cần của `inventory.state_restated`.
@@ -270,7 +272,11 @@ async fn heard_place(transaction: &TenantTx, event: &Delivered) -> Result<(), Er
     // Kho bị xoá thì chưa từng có hàng: giữ dòng, tắt nó, để event cũ tới muộn không bật lại.
     let gone = told.after.is_none();
     let Some(mut state) = told.after.or(told.before) else { return Ok(()) };
-    state.active &= !gone;
+    if gone {
+        // Xoá là việc cuối cùng của một kho, mà bản chụp mang giờ của lần đổi TRƯỚC đó: phải thắng cả event của lần đổi ấy tới muộn.
+        state.active = false;
+        state.updated_at = event.occurred_at.max(state.updated_at + Duration::from_micros(1));
+    }
     keep_places(transaction, event, vec![state]).await
 }
 
@@ -345,11 +351,11 @@ async fn keep_places(
                 org_id: state.org_id,
                 active: state.active,
                 serves: state.serves,
-                told_at: event.occurred_at,
+                told_at: state.updated_at,
             });
             continue;
         };
-        if old.told_at > event.occurred_at {
+        if old.told_at > state.updated_at {
             continue;
         }
         let update = transaction
@@ -357,7 +363,7 @@ async fn keep_places(
             .set(StockPlace::ORG_ID, state.org_id)
             .set(StockPlace::ACTIVE, state.active)
             .set(StockPlace::SERVES, state.serves)
-            .set(StockPlace::TOLD_AT, event.occurred_at);
+            .set(StockPlace::TOLD_AT, state.updated_at);
         update.filter(StockPlace::ID.eq(id)).exec().await?;
     }
     transaction.insert_many(fresh).exec().await.map(drop)

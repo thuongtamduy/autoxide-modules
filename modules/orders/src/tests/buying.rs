@@ -244,7 +244,10 @@ async fn khach_bi_chan_va_tuoi() {
 #[tokio::test]
 async fn ruou_bia_tu_den_nhan() {
     TestDatabase::run(async |test| {
-        let store = store(test).await;
+        // Máy chủ website nhập đơn hộ người mua bằng API key của một người có quyền nhập đơn.
+        let key = autoxide_kernel::access::Principal::new(Uuid::from_u128(0xc1), ["orders.write".to_owned(), "catalog.read".to_owned()])
+            .via_api_key(Uuid::from_u128(77));
+        let store = stock_up(people(builder(test)).principal("shop-key", key).build().await.unwrap()).await;
         let (beer, pan) = (store.goods("BIA", 108_000, 99).await, store.goods("CHAO", 108_000, 99).await);
         // Đơn đặt TRƯỚC khi có quy tắc: vẫn nhận tiền mặt như lúc đặt.
         let (before, _) = store.guest_buys(&[(&beer, 1)], json!({"payment_method": "bank_transfer"})).await;
@@ -274,8 +277,12 @@ async fn ruou_bia_tu_den_nhan() {
         // Không ai giao hàng nên số điện thoại không bắt buộc.
         merge(&mut order, json!({"address": {"province_code": "01", "commune_code": "00004", "line": "12 Trang Tien"}}));
         let placed = ok(&store, "", "POST", "/orders/checkout", Some(order)).await["order"].clone();
+        // Nhân viên sửa nơi ở được dù khách không cho số điện thoại.
+        let to = json!({"address": {"recipient_name": "Ada Example", "province_code": "01", "commune_code": "00004", "line": "14 Trang Tien"}});
+        let (status, answer) = call_at(&store, "boss", "PATCH", &format!("/orders/{}", id(&placed)), "*", Some(to)).await;
+        assert!(status.is_success(), "{answer}");
         let seen = store.seen(&placed).await;
-        assert_eq!((&seen["pickup"], &seen["address"]["line"]), (&json!(true), &json!("12 Trang Tien")), "{seen}");
+        assert_eq!((&seen["pickup"], &seen["address"]["line"]), (&json!(true), &json!("14 Trang Tien")), "{seen}");
         assert_eq!((&seen["amounts"]["shipping_minor"], &seen["no_cash"]), (&json!(0), &json!(true)));
 
         let pay = |method: &str| Some(json!({"key": method, "method": method, "amount_minor": 1_000, "reference": "FT1"}));
@@ -293,7 +300,17 @@ async fn ruou_bia_tu_den_nhan() {
         // Nhân viên: bán tại cửa hàng thì nhận tiền mặt và không hỏi địa chỉ; nhập đơn để giao thì không nhận.
         let mut counter = json!({"key": "a", "org_id": root(&store).as_uuid(), "name": "Bob Example", "phone": "0912 000 333",
             "lines": [{"variant_id": beer, "quantity": 1}], "shipping_method": store.pickup, "payment_method": "cod"});
+        let mut by_key = counter.clone();
+        by_key["key"] = json!("may");
+        let answer = refused(&store, "shop-key", "POST", "/orders", Some(by_key), invalid).await;
+        assert_eq!(problems(&answer), ["address:required", "payment_method:not_offered"]);
         let sold = ok(&store, "clerk", "POST", "/orders", Some(counter.clone())).await;
+        // Không gửi đi qua bên giao hàng được: đó là bán từ xa.
+        store.step(&sold, "confirm").await;
+        let ship = format!("/orders/{}/ship", id(&sold));
+        for body in [json!({"carrier": "Xe Nhanh"}), json!({"tracking_code": "XN1"})] {
+            refused(&store, "boss", "POST", &ship, Some(body), (409, "orders.nothing_to_deliver")).await;
+        }
         assert_eq!(store.seen(&sold).await["no_cash"], false);
         ok(&store, "boss", "POST", &uri(&sold), pay("cod")).await;
         merge(&mut counter, json!({"key": "b", "shipping_method": store.delivery,
