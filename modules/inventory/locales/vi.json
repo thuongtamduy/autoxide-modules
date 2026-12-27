@@ -79,6 +79,7 @@
   "inventory.warehouses_full": "Có tối đa {max} kho.",
   "text:A stock count was started, posted or cancelled.": "Một phiếu kiểm kê được mở, chốt hoặc huỷ.",
   "text:A variant reached the threshold set for it in a warehouse: little is left.": "Một biến thể xuống tới ngưỡng đã đặt ở một kho: còn ít.",
+  "text:Warehouses and stocks as they are now, told again for modules that keep their own copy. Nothing changed.": "Kể lại tình trạng kho và hàng lúc này cho module giữ bản riêng. Không có gì thay đổi.",
   "text:A variant that was out of stock in a warehouse can be sold again.": "Một biến thể từng hết hàng ở một kho nay bán lại được.",
   "text:A warehouse was added, changed or deleted.": "Một kho được thêm, sửa hoặc xoá.",
   "text:Add, change and turn off warehouses, and set when a variant is low and whether it may be sold before it arrives.": "Thêm, sửa, tắt kho; đặt ngưỡng sắp hết của biến thể và cho đặt trước khi hàng chưa về.",

@@ -31,6 +31,7 @@ mod permissions;
 mod provided;
 mod reconcile;
 mod relocation;
+mod replay;
 mod returns;
 mod service;
 mod staff_holds;
@@ -56,6 +57,7 @@ use autoxide_kernel::privacy::{DataCategory, Keep, PersonalData, RetentionPolicy
 use crate::daily::StartDay;
 use crate::expiry::{LetGo, LetGoDue};
 use crate::people::People;
+use crate::replay::{FirstReplay, Replay, Replayer};
 use crate::service::InventoryService;
 
 /// The `inventory` module, for a server to register: `Autoxide::new().module(inventory::module)`. Register it AFTER `content` and `catalog`.
@@ -98,10 +100,11 @@ impl Module for InventoryModule {
             RecordInfo::of::<entity::TransferLine>(),
             RecordInfo::of::<entity::Count>(),
             RecordInfo::of::<entity::CountLine>(),
+            RecordInfo::of::<replay::Replayed>(),
         ])
         .permissions(permissions::all())
         .events(events::all())
-        .schedules([daily::schedule()])
+        .schedules([daily::schedule(), replay::schedule()])
         .translation("vi", include_str!("../locales/vi.json"))
         .error_docs(ERROR_DOCS)
         .retention([RetentionPolicy::new(
@@ -137,6 +140,11 @@ impl Module for InventoryModule {
         let start_day =
             StartDay { service: service.clone(), notices, notice_days: self.notice_days };
         context.job(JobRegistration::new(daily::START_DAY, Arc::new(start_day)))?;
+        // Cả khi gói của khách đang chỉ đọc: website của họ vẫn lọc hàng, và ở đây không đổi số nào.
+        let replay = JobRegistration::new(Replay::KIND, Arc::new(Replayer(service.clone())));
+        context.job(replay.allowed_while_read_only())?;
+        let first = JobRegistration::new(replay::FIRST, Arc::new(FirstReplay(service.clone())));
+        context.job(first.allowed_while_read_only())?;
         find::start(context)?;
         files::start(context, &service)?;
         context.contribute::<dyn PersonalData>(Arc::new(People))?;

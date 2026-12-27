@@ -7,6 +7,7 @@
 //! **Chỉ để lọc.** Chậm hơn kho một nhịp giao event, không biết kho của nút đang khoá, không tính hàng cho đặt trước: website hỏi từng biến thể ở
 //! `GET /inventory/public/availability`, và lúc đặt hàng `inventory` mới là nơi quyết.
 
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use autoxide_kernel::access::Principal;
@@ -33,6 +34,9 @@ const NO_OWNER: Option<Col<Stock, Uuid>> = None;
 const STOCK_OUT: &str = "inventory.stock_out";
 const STOCK_BACK: &str = "inventory.stock_back";
 const PLACE_CHANGED: &str = "inventory.warehouse_changed";
+const RESTATED: &str = "inventory.state_restated";
+/// Mức tồn của `inventory` khi không còn gì để bán.
+const OUT: &str = "out_of_stock";
 
 #[derive(Record, Clone, Debug, PartialEq, Eq)]
 #[record(table = "catalog_stock", scope = tenant)]
@@ -206,6 +210,20 @@ struct PlaceState {
     serves: String,
 }
 
+/// Phần cần của `inventory.state_restated`.
+#[derive(Debug, Deserialize)]
+struct StateTold {
+    warehouses: Vec<PlaceState>,
+    stocks: Vec<StockTold>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StockTold {
+    #[serde(flatten)]
+    stock: Told,
+    level: String,
+}
+
 struct Listener;
 
 #[autoxide_kernel::async_trait]
@@ -217,6 +235,7 @@ impl EventHandler for Listener {
             match event.name.as_str() {
                 STOCK_OUT | STOCK_BACK => heard_stock(&transaction, event).await?,
                 PLACE_CHANGED => heard_place(&transaction, event).await?,
+                RESTATED => heard_state(&transaction, event).await?,
                 _ => {}
             }
             transaction.commit().await
@@ -243,61 +262,105 @@ fn read_payload<T: serde::de::DeserializeOwned>(event: &Delivered) -> Result<T, 
 
 async fn heard_stock(transaction: &TenantTx, event: &Delivered) -> Result<(), Error> {
     let told: Told = read_payload(event)?;
-    let row = Stock {
-        id: twin_id::of("catalog_stock", told.warehouse_id, &told.variant_id.to_string()),
-        tenant_id: TenantKey::new(event.tenant.id()),
-        org_id: told.org_id,
-        warehouse_id: told.warehouse_id,
-        variant_id: told.variant_id,
-        in_stock: event.name == STOCK_BACK,
-        sequence: told.sequence,
-        told_at: event.occurred_at,
-    };
-    let known = Stock::ID.eq(row.id);
-    let Some(old) = transaction.find::<Stock>().filter(known).for_update().one().await? else {
-        return transaction.insert(row).exec().await.map(drop);
-    };
-    if (old.sequence, old.told_at) > (row.sequence, row.told_at) {
-        return Ok(());
-    }
-    let update = transaction
-        .update::<Stock>()
-        .set(Stock::ORG_ID, row.org_id)
-        .set(Stock::IN_STOCK, row.in_stock)
-        .set(Stock::SEQUENCE, row.sequence)
-        .set(Stock::TOLD_AT, row.told_at);
-    update.filter(Stock::ID.eq(row.id)).exec().await.map(drop)
+    keep_stocks(transaction, event, vec![(told, event.name == STOCK_BACK)]).await
 }
 
 async fn heard_place(transaction: &TenantTx, event: &Delivered) -> Result<(), Error> {
     let told: PlaceTold = read_payload(event)?;
     // Kho bị xoá thì chưa từng có hàng: giữ dòng, tắt nó, để event cũ tới muộn không bật lại.
     let gone = told.after.is_none();
-    let Some(state) = told.after.or(told.before) else { return Ok(()) };
-    let active = state.active && !gone;
-    let known = StockPlace::ID.eq(state.id);
-    let find = transaction.find::<StockPlace>().filter(known).for_update();
-    let Some(old) = find.one().await? else {
-        let row = StockPlace {
-            id: state.id,
-            tenant_id: TenantKey::new(event.tenant.id()),
-            org_id: state.org_id,
-            active,
-            serves: state.serves,
-            told_at: event.occurred_at,
+    let Some(mut state) = told.after.or(told.before) else { return Ok(()) };
+    state.active &= !gone;
+    keep_places(transaction, event, vec![state]).await
+}
+
+/// `inventory` kể lại tình trạng lúc này: cho kho và hàng có từ trước khi module này biết nghe.
+async fn heard_state(transaction: &TenantTx, event: &Delivered) -> Result<(), Error> {
+    let told: StateTold = read_payload(event)?;
+    keep_places(transaction, event, told.warehouses).await?;
+    let stocks = told.stocks.into_iter().map(|one| (one.stock, one.level != OUT));
+    keep_stocks(transaction, event, stocks.collect()).await
+}
+
+/// Ghi tình trạng các dòng `told` (và còn hàng không) như event kể, trừ dòng đã nghe điều mới hơn.
+async fn keep_stocks(
+    transaction: &TenantTx,
+    event: &Delivered,
+    told: Vec<(Told, bool)>,
+) -> Result<(), Error> {
+    let rows = told.into_iter().map(|(told, in_stock)| Stock {
+        id: twin_id::of("catalog_stock", told.warehouse_id, &told.variant_id.to_string()),
+        tenant_id: TenantKey::new(event.tenant.id()),
+        org_id: told.org_id,
+        warehouse_id: told.warehouse_id,
+        variant_id: told.variant_id,
+        in_stock,
+        sequence: told.sequence,
+        told_at: event.occurred_at,
+    });
+    // Theo ID, và khoá cũng theo ID: hai event cùng lúc không chờ nhau vòng tròn.
+    let rows: BTreeMap<Uuid, Stock> = rows.map(|row| (row.id, row)).collect();
+    let known = Stock::ID.is_in(rows.keys().copied());
+    let known = transaction.find::<Stock>().filter(known).order_asc(Stock::ID).for_update();
+    let known: HashMap<Uuid, Stock> =
+        known.all().await?.into_iter().map(|row| (row.id, row)).collect();
+    let mut fresh = Vec::new();
+    for (id, row) in rows {
+        let Some(old) = known.get(&id) else {
+            fresh.push(row);
+            continue;
         };
-        return transaction.insert(row).exec().await.map(drop);
-    };
-    if old.told_at > event.occurred_at {
-        return Ok(());
+        if (old.sequence, old.told_at) > (row.sequence, row.told_at) {
+            continue;
+        }
+        let update = transaction
+            .update::<Stock>()
+            .set(Stock::ORG_ID, row.org_id)
+            .set(Stock::IN_STOCK, row.in_stock)
+            .set(Stock::SEQUENCE, row.sequence)
+            .set(Stock::TOLD_AT, row.told_at);
+        update.filter(Stock::ID.eq(id)).exec().await?;
     }
-    let update = transaction
-        .update::<StockPlace>()
-        .set(StockPlace::ORG_ID, state.org_id)
-        .set(StockPlace::ACTIVE, active)
-        .set(StockPlace::SERVES, state.serves)
-        .set(StockPlace::TOLD_AT, event.occurred_at);
-    update.filter(StockPlace::ID.eq(old.id)).exec().await.map(drop)
+    transaction.insert_many(fresh).exec().await.map(drop)
+}
+
+/// Như [`keep_stocks`], cho kho.
+async fn keep_places(
+    transaction: &TenantTx,
+    event: &Delivered,
+    told: Vec<PlaceState>,
+) -> Result<(), Error> {
+    let told: BTreeMap<Uuid, PlaceState> =
+        told.into_iter().map(|state| (state.id, state)).collect();
+    let known = StockPlace::ID.is_in(told.keys().copied());
+    let known = transaction.find::<StockPlace>().filter(known).order_asc(StockPlace::ID);
+    let known: HashMap<Uuid, StockPlace> =
+        known.for_update().all().await?.into_iter().map(|row| (row.id, row)).collect();
+    let mut fresh = Vec::new();
+    for (id, state) in told {
+        let Some(old) = known.get(&id) else {
+            fresh.push(StockPlace {
+                id,
+                tenant_id: TenantKey::new(event.tenant.id()),
+                org_id: state.org_id,
+                active: state.active,
+                serves: state.serves,
+                told_at: event.occurred_at,
+            });
+            continue;
+        };
+        if old.told_at > event.occurred_at {
+            continue;
+        }
+        let update = transaction
+            .update::<StockPlace>()
+            .set(StockPlace::ORG_ID, state.org_id)
+            .set(StockPlace::ACTIVE, state.active)
+            .set(StockPlace::SERVES, state.serves)
+            .set(StockPlace::TOLD_AT, event.occurred_at);
+        update.filter(StockPlace::ID.eq(id)).exec().await?;
+    }
+    transaction.insert_many(fresh).exec().await.map(drop)
 }
 
 pub(crate) fn declare(manifest: Manifest) -> Manifest {
@@ -306,7 +369,7 @@ pub(crate) fn declare(manifest: Manifest) -> Manifest {
 
 pub(crate) fn start(context: &mut StartContext<'_>) -> Result<(), Error> {
     let listener = Arc::new(Listener);
-    for event in [STOCK_OUT, STOCK_BACK, PLACE_CHANGED] {
+    for event in [STOCK_OUT, STOCK_BACK, PLACE_CHANGED, RESTATED] {
         // Module kho có thể không có trong chương trình. Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại.
         let heard = Subscription::optional(event, listener.clone()).allowed_while_read_only();
         context.subscribe(heard)?;

@@ -142,3 +142,90 @@ async fn loc_hang_con_hay_het() {
     .await
     .unwrap();
 }
+
+/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
+#[cfg(test)]
+mod kit {
+    use autoxide_kernel::unstable::db::SqlQueries as _;
+    use autoxide_testkit::TestApp;
+
+    /// Xoá điều `catalog` đã nghe về kho: như máy chủ có kho từ trước khi `catalog` biết nghe.
+    pub(super) async fn forget(app: &TestApp) {
+        let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+        for table in ["catalog_stock", "catalog_stock_place"] {
+            // raw-sql: bảng của module khác, test này không có record của nó.
+            write.sql(&format!("DELETE FROM {table}")).execute().await.unwrap();
+        }
+        write.commit().await.unwrap();
+    }
+}
+
+/// Kho và hàng có TRƯỚC khi nâng lên bản có bộ lọc: lượt phát lại dựng đúng bộ lọc, chạy lại không đổi gì, không ai bị báo.
+#[tokio::test]
+async fn kho_co_tu_truoc_khi_nang() {
+    TestDatabase::run(async |test| {
+        let tree = Tree::planned();
+        let part: Vec<(&str, Scope)> = everything().iter().map(|n| (*n, Scope::Subtree)).collect();
+        let app = builder(test).member("north", 0x1, tree.a, &part).build().await.unwrap();
+        tree.plant(&app.default_tenant()).await;
+        let (open, closed) =
+            (warehouse(&app, "MO", json!({})).await, warehouse(&app, "DONG", json!({})).await);
+        // Nhiều hơn một lô (`replay::BATCH` là 2 khi test).
+        let mut pans = Vec::new();
+        for sku in ["C1", "C2", "C3", "C4", "C5"] {
+            let pan = goods(&app, sku).await;
+            post(&app, receipt(&open, &pan, 1)).await;
+            pans.push(pan);
+        }
+        post(&app, adjustment(&open, &pans[4], -1)).await;
+        let hidden = goods(&app, "KHUAT").await;
+        post(&app, receipt(&closed, &hidden, 1)).await;
+        let off = json!({"code": "DONG", "name": "Đóng", "active": false, "priority": 1, "serves": "units_below", "allow_backorder": false});
+        ok(&app, "ada", "PUT", &format!("/warehouses/{closed}"), Some(off)).await;
+        drain(&app).await;
+
+        let lists = async || {
+            [
+                names(&app, "ada", "/public/products?locale=vi&in_stock=true").await,
+                names(&app, "ada", "/products?stock=in_stock").await,
+                names(&app, "ada", "/products?stock=out_of_stock").await,
+            ]
+        };
+        let sold = vec!["C1".to_owned(), "C2".into(), "C3".into(), "C4".into()];
+        let right = [sold.clone(), sold, vec!["C5".to_owned(), "KHUAT".into()]];
+        assert_eq!(lists().await, right);
+        let upgrade = async || {
+            kit::forget(&app).await;
+            tables::redo_since_base(&app).await;
+            assert_eq!(lists().await, [vec![], vec![], Vec::<String>::new()]);
+        };
+        // Máy chủ bản mới lên: lịch tự chạy.
+        upgrade().await;
+        app.clock().advance(autoxide_kernel::time::Duration::from_hours(25));
+        drain(&app).await;
+        assert_eq!(lists().await, right);
+        // Đã xong một lần thì lịch không phát lại nữa; người vận hành thì bấm được, chỉ người quản lý cả khách.
+        kit::forget(&app).await;
+        app.clock().advance(autoxide_kernel::time::Duration::from_hours(25));
+        drain(&app).await;
+        assert_eq!(lists().await[0], Vec::<String>::new());
+        refused(&app, "bob", "POST", "/replay", None, (403, "permission_denied")).await;
+        refused(&app, "north", "POST", "/replay", None, (403, "org_out_of_scope")).await;
+        for _ in 0..2 {
+            assert_eq!(ok(&app, "ada", "POST", "/replay", None).await["queued"], true);
+        }
+        drain(&app).await;
+        assert_eq!(lists().await, right);
+        let client = app.mcp("ada").await.unwrap();
+        let again = autoxide_testkit::tool("inventory.replay_stock", json!({}));
+        assert_ne!(client.call_tool(again).await.unwrap().is_error, Some(true));
+        client.cancel().await.unwrap();
+        // Bán thêm rồi phát lại: điều mới hơn thắng.
+        post(&app, adjustment(&open, &pans[0], -1)).await;
+        drain(&app).await;
+        assert_eq!(lists().await[0], ["C2", "C3", "C4"]);
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

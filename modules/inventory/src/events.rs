@@ -109,6 +109,43 @@ impl Event for StockBack {
     const NAME: &'static str = "inventory.stock_back";
 }
 
+/// Whether a warehouse has a variant, as [`StateRestated`] tells it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Schema)]
+pub(crate) struct RestatedStock {
+    /// Unit of the warehouse.
+    pub org_id: Uuid,
+    pub warehouse_id: Uuid,
+    pub variant_id: Uuid,
+    /// Like the one of `inventory.stock_out`: ignore this entry when you have seen a higher one.
+    pub sequence: i64,
+    /// `in_stock`, `low_stock` or `out_of_stock`.
+    pub level: String,
+}
+
+impl RestatedStock {
+    pub(crate) fn of(row: &Stock) -> Self {
+        RestatedStock {
+            org_id: row.org_id,
+            warehouse_id: row.warehouse_id,
+            variant_id: row.variant_id,
+            sequence: row.sequence,
+            level: row.level.clone(),
+        }
+    }
+}
+
+/// Payload of `inventory.state_restated`: some warehouses, or some stocks, as they are now. Nothing changed. For a module that keeps
+/// its own copy and may have missed earlier events.
+#[derive(Debug, Serialize, Schema)]
+pub(crate) struct StateRestated {
+    pub warehouses: Vec<WarehouseSnapshot>,
+    pub stocks: Vec<RestatedStock>,
+}
+
+impl Event for StateRestated {
+    const NAME: &'static str = "inventory.state_restated";
+}
+
 /// When a variant is low in a warehouse, as events tell it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Schema)]
 pub(crate) struct StockSettingsSnapshot {
@@ -271,6 +308,10 @@ pub(crate) fn all() -> Vec<EventInfo> {
             .about_unit(),
         EventInfo::of::<StockBack>("A variant that was out of stock in a warehouse can be sold again.")
             .about_unit(),
+        EventInfo::of::<StateRestated>(
+            "Warehouses and stocks as they are now, told again for modules that keep their own copy. Nothing changed.",
+        )
+        .about_tenant(),
         EventInfo::of::<StockSettingsChanged>(
             "The low-stock threshold of a variant in a warehouse changed, or whether it may be sold before it arrives.",
         )

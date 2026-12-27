@@ -28,9 +28,11 @@ mod kit {
     }
 }
 
-/// Lùi rồi nâng lại migration sau cùng: database như bản trước để lại.
-pub(super) async fn redo_last(app: &TestApp) {
-    assert!(down(app).await);
+/// Lùi rồi nâng lại các migration sau `m0001_base`: database như bản đầu tiên để lại.
+pub(super) async fn redo_since_base(app: &TestApp) {
+    for _ in 1..crate::migration::all().len() {
+        assert!(down(app).await);
+    }
     up(app).await;
 }
 
