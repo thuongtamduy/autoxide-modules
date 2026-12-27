@@ -51,7 +51,22 @@ async fn nganh_co_luat_rieng() {
         world.fill(&can, &of_drinks).await;
         world.open(&can).await;
         let (_, page) = crate::tests::public(app, "/products/lon?locale=vi").await;
-        assert_eq!(page["data"]["conditions"]["min_age"], 18);
+        // Bán trên mạng: hỏi tên và tuổi trước khi cho xem, không nhận tiền mặt.
+        let asks = |of: &Value| (of["min_age"].clone(), of["age_declaration"].clone());
+        assert_eq!(asks(&page["data"]["conditions"]), (json!(18), json!(true)));
+        assert_eq!(page["data"]["conditions"]["no_cash"], true);
+        // Bản đã đăng nhớ đủ ba điều; hàng khác thì JSON của bản không có hai trường mới, nên không bị ghi bản mới khi nâng cấp.
+        world.work().await;
+        let kept = ok(app, "GET", &format!("/products/{}/versions", id(&can)), None).await;
+        let kept = ok(app, "GET", &format!("/products/{}/versions/{}", id(&can), id(&kept[0])), None).await;
+        assert_eq!(asks(&kept["label"]), (json!(18), json!(true)), "{kept}");
+        assert_eq!(kept["label"]["no_cash"], true);
+        let (_, list) = crate::tests::public(app, "/products?locale=vi").await;
+        assert_eq!(asks(&list["data"][0]), (json!(18), json!(true)));
+        let rules = ok(app, "GET", "/rules/law/groups/label-07", None).await.to_string();
+        for code in ["alcohol-age", "alcohol-declaration", "alcohol-no-cash"] {
+            assert!(rules.contains(code), "{code}: {rules}");
+        }
 
         // Thuốc: phải nói loại nào; kê đơn thì cấm bán trên mạng; không kê đơn thì đòi giấy của cơ sở, công khai.
         let medicine = world.grouped("Thuốc", &["label-12"]).await;

@@ -31,7 +31,7 @@ pub(crate) struct RuleSnapshot {
     pub org_id: Uuid,
     /// `null`: every product.
     pub category_id: Option<Uuid>,
-    /// `attribute`, `statement`, `document`, `min_age`, `max_per_order` or `ban`.
+    /// `attribute`, `statement`, `document`, `min_age`, `age_declaration`, `no_cash`, `max_per_order` or `ban`.
     pub kind: String,
     pub reason: String,
     pub effective_from: Date,

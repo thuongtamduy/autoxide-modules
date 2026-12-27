@@ -273,7 +273,12 @@ async fn ma_go_tay_lay_tin_cua_khach_khac() {
         assert_eq!(world.seen("south", &mine).await["booking"], "elsewhere");
         let uri = format!("/shipping/parcels/{}", id(&mine));
         let typed = json!({"tracking_code": theirs["tracking_code"]});
-        ok(app, "south", "PATCH", &uri, Some(typed)).await;
+        refused(app, "south", "PATCH", &uri, Some(typed), (409, "shipping.parcel_booked")).await;
+        // Lối khác: huỷ kiện đó, lập kiện mới và gõ mã.
+        let gone = json!({"cancelled_at_carrier": true});
+        ok(app, "south", "POST", &format!("{uri}/cancel"), Some(gone)).await;
+        let again = json!({"order_id": mine["order_id"], "tracking_code": theirs["tracking_code"]});
+        let mine = ok(app, "south", "POST", "/shipping/parcels", Some(again)).await;
         app.clock().set(at("2026-12-20T09:00:00Z"));
         let said =
             news("1", &theirs["tracking_code"], "delivered", "2026-12-20T08:00:00Z", Some(125_000));
@@ -294,7 +299,7 @@ async fn ma_go_tay_lay_tin_cua_khach_khac() {
     .unwrap();
 }
 
-/// Gõ nhầm mã của một kiện còn ở khách cũ vào kiện `elsewhere`, huỷ kiện đó đi, rồi gộp về: phải gộp được.
+/// Huỷ kiện `elsewhere`, lập kiện khác và gõ nhầm mã của một kiện còn ở khách cũ, rồi gộp về: phải gộp được.
 #[tokio::test]
 async fn ma_go_nham_chan_luot_gop() {
     TestDatabase::run(async |test| {
@@ -308,15 +313,10 @@ async fn ma_go_nham_chan_luot_gop() {
         pass(app, Duration::from_mins(20)).await;
         world.carrier().set(Mood::Kind);
         let uri = format!("/shipping/parcels/{}", id(&goes));
-        let typed = json!({"tracking_code": stays["tracking_code"]});
-        ok(app, "north", "PATCH", &uri, Some(typed)).await;
-        // Mã người gõ thì người sửa lại được; ở đây họ không sửa, mà huỷ kiện.
-        let right = json!({"tracking_code": "MA-DUNG"});
-        ok(app, "north", "PATCH", &uri, Some(right)).await;
-        let typed = json!({"tracking_code": stays["tracking_code"]});
-        ok(app, "north", "PATCH", &uri, Some(typed)).await;
         let gone = json!({"cancelled_at_carrier": true});
         ok(app, "north", "POST", &format!("{uri}/cancel"), Some(gone)).await;
+        let again = json!({"order_id": goes["order_id"], "tracking_code": stays["tracking_code"]});
+        ok(app, "north", "POST", "/shipping/parcels", Some(again)).await;
         drain(app).await;
         let merged = app.merge_tenant("north", "acme", world.tree.root).await;
         assert!(merged.is_ok(), "gộp bị chặn: {}", merged.err().unwrap());

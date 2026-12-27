@@ -51,7 +51,7 @@ const INDEXES: &[(&str, &str, &[&str])] = &[
     ("shipping_update", "shipping_update_org_idx", &["tenant_id", "org_id", "id"]),
     ("shipping_update", "shipping_update_parcel_idx", &["tenant_id", "parcel_id", "id"]),
     ("shipping_update", "shipping_update_event_idx", &["tenant_id", "event_key"]),
-    ("shipping_update", "shipping_update_created_idx", &["tenant_id", "created_at"]),
+    ("shipping_update", "shipping_update_done_idx", &["tenant_id", "done_at"]),
     ("shipping_update", "shipping_update_tracking_idx", &["tenant_id", "tracking_key", "id"]),
     ("shipping_cash", "shipping_cash_list_idx", &["tenant_id", "id"]),
     ("shipping_cash", "shipping_cash_org_idx", &["tenant_id", "org_id", "id"]),
@@ -308,6 +308,7 @@ fn parcel() -> Table {
         .column(schema::uuid_null("booked_in"))
         .column(schema::string_len_null("booked_ref", 100))
         .column(schema::boolean("code_given"))
+        .column(schema::boolean("code_lost"))
         .column(at("booking_at"))
         .column(schema::string_len("status", 16))
         .column(at("status_at"))
@@ -330,6 +331,7 @@ fn parcel() -> Table {
         .column(amount("goods_minor"))
         .column(amount("cash_minor"))
         .column(amount_null("asked_minor"))
+        .column(amount("asks"))
         .column(at_null("address_at"))
         .column(at_null("asked_address_at"))
         .column(schema::date_null("expected_from"))

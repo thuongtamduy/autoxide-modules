@@ -68,10 +68,21 @@ pub(crate) struct ProductVersionLabel {
     /// Sentences shown word for word, such as warnings, by language.
     pub statements: Vec<Names>,
     pub min_age: Option<i32>,
+    /// Visitors stated their name and age before they saw it.
+    // Vắng khi `false`: bản đã đăng của hàng khác giữ nguyên từng chữ, nên không hàng nào bị ghi một bản mới vì hai trường này.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub age_declaration: bool,
+    /// An order placed online could not be paid in cash.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_cash: bool,
     pub max_per_order: Option<i64>,
     /// Code of the reason the law frees the goods from labels.
     pub exemption: Option<String>,
     pub documents: Vec<CatalogVersionDocument>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl ProductVersionLabel {
@@ -264,6 +275,8 @@ fn label(full: &ProductFull, shown: &Shown, holders: &HashMap<Uuid, Uuid>) -> Pr
         lines: lines.collect(),
         statements: shown.statements.clone(),
         min_age: shown.min_age,
+        age_declaration: shown.age_declaration,
+        no_cash: shown.no_cash,
         max_per_order: shown.max_per_order,
         exemption: shown.exemption.clone(),
         documents: documents.collect(),

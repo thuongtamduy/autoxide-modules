@@ -22,7 +22,7 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | `service_id` | `no_address` | The order has no address: only a way to deliver where the buyer fetches the goods fits. |
 | `at` | `required`, `future`, `before_order`, `before_shipping` | Imported files: missing for a failed delivery. Later than now; before the order was placed; before the goods left. |
 | `active` | `required` | At the unit of the way to deliver itself it is on or off. |
-| `carrier_name` | `connected` | The parcel goes with a connected carrier: its name is fixed. |
+| `carrier_name`, `tracking_code` | `connected`, `pickup` | The parcel goes with a connected carrier: its name is fixed. The buyer fetches the goods: nobody brings them. |
 | `carrier_cash_minor`, `carrier_has_address` | `not_booked`, `range` | Only a parcel booked with a connected carrier has it. |
 | `reason` | `required`, `only_failed` | A failed delivery needs its reason; nothing else has one. |
 | `restock` | `required`, `lost`, `only_returned` | Say whether goods that came back can be sold again; lost goods cannot. |
@@ -59,8 +59,10 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="shipping.address_missing"></a>`shipping.address_missing` | 409 | The order has no address any more (its personal data was erased). | Cancel the parcel. |
 | <a id="shipping.sender_missing"></a>`shipping.sender_missing` | 409 | Neither the unit nor one above it says where it sends from. | `PUT /shipping/senders/{org_id}`, then book again. |
 | <a id="shipping.booked_elsewhere"></a>`shipping.booked_elsewhere` | 409 | Booked with the carrier account the shop had before it was split off or merged. | Settle it on the page of the carrier; then record the result here, or cancel with `cancelled_at_carrier: true`. |
+| <a id="shipping.booked_by_hand"></a>`shipping.booked_by_hand` | 409 | Somebody typed the tracking code of a booking they made on the page of the carrier, so nothing is cancelled there from here. | Cancel it on that page, then send `cancelled_at_carrier: true`. |
 | <a id="shipping.carrier_not_available"></a>`shipping.carrier_not_available` | 409 | The connector of this carrier is not installed any more. | Install it, or cancel with `cancelled_at_carrier: true`. |
 | <a id="shipping.carrier_unavailable"></a>`shipping.carrier_unavailable` | 503 | The carrier did not answer. | Try again. Bookings and cancellations are asked again by themselves. |
+| <a id="shipping.cash_not_allowed"></a>`shipping.cash_not_allowed` | 409 | The order has goods that may not be paid in cash (alcohol sold online). | Take a bank transfer and record it in the order. |
 | <a id="shipping.cash_needs_person"></a>`shipping.cash_needs_person` | 403 | An AI agent sent `collected_minor` with a delivery, or in an imported file. | Record the delivery without it, then `POST /shipping/collections/{id}/record`, which a person approves. |
 | <a id="shipping.cash_already_recorded"></a>`shipping.cash_already_recorded` | 409 | Another amount is already recorded. | Reverse the payment in the order and record the right one there. |
 | <a id="shipping.tariff_exists"></a>`shipping.tariff_exists` | 409 | Another fee table starts at the same moment. | Choose another moment, or delete the other one. |

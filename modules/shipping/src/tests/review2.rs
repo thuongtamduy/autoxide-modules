@@ -350,7 +350,7 @@ async fn tin_that_phai_duoc_bao_gui_lai() {
     .unwrap();
 }
 
-/// Vận đơn đã đặt bằng tài khoản cũ mà chưa kịp biết mã; tách rồi người ở khách mới gõ mã. Không ai ở đây kiểm được đó là mã của họ, nên tin tới địa chỉ cũ không vào kiện: nó chờ ở khách cũ, và người
+/// Vận đơn đã đặt bằng tài khoản cũ mà chưa kịp biết mã; tách rồi người ở khách mới muốn gõ mã. Không ai ở đây kiểm được đó là mã của họ, nên không gõ được, tin tới địa chỉ cũ không vào kiện: nó chờ ở khách cũ, và người
 /// ghi trạng thái, tiền bằng tay.
 #[tokio::test]
 async fn go_ma_cua_tai_khoan_cu() {
@@ -367,7 +367,8 @@ async fn go_ma_cua_tai_khoan_cu() {
         assert_eq!(world.seen("north", &parcel).await["booking"], "elsewhere");
         let code = world.carrier().0.lock().unwrap().bookings[&uuid(&id(&parcel))].0.clone();
         let uri = format!("/shipping/parcels/{}", id(&parcel));
-        ok(app, "north", "PATCH", &uri, Some(json!({"tracking_code": code}))).await;
+        let typed = Some(json!({"tracking_code": code}));
+        refused(app, "north", "PATCH", &uri, typed, (409, "shipping.parcel_booked")).await;
         app.clock().set(at("2026-12-20T09:00:00Z"));
         let said = news("1", &json!(code), "delivered", "2026-12-20T08:00:00Z", Some(125_000));
         assert_eq!(send(app, &old, world.acme.id(), &said).await.0.as_u16(), 200);

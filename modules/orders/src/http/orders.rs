@@ -202,8 +202,9 @@ impl CreateOrderRequest {
 pub(crate) struct CorrectAddressRequest {
     #[schema(example = "Ada Example")]
     recipient_name: String,
+    /// Needed unless the buyer fetches the goods.
     #[schema(example = "+84912345678")]
-    recipient_phone: String,
+    recipient_phone: Option<String>,
     /// Codes of the units in force today, from the `address` endpoints.
     #[schema(example = "01")]
     province_code: String,

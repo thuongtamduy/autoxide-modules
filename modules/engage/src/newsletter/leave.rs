@@ -31,6 +31,9 @@ use crate::permissions::NEWSLETTER_MANAGE;
 /// Lý do chặn "người này từ chối mọi bản tin": tự gỡ khi chính họ đăng ký lại và xác nhận.
 pub(crate) const REFUSED_ALL: &str = "refused_all";
 
+/// Kênh của lần dừng thư vì core vô hiệu đồng ý (`purpose.rs`); cũng là tên core đặt cho kênh đó.
+pub(crate) const VOIDED: &str = "voided";
+
 /// Một lần từ chối: ai, bằng cách nào, lúc nào.
 pub(crate) struct Refusal {
     pub email: String,
@@ -61,6 +64,12 @@ impl Refusal {
             received_at: Timestamp::now(),
             sender: sender.to_owned(),
         }
+    }
+
+    /// Không ai từ chối: core vô hiệu đồng ý của người này lúc `at`.
+    pub(crate) fn voided(email: &str, hashes: Hashes, sender: &str, at: Timestamp) -> Self {
+        let by = Refusal::by_reader(email, hashes, VOIDED, sender);
+        Refusal { actor: Actor::system(), received_at: at, ..by }
     }
 
     fn operation(&self, at: Timestamp) -> Operation<'_> {
@@ -222,6 +231,45 @@ impl NewsletterService {
             }
         }
         Ok(outcome)
+    }
+
+    /// Đồng ý của `people` (đã khoá) hết hiệu lực mà họ không từ chối gì: rời mọi danh sách và rút đồng ý của địa chỉ ở sổ chung. Không vào danh sách không
+    /// gửi, không có thư báo: không có yêu cầu nào để báo đã nhận.
+    pub(crate) async fn lapse(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        people: &[Subscriber],
+        voided: &Refusal,
+    ) -> Result<(), Error> {
+        let mut total = 0;
+        for person in people {
+            let theirs = subscriptions_of(transaction, std::slice::from_ref(person)).await?;
+            total += self.leave(transaction, tenant, person, theirs, voided).await?;
+        }
+        // Không rời danh sách nào mà sổ chung vẫn có thể còn đồng ý: người đó đã huỷ một chạm (chỉ rời danh sách), hay vừa bấm xác nhận dở. Job tìm địa chỉ
+        // qua dòng nhật ký của lần này, nên ghi một dòng. Event giao lại thì đã có dòng đó rồi.
+        if total == 0 && self.consents.is_some() {
+            let known = transaction
+                .find::<Consent>()
+                .filter(Consent::EMAIL.eq(Some(voided.email.clone())))
+                .filter(Consent::CHANNEL.eq(VOIDED.to_owned()))
+                .filter(Consent::REQUESTED_AT.gte(voided.received_at));
+            if known.exists().await? {
+                return Ok(());
+            }
+            let operation = voided.operation(Timestamp::now());
+            let (email, hash) = (Some(voided.email.as_str()), &voided.hashes.current);
+            let log = people
+                .iter()
+                .map(|person| operation.about_every_list(tenant, person.org_id, email, hash));
+            append(transaction, log.collect()).await?;
+        }
+        if !people.is_empty() {
+            let job = WithdrawConsent { operation_id: voided.operation_id };
+            self.jobs.enqueue(transaction, tenant, &job, EnqueueOptions::default()).await?;
+        }
+        Ok(())
     }
 
     /// Ghi địa chỉ của `by` vào danh sách không gửi ở nút `org` vì `reason`, nếu chưa có dòng cùng lý do ở đó. Trả `true` khi thêm

@@ -30,8 +30,16 @@ pub(super) fn routes(service: Arc<InventoryService>) -> Routes {
         update_warehouse,
         delete_warehouse,
         list_transfer_destinations,
+        replay_stock,
     ]
     .with_state(service)
+}
+
+/// A replay that was asked for.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct ReplayResponse {
+    /// `true`: it runs in the background within moments.
+    pub(crate) queued: bool,
 }
 
 /// A place where goods are kept: the back room of a shop, a central warehouse.
@@ -332,4 +340,28 @@ async fn delete_warehouse(
     let expected = if_match.required()?;
     service.delete_warehouse(&tenant, &principal, id, expected).await?;
     Ok(NoContent)
+}
+
+/// Tell again which warehouses there are and what they have.
+///
+/// Requires `inventory.manage` for the whole tenant. For whoever runs the server, when a list filtered by stock (`GET /catalog/products?stock=…`)
+/// does not agree with the warehouses: modules that keep their own copy get every warehouse and stock again (`inventory.state_restated`).
+/// It changes no stock, notifies nobody, and may be sent again. After an upgrade it runs once by itself.
+#[endpoint(
+    post,
+    path = "/replay",
+    permission = "inventory.manage",
+    responses(
+        (status = 200, description = "It will run.", body = Data<ReplayResponse>),
+        (status = 403, description = "You may manage warehouses only in a part of the tenant; code `org_out_of_scope`.", body = Problem),
+    )
+)]
+async fn replay_stock(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+) -> Result<Data<ReplayResponse>, Error> {
+    principal.may_attempt(&INVENTORY_MANAGE)?;
+    service.replay_stock(&tenant, &principal).await?;
+    Ok(Data { data: ReplayResponse { queued: true } })
 }

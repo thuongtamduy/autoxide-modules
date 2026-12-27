@@ -14,15 +14,18 @@ use orders::api::OrderInfo;
 use uuid::Uuid;
 
 use crate::api::ParcelStatus as Status;
+use crate::bookings::{by_hand, may_be_booked};
 use crate::entity::{History, Parcel, ParcelLine, Service, booking, kind};
-use crate::errors::{order_not_found, parcel_not_found, service_not_found, wrong_status};
+use crate::errors::{
+    cash_not_allowed, order_not_found, parcel_not_found, service_not_found, wrong_status,
+};
 use crate::moves::{Right, Step, lock_parcel, next, save};
 use crate::permissions::{SHIPPING_READ, SHIPPING_WRITE};
 use crate::problems;
 use crate::rates::{Ask, chosen};
 use crate::service::{ShippingService, UNIT, Who, day_of};
 use crate::services::{GRAMS_MAX, LENGTH_MAX, offered};
-use crate::steps::{is_over, status_of};
+use crate::steps::{has_left, is_over, status_of};
 use crate::text::{self, CODE_MAX, NOTE_MAX, tracking_key};
 use crate::webhooks::remember_account;
 
@@ -147,6 +150,21 @@ fn check_new(input: &NewParcel) -> Result<NewParcel, Error> {
     Ok(NewParcel { carrier_name, tracking_code, note, ..input.clone() })
 }
 
+/// Người mua tự tới lấy: không có bên giao hàng nào, nên không nêu tên hay mã của ai. `orders` cũng từ chối, vì gửi đi là bán từ xa: phí, địa chỉ, cách trả tiền chưa hề được xét cho việc đó.
+fn nobody_brings(named: [(&str, bool); 2]) -> Result<(), Error> {
+    let mut problems = Vec::new();
+    for (field, given) in named {
+        if given {
+            problems.push(FieldError::new(
+                field,
+                "pickup",
+                "must be left out: the buyer fetches the goods",
+            ));
+        }
+    }
+    text::finish(problems)
+}
+
 fn code_taken() -> Error {
     Error::conflict(
         "shipping.tracking_code_taken",
@@ -242,6 +260,16 @@ impl ShippingService {
                 "must be a way to deliver where the buyer fetches the goods: this order has no address",
             )]));
         }
+        if kind == kind::PICKUP {
+            let named = [
+                ("carrier_name", input.carrier_name.is_some()),
+                ("tracking_code", input.tracking_code.is_some()),
+            ];
+            nobody_brings(named)?;
+        }
+        if cash_of(order) > 0 && !order.cash_allowed {
+            return Err(cash_not_allowed());
+        }
         let wanted: Vec<(Uuid, i64)> =
             goods.iter().filter_map(|part| Some((part.variant_id?, part.quantity))).collect();
         let (load, _) = self.load_of(tenant, &wanted).await?;
@@ -301,6 +329,7 @@ impl ShippingService {
             carrier,
             booked_ref: None,
             code_given: false,
+            code_lost: false,
             booking_at: now,
             status: Status::Waiting.as_str().to_owned(),
             status_at: now,
@@ -324,6 +353,7 @@ impl ShippingService {
             cash_minor: cash_of(order),
             // Đặt ở trang của hãng bằng tay thì họ đã khai số đang nợ.
             asked_minor: (booking == booking::BOOKED).then(|| cash_of(order)),
+            asks: 0,
             address_at: order.address_changed_at,
             asked_address_at: order.address_changed_at,
             expected_from: promised.map(|(first, _)| first),
@@ -507,14 +537,29 @@ impl ShippingService {
                     "cannot change: it is the name of the connected carrier",
                 )]));
             }
+            if before.kind == kind::PICKUP {
+                let named = |text: &Option<Option<String>>| matches!(text, Some(Some(_)));
+                nobody_brings([
+                    ("carrier_name", named(carrier_name)),
+                    ("tracking_code", named(tracking_code)),
+                ])?;
+            }
             if about_goods {
                 let free = [booking::NONE, booking::REFUSED, booking::ELSEWHERE];
                 // Mã người gõ thì người sửa lại được.
-                let typed = before.booking == booking::BOOKED && !before.code_given;
+                let typed = by_hand(&before);
+                // Ô mã của form để nguyên thì không phải là sửa mã.
+                let new = |code: &&Option<String>| {
+                    code.as_deref().map(tracking_key) != before.tracking_key
+                };
+                let new_code = tracking_code.as_ref().filter(new);
+                // Hãng đã trả mã, hay đã được nhờ mà chưa biết kết quả: gõ đè là quên một vận đơn có thể đang sống.
+                let live = before.code_given || may_be_booked(&before);
                 if is_over(&before) {
                     return Err(wrong_status(&before));
                 }
-                if !typed && !free.contains(&before.booking.as_str()) {
+                let fixed = !typed && !free.contains(&before.booking.as_str());
+                if fixed || (new_code.is_some() && live) {
                     return Err(Error::conflict(
                         "shipping.parcel_booked",
                         "The carrier booked this parcel as it is. Cancel it and make a new one to change its size or tracking code.",
@@ -523,9 +568,8 @@ impl ShippingService {
                 if before.carrier.is_some() {
                     remember_account(&transaction, tenant).await?;
                 }
-                let old = before.tracking_key.clone();
-                rewrite(&mut after, carrier_name.as_ref(), tracking_code.as_ref(), size, tenant);
-                if after.tracking_key != old {
+                rewrite(&mut after, carrier_name.as_ref(), new_code, size, tenant);
+                if new_code.is_some() {
                     code_free(&transaction, &after).await?;
                 }
             }
@@ -556,13 +600,21 @@ impl ShippingService {
     }
 }
 
+/// Mọi nơi ghi mã vận đơn vào kiện của một hãng đã cắm vào đều xếp hàng ở đây: hai người cùng gõ một mã, hay người gõ đúng mã hãng đang trả cho kiện khác, thì bên sau thấy bên trước.
+pub(crate) async fn lock_code(
+    transaction: &TenantTx,
+    carrier: &str,
+    key: &str,
+) -> Result<(), Error> {
+    transaction.lock_key(&format!("shipping.code:{carrier}:{key}")).await
+}
+
 /// Mã người vừa gõ cho kiện của một hãng đã cắm vào chưa là của kiện khác. Kiện đã huỷ mà mã của nó cũng do người gõ thì nhả mã ra: đó là lần gõ nhầm.
 async fn code_free(transaction: &TenantTx, parcel: &Parcel) -> Result<(), Error> {
     let (Some(carrier), Some(key)) = (&parcel.carrier, &parcel.tracking_key) else {
         return Ok(());
     };
-    // Hai người cùng gõ một mã: người sau thấy kiện của người trước.
-    transaction.lock_key(&format!("shipping.code:{carrier}:{key}")).await?;
+    lock_code(transaction, carrier, key).await?;
     let find = transaction.find::<Parcel>().filter(Parcel::TRACKING_KEY.eq(Some(key.clone())));
     let find = find.filter(Parcel::CARRIER.eq(Some(carrier.clone())));
     let find = find.filter(Parcel::BOOKED_IN.eq(parcel.booked_in));
@@ -583,28 +635,28 @@ fn rewrite(
     if let Some(name) = carrier_name {
         after.carrier_name.clone_from(name);
     }
-    // Gõ lại đúng mã đang có thì vẫn là vận đơn đó, của tài khoản đó.
-    let same = |code: &&Option<String>| code.as_deref().map(tracking_key) == after.tracking_key;
-    if let Some(code) = tracking_code.filter(|code| after.tracking_key.is_none() || !same(code)) {
+    if let Some(code) = tracking_code {
         after.tracking_key = code.as_deref().map(tracking_key);
         after.tracking_code.clone_from(code);
-        // Người gõ mã của một vận đơn họ tự đặt ở hãng đã cắm vào: từ nay nghe tin của mã đó, bằng tài khoản của khách NÀY. Cả khi kiện đang `elsewhere`: không ai ở đây kiểm được một mã của
-        // tài khoản khác, mà mã đó có thể là của khách khác cùng tách từ một chỗ.
-        after.code_given = false;
+        // Người gõ mã của một vận đơn họ tự đặt ở hãng đã cắm vào: từ nay nghe tin của mã đó, bằng tài khoản của khách này.
+        (after.code_given, after.code_lost) = (false, false);
         if after.carrier.is_some() && code.is_some() {
             after.booked_in = Some(tenant.id().as_uuid());
             after.booked_ref = None;
             after.booking = booking::BOOKED.to_owned();
+            // Họ khai ở trang của hãng số đang nợ, địa chỉ đang có.
             if after.asked_minor.is_none() {
                 after.asked_minor = Some(after.cash_minor);
                 after.asked_address_at = after.address_at;
             }
-            problems::settle(after, None);
+            problems::settle_booking(after, None);
         } else if after.carrier.is_some() {
             // Xoá mã gõ nhầm: chưa có vận đơn nào, đặt lại được như kiện bị hãng từ chối.
-            after.booking = booking::REFUSED.to_owned();
+            let state = if has_left(status_of(after)) { booking::NONE } else { booking::REFUSED };
+            after.booking = state.to_owned();
             (after.asked_minor, after.asked_address_at) = (None, None);
-            problems::settle(after, None);
+            after.asks = 0;
+            problems::settle_booking(after, None);
         }
     }
     after.weight_grams = size.weight_grams.unwrap_or(after.weight_grams);

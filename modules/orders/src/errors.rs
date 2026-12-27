@@ -61,6 +61,19 @@ pub(crate) fn not_reversible() -> Error {
     )
 }
 
+/// Đơn có hàng bán trên mạng mà không được nhận tiền mặt.
+pub(crate) fn cash_not_allowed() -> Error {
+    Error::conflict(
+        "orders.cash_not_allowed",
+        "This order has goods that may not be paid in cash, such as alcohol sold online. Take a bank transfer or another payment.",
+    )
+}
+
+/// Đơn đến lấy tại cửa hàng, hay không có gì phải giao.
+pub(crate) fn nothing_to_deliver() -> Error {
+    Error::conflict("orders.nothing_to_deliver", "This order is not delivered to an address.")
+}
+
 pub(crate) fn not_paid() -> Error {
     Error::conflict("orders.not_paid", "The buyer has not paid all of this order yet.")
 }

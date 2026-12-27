@@ -63,12 +63,12 @@ async fn vong_doi_cua_giay_to() {
         world.work().await;
         assert_eq!(world.status(&made).await, "inactive");
         assert_eq!(world.blocked(&made).await, ["documents.giay:expired"]);
-        // Nháp thì xoá được.
+        // Nháp thì xoá được; agent thì chờ người duyệt.
         let draft = ok_as(app, "bot", "POST", "/documents", paper(&[], json!({}))).await;
-        assert_eq!(
-            code(app, "bot", "DELETE", &format!("/documents/{}", id(&draft)), None).await.0,
-            204
-        );
+        let own = format!("/documents/{}", id(&draft));
+        let version = draft["version"].as_str().unwrap();
+        assert_eq!(send(app, "bot", "DELETE", &own, version, None).await.0, StatusCode::ACCEPTED);
+        assert_eq!(code(app, "ada", "DELETE", &own, None).await.0, 204);
         for (more, field) in [
             (json!({"issued_on": "2027-02-02"}), "issued_on:range"),
             (json!({"issued_on": "2027-01-02", "expires_on": "2027-01-01"}), "expires_on:range"),

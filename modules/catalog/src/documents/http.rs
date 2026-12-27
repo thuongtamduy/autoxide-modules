@@ -328,10 +328,13 @@ async fn update_document(
 /// Delete a document nobody has confirmed.
 ///
 /// Requires `catalog.documents.write` and the `If-Match` header.
+///
+/// An AI agent's call waits for a person to approve it.
 #[endpoint(
     delete,
     path = "/documents/{id}",
     permission = "catalog.documents.write",
+    approval = "agent",
     params(("id" = Uuid, Path, description = "Id of the document."), ("If-Match" = String, Header, description = "The `ETag` you read (`*`: whatever the version). Missing: `428`; someone changed it since: `412`.")),
     responses(
         (status = 204, description = "Deleted."),

@@ -25,6 +25,7 @@ use super::events::{
 };
 use super::leaving::Labelled;
 use super::pack::{self, Names, Require, When};
+use super::review::to_review;
 use crate::attributes::definitions::{AttributeService, Kind, NewAttribute};
 use crate::attributes::entity::Attribute;
 use crate::categories::{self, fail_if};
@@ -279,6 +280,7 @@ impl RuleService {
         tenant: &TenantContext,
         principal: &Principal,
         category_id: Option<Uuid>,
+        review: bool,
         page: &PageRequest,
     ) -> Result<Page<Rule>, Error> {
         let scope = principal.scope(&CATALOG_READ, Rule::ORG_ID, NO_OWNER)?;
@@ -286,6 +288,9 @@ impl RuleService {
         let mut find = read.find::<Rule>().filter(scope);
         if let Some(category) = category_id {
             find = find.filter(Rule::CATEGORY_ID.eq(Some(category)));
+        }
+        if review {
+            find = find.filter(Rule::ID.is_in(to_review(&read, tenant, &self.shops).await?));
         }
         find.page(Rule::ID, page).await
     }

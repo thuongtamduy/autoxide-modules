@@ -650,6 +650,7 @@ fn rows(
             .filter(|code| code.len() <= 100),
         pickup: purchase.shipping.as_ref().is_some_and(|rate| rate.pickup),
         confirmed_age: purchase.min_age,
+        no_cash: purchase.no_cash,
         return_days: purchase.shop.return_days,
         checkout_key: ticket.key.clone(),
         checkout_space: ticket.space.clone(),

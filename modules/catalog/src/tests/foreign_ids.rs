@@ -282,7 +282,9 @@ async fn own_tren_hang_nguoi_khac() {
             ("PUT", format!("{uri}/label-exemption"), Some(json!({"reason": null}))),
         ] {
             let (status, answer) = send(&app, "pen", method, &target, "*", body).await;
-            if status != 403 {
+            // Xoá biến thể: agent phải chờ duyệt trước đã, và chưa đụng tới gì.
+            let waits = answer["code"] == "kernel.approval_version_required";
+            if status != 403 && !(waits && target.ends_with(&variant)) {
                 wrong.push(format!("{method} {target}: {status} {answer}"));
             }
         }

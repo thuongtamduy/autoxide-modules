@@ -56,15 +56,18 @@ mod rules;
 mod scope;
 mod search;
 mod seo;
+mod stock;
 mod taxes;
 mod text;
 mod tools;
+mod tools_manage;
 mod transfers;
 mod tree;
 mod twin_id;
 mod variants_facts;
 mod variants_http;
 mod variants_label;
+mod variants_lookup;
 mod variants_tools;
 mod variants_warranty;
 mod versions;
@@ -185,7 +188,7 @@ impl Module for CatalogModule {
         let manifest = digital::declare(related::declare(bundles::declare(manifest)));
         let manifest = search::declare(collections::declare(manifest));
         let manifest = versions::declare(restrictions::declare(manifest));
-        transfers::declare(price_plans::declare(manifest))
+        stock::declare(transfers::declare(price_plans::declare(manifest)))
     }
 
     fn configure(&mut self, reader: &mut ConfigReader<'_>) -> Result<(), Invalid> {
@@ -237,8 +240,10 @@ impl Module for CatalogModule {
             images,
         };
         context.tools(tools::categories(&core.categories))?;
+        context.tools(tools_manage::categories(&core.categories))?;
         context.routes(categories_http::category_routes(core.categories.clone()))?;
         context.tools(tools::brands(&core.brands))?;
+        context.tools(tools_manage::brands(&core.brands))?;
         context.routes(categories_http::brand_routes(core.brands.clone()))?;
         context.job(trash.purge_job::<entity::Product>(
             PURGE_TRASH,
@@ -246,6 +251,7 @@ impl Module for CatalogModule {
             core.products.clone(),
         ))?;
         context.tools(tools::products(&core.products))?;
+        context.tools(tools_manage::products(&core.products))?;
         context.routes(products_http::routes(core.products.clone()))?;
         // Bộ quét có thể khởi động sau module này: chỉ hỏi được nó lúc đang phục vụ.
         let advice = Arc::new(AdviceService(context.later::<dyn ContentChecker>()));
@@ -271,6 +277,7 @@ impl Module for CatalogModule {
         context.routes(variants_http::routes(core.products.clone()))?;
         collections::start(context, &core)?;
         price_plans::start(context, &core)?;
+        stock::start(context)?;
         taxes::start(context, &core)?;
         transfers::start(context, &core)?;
         restrictions::start(context, &core)?;
@@ -280,8 +287,10 @@ impl Module for CatalogModule {
         // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, danh mục mồ côi nằm khuất mãi.
         let moved = Subscription::new(relocation::FINISHED, Arc::new(relocation::FixAfter));
         context.subscribe(moved.allowed_while_read_only())?;
-        let reader = reader::Reader::new(core.shops, core.images, public);
-        context.provide::<dyn api::Catalog>(Arc::new(reader))
+        let reader = Arc::new(reader::Reader::new(core.shops, core.images, public));
+        context.tools(vec![variants_lookup::tool(&reader)])?;
+        context.routes(variants_lookup::routes(reader.clone()))?;
+        context.provide::<dyn api::Catalog>(reader)
     }
 
     // Module bị tắt vẫn phải bỏ dấu người dùng đã xoá tài khoản, và vẫn xuất được dữ liệu về họ.

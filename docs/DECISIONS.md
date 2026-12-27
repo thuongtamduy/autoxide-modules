@@ -69,7 +69,8 @@ Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. B�
 Hai bên khác nhau có chủ đích: nhật ký tách danh tính với kênh gọi, sổ của module chỉ có một cột.
 
 **REST và tool MCP đi cùng nhau:** luật `mcp-parity` của `cargo autoxide check` (từ core 0.8.0) đòi mỗi endpoint quản trị có tool cùng việc, cùng quyền, nhận `version` khi endpoint nhận `If-Match`. Tên khác nhau thì khai ở `mcp-parity-pairs.txt`
-của module; cố ý không có tool thì ghi lý do ở `mcp-parity-allow.txt`, và chỗ CHƯA có tool cũng ghi ở đó, có rồi thì xoá dòng. `server/tests/mcp.rs` kiểm thêm: endpoint chờ người duyệt lệnh của agent thì tool cũng chờ.
+của module; cố ý không có tool thì ghi lý do ở `mcp-parity-allow.txt`, và chỗ CHƯA có tool cũng ghi ở đó, có rồi thì xoá dòng. `server/tests/mcp.rs` kiểm thêm: endpoint chờ người duyệt lệnh của agent thì tool cũng chờ. Lệnh xoá không lấy lại được của `catalog` (danh mục, thương hiệu, thuộc tính, bộ sưu tập, bảng giá, bản nháp giấy tờ,
+biến thể, sản phẩm trong thùng rác, thu hồi file bán, xoá tên người và chứng cứ) thì agent chờ người duyệt, ở cả REST lẫn tool (26/12/2026); gỡ giá, gỡ bảo hành, bỏ vào thùng rác thì không, vì đặt lại được.
 
 **Nhập file có hai cách, chọn theo cỡ:** `catalog` dùng khung nhập của core (`autoxide_kernel::imports`: chạy nền, tới 100.000 dòng); `moderation`, `content`, `engage`, `customers` nhận CSV ngay trong request (`modules_common::csv`): vài nghìn dòng, trả kết quả và lỗi `lines.<dòng>.<cột>` ngay.
 Khung của core đã ổn định; các module đó chuyển sang khi có file quá trần hiện nay. (điều phối quyết, 24/12/2026)
@@ -1437,7 +1438,8 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   bằng chứng trong `engage` như trước. Đã đặt mà mục đích không dùng được thì KHÔNG nhận đăng ký, KHÔNG gửi (409), không âm thầm bỏ qua. Không
   nhập danh sách khi đã đặt: người nhập không đồng ý thay người đọc được. Người đang nhận mà đồng ý ở sổ chung không có hay hết hiệu lực (đăng ký trước
   khi nối, thông báo mới phải xin lại, đã rút) thì đăng ký lại là được hỏi lại qua thư. Rút đồng ý hay phản đối ở trang TÀI KHOẢN, `privacy` ghi cho tài
-  khoản chứ không cho địa chỉ: `engage` nghe hai event của nó và coi là từ chối mọi bản tin. Thư không kèm `withdrawal_token` của `privacy`: link từ chối của `engage`
+  khoản chứ không cho địa chỉ: `engage` nghe hai event của nó và coi là từ chối mọi bản tin. Core VÔ HIỆU đồng ý của tài khoản (kênh `voided`: người đại diện theo pháp luật được ghi hay đổi, tài khoản bị khoá vì có thể đã bị chiếm;
+  điều phối quyết 26/12/2026, theo hướng an toàn): dừng mọi bản tin và rút luôn đồng ý ghi theo địa chỉ email, muốn nhận lại phải đăng ký và xác nhận lại. Không coi là lời từ chối: không vào danh sách không gửi, không có thư báo. Thư không kèm `withdrawal_token` của `privacy`: link từ chối của `engage`
   đã rút cả hai nơi (từ chối mọi bản tin rút luôn ở `privacy`, qua job), thêm link thứ hai chỉ gây nhầm.
 - **Thông báo** (`notice.rs`, 24/12/2026): ba loại, qua `notifications` của core "nếu có", người nhận tắt được từng loại, từng kênh:
 
@@ -1928,6 +1930,23 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
   dạng HOẶC: PostgreSQL ước sai rồi đọc hết (580 ms so với 25 ms). (3) `catalog_price_span` KHÔNG có index theo giờ: SQLite chọn nhầm nó cho mọi câu (quá 3 giây so với 3–13 ms). (4) Câu dò theo sản phẩm viết `at_home <> false` để SQLite không lấy index sắp theo giá.
 - **PostgreSQL chưa `ANALYZE`:** danh sách không lọc nay chạy được; danh sách đang lọc, tìm và bộ đếm vẫn quá giờ cho tới khi autovacuum chạy (khoảng một phút). Vẫn nên chạy `ANALYZE` ngay sau khi nạp dữ liệu lớn lần đầu.
 
+### Lọc hàng còn / hết (m0029, 26/12/2026)
+
+- `catalog` nghe `inventory.stock_out`, `inventory.stock_back`, `inventory.warehouse_changed` ("nếu có") và giữ hai bảng của mình: `catalog_stock` (kho × biến thể: còn hay hết), `catalog_stock_place` (kho đang bật không, phục vụ nơi nào). Không gọi, không đọc bảng của `inventory`: module đó dựa trên `catalog`.
+  Event không theo thứ tự, có thể tới hai lần: giữ số thứ tự sổ kho và giờ của event cuối đã nghe, cũ hơn thì bỏ.
+- **Danh sách của người bán** (`GET /products?stock=in_stock|out_of_stock`, tool `list_products`): chỉ tính kho đang bật ở các nút người đó có `catalog.read` (chỉ còn hay hết, không con số nào; số tồn cần `inventory.read`). "Hết" là từng có ở một kho mà nay không biến thể đang bật nào còn; hàng chưa từng vào kho, hàng số, dịch vụ, combo không ở bên nào.
+- **Danh sách công khai** (`in_stock=true`, cả bộ lọc và số đếm): không đi cùng `count=true`; cùng luật "kho nào phục vụ nơi nào" với `inventory`; hàng số, dịch vụ luôn còn; combo còn khi món nào cũng còn, không xét số lượng của từng món. Đi cùng thuộc tính và khoảng giá thì CÙNG một biến thể phải đạt hết, nên giá hiện ra là giá của biến thể còn hàng.
+- **Chỉ để lọc:** chậm hơn kho một nhịp, không biết kho của nút đang khoá, không tính hàng cho đặt trước. Trang sản phẩm vẫn hỏi `GET /inventory/public/availability`; lúc đặt thì `inventory` quyết.
+- **Kho và hàng có từ trước m0029** (event cũ không được giao lại): `inventory` kể lại tình trạng lúc này bằng event riêng `inventory.state_restated` (`inventory/src/replay.rs`), mỗi event một lô 200 kho hay 200 dòng tồn. Không dùng lại `stock_out`, `stock_back`: không có gì vừa hết nên không ai được báo.
+  Tự chạy cho mỗi khách ngay khi máy chủ bản mới lên, và một lượt nữa hôm sau (bảng `inventory_replay`): nâng kiểu cuốn chiếu thì tiến trình bản cũ còn sống có thể nhận mất event của lượt đầu mà không ai nghe. Muốn đúng ngay thì tắt hết bản cũ rồi gọi lại bằng tay. Khách nhận dữ liệu tách / gộp thì làm lại từ đầu. Người vận hành gọi lại bất kỳ lúc nào: `POST /inventory/replay`, tool `inventory.replay_stock`, cần `inventory.manage` ở nút gốc. Chạy lại vô hại: bên nghe so số thứ tự sổ kho, và giờ đổi cuối của kho (luôn tăng), cũ hơn thì bỏ.
+  Vài phút đầu sau khi nâng, khách có nhiều hàng có thể thấy bộ lọc `in_stock` chưa đủ hàng.
+  **Giới hạn:** gỡ module kho mà giữ `catalog` thì bộ lọc đứng yên ở số cuối đã nghe: khi đó website đừng dùng `in_stock`.
+- Tách, gộp khách: theo nút của kho, như chính kho đó.
+
+### Tra nhiều SKU một lần
+
+`Catalog::variants_by_codes` (tối đa 500 mã), `POST /catalog/variants/lookup` và tool `lookup_variants` (tối đa 100 mã, quyền `catalog.read`): một câu truy vấn cho mọi mã, trả theo thứ tự hỏi. SKU không phân biệt hoa thường, mã vạch thì có. Mã của hàng ngoài phạm vi người gọi trả rỗng như mã không có.
+
 ### Tìm kiếm chung và số liệu tổng quan (m0027)
 
 - **Tìm được:** hàng hoá theo tên mọi ngôn ngữ, SKU, mã vạch (kể cả của biến thể đã tắt); danh mục và thương hiệu theo tên. Mỗi từ gõ phải là đầu một từ, thứ tự nào
@@ -1937,7 +1956,7 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
   nghĩa và thiếu mã của biến thể đã tắt. Ô `q` của danh sách giữ cách khớp cũ (chuỗi liền, ở bất kỳ đâu), nên hai nơi có thể ra khác nhau khi gõ giữa từ hay nhiều từ rời.
   Gộp khách thì tính lại khoá của danh mục: danh mục hai bên cùng giữ có thể vừa nhận thêm tên ở ngôn ngữ của bên kia.
 - **Khi nâng máy chủ:** dừng hết bản cũ rồi mới `migrate up`. Bản cũ chạy tiếp sau migration ghi hàng, danh mục, thương hiệu mà không ghi khoá, nên chúng không tìm ra được cho tới lần sửa sau.
-- **Số liệu:** `catalog.sale_stopped`, `catalog.sale_at_risk` bằng số dòng `GET /sale-issues` với `state` tương ứng, cho cùng người và cùng nút.
+- **Số liệu:** `catalog.sale_stopped`, `catalog.sale_at_risk` bằng số dòng `GET /sale-issues` với `state` tương ứng, `catalog.rules_to_review` bằng số dòng `GET /rules?review=true`, cho cùng người và cùng nút.
 
 ### Nhập / xuất file CSV
 
@@ -2059,8 +2078,24 @@ Căn cứ và luật như mục nhãn AI của `content` (Luật 134/2025/QH15 �
   - **Không có `notifications`** thì vẫn ngừng bán và đánh dấu, chỉ không gửi; cài sau thì không bật ra chuyện cũ.
   - **Trang quản trị phải có** `/catalog/sale-issues?state=stopped|warned&org_id=<nút>`: link trong thông báo mở trang đó; trang gọi `GET /catalog/sale-issues` với cùng tham số (`org_id` mới thêm, cả ở tool `list_sale_issues`).
 - **`APP_CATALOG_LAW_PACK`** (`vn` mặc định, `none`) là cài đặt của máy chủ, không phải của khách: khách không tự tắt được luật. `none` chỉ cho máy chủ không bán gì ở Việt Nam. Test không thử luật thì đặt `none`.
-- **Cho `orders`:** `Catalog::sale_conditions(ids, …)`, tối đa 500 ID biến thể: `allowed`, tuổi tối thiểu, số lượng tối đa mỗi đơn, câu cảnh báo, xuất xứ, bên chịu trách nhiệm. Combo mang tuổi, số lượng, câu cảnh báo, lệnh cấm chặt nhất của các món; xuất xứ và bên chịu trách nhiệm thì hỏi từng món. `orders` phải tự kiểm tuổi, số lượng và từ chối khi `allowed = false`; rượu, bia thì
-  không nhận tiền mặt (Luật 44/2019 Điều 16 khoản 4).
+- **Cho `orders`:** `Catalog::sale_conditions(ids, …)`, tối đa 500 ID biến thể: `allowed`, tuổi tối thiểu, số lượng tối đa mỗi đơn, câu cảnh báo, xuất xứ, bên chịu trách nhiệm. Combo mang tuổi, số lượng, câu cảnh báo, lệnh cấm chặt nhất của các món; xuất xứ và bên chịu trách nhiệm thì hỏi từng món. `orders` phải tự kiểm tuổi, số lượng và từ chối khi `allowed = false`; đơn đặt trên mạng thì
+  không nhận tiền mặt khi `no_cash`. `age_declaration`: website hỏi tên, tuổi trước khi cho xem hàng.
+- **Rượu, bia bán trên mạng (gói luật 2026-12-26.1, do AI rà 26/12/2026):** ngoài tuổi 18 có hai quy tắc. `age_declaration` (NĐ 24/2020 Điều 6 khoản 1): người xem khai TÊN và TUỔI trước khi thấy, tìm thấy hàng. `no_cash` (Luật 44/2019 Điều 16 khoản 4): không nhận tiền mặt, kể cả lúc giao.
+  Cả hai có trong điều kiện bán (`api`, trang sản phẩm; danh sách công khai có `min_age`, `age_declaration`), không chặn việc mở bán, combo có món như vậy thì cũng vậy. Cửa hàng tự đặt được hai loại quy tắc này cho hàng khác.
+  Máy chủ không biết ai đang xem trang công khai nên **website phải hỏi**: xem "Việc của giao diện" ngay dưới.
+- **Vận hành: cửa hàng tự đặt quy tắc tuổi cho rượu, bia.** Từ bản 26/12/2026 chỉ hàng mang `no_cash` mới không nhận tiền mặt; tuổi 18 không còn kéo theo việc đó. Danh mục nằm trong nhóm rượu, bia của gói luật thì tự có; cửa hàng chỉ tự đặt `min_age` thì KHÔNG. Chương trình nêu ra chứ không tự sửa, vì không đoán được hàng 18+ có phải rượu, bia không:
+  số liệu tổng quan `catalog.rules_to_review` và danh sách `GET /catalog/rules?review=true` (tool `catalog.list_rules`) là các quy tắc tuổi từ 18 đang áp dụng mà không có `no_cash` phủ hết hàng của nó, và danh mục không ở trong nhóm luật nào tự đòi tuổi (`rules/review.rs`). Là rượu, bia thì xếp danh mục vào nhóm của gói luật (nên làm), hay thêm quy tắc `no_cash` cho cùng danh mục, cùng nút. Hàng 18+ khác thì bỏ qua được.
+  Gói luật tắt (`APP_CATALOG_LAW_PACK=none`, máy chủ không bán gì ở Việt Nam) thì không nêu gì.
+
+**Việc của giao diện (website, app): hàng phải khai tuổi, và lọc hàng còn**
+
+1. `age_declaration = true` (danh sách công khai và trang sản phẩm, trong điều kiện bán): hỏi TÊN và TUỔI trước khi cho xem, tìm thấy hàng. Chưa khai đủ, hay chưa đủ `min_age`, thì che tên, ảnh, giá ở mọi chỗ: danh sách, ô tìm, gợi ý, giỏ. Máy chủ không tự che vì không biết ai đang xem.
+2. Không đưa hàng này vào trang, khu vực, quảng cáo dành cho người dưới 18 tuổi (NĐ 24/2020/NĐ-CP Điều 6 khoản 2).
+3. Lúc đặt: `POST /orders/checkout/quote` trả `address_required = true` thì hỏi địa chỉ cư trú của người mua kể cả khi họ chọn tự đến nhận; ghi rõ là nơi ở, không phải nơi giao. `min_age` khác `null` thì hỏi lại và gửi `confirm_age`.
+4. Chỉ hiện cách trả tiền có trong `payment_methods` của quote; đừng tự thêm tiền mặt. Trang nhân viên: đơn có `no_cash = true` thì ẩn "tiền mặt" ở chỗ ghi tiền; máy chủ cũng từ chối (`orders.cash_not_allowed`).
+5. Trang giao hàng nhắc kiểm tuổi người nhận khi nghi ngờ (khoản 3).
+6. `in_stock=true` chỉ để lọc, chậm hơn kho một nhịp: trang sản phẩm vẫn hỏi `GET /inventory/public/availability`. Không gửi cùng `count=true`.
+7. Trang quản trị nên hiện `catalog.rules_to_review` cạnh `catalog.sale_at_risk`, bấm vào mở danh sách `review=true`.
 - **Cấm bán trên mạng** hiện chặn cả việc mở bán trong `catalog`, vì mọi hàng đang bán đều lên website. Khi có `pos` thì xét tách "bán tại quầy".
 - **Kích cỡ lô khi test:** `readiness/job.rs` dùng lô 2, 2 lượt khi `cfg!(test)`, để phần job nối tiếp chạy thật mà không phải tạo hàng nghìn sản phẩm.
 - **Ngày của quy tắc và giấy tờ** nhận từ năm 1900 (`check_day`): trước đó gần như chắc là gõ nhầm. Không có hạn thì bỏ trống; 31/12/9999 cũng nhận.
@@ -2115,6 +2150,7 @@ Căn cứ, nguồn, thời hạn 6 / 24 / 48 giờ, luật nhập liệu và h�
   tuỳ chọn, thuộc tính, biến thể kèm lượng tịnh và hạn dùng, bảo hành, trạng thái bán). Hàng số chỉ chép số file, dung lượng, điều kiện tải như trang công khai, không bao giờ tên hay ID file bán. Chữ chép nguyên văn vì thương hiệu, thuộc tính, quy tắc nằm ở bảng khác. Hàng chưa từng mở bán, danh mục chưa từng hiện thì không ghi. Thêm trường nào vào trang công khai thì
   thêm vào `versions/snapshot.rs` kèm `#[serde(default)]`.
 - **Giá không chép:** `GET /products/{id}/shown-at?at=…&org_id=…` ghép bản lúc đó với giá dựng lại từ sổ lịch sử giá (K5) tại nút đó. `restricted`: lúc đó đang có lệnh ẩn, hay gói luật không cho trưng bày ngày đó (theo nhóm mà danh mục đang mang hôm nay, sổ không giữ nhóm của ngày cũ).
+- **Hai cờ thêm sau (`age_declaration`, `no_cash`)** chỉ ghi khi `true`: bản của hàng khác giữ nguyên từng chữ, nên nâng cấp không đẻ ra bản mới cho mọi hàng. Hàng có cờ thì được ghi thêm đúng một bản sau khi nâng.
 - **Lúc ghi:** cùng transaction với lệnh sửa sản phẩm, danh mục. Thứ nằm ngoài sản phẩm đổi (thương hiệu, định nghĩa thuộc tính, quy tắc, giấy tờ, gói luật và ngày hiệu lực của nó, nút dời chỗ, tách / gộp; món trong một combo) thì job
   `catalog.keep_versions` ghi trong một, hai phút, lấy đúng giờ đổi. Đổi hai lần trước khi job kịp chạy thì chỉ bản sau được ghi. Một dòng CSV sửa nhiều phần thì
   để lại vài bản cách nhau dưới một giây; chỉ bản cuối từng công khai.
@@ -2202,19 +2238,20 @@ NĐ 52/2013, NĐ 85/2021 (thương mại điện tử) hết hiệu lực 01/7/2
 | Luật Đầu tư 143/2025/QH15 Điều 6 (01/3/2026) [G]; Luật 24/2026/QH16 thêm điểm m (01/01/2027) [G] | Hàng cấm kinh doanh, gồm thuốc lá điện tử, thuốc lá nung nóng; từ 01/01/2027 cả khí N2O để hít | K2: các nhóm `banned-…`, không mở bán được |
 | Luật 55/2026/QH16 Điều 1 khoản 1, 3 [G]; Luật Quảng cáo 16/2012/QH13 Điều 7 khoản 1, 2 [C, bản 2012; chưa đối chiếu bản sửa 75/2025/QH15] (đọc 24/12/2026) | Thuốc lá điện tử, nung nóng là "thuốc lá": cấm trưng bày trên mạng từ 01/7/2027; quảng cáo hàng cấm kinh doanh và thuốc lá đã bị cấm. Luật Thương mại 36/2005 Điều 120–123 (trưng bày hàng hoá): chưa đọc được nguyên văn | K2: `e-cigarettes-online` ẩn trang từ 24/12/2026; túi ngậm nicotine, shisha chặn bán và ẩn trang cùng ngày; đều sớm hơn luật (chủ dự án) |
 | Luật 55/2026/QH16 [G]; Luật 09/2012/QH13 Điều 9 khoản 6 [G] | Cấm bán thuốc lá trên môi trường điện tử từ 01/7/2027 (trước ngày đó không tìm thấy câu cấm rõ ràng); không bán cho người chưa đủ 18 tuổi | K2: tuổi 18; hệ thống chặn bán và trưng bày sớm hơn luật, từ 24/12/2026 (chủ dự án) |
-| Luật 44/2019/QH14 Điều 5, 16 (01/01/2020), NĐ 24/2020 [G]; NĐ 17/2020 Điều 17 khoản 2 [G] | Bán rượu, bia trực tuyến: ngăn người dưới 18 tuổi xem và mua, không nhận tiền mặt. Câu cấm bán rượu từ 15 độ qua mạng (NĐ 105/2017 Điều 7) đã bị bãi bỏ | K2: tuổi 18; `orders`: không COD |
+| Luật 44/2019/QH14 Điều 5, 16 (01/01/2020), NĐ 24/2020 [G]; NĐ 17/2020 Điều 17 khoản 2 [G] | Bán rượu, bia trực tuyến: ngăn người dưới 18 tuổi xem và mua, không nhận tiền mặt. Câu cấm bán rượu từ 15 độ qua mạng (NĐ 105/2017 Điều 7) đã bị bãi bỏ | K2: tuổi 18, khai tên và tuổi (`age_declaration`), `no_cash`; `orders`: không COD. NĐ 24/2020 Điều 6 còn nguyên văn 2020: NĐ 446/2026/NĐ-CP (18/12/2026, hiệu lực 01/3/2027) sửa nghị định này nhưng không chạm Điều 5, 6 (do AI rà 26/12/2026) |
 | Luật Dược (hợp nhất 76/VBHN-VPQH) Điều 6 khoản 5, 17, Điều 42; NĐ 163/2025/NĐ-CP Điều 41 (01/7/2025) [G] | Cấm bán lẻ trực tuyến thuốc kê đơn, thuốc kiểm soát đặc biệt, thuốc hạn chế bán lẻ, vắc xin; thuốc khác phải hiện giấy đủ điều kiện kinh doanh, chứng chỉ hành nghề, thông tin thuốc | K2: phải chọn loại thuốc; giấy tờ hiện công khai |
 | NĐ 37/2026 Phụ lục I [G]; NĐ 15/2018 Điều 6 (02/02/2018) [G] | Thực phẩm bảo vệ sức khoẻ phải có câu cảnh báo cố định và bản công bố đã đăng ký. NĐ 46/2026, NQ 66.13/2026 đang tạm ngưng theo NQ 15/2026/NQ-CP nên NĐ 15/2018 áp dụng | K2: câu bắt buộc theo nhóm, giấy tờ |
 | NĐ 100/2014/NĐ-CP Điều 8, 10 (01/3/2015) [G]; TT 06/2011/TT-BYT Điều 3, 10 (01/4/2011) [G] | Sản phẩm thay thế sữa mẹ, bình bú, ty ngậm: câu bắt buộc, độ tuổi của trẻ; mỹ phẩm: số tiếp nhận phiếu công bố, có giá trị 5 năm (cách ghi số sau TT 34/2025 chưa đọc) | K2: câu cảnh báo, giấy tờ có hạn |
 | Luật 19/2023/QH15 Điều 37 khoản 1 [G], Điều 38 khoản 3 [C] | Trước giao dịch từ xa phải cho biết giá, thuế, phí giao, xuất xứ, thời hạn sử dụng, bảo hành; thiếu thì khách được huỷ trong 30 ngày | K1, K2, K12 (hạn dùng, bảo hành). Suy luận: "12 tháng từ ngày sản xuất" là đủ, không cần ngày của từng lô |
 | Luật Thương mại 36/2005/QH11 Điều 97, 100; Luật Quảng cáo Điều 8 khoản 9 [C] | Mức giảm so với giá bán bình thường ngay trước khuyến mại; cấm gây nhầm lẫn về giá | K5: giá gạch lấy từ giá đã áp dụng thật, không gõ tay; trả giờ bắt đầu, kết thúc của giá tạm thời. `promotions` theo cùng luật. Suy luận: giá gạch phải là giá đã áp dụng thật |
 
-- **Mốc phải tra lại:** 28/02/2027 (hết hạn NQ 66.18/2026: giấy phép bán rượu, thuốc lá có thể áp lại); 01/3/2027 (bán thuốc qua phát trực tiếp, Luật 54/2026); 01/01/2027 (truy xuất nguồn gốc bắt buộc với hàng rủi ro cao: TT 31/2026/TT-BCT, NĐ 372/2026/NĐ-CP [G]; N2O để hít bị cấm); trước 01/3/2027 (điều kiện
+- **Mốc phải tra lại:** 28/02/2027 (hết hạn NQ 66.18/2026: giấy phép bán rượu, thuốc lá có thể áp lại); 01/3/2027 (bán thuốc qua phát trực tiếp, Luật 54/2026); 01/01/2027 (truy xuất nguồn gốc bắt buộc với hàng rủi ro cao: TT 31/2026/TT-BCT, NĐ 372/2026/NĐ-CP [G]; N2O để hít bị cấm); trước 01/3/2027 (NĐ 446/2026 sửa NĐ 24/2020; điều kiện
   giấy phép rượu, thuốc lá đang tạm bỏ theo NQ 66.18/2026/NQ-CP); 01/7/2027 (thuốc lá; luật sửa bốn luật gồm bảo vệ người tiêu dùng, chưa đọc). Trần giảm giá 50% nay ở TT 39/2025/TT-BCT Điều 4: việc của `promotions`.
 - **Chưa xác minh, không có trong gói:** danh mục thuốc hạn chế bán lẻ (người bán tự chọn nhóm); thiết bị y tế loại B, C, D (NĐ 98/2021, chỉ đọc bản nhận dạng chữ); quy chuẩn đồ chơi trẻ em; hạn sử dụng: NĐ 37/2026 cho để ở từng sản phẩm còn Luật 19/2023 Điều 37 khoản 1
   điểm c kể vào thông tin trước giao dịch, nên K2 chỉ bắt buộc `han-dung` với thuốc.
 - **Nguồn của gói luật** (13 văn bản, link Công báo hay cổng Chính phủ, đọc bản gốc): mục `sources` của `modules/catalog/src/rules/pack/vn.json`. NĐ 37/2026 đọc đủ các điều nêu trên từ PDF ký số của Công báo; các văn bản khác đọc những điều được dẫn.
-- **Chưa kiểm:** trang sản phẩm của sữa thay thế sữa mẹ có bị coi là quảng cáo không (sữa này bị cấm quảng cáo, và cấm khuyến mại theo NĐ 239/2026); nghĩa vụ hiện số công bố mỹ phẩm trên trang bán; giới hạn tuổi khi xem trang rượu.
+- **Chưa kiểm:** trang sản phẩm của sữa thay thế sữa mẹ có bị coi là quảng cáo không (sữa này bị cấm quảng cáo, và cấm khuyến mại theo NĐ 239/2026); nghĩa vụ hiện số công bố mỹ phẩm trên trang bán; trang sản phẩm của rượu từ 15 độ có bị coi là quảng cáo (bị cấm, Luật 44/2019 Điều 5 khoản 7) không; văn bản hợp nhất của Luật 44/2019 và NĐ 24/2020 (không tìm thấy, vbpl.vn không mở được).
+- **Nguồn đã đọc cho rượu, bia (26/12/2026):** congbaocdn.chinhphu.vn/CongBaoCP/VanBan/ `2020/2/30796/30126-1-2020255-25624-2020-nd-cp.pdf`, `2019/6/29251/27285-1-2019559-56044-2019-qh14.pdf`; datafiles.chinhphu.vn/cpp/files/vbpq/ `2020/02/24.signed.pdf`, `2026/12/446_2026_ndcp_18122026-signed.signed.pdf`.
 - **Nguồn đã đọc:** congbao.chinhphu.vn/van-ban/ `luat-so-122-2025-qh15-468683.htm`, `nghi-dinh-so-248-2026-nd-cp-469983.htm`, `nghi-dinh-so-37-2026-nd-cp-468865.htm`, `luat-so-78-2025-qh15-45570.htm`,
   `nghi-dinh-so-372-2026-nd-cp-470605.htm`, `thong-tu-so-31-2026-tt-bct-469756.htm`, `nghi-dinh-so-239-2026-nd-cp-469871.htm`, `nghi-quyet-so-6618-2026-nq-cp-469585.htm`; datafiles.chinhphu.vn/cpp/files/vbpq/2026/ `3/25-vbhn-vpqh.pdf`,
   `12/luatso55luatsdbsluatpcthtl_final.signed.pdf`; moit.gov.vn (TT 39/2025); hethongphapluat.com cho các bản [C].
@@ -2408,7 +2445,7 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
   chuyện với AI là đã lộ. MCP xem, thử, tắt được.
 - **Gửi gì:** chỉ trường khai `ContentField::outside`, của bản ghi đang CÔNG KHAI (`ContentRecord::public`): hàng nháp, bài chưa đăng, phần sửa
   chưa đăng của bài đang đăng (`ContentText::public`), hàng hay danh mục đang có lệnh ẩn không ra khỏi máy chủ. "Công khai" là điều website đang hiện: tính cả
-  danh mục cha, ngày hiện, luật cấm trưng bày, thuộc tính không hiện, biến thể đang tắt, chuyên mục chưa có bài, đích của mục menu, ngôn ngữ đang bật và
+  danh mục cha, ngày hiện, luật cấm trưng bày (danh mục chung mà một nhánh xếp vào nhóm cấm thì cả bản ghi không gửi), thuộc tính không hiện hay chưa hàng đang bán nào mang, menu của nhánh theo website của nhánh, biến thể đang tắt, chuyên mục chưa có bài, đích của mục menu, ngôn ngữ đang bật và
   file ảnh đã công khai hay chưa. Thứ thành công khai mà không có lần lưu nào của chính nó (tới ngày, đích vừa đăng) được xem ở lần lưu hay lượt quét hằng ngày sau đó. Che email và dãy từ 9 chữ số: chỉ GIẢM rủi ro,
   tên người, địa chỉ, ảnh có người trong chữ và ảnh công khai vẫn đi; không được coi là đã hết dữ liệu cá nhân. Tối đa 24.000 ký tự, 400
   dòng, 3 ảnh đầu, mỗi ảnh 4 MB (PNG, JPEG, WebP, GIF); phần quá trần AI không xem. Không gửi ID, giá, tên cửa hàng.
@@ -2427,7 +2464,7 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
   gì. "Không sao", quyền xem, tắt nhóm: cùng luật với từ khoá. Dòng mà từ khoá cùng nhóm đã báo thì không báo lần nữa.
 - **Tắt** thì ngừng gửi ngay (lượt đang chuẩn bị cũng bỏ; lượt đã gửi đi rồi thì không rút lại được), giữ khoá và kết quả; bật lại phải xác nhận lưu ý lần nữa. **Xoá** (`DELETE /moderation/ai`) bỏ cả khoá lẫn kết quả, trở lại như chưa từng bật.
 - **Tách, gộp khách:** khoá và cài đặt không bao giờ sang khách khác, kể cả khi gộp vào một khách chưa đặt gì: bên đó chưa ai đồng ý gửi dữ liệu đi. Kết quả đi theo bản ghi.
-- **Giới hạn:** AI nhầm cả hai chiều. `files` trả lời ảnh nào công khai từ database bản sao, có thể trễ một chút: ảnh vừa thôi công khai vài giây trước vẫn có thể được gửi. Ảnh chưa quét virus xong hay chưa công khai thì chưa gửi, xem ở lần lưu hay lượt quét hằng ngày sau đó. Ảnh không đọc được thì thử ba lần rồi bỏ qua ảnh,
+- **Giới hạn:** AI nhầm cả hai chiều. `files` trả lời ảnh nào công khai từ database bản sao, có thể trễ một chút. Vì vậy lúc xếp hàng không hỏi nó (ảnh vừa công khai xong không bị bỏ sót), chỉ hỏi lúc xem, 30 giây sau trở đi; ảnh vừa thôi công khai bằng tay vài giây trước lượt xem vẫn có thể được gửi (đã xin core câu trả lời mới nhất: `CORE-REQUESTS.md`). Ảnh đi cùng bản ghi bị ẩn hay thu hồi thì không: `files` từ chối mở theo bản mới nhất. Ảnh chưa quét virus xong hay chưa công khai thì chưa gửi, xem ở lần lưu hay lượt quét hằng ngày sau đó. Ảnh không đọc được thì thử ba lần rồi bỏ qua ảnh,
   phần chữ vẫn được xem. Chưa thử với nhà cung cấp thật (test dùng bên giả và máy chủ HTTP giả).
 
 ### Căn cứ pháp lý của phần AI (do AI rà 24/12/2026)
@@ -2466,7 +2503,7 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để l�
 
 - **Chỉ giữ ID biến thể,** không foreign key, không đọc bảng của `catalog`: tên, SKU, cờ theo dõi lấy qua `catalog::api::Catalog` theo lô ID, trước khi mở transaction ghi.
 - **`catalog` không hỏi ngược `inventory`.** Website hỏi còn hàng ở `GET /inventory/public/availability` theo lô ID biến thể; muốn LỌC hay SẮP danh sách hàng theo tồn thì `catalog` nghe event
-  `inventory.stock_out`, `inventory.stock_back` và giữ cột dẫn xuất (việc của `catalog`, chưa làm).
+  `inventory.stock_out`, `inventory.stock_back`, `inventory.warehouse_changed` và giữ bản ghi riêng (mục Module `catalog`, "Lọc hàng còn / hết").
 - **Số lượng là số nguyên đơn vị bán của biến thể** (`VariantInfo::unit`: cái, hộp). Không số lẻ: hàng bán theo cân thì biến thể khai đơn vị nhỏ (gam). `net_content` là lượng tịnh in trên nhãn, không phải đơn vị kho.
 - **Chỉ hàng `physical` có tồn.** Combo không có tồn: giữ, trừ, hỏi tồn của combo là của từng món trong nó. Hàng số, dịch vụ: bỏ qua khi giữ, luôn coi là còn.
 
@@ -2688,7 +2725,7 @@ giao hàng không cần `orders.read`. Người mua không cần permission nào
 | Luật 91/2025/QH15 Điều 14 khoản 2, 5, Điều 19 (01/01/2026) [G] | Được không xoá phần luật buộc giữ, phải báo | Ba bước ở trên, bản xuất nói phần còn giữ |
 | NĐ 52/2024/NĐ-CP Điều 8 khoản 7 (01/7/2024) [G] | Cấm trung gian thanh toán không phép | Chỉ ghi kết quả; cổng là đối tác có giấy phép |
 | TT 18/2024/TT-NHNN Điều 17 khoản 4; NĐ 356/2025/NĐ-CP Điều 4 [G] | Bảo mật thông tin thẻ; là dữ liệu nhạy cảm | Không nhận, không lưu |
-| Luật 44/2019/QH14 Điều 16 khoản 4; NĐ 24/2020/NĐ-CP Điều 6 [G] | Rượu, bia bán trên mạng: khai tên, tuổi; không tiền mặt | Xác nhận tuổi; đơn website có hàng từ 18 tuổi trở lên không nhận `cod`. `catalog` chỉ nói tuổi nên áp rộng hơn luật |
+| Luật 44/2019/QH14 Điều 16 khoản 4; NĐ 24/2020/NĐ-CP Điều 6 [G] | Rượu, bia bán trên mạng: người mua khai tên, tuổi, địa chỉ cư trú; không tiền mặt | Tên bắt buộc khi đặt, xác nhận tuổi; hàng mang `age_declaration` thì địa chỉ bắt buộc cả khi tự đến nhận (số điện thoại thì không: luật không đòi), giữ trên đơn, không gửi cho bên giao hàng. Đơn website, hay đơn nhân viên nhập để GIAO, có hàng mang `no_cash` thì không chọn được `cod`, và nhân viên không ghi thu tiền mặt được (`orders.cash_not_allowed`; cờ ghi lên đơn lúc đặt, m0002). Đơn nhân viên TỰ TAY nhập (phiên đăng nhập, không phải API key hay AI) cho khách lấy tại cửa hàng là bán tại chỗ nên không bị cả hai (suy luận); đơn tự đến lấy thì không gửi qua bên giao hàng được (`orders.nothing_to_deliver`). Đơn đặt trước m0002 giữ như cũ. Hoàn tiền mặt thì được. Do AI rà 27/12/2026 |
 | NĐ 444/2026/NĐ-CP Điều 52, 53, 65, 66 (01/02/2027) [G] | Mức phạt cho các dòng trên | Các dòng trên cửa hàng không tắt được |
 
 Nguồn: Công báo và chinhphu.vn (các bản hợp nhất 187, 180, 154/2026/VBHN-LQ-VPQH, 114/VBHN-VPQH, 123/2026/VBHN-NĐ-NHNN; bản ký NĐ 254, 444/2026, TT 91/2026). **Tra lại:** đầu 01/2027 (hướng dẫn chuyển 8% sang 10%), 01/02/2027 (NĐ 444), 01/3/2027 (Luật 62/2026 sửa Luật Kế toán), 01/7/2027 (Luật 27/2026).
@@ -2746,6 +2783,8 @@ Do phiên thiết kế `shipping` chốt 26/12/2026 (phần 1). Việc để l�
 - **Nhân viên (và file nhập) bấm mà đơn từ chối thì kiện đứng yên**, lỗi nói đúng lý do của đơn. **Hãng báo mà đơn từ chối thì kiện vẫn ghi sự thật** và mang `problem` cho tới khi có người sửa rồi bấm thử lại, hay lượt đầu ngày tự thử.
 - **Lúc giao:** người gõ ngày xa hơn 7 ngày cần `orders.deliveries.backdate` (module này tự kiểm). Giờ của hãng ở tương lai thì lấy lúc nhận; trước lúc hàng rời cửa hàng thì lấy lúc đó. Đơn đã ghi giao trước rồi thì kiện theo ngày của đơn, vì thuế đã chốt.
 - **`orders` có thêm** cho việc này: lúc hàng rời cửa hàng thật (`Parcel::left_at`, cột `left_at`), nên hãng báo muộn vẫn ghi đúng ngày giao; mã cách giao đã chọn (`shipping_code`); lời hẹn ngày giao và dấu đã báo trễ (`overdue`, `told_late`); `order_of_buyer`, `collected`, `tell_buyer`; số ngày giao trong lựa chọn lúc đặt; lúc địa chỉ giao được sửa lần cuối (`address_changed_at`).
+- **Người mua tự tới lấy thì kiện không có tên bên giao, không có mã vận đơn**, và đơn `pickup` không đổi được sang gửi đi: gửi đi là bán từ xa, phí và cách trả tiền của nó chưa hề được xét. Địa chỉ người mua khai cho hàng rượu, bia không phải là nơi giao nên không tới `shipping`.
+- **Hàng không được nhận tiền mặt** (`OrderInfo::cash_allowed`): không lập kiện thu hộ, không ghi được tiền mặt (`shipping.cash_not_allowed`). Hãng vẫn báo đã thu thì đó là chuyện đã xảy ra: khoản mang `orders.cash_not_allowed`, chờ người.
 - **Đơn trả trước phải trả đủ rồi mới gói** (`shipping.order_not_paid`), như bước chuẩn bị của `orders`: đặt vận đơn là mất tiền thật.
 - **Đơn huỷ khi hàng còn ở cửa hàng:** kiện và vận đơn huỷ theo. Hãng không chịu huỷ, hay hàng đã đi, thì kiện mang `shipping.order_cancelled` tới khi hàng về.
 - **`problem` do một chỗ quyết** (`problems.rs`). Ba loại: *ở lại tới khi có người hay hàng về giải quyết* (`shipping.order_cancelled`, `shipping.carrier_disagrees`), lệnh khác làm được cũng không xoá; *lệnh vừa rồi bị từ chối*, hết khi lệnh đó hay bước sau nó làm được; *hãng đang cầm điều đơn nay nói khác* (`shipping.address_changed`, `shipping.cash_changed`), tính từ các cột của
@@ -2784,7 +2823,7 @@ Theo nút BÁN của đơn: `shipping.read` (không có dữ liệu người mua
 
 ### Dữ liệu cá nhân
 
-ID nhân viên: xuất cho họ, bỏ khi tài khoản bị xoá. Ghi chú có thể nhắc tới người mua: tự bỏ 90 ngày sau khi kiện đóng; tin của hãng, của file nhập: 60 ngày. Event, thông báo chỉ có ID, số, trạng thái, số tiền. Nơi gửi là địa chỉ cửa hàng.
+ID nhân viên: xuất cho họ, bỏ khi tài khoản bị xoá. Ghi chú có thể nhắc tới người mua: tự bỏ 90 ngày sau khi kiện đóng; tin của hãng, của file nhập: 60 ngày sau khi làm xong. Event, thông báo chỉ có ID, số, trạng thái, số tiền. Nơi gửi là địa chỉ cửa hàng.
 
 ### Sáu thứ, và vì sao
 
@@ -2804,8 +2843,10 @@ ID nhân viên: xuất cho họ, bỏ khi tài khoản bị xoá. Ghi chú có t
 - **Sau khi gộp:** khách nhận nắm luôn tài khoản của khách bị gộp (`shipping_account`): địa chỉ cũ vẫn mở, và chữ ký nay kiểm bằng khoá của khách NHẬN, nói được về mọi kiện của tài khoản khách nhận nắm, không bao giờ bằng khoá của khách khác từng tách ra từ khách bị gộp. Đổi khoá ký ở hãng cho khớp, hay đổi địa chỉ ở hãng sang của khách nhận; chưa đổi thì tin bị từ chối và
   người bấm trạng thái bằng tay. Đổi địa chỉ rồi thì tin về kiện của những nhánh từng tách ra từ khách bị gộp vẫn tới đúng chỗ; tách tiếp thì tài khoản ở lại với khách nhận. Vùng hai bên cùng có thì giữ bản của khách nhận: xem lại phí. Khách bị gộp còn dùng bảng phí đơn giản của `orders` mà gốc khách nhận có cách giao ở đây thì chuyển sang cách giao đó: xem lại giá trước khi gộp.
 - **Khách ghi trong địa chỉ đang tạm nghỉ, bảo trì, chỉ đọc hay đang được dời:** hãng nhận `503` và gửi lại; nhưng khách ở NHÁNH đã tách ra mà tạm nghỉ hay chỉ đọc thì không chặn khách khác: hãng nhận `200`, tin chờ ở khách nắm tài khoản và tự đi tiếp khi khách kia trở lại (chờ tối đa 60 ngày). Tách ra rồi gộp về thì kiện `elsewhere` huỷ và đặt lại được như cũ.
-- **Mã người gõ luôn là mã của tài khoản khách NÀY**, cả ở kiện `elsewhere`, và thua mã do chính hãng trả lời khi trùng: không ai kiểm được một mã của tài khoản khác, mà nó có thể là của khách khác cùng tách từ một chỗ. Hệ quả: vận đơn đặt bằng tài khoản cũ mà chưa kịp biết mã trước khi tách thì tin của nó nằm ở khách CŨ
-  (`GET /shipping/updates?state=waiting`), người ghi trạng thái và tiền ở kiện bằng tay. Vì vậy phải xử lý hết `to_book` trước khi tách. Trong một khách cũng vậy: hãng trả một mã đã có người gõ vào kiện khác thì mã là của kiện hãng nói, kiện kia mang `shipping.tracking_code_taken` để người xem lại. Mã gõ tay sửa, xoá được khi kiện còn đi; kiện đã huỷ thì nhả mã gõ tay ra.
+- **Mã người gõ là lời của người, không phải của hãng.** Nó luôn thuộc tài khoản của khách đang giữ kiện, và thua mã do chính hãng trả lời: hãng trả một mã đã có người gõ vào kiện khác thì mã là của kiện hãng nói, kiện kia mang `shipping.tracking_code_taken` để người xem lại. Module không nhờ hãng huỷ hay in nhãn bằng mã gõ tay
+  (`shipping.booked_by_hand`): gõ nhầm là đụng tới hàng của đơn khác. Mã gõ tay sửa, xoá được khi kiện còn đi; kiện huỷ thì nhả mã ra. Hãng đã được nhờ đặt mà chưa rõ kết quả, hay đã trả mã, thì không gõ đè được: huỷ kiện rồi lập kiện khác.
+- **Vì vậy phải xử lý hết `to_book` trước khi tách:** vận đơn đặt bằng tài khoản cũ mà chưa kịp biết mã thì tin của nó nằm ở khách CŨ (`GET /shipping/updates?state=waiting`), và người ghi trạng thái, tiền ở kiện bằng tay.
+- **Tin đang chờ lúc gộp** chỉ nói được về tài khoản đã gửi nó: chữ ký của nó kiểm bằng khoá cũ.
 - **Cài lần đầu:** `AUTOXIDE_HTTP_PUBLIC_URL` để có địa chỉ nhận tin; nơi gửi (`PUT /shipping/senders/{org_id}`); cân nặng của hàng ở `catalog`; cách giao rồi bảng phí. Đổi khoá máy chủ: địa chỉ nhận tin đổi, địa chỉ cũ còn dùng được trong hạn xoay khoá.
 - Trang phải có: `/shipping/parcels/{id}`, `/shipping/collections/{id}` cho nhân viên (thông báo mở tới). Màn `shipping.parcels`. Trang đơn của người mua hiện hành trình; trang chính sách giao hàng ở website.
 

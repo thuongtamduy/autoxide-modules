@@ -83,6 +83,14 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
     ) && !matches!(error.code(), "orders.being_shipped" | "tenant_read_only")
 }
 
+/// Luật cấm nhận tiền mặt cho hàng trong đơn (rượu, bia bán trên mạng); `orders` là bên biết.
+pub(crate) fn cash_not_allowed() -> Error {
+    Error::conflict(
+        "shipping.cash_not_allowed",
+        "This order has goods that may not be paid in cash, such as alcohol sold online: no cash can be collected for it.",
+    )
+}
+
 /// Phép tính tiền hỏng: số quá lớn. Không bao giờ do người mua gõ gì.
 pub(crate) fn money(error: MoneyError) -> Error {
     Error::internal(format!("a delivery fee cannot be worked out: {}", error.code()))

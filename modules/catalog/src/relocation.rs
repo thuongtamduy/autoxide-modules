@@ -75,6 +75,8 @@ pub(crate) fn relocation() -> Relocation {
         .follow("catalog_related", "product_id", "catalog_product")
         // File bán đi theo hàng; core mang file theo bản ghi `catalog.digital_file:<id dòng>`.
         .follow("catalog_digital_file", "product_id", "catalog_product")
+        // Còn hay hết hàng: theo nút của kho, như chính kho đó ở `inventory`.
+        .by_org(&["catalog_stock", "catalog_stock_place"])
         // Từ đồng nghĩa là vốn từ chung của khách: khách tách ra có bản chép của nó.
         .copy_on_split(&["catalog_synonym"])
         // Bộ sưu tập theo nút của nó; sản phẩm chọn tay ở nút trên thì ở lại, bộ giữ chỗ của nó và hiện lại khi gộp về.

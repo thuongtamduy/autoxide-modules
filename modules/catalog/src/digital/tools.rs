@@ -1,5 +1,5 @@
-//! Tool MCP của hàng số: cùng service, permission, mã lỗi với REST. Không có tool nào trả nội dung file; thu hồi một phiên bản thì làm ở REST, nơi có
-//! bước người duyệt.
+//! Tool MCP của hàng số: cùng service, permission, mã lỗi với REST. Không có tool nào trả nội dung file; thu hồi một phiên bản
+//! thì agent chờ người duyệt, như ở REST.
 
 use std::sync::Arc;
 
@@ -134,6 +134,19 @@ pub(crate) fn all(service: &Arc<ProductService>) -> Vec<Tool> {
             },
         )
         .idempotent()
+        .requires(CATALOG_DIGITAL_WRITE),
+        edit_tool(
+            service,
+            "recall_digital_file",
+            "Recall a wrong or harmful file of a digital variant: nobody downloads it any more, not even those who bought it. It \
+             cannot be undone. Send the `version` of the product you read. Returns the product with its new `version`.",
+            |input: StopDigitalFileInput| {
+                let edit = DigitalEdit::Recall(input.digital_file_id);
+                Ok((input.id, input.version, Edit::Digital(input.variant_id, edit)))
+            },
+        )
+        .destructive()
+        .requires_approval_for_agent()
         .requires(CATALOG_DIGITAL_WRITE),
         edit_tool(
             service,

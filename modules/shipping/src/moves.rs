@@ -21,7 +21,9 @@ use uuid::Uuid;
 use crate::api::ParcelStatus as Status;
 use crate::bookings::may_be_booked;
 use crate::entity::{History, Parcel, booking, kind};
-use crate::errors::{busy, is_refusal, order_not_found, parcel_not_found, wrong_status};
+use crate::errors::{
+    busy, cash_not_allowed, is_refusal, order_not_found, parcel_not_found, wrong_status,
+};
 use crate::events::{
     ParcelChanged, ParcelCreated, ParcelMoved, ParcelProblem, ParcelSnapshot, parcel_subject,
 };
@@ -141,6 +143,7 @@ pub(crate) async fn save(transaction: &TenantTx, after: &Parcel) -> Result<(), E
         .set(Parcel::BOOKED_IN, after.booked_in)
         .set(Parcel::BOOKED_REF, after.booked_ref.clone())
         .set(Parcel::CODE_GIVEN, after.code_given)
+        .set(Parcel::CODE_LOST, after.code_lost)
         .set(Parcel::BOOKING_AT, after.booking_at)
         .set(Parcel::STATUS, after.status.clone())
         .set(Parcel::STATUS_AT, after.status_at)
@@ -159,6 +162,7 @@ pub(crate) async fn save(transaction: &TenantTx, after: &Parcel) -> Result<(), E
         .set(Parcel::HEIGHT_MM, after.height_mm)
         .set(Parcel::CASH_MINOR, after.cash_minor)
         .set(Parcel::ASKED_MINOR, after.asked_minor)
+        .set(Parcel::ASKS, after.asks)
         .set(Parcel::ADDRESS_AT, after.address_at)
         .set(Parcel::ASKED_ADDRESS_AT, after.asked_address_at)
         .set(Parcel::PROVINCE_CODE, after.province_code.clone())
@@ -296,6 +300,11 @@ impl ShippingService {
         }
         if step.collected_minor.is_some() {
             principal.require_at(&read, &SHIPPING_CASH, at).await?;
+            if step.collected_minor > Some(0)
+                && !self.order_of(tenant, parcel.order_id).await?.cash_allowed
+            {
+                return Err(cash_not_allowed());
+            }
             // Tiền do agent ghi thì phải có người duyệt, và chỉ lệnh ghi tiền có bước duyệt đó.
             if principal.actor_kind() == ActorKind::Agent {
                 return Err(Error::forbidden(

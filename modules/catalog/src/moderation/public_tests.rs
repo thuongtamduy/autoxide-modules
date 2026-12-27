@@ -123,6 +123,31 @@ async fn gia_tri_cua_thuoc_tinh_khong_hien() {
     .unwrap();
 }
 
+/// Thuộc tính mà chưa hàng đang bán nào mang thì không ở đâu trên website; lựa chọn chưa hàng nào chọn cũng vậy.
+#[tokio::test]
+async fn thuoc_tinh_chua_ai_dung() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let choices = json!([{"code": "gang", "names": {"vi": "Gang"}}, {"code": "thep", "names": {"vi": "Thép"}}]);
+        let body = json!({"kind": "choices", "code": "chat", "names": {"vi": "Chất liệu"}, "visible": true, "choices": choices});
+        let attribute = id(&ok(&app, "POST", "/attributes", Some(body)).await);
+        let made = id(&ok(&app, "POST", "/products", Some(pan())).await);
+        let uri = format!("/products/{made}");
+        let values = json!({"values": {"chat": ["gang"]}});
+        ok(&app, "PATCH", &format!("{uri}/attributes"), Some(values)).await;
+        assert!(!public(&app, "catalog.attribute", &attribute).await, "hàng còn là nháp");
+        ok(&app, "POST", &format!("{uri}/put-on-sale"), None).await;
+        let record = load(&app, "catalog.attribute", &attribute).await;
+        assert!(record.public);
+        let texts = record.texts.into_iter().map(|text| (text.text, text.public));
+        let mut texts: Vec<_> = texts.collect();
+        texts.sort();
+        assert_eq!(texts, pairs(&[("Chất liệu", true), ("Gang", true), ("Thép", false)]));
+    })
+    .await
+    .unwrap();
+}
+
 /// Nhóm hàng mà luật cấm trưng bày: từ ngày cấm, hàng và danh mục của nó không còn trang nào, trước cả khi có job ngừng bán.
 #[tokio::test]
 async fn hang_luat_cam_trung_bay() {
@@ -139,15 +164,29 @@ async fn hang_luat_cam_trung_bay() {
             .filter_map(|one| one.strip_prefix("attributes.")?.split([':', '|']).next());
         world.fill(&made, &label.collect::<Vec<_>>()).await;
         world.open(&made).await;
-        let both = async || {
-            (
+        // Combo có một món là hàng đó cũng vậy.
+        let gift = world.draft("Hộp quà", &[]).await;
+        let slot = format!("/products/{}", id(&gift));
+        ok(app, "PATCH", &slot, Some(json!({"kind": "bundle"}))).await;
+        let parts = json!({"components": [{"variant_id": made["variants"][0]["id"]}]});
+        let slot = format!("{slot}/variants/{}/components", id(&gift["variants"][0]));
+        ok(app, "PUT", &slot, Some(parts)).await;
+        ok(app, "POST", &format!("/products/{}/put-on-sale", id(&gift)), None).await;
+        // Danh mục dùng chung mà chỉ một nhánh xếp vào nhóm này: website của nhánh đó không hiện nó.
+        let shared = crate::tests::categories::category(app, "Phụ kiện", None).await;
+        let of_branch = json!({"groups": ["label-08"], "org_id": world.tree.a.as_uuid()});
+        ok(app, "PUT", &format!("/categories/{shared}/rule-groups"), Some(of_branch)).await;
+        let all = async || {
+            [
                 public(app, "catalog.category", &tobacco).await,
+                public(app, "catalog.category", &shared).await,
                 public(app, "catalog.product", &id(&made)).await,
-            )
+                public(app, "catalog.product", &id(&gift)).await,
+            ]
         };
-        assert_eq!(both().await, (true, true));
+        assert_eq!(all().await, [true; 4]);
         world.go(tobacco_banned());
-        assert_eq!(both().await, (false, false));
+        assert_eq!(all().await, [false; 4]);
     })
     .await
     .unwrap();

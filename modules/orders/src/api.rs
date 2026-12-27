@@ -530,6 +530,8 @@ pub struct OrderInfo {
     pub taxed_on: Date,
     pub tax_final: bool,
     pub payment_method: String,
+    /// `false`: goods in it may not be paid in cash (alcohol sold online), so [`Orders::collected`] refuses.
+    pub cash_allowed: bool,
     /// What the buyer still has to pay now.
     pub due_minor: i64,
     /// The way to deliver the buyer chose, by its name and its [`ShippingRate::code`]. No code: nothing has to be delivered, or the order is older

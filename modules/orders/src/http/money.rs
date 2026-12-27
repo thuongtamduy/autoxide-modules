@@ -28,7 +28,7 @@ pub(crate) struct RecordPaymentRequest {
     /// Your own key of this payment, 1 to 100 letters, digits, `-`, `_`, `.` and `:`. The same again records nothing more.
     #[schema(example = "transfer-1")]
     pub(crate) key: String,
-    /// `cod` (cash, also collected by the carrier) or `bank_transfer`.
+    /// `cod` (cash, also collected by the carrier) or `bank_transfer`. `cod` is refused when the order has `no_cash`.
     #[schema(example = "bank_transfer")]
     pub(crate) method: String,
     /// At most what the buyer agreed to pay less what was already paid: money can arrive after a discount, after goods came back or the order was
@@ -127,7 +127,7 @@ impl From<RefundOrderRequest> for GivenBack {
     responses(
         (status = 200, description = "The payment.", body = Data<PaymentResponse>),
         (status = 404, description = "No order with this id; code `orders.order_not_found`.", body = Problem),
-        (status = 409, description = "More than the order costs (`orders.more_than_due`), or the key or reference already recorded another amount (`orders.payment_conflict`).", body = Problem),
+        (status = 409, description = "More than the order costs (`orders.more_than_due`), cash for goods that may not be paid in cash (`orders.cash_not_allowed`), or the key or reference already recorded another amount (`orders.payment_conflict`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]

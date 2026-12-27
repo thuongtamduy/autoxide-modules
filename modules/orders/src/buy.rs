@@ -80,8 +80,16 @@ impl OrderService {
             lines.iter().map(|line| (line.variant_id, line.quantity)).collect();
         let buyer = &self.buyer_of(tenant, owner).await?;
         let (locale, preview) = (choices.locale.as_deref(), true);
-        let order =
-            Order { place, buyer, wanted: &wanted, choices, by_hand: None, locale, preview };
+        let order = Order {
+            place,
+            buyer,
+            wanted: &wanted,
+            choices,
+            by_hand: None,
+            in_person: false,
+            locale,
+            preview,
+        };
         self.purchase(tenant, order).await
     }
 
@@ -125,8 +133,16 @@ impl OrderService {
                 lines.iter().map(|line| (line.variant_id, line.quantity)).collect();
             let choices = &input.choices;
             let (locale, preview) = (choices.locale.as_deref(), false);
-            let order =
-                Order { place, buyer, wanted: &wanted, choices, by_hand: None, locale, preview };
+            let order = Order {
+                place,
+                buyer,
+                wanted: &wanted,
+                choices,
+                by_hand: None,
+                in_person: false,
+                locale,
+                preview,
+            };
             let purchase = self.purchase(tenant, order).await?;
             same_total(&purchase, input.expected_total_minor)?;
             Ok(purchase)
@@ -186,6 +202,7 @@ impl OrderService {
             staff_note,
         };
         let who = Who::staff(principal);
+        let in_person = modules_common::caller::own_session(principal).is_some();
         let make = move || async move {
             let choices = &input.choices;
             let order = Order {
@@ -194,6 +211,7 @@ impl OrderService {
                 wanted: &input.lines,
                 choices,
                 by_hand: Some(&input.by_hand),
+                in_person,
                 locale: choices.locale.as_deref(),
                 preview: false,
             };

@@ -45,7 +45,11 @@ fn part(row: Part) -> PartInfo {
     }
 }
 
+/// Địa chỉ của đơn nhận tại cửa hàng (hàng `age_declaration`) là nơi ở người mua khai, không phải nơi giao.
 fn ship_to(order: &Order) -> Option<ShipTo> {
+    if order.pickup {
+        return None;
+    }
     Some(ShipTo {
         line: order.address_line.clone()?,
         name: order.recipient_name.clone()?,
@@ -83,6 +87,7 @@ fn info(order: Order, parts: Vec<Part>) -> Result<OrderInfo, Error> {
         taxed_on: order.taxed_on,
         tax_final: order.tax_final,
         payment_method: order.payment_method,
+        cash_allowed: !order.no_cash,
         due_minor,
         shipping_method: order.shipping_method,
         shipping_code: order.shipping_code,

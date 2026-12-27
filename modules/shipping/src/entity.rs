@@ -238,6 +238,8 @@ pub(crate) struct Parcel {
     pub booked_ref: Option<String>,
     /// Mã vận đơn do chính hãng trả lời; `false`: người gõ. Hai kiện cùng mã thì tin của hãng tới kiện có mã thật.
     pub code_given: bool,
+    /// Mã người gõ ở đây, mà hãng vừa trả chính nó cho kiện khác: tin của mã đó không tới kiện này nữa, tới khi người sửa mã.
+    pub code_lost: bool,
     pub booking_at: Timestamp,
 
     pub status: String,
@@ -268,6 +270,9 @@ pub(crate) struct Parcel {
     pub cash_minor: i64,
     /// Số hãng đã được nhờ thu, từ lúc lệnh đặt đầu tiên rời máy: hãng có thể đã nhận dù chưa trả lời. `None`: chưa nhờ, hay hãng đã từ chối.
     pub asked_minor: Option<i64>,
+    /// Đã hỏi hãng đặt mấy lần kể từ khi chắc chắn chưa có vận đơn nào. Một lệnh bị từ chối chỉ chứng minh là không có vận đơn khi nó là lệnh DUY NHẤT: hai lệnh chồng nhau thì hãng có thể làm một,
+    /// từ chối một.
+    pub asks: i64,
     /// Địa chỉ giao ở đơn được sửa lần cuối lúc nào, và lúc nào thì là bản hãng đang cầm (`None` ở cả hai: chưa ai sửa). Không giữ địa chỉ ở đây.
     pub address_at: Option<Timestamp>,
     pub asked_address_at: Option<Timestamp>,

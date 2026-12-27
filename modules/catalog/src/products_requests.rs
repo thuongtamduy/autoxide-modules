@@ -11,6 +11,7 @@ use crate::prices::PriceInput;
 use crate::products::{Kind, NewProduct, Size, TextInput, VariantInput};
 use crate::products_dto::{KindParam, StatusParam, patch};
 use crate::products_edit::{Details, Patch, VariantChanges};
+use crate::stock::StockChoice;
 use crate::variants_facts::{FactChanges, NetInput, TermInput};
 use crate::variants_http::{CatalogTermRequest, NetContentRequest};
 
@@ -359,6 +360,28 @@ pub(crate) struct ProductListQuery {
     /// Only products with this text in a name (in any language), a SKU or a barcode, ignoring case and Vietnamese
     /// diacritics; `%` and `_` match themselves. At most 100 characters.
     pub(crate) q: Option<String>,
+    /// `in_stock`: only products with an active variant that some open warehouse has. `out_of_stock`: only products that were in a
+    /// warehouse and of which none has an active variant now. Counts the warehouses (module `inventory`) of the units where you
+    /// have `catalog.read`; goods that never were in one, digital goods, services and bundles are in neither. A moment behind.
+    #[param(inline)]
+    pub(crate) stock: Option<StockParam>,
+}
+
+/// Whether warehouses have a product.
+#[derive(Debug, Clone, Copy, Deserialize, Schema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StockParam {
+    InStock,
+    OutOfStock,
+}
+
+impl From<StockParam> for StockChoice {
+    fn from(param: StockParam) -> Self {
+        match param {
+            StockParam::InStock => StockChoice::In,
+            StockParam::OutOfStock => StockChoice::Out,
+        }
+    }
 }
 
 /// Which price of a variant.

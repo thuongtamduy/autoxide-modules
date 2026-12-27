@@ -18,12 +18,12 @@ use uuid::Uuid;
 
 use crate::api::ParcelStatus as Status;
 use crate::entity::{Cash, Parcel, cash_state};
-use crate::errors::{cash_not_found, is_refusal};
+use crate::errors::{cash_not_allowed, cash_not_found, is_refusal};
 use crate::events::{CashChanged, CashSnapshot};
 use crate::moves::{clean_again, lock_parcel};
 use crate::permissions::{SHIPPING_CASH, SHIPPING_READ};
 use crate::service::{ShippingService, UNIT, Who, next_version};
-use crate::steps::{is_over, status_of};
+use crate::steps::status_of;
 use crate::text::{self, AMOUNT_MAX};
 
 const NOTE_MAX: usize = 500;
@@ -215,7 +215,8 @@ impl ShippingService {
             after.other_minor = before.collected_minor.filter(|_| other);
             after.problem = other.then(|| REPORTED_TWICE.to_owned());
             // Kiện đã huỷ, đã về hay mất thì đáng lẽ không thu đồng nào.
-            let ended = is_over(parcel) && status_of(parcel) != Status::Delivered;
+            let ends = [Status::Cancelled, Status::Returned, Status::Lost];
+            let ended = ends.contains(&status_of(parcel));
             let wrong = collected != before.expected_minor || (ended && collected > 0);
             after.odd = other || wrong;
             (after.checked_at, after.checked_by, after.check_note) = (None, None, None);
@@ -359,6 +360,9 @@ impl ShippingService {
         }
         text::finish(problems)?;
         let seen = self.get_cash(tenant, principal, id).await?;
+        if collected > 0 && !self.order_of(tenant, seen.order_id).await?.cash_allowed {
+            return Err(cash_not_allowed());
+        }
         let who = &Who::staff(principal);
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;

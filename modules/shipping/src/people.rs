@@ -122,7 +122,7 @@ pub(crate) async fn forget_due(tenant: &TenantContext) -> Result<(), Error> {
     let work = move || async move {
         let transaction = tenant.db().begin_write().await?;
         let gone = Cond::all()
-            .with(Update::CREATED_AT.lt(now - Duration::from_days(UPDATE_DAYS)))
+            .with(Update::DONE_AT.lt(Some(now - Duration::from_days(UPDATE_DAYS))))
             .with(Update::STATE.ne(update_state::WAITING.to_owned()));
         transaction.delete::<Update>().filter(gone).exec().await?;
         transaction.commit().await

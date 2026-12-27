@@ -1,7 +1,7 @@
 //! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `unstable::content` của core; bộ quét là module `moderation`): trường nào được quét, trường nào không và vì sao; và nạp chữ, ảnh của từng
 //! loại bản ghi. Thêm trường nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
@@ -167,6 +167,8 @@ pub(crate) const FIELDS: &[ContentField] = &[
             "CreateRuleRequest.attribute",
             "CreateRuleRequest.document_kind",
             "LabelExemptionRequest.reason",
+            "LookupVariantsRequest.codes",
+            "LookupVariantsRequest.locale",
             "NetContentRequest.unit",
             "OptionRequest.code",
             "OptionValueRequest.code",
@@ -335,7 +337,9 @@ fn title<'a>(names: impl Iterator<Item = (&'a str, &'a str)>) -> String {
 /// Thứ không hiện ở website của cả khách, hay đang có lệnh ẩn ở một website nào đó.
 async fn hidden(tenant: &TenantContext, shop: &Shop) -> Result<Hidden, Error> {
     let read = tenant.db().read_latest();
-    let law = undisplayed(&read, tenant, shop, None).await?;
+    let mut law = undisplayed(&read, tenant, shop, None).await?;
+    // Danh mục dùng chung mà chỉ một nhánh xếp vào nhóm bị cấm: website của nhánh đó không hiện nó.
+    law.categories.extend(law.roots.iter().copied());
     Ok(Hidden::anywhere(&read).await?.and(law))
 }
 
@@ -515,19 +519,51 @@ async fn collections(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<Content
     Ok(records.collect())
 }
 
+/// Thuộc tính, và từng lựa chọn của nó, chỉ hiện ở website khi có hàng đang bán mang nó.
 async fn attributes(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<ContentRecord>, Error> {
     let read = tenant.db().read_latest();
-    let ids = ids.iter().copied();
-    let rows = read.find::<Attribute>().filter(Attribute::ID.is_in(ids)).all().await?;
+    let rows = read.find::<Attribute>().filter(Attribute::ID.is_in(ids.iter().copied()));
+    let rows = rows.all().await?;
+    let on_sale = |of: Vec<Uuid>| {
+        let selling = read.sub(Product::ID).filter(Product::STATUS.eq("active".to_owned()));
+        let find = read.find::<AttributeValue>().filter(AttributeValue::ATTRIBUTE_ID.is_in(of));
+        find.filter(AttributeValue::PRODUCT_ID.exists_in(selling, Product::ID))
+    };
+    let shown = rows.iter().filter(|row| row.visible).map(|row| row.id).collect();
+    let used = on_sale(shown).select((AttributeValue::ATTRIBUTE_ID,));
+    let used = used.group_by(AttributeValue::ATTRIBUTE_ID).all().await?;
+    let used: HashSet<Uuid> = used.into_iter().map(|(id,)| id).collect();
+    // Mỗi giá trị khác nhau một dòng, không theo số hàng. Chỉ kiểu có danh sách lựa chọn: chữ thì mỗi hàng một giá trị.
+    let listed = |row: &&Attribute| used.contains(&row.id) && row.choices != "[]";
+    let listed: Vec<Uuid> = rows.iter().filter(listed).map(|row| row.id).collect();
+    let mut chosen: HashSet<(Uuid, String)> = HashSet::new();
+    if !listed.is_empty() {
+        let find = on_sale(listed).select((AttributeValue::ATTRIBUTE_ID, AttributeValue::VALUE));
+        let find = find.group_by(AttributeValue::ATTRIBUTE_ID).group_by(AttributeValue::VALUE);
+        for (id, value) in find.all().await? {
+            match from_json::<serde_json::Value>(&value)? {
+                serde_json::Value::String(code) => drop(chosen.insert((id, code))),
+                serde_json::Value::Array(codes) => {
+                    let codes = codes.iter().filter_map(|code| code.as_str());
+                    chosen.extend(codes.map(|code| (id, code.to_owned())));
+                }
+                _ => {}
+            }
+        }
+    }
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
         let of: Names = from_json(&row.names)?;
         let name = title(of.iter().map(|(locale, name)| (locale.as_str(), name.as_str())));
-        let mut record = ContentRecord::new(row.id, row.org_id, name, row.visible);
+        let mut record =
+            ContentRecord::new(row.id, row.org_id, name, row.visible && used.contains(&row.id));
         names(&mut record, "names", of);
         names(&mut record, "units", from_json(&row.units)?);
         for choice in from_json::<Vec<OptionValue>>(&row.choices)? {
+            let from = record.texts.len();
             names(&mut record, "choices", choice.names);
+            let shown = chosen.contains(&(row.id, choice.code));
+            record.texts[from..].iter_mut().for_each(|text| text.public = shown);
         }
         records.push(record);
     }

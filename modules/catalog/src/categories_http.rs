@@ -373,10 +373,13 @@ async fn move_category(
 ///
 /// Requires `catalog.manage` and the `If-Match` header. Products in it just lose it, those of the units below included;
 /// their versions do not change. A category with subcategories cannot be deleted (`catalog.category_has_children`).
+///
+/// An AI agent's call waits for a person to approve it.
 #[endpoint(
     delete,
     path = "/categories/{id}",
     permission = "catalog.manage",
+    approval = "agent",
     params(("id" = Uuid, Path, description = "Id of the category."), ("If-Match" = String, Header, description = "The `ETag` you read (`*`: whatever the version). Missing: `428`; someone changed it since: `412`.")),
     responses(
         (status = 204, description = "Deleted."),
@@ -582,10 +585,13 @@ async fn update_brand(
 ///
 /// Requires `catalog.manage` and the `If-Match` header. A brand that products still have cannot be deleted
 /// (`catalog.brand_in_use`); products in the trash just lose it.
+///
+/// An AI agent's call waits for a person to approve it.
 #[endpoint(
     delete,
     path = "/brands/{id}",
     permission = "catalog.manage",
+    approval = "agent",
     params(("id" = Uuid, Path, description = "Id of the brand."), ("If-Match" = String, Header, description = "The `ETag` you read (`*`: whatever the version). Missing: `428`; someone changed it since: `412`.")),
     responses(
         (status = 204, description = "Deleted."),

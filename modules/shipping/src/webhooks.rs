@@ -90,19 +90,32 @@ impl ShippingService {
         Ok(false)
     }
 
-    /// Đưa các tin tới từng khách đang giữ kiện đặt bằng tài khoản của `homes`, theo dấu tách / gộp của từng tài khoản.
+    /// Đưa các tin tới kiện của chúng, ở bất cứ khách nào đang giữ kiện đặt bằng tài khoản của `homes`.
     pub(crate) async fn spread<'u>(
         &self,
         carrier: &str,
         homes: &[Uuid],
         left: Vec<&'u CarrierUpdate>,
-        wanted: Wanted,
     ) -> Result<Spread<'u>, Error> {
         let mut spread = Spread { left, held: Vec::new(), blocked: false };
+        for wanted in Wanted::ALL {
+            self.spread_to(carrier, homes, wanted, &mut spread).await?;
+        }
+        Ok(spread)
+    }
+
+    /// Một mức của [`Self::spread`], theo dấu tách / gộp của từng tài khoản.
+    async fn spread_to(
+        &self,
+        carrier: &str,
+        homes: &[Uuid],
+        wanted: Wanted,
+        spread: &mut Spread<'_>,
+    ) -> Result<(), Error> {
         let mut asked: Vec<TenantId> = Vec::new();
         for home in homes {
             if spread.left.is_empty() {
-                break;
+                return Ok(());
             }
             // Dạng token nêu khách, như `link_token` viết; phần sau dấu chấm không ai đọc ở đây.
             let token = format!("t{}.home", home.simple());
@@ -124,7 +137,7 @@ impl ShippingService {
                 }
             }
             if spread.left.is_empty() {
-                break;
+                return Ok(());
             }
             match link.ensure_complete() {
                 // Đang bảo trì, đang được dời: chốc lát nữa là xong, hãng gửi lại cả tin nhắn; tin nào đã nhận thì lần sau không làm gì.
@@ -134,7 +147,7 @@ impl ShippingService {
                 Ok(()) => {}
             }
         }
-        Ok(spread)
+        Ok(())
     }
 
     /// Nhận một tin nhắn của hãng. Trả số tin trong đó.
@@ -188,22 +201,14 @@ impl ShippingService {
             }
         }
         let count = updates.len();
-        let mut left: Vec<&CarrierUpdate> = updates.iter().filter(|one| usable(one)).collect();
+        let left: Vec<&CarrierUpdate> = updates.iter().filter(|one| usable(one)).collect();
         if left.len() < count {
             tracing::error!(carrier, "a carrier sent updates without a usable id or code");
         }
-        // Tìm khắp nơi kiện có mã do hãng trả lời trước, rồi mới tới mã người gõ.
-        let mut kept = Vec::new();
-        for wanted in [Wanted::Given, Wanted::Known] {
-            let spread = self.spread(carrier, &homes, left, wanted).await?;
-            left = spread.left;
-            kept.extend(spread.held);
-        }
-        // Chưa ai biết mã đó, hay khách giữ kiện đang không nhận được: giữ ở đây, job đưa đi sau (`work_or_forward`).
-        kept.extend(left);
-        for update in kept {
-            let taken = self.receive(&keeper, carrier, &homes, update, Wanted::Any).await?;
-            if taken == Taken::Held {
+        let spread = self.spread(carrier, &homes, left).await?;
+        // Chưa ai biết mã đó, hay khách giữ kiện đang không nhận được: giữ ở đây, job đưa đi sau.
+        for update in spread.held.into_iter().chain(spread.left) {
+            if self.keep(&keeper, carrier, &homes, update).await? == Taken::Held {
                 return Err(webhook_later());
             }
         }

@@ -552,6 +552,19 @@ async fn tool_mcp_lich() {
         let (error, page) = call(&bob, "content.list_schedules", json!({"id": id})).await;
         assert!(!error, "{page}");
         assert_eq!(page["data"][0]["id"], schedule_id.as_str());
+        let one = json!({"id": id, "schedule_id": schedule_id});
+        let (error, read) = call(&bob, "content.get_schedule", one).await;
+        assert!(!error, "{read}");
+        assert_eq!(read["data"], page["data"][0]);
+        for (status, count) in [("pending", 1), ("done", 0)] {
+            let (error, all) =
+                call(&bob, "content.all_schedules", json!({ "status": status })).await;
+            assert!(!error && all["pagination"].is_object(), "{all}");
+            assert_eq!(all["data"].as_array().unwrap().len(), count, "{status}");
+        }
+        let (error, problem) =
+            call(&bob, "content.all_schedules", json!({"status": "x"})).await;
+        assert!(error && problem["code"] == "validation_failed", "{problem}");
         let (error, canceled) =
             call(&ada, "content.cancel_schedule", json!({"id": id, "schedule_id": schedule_id})).await;
         assert!(!error, "{canceled}");

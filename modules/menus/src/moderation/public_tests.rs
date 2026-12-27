@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use autoxide_kernel::db::Queries as _;
+use autoxide_kernel::tenancy::{OrgId, OrgTree};
 use autoxide_kernel::time::{Duration, Timestamp};
 use autoxide_kernel::unstable::content::{ContentRecord, Want};
 use autoxide_testkit::{TestApp, TestDatabase};
@@ -22,6 +23,7 @@ async fn app(test: &TestDatabase) -> TestApp {
         "catalog.manage",
         "catalog.publish",
         "catalog.prices.write",
+        "catalog.restrictions.manage",
     ];
     TestApp::builder(test)
         .user("ada", 0xada, &ada)
@@ -129,6 +131,83 @@ async fn muc_theo_dich_cua_no() {
         ok(&app, "POST", &format!("/content/entries/{post}/publish"), Value::Null).await;
         ok(&app, "POST", &format!("/catalog/products/{product}/put-on-sale"), Value::Null).await;
         assert!(told(&app, &menu, "label").await.values().all(|public| *public));
+    })
+    .await
+    .unwrap();
+}
+
+/// Ảnh của ô nổi bật ra website cùng mục của nó: mục chưa hiện thì ảnh cũng chưa.
+#[tokio::test]
+async fn anh_noi_bat_theo_muc() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let menu = menu(&app).await;
+        let post = json!({"kind": "post", "locale": "vi", "title": "Sắp ra mắt", "slug": "bai"});
+        let post = ok(&app, "POST", "/content/entries", post).await;
+        let (seen, waiting) = (Uuid::now_v7(), Uuid::now_v7());
+        for (image, to) in [(seen, json!({"url": "/x"})), (waiting, json!({"entry_id": post}))] {
+            let mut item =
+                json!({"label": "mục", "feature": {"title": "ô", "image_file_id": image}});
+            item.as_object_mut().unwrap().extend(to.as_object().unwrap().clone());
+            ok(&app, "POST", &format!("/menus/{menu}/items"), item).await;
+        }
+        let pictures = async || {
+            let pictures = load(&app, "menus.menu", &menu).await.pictures.into_iter();
+            assert!(pictures.clone().all(|one| one.field == "feature_image"));
+            pictures.map(|one| (one.file_id, one.public)).collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(pictures().await, BTreeMap::from([(seen, true), (waiting, false)]));
+        ok(&app, "POST", &format!("/content/entries/{post}/publish"), Value::Null).await;
+        assert_eq!(pictures().await, BTreeMap::from([(seen, true), (waiting, true)]));
+    })
+    .await
+    .unwrap();
+}
+
+/// Menu của một nhánh chỉ ra website của nhánh đó (hay website dưới nó): đích bị ẩn riêng ở đó thì mục của nó không hiện ở đâu cả.
+#[tokio::test]
+async fn menu_cua_nhanh_theo_website_cua_nhanh() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let unit = || OrgId::from_uuid(Uuid::now_v7());
+        let (a, below, bare) = (unit(), unit(), unit());
+        let write = autoxide_testkit::all_tenants(tenant.database()).begin_write().await.unwrap();
+        let root = OrgTree::insert_root(&write, tenant.id()).await.unwrap();
+        for (unit, parent) in [(a, root), (below, a), (bare, root)] {
+            OrgTree::insert(&write, tenant.id(), unit, parent, 8).await.unwrap();
+        }
+        write.commit().await.unwrap();
+        let product = json!({"kind": "physical", "translations": [{"locale": "vi", "name": "Mới"}],
+            "variants": [{"sku": "M", "price": {"amount_minor": 1}}]});
+        let product = ok(&app, "POST", "/catalog/products", product).await;
+        ok(&app, "POST", &format!("/catalog/products/{product}/put-on-sale"), Value::Null).await;
+        let mut menus = Vec::new();
+        for (org, name) in [(root, "Chung"), (a, "Nhánh A"), (bare, "Chưa có website")] {
+            let menu = json!({"name": name, "location": "header", "locale": "vi", "org_id": org.as_uuid()});
+            let menu = ok(&app, "POST", "/menus", menu).await;
+            let item = json!({"label": "hàng", "catalog": {"kind": "product", "id": product}});
+            ok(&app, "POST", &format!("/menus/{menu}/items"), item).await;
+            menus.push(menu);
+        }
+        let shown = async || {
+            let mut shown = Vec::new();
+            for menu in &menus {
+                shown.push(told(&app, menu, "label").await["hàng"]);
+            }
+            shown
+        };
+        let order = json!({"source": "self_found", "reason": "other", "basis": "x", "org_id": a.as_uuid()});
+        assert_eq!(shown().await, [true, true, true]);
+        ok(&app, "POST", &format!("/catalog/products/{product}/restrictions"), order).await;
+        // Website đứng ở chính nhánh, rồi chỉ ở một nút dưới nó.
+        for at in [a, below] {
+            let sites = json!({"a": {"org_id": at.as_uuid()}}).to_string();
+            let uri = "/api/v1/kernel/settings/content.sites";
+            let put = app.put(uri).token("sam").json(json!({"value": sites})).send().await.unwrap();
+            assert!(put.status_code().is_success(), "{}", put.text());
+            assert_eq!(shown().await, [true, false, true]);
+        }
     })
     .await
     .unwrap();

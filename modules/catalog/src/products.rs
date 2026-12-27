@@ -31,6 +31,7 @@ use crate::readiness::evaluate;
 use crate::related::{self, Related};
 use crate::rules::applied::Conditions;
 use crate::seo::edit::Alts;
+use crate::stock::StockChoice;
 use crate::variants_facts::FactChanges;
 use crate::variants_warranty::Warranty;
 use crate::{scope, tree};
@@ -266,6 +267,7 @@ pub(crate) struct ProductFilter {
     pub tax_category: Option<String>,
     /// Đã chuẩn hoá (`text::query`): tên mọi ngôn ngữ, SKU, mã vạch.
     pub q: Option<String>,
+    pub stock: Option<StockChoice>,
 }
 
 pub(crate) struct ProductService {
@@ -321,6 +323,9 @@ impl ProductService {
         }
         if let Some(q) = &filter.q {
             find = find.filter(Product::SEARCH_FOLDED.contains_verbatim(q));
+        }
+        if let Some(stock) = filter.stock {
+            find = find.filter(stock.products(&read, principal)?);
         }
         let page = find.page(Product::ID, page).await?;
         assemble_page(&read, page).await

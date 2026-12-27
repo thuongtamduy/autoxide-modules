@@ -12,6 +12,7 @@ use autoxide_kernel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::entity::{Reservation, hold_status};
+use crate::replay;
 use crate::service::InventoryService;
 
 const MINUTE: i64 = 60;
@@ -94,6 +95,8 @@ impl EventHandler for LetGo {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         // Đối soát hỏng cũng không được làm mất lượt nhả.
         let checked = self.0.check_holds(&event.tenant).await;
-        plan_next(&self.0.jobs, &event.tenant, None, None).await.and(checked)
+        // Kho và hàng vừa sang: bên nghe event ở khách này có thể chưa từng nghe về chúng.
+        let again = replay::start_over(&self.0.jobs, &event.tenant).await;
+        plan_next(&self.0.jobs, &event.tenant, None, None).await.and(checked).and(again)
     }
 }

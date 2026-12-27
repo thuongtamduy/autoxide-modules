@@ -23,7 +23,7 @@ enum Say {
     Nothing,
     Forbidden,
     Conflict,
-    /// Treo với kiện nằm trong `hung`.
+    /// Im với kiện nằm trong `hung`.
     Hang,
 }
 
@@ -52,10 +52,7 @@ impl Script {
             Say::Conflict => Err(Error::conflict(RUNNING, "The same request is running.")),
             Say::Hang => {
                 let hung = self.hung.lock().unwrap().contains(&id);
-                if hung {
-                    std::future::pending::<()>().await;
-                }
-                Ok(())
+                if hung { Err(Error::unavailable(EXPIRED, "No answer.")) } else { Ok(()) }
             }
         }
     }

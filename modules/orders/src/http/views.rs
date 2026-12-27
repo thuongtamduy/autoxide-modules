@@ -537,7 +537,7 @@ pub(crate) struct FullOrderResponse {
     /// The account that ordered.
     user_id: Option<Uuid>,
     buyer: OrderBuyerResponse,
-    /// `null`: fetched at the shop, or nothing to deliver.
+    /// `null`: fetched at the shop, or nothing to deliver. With `pickup`: where the buyer lives, for goods the law asks it for.
     address: Option<OrderAddressResponse>,
     /// Written by the buyer.
     #[schema(extensions(("x-data-class" = json!("personal"))))]
@@ -558,6 +558,8 @@ pub(crate) struct FullOrderResponse {
     tracking_code: Option<String>,
     /// The buyer confirmed to be at least this old.
     confirmed_age: Option<i32>,
+    /// `true`: it may not be paid in cash, as alcohol sold online.
+    no_cash: bool,
     /// Unless it is paid (or, for cash on delivery, accepted) by then, the order cancels itself.
     expires_at: Option<Timestamp>,
     cancel_reason: Option<String>,
@@ -613,6 +615,7 @@ pub(crate) fn staff_view(view: OrderView) -> Result<FullOrderResponse, Error> {
         carrier: order.carrier,
         tracking_code: order.tracking_code,
         confirmed_age: order.confirmed_age,
+        no_cash: order.no_cash,
         expires_at: order.expires_at,
         cancel_reason: order.cancel_reason,
         refund_by,

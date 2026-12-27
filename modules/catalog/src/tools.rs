@@ -28,6 +28,7 @@ use crate::products::{
 };
 use crate::products_dto::{ProductResponse, ProductSummary};
 use crate::products_edit::{Details, Edit};
+use crate::stock::StockChoice;
 use crate::text;
 
 /// The record to read.
@@ -62,6 +63,9 @@ pub(crate) struct ListProductsInput {
     category_id: Option<Uuid>,
     /// Only products with this tax category (`list_tax_categories`); empty: only those without one.
     tax_category: Option<String>,
+    /// `in_stock`: an active variant is in some open warehouse. `out_of_stock`: it was in a warehouse and none has it now. Of the
+    /// warehouses of units you may read; goods that never were in one are in neither.
+    stock: Option<String>,
     /// Maximum number of items to return, 1 to 200. Defaults to 50.
     #[schema(minimum = 1, maximum = 200)]
     limit: Option<u32>,
@@ -358,6 +362,7 @@ pub(crate) fn products(service: &Arc<ProductService>) -> Vec<Tool> {
                         category_id: input.category_id,
                         tax_category: input.tax_category,
                         q: text::query(input.q.as_deref())?,
+                        stock: input.stock.as_deref().map(StockChoice::parse).transpose()?,
                         ..ProductFilter::default()
                     };
                     let page = service.list(&tenant, &principal, &filter, &request).await?;

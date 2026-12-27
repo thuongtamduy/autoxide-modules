@@ -1,6 +1,2 @@
 # Chỗ lệch có chủ đích giữa REST và tool MCP (luật `mcp-parity` của `cargo autoxide check`). Dòng: `rest-only <METHOD> <đường dẫn> # lý do`
 # hay `permission <tool> # lý do`. Có tool rồi thì xoá dòng.
-
-# CHƯA có tool: mở dần, có rồi thì xoá dòng.
-rest-only GET /api/v1/content/schedules # chưa có tool: lịch của mọi bài xem ở trang quản trị; agent xem theo từng bài bằng list_schedules
-rest-only GET /api/v1/content/entries/{id}/schedules/{schedule_id} # chưa có tool: lịch của mọi bài xem ở trang quản trị; agent xem theo từng bài bằng list_schedules

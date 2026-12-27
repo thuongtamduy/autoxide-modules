@@ -18,7 +18,7 @@ use crate::moves::{Outcome, Right, Step, lock_parcel};
 use crate::people::UPDATE_DAYS;
 use crate::permissions::SHIPPING_READ;
 use crate::service::{CARRIER, ShippingService, Who, micros};
-use crate::steps::{REASONS, is_over};
+use crate::steps::{REASONS, is_over, status_of};
 use crate::text::{AMOUNT_MAX, foreign, tracking_key};
 use crate::webhooks::homes_of;
 
@@ -29,21 +29,25 @@ const UNKNOWN_DAYS: i64 = 3;
 /// Mã `problem` của một tin không kiện nào nhận.
 pub(crate) const UNKNOWN: &str = "shipping.tracking_code_unknown";
 
-/// Khách này nhận một tin khi nào.
+/// Kiện nào mang mã của một tin. Xét lần lượt ([`Wanted::ALL`]) và ở MỌI khách trước khi sang mức sau, nên mã thật luôn thắng mã gõ nhầm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Wanted {
-    /// Có kiện mang mã đó do chính hãng trả lời.
+    /// Mã do chính hãng trả lời.
     Given,
-    /// Có kiện mang mã đó, kể cả người gõ.
-    Known,
-    /// Luôn giữ lại, chờ có kiện mang mã đó.
-    Any,
+    /// Mã người gõ, kiện chưa huỷ.
+    Typed,
+    /// Mã người gõ ở kiện đã huỷ: không ai khác nhận mã đó nên hãng đang nói về nó.
+    Gone,
+}
+
+impl Wanted {
+    pub(crate) const ALL: [Wanted; 3] = [Wanted::Given, Wanted::Typed, Wanted::Gone];
 }
 
 /// Khách đã làm gì với một tin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Taken {
-    /// Không có kiện như [`Wanted`] đòi.
+    /// Không có kiện như thế.
     No,
     /// Đã ghi lại.
     Done,
@@ -59,30 +63,33 @@ pub(crate) struct UpdateFilter {
 }
 
 impl ShippingService {
-    /// Kiện có mã do hãng trả lời thắng kiện có mã người gõ. Kiện mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` nói tới bằng mã này; khách đứng trước được tìm trước.
+    /// Kiện mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` nói tới bằng mã này; khách đứng trước được tìm trước.
     async fn parcel_booked(
         &self,
         tenant: &TenantContext,
         carrier: &str,
         homes: &[Uuid],
         key: &str,
+        wanted: Wanted,
     ) -> Result<Option<Parcel>, Error> {
         let read = tenant.db().read_latest();
         let find = read.find::<Parcel>().filter(Parcel::TRACKING_KEY.eq(Some(key.to_owned())));
         let find = find.filter(Parcel::CARRIER.eq(Some(carrier.to_owned())));
-        let wanted = homes.iter().copied().map(Some);
-        let rows = find.filter(Parcel::BOOKED_IN.is_in(wanted)).all().await?;
-        // Mã hãng trả thắng mã người gõ; giữa các mã người gõ thì kiện còn đi, rồi kiện mới nhất.
-        let rank = |row: &&Parcel| (row.code_given, !is_over(row), row.id);
-        let of = |home: &Uuid, given: bool| {
-            let mine = |row: &&Parcel| row.booked_in == Some(*home) && row.code_given == given;
-            rows.iter().filter(mine).max_by_key(rank)
+        let find = find.filter(Parcel::CODE_GIVEN.eq(wanted == Wanted::Given));
+        let accounts = homes.iter().copied().map(Some);
+        let mut rows = find.filter(Parcel::BOOKED_IN.is_in(accounts)).all().await?;
+        if wanted != Wanted::Given {
+            let gone = wanted == Wanted::Gone;
+            rows.retain(|row| (status_of(row) == Status::Cancelled) == gone);
+        }
+        let of = |home: &Uuid| {
+            let mine = rows.iter().filter(|row| row.booked_in == Some(*home));
+            mine.max_by_key(|row| (!is_over(row), row.id))
         };
-        let find = |given: bool| homes.iter().find_map(|home| of(home, given));
-        Ok(find(true).or_else(|| find(false)).cloned())
+        Ok(homes.iter().find_map(of).cloned())
     }
 
-    /// Nhận tin `said` của hãng tại khách `tenant`. `homes`: những khách mà bên gửi nắm tài khoản, khách ghi trong địa chỉ đứng đầu. Xem [`Taken`].
+    /// Đưa tin `said` tới kiện như `wanted` ở khách `tenant`, nếu có. `homes`: những khách mà bên gửi nắm tài khoản, khách ghi trong địa chỉ đứng đầu.
     pub(crate) async fn receive(
         &self,
         tenant: &TenantContext,
@@ -92,16 +99,33 @@ impl ShippingService {
         wanted: Wanted,
     ) -> Result<Taken, Error> {
         let key = tracking_key(&said.tracking_code);
+        let found = self.parcel_booked(tenant, carrier, homes, &key, wanted).await?;
+        let Some(parcel) = found else { return Ok(Taken::No) };
+        self.record(tenant, carrier, homes, said, Some(parcel)).await
+    }
+
+    /// Giữ tin ở khách nắm tài khoản, khi chưa kiện nào nhận được nó: job đưa đi sau ([`Self::work_or_forward`]).
+    pub(crate) async fn keep(
+        &self,
+        tenant: &TenantContext,
+        carrier: &str,
+        homes: &[Uuid],
+        said: &CarrierUpdate,
+    ) -> Result<Taken, Error> {
+        self.record(tenant, carrier, homes, said, None).await
+    }
+
+    /// Ghi tin lại trước, rồi làm theo nó cho `parcel`.
+    async fn record(
+        &self,
+        tenant: &TenantContext,
+        carrier: &str,
+        homes: &[Uuid],
+        said: &CarrierUpdate,
+        parcel: Option<Parcel>,
+    ) -> Result<Taken, Error> {
+        let key = tracking_key(&said.tracking_code);
         let event = said.event_id.trim();
-        let parcel = self.parcel_booked(tenant, carrier, homes, &key).await?;
-        let mine = match wanted {
-            Wanted::Given => parcel.as_ref().is_some_and(|parcel| parcel.code_given),
-            Wanted::Known => parcel.is_some(),
-            Wanted::Any => true,
-        };
-        if !mine {
-            return Ok(Taken::No);
-        }
         match self.directory.ensure_writable(tenant).await {
             Err(error) if is_refusal(&error) || error.code() == "tenant_read_only" => {
                 return Ok(Taken::Held);
@@ -139,7 +163,7 @@ impl ShippingService {
             created_at: now,
             done_at: None,
         };
-        let (row, parcel_id) = (&row, parcel.map(|parcel| parcel.id));
+        let (row, parcel_id) = (&row, parcel.as_ref().map(|parcel| parcel.id));
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             // Khoá kiện trước: kiện vừa sang khách khác thì lệnh này không để lại dòng nào mồ côi.
@@ -167,25 +191,42 @@ impl ShippingService {
             Err(error) => return Err(error),
         };
         // Đã ghi lại rồi nên hỏng ở đây không phải lỗi của hãng: job làm tiếp.
-        if let Err(error) = self.work_on(tenant, id).await {
+        let worked = match parcel {
+            Some(parcel) => self.work_for(tenant, id, Some(parcel)).await,
+            None => Ok(()),
+        };
+        if let Err(error) = worked {
             tracing::warn!(code = error.code(), "an update of a parcel is worked on later");
         }
         Ok(Taken::Done)
     }
 
-    /// Làm theo cập nhật `id`, nếu nó còn chờ.
+    /// Làm theo cập nhật `id`, nếu nó còn chờ và đã biết nó nói về kiện nào.
     pub(crate) async fn work_on(&self, tenant: &TenantContext, id: Uuid) -> Result<(), Error> {
+        self.work_for(tenant, id, None).await
+    }
+
+    /// `found`: kiện vừa tìm thấy cho tin đó.
+    async fn work_for(
+        &self,
+        tenant: &TenantContext,
+        id: Uuid,
+        found: Option<Parcel>,
+    ) -> Result<(), Error> {
         let read = tenant.db().read_latest();
         let find = read.find::<Update>().filter(Update::ID.eq(id));
         let Some(row) = find.one().await? else { return Ok(()) };
         if row.state != update_state::WAITING {
             return Ok(());
         }
-        let parcel = match row.parcel_id {
-            Some(parcel) => Some(self.read_parcel(tenant, parcel).await?),
-            None => {
-                let homes = homes_for(tenant, row.home).await?;
-                self.parcel_booked(tenant, &row.source, &homes, &row.tracking_key).await?
+        let parcel = match (row.parcel_id, found) {
+            (Some(parcel), _) => Some(self.read_parcel(tenant, parcel).await?),
+            (None, Some(parcel)) => Some(parcel),
+            // Hãng vừa trả lời lệnh đặt: tin về mã đó đã tới trước. Mã người gõ thì phải hỏi mọi khách trước đã.
+            (None, None) => {
+                let (homes, code) = (homes_for(tenant, &row).await?, &row.tracking_key);
+                let given = Wanted::Given;
+                self.parcel_booked(tenant, &row.source, &homes, code, given).await?
             }
         };
         let Some(parcel) = parcel else { return Ok(()) };
@@ -215,23 +256,17 @@ impl ShippingService {
         let Some(row) = find.filter(Update::PARCEL_ID.is_null()).one().await? else {
             return Ok(());
         };
-        let homes = homes_for(tenant, row.home).await?;
+        let homes = homes_for(tenant, &row).await?;
         // Chỉ bên nắm tài khoản mới nói được về kiện ở khách khác.
-        let blocked = if homes.contains(&tenant.id().as_uuid()) {
+        let mut blocked = false;
+        if holds(tenant, row.home).await? {
             let said = &said_again(&row);
-            let mut spread = self.spread(&row.source, &homes, vec![said], Wanted::Given).await?;
-            if !spread.left.is_empty() {
-                let blocked = spread.blocked;
-                spread = self.spread(&row.source, &homes, spread.left, Wanted::Known).await?;
-                spread.blocked |= blocked;
-            }
+            let spread = self.spread(&row.source, &homes, vec![said]).await?;
             if spread.left.is_empty() && spread.held.is_empty() {
                 return self.close_update(tenant, &row, None, update_state::APPLIED, None).await;
             }
-            spread.blocked || !spread.held.is_empty()
-        } else {
-            false
-        };
+            blocked = spread.blocked || !spread.held.is_empty();
+        }
         let days = if blocked { UPDATE_DAYS } else { UNKNOWN_DAYS };
         if row.created_at < Timestamp::now() - Duration::from_days(days) {
             self.close_update(tenant, &row, None, update_state::REFUSED, Some(UNKNOWN)).await?;
@@ -363,12 +398,21 @@ impl ShippingService {
     }
 }
 
-/// Tài khoản mà một tin của `home`, đang nằm ở khách này, nói được: mọi tài khoản khách này nắm nếu `home` là một trong số đó, không thì chỉ `home`.
-async fn homes_for(tenant: &TenantContext, home: Uuid) -> Result<Vec<Uuid>, Error> {
-    let mut held = homes_of(tenant).await?;
-    held.push(tenant.id().as_uuid());
-    let more = if held.contains(&home) { held } else { Vec::new() };
-    Ok(std::iter::once(home).chain(more).collect())
+/// Khách này có nắm tài khoản của `home` ở hãng không.
+async fn holds(tenant: &TenantContext, home: Uuid) -> Result<bool, Error> {
+    Ok(home == tenant.id().as_uuid() || homes_of(tenant).await?.contains(&home))
+}
+
+/// Tài khoản mà một tin đang chờ nói được. Nhận ở chính khách này thì chữ ký đã kiểm bằng khoá của nó: mọi tài khoản nó nắm. Nhận ở khách khác rồi sang đây theo lượt gộp thì chữ ký là của khoá cũ: chỉ
+/// tài khoản cũ đó.
+async fn homes_for(tenant: &TenantContext, row: &Update) -> Result<Vec<Uuid>, Error> {
+    let own = tenant.id().as_uuid();
+    let mut homes = vec![row.home];
+    if row.space == own {
+        homes.push(own);
+        homes.extend(homes_of(tenant).await?);
+    }
+    Ok(homes)
 }
 
 /// Tin đã ghi lại, như lúc hãng nói.

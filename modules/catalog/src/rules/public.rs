@@ -45,6 +45,10 @@ pub(crate) struct PublicSaleConditionsResponse {
     allowed: bool,
     /// Buyers must be at least this old: ask before you show the product, and again when they pay.
     min_age: Option<i32>,
+    /// `true`: visitors state their name and age before they see or find the product; keep it out of what people under `min_age` see.
+    age_declaration: bool,
+    /// `true`: an order placed online may not be paid in cash, on delivery included.
+    no_cash: bool,
     /// Most of this product, all variants together, in one order.
     max_per_order: Option<i64>,
     /// Sentences to show word for word, such as warnings.
@@ -89,6 +93,8 @@ impl PublicSaleConditionsResponse {
         Ok(PublicSaleConditionsResponse {
             allowed: shown.allowed,
             min_age: shown.min_age,
+            age_declaration: shown.age_declaration,
+            no_cash: shown.no_cash,
             max_per_order: shown.max_per_order,
             statements: shown.statements.iter().map(|texts| name(texts, locale)).collect(),
             label: label.collect(),

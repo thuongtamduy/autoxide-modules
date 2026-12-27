@@ -165,7 +165,7 @@ fn retention() -> [RetentionPolicy; 4] {
         ),
         RetentionPolicy::new(
             "shipping.updates",
-            "What carriers and imported files said about parcels, with the account that imported it: deleted 60 days after it came.",
+            "What carriers and imported files said about parcels, with the account that imported it: deleted 60 days after it was worked on.",
             DataCategory::Basic,
             Keep::Days(60),
         ),

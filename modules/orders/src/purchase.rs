@@ -127,6 +127,10 @@ pub(crate) struct Purchase {
     pub payment_method: Option<String>,
     /// Phải đủ chừng này tuổi mới được mua.
     pub min_age: Option<i32>,
+    /// Phải có địa chỉ của người mua dù họ tự đến nhận.
+    pub asks_address: bool,
+    /// Đơn này không bao giờ nhận tiền mặt.
+    pub no_cash: bool,
 }
 
 /// Bối cảnh của một lần mua.
@@ -137,6 +141,8 @@ pub(crate) struct Order<'a> {
     pub wanted: &'a [(Uuid, i64)],
     pub choices: &'a Choices,
     pub by_hand: Option<&'a ByHand>,
+    /// Một nhân viên tự tay nhập, không phải API key hay AI nhập hộ người mua ở trên mạng.
+    pub in_person: bool,
     pub locale: Option<&'a str>,
     pub preview: bool,
 }
@@ -263,23 +269,35 @@ impl OrderService {
             rates = self.rates(tenant, query).await?;
         }
         let shipping = self.choose_shipping(&order, &rates, !goods.is_empty(), &mut problems)?;
-        let must_have_address = shipping.as_ref().is_some_and(|rate| !rate.pickup);
+        let pickup = shipping.as_ref().is_some_and(|rate| rate.pickup);
+        let conditions = || lines.iter().filter_map(|line| line.conditions.as_ref());
+        // Mua rượu, bia trên mạng: người mua khai tên và địa chỉ cư trú kể cả khi tự đến nhận (NĐ 24/2020/NĐ-CP Điều 6 khoản 1). Hàng số, dịch vụ
+        // không có chỗ gõ địa chỉ. Đơn nhân viên tự tay nhập thì không phải người mua khai.
+        let asks_address = !order.in_person
+            && !goods.is_empty()
+            && conditions().any(|rules| rules.age_declaration);
+        let delivered = shipping.is_some() && !pickup;
+        let must_have_address = delivered || (asks_address && shipping.is_some());
         // Có gửi địa chỉ mà sai thì lỗi của nó đã ghi ở trên.
         let nowhere = address.is_none() && choices.destination.is_none();
         if !order.preview && must_have_address && nowhere {
-            problems.push(FieldError::new("address", "required", "is required for delivery"));
+            problems.push(match delivered {
+                true => FieldError::new("address", "required", "is required for delivery"),
+                false => FieldError::new(
+                    "address",
+                    "required",
+                    "is required to buy these goods, also when you fetch them",
+                ),
+            });
         }
-        if !order.preview
-            && must_have_address
-            && address.as_ref().is_some_and(|to| to.phone.is_none())
-        {
+        if !order.preview && delivered && address.as_ref().is_some_and(|to| to.phone.is_none()) {
             problems.push(FieldError::new(
                 "phone",
                 "required",
                 "is required for delivery: the carrier calls it",
             ));
         }
-        let address = address.filter(|_| shipping.as_ref().is_none_or(|rate| !rate.pickup));
+        let address = address.filter(|_| !pickup || asks_address);
         let fee = shipping.as_ref().map(|rate| Draft {
             amount_minor: rate.fee_minor,
             tax_category: Some(shop.shipping_tax_category.clone()),
@@ -307,7 +325,10 @@ impl OrderService {
         let ages = lines.iter().filter_map(|line| line.conditions.as_ref()?.min_age);
         let min_age = ages.max();
         let mut payment_methods = self.payment_methods(tenant, place.org_id, &shop).await?;
-        if order.by_hand.is_none() && min_age.is_some_and(|age| age >= law::NO_CASH_AGE) {
+        // Luật cấm tiền mặt khi bán TRÊN MẠNG. Nhân viên nhập đơn cho người đến lấy tại cửa hàng là bán tại chỗ; nhập để giao đi thì không.
+        let at_the_shop = order.in_person && pickup;
+        let no_cash = !at_the_shop && conditions().any(|rules| rules.no_cash);
+        if no_cash {
             payment_methods.retain(|one| one != method::COD);
         }
         let payment_method = choices.payment_method.clone();
@@ -345,6 +366,8 @@ impl OrderService {
             payment_methods,
             payment_method,
             min_age,
+            asks_address,
+            no_cash,
         })
     }
 

@@ -49,6 +49,7 @@ pub(crate) fn start(context: &mut StartContext<'_>, core: &Core) -> Result<(), E
     let (outbox, jobs) = (context.kernel()?, context.kernel()?);
     let service = Arc::new(changes::PriceService::new(outbox, jobs, core.shops.clone()));
     context.tools(tools::all(&service))?;
+    context.tools(tools::lists(&service))?;
     context.routes(http::routes(service.clone()))?;
     context.job(job::registration(service.clone()))?;
     context.subscribe(
