@@ -76,12 +76,47 @@ pub(crate) fn at_own_lot(
     parts.collect()
 }
 
-/// Lấy `quantity` cái ở những dòng nào của `lines` (một biến thể): các chiếc đã chọn trước, rồi hàng còn ở đúng lô đang giữ, rồi phần phải lấy ở lô khác, sau cùng là
-/// phần đặt trước; trong mỗi hạng thì theo thứ tự đã giữ. Trả số cái của từng dòng và số cái không đủ.
+/// Phần không lấy được ở đúng lô của mỗi dòng (`own`: phần lấy được) thì lúc này lấy được bao nhiêu ở lô khác cùng kho.
+fn in_other_lots(
+    book: &Book<'_>,
+    lines: &[ReservationLine],
+    own: &[i64],
+    earlier: &HashMap<Uuid, i64>,
+) -> Vec<i64> {
+    let mut parts = vec![0; lines.len()];
+    let mut taken: BTreeMap<Slot, i64> = BTreeMap::new();
+    for at in in_order(book, lines) {
+        let (line, slot) = (&lines[at], slot_of(&lines[at]));
+        let rest = line.quantity - own[at];
+        let before = taken.entry(slot).or_default();
+        let (kept, all) = if is_promise(book, line) {
+            let queue = earlier.get(&line.id).copied().unwrap_or(0) + book.owed(slot);
+            (*before + queue, rest.saturating_add(*before + queue))
+        } else {
+            (*before, rest.saturating_add(*before))
+        };
+        let (_, short) =
+            if is_promise(book, line) { book.pick(slot, all) } else { book.pick_free(slot, all) };
+        parts[at] = (all - short - kept).clamp(0, rest);
+        *before += parts[at];
+    }
+    parts
+}
+
+/// Hàng đã giữ thật trước hàng đặt trước, rồi theo thứ tự đã giữ.
+fn in_order(book: &Book<'_>, lines: &[ReservationLine]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..lines.len()).collect();
+    order.sort_by_key(|at| (is_promise(book, &lines[*at]), lines[*at].sequence, lines[*at].id));
+    order
+}
+
+/// `quantity` cái TỐT nhất trong `lines` (một biến thể) nằm ở những dòng nào: các chiếc đã chọn, rồi hàng còn ở đúng lô đang giữ, rồi phần lấy được ngay ở lô khác cùng
+/// kho, sau cùng là phần chưa có hàng. Giao một phần thì lấy chúng; bớt đơn thì giữ lại chúng và nhả phần kia. Trả số cái của từng dòng và số cái không đủ.
 pub(crate) fn share(
     book: &Book<'_>,
     lines: &[ReservationLine],
     others: &HashMap<Uuid, i64>,
+    earlier: &HashMap<Uuid, i64>,
     chosen: &Chosen,
     quantity: i64,
 ) -> (Vec<i64>, i64) {
@@ -95,13 +130,13 @@ pub(crate) fn share(
             (parts[at], left, *count) = (part, left - part, *count - part);
         }
     }
-    let mut order: Vec<usize> = (0..lines.len()).collect();
-    order.sort_by_key(|at| (is_promise(book, &lines[*at]), lines[*at].sequence, lines[*at].id));
+    let more = in_other_lots(book, lines, &own, earlier);
+    let ready: Vec<i64> = own.iter().zip(&more).map(|(own, more)| own + more).collect();
     let whole: Vec<i64> = lines.iter().map(|line| line.quantity).collect();
-    for most in [&own, &whole] {
-        for at in &order {
-            let part = (most[*at] - parts[*at]).min(left).max(0);
-            (parts[*at], left) = (parts[*at] + part, left - part);
+    for most in [&own, &ready, &whole] {
+        for at in in_order(book, lines) {
+            let part = (most[at] - parts[at]).min(left).max(0);
+            (parts[at], left) = (parts[at] + part, left - part);
         }
     }
     (parts, left)
@@ -140,6 +175,12 @@ pub(crate) fn follow_pieces(
         hold_paper(kind::HOLD, reason::LOT_REPLACED, row),
     );
     let mut shifts = Vec::new();
+    // Lô còn ít ngày trước: chỉ phần đã giữ thật lấy được nó, nên phần đó không được tiêu vào lô mà phần đặt trước cũng lấy được.
+    let mut pieces: Vec<(&Uuid, &i64)> = pieces.iter().collect();
+    let ends = |lot_id: &Uuid| {
+        book.lot(slot, *lot_id).is_some_and(|lot| is_expired(lot.sell_until, today))
+    };
+    pieces.sort_by_key(|(lot_id, _)| !ends(lot_id));
     for (lot_id, count) in pieces {
         let mut short = count - here.get(lot_id).copied().unwrap_or(0);
         for (line, left) in &mut loose {

@@ -135,7 +135,8 @@ pub(crate) struct PickedResponse {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PiecesRequest {
     variant_id: Uuid,
-    /// At most as many as the order holds.
+    /// At most as many as the order holds, and at most 5000.
+    #[schema(max_items = 5000)]
     serials: Vec<String>,
 }
 
@@ -308,7 +309,7 @@ async fn remove_serials(
     responses(
         (status = 200, description = "Picked. The pieces: `GET /inventory/serials?hold_id=<id>`.", body = Data<PickedResponse>),
         (status = 404, description = "No hold with this id has goods in this warehouse; code `inventory.hold_not_found`.", body = Problem),
-        (status = 409, description = "Nothing is held any more (`inventory.hold_closed`); a number is not in this warehouse or was picked for another order (`inventory.serial_not_here`); it is in another lot than the one held, or more are named than are held (`inventory.serial_in_other_lot`).", body = Problem),
+        (status = 409, description = "Nothing is held any more (`inventory.hold_closed`); a number is not in this warehouse or was picked for another order (`inventory.serial_not_here`); more are named than are held, or it is in another lot while the lots held still have enough, or in a lot that has none free, is promised to earlier orders or cannot be sold (`inventory.serial_in_other_lot`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]

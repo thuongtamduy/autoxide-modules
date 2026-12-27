@@ -398,6 +398,7 @@ async fn get_transfer(
     request_body = ReceiveTransferRequest,
     responses(
         (status = 200, description = "The transfer.", body = Data<TransferResponse>, etag),
+        (status = 403, description = "An AI agent, or a call over MCP, takes in more than was sent; code `inventory.needs_a_person`.", body = Problem),
         (status = 404, description = "No transfer with this id; code `inventory.transfer_not_found`.", body = Problem),
         (status = 409, description = "It was already received or cancelled (`inventory.transfer_closed`), a lot is recorded there with other dates (`inventory.lot_mismatch`), a serial number is already in stock (`inventory.serial_in_stock`), or the stock would become too large (`inventory.quantity_too_large`).", body = Problem),
         (status = 412, description = "The transfer changed since you read it; code `precondition_failed`.", body = Problem),

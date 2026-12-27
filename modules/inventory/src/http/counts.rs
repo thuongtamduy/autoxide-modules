@@ -177,7 +177,7 @@ pub(crate) struct CountLineResponse {
     manufactured_on: Option<Date>,
     expires_on: Option<Date>,
     counted: i64,
-    /// What the ledger said when this line was counted; `null`: the count is blind and you may only count.
+    /// What the ledger said when this line was counted; `null`: the count is not posted yet, and you may only count or it is blind and you may not post it.
     expected: Option<i64>,
     /// `counted - expected`: what posting adds to the stock; `null` as for `expected`.
     difference: Option<i64>,

@@ -60,6 +60,7 @@ impl From<&VariantInfo> for Traits {
 /// Các biến thể đã hỏi, theo ID.
 #[derive(Debug, Default)]
 pub(crate) struct Goods {
+    asked: BTreeSet<Uuid>,
     known: HashMap<Uuid, VariantInfo>,
     /// Hàng đang nằm trong kho mà `catalog` ở khách này không có: sản phẩm của nút trên ở lại khách cũ khi nhánh tách ra. Theo lô hay không thì nhìn
     /// các lô đang có. Chỉ lệnh lấy hàng ra, đếm, sửa sổ nhận nó.
@@ -84,17 +85,22 @@ impl Goods {
         tenant: &TenantContext,
         ids: impl IntoIterator<Item = Uuid>,
     ) -> Result<Self, Error> {
-        let ids: Vec<Uuid> = ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
+        let asked: BTreeSet<Uuid> = ids.into_iter().collect();
+        let ids: Vec<Uuid> = asked.iter().copied().collect();
         let mut goods = HashMap::new();
         for ids in ids.chunks(MAX_IDS) {
             let found = catalog.variants(tenant, ids, None).await?;
             goods.extend(found.into_iter().map(|info| (info.id, info)));
         }
-        Ok(Goods { known: goods, ..Goods::default() })
+        Ok(Goods { asked, known: goods, ..Goods::default() })
     }
 
     pub(crate) fn one(info: VariantInfo) -> Self {
-        Goods { known: HashMap::from([(info.id, info)]), ..Goods::default() }
+        Goods {
+            asked: BTreeSet::from([info.id]),
+            known: HashMap::from([(info.id, info)]),
+            ..Goods::default()
+        }
     }
 
     /// Thêm điều biết được từ các lô của một kho, theo biến thể.
@@ -104,9 +110,9 @@ impl Goods {
         self
     }
 
-    /// Để đi sang kho khác: có sổ ở kho này không cho hàng quyền vào kho kia.
-    pub(crate) fn leaving(mut self) -> Self {
-        self.here.clear();
+    /// Để chuyển sang kho khác: có sổ ở kho này không cho hàng quyền vào kho kia, trừ khi kho kia cũng đang có sổ của nó (`there`).
+    pub(crate) fn bound_for(mut self, there: &HashMap<Uuid, Traits>) -> Self {
+        self.here.retain(|id| there.contains_key(id));
         self
     }
 
@@ -164,9 +170,6 @@ impl Goods {
         let db = &tenant.db().read_latest();
         let chain = scope::chain(db, tenant, org).await?;
         let known = || self.known.values().filter(|info| !self.here.contains(&info.id));
-        if let Some(info) = known().find(|info| !chain.contains(&info.org_id)) {
-            return Err(variant_not_found(info.id));
-        }
         let doubtful = known().filter(|info| info.org_id != org && !info.sellable);
         let products: BTreeSet<Uuid> = doubtful.map(|info| info.product_id).collect();
         let products: Vec<Uuid> = products.into_iter().collect();
@@ -180,10 +183,15 @@ impl Goods {
                 }
             }
         }
-        match known().find(|info| drafts.contains(&info.product_id)) {
-            Some(info) => Err(variant_not_found(info.id)),
+        // Không có thật, của nút khác, hay còn nháp: một câu trả lời, về ID nhỏ nhất trong số đó. Báo riêng từng loại thì hỏi hai ID một lúc là dò được ID có thật.
+        let hidden = known()
+            .filter(|info| !chain.contains(&info.org_id) || drafts.contains(&info.product_id))
+            .map(|info| info.id);
+        let unknown = self.asked.iter().copied().filter(|id| !self.is_there(*id));
+        match hidden.chain(unknown).min() {
+            Some(id) => Err(variant_not_found(id)),
             // Sau cùng: hàng của nút khác thì câu trả lời không nói nó là loại gì.
-            None => self.known.keys().try_for_each(|id| self.stocked(*id).map(drop)),
+            None => self.asked.iter().try_for_each(|id| self.stocked(*id).map(drop)),
         }
     }
 }

@@ -2,6 +2,7 @@
 
 use autoxide_kernel::access::{ActorKind, Principal, Scope};
 use autoxide_kernel::privacy::PersonalData as _;
+use autoxide_testkit::tool;
 
 use super::*;
 use crate::people::People;
@@ -524,6 +525,73 @@ async fn agent_khong_tu_neu_gia() {
         let row = stock(&app, &house, &pan).await;
         assert_eq!((&row["on_hand"], &row["cost"]["amount_minor"]), (&json!(9), &json!(400)));
         audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Hỏi hai biến thể một lúc: câu lỗi nêu ID nào nói cho người nhánh A biết ID kia có thật hay không.
+#[tokio::test]
+async fn hoi_hai_id_khong_do_duoc() {
+    TestDatabase::run(async |test| {
+        let all: Vec<(&str, Scope)> = ALL.iter().chain(&["catalog.read"]).map(|name| (*name, Scope::Subtree)).collect();
+        let tree = Tree::planned();
+        let app = builder(test).member("north", 0x1, tree.a, &all).build().await.unwrap();
+        let tree = tree.plant(&app.default_tenant()).await;
+        let house = warehouse(&app, "A", json!({"org_id": tree.a.as_uuid()})).await;
+        let theirs = goods_at(&app, "HANG-B", Some(tree.b), json!({})).await;
+        // ID bịa nhỏ hơn mọi ID thật của phút này, và ID mốc lớn nhất.
+        let fake = Uuid::now_v7().to_string();
+        let mark = "ffffffff-ffff-7fff-bfff-ffffffffffff";
+        let mut leaks = Vec::new();
+        let count = id(&ok(&app, "north", "POST", "/counts", Some(json!({"warehouse_id": house}))).await);
+        let two = |one: &str| json!([{"variant_id": one, "quantity": 1}, {"variant_id": mark, "quantity": 1}]);
+        let mut cases = Vec::new();
+        for one in [&theirs, &fake] {
+            cases.push(vec![
+                ("POST", "/movements".to_owned(), json!({"warehouse_id": house, "kind": "receipt", "reason": "purchase", "lines": two(one)})),
+                ("POST", "/movements".to_owned(), json!({"warehouse_id": house, "kind": "issue", "reason": "internal_use", "lines": two(one)})),
+                ("POST", "/purchases".to_owned(), json!({"warehouse_id": house, "lines": two(one)})),
+                ("PUT", format!("/counts/{count}/lines"), json!({"lines": [{"variant_id": one, "counted": 1}, {"variant_id": mark, "counted": 1}]})),
+            ]);
+        }
+        for at in 0..cases[0].len() {
+            let mut answers = Vec::new();
+            for (case, one) in cases.iter().zip([&theirs, &fake]) {
+                let (method, uri, body) = &case[at];
+                let (status, answer) = raw(&app, "north", method, uri, Some(body.clone())).await;
+                answers.push((status, answer["detail"].as_str().unwrap_or_default().replace(one.as_str(), "ID")));
+            }
+            if answers[0] != answers[1] { leaks.push(format!("{} {}: {answers:?}", cases[0][at].0, cases[0][at].1)); }
+        }
+        assert!(leaks.is_empty(), "LỘ ID CÓ THẬT: {leaks:#?}");
+    })
+    .await
+    .unwrap();
+}
+
+/// Tài khoản dịch vụ gọi qua MCP: "mọi lệnh qua MCP bị từ chối" (DECISIONS).
+#[tokio::test]
+async fn chuong_trinh_qua_mcp_cung_phai_co_nguoi_duyet() {
+    TestDatabase::run(async |test| {
+        let service = Principal::new(Uuid::from_u128(0x5e), everything().into_iter().map(str::to_owned)).with_actor_kind(ActorKind::Service);
+        let appkind = Principal::new(Uuid::from_u128(0x5f), everything().into_iter().map(str::to_owned)).with_actor_kind(ActorKind::App);
+        let app = builder(test).principal("svc", service).principal("plug", appkind).build().await.unwrap();
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        post(&app, receipt(&house, &pan, 50)).await;
+        let mut passed = Vec::new();
+        for who in ["ada", "svc", "plug"] {
+            let client = app.mcp(who).await.unwrap();
+            for body in [
+                json!({"warehouse_id": house, "kind": "issue", "reason": "loss", "lines": [{"variant_id": pan, "quantity": 9}]}),
+                priced(&house, &pan, 1, 1_000_000),
+            ] {
+                let answer = client.call_tool(tool("inventory.post_movement", body.clone())).await.unwrap();
+                if answer.is_error != Some(true) { passed.push(format!("{who}: {} {}", body["kind"], body["reason"])); }
+            }
+            client.cancel().await.unwrap();
+        }
+        assert!(passed.is_empty(), "QUA MCP MÀ KHÔNG AI DUYỆT: {passed:?}; tồn {:?}", numbers(&app, &house, &pan).await);
     })
     .await
     .unwrap();

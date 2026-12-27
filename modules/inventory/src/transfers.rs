@@ -5,21 +5,21 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use autoxide_kernel::access::{ActorKind, Principal};
+use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Col, Executor, Queries as _, TenantKey, TenantLatest, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Change;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
-use modules_common::{caller, scope};
+use modules_common::scope;
 use uuid::Uuid;
 
 use crate::book::{Book, Cost, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
 use crate::entity::{
     Serial, Transfer, TransferLine, Warehouse, kind, serial_state, transfer_status,
 };
-use crate::errors::{needs_person, refuse, text, transfer_not_found, warehouse_not_found};
+use crate::errors::{by_a_person, refuse, text, transfer_not_found, warehouse_not_found};
 use crate::events::{TransferChanged, TransferSnapshot};
 use crate::movements::{
     LotInput, NOTE_MAX, REFERENCE_MAX, check_line_count, check_lot, check_quantity, reason,
@@ -183,13 +183,21 @@ impl InventoryService {
             .unit_of_house(tenant, principal, &INVENTORY_WRITE, input.from_warehouse_id)
             .await?;
         let read = tenant.db().read_latest();
+        if let Some(id) = once.done(&read, input.from_warehouse_id).await? {
+            let find = read.find::<Transfer>().filter(Transfer::ID.eq(id));
+            return find.one().await?.ok_or_else(|| transfer_not_found(id));
+        }
         let to = input.to_warehouse_id;
         let find = read.find::<Warehouse>().filter(Warehouse::ID.eq(to));
         let house = find.one().await?.ok_or_else(|| warehouse_not_found(to))?;
         destination(&read, tenant, principal, from_org, &house).await?;
-        // Kho đến phải thấy được hàng, dù kho đi đang có nó: không thì hàng tới nơi mà không ai ở đó bán được.
-        let variants = input.lines.iter().map(|line| line.variant_id);
-        let goods = self.goods_here(tenant, input.from_warehouse_id, variants).await?.leaving();
+        // Kho đến phải thấy được hàng, dù kho đi đang có nó: không thì hàng tới nơi mà không ai ở đó bán được. Hai kho cùng nút, hay kho đến cũng đang có sổ của nó thì
+        // không thêm chỗ kẹt nào.
+        let variants: BTreeSet<Uuid> = input.lines.iter().map(|line| line.variant_id).collect();
+        let near = if house.org_id == from_org { input.from_warehouse_id } else { house.id };
+        let there = self.lots_here(tenant, near, &variants).await?;
+        let goods = self.goods_here(tenant, input.from_warehouse_id, variants).await?;
+        let goods = goods.bound_for(&there);
         goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, house.org_id).await?;
         let who = Who::of(principal);
         let (input, lots, who) = (&input, &lots, &who);
@@ -317,8 +325,8 @@ impl InventoryService {
         expected: Option<Timestamp>,
     ) -> Result<Transfer, Error> {
         // Hàng thừa là hàng không có chứng từ: agent mà nhận được thì tự tạo tồn được.
-        if input.accept_extra && caller::kind(principal) == ActorKind::Agent {
-            return Err(needs_person());
+        if input.accept_extra {
+            by_a_person(principal)?;
         }
         let who = Who::of(principal);
         let input = check_receiving(input)?;

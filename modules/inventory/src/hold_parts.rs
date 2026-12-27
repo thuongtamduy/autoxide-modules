@@ -15,7 +15,7 @@ use crate::entity::{Request, Reservation, ReservationLine, Warehouse, hold_statu
 use crate::goods;
 use crate::holds::{add_up, asked, closed, hold_paper, holding_houses, set_aside, slot_of};
 use crate::keys::{Key, checked};
-use crate::leaving::{chosen, is_promise, share, spoken_for};
+use crate::leaving::{chosen, promised_before, share, spoken_for};
 use crate::movements::reason;
 use crate::serials::{picked, unpick};
 use crate::service::{InventoryService, share_houses};
@@ -165,7 +165,8 @@ impl InventoryService {
                 let own = held.iter().filter(|line| line.variant_id == *variant_id).cloned();
                 let own: Vec<ReservationLine> = own.collect();
                 let others = spoken_for(&transaction, row.id, &own).await?;
-                let (parts, left) = share(&book, &own, &others, &picked, *quantity);
+                let earlier = promised_before(&transaction, &book, &own).await?;
+                let (parts, left) = share(&book, &own, &others, &earlier, &picked, *quantity);
                 if left > 0 {
                     return Err(part_too_large(*variant_id, left));
                 }
@@ -250,26 +251,26 @@ impl InventoryService {
             let mut book =
                 Book::open(&transaction, tenant, &self.outbox, who, &all, &variants, missing)
                     .await?;
+            let serials = picked(&transaction, row.id).await?;
+            let paper = hold_paper(kind::RELEASE, reason::ORDER, &row);
             for (variant_id, quantity) in &less {
                 let own = lines.iter().filter(|line| line.variant_id == *variant_id);
-                let mut own: Vec<_> = own.filter(|line| line.status == hold_status::HELD).collect();
-                // Nhả phần đặt trước trước, rồi phần giữ sau cùng.
-                own.sort_by_key(|line| (is_promise(&book, line), line.sequence, line.id));
-                let mut left = *quantity;
-                let paper = hold_paper(kind::RELEASE, reason::ORDER, &row);
-                for line in own.into_iter().rev() {
-                    let part = line.quantity.min(left);
-                    if part == 0 {
-                        break;
-                    }
-                    left -= part;
-                    let change = Delta::reserved(-part);
+                let own = own.filter(|line| line.status == hold_status::HELD).cloned();
+                let own: Vec<ReservationLine> = own.collect();
+                // Giữ lại phần đang có hàng; nhả phần chưa có hay đã mất hàng trước.
+                let stay = own.iter().map(|line| line.quantity).sum::<i64>() - quantity;
+                let others = spoken_for(&transaction, row.id, &own).await?;
+                let earlier = promised_before(&transaction, &book, &own).await?;
+                let (kept, _) = share(&book, &own, &others, &earlier, &chosen(&serials), stay);
+                for (line, kept) in
+                    own.iter().zip(kept).filter(|(line, kept)| line.quantity > *kept)
+                {
+                    let change = Delta::reserved(kept - line.quantity);
                     book.apply(slot_of(line), line.lot_id, change, &paper, Cost::Unknown)?;
-                    shrink(&transaction, line.id, line.quantity - part).await?;
+                    shrink(&transaction, line.id, kept).await?;
                 }
             }
             // Bớt hàng thì chiếc nào thôi đi là việc của người lấy hàng: chọn lại từ đầu.
-            let serials = picked(&transaction, row.id).await?;
             let serials = serials.iter().filter(|serial| less.contains_key(&serial.variant_id));
             unpick(&transaction, serials.map(|serial| serial.id)).await?;
             match set_aside(&mut book, &row, &houses, &more, request.split)? {

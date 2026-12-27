@@ -14,6 +14,7 @@ mod guards;
 mod hold_parts;
 mod holds;
 mod listing;
+mod lost_goods;
 mod movements;
 mod moving;
 mod moving_twice;

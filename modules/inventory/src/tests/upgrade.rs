@@ -209,6 +209,9 @@ async fn lui_roi_nang_lai() {
                 (3, "in_transit", 2, 0, 0),
                 // Về lại hết: lùi thì bỏ, không thì nâng lại nó thành hàng mất.
                 (4, "received", 0, 5, 0),
+                // Về bao nhiêu, mất bấy nhiêu: phần mất còn đó.
+                (5, "received", 0, 2, 3),
+                (6, "received", 1, 2, 2),
             ] {
                 write
                     .insert(Transfer {
@@ -276,7 +279,13 @@ async fn lui_roi_nang_lai() {
         // (gửi, nhận, về, mất, còn thiếu, mở): phiếu còn trên đường chỉ còn phần chưa nhận.
         assert_eq!(
             parts,
-            [(5, Some(2), 3, 0, 0, false), (2, Some(2), 0, 0, 0, false), (3, None, 0, 0, 3, true)]
+            [
+                (5, Some(2), 3, 0, 0, false),
+                (2, Some(2), 0, 0, 0, false),
+                (3, None, 0, 0, 3, true),
+                (3, Some(0), 0, 3, 0, false),
+                (3, Some(1), 0, 2, 0, false)
+            ]
         );
     };
     TestDatabase::run_upgrade(crate::module(), &released, async |_| (), check).await.unwrap();

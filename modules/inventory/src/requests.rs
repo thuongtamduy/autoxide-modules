@@ -3,7 +3,7 @@
 //!
 //! Khoá là riêng của từng kho và từng lệnh: hai kho không đụng nhau, và hai khách gộp lại không bao giờ trùng.
 
-use autoxide_kernel::db::{Queries as _, TenantTx};
+use autoxide_kernel::db::{Queries as _, TenantLatest, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::secret::sha256;
 use autoxide_kernel::time::Timestamp;
@@ -35,6 +35,32 @@ impl Once {
     ) -> Result<Once, Error> {
         let key = key.map(|key| checked(key.trim(), 100)).transpose()?;
         Ok(Once { command, key, asked: sha256(&format!("{input:?}")) })
+    }
+
+    /// Phiếu mà lệnh này đã lập từ trước. Hỏi ngay sau khi biết người gọi được làm việc ở kho, TRƯỚC các kiểm khác: kho đến vừa tắt hay hàng vừa bị xoá khỏi
+    /// `catalog` thì lệnh gọi lại vẫn phải ra câu trả lời cũ.
+    pub(crate) async fn done(
+        &self,
+        read: &TenantLatest<'_>,
+        warehouse_id: Uuid,
+    ) -> Result<Option<Uuid>, Error> {
+        let Some(key) = &self.key else { return Ok(None) };
+        let find = read.find::<Request>().filter(Request::WAREHOUSE_ID.eq(warehouse_id));
+        let find = find.filter(Request::COMMAND.eq(self.command.to_owned()));
+        let known = find.filter(Request::KEY.eq(key.clone())).one().await?;
+        known.map(|known| self.same(&known, key)).transpose()
+    }
+
+    /// Phiếu của khoá đã dùng; dùng cho thứ khác thì là lỗi.
+    fn same(&self, known: &Request, key: &str) -> Result<Uuid, Error> {
+        if known.asked == self.asked {
+            return Ok(known.document_id);
+        }
+        Err(Error::conflict(
+            "inventory.key_reused",
+            "The key `{key}` was already used in this warehouse for something else; use a new key.",
+        )
+        .with_param("key", key))
     }
 
     /// Nhận khoá cho phiếu `document_id` sắp lập, ở đầu transaction. `Some`: lệnh này đã làm rồi, phiếu của nó đây; bên gọi bỏ transaction.
@@ -70,13 +96,6 @@ impl Once {
         let find = find.filter(Request::COMMAND.eq(self.command.to_owned()));
         let known = find.filter(Request::KEY.eq(key.clone())).one().await?;
         let known = known.ok_or_else(|| Error::internal("a claimed key vanished"))?;
-        if known.asked != self.asked {
-            return Err(Error::conflict(
-                "inventory.key_reused",
-                "The key `{key}` was already used in this warehouse for something else; use a new key.",
-            )
-            .with_param("key", key));
-        }
-        Ok(Some(known.document_id))
+        self.same(&known, key).map(Some)
     }
 }

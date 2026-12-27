@@ -15,7 +15,7 @@ mod setup;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use autoxide_kernel::access::{ActorKind, Principal, ScopedPermission};
+use autoxide_kernel::access::ScopedPermission;
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
@@ -24,14 +24,13 @@ use autoxide_kernel::imports::{
 };
 use autoxide_kernel::module::{Manifest, StartContext};
 use autoxide_kernel::tenancy::TenantContext;
-use modules_common::caller;
 use modules_money::Money;
 use uuid::Uuid;
 
 use crate::book::{Book, Missing, Slot, Who};
 use crate::counts::{CountLineInput, check_counted};
 use crate::entity::Warehouse;
-use crate::errors::{needs_person, refuse, text};
+use crate::errors::{by_a_person, refuse, text};
 use crate::goods::{Goods, Traits};
 use crate::movements::{LotInput, MovementLine, REFERENCE_MAX, check_lot, check_quantity};
 use crate::permissions::INVENTORY_ADJUST;
@@ -126,9 +125,11 @@ pub(crate) fn start(
     exports::start(context, service)
 }
 
-/// File này sửa thứ mà agent chỉ sửa được khi có người duyệt.
-fn by_a_person(principal: &Principal) -> Result<(), Error> {
-    if caller::kind(principal) == ActorKind::Agent { Err(needs_person()) } else { Ok(()) }
+/// File có đưa thêm hàng vào kho không.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Coming {
+    More,
+    Nothing,
 }
 
 /// Kho và biến thể mà một dòng nêu tên.
@@ -151,6 +152,7 @@ impl InventoryService {
         context: &ImportContext,
         row: &ImportRow,
         permission: &'static ScopedPermission,
+        coming: Coming,
     ) -> Result<Place, Error> {
         let (tenant, principal) = (context.tenant(), context.principal());
         let code = row.text("warehouse").unwrap_or_default().trim().to_uppercase();
@@ -180,8 +182,12 @@ impl InventoryService {
         let info = info.ok_or_else(missing)?;
         let variant_id = info.id;
         let goods = Goods::one(info);
-        let goods =
-            goods.with_lots(self.lots_here(tenant, house.id, &BTreeSet::from([variant_id])).await?);
+        // Tồn đầu kỳ là hàng vào thêm: phải là hàng kho này thấy được. File khác sửa thứ đang có ở kho.
+        let goods = match coming {
+            Coming::More => goods,
+            Coming::Nothing => goods
+                .with_lots(self.lots_here(tenant, house.id, &BTreeSet::from([variant_id])).await?),
+        };
         let seen = goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, house.org_id);
         seen.await.map_err(|error| {
             if error.code() == "inventory.variant_not_found" { missing() } else { error }
@@ -319,7 +325,7 @@ impl ImportHandler for OpeningImport {
             }
         };
         refuse(problems)?;
-        let place = self.0.place(context, row, &INVENTORY_ADJUST).await?;
+        let place = self.0.place(context, row, &INVENTORY_ADJUST, Coming::More).await?;
         let serials = Vec::new();
         let line = MovementLine { variant_id: place.variant_id, quantity, lot, unit_cost, serials };
         let currency = self.0.catalog.currency(context.tenant()).await?;
@@ -434,7 +440,7 @@ impl ImportHandler for CountImport {
             }
         }
         refuse(problems)?;
-        let place = self.0.place(context, row, &INVENTORY_ADJUST).await?;
+        let place = self.0.place(context, row, &INVENTORY_ADJUST, Coming::Nothing).await?;
         let variant_id = place.variant_id;
         let line = counted.map(|counted| CountLineInput { variant_id, lot, counted });
         let row = CountRow {

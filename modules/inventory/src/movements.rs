@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use autoxide_kernel::access::{ActorKind, Principal, ScopedPermission};
-use autoxide_kernel::db::{TenantKey, TenantTx};
+use autoxide_kernel::access::{Principal, ScopedPermission};
+use autoxide_kernel::db::{TenantKey, TenantLatest, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Timestamp};
@@ -14,11 +14,10 @@ use uuid::Uuid;
 
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::Queries as _;
-use modules_common::caller;
 
 use crate::book::{Book, Cost, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
 use crate::entity::{Lot, Movement, Warehouse, kind, serial_state};
-use crate::errors::{needs_person, refuse, text, variant_not_found};
+use crate::errors::{by_a_person, refuse, text};
 use crate::events::{MovementPosted, MovementSnapshot};
 use crate::goods::{Goods, Traits};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_WRITE};
@@ -366,6 +365,12 @@ fn check(input: MovementInput) -> Result<(MovementInput, &'static str), Error> {
     Ok((MovementInput { reference, note, lines, ..input }, kind))
 }
 
+/// Phiếu `id` đã lập từ trước.
+pub(crate) async fn movement_of(read: &TenantLatest<'_>, id: Uuid) -> Result<Movement, Error> {
+    let row = read.find::<Movement>().filter(Movement::ID.eq(id)).one().await?;
+    row.ok_or_else(|| Error::internal("a movement vanished"))
+}
+
 impl InventoryService {
     /// Ghi một phiếu do người lập. `approved`: đi qua endpoint mà lệnh của agent phải chờ người duyệt. Trả phiếu; các dòng của nó đọc ở sổ theo `source_id`.
     pub(crate) async fn post_movement(
@@ -383,14 +388,18 @@ impl InventoryService {
         let permission: &ScopedPermission =
             if corrects { &INVENTORY_ADJUST } else { &INVENTORY_WRITE };
         let org = self.unit_of_house(tenant, principal, permission, input.warehouse_id).await?;
+        let read = tenant.db().read_latest();
+        if let Some(id) = once.done(&read, input.warehouse_id).await? {
+            return movement_of(&read, id).await;
+        }
         // Điều chỉnh là chỗ che được mất hàng: AI agent thì phải đi đường chờ người duyệt (`adjust_stock`).
         // Đơn giá người ta tự nêu trên phiếu nhập cũng đổi giá vốn của cả lô.
         let doubtful = corrects
             || input.take_held
             || UNPROVEN.contains(&input.reason.as_str())
             || input.lines.iter().any(|line| line.unit_cost.is_some());
-        if !approved && doubtful && caller::kind(principal) == ActorKind::Agent {
-            return Err(needs_person());
+        if !approved && doubtful {
+            by_a_person(principal)?;
         }
         // Hỏi hàng sau khi hỏi kho: kho không thấy được thì câu trả lời như nhau với mọi mã hàng.
         let variants = input.lines.iter().map(|line| line.variant_id);
@@ -421,18 +430,13 @@ impl InventoryService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Các biến thể của một phiếu, đều phải có thật. Có tồn được không thì [`Goods::ensure_seen_at`] xét, sau khi biết người gọi được thấy hàng.
+    /// Các biến thể của một phiếu. Có thật, thấy được, có tồn được không thì [`Goods::ensure_seen_at`] xét.
     pub(crate) async fn goods(
         &self,
         tenant: &TenantContext,
         ids: impl IntoIterator<Item = Uuid>,
     ) -> Result<Goods, Error> {
-        let ids: BTreeSet<Uuid> = ids.into_iter().collect();
-        let goods = Goods::load(self.catalog.as_ref(), tenant, ids.iter().copied()).await?;
-        match ids.into_iter().find(|id| goods.get(*id).is_none()) {
-            Some(id) => Err(variant_not_found(id)),
-            None => Ok(goods),
-        }
+        Goods::load(self.catalog.as_ref(), tenant, ids).await
     }
 
     /// Như [`goods`](Self::goods), cho lệnh lấy hàng ra, đếm hay sửa sổ ở kho `warehouse_id`: hàng đang có sổ ở kho này thì nhận cả khi `catalog` không còn
@@ -444,12 +448,8 @@ impl InventoryService {
         ids: impl IntoIterator<Item = Uuid>,
     ) -> Result<Goods, Error> {
         let ids: BTreeSet<Uuid> = ids.into_iter().collect();
-        let goods = Goods::load(self.catalog.as_ref(), tenant, ids.iter().copied()).await?;
-        let goods = goods.with_lots(self.lots_here(tenant, warehouse_id, &ids).await?);
-        match ids.into_iter().find(|id| !goods.is_there(*id)) {
-            Some(id) => Err(variant_not_found(id)),
-            None => Ok(goods),
-        }
+        let goods = self.goods(tenant, ids.iter().copied()).await?;
+        Ok(goods.with_lots(self.lots_here(tenant, warehouse_id, &ids).await?))
     }
 
     /// Theo lô, theo hạn hay không, nhìn từ các lô mà kho đang có sổ: thứ duy nhất còn nói được khi `catalog` không biết biến thể.

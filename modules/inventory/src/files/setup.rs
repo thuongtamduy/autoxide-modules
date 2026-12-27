@@ -13,7 +13,7 @@ use autoxide_kernel::module::StartContext;
 use modules_money::Money;
 use uuid::Uuid;
 
-use super::{Place, by_a_person, lock_houses, lot_cells, open};
+use super::{Coming, Place, by_a_person, lock_houses, lot_cells, open};
 use crate::book::{Slot, Who};
 use crate::costs::{CostInput, CostLine, NewCost};
 use crate::errors::refuse;
@@ -162,7 +162,7 @@ impl ImportHandler for CostImport {
             ));
         }
         refuse(problems)?;
-        let place = self.0.place(context, row, &INVENTORY_COSTS_MANAGE).await?;
+        let place = self.0.place(context, row, &INVENTORY_COSTS_MANAGE, Coming::Nothing).await?;
         let cost = Money::new(minor, currency.unwrap_or(own));
         let row = CostRow { place, lot, cost, reference, currency: own };
         if context.dry_run() {
@@ -289,7 +289,7 @@ impl ImportHandler for SerialImport {
         }
         refuse(problems)?;
         let code = codes.into_iter().next().unwrap_or_default();
-        let place = self.0.place(context, row, &INVENTORY_WRITE).await?;
+        let place = self.0.place(context, row, &INVENTORY_WRITE, Coming::Nothing).await?;
         let row = SerialRow { place, lot, code };
         if context.dry_run() {
             let transaction = context.tenant().db().begin_write().await?;

@@ -359,7 +359,7 @@ impl InventoryService {
     ) -> Result<StockView, Error> {
         let input = &check_settings(input)?;
         let org = self.unit_of_house(tenant, principal, &INVENTORY_MANAGE, warehouse_id).await?;
-        let goods = self.goods(tenant, [variant_id]).await?;
+        let goods = self.goods_here(tenant, warehouse_id, [variant_id]).await?;
         goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, org).await?;
         let who = &Who::of(principal);
         let work = move || async move {

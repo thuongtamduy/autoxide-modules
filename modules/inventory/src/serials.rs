@@ -32,6 +32,8 @@ use crate::service::{InventoryService, UNIT, house_for, share_houses};
 use crate::standing::{lines_of, standing};
 
 const CODE_MAX: usize = 64;
+/// Một lần chọn cho một biến thể. Lần sau THAY lần trước, nên trần này là đơn lớn nhất giao được bằng hàng ghi đủ số.
+const PICKED_MAX: i64 = 5_000;
 
 /// Số sê-ri viết hoa, không khoảng trắng thừa: `sn-01` và `SN-01` là một chiếc.
 pub(crate) fn serial_code(raw: &str) -> String {
@@ -546,7 +548,7 @@ impl InventoryService {
         let mut wanted: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
         for (at, piece) in pieces.iter().enumerate() {
             let field = format!("lines.{at}.serials");
-            let codes = check_codes(&field, &piece.codes, count(LINES_MAX), &mut problems);
+            let codes = check_codes(&field, &piece.codes, PICKED_MAX, &mut problems);
             if wanted.insert(piece.variant_id, codes).is_some() {
                 let field = format!("lines.{at}.variant_id");
                 problems.push(FieldError::new(field, "repeated", "must be named once"));

@@ -19,7 +19,7 @@ of the column. The codes of `errors`:
 | `location`, `tax_code` | `characters` | Characters that are not allowed, or too many; see the message. |
 | `unit_cost`, `unit_cost_minor`, `total_cost_minor` | `range`, `not_allowed` | Negative, given on something else than a receipt, or both of the two ways to say it. |
 | `unit_cost_minor` | `required` | Setting costs: give it or `add_minor`, not both. |
-| `currency` | `invalid`, `currency` | Not an ISO 4217 code; or not the currency the costs of these goods are counted in, which is the one of the shop. |
+| `currency` | `invalid`, `currency`, `hidden_costs` | Not an ISO 4217 code; not the currency the costs of these goods are counted in, which is the one of the shop; or a purchase has prices you may not see, so you may not change its currency. |
 | `exchange_rate` | `invalid`, `range`, `required`, `not_allowed` | Not a decimal number, or not more than 0; missing for a purchase in another currency than the shop's; or given for one in the same currency. |
 | `serves`, `kind`, `reason`, `level`, `status`, `direction` | `choice` | Not one of the values in the message. |
 | `lot` | `required` | The variant is tracked by lot: name the lot. In a file, also when a row has dates without a lot. |
@@ -32,7 +32,7 @@ of the column. The codes of `errors`:
 | `lines.<n>.serials` | `required`, `not_found` | Receiving a part of a line whose pieces have serial numbers: name those that arrived, out of those that were sent. |
 | `returned` | `serials_required`, `serial_not_found` | Settling a transfer: name the pieces that were found, out of those that were sent. |
 | `deduct_extra` | `required` | Settling a transfer where more arrived than was sent: say whether to take that out of the warehouse it left. |
-| `version` | `exact` | Receiving a purchase: `*` is refused, or the same delivery sent twice would come in twice. |
+| `version` | `exact` | Receiving a purchase, or a transfer with `more_coming`: `*` is refused, or the same delivery sent twice would come in twice. |
 | `until` | `range` | Not in the future. |
 | `key` | `format` | A key of a hold has letters, digits, `-`, `_`, `.` and `:` only, at most 96 characters; the key of a part 60, that of a movement, transfer or purchase 100. |
 | `variant_ids` | `invalid` | Not ids separated by commas. |

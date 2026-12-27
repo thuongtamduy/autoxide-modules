@@ -39,6 +39,10 @@ async fn phieu_nhan_mot_phan_qua_luot_tach() {
         // 3 + 20 - 6 - 5 - 7 + 2 + 2 ở nhánh; 4 + 20 - 4 - 3 + 2 + 2 + 6 ở kho tổng.
         assert_eq!(world.both().await, [(9, 3), (27, 2)]);
         let north = world.split().await;
+        // Gọi lại lệnh gửi cũ ở khách mới: vẫn phiếu đó, dù kho đến không còn ở đây.
+        let body = json!({"key": format!("{}-6", world.branch), "from_warehouse_id": world.branch, "to_warehouse_id": world.top,
+            "lines": [{"variant_id": world.pan, "quantity": 6}]});
+        assert_eq!(ok(app, "north", "POST", "/transfers", Some(body)).await["id"], up["id"]);
         // Kho đến không còn ở khách này: không ai ở đây nhận được.
         for (who, sent) in [("north", &up_gone), ("ada", &down_gone)] {
             let (status, answer) = call(app, who, "POST", &format!("/inventory{}", uri(sent, "receive")), "*", Some(json!({}))).await;

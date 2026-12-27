@@ -369,3 +369,22 @@ async fn nhan_chuyen_rong_roi_huy() {
     .await
     .unwrap();
 }
+
+/// Gửi lại đúng lệnh cũ (mất câu trả lời) sau khi kho đến bị tắt: phải ra phiếu cũ.
+#[tokio::test]
+async fn goi_lai_phieu_chuyen_khi_kho_den_da_tat() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let a = warehouse(&app, "A", json!({})).await;
+        let b = warehouse(&app, "B", json!({})).await;
+        let pan = goods(&app, "CHAO").await;
+        post(&app, receipt(&a, &pan, 9)).await;
+        let body = json!({"key": "k1", "from_warehouse_id": a, "to_warehouse_id": b, "lines": [{"variant_id": pan, "quantity": 4}]});
+        let sent = ok(&app, "ada", "POST", "/transfers", Some(body.clone())).await;
+        let row = ok(&app, "ada", "GET", &format!("/warehouses/{b}"), None).await;
+        let off = json!({"code": "B", "name": "b", "priority": row["priority"], "serves": row["serves"], "allow_backorder": false, "active": false});
+        ok(&app, "ada", "PUT", &format!("/warehouses/{b}"), Some(off)).await;
+        let again = call(&app, "ada", "POST", "/inventory/transfers", "*", Some(body)).await;
+        assert_eq!((again.0.is_success(), &again.1["data"]["id"]), (true, &sent["id"]), "{again:?}");
+    }).await.unwrap();
+}

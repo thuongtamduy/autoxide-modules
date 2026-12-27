@@ -180,14 +180,14 @@ impl Migration for CostsAndPapers {
         plan.sql(format!(
             "UPDATE inventory_transfer_line SET quantity = quantity - received, received = NULL WHERE received IS NOT NULL AND {open}"
         ));
+        // Dòng đã về hết thì không còn gì để kể. Bỏ TRƯỚC câu dưới: sau đó thì `quantity` không còn là số đã gửi.
+        plan.sql(format!(
+            "DELETE FROM inventory_transfer_line WHERE returned > 0 AND quantity = returned AND COALESCE(received, 0) = 0 AND {}",
+            of_transfer("received")
+        ));
         // Phần đã về kho đi của phiếu nhận một phần: bản trước không có chỗ ghi, và nâng lại thì nó không được thành hàng mất.
         plan.sql(format!(
             "UPDATE inventory_transfer_line SET quantity = quantity - returned WHERE quantity > returned AND {}",
-            of_transfer("received")
-        ));
-        // Dòng đã về hết thì không còn gì để kể.
-        plan.sql(format!(
-            "DELETE FROM inventory_transfer_line WHERE returned > 0 AND quantity = returned AND COALESCE(received, 0) = 0 AND {}",
             of_transfer("received")
         ));
         // Bản trước không biết phiếu nào đã giao luôn cho khách khác: với nó thì phiếu đó đã xong.

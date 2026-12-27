@@ -7,12 +7,18 @@ use autoxide_kernel::time::Timestamp;
 use super::*;
 use crate::api::{Piece, ReturnRequest};
 
-fn lot_serials(house: &str, variant: &str, lot: &str, day: &str, codes: &[&str]) -> Value {
+pub(super) fn lot_serials(
+    house: &str,
+    variant: &str,
+    lot: &str,
+    day: &str,
+    codes: &[&str],
+) -> Value {
     let quantity = i64::try_from(codes.len()).unwrap();
     with_serials(lot_receipt(house, variant, quantity, lot, day), codes)
 }
 
-async fn pick(
+pub(super) async fn pick(
     app: &TestApp,
     hold: Uuid,
     house: &str,
@@ -25,7 +31,7 @@ async fn pick(
     (status.as_u16(), answer["code"].as_str().unwrap_or_default().to_owned())
 }
 
-async fn commit_of(app: &TestApp, key: &str) -> Result<(), String> {
+pub(super) async fn commit_of(app: &TestApp, key: &str) -> Result<(), String> {
     let gone = orders(app).commit(&app.default_tenant(), Actor::system(), named(key)).await;
     gone.map(drop).map_err(|error| error.code().to_owned())
 }
@@ -232,12 +238,18 @@ async fn hoan_kho_khac_va_ghi_so_cung_luc() {
 }
 
 /// Hàng của lô `lot` vỡ, kể cả phần đang giữ cho đơn.
-fn broken(house: &str, variant: &str, quantity: i64, lot: &str, codes: &[&str]) -> Value {
+pub(super) fn broken(
+    house: &str,
+    variant: &str,
+    quantity: i64,
+    lot: &str,
+    codes: &[&str],
+) -> Value {
     json!({"warehouse_id": house, "kind": "issue", "reason": "damage", "take_held": true,
         "lines": [{"variant_id": variant, "quantity": quantity, "lot": {"code": lot}, "serials": codes}]})
 }
 
-fn at(text: &str) -> Timestamp {
+pub(super) fn at(text: &str) -> Timestamp {
     Timestamp::parse_rfc3339(text).unwrap()
 }
 

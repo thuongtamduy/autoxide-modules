@@ -1,5 +1,6 @@
 //! Lỗi dùng ở nhiều chỗ của module. Mã nào cũng có bản dịch ở `locales/vi.json` và một mục ở `ERRORS.md`.
 
+use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_kernel::error::{Error, FieldError};
 use uuid::Uuid;
 
@@ -99,7 +100,15 @@ pub(crate) fn serial_not_found(id: Uuid) -> Error {
 }
 
 /// Lệnh thay đổi tồn mà không có phiếu đối ứng, do AI agent gửi: phải qua endpoint chờ người duyệt.
-pub(crate) fn needs_person() -> Error {
+/// Việc sửa tồn hay giá vốn ở chỗ không có bước duyệt: AI agent, và mọi chương trình gọi qua MCP (tài khoản dịch vụ, app cũng vậy), thì không.
+pub(crate) fn by_a_person(principal: &Principal) -> Result<(), Error> {
+    if principal.via_mcp() || principal.actor_kind() == ActorKind::Agent {
+        return Err(needs_person());
+    }
+    Ok(())
+}
+
+fn needs_person() -> Error {
     Error::forbidden(
         "inventory.needs_a_person",
         "An agent may not correct stock or costs here. Use `POST /inventory/adjustments`, `POST /inventory/costs` or a stock count: a person approves those.",

@@ -29,7 +29,7 @@ pub(crate) fn relocation() -> Relocation {
             "inventory_purchase",
             // Theo kho: chiếc đã sang kho khác thì kho đó có dòng riêng của nó.
             "inventory_serial",
-            // Theo kho mà khoá thuộc về: gọi lại lệnh cũ ở khách mới không ghi lần nữa (ra phiếu cũ, hay 404 khi kho kia ở lại khách cũ).
+            // Theo kho mà khoá thuộc về: gọi lại lệnh cũ ở khách mới vẫn ra phiếu cũ, kể cả khi kho kia ở lại khách cũ.
             "inventory_request",
         ])
         // Nhà cung cấp ở nút TRÊN mà đơn mua của nhánh đang dùng thì chép sang; của chính nhánh thì đi.

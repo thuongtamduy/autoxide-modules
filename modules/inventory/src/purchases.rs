@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use autoxide_kernel::access::{ActorKind, Principal};
+use autoxide_kernel::access::Principal;
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::{Col, Queries as _, TenantKey, TenantLatest, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
@@ -12,13 +12,13 @@ use autoxide_kernel::event::Change;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Timestamp};
-use modules_common::{caller, scope};
+use modules_common::scope;
 use modules_money::{ExchangeRate, Money, Ratio, RoundingMode};
 use uuid::Uuid;
 
 use crate::book::{Book, Cost, Delta, Missing, Paper, Slot, Who};
 use crate::entity::{Movement, Purchase, PurchaseLine, Supplier, Warehouse, kind, purchase_status};
-use crate::errors::{needs_person, purchase_not_found, refuse, text};
+use crate::errors::{by_a_person, purchase_not_found, refuse, text};
 use crate::events::{PurchaseChanged, PurchaseSnapshot};
 use crate::goods::Goods;
 use crate::movements::{
@@ -291,6 +291,11 @@ impl InventoryService {
             None => self.catalog.currency(tenant).await?,
         };
         let org = self.unit_of_house(tenant, principal, &INVENTORY_PURCHASE, warehouse_id).await?;
+        let read = tenant.db().read_latest();
+        if let Some(id) = once.done(&read, warehouse_id).await? {
+            let find = read.find::<Purchase>().filter(Purchase::ID.eq(id));
+            return find.one().await?.ok_or_else(|| purchase_not_found(id));
+        }
         let goods = self.goods(tenant, input.lines.iter().map(|line| line.variant_id)).await?;
         goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, org).await?;
         let (input, who) = (&input, &Who::of(principal));
@@ -348,7 +353,15 @@ impl InventoryService {
     ) -> Result<Purchase, Error> {
         let input = check(input)?;
         let seen = self.purchase_to_change(tenant, principal, id).await?;
-        let goods = self.goods(tenant, input.lines.iter().map(|line| line.variant_id)).await?;
+        // Dòng đã có mà không đặt thêm thì không xét lại: không thì một món nay không thấy được nữa giữ chân cả đơn.
+        let read = tenant.db().read_latest();
+        let known = purchase_lines(&read, [id]).await?.remove(&id).unwrap_or_default();
+        let as_before = |line: &&PurchaseLineInput| {
+            let known = known.iter().find(|known| known.variant_id == line.variant_id);
+            known.is_some_and(|known| line.quantity <= known.quantity)
+        };
+        let asked_for = input.lines.iter().filter(|line| !as_before(line));
+        let goods = self.goods(tenant, asked_for.map(|line| line.variant_id)).await?;
         goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, seen.org_id).await?;
         // Người không xem được giá đọc đơn thấy giá trống: gửi lại chỗ trống đó không phải là muốn xoá giá.
         let sees = !self.units_with_costs(tenant, principal, [seen.org_id]).await?.is_empty();
@@ -474,17 +487,17 @@ impl InventoryService {
         // Giá đã thoả thuận nằm ở đơn mua. Nhận quá số đặt hay nêu tiền khác lúc nhận là đổi giá vốn của cả lô: phải là người, như `POST /costs`.
         let own_prices = input.lines.iter().any(|line| line.cost.is_some());
         let money = own_prices || input.extra_cost_minor.is_some() || input.exchange_rate.is_some();
-        if (money || input.accept_more) && caller::kind(principal) == ActorKind::Agent {
-            return Err(needs_person());
+        if money || input.accept_more {
+            by_a_person(principal)?;
         }
         let currency = self.catalog.currency(tenant).await?;
         // Dòng của đơn không đổi hàng của nó, và đơn đổi thì phiên bản đổi: đọc trước transaction để hỏi `catalog` là đủ.
         let row = self.purchase_to_receive(tenant, principal, id).await?;
         let read = tenant.db().read_latest();
         let known = purchase_lines(&read, [id]).await?.remove(&id).unwrap_or_default();
-        let goods =
-            Goods::load(self.catalog.as_ref(), tenant, known.iter().map(|line| line.variant_id))
-                .await?;
+        // Chỉ món vừa về: món khác của đơn mà kho không thấy được (còn nháp, hay nút đã dời) thì đợi riêng nó.
+        let come = known.iter().filter(|line| input.lines.iter().any(|one| one.line_id == line.id));
+        let goods = self.goods(tenant, come.map(|line| line.variant_id)).await?;
         goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, row.org_id).await?;
         let (input, goods, who) = (&input, &goods, &Who::of(principal));
         let work = move || async move {
