@@ -286,8 +286,7 @@ impl OrderService {
         }
         let currency = self.catalog.currency(tenant).await?;
         let shop = settings::shop(&tenant.db().read_latest(), tenant, place.org_id).await?;
-        let list = buyer.price_list();
-        let mut lines = self.price(tenant, place, currency, list, order.locale, wanted).await?;
+        let mut lines = self.price(tenant, place, currency, buyer, order.locale, wanted).await?;
         if order.preview {
             self.look_at_stock(tenant, place, &mut lines).await?;
         } else {

@@ -75,6 +75,11 @@ impl Buyer {
     pub(crate) fn price_list(&self) -> Option<Uuid> {
         self.customer.as_ref()?.price_list_id()
     }
+
+    /// Bảng giá đó là quyền lợi của hạng hội viên.
+    pub(crate) fn has_reward_prices(&self) -> bool {
+        self.customer.as_ref().is_some_and(|customer| customer.reward_price_list_id().is_some())
+    }
 }
 
 fn not_here(variant_id: Uuid) -> Error {
@@ -161,8 +166,7 @@ impl OrderService {
         let buyer = self.buyer_of(tenant, owner).await?;
         let wanted: Vec<(Uuid, i64)> =
             lines.iter().map(|line| (line.variant_id, line.quantity)).collect();
-        let list = buyer.price_list();
-        let mut lines = self.price(tenant, place, currency, list, locale, &wanted).await?;
+        let mut lines = self.price(tenant, place, currency, &buyer, locale, &wanted).await?;
         self.look_at_stock(tenant, place, &mut lines).await?;
         let shop = settings::shop(&tenant.db().read_latest(), tenant, place.org_id).await?;
         let rules = Rules { day: law::today(Timestamp::now()), method: shop.tax_method };

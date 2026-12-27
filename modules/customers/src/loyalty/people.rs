@@ -24,10 +24,13 @@ pub(crate) async fn whole(
     let orders = read.find::<PointsOrder>().filter(PointsOrder::CUSTOMER_ID.eq(customer));
     let orders = orders.order_asc(PointsOrder::ID).all().await?;
     let buckets = read.find::<Bucket>().filter(Bucket::CUSTOMER_ID.eq(customer));
-    let buckets = buckets.filter(Bucket::POINTS.ne(0)).order_asc(Bucket::EXPIRES_ON).all().await?;
+    let buckets = buckets.order_asc(Bucket::EXPIRES_ON).all().await?;
+    // Ngăn không có điểm giữ nợ lẻ, chưa đáng một điểm, chỉ cộng vào món nợ sau (`purse.rs`).
+    let (buckets, rests): (Vec<_>, Vec<_>) = buckets.into_iter().partition(|one| one.points != 0);
+    let rest = |one: &Bucket| json!({"amount_minor": -one.credit_minor, "currency": one.currency});
     let held = |one: &Bucket| {
         json!({
-            "points": one.points, "value_minor": one.value_minor, "currency": one.currency,
+            "points": one.points, "value_minor": one.value_minor, "currency": one.currency, "paid_minor": one.credit_minor,
             "expires_on": Some(one.expires_on).filter(|day| *day != never()),
         })
     };
@@ -65,6 +68,7 @@ pub(crate) async fn whole(
         "identity_number": member.identity_number,
         "points": member.points,
         "held": buckets.iter().map(held).collect::<Vec<_>>(),
+        "owed_below_a_point": rests.iter().map(rest).collect::<Vec<_>>(),
         "tier_since": member.tier_since,
         "tier_until": member.tier_until,
         "ledger": lines.iter().map(line).collect::<Vec<_>>(),

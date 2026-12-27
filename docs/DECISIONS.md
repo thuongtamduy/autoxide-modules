@@ -2330,7 +2330,7 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 - Điểm về vì đơn huỷ hay trả hàng: thời gian bị đơn giữ không tính vào hạn. Hạn cũ đã qua thì còn đúng số ngày nó còn lúc đặt, nhiều nhất 30 ngày; nên đặt rồi huỷ nhiều lần không kéo dài được điểm. Dòng sổ ghi hạn của phần quay về, và sáng hôm sau người mua có tin báo nếu hạn đó đã gần.
 - **Mỗi lần tham gia là một lần riêng** (`era`): ngăn điểm và đơn mang lần của chúng. Rời là đóng ngăn, nên trả hàng, huỷ, đảo tiền của đơn đặt trước lúc rời không chạm tới điểm có sau khi vào lại (hay điểm của hồ sơ mà nó gộp vào), trừ khi điểm của đơn đó đã tiêu: lúc đó là nợ, và nợ thì còn.
 - Rời chương trình: mất điểm, mất hạng, đơn đang đi dở (hay hoàn tất mà chưa trả đủ tiền) không tích, điểm của đơn huỷ sau đó chỉ bù nợ chứ không về; nợ thì còn, để không ai rời rồi vào lại mà xoá nợ. Vào lại thì hạng xét ngay trên chi tiêu trong kỳ, kể cả đơn trước lúc rời: đó là đơn thật của họ.
-- **Trả điểm theo TIỀN, không theo số điểm:** một đơn có thể dùng điểm của hai giá trị. Trả một món thì điểm về đáng đúng số tiền điểm đã bớt cho món đó, phần không đủ một điểm chờ lần trả sau.
+- **Trả điểm theo TIỀN, không theo số điểm:** một đơn có thể dùng điểm của hai giá trị. Trả một món thì điểm về đáng đúng số tiền điểm đã bớt cho món đó, phần không đủ một điểm chờ lần trả sau. Vì vậy trả hai món một lượt hay hai lượt có thể ra số ĐIỂM khác nhau (nhiều điểm nhỏ thay cho ít điểm lớn), nhưng cùng số tiền.
 
 **Điểm trên đơn**
 
@@ -2359,6 +2359,7 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 **Người vận hành và cửa hàng phải làm**
 
 - Trước khi mở: soạn thể lệ (`terms`) đủ điều luật buộc công khai (bảng dưới), và cho website có trang `/account/membership`, trang công khai của chương trình (`GET /customers/public/loyalty`), ô dùng điểm ở bước đặt hàng.
+- Bảng giá của hạng không nên thấp hơn nửa giá mọi người trả: module không tự nâng giá đó lên, chỉ không cho điểm hay khuyến mại giảm thêm.
 - Chi phí khách tự chịu, nếu có, và cách liên hệ khi thắc mắc: ghi vào `terms`.
 - Theo dõi `GET /customers/loyalty/report`: phần đã trả lại so với tiền hàng trong 12 tháng. Module chặn quy tắc vượt 50%, nhưng tổng của chương trình CỘNG với khuyến mại khác thì cửa hàng tự lo.
 - Tách: khách ở nút trên vẫn mua ở nhánh thì điểm ở lại với họ; khách đi theo nhánh mà còn đơn ở nút trên thì điểm của đơn đó treo tới khi gộp về, muốn trả ngay thì điều chỉnh tay (và nhớ khi gộp về đơn đó sẽ được khớp thêm lần nữa). Gắn lại bảng giá của hạng.
@@ -2383,7 +2384,7 @@ Không phải ý kiến pháp lý. Đọc bản Công báo của ba văn bản �
 | NĐ 81/2018 Điều 14 khoản 2 và Luật 91/2025/QH15 Điều 3 | Bên kia kể số giấy tờ tuỳ thân trong thông tin khách; bên này chỉ cho thu thứ cần cho mục đích | Hai luật kéo hai phía: `customers.collect_identity_number` TẮT sẵn, cửa hàng quyết. Bật thì chỉ hiện bốn ký tự cuối, xoá khi khách rời |
 | NĐ 81/2018 Điều 17 khoản 2, Điều 21 khoản 2 | Hình thức này không phải thông báo, không phải báo cáo kết quả | Không làm gì |
 | NĐ 81/2018 Điều 5; Luật Thương mại Điều 100 | Rượu, thuốc lá, sữa thay thế sữa mẹ, thuốc, hàng cấm: không được khuyến mại, không được dùng để khuyến mại | Không tích điểm, không trả bằng điểm; không biết hàng thuộc nhóm nào thì coi như bị cấm (đơn cũ, hàng đã xoá). Danh sách là dữ liệu (`loyalty/law/vn.json`), giống của `promotions` và có test so hai bên |
-| TT 39/2025/TT-BCT Điều 4 khoản 1 (01/7/2025) | Mức giảm tối đa 50% giá ngay trước khuyến mại | **Điểm tính CHUNG** với mọi khoản giảm trên cùng một món (suy luận, chọn phía chặt: người mua trả bằng điểm thì giá họ trả giảm thật). Không dùng mức 100% của đợt khuyến mại tập trung cho phần điểm |
+| TT 39/2025/TT-BCT Điều 4 khoản 1 (01/7/2025) | Mức giảm tối đa 50% giá ngay trước khuyến mại | **Điểm tính CHUNG** với mọi khoản giảm trên cùng một món (suy luận, chọn phía chặt: người mua trả bằng điểm thì giá họ trả giảm thật). Không dùng mức 100% của đợt khuyến mại tập trung cho phần điểm. **Giá riêng của hạng** (`price_list_id`) cũng là quyền lợi của chương trình, nên giá trước khuyến mại là giá mọi người đang trả: `orders`, `promotions` đo hạn mức từ đó. Giá sỉ của NHÓM khách thì là giá bán thường, không phải khuyến mại |
 | TT 39/2025 Điều 3 khoản 1, 2 | Hạn mức 50% trên MỘT đơn vị hàng miễn cho Điều 14; hạn mức 50% trên TỔNG giá trị hàng thì không miễn | Quy tắc mà hạng tích nhanh nhất trả lại quá 50% thì bị từ chối; báo cáo cho thấy tỉ lệ thật |
 | NĐ 81/2018 Điều 18 khoản 3, Điều 22 | Sửa, dừng chương trình không được làm mất quyền lợi người đã tham gia | Quy tắc đang chạy không sửa được; điểm giữ giá trị và hạn; hạng giữ tới hạn |
 | Công văn 6342/TCT-CS (30/12/2024), 3612/TCT-CC (2016), đọc bản tóm tắt | Tiền trừ bằng điểm trong chương trình khuyến mại đúng luật là chiết khấu thương mại, giảm giá tính thuế GTGT | Trừ trước thuế. Hoá đơn ghi khoản trừ là việc của `finance` |

@@ -2,14 +2,19 @@
 
 use super::*;
 
-/// Lan tham gia, có 5.000 điểm (100 đ mỗi điểm); hạng Vàng từ 1 triệu. Trả (ID khách, ID hạng).
-async fn club(store: &Store) -> (String, String) {
-    let rules = json!({
-        "starts_on": "2026-08-20", "name": "Hội bạn Ada", "terms": "Mua hàng thì có điểm.", "seller_name": "Cửa hàng Ví Dụ", "seller_address": "1 Đường Ví Dụ",
+fn club_rules(day: &str) -> Value {
+    json!({
+        "starts_on": day, "name": "Hội bạn Ada", "terms": "Mua hàng thì có điểm.", "seller_name": "Cửa hàng Ví Dụ", "seller_address": "1 Đường Ví Dụ",
         "seller_phone": "0912 000 000", "area": "Toàn quốc", "earn_points": 1, "earn_per_minor": 10_000, "point_value_minor": 100,
         "tiers": [{"name": "Vàng", "threshold": 1_000_000}],
-    });
-    let made = ok(store, "host", "POST", "/customers/loyalty/versions", Some(rules)).await;
+    })
+}
+
+/// Lan tham gia, có 5.000 điểm (100 đ mỗi điểm); hạng Vàng từ 1 triệu. Trả (ID khách, ID hạng).
+async fn club(store: &Store) -> (String, String) {
+    let made =
+        ok(store, "host", "POST", "/customers/loyalty/versions", Some(club_rules("2026-08-20")))
+            .await;
     let lan = id(&ok(store, "lan", "PATCH", "/customers/me", Some(json!({"name": "Lan"}))).await);
     ok(store, "lan", "POST", "/customers/me/membership", Some(json!({"agreed": true}))).await;
     let points = json!({"key": "k", "points": 5_000, "reason": "goodwill", "note": "x"});
@@ -80,4 +85,55 @@ async fn diem_lay_phan_cho_con_lai() {
     })
     .await
     .unwrap();
+}
+
+/// Giá riêng của hạng là quyền lợi của chính chương trình khuyến mại: hạn mức một nửa đo từ giá mọi người đang trả, cho cả khuyến mại lẫn điểm.
+#[tokio::test]
+async fn gia_cua_hang_nam_trong_han_muc() {
+    TestDatabase::run(async |test| {
+        let store = shop_with_host(test).await;
+        let pan = store.goods("CHAO", 100_000).await;
+        let (lan, gold) = club(&store).await;
+        let at_root = json!({"name": "Vàng", "org_id": root(&store).as_uuid()});
+        let list = ok(&store, "boss", "POST", "/catalog/price-lists", Some(at_root)).await;
+        let price = json!({"price_list_id": list["id"], "tax_included": true, "items": [{"variant_id": pan, "amount_minor": 60_000}]});
+        let (status, answer) =
+            call(&store, "boss", "POST", "/catalog/price-changes", Some(price)).await;
+        assert!(status.is_success(), "{answer}");
+        // Quy tắc đầu đã chạy: hạng có bảng giá từ hôm sau.
+        let mut next = club_rules("2026-08-21");
+        next["tiers"] = json!([{"tier_id": gold, "name": "Vàng", "threshold": 1_000_000, "price_list_id": list["id"]}]);
+        ok(&store, "host", "POST", "/customers/loyalty/versions", Some(next)).await;
+        store.clock().advance(autoxide_kernel::time::Duration::from_hours(24));
+        let give = json!({"tier_id": gold, "until": "2026-08-25", "note": "x"});
+        ok(&store, "host", "PUT", &format!("/customers/{lan}/tier"), Some(give)).await;
+        fills_one(&store, &pan).await;
+
+        // 60.000 đ còn trừ được 10.000 đ, không phải 30.000 đ.
+        let seen = asks(&store, 5_000).await;
+        assert_eq!((&seen["goods_minor"], &seen["points"]["used_minor"]), (&json!(60_000), &json!(10_000)), "{seen}");
+
+        // Khuyến mại được phép chạy trên bảng giá cũng vậy: 5.000 đ của nó chiếm chỗ trước, rồi lệnh thử giỏ cho cùng con số.
+        let cut = json!({"kind": "percent", "percent": "50"});
+        store.runs(json!({"title": "Giảm một nửa", "with_price_lists": true, "benefit": cut})).await;
+        let seen = asks(&store, 5_000).await;
+        assert_eq!((&seen["discount_minor"], &seen["points"]["used"]), (&json!(10_000), &json!(0)), "{seen}");
+        let tried = store.tries(&[(&pan, 1)], json!({"customer_id": lan})).await;
+        assert_eq!(minor(&tried, "discount_minor"), 10_000, "{tried}");
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}
+
+async fn fills_one(store: &Store, variant: &str) {
+    let body = json!({"variant_id": variant, "quantity": 1});
+    ok(store, "lan", "POST", "/orders/cart/lines", Some(body)).await;
+}
+
+async fn asks(store: &Store, points: i64) -> Value {
+    let ask = store.order("x", 0);
+    let body =
+        json!({"address": ask["address"], "shipping_method": store.delivery, "points": points});
+    ok(store, "lan", "POST", "/orders/checkout/quote", Some(body)).await
 }

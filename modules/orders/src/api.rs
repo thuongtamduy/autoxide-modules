@@ -490,7 +490,8 @@ pub struct DiscountLine {
     pub quantity: i64,
     /// What the buyer would pay for the line without discounts, tax included.
     pub amount_minor: i64,
-    /// What this buyer would pay for as many without the temporary price that holds now, tax included; `None`: the price is a lasting one.
+    /// What this buyer would pay for as many before any promotion, tax included: without the temporary price that holds now, and without the prices of
+    /// their loyalty tier. `None`: no such price holds.
     pub before_minor: Option<i64>,
     /// The price comes from a price list, not the one for everyone.
     pub from_price_list: bool,

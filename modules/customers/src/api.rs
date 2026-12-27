@@ -107,6 +107,13 @@ impl Customer {
         let group = self.group.as_ref().and_then(|group| group.price_list_id);
         group.or_else(|| self.tier.as_ref()?.price_list_id)
     }
+
+    /// [`Customer::price_list_id`], when it comes from their tier: those prices are a benefit of the loyalty programme, so a promotion. Whoever
+    /// limits how far promotions may lower a price measures from what everyone else pays, not from these prices.
+    pub fn reward_price_list_id(&self) -> Option<Uuid> {
+        let by_group = self.group.as_ref().is_some_and(|group| group.price_list_id.is_some());
+        self.tier.as_ref().filter(|_| !by_group)?.price_list_id
+    }
 }
 
 /// The tier of a customer, as the rules in force today describe it.

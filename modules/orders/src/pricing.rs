@@ -13,6 +13,7 @@ use inventory::api::{Availability, StockQuery};
 use modules_common::scope;
 use uuid::Uuid;
 
+use crate::cart::Buyer;
 use crate::entity::line_kind;
 use crate::service::OrderService;
 use crate::totals::{self, Draft, DraftLine, PART_QUANTITY_MAX};
@@ -157,7 +158,7 @@ impl OrderService {
         tenant: &TenantContext,
         place: &Place,
         currency: Currency,
-        price_list: Option<Uuid>,
+        buyer: &Buyer,
         locale: Option<&str>,
         wanted: &[(Uuid, i64)],
     ) -> Result<Vec<PricedLine>, Error> {
@@ -188,7 +189,7 @@ impl OrderService {
             for price in catalog.list_prices(tenant, query).await? {
                 everyone.insert(price.variant_id, price);
             }
-            if let Some(list) = price_list {
+            if let Some(list) = buyer.price_list() {
                 for price in catalog.list_prices(tenant, query.for_price_list(list)).await? {
                     prices.insert(price.variant_id, price);
                 }
@@ -208,7 +209,15 @@ impl OrderService {
                     && place.units.as_ref().is_none_or(|units| units.contains(&info.org_id))
             });
             let public = everyone.get(id).copied();
-            let price = prices.get(id).copied().or(public);
+            let mut price = prices.get(id).copied().or(public);
+            // Giá của hạng hội viên là quyền lợi của một chương trình khuyến mại: giá trước khuyến mại là giá mọi người đang trả. Mọi hạn mức của luật đo từ đó.
+            if let (Some(own), Some(public)) = (&mut price, public.filter(|one| one.tax_included))
+                && own.price_list_id.is_some()
+                && buyer.has_reward_prices()
+            {
+                let usual = public.regular_minor.unwrap_or(public.amount_minor);
+                own.regular_minor = own.regular_minor.max(Some(usual.max(public.amount_minor)));
+            }
             let rules = conditions.get(id);
             let limit = rules.and_then(|rules| rules.max_per_order);
             let ordered = shown.and_then(|info| per_product.get(&info.product_id)).copied();

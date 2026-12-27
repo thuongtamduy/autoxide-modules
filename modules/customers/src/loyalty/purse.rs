@@ -166,9 +166,15 @@ impl Purse {
             for at in held {
                 let one = &mut self.held[at];
                 let value = one.slot.value_minor;
-                let pay = one.points.min(whole((total - paid).max(0), value));
-                spare |= pay < one.points;
-                paid += worth(pay, value);
+                let due = (total - paid).max(0);
+                let mut pay = one.points.min(whole(due, value));
+                if self.closed.contains(&one.slot.era) {
+                    // Đằng nào cũng mất: trả cả phần nợ chưa tới một điểm của ngăn này.
+                    pay += i64::from(pay < one.points && worth(pay, value) < due);
+                } else {
+                    spare |= pay < one.points;
+                }
+                paid += worth(pay, value).min(due);
                 one.points -= pay;
                 self.lost.converted -= pay;
             }
@@ -419,6 +425,19 @@ mod tests {
         // Điểm về lần tham gia đã hết: không về.
         let late = vec![close(1), moves(2, ADA, far(2, 100), 80), moves(3, ADA, far(1, 100), 5)];
         assert_eq!(balance(late), 80);
+    }
+
+    /// Điểm về một lần tham gia đã hết đằng nào cũng mất, nên nó trả nợ trước, kể cả khi món nợ chưa tới một điểm của nó.
+    #[test]
+    fn diem_lon_ve_lan_da_het_van_tra_no() {
+        let close = event(1, ADA, What::Close(Uuid::from_u128(1)));
+        let events =
+            vec![moves(0, ADA, far(1, 100), -99), close.clone(), moves(2, ADA, far(1, 10_000), 1)];
+        assert_eq!(replay(events, day(2026, 8, 25)).held, []);
+        // Trả được một phần thì phần còn lại vẫn là nợ, không thành nợ lẻ.
+        let events =
+            vec![moves(0, ADA, far(1, 100), -250), close, moves(2, ADA, far(1, 10_000), 1)];
+        assert_eq!(balance(events), -150);
     }
 
     /// Bên có điểm còn nhớ 890 đ nợ lẻ, bên kia nợ 2 điểm cùng ngăn: gộp là 2.890 đ, nợ nào vào hồ sơ nào trước cũng vậy.

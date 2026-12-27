@@ -7,6 +7,7 @@ use autoxide_kernel::currency::Currency;
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use catalog::api::{ListPrice, PriceQuery, VariantInfo};
+use customers::api::Customer;
 use modules_common::scope;
 use orders::api::Typist;
 use uuid::Uuid;
@@ -114,7 +115,7 @@ impl PromotionService {
         tenant: &TenantContext,
         org: Uuid,
         currency: Currency,
-        price_list: Option<Uuid>,
+        buyer: Option<&Customer>,
         wanted: &[(Uuid, i64)],
     ) -> Result<Vec<(VariantInfo, ListPrice, Line)>, Error> {
         let ids: Vec<Uuid> = wanted.iter().map(|(id, _)| *id).collect();
@@ -127,9 +128,20 @@ impl PromotionService {
             groups.entry(at).or_default().push(info.id);
         }
         let mut prices: HashMap<Uuid, ListPrice> = HashMap::new();
+        // Giá của hạng hội viên là quyền lợi của một chương trình khuyến mại: hạn mức đo từ giá mọi người đang trả, như `orders`.
+        let mut usual: HashMap<Uuid, i64> = HashMap::new();
+        let rewarded = buyer.is_some_and(|buyer| buyer.reward_price_list_id().is_some());
         for (at, ids) in &groups {
             let mut query = PriceQuery::new(OrgId::from_uuid(*at), currency, ids);
-            if let Some(list) = price_list {
+            if rewarded {
+                let found = self.catalog.list_prices(tenant, query).await?;
+                let found = found.into_iter().filter(|price| price.tax_included);
+                usual.extend(found.map(|price| {
+                    let usual = price.regular_minor.unwrap_or(price.amount_minor);
+                    (price.variant_id, usual.max(price.amount_minor))
+                }));
+            }
+            if let Some(list) = buyer.and_then(Customer::price_list_id) {
                 query = query.for_price_list(list);
             }
             let found = self.catalog.list_prices(tenant, query).await?;
@@ -141,7 +153,9 @@ impl PromotionService {
             if !price.tax_included {
                 continue;
             }
-            let before = price.regular_minor.map(|before| times(currency, before, *quantity));
+            let usual = usual.get(id).copied().filter(|_| price.price_list_id.is_some());
+            let before = price.regular_minor.max(usual);
+            let before = before.map(|before| times(currency, before, *quantity));
             let line = Line {
                 variant_id: *id,
                 product_id: info.product_id,
@@ -173,7 +187,7 @@ impl PromotionService {
         let typist = Typist::of(principal);
         let guesser = typist.guesser(None);
         let currency = self.catalog.currency(tenant).await?;
-        let (mut buyer, mut price_list) = (Buyer::default(), None);
+        let (mut buyer, mut customer) = (Buyer::default(), None);
         if let Some(id) = input.customer_id {
             let known = self.customers.customers(tenant, &[id]).await?.remove(&id);
             let known = known.ok_or_else(no_customer)?;
@@ -183,11 +197,12 @@ impl PromotionService {
             {
                 return Err(no_customer());
             }
-            price_list = known.group.as_ref().and_then(|group| group.price_list_id);
             buyer.customer_id = Some(known.id);
+            customer = Some(known);
         }
         buyer.first_order = input.first_order;
-        let priced = self.priced(tenant, input.org_id, currency, price_list, &input.lines).await?;
+        let customer = customer.as_ref();
+        let priced = self.priced(tenant, input.org_id, currency, customer, &input.lines).await?;
         let lines: Vec<Line> = priced.into_iter().map(|(_, _, line)| line).collect();
         let (org, codes) = (input.org_id, &input.codes);
         let mut limited = self.guesses.enter(tenant, guesser, codes).await?.is_some();

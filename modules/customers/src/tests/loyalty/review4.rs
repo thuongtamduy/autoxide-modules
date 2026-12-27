@@ -94,6 +94,10 @@ async fn owes_after(test: &TestDatabase, orders: i64) {
     club.audit().await;
     let seen = club.seen(ada).await;
     assert_eq!((&seen["points"], &seen["worth_minor"]), (&json!(11), &json!(110_000)), "{orders}");
+    // Khoản đó có trong bản xuất dữ liệu của họ.
+    let data = crate::loyalty::people::whole(&club.here, ada, false).await.unwrap();
+    let small = json!([{"amount_minor": 9_000, "currency": "VND"}]);
+    assert_eq!((&data["owed_below_a_point"], &data["points"]), (&small, &json!(11)));
     // 9.000 đ lẻ không khoá điểm, không ăn vào điểm mới; món nợ sau mới tính tới nó.
     club.gives(ada, 5).await;
     let order = club.places(ada, &[goods(400_000)], 16).await.unwrap();
