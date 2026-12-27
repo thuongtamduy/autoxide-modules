@@ -3,6 +3,7 @@
 //!
 //! Không báo nhân viên việc gì: mọi việc của chương trình tự chạy, không có gì chờ người xử lý.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use autoxide_kernel::db::Queries as _;
@@ -10,12 +11,13 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler, Subscription};
 use autoxide_kernel::module::StartContext;
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::{Date, Duration, Timestamp};
 use autoxide_notifications::api::{
     Category, Channel, Notification, NotificationKind, NotificationTemplate, Notifier, Recipient,
 };
 use uuid::Uuid;
 
-use super::entity::Bucket;
+use super::entity::{Bucket, Fact, fact};
 use super::program::rules_on;
 use crate::entity::Customer;
 use crate::law::today;
@@ -97,7 +99,7 @@ impl Notices {
         }
     }
 
-    /// Báo ai có điểm hết hạn trong [`NOTICE_DAYS`] ngày tới. Mỗi ngăn điểm một lần: khoá của tin là khách và ngày hết hạn.
+    /// Báo ai có điểm hết hạn trong [`NOTICE_DAYS`] ngày tới, và ai vừa có điểm quay về với hạn gần hơn thế. Mỗi ngày hết hạn một tin: khoá của tin là khách và ngày đó.
     pub(crate) async fn expiring_soon(&self, tenant: &TenantContext) -> Result<(), Error> {
         if self.0.is_none() {
             return Ok(());
@@ -105,43 +107,71 @@ impl Notices {
         let today = today();
         let last = today.checked_add_days(NOTICE_DAYS).unwrap_or(today);
         let first = last.checked_sub_days(CATCH_UP_DAYS).unwrap_or(today);
-        let mut after = Uuid::nil();
+        let since = Timestamp::now() - Duration::from_days(CATCH_UP_DAYS);
         let mut failed = None;
-        loop {
-            let read = tenant.db().read_latest();
-            let find = read.find::<Bucket>().filter(Bucket::POINTS.gt(0));
-            let find = find.filter(Bucket::EXPIRES_ON.gte(first));
-            let find = find.filter(Bucket::EXPIRES_ON.lte(last));
-            let find = find.filter(Bucket::CUSTOMER_ID.gt(after));
-            let ids = find.select((Bucket::CUSTOMER_ID,)).group_by(Bucket::CUSTOMER_ID);
-            let ids = ids.order_asc(Bucket::CUSTOMER_ID).limit(BATCH).all().await?;
-            let Some((next,)) = ids.last() else { break };
-            after = *next;
-            let ids: Vec<Uuid> = ids.into_iter().map(|(id,)| id).collect();
-            let find = read.find::<Customer>().filter(Customer::ID.is_in(ids.iter().copied()));
-            let find = find.filter(Customer::USER_ID.is_not_null());
-            for (id, user) in find.select((Customer::ID, Customer::USER_ID)).all().await? {
-                let find = read.find::<Bucket>().filter(Bucket::CUSTOMER_ID.eq(id));
-                let find = find.filter(Bucket::EXPIRES_ON.gte(first));
-                let find = find.filter(Bucket::EXPIRES_ON.lte(last)).order_asc(Bucket::EXPIRES_ON);
-                let buckets = find.all().await?;
-                let (Some(user), Some(soonest)) = (user, buckets.first()) else { continue };
-                let day = soonest.expires_on;
-                let same = buckets.iter().filter(|one| one.expires_on == day);
-                let points: i64 = same.map(|one| one.points.max(0)).sum();
-                if points == 0 {
-                    continue;
-                }
-                let params = serde_json::json!({"points": points, "day": day.format("%d/%m/%Y")});
-                let key = format!("points-expiring:{id}:{}", day.format("%Y-%m-%d"));
+        for returned in [false, true] {
+            let from = if returned { today } else { first };
+            let mut after = Uuid::nil();
+            loop {
+                let read = tenant.db().read_latest();
+                let ids = if returned {
+                    let find = read.find::<Fact>().filter(Fact::KIND.eq(fact::BACK.to_owned()));
+                    let find = find.filter(Fact::HAPPENED_AT.gte(since));
+                    let find = find.filter(Fact::EXPIRES_ON.gte(from));
+                    let find = find.filter(Fact::EXPIRES_ON.lt(first));
+                    let find = find.filter(Fact::CUSTOMER_ID.gt(after));
+                    let find = find.select((Fact::CUSTOMER_ID,)).group_by(Fact::CUSTOMER_ID);
+                    find.order_asc(Fact::CUSTOMER_ID).limit(BATCH).all().await?
+                } else {
+                    let find = read.find::<Bucket>().filter(Bucket::POINTS.gt(0));
+                    let find = find.filter(Bucket::EXPIRES_ON.gte(from));
+                    let find = find.filter(Bucket::EXPIRES_ON.lte(last));
+                    let find = find.filter(Bucket::CUSTOMER_ID.gt(after));
+                    let find = find.select((Bucket::CUSTOMER_ID,)).group_by(Bucket::CUSTOMER_ID);
+                    find.order_asc(Bucket::CUSTOMER_ID).limit(BATCH).all().await?
+                };
+                let Some((next,)) = ids.last() else { break };
+                after = *next;
+                let ids = ids.into_iter().map(|(id,)| id).collect();
                 // Một người không gửi được thì những người sau vẫn được báo.
-                if let Err(error) = self.tell(tenant, user, POINTS_EXPIRING, params, &key).await {
-                    tracing::warn!(code = error.code(), "a member was not told about points");
+                if let Err(error) = self.tell_expiring(tenant, ids, (from, last)).await? {
                     failed.get_or_insert(error);
                 }
             }
         }
         failed.map_or(Ok(()), Err)
+    }
+
+    /// Báo cho các khách `ids` điểm hết hạn từ ngày `from` tới `last`. Lỗi bên trong: có người chưa được báo.
+    async fn tell_expiring(
+        &self,
+        tenant: &TenantContext,
+        ids: Vec<Uuid>,
+        (from, last): (Date, Date),
+    ) -> Result<Result<(), Error>, Error> {
+        let read = tenant.db().read_latest();
+        let find = read.find::<Customer>().filter(Customer::ID.is_in(ids));
+        let find = find.filter(Customer::USER_ID.is_not_null());
+        let mut told = Ok(());
+        for (id, user) in find.select((Customer::ID, Customer::USER_ID)).all().await? {
+            let Some(user) = user else { continue };
+            let find = read.find::<Bucket>().filter(Bucket::CUSTOMER_ID.eq(id));
+            let find = find.filter(Bucket::POINTS.gt(0)).filter(Bucket::EXPIRES_ON.gte(from));
+            let buckets = find.filter(Bucket::EXPIRES_ON.lte(last)).all().await?;
+            let mut days: BTreeMap<Date, i64> = BTreeMap::new();
+            for one in buckets {
+                *days.entry(one.expires_on).or_default() += one.points;
+            }
+            for (day, points) in days {
+                let params = serde_json::json!({"points": points, "day": day.format("%d/%m/%Y")});
+                let key = format!("points-expiring:{id}:{}", day.format("%Y-%m-%d"));
+                if let Err(error) = self.tell(tenant, user, POINTS_EXPIRING, params, &key).await {
+                    tracing::warn!(code = error.code(), "a member was not told about points");
+                    told = Err(error);
+                }
+            }
+        }
+        Ok(told)
     }
 }
 

@@ -127,7 +127,7 @@ pub(crate) struct Bucket {
     /// Ngày cuối còn dùng được; [`never`] là không hết hạn (khoá chính không nhận `NULL`).
     pub expires_on: Date,
     pub points: i64,
-    /// Nợ được trả bằng điểm nhỏ hơn: phần tiền đã trả mà chưa đủ một điểm của ngăn này.
+    /// Nợ được trả bằng điểm nhỏ hơn: phần tiền đã trả mà chưa đủ một điểm của ngăn này. Ngăn không có điểm mà số này khác 0: phần nợ lẻ được nhớ (`purse.rs`).
     pub credit_minor: i64,
 }
 
@@ -193,7 +193,9 @@ pub(crate) struct PointsOrder {
     pub earned: i64,
     /// Lúc điểm của đơn vào sổ lần đầu; đơn đổi sau đó thì sổ được tính lại như thể điểm vẫn vào lúc này.
     pub earned_at: Option<Timestamp>,
-    /// Ngày đơn được tính lần đầu: kỳ xét hạng và hạn điểm theo ngày này.
+    /// Ngày của lúc đó, như lệnh đã nghĩ: hạn điểm tính từ ngày này ([`Fact::on_day`]).
+    pub earned_on: Option<Date>,
+    /// Ngày đơn được tính lần đầu: kỳ xét hạng theo ngày này.
     pub counted_on: Option<Date>,
     /// Ngăn mà điểm của đơn nằm.
     pub expires_on: Option<Date>,
@@ -230,6 +232,8 @@ pub(crate) struct Fact {
     /// [`fact`].
     pub kind: String,
     pub happened_at: Timestamp,
+    /// Ngày đã dùng để bỏ điểm quá hạn lúc ghi; tính lại cũng dùng đúng ngày này (`purse::Event`).
+    pub on_day: Date,
     pub order_id: Option<Uuid>,
     pub parent: Option<Uuid>,
     pub to_line: Option<Uuid>,

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
-use crate::law::day_of;
+use super::entity::never;
 
 /// Ngăn điểm: lần tham gia, giá trị một điểm, tiền tệ, ngày cuối còn dùng được.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +27,7 @@ pub(crate) struct Held {
     pub slot: Slot,
     /// Âm: nợ.
     pub points: i64,
-    /// Nợ được trả bằng điểm nhỏ hơn: phần tiền đã trả mà chưa đủ một điểm của ngăn này.
+    /// Nợ được trả bằng điểm nhỏ hơn: phần tiền đã trả mà chưa đủ một điểm của ngăn này. Ngăn không có điểm nào mà số này âm: nợ lẻ, không đáng một điểm ([`Purse::settle`]).
     pub credit_minor: i64,
 }
 
@@ -56,6 +56,11 @@ fn whole(money: i128, value: i64) -> i64 {
     i64::try_from(money / worth(1, value)).unwrap_or(i64::MAX)
 }
 
+/// Số tiền lẻ, luôn nhỏ hơn giá trị của vài điểm.
+fn small(money: i128) -> i64 {
+    i64::try_from(money).unwrap_or(0)
+}
+
 impl Purse {
     pub(crate) fn balance(&self) -> i64 {
         self.held.iter().map(|one| one.points).sum()
@@ -68,9 +73,22 @@ impl Purse {
     }
 
     fn put(&mut self, slot: &Slot, points: i64) {
-        match self.held.iter_mut().find(|one| one.slot == *slot) {
-            Some(one) => one.points += points,
-            None => self.held.push(Held { slot: slot.clone(), points, credit_minor: 0 }),
+        // Lấy điểm khỏi ngăn đang có điểm là tiêu, không phải nợ.
+        let spends = points < 0;
+        self.gather(Held { slot: slot.clone(), points, credit_minor: 0 }, spends);
+    }
+
+    /// Điểm và nợ cùng ngăn thì đứng riêng, chờ [`Self::settle`] bù: mọi lần trả nợ đi chung một đường, để nợ lẻ không bị quên. `spends`: trừ thẳng vào điểm đang có.
+    fn gather(&mut self, one: Held, spends: bool) {
+        let apart = |own: &Held| {
+            own.points < 0 && one.points > 0 || !spends && own.points > 0 && one.points < 0
+        };
+        match self.held.iter_mut().find(|own| own.slot == one.slot && !apart(own)) {
+            Some(own) => {
+                own.points += one.points;
+                own.credit_minor += one.credit_minor;
+            }
+            None => self.held.push(one),
         }
     }
 
@@ -91,13 +109,7 @@ impl Purse {
     /// Nhận cả túi `other` (gộp hai hồ sơ).
     fn absorb(&mut self, other: Purse) {
         for one in other.held {
-            match self.held.iter_mut().find(|own| own.slot == one.slot) {
-                Some(own) => {
-                    own.points += one.points;
-                    own.credit_minor += one.credit_minor;
-                }
-                None => self.held.push(one),
-            }
+            self.gather(one, false);
         }
         self.closed.extend(other.closed);
         self.lost.expired += other.lost.expired;
@@ -106,8 +118,11 @@ impl Purse {
         self.settle();
     }
 
-    /// Lấy điểm đang có bù vào nợ, từng tiền tệ, tính theo TIỀN: mọi món nợ gộp lại, nên nhiều món nhỏ không khoá được số điểm lớn. Bù xong mà còn điểm thì phần nợ lẻ, không đáng một điểm, bỏ cho
-    /// khách. Vì vậy nợ và điểm cùng tiền tệ không bao giờ cùng tồn tại. Sau đó điểm nằm ở lần tham gia đã hết thì mất.
+    /// Lấy điểm đang có bù vào nợ, từng tiền tệ, tính theo TIỀN: mọi món nợ gộp lại, nên nhiều món nhỏ không khoá được số điểm lớn. Vì vậy nợ và điểm cùng tiền tệ không bao giờ cùng tồn tại.
+    /// Sau đó điểm nằm ở lần tham gia đã hết thì mất.
+    ///
+    /// Bù xong mà còn điểm thì phần nợ lẻ, không đáng một điểm, được nhớ ở một ngăn riêng không có điểm: nó không khoá điểm, không ăn vào điểm có sau, chỉ cộng vào món nợ SAU. Bỏ luôn thì ai chia một món nợ lớn thành
+    /// nhiều món dưới một điểm sẽ khỏi trả đồng nào.
     fn settle(&mut self) {
         let currencies: BTreeSet<String> =
             self.held.iter().map(|one| one.slot.currency.clone()).collect();
@@ -123,51 +138,74 @@ impl Purse {
     }
 
     fn settle_currency(&mut self, currency: &str) {
-        let of = |wanted: fn(i64) -> bool| -> Vec<usize> {
-            let own = self.held.iter().enumerate();
+        let of = |held: &[Held], wanted: fn(i64) -> bool| -> Vec<usize> {
+            let own = held.iter().enumerate();
             let own = own.filter(|(_, one)| one.slot.currency == currency && wanted(one.points));
             own.map(|(at, _)| at).collect()
         };
-        let (mut debts, mut held) = (of(|points| points < 0), of(|points| points > 0));
-        if debts.is_empty() || held.is_empty() {
-            return;
+        // Phần lẻ còn lại của những lần bù trước; âm: khách đã trả dư chừng đó.
+        let mut rest = 0_i128;
+        for at in of(&self.held, |points| points >= 0) {
+            rest -= i128::from(std::mem::take(&mut self.held[at].credit_minor));
         }
-        let order = |at: &usize| {
-            let slot = &self.held[*at].slot;
-            (slot.expires_on, slot.value_minor, slot.era)
-        };
-        debts.sort_by_key(order);
-        // Điểm của lần tham gia trước đằng nào cũng mất nên trả nợ trước; rồi tới điểm sắp hết hạn.
-        held.sort_by_key(|at| (!self.closed.contains(&self.held[*at].slot.era), order(at)));
-        let owed =
-            |one: &Held| worth(-one.points, one.slot.value_minor) - i128::from(one.credit_minor);
-        let total: i128 = debts.iter().map(|at| owed(&self.held[*at])).sum();
-        let (mut paid, mut spare) = (0_i128, false);
-        for at in held {
-            let one = &mut self.held[at];
-            let pay = one.points.min(whole(total - paid, one.slot.value_minor));
-            spare |= pay < one.points;
-            paid += worth(pay, one.slot.value_minor);
-            one.points -= pay;
-            self.lost.converted -= pay;
+        let mut debts = of(&self.held, |points| points < 0);
+        if !debts.is_empty() {
+            let order = |at: &usize| {
+                let slot = &self.held[*at].slot;
+                (slot.expires_on, slot.value_minor, slot.era)
+            };
+            debts.sort_by_key(order);
+            let mut held = of(&self.held, |points| points > 0);
+            // Điểm của lần tham gia trước đằng nào cũng mất nên trả nợ trước; rồi tới điểm sắp hết hạn.
+            held.sort_by_key(|at| (!self.closed.contains(&self.held[*at].slot.era), order(at)));
+            let owed = |one: &Held| {
+                worth(-one.points, one.slot.value_minor) - i128::from(one.credit_minor)
+            };
+            let total = rest + debts.iter().map(|at| owed(&self.held[*at])).sum::<i128>();
+            let (mut paid, mut spare) = (0_i128, false);
+            for at in held {
+                let one = &mut self.held[at];
+                let value = one.slot.value_minor;
+                let pay = one.points.min(whole((total - paid).max(0), value));
+                spare |= pay < one.points;
+                paid += worth(pay, value);
+                one.points -= pay;
+                self.lost.converted -= pay;
+            }
+            let left = total - paid;
+            // Khách còn điểm, hay đã trả đủ: hết nợ, chỉ nhớ phần lẻ.
+            let clear = spare || left <= 0;
+            let mut money = paid + (-rest).max(0);
+            for at in debts {
+                let one = &mut self.held[at];
+                let part = money.min(owed(one));
+                money -= part;
+                let had = part + i128::from(one.credit_minor);
+                let covered = whole(had, one.slot.value_minor).min(-one.points);
+                let covered = if clear { -one.points } else { covered };
+                let over = had - worth(covered, one.slot.value_minor);
+                one.points += covered;
+                // Còn nợ thì phần lẻ đã trả vẫn được nhớ.
+                one.credit_minor = if one.points < 0 { small(over) } else { 0 };
+                self.lost.converted += covered;
+            }
+            rest = if clear { left } else { rest.max(0) - money };
         }
-        for at in debts {
-            let part = paid.min(owed(&self.held[at]));
-            paid -= part;
-            let one = &mut self.held[at];
-            let money = part + i128::from(one.credit_minor);
-            let covered = whole(money, one.slot.value_minor);
-            let covered = if spare { -one.points } else { covered.min(-one.points) };
-            let rest = money - worth(covered, one.slot.value_minor);
-            // Còn nợ thì phần lẻ đã trả vẫn được nhớ.
-            one.points += covered;
-            one.credit_minor = if one.points < 0 { i64::try_from(rest).unwrap_or(0) } else { 0 };
-            self.lost.converted += covered;
+        if rest != 0 {
+            let slot = Slot {
+                era: Uuid::nil(),
+                value_minor: 0,
+                currency: currency.to_owned(),
+                expires_on: never(),
+            };
+            self.put(&slot, 0);
+            let own = self.held.iter_mut().filter(|one| one.slot == slot);
+            own.for_each(|one| one.credit_minor = -small(rest));
         }
     }
 
     fn tidy(&mut self) {
-        self.held.retain(|one| one.points != 0);
+        self.held.retain(|one| one.points != 0 || one.credit_minor != 0);
     }
 
     /// Các ngăn theo một thứ tự cố định, để so hai túi.
@@ -185,7 +223,10 @@ impl Purse {
 /// Một việc đã xảy ra với túi điểm của hồ sơ `line` (hồ sơ lúc đó: hồ sơ gộp vào hồ sơ khác thì việc cũ vẫn mang tên cũ).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Event {
+    /// Chỉ để xếp thứ tự.
     pub at: Timestamp,
+    /// Ngày đã dùng để bỏ điểm quá hạn khi việc này xảy ra. Không suy từ `at`: lệnh có thể lấy ngày rồi chờ khoá qua nửa đêm, và `at` bị đẩy lên khi đồng hồ hai máy chủ lệch nhau.
+    pub day: Date,
     pub line: Uuid,
     pub what: What,
 }
@@ -205,12 +246,11 @@ pub(crate) fn replay(mut events: Vec<Event>, today: Date) -> Purse {
     events.sort_by_key(|event| event.at);
     let mut purses: BTreeMap<Uuid, Purse> = BTreeMap::new();
     let mut joined: BTreeMap<Uuid, Uuid> = BTreeMap::new();
-    for Event { at, line, what } in events {
+    for Event { day, line, what, .. } in events {
         let mut root = line;
         while let Some(next) = joined.get(&root) {
             root = *next;
         }
-        let day = day_of(at);
         let purse = purses.entry(root).or_default();
         purse.expire(day);
         match what {
@@ -260,8 +300,12 @@ mod tests {
         Slot { era: Uuid::from_u128(era), value_minor: value, currency: "VND".into(), expires_on }
     }
 
+    fn event(hours: i64, line: Uuid, what: What) -> Event {
+        Event { at: at(hours), day: crate::law::day_of(at(hours)), line, what }
+    }
+
     fn moves(hours: i64, line: Uuid, slot: Slot, points: i64) -> Event {
-        Event { at: at(hours), line, what: What::Move(vec![(slot, points)]) }
+        event(hours, line, What::Move(vec![(slot, points)]))
     }
 
     fn balance(events: Vec<Event>) -> i64 {
@@ -276,7 +320,7 @@ mod tests {
 
     #[test]
     fn no_bu_theo_tien_phan_le_cua_khach() {
-        // Nợ 99 điểm × 10 đ và 9 điểm × 100 đ = 1.890 đ; có 5 điểm × 1.000 đ: lấy 1, bỏ 890 đ.
+        // Nợ 99 điểm × 10 đ và 9 điểm × 100 đ = 1.890 đ; có 5 điểm × 1.000 đ: lấy 1, nhớ 890 đ.
         let events = vec![
             moves(0, ADA, far(1, 10), -99),
             moves(1, ADA, far(1, 100), -9),
@@ -302,6 +346,61 @@ mod tests {
     }
 
     #[test]
+    fn no_le_khong_khoa_diem_nhung_cong_vao_no_sau() {
+        let have = [moves(0, ADA, far(1, 1_000), 5)];
+        let owe = |hour: i64| moves(hour, ADA, far(1, 100), -4);
+        let after = |owed: i64| {
+            let events = have.iter().cloned().chain((1..=owed).map(owe)).collect();
+            replay(events, day(2026, 8, 25))
+        };
+        // 400 đ, 800 đ, rồi 1.200 đ: tới lần thứ ba mới đủ một điểm.
+        assert_eq!([1, 2, 3, 5].map(|owed| after(owed).balance()), [5, 5, 4, 3]);
+        // Hết điểm rồi mà chỉ còn nợ lẻ thì không phải là đang nợ, và điểm có sau nguyên vẹn.
+        let mut purse = after(2);
+        purse.add(&far(1, 1_000), -5);
+        assert_eq!((purse.balance(), purse.held.len()), (0, 1));
+        purse.add(&far(1, 10), 60);
+        assert_eq!(purse.balance(), 60);
+        // Nợ 100 đ nữa là 900 đ: 60 điểm × 10 đ trả hết 600 đ, còn nợ thì vẫn là nợ.
+        purse.add(&far(1, 100), -1);
+        assert_eq!(purse.balance(), 0);
+        purse.add(&far(1, 100), -4);
+        purse.add(&far(1, 100), 6);
+        assert_eq!((purse.balance(), purse.held.len()), (0, 1));
+        purse.add(&far(1, 100), 6);
+        assert_eq!(purse.balance(), 6);
+    }
+
+    /// Tiền không tự sinh, không tự mất: điểm vào trừ điểm ra (tính theo tiền) luôn bằng điểm còn, trừ nợ, trừ nợ lẻ.
+    #[test]
+    fn tien_luon_can() {
+        let mut seed = 7_u64;
+        let mut next = |below: i64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963);
+            i64::try_from(seed >> 33).unwrap() % below
+        };
+        for _ in 0..3_000 {
+            let (mut purse, mut money) = (Purse::default(), 0_i128);
+            for _ in 0..30 {
+                let value = [1, 7, 10, 100, 1_000, 10_000][usize::try_from(next(6)).unwrap()];
+                let points = next(41) - 20;
+                money += worth(points, value);
+                purse.add(&far(1, value), points);
+                let kept = |one: &Held| {
+                    worth(one.points, one.slot.value_minor) + i128::from(one.credit_minor)
+                };
+                assert_eq!(purse.held.iter().map(kept).sum::<i128>(), money);
+                let some = purse.held.iter().any(|one| one.points > 0);
+                assert!(!some || purse.held.iter().all(|one| one.points >= 0));
+                // Nợ lẻ không bao giờ tới một điểm lớn nhất.
+                let rest = purse.held.iter().filter(|one| one.points == 0);
+                assert!(rest.map(|one| -one.credit_minor).sum::<i64>() < 10_000);
+                assert!(purse.held.iter().filter(|one| one.points == 0).count() <= 1);
+            }
+        }
+    }
+
+    #[test]
     fn het_han_dung_ngay_va_no_khong_co_han() {
         let soon = slot(1, 100, day(2026, 8, 22));
         let events = |points: i64| vec![moves(0, ADA, soon.clone(), points)];
@@ -313,8 +412,7 @@ mod tests {
 
     #[test]
     fn roi_thi_mat_diem_con_no() {
-        let close =
-            |hours: i64| Event { at: at(hours), line: ADA, what: What::Close(Uuid::from_u128(1)) };
+        let close = |hours: i64| event(hours, ADA, What::Close(Uuid::from_u128(1)));
         assert_eq!(balance(vec![moves(0, ADA, far(1, 100), 50), close(1)]), 0);
         let debt = vec![moves(0, ADA, far(1, 100), -50), close(1), moves(2, ADA, far(2, 100), 80)];
         assert_eq!(balance(debt), 30);
@@ -323,11 +421,35 @@ mod tests {
         assert_eq!(balance(late), 80);
     }
 
+    /// Bên có điểm còn nhớ 890 đ nợ lẻ, bên kia nợ 2 điểm cùng ngăn: gộp là 2.890 đ, nợ nào vào hồ sơ nào trước cũng vậy.
+    #[test]
+    fn gop_ho_so_mang_ca_no_le() {
+        let rich = |who| {
+            vec![
+                moves(0, who, far(1, 10), -89),
+                moves(1, who, far(1, 1_000), 1),
+                moves(2, who, far(1, 1_000), 4),
+            ]
+        };
+        let join = |from, to| event(72, from, What::Join(to));
+        for (from, to) in [(ADA, BOB), (BOB, ADA)] {
+            let owes = moves(3, BOB, far(1, 1_000), -2);
+            let events = [rich(ADA), vec![owes, join(from, to)]].concat();
+            let purse = replay(events, day(2026, 8, 25));
+            let rest: i64 = purse.held.iter().map(|one| one.credit_minor).sum();
+            assert_eq!((purse.balance(), rest), (3, -890), "{purse:?}");
+            // 110 đ nợ nữa là tròn một điểm.
+            let mut purse = purse;
+            purse.add(&far(1, 10), -11);
+            assert_eq!((purse.balance(), purse.held.len()), (2, 1));
+        }
+    }
+
     /// Trước khi gộp, điểm của người này không bù nợ của người kia.
     #[test]
     fn gop_ho_so_tu_luc_gop() {
         let soon = slot(1, 100, day(2026, 8, 21));
-        let join = Event { at: at(72), line: BOB, what: What::Join(ADA) };
+        let join = event(72, BOB, What::Join(ADA));
         let events = vec![moves(0, ADA, soon, 50), moves(0, BOB, far(2, 100), -50), join];
         assert_eq!(balance(events.clone()), -50);
         let after = [events, vec![moves(80, BOB, far(1, 100), 70)]].concat();

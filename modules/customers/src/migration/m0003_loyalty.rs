@@ -239,6 +239,7 @@ fn orders(plan: &mut Plan) {
             .column(schema::big_integer("counted_minor"))
             .column(schema::big_integer("earned"))
             .column(schema::timestamp_with_time_zone_null("earned_at"))
+            .column(schema::date_null("earned_on"))
             .column(schema::date_null("counted_on"))
             .column(schema::date_null("expires_on"))
             .column(schema::timestamp_with_time_zone_null("seen_version"))
@@ -264,6 +265,7 @@ fn orders(plan: &mut Plan) {
             .column(schema::uuid("line"))
             .column(schema::string_len("kind", 16))
             .column(schema::timestamp_with_time_zone("happened_at"))
+            .column(schema::date("on_day"))
             .column(schema::uuid_null("order_id"))
             .column(schema::uuid_null("parent"))
             .column(schema::uuid_null("to_line"))
@@ -282,6 +284,11 @@ fn orders(plan: &mut Plan) {
     plan.create_index(
         Index::new("customers_points_fact_customer_idx")
             .on("customers_points_fact", ["tenant_id", "customer_id", "id"]),
+    );
+    // Điểm vừa quay về mấy hôm nay, để báo hạn của chúng.
+    plan.create_index(
+        Index::new("customers_points_fact_recent_idx")
+            .on("customers_points_fact", ["tenant_id", "kind", "happened_at"]),
     );
     plan.create_table(
         Table::new("customers_points_mark")

@@ -16,7 +16,7 @@ use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Duration, Timestamp};
 use uuid::Uuid;
 
-use super::book::{self, Book, GRACE_DAYS, Note};
+use super::book::{self, Book, Note};
 use super::entity::{Fact, Mark, PointsOrder, fact, kind, never, order_status};
 use super::plan::{self, Goods, month_end_after};
 use super::program::{Rules, rules_on};
@@ -139,6 +139,7 @@ fn new_row(
         counted_minor: 0,
         earned: 0,
         earned_at: None,
+        earned_on: None,
         counted_on: None,
         expires_on: None,
         seen_version: None,
@@ -160,7 +161,7 @@ struct Due {
 fn earn(book: &mut Book<'_>, row: &mut PointsOrder, earned: i64, today: Date, about: &Note) {
     if row.earned_at.is_some() {
         // Điểm đã vào sổ một lần: sổ tính lại với con số mới.
-        book.earn_again(earned - row.earned, about);
+        book.earn_again(earned - row.earned, row.expires_on, about);
         row.earned = earned;
         return;
     }
@@ -168,13 +169,12 @@ fn earn(book: &mut Book<'_>, row: &mut PointsOrder, earned: i64, today: Date, ab
     if earned == 0 || !book.lives(row.era) {
         return;
     }
-    let first = expiry(row.counted_on.unwrap_or(today), row.expiry_months);
-    // Tin tới rất muộn (hai khách thuê vừa gộp lại): điểm vừa nhận không được hết hạn ngay.
-    let soonest = today.checked_add_days(GRACE_DAYS).unwrap_or(today);
-    let expires_on = if first < today { soonest } else { first };
+    // Từ ngày điểm vào sổ, không phải ngày đơn hoàn tất: trả tiền muộn, hay tin tới rất muộn (hai khách thuê vừa gộp lại), thì vẫn đủ hạn đã công bố.
+    let expires_on = expiry(today, row.expiry_months);
     let (value_minor, currency) = (row.point_value_minor, row.currency.clone());
     let slot = Slot { era: row.era, value_minor, currency, expires_on };
     row.earned_at = Some(book.earn(&slot, earned, about));
+    row.earned_on = Some(today);
     (row.earned, row.expires_on) = (earned, Some(expires_on));
 }
 

@@ -7,9 +7,9 @@
 //! **Bên gọi khoá dòng khách trước** (thứ tự khoá của module): hai đơn tranh cùng số điểm vì vậy xếp hàng, và mọi con số đọc sau khi đã khoá.
 //!
 //! **Việc mới** (đặt đơn, tích lần đầu, nhân viên sửa, rời) làm thẳng trên túi. **Việc cũ đổi** (trả hàng, huỷ, đảo tiền, gộp hồ sơ) thì [`Book::close`] tính lại cả túi từ các việc rồi ghi phần chênh:
-//! số dư chỉ tuỳ vào dữ kiện, không tuỳ tin nào tới trước (`purse.rs`).
+//! số dư chỉ tuỳ vào dữ kiện, không tuỳ các lần ĐỔI đó tới theo thứ tự nào (`purse.rs`). Điểm vào sổ lúc nào thì mang lúc đó.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx, sum};
 use autoxide_kernel::error::Error;
@@ -21,7 +21,6 @@ use uuid::Uuid;
 use super::entity::{Bucket, Entry, Fact, Member, PointsOrder, fact, kind, never};
 use super::plan::{POINTS_MAX, Redeemed};
 use super::purse::{Event, Held, Lost, Purse, Slot, What, replay};
-use crate::law::day_of;
 use crate::text::next_version;
 
 /// Điểm trả lại khi đơn huỷ thì dùng được thêm nhiều nhất chừng này ngày tính từ lúc về, dù hạn cũ đã qua ([`Book::give_back`]).
@@ -124,6 +123,7 @@ impl<'a> Book<'a> {
             line: self.member.customer_id,
             kind: kind.to_owned(),
             happened_at: self.tick(),
+            on_day: self.today,
             order_id,
             parent: None,
             to_line: None,
@@ -216,10 +216,13 @@ impl<'a> Book<'a> {
         self.tick()
     }
 
-    /// Đơn đã được điểm mà nay đổi `change`. Bên gọi ghi số mới vào dòng của đơn trước khi đóng sổ.
-    pub(crate) fn earn_again(&mut self, change: i64, about: &Note) {
-        let kind = if change < 0 { kind::REVERSE } else { kind::EARN };
-        self.write(kind, change, None, about);
+    /// Đơn đã được điểm (hết hạn `expires_on`) mà nay đổi `change`. Bên gọi ghi số mới vào dòng của đơn trước khi đóng sổ.
+    pub(crate) fn earn_again(&mut self, change: i64, expires_on: Option<Date>, about: &Note) {
+        if change < 0 {
+            self.write(kind::REVERSE, change, None, about);
+        } else {
+            self.write(kind::EARN, change, expires_on, about);
+        }
         self.again |= change != 0;
     }
 
@@ -236,7 +239,8 @@ impl<'a> Book<'a> {
     ) -> Result<(), Error> {
         // Không tràn: tổng của cả đơn là `spent_minor`.
         let mut left = minor - spends.iter().map(|one| one.returned * one.value_minor).sum::<i64>();
-        let mut total = 0;
+        // Mỗi ngày hết hạn một dòng sổ, để người mua thấy phần nào phải dùng sớm.
+        let mut lines: BTreeMap<Date, i64> = BTreeMap::new();
         spends.sort_by_key(|one| std::cmp::Reverse((one.expires_on, one.value_minor)));
         for one in spends {
             let back = (left / one.value_minor.max(1)).min(one.points - one.returned);
@@ -244,22 +248,23 @@ impl<'a> Book<'a> {
                 continue;
             }
             left -= back * one.value_minor;
-            total += back;
             one.returned += back;
             let update = self.transaction.update::<Fact>().set(Fact::RETURNED, one.returned);
             update.filter(Fact::ID.eq(one.id)).exec().await?;
-            let spent_on = day_of(one.happened_at);
-            let had = one.expires_on.days_since(spent_on).clamp(0, GRACE_DAYS);
+            let had = one.expires_on.days_since(one.on_day).clamp(0, GRACE_DAYS);
             let held_until = self.today.checked_add_days(had).unwrap_or(one.expires_on);
             let expires_on = one.expires_on.max(held_until);
+            *lines.entry(expires_on).or_default() += back;
             let slot = Slot { expires_on, ..slot_of(one) };
             let mut fact = self.fact(fact::BACK, &slot, back, one.order_id);
             fact.parent = Some(one.id);
             fact.line = one.line;
             self.facts.push(fact);
         }
-        self.write(kind::REFUND, total, None, about);
-        self.again |= total > 0;
+        self.again |= !lines.is_empty();
+        for (expires_on, points) in lines {
+            self.write(kind::REFUND, points, Some(expires_on), about);
+        }
         Ok(())
     }
 
@@ -385,14 +390,16 @@ pub(crate) async fn events_of(transaction: &TenantTx, customer: Uuid) -> Result<
         find.all().await?.into_iter().partition(|one| one.kind == fact::BACK);
     let mut events = Vec::with_capacity(orders.len() + facts.len());
     for row in orders {
-        let (Some(at), Some(expires_on)) = (row.earned_at, row.expires_on) else { continue };
+        let (Some(at), Some(day)) = (row.earned_at, row.earned_on) else { continue };
+        let Some(expires_on) = row.expires_on else { continue };
         let slot = Slot {
             era: row.era,
             value_minor: row.point_value_minor,
             currency: row.currency,
             expires_on,
         };
-        events.push(Event { at, line: row.line, what: What::Move(vec![(slot, row.earned)]) });
+        let what = What::Move(vec![(slot, row.earned)]);
+        events.push(Event { at, day, line: row.line, what });
     }
     for one in facts {
         let what = match one.kind.as_str() {
@@ -409,7 +416,7 @@ pub(crate) async fn events_of(transaction: &TenantTx, customer: Uuid) -> Result<
                 What::Move(std::iter::once((slot_of(&one), -one.points)).chain(back).collect())
             }
         };
-        events.push(Event { at: one.happened_at, line: one.line, what });
+        events.push(Event { at: one.happened_at, day: one.on_day, line: one.line, what });
     }
     Ok(events)
 }

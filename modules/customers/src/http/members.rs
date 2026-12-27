@@ -186,7 +186,7 @@ pub(crate) struct PointsEntryResponse {
     /// Added; negative: taken. An old order that changes is worked out again from its first day, so `expire`, `forfeit` and `convert` can also give points back.
     points: i64,
     order_id: Option<Uuid>,
-    /// Last day the added points can be used; `null`: never lost, or points were taken.
+    /// Last day the added points can be used; `null`: they never expire, the line takes points, or it corrects what was lost before (`expire`, `forfeit`, `convert`).
     expires_on: Option<Date>,
     /// Of an adjustment: `correction`, `goodwill`, `compensation` or `other`.
     reason: Option<String>,

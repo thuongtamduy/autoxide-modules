@@ -16,6 +16,7 @@ mod random;
 mod review;
 mod review2;
 mod review3;
+mod review4;
 mod rights;
 mod tiers;
 
@@ -366,7 +367,9 @@ pub(super) async fn audit(tenant: &TenantContext) {
         assert_eq!(stored.sorted(), again.sorted(), "customer {id}");
     }
     let known: Vec<Uuid> = members.iter().map(|member| member.customer_id).collect();
-    assert!(buckets.iter().all(|one| one.points != 0 && known.contains(&one.customer_id)));
+    assert!(buckets.iter().all(|one| known.contains(&one.customer_id)));
+    let empty = |one: &&Bucket| one.points == 0 && one.credit_minor == 0;
+    assert_eq!(buckets.iter().find(empty), None);
     assert!(facts.iter().all(|one| known.contains(&one.customer_id)));
     assert!(entries.iter().all(|one| known.contains(&one.customer_id)));
     for order in &orders {
