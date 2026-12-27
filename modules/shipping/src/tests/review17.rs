@@ -181,15 +181,6 @@ async fn turn(app: &TestApp, tenant: &TenantContext, status: &str) {
     app.registry().invalidate(tenant.id());
 }
 
-fn cash_only() -> Value {
-    json!([{"id": "1", "code": "X1", "status": null, "at": "2026-12-20T08:00:00Z", "collected": 125_000}])
-}
-
-async fn fix(app: &TestApp, who: &str, parcel: &Value, code: &str) {
-    let uri = format!("/shipping/parcels/{}", id(parcel));
-    ok(app, who, "PATCH", &uri, Some(json!({"tracking_code": code}))).await;
-}
-
 /// Hai khách không họ hàng: `acme` (nhánh A, B) và `big`, dựng để gộp `acme` vào `big`.
 async fn two(test: &TestDatabase) -> (TestApp, TenantContext, TenantContext, Tree, Tree) {
     let app = builder(test)
@@ -216,12 +207,6 @@ fn next_code(app: &TestApp, code: &str) {
     app.api::<FakeCarrier>().unwrap().0.lock().unwrap().next_code = Some(code.to_owned());
 }
 
-async fn broken(tenant: &TenantContext, table: &str) {
-    let write = autoxide_testkit::all_tenants(tenant.database()).begin_write().await.unwrap();
-    let sql = format!("ALTER TABLE {table} RENAME TO gone");
-    write.sql(&sql).execute().await.unwrap();
-    write.commit().await.unwrap();
-}
 async fn read_only(app: &TestApp, tenant: &TenantContext, yes: bool) {
     let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
     let sql = write
@@ -602,7 +587,7 @@ async fn steps(world: &mut World, seed: u64, a: &Shop, b: &Shop) -> Result<(), S
                     world.sent.push(Told { name, said, cash, allowed, foreign: true });
                 }
             }
-            20 | 21 | 22 if world.north.is_some() && !world.asleep => {
+            20..=22 if world.north.is_some() && !world.asleep => {
                 let mode = ["ro", "maint", "broken"][dice.roll(3) as usize];
                 let mode = if world.mode.is_empty() { mode } else { "" };
                 world.set_mode(mode).await;
