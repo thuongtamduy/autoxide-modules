@@ -373,3 +373,24 @@ async fn giao_phan_chiec_da_chon_o_kho_hai() {
     .await
     .unwrap();
 }
+
+/// Đơn lớn nhất chọn được trong một lần: 5.000 chiếc, chọn rồi giao.
+#[tokio::test]
+async fn nam_nghin_chiec() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let house = warehouse(&app, "K", json!({})).await;
+        let phone = goods(&app, "MAY").await;
+        let codes: Vec<String> = (0..5000).map(|n| format!("SERIAL-{n:08}")).collect();
+        let codes: Vec<&str> = codes.iter().map(String::as_str).collect();
+        for some in codes.chunks(1000) {
+            post(&app, with_serials(receipt(&house, &phone, 1000), some)).await;
+        }
+        let held = hold(&app, "orders:1", &[of(&phone, 5000)]).await;
+        assert_eq!(pick(&app, held.id, &house, &phone, &codes).await, (200, String::new()));
+        assert_eq!(commit(&app).await, Ok(()));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

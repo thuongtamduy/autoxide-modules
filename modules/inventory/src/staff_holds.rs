@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::api::{Hold, HoldKey, HoldRequest, Piece, Quantity, ReturnRequest, Shortage};
 use crate::book::Who;
-use crate::entity::Reservation;
+use crate::entity::{Reservation, ReservationLine};
 use crate::errors::{hold_key_in_use, hold_not_found, not_enough};
 use crate::keys::{Key, REST, freed};
 use crate::permissions::{INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE};
@@ -173,6 +173,14 @@ impl InventoryService {
         principal.require_write_at_unlocked(&read, &INVENTORY_WRITE, target).await?;
         // Sau khi kiểm quyền ở nút đó: khoá chỉ có nghĩa trong nút.
         let key = Key::of_unit(org_id.as_uuid(), &input.key)?;
+        // Lệnh gọi lại ra lần giữ cũ, dù hàng vừa thôi bán ở đây.
+        if read.find::<Reservation>().filter(key.filter()).one().await?.is_none() {
+            let wanted = input.lines.iter().map(|line| line.variant_id);
+            self.goods(tenant, wanted)
+                .await?
+                .ensure_visible_at(self.catalog.as_ref(), tenant, principal, org_id.as_uuid())
+                .await?;
+        }
         let named = HoldKey::new(REST, &key.key);
         let mut request = HoldRequest::new(named, org_id, &input.lines);
         request.until = input.until;
@@ -273,6 +281,13 @@ impl InventoryService {
         // Giữ thêm hàng là bán thêm: nút bán đang khoá thì không, như lúc lập.
         let target = scope::target(row.org_id);
         principal.require_write_at_unlocked(&read, &INVENTORY_WRITE, target).await?;
+        // Món đơn đang giữ thì không xét lại: nó đã được hứa.
+        let find = read.find::<ReservationLine>().filter(ReservationLine::RESERVATION_ID.eq(id));
+        let kept = find.select((ReservationLine::VARIANT_ID,)).all().await?;
+        let new = input.lines.iter().map(|line| line.variant_id);
+        let new = new.filter(|id| !kept.iter().any(|(kept,)| kept == id));
+        let goods = self.goods(tenant, new).await?;
+        goods.ensure_visible_at(self.catalog.as_ref(), tenant, principal, row.org_id).await?;
         let named = HoldKey::new(REST, &key.key);
         let mut request = HoldRequest::new(named, OrgId::from_uuid(row.org_id), &input.lines);
         request.warehouse_id = input.warehouse_id;

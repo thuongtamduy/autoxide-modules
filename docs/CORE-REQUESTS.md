@@ -117,6 +117,15 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** `moderation` hỏi `public_files` ngay trước lúc gửi, nên ảnh vừa thôi công khai trong khoảng trễ của bản sao vẫn có thể đi.
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
+### Bước chờ duyệt tính cả lệnh tới qua MCP
+
+- **Cần gì:** một cách khai cho tool / endpoint đã có `requires_approval_for_agent` rằng mọi lệnh qua MCP (`Principal::via_mcp`) cũng phải chờ duyệt, dù bên gọi là phiên của người, tài khoản dịch vụ hay app; và để người gọi
+  qua MCP tạo được yêu cầu duyệt ngay từ tool, không phải đi vòng qua REST.
+- **Vì sao chung:** `modules_common::caller` đã coi lệnh qua MCP là của agent; module nào có lệnh cần người chốt cũng gặp; không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `inventory` (ngay: điều chỉnh, chốt kiểm kê, chênh lệch chuyển kho, giá vốn); `content`, `catalog` (ngay: gỡ ẩn, xoá chứng cứ).
+- **Tạm thời trong module:** chỗ không có bước duyệt thì từ chối mọi lệnh qua MCP; chỗ có thì theo core. Hướng dẫn vận hành: khoá của agent phải là loại agent.
+- **Ngày ghi / báo điều phối:** 27/12/2026
+
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.

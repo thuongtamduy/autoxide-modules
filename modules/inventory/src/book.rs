@@ -190,6 +190,50 @@ pub(crate) struct Book<'a> {
     entries: Vec<Entry>,
 }
 
+/// Xem [`Book::pick`]. Hàm rời để thử được trên bản chép của các lô.
+pub(crate) fn pick_to_sell(lots: &[Lot], today: Date, quantity: i64) -> (Vec<(Uuid, i64)>, i64) {
+    let sellable =
+        |lot: &Lot| if is_expired(lot.sell_until, today) { 0 } else { lot.on_hand - lot.reserved };
+    pick_from(lots, today, quantity, sellable)
+}
+
+/// Xem [`Book::pick_free`].
+pub(crate) fn pick_free(lots: &[Lot], today: Date, quantity: i64) -> (Vec<(Uuid, i64)>, i64) {
+    pick_from(lots, today, quantity, |lot| lot.on_hand - lot.reserved)
+}
+
+fn pick_from(
+    lots: &[Lot],
+    today: Date,
+    quantity: i64,
+    free: impl Fn(&Lot) -> i64,
+) -> (Vec<(Uuid, i64)>, i64) {
+    let mut lots: Vec<&Lot> =
+        lots.iter().filter(|lot| !is_expired(lot.expires_on, today)).collect();
+    // Lô không ghi hạn đi sau cùng.
+    lots.sort_by_key(|lot| (lot.expires_on.is_none(), lot.expires_on, lot.id));
+    let mut left = quantity;
+    let mut picked = Vec::new();
+    for lot in lots {
+        let part = free(lot).min(left);
+        if part > 0 {
+            picked.push((lot.id, part));
+            left -= part;
+        }
+    }
+    (picked, left)
+}
+
+/// Hàng còn nợ các đơn đã giữ THẬT mà lô của họ nay hết hạn hay bị mất: họ sẽ lấy từ những lô còn lại. [`Book::pick`] không thấy khoản này, vì nó xét từng lô.
+pub(crate) fn owed(lots: &[Lot], today: Date) -> i64 {
+    let firm = lots.iter().filter(|lot| !lot.promise);
+    let owed = firm.map(|lot| {
+        let usable = if is_expired(lot.expires_on, today) { 0 } else { lot.on_hand };
+        (lot.reserved - usable).max(0)
+    });
+    owed.sum()
+}
+
 impl<'a> Book<'a> {
     /// Khoá dòng tồn của mọi biến thể trong `variants` ở mọi kho trong `warehouses`.
     pub(crate) async fn open(
@@ -380,57 +424,29 @@ impl<'a> Book<'a> {
         Ok(id)
     }
 
+    /// Mọi lô của dòng tồn, kể cả chỗ của hàng đặt trước.
+    pub(crate) fn lots(&self, slot: Slot) -> &[Lot] {
+        self.shelves.get(&slot).map_or(&[], |shelf| shelf.lots.as_slice())
+    }
+
     /// Chọn lô để BÁN `quantity`, hạn gần nhất trước, chỉ lô còn đủ hạn và phần chưa giữ. Trả các phần chọn được và số còn thiếu.
     pub(crate) fn pick(&self, slot: Slot, quantity: i64) -> (Vec<(Uuid, i64)>, i64) {
-        let sellable = |lot: &Lot| {
-            if is_expired(lot.sell_until, self.today) { 0 } else { lot.on_hand - lot.reserved }
-        };
-        self.pick_from(slot, quantity, sellable)
+        pick_to_sell(self.lots(slot), self.today, quantity)
     }
 
     /// Như [`pick`](Self::pick), kể cả lô còn quá ít ngày để bán: xuất dùng, chuyển kho.
     pub(crate) fn pick_free(&self, slot: Slot, quantity: i64) -> (Vec<(Uuid, i64)>, i64) {
-        self.pick_from(slot, quantity, |lot| lot.on_hand - lot.reserved)
+        pick_free(self.lots(slot), self.today, quantity)
     }
 
-    /// Hàng còn nợ các đơn đã giữ THẬT mà lô của họ nay hết hạn hay bị mất: họ sẽ lấy từ những lô còn lại. [`pick`](Self::pick) không thấy khoản này, vì nó
-    /// xét từng lô.
+    /// Xem [`owed`].
     pub(crate) fn owed(&self, slot: Slot) -> i64 {
-        let Some(shelf) = self.shelves.get(&slot) else { return 0 };
-        let firm = shelf.lots.iter().filter(|lot| !lot.promise);
-        let owed = firm.map(|lot| {
-            let usable = if is_expired(lot.expires_on, self.today) { 0 } else { lot.on_hand };
-            (lot.reserved - usable).max(0)
-        });
-        owed.sum()
+        owed(self.lots(slot), self.today)
     }
 
     /// Như [`pick_free`](Self::pick_free) nhưng lấy cả phần đang giữ cho đơn (hàng hỏng, mất).
     pub(crate) fn pick_all(&self, slot: Slot, quantity: i64) -> (Vec<(Uuid, i64)>, i64) {
-        self.pick_from(slot, quantity, |lot| lot.on_hand)
-    }
-
-    fn pick_from(
-        &self,
-        slot: Slot,
-        quantity: i64,
-        free: impl Fn(&Lot) -> i64,
-    ) -> (Vec<(Uuid, i64)>, i64) {
-        let Some(shelf) = self.shelves.get(&slot) else { return (Vec::new(), quantity) };
-        let mut lots: Vec<&Lot> =
-            shelf.lots.iter().filter(|lot| !is_expired(lot.expires_on, self.today)).collect();
-        // Lô không ghi hạn đi sau cùng.
-        lots.sort_by_key(|lot| (lot.expires_on.is_none(), lot.expires_on, lot.id));
-        let mut left = quantity;
-        let mut picked = Vec::new();
-        for lot in lots {
-            let part = free(lot).min(left);
-            if part > 0 {
-                picked.push((lot.id, part));
-                left -= part;
-            }
-        }
-        (picked, left)
+        pick_from(self.lots(slot), self.today, quantity, |lot| lot.on_hand)
     }
 
     /// Đổi một lô và soạn dòng sổ của nó. `cost` là của hàng vào; hàng ra thì trả giá vốn nó mang theo.

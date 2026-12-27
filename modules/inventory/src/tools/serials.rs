@@ -58,6 +58,7 @@ pub(crate) struct ListSerialMovesInput {
 /// The pieces that go with an order.
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
+#[validate(max_items = 5000)]
 pub(crate) struct PickSerialsInput {
     /// Id of the hold.
     id: Uuid,

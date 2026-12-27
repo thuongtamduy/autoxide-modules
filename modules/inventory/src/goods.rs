@@ -113,6 +113,7 @@ impl Goods {
     /// Để chuyển sang kho khác: có sổ ở kho này không cho hàng quyền vào kho kia, trừ khi kho kia cũng đang có sổ của nó (`there`).
     pub(crate) fn bound_for(mut self, there: &HashMap<Uuid, Traits>) -> Self {
         self.here.retain(|id| there.contains_key(id));
+        self.left.retain(|id, _| there.contains_key(id));
         self
     }
 
@@ -158,15 +159,15 @@ impl Goods {
         self.get(id).is_some_and(|info| info.kind == BUNDLE)
     }
 
-    /// Mọi biến thể đã hỏi phải là hàng có tồn, và thuộc hàng mà kho ở nút `org` thấy được: của nút đó hay nút trên. Hàng nháp của nút trên cũng như không có,
-    /// trừ với người làm được việc ở chính nút đó. Gọi TRƯỚC transaction: nó hỏi `catalog`.
-    pub(crate) async fn ensure_seen_at(
+    /// Biến thể nào trong số đã hỏi mà nơi ở nút `org` không thấy: không có thật, không thuộc nút đó hay nút trên, hay còn nháp ở nút trên (trừ với người làm được việc ở
+    /// chính nút của hàng). Gọi TRƯỚC transaction: nó hỏi `catalog`.
+    pub(crate) async fn hidden_at(
         &self,
         catalog: &dyn Catalog,
         tenant: &TenantContext,
         principal: &Principal,
         org: Uuid,
-    ) -> Result<(), Error> {
+    ) -> Result<BTreeSet<Uuid>, Error> {
         let db = &tenant.db().read_latest();
         let chain = scope::chain(db, tenant, org).await?;
         let known = || self.known.values().filter(|info| !self.here.contains(&info.id));
@@ -183,16 +184,35 @@ impl Goods {
                 }
             }
         }
-        // Không có thật, của nút khác, hay còn nháp: một câu trả lời, về ID nhỏ nhất trong số đó. Báo riêng từng loại thì hỏi hai ID một lúc là dò được ID có thật.
         let hidden = known()
             .filter(|info| !chain.contains(&info.org_id) || drafts.contains(&info.product_id))
             .map(|info| info.id);
-        let unknown = self.asked.iter().copied().filter(|id| !self.is_there(*id));
-        match hidden.chain(unknown).min() {
-            Some(id) => Err(variant_not_found(id)),
-            // Sau cùng: hàng của nút khác thì câu trả lời không nói nó là loại gì.
-            None => self.asked.iter().try_for_each(|id| self.stocked(*id).map(drop)),
-        }
+        Ok(hidden.chain(self.asked.iter().copied().filter(|id| !self.is_there(*id))).collect())
+    }
+
+    /// Nơi ở nút `org` thấy được mọi biến thể đã hỏi. Không có thật, của nút khác, hay còn nháp: một câu trả lời, về ID nhỏ nhất trong số đó. Báo riêng từng loại thì
+    /// hỏi hai ID một lúc là dò được ID có thật.
+    pub(crate) async fn ensure_visible_at(
+        &self,
+        catalog: &dyn Catalog,
+        tenant: &TenantContext,
+        principal: &Principal,
+        org: Uuid,
+    ) -> Result<(), Error> {
+        let hidden = self.hidden_at(catalog, tenant, principal, org).await?;
+        hidden.first().map_or(Ok(()), |id| Err(variant_not_found(*id)))
+    }
+
+    /// Như [`ensure_visible_at`](Self::ensure_visible_at), và đều là hàng có tồn. Xét loại sau cùng: hàng của nút khác thì câu trả lời không nói nó là loại gì.
+    pub(crate) async fn ensure_seen_at(
+        &self,
+        catalog: &dyn Catalog,
+        tenant: &TenantContext,
+        principal: &Principal,
+        org: Uuid,
+    ) -> Result<(), Error> {
+        self.ensure_visible_at(catalog, tenant, principal, org).await?;
+        self.asked.iter().try_for_each(|id| self.stocked(*id).map(drop))
     }
 }
 

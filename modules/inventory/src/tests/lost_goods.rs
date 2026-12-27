@@ -132,3 +132,216 @@ async fn don_201_may() {
     .await
     .unwrap();
 }
+
+/// Đơn 3: 1 thật + 1 đặt trước ở K1, 1 thật ở K2 (hàng theo lô). Hai cái thật vỡ, K1 nhập lại 2 ở lô mới: K1 có đủ 2 cho chính đơn này.
+async fn no_cua_minh(test: &TestDatabase) -> (TestApp, String, String, String) {
+    let app = app(test).await;
+    let a = warehouse(&app, "A", json!({"priority": 1, "allow_backorder": true})).await;
+    let b = warehouse(&app, "B", json!({"priority": 2})).await;
+    let milk = milk(&app, "SUA").await;
+    post(&app, lot_receipt(&a, &milk, 1, "L1", "2098-01-01")).await;
+    post(&app, lot_receipt(&b, &milk, 1, "L1", "2098-01-01")).await;
+    hold(&app, "orders:1", &[of(&milk, 3)]).await;
+    post(&app, broken(&a, &milk, 1, "L1", &[])).await;
+    post(&app, broken(&b, &milk, 1, "L1", &[])).await;
+    post(&app, lot_receipt(&a, &milk, 2, "L2", "2098-02-01")).await;
+    (app, a, b, milk)
+}
+
+/// Kho đủ hàng thay cho cả phần giữ thật lẫn phần đặt trước của đơn: bớt đơn thì giữ lại hai phần đó, không giữ phần đã mất ở kho kia.
+#[tokio::test]
+async fn no_cua_chinh_don_khi_bot() {
+    TestDatabase::run(async |test| {
+        let (app, a, b, milk) = no_cua_minh(test).await;
+        let less = change(&app, "orders:1", &[of(&milk, 2)]).await;
+        let gone = commit(&app, "orders:1").await;
+        audit(&app).await;
+        assert_eq!(
+            (less, gone),
+            (Ok(true), Ok(())),
+            "K1 (có, giữ, bán được) {:?}, K2 {:?}",
+            numbers(&app, &a, &milk).await,
+            numbers(&app, &b, &milk).await
+        );
+    })
+    .await
+    .unwrap();
+}
+
+/// Cũng cảnh đó: giao hai cái một lần được như giao từng cái.
+#[tokio::test]
+async fn no_cua_chinh_don_khi_giao_phan() {
+    TestDatabase::run(async |test| {
+        let (app, _, _, milk) = no_cua_minh(test).await;
+        let once = part(&app, "orders:1", "p", &[of(&milk, 2)]).await;
+        let one = (
+            part(&app, "orders:1", "o1", &[of(&milk, 1)]).await,
+            part(&app, "orders:1", "o2", &[of(&milk, 1)]).await,
+        );
+        assert_eq!((once.clone(), one.clone()), (Ok(()), one), "một lần 2 cái; rồi từng cái một");
+    })
+    .await
+    .unwrap();
+}
+
+/// Phần giữ thật lấy được lô ít ngày, phần đặt trước thì phải lô dài ngày.
+#[tokio::test]
+async fn lo_it_ngay_va_dai_ngay() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        app.clock().set(super::serials_and_lots::at("2027-06-01T03:00:00Z"));
+        let a = warehouse(&app, "A", json!({"priority": 1, "allow_backorder": true})).await;
+        let b = warehouse(&app, "B", json!({"priority": 2})).await;
+        let milk = milk(&app, "SUA").await;
+        ok(
+            &app,
+            "ada",
+            "PUT",
+            &format!("/warehouses/{a}/stock/{milk}/settings"),
+            Some(json!({"min_days_left": 5})),
+        )
+        .await;
+        for one in [&a, &b] {
+            post(&app, lot_receipt(one, &milk, 1, "L1", "2027-09-01")).await;
+        }
+        hold(&app, "orders:1", &[of(&milk, 3)]).await;
+        for one in [&a, &b] {
+            post(&app, broken(one, &milk, 1, "L1", &[])).await;
+        }
+        post(&app, lot_receipt(&a, &milk, 1, "S", "2027-06-03")).await;
+        post(&app, lot_receipt(&a, &milk, 1, "L", "2027-12-01")).await;
+        let less = change(&app, "orders:1", &[of(&milk, 2)]).await;
+        assert_eq!((less, commit(&app, "orders:1").await), (Ok(true), Ok(())));
+    })
+    .await
+    .unwrap();
+}
+
+struct Rng(u64);
+impl Rng {
+    fn below(&mut self, n: u64) -> i64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        i64::try_from((self.0 >> 11) % n.max(1)).unwrap()
+    }
+}
+
+/// Dựng một cảnh theo hạt; trả (biến thể, số của đơn).
+async fn canh(
+    app: &TestApp,
+    houses: &[String],
+    seed: u64,
+    tag: &str,
+) -> (String, i64, Vec<String>) {
+    let heavy = seed > 1000;
+    let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    for _ in 0..5 {
+        rng.below(3);
+    }
+    let milk = milk(app, &format!("S{tag}")).await;
+    let mut log = Vec::new();
+    let lots = [("A", "2097-01-01"), ("B", "2098-01-01"), ("C", "2099-01-01")];
+    for (h, house) in houses.iter().enumerate() {
+        for (l, (lot, day)) in lots.iter().enumerate() {
+            let n = rng.below(3);
+            if n > 0 && l < 2 {
+                log.push(format!("K{h} nhập {lot} {n}"));
+                post(app, lot_receipt(house, &milk, n, lot, day)).await;
+            }
+        }
+    }
+    // Đơn khác xen vào trước / sau.
+    let try_hold = async |key: String, n: i64| {
+        let lines = [of(&milk, n)];
+        let request = HoldRequest::new(named(&key), root(app), &lines);
+        matches!(
+            orders(app).hold(&app.default_tenant(), Actor::system(), request).await.unwrap(),
+            Held::Held(_)
+        )
+    };
+    if rng.below(2) == 0 {
+        let n = 1 + rng.below(3);
+        log.push(format!("đơn khác giữ {n}: {}", try_hold(format!("orders:x{tag}"), n).await));
+    }
+    let n = 2 + rng.below(6);
+    let ok = try_hold(format!("orders:{tag}"), n).await;
+    log.push(format!("ĐƠN giữ {n}: {ok}"));
+    if !ok {
+        return (milk, 0, log);
+    }
+    if rng.below(2) == 0 {
+        let n = 1 + rng.below(3);
+        log.push(format!("đơn sau giữ {n}: {}", try_hold(format!("orders:y{tag}"), n).await));
+    }
+    let mut total = n;
+    if rng.below(3) == 0 {
+        total = n + 1 + rng.below(3);
+        let ok = change(app, &format!("orders:{tag}"), &[of(&milk, total)]).await;
+        log.push(format!("ĐƠN đổi thành {total}: {ok:?}"));
+        if ok != Ok(true) {
+            total = n;
+        }
+    }
+    for (h, house) in houses.iter().enumerate() {
+        for (lot, _) in lots {
+            if rng.below(if heavy { 5 } else { 2 }) != 1 {
+                let n = 1 + rng.below(2);
+                let (status, _) = call(
+                    app,
+                    "ada",
+                    "POST",
+                    "/inventory/movements",
+                    "*",
+                    Some(broken(house, &milk, n, lot, &[])),
+                )
+                .await;
+                if status.is_success() {
+                    log.push(format!("K{h} vỡ {lot} {n}"));
+                }
+            }
+        }
+        for (lot, day) in lots {
+            if rng.below(3) == 0 {
+                let n = 1 + rng.below(3);
+                log.push(format!("K{h} nhập thêm {lot} {n}"));
+                post(app, lot_receipt(house, &milk, n, lot, day)).await;
+            }
+        }
+    }
+    (milk, total, log)
+}
+
+/// Từng cái một giao được bao nhiêu thì giao một lần cũng phải được; và bớt đơn còn chừng đó thì giao được.
+#[tokio::test]
+async fn mot_lan_bang_tung_cai() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let houses = [
+            warehouse(&app, "K1", json!({"priority": 1})).await,
+            warehouse(&app, "K2", json!({"priority": 2, "allow_backorder": true})).await,
+            warehouse(&app, "K3", json!({"priority": 3})).await,
+        ];
+        let (mut bad, mut tried, mut partial) = (Vec::new(), 0, 0);
+        for seed in (1..=40).chain(1021..=1060) {
+            let tag = format!("{seed}a");
+            let (milk, total, log) = canh(&app, &houses, seed, &tag).await;
+            if total == 0 { continue }
+            let mut most = 0;
+            while most < total && part(&app, &format!("orders:{tag}"), &format!("p{most}"), &[of(&milk, 1)]).await.is_ok() { most += 1; }
+            if most == 0 { continue }
+            tried += 1;
+            if most < total { partial += 1; }
+            let tag = format!("{seed}b");
+            let (milk, _, _) = canh(&app, &houses, seed, &tag).await;
+            let once = part(&app, &format!("orders:{tag}"), "p", &[of(&milk, most)]).await;
+            let tag = format!("{seed}c");
+            let (milk, _, _) = canh(&app, &houses, seed, &tag).await;
+            let less = change(&app, &format!("orders:{tag}"), &[of(&milk, most)]).await;
+            let gone = commit(&app, &format!("orders:{tag}")).await;
+            if once.is_err() || gone.is_err() { bad.push(format!("hạt {seed}: từng cái {most}/{total}; một lần {once:?}; bớt {less:?} giao {gone:?}\n   {}", log.join("; "))); }
+        }
+        audit(&app).await;
+        assert!(bad.is_empty(), "{tried} cảnh ({partial} thiếu), sai {}:\n{}", bad.len(), bad.join("\n"));
+    }).await.unwrap();
+}

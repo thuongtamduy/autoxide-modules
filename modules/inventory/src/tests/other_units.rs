@@ -321,3 +321,18 @@ async fn hang_khuat_chuyen_trong_nut() {
     .await
     .unwrap();
 }
+
+/// Sau khi tách: hàng mà `catalog` ở đây không biết không sang kho của nút khác chưa từng có nó.
+#[tokio::test]
+async fn hang_la_khong_sang_nut_khac() {
+    TestDatabase::run(async |test| {
+        let world = World::new(test).await;
+        let app = &world.app;
+        let low = warehouse(app, "THAP", json!({"org_id": world.tree.a1.as_uuid(), "serves": "everyone", "priority": 9})).await;
+        let north = world.split().await;
+        orders(app).release(&north, Actor::system(), named(super::rejoin::BIG)).await.unwrap();
+        let body = json!({"from_warehouse_id": world.branch, "to_warehouse_id": low, "lines": [{"variant_id": world.pan, "quantity": 1}]});
+        let (status, answer) = call(app, "north", "POST", "/inventory/transfers", "*", Some(body)).await;
+        assert_eq!(status.as_u16(), 404, "{answer}");
+    }).await.unwrap();
+}

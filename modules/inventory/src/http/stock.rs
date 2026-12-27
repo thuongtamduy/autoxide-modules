@@ -444,7 +444,12 @@ pub(crate) async fn availability(
 ) -> Result<Vec<AvailabilityResponse>, Error> {
     let org_id = org_id.unwrap_or_else(|| scope::root(tenant));
     principal.require_at(&tenant.db().read(), &INVENTORY_READ, scope::target(org_id)).await?;
-    let mut query = StockQuery::new(OrgId::from_uuid(org_id), variant_ids);
+    // Hàng mà nút này không thấy được thì vắng mặt, y như ID không có thật.
+    let goods = service.goods(tenant, variant_ids.iter().copied()).await?;
+    let hidden = goods.hidden_at(service.catalog.as_ref(), tenant, principal, org_id).await?;
+    let seen = variant_ids.iter().copied().filter(|id| !hidden.contains(id));
+    let seen: Vec<Uuid> = seen.collect();
+    let mut query = StockQuery::new(OrgId::from_uuid(org_id), &seen);
     query.warehouse_id = warehouse_id;
     let found = service.available_at(tenant, query).await?;
     Ok(found.into_iter().map(Into::into).collect())

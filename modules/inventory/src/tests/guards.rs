@@ -596,3 +596,28 @@ async fn chuong_trinh_qua_mcp_cung_phai_co_nguoi_duyet() {
     .await
     .unwrap();
 }
+
+/// Giữ tay hay hỏi tồn món của nhánh khác: như ID bịa, kể cả ở kho cho đặt trước.
+#[tokio::test]
+async fn khong_giu_hang_nhanh_khac() {
+    TestDatabase::run(async |test| {
+        let all: Vec<(&str, Scope)> = ALL.iter().chain(&["catalog.read"]).map(|name| (*name, Scope::Subtree)).collect();
+        let tree = Tree::planned();
+        let app = builder(test).member("north", 0x1, tree.a, &all).build().await.unwrap();
+        let tree = tree.plant(&app.default_tenant()).await;
+        let mut answers = Vec::new();
+        let theirs = goods_at(&app, "HANG-B", Some(tree.b), json!({})).await;
+        let fake = Uuid::now_v7().to_string();
+        for (code, back) in [("A", false), ("A2", true)] {
+            warehouse(&app, code, json!({"org_id": tree.a.as_uuid(), "allow_backorder": back})).await;
+            for (n, one) in [&theirs, &fake].into_iter().enumerate() {
+                let body = json!({"key": format!("k{code}{n}"), "org_id": tree.a.as_uuid(), "lines": [{"variant_id": one, "quantity": 1}]});
+                let (status, answer) = call(&app, "north", "POST", "/inventory/holds", "*", Some(body)).await;
+                answers.push((code, n, status.as_u16(), answer["code"].clone()));
+                let uri = format!("/availability?org_id={}&variant_ids={one}", tree.a.as_uuid());
+                assert_eq!(ok(&app, "north", "GET", &uri, None).await, json!([]));
+            }
+        }
+        assert!(answers.iter().all(|one| one.2 == 404), "{answers:#?}");
+    }).await.unwrap();
+}

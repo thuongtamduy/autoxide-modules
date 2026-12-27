@@ -10,7 +10,7 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
-use crate::book::{Book, Cost, Delta, Slot, is_expired, today};
+use crate::book::{Book, Cost, Delta, Slot, is_expired, owed, pick_free, pick_to_sell, today};
 use crate::entity::{Lot, Reservation, ReservationLine, Serial, hold_status, kind, serial_state};
 use crate::holds::{hold_paper, slot_of};
 use crate::movements::reason;
@@ -76,29 +76,41 @@ pub(crate) fn at_own_lot(
     parts.collect()
 }
 
-/// Phần không lấy được ở đúng lô của mỗi dòng (`own`: phần lấy được) thì lúc này lấy được bao nhiêu ở lô khác cùng kho.
+/// Phần không lấy được ở đúng lô của mỗi dòng (`own`: phần lấy được) thì lúc này lấy được bao nhiêu ở lô khác cùng kho. Thử đúng các bước của [`take_out`] trên bản chép
+/// của các lô: nhả phần đã mất, phần giữ thật chọn trước, rồi phần đặt trước chọn sau khi chừa cho đơn tới sớm hơn và cho đơn khác còn được nợ hàng.
 fn in_other_lots(
     book: &Book<'_>,
     lines: &[ReservationLine],
     own: &[i64],
     earlier: &HashMap<Uuid, i64>,
 ) -> Vec<i64> {
+    let today = today(Timestamp::now());
+    let mut copies: BTreeMap<Slot, Vec<Lot>> = BTreeMap::new();
+    for (line, own) in lines.iter().zip(own) {
+        let slot = slot_of(line);
+        let lots = copies.entry(slot).or_insert_with(|| book.lots(slot).to_vec());
+        if let Some(lot) = lots.iter_mut().find(|lot| lot.id == line.lot_id) {
+            (lot.on_hand, lot.reserved) = (lot.on_hand - own, lot.reserved - line.quantity);
+        }
+    }
     let mut parts = vec![0; lines.len()];
-    let mut taken: BTreeMap<Slot, i64> = BTreeMap::new();
     for at in in_order(book, lines) {
-        let (line, slot) = (&lines[at], slot_of(&lines[at]));
-        let rest = line.quantity - own[at];
-        let before = taken.entry(slot).or_default();
-        let (kept, all) = if is_promise(book, line) {
-            let queue = earlier.get(&line.id).copied().unwrap_or(0) + book.owed(slot);
-            (*before + queue, rest.saturating_add(*before + queue))
+        let (line, rest) = (&lines[at], lines[at].quantity - own[at]);
+        let Some(lots) = copies.get_mut(&slot_of(line)) else { continue };
+        let picked = if is_promise(book, line) {
+            let queue = earlier.get(&line.id).copied().unwrap_or(0) + owed(lots, today);
+            let all = rest.saturating_add(queue);
+            let (_, short) = pick_to_sell(lots, today, all);
+            pick_to_sell(lots, today, (rest - short).max(0)).0
         } else {
-            (*before, rest.saturating_add(*before))
+            pick_free(lots, today, rest).0
         };
-        let (_, short) =
-            if is_promise(book, line) { book.pick(slot, all) } else { book.pick_free(slot, all) };
-        parts[at] = (all - short - kept).clamp(0, rest);
-        *before += parts[at];
+        for (lot_id, part) in picked {
+            if let Some(lot) = lots.iter_mut().find(|lot| lot.id == lot_id) {
+                lot.on_hand -= part;
+            }
+            parts[at] += part;
+        }
     }
     parts
 }

@@ -148,6 +148,7 @@ pub(crate) fn pieces(lines: Vec<PiecesRequest>) -> Vec<NamedPieces> {
 /// The pieces that go with an order.
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
+#[validate(max_items = 5000)]
 pub(crate) struct PickSerialsRequest {
     /// The warehouse they are in.
     pub(crate) warehouse_id: Uuid,
