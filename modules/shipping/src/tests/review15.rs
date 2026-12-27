@@ -527,7 +527,7 @@ async fn khong_nhanh_nao_dung() {
     TestDatabase::run(async |test| nhanh_dung(test, None, true).await).await.unwrap();
 }
 
-/// Sau khi gộp, cùng một tin (hai kiện cùng mã ở hai tài khoản thì để người xem: `review19.rs`) tới cả địa chỉ cũ lẫn mới, nhiều bản cùng lúc, cùng job. Mỗi tin một dòng, một chặng.
+/// Sau khi gộp, cùng một tin (hai kiện cùng mã ở hai tài khoản thì để người xem: `review19.rs`) tới cả địa chỉ cũ lẫn mới, nhiều bản cùng lúc, cùng job. Mỗi tin làm một lần: một dòng gắn với kiện, một chặng.
 #[tokio::test]
 async fn dong_thoi_hai_dia_chi() {
     TestDatabase::run(async |test| {
@@ -565,7 +565,10 @@ async fn dong_thoi_hai_dia_chi() {
             find.all().await.unwrap().into_iter().filter_map(|row| row.place).collect();
         places.sort();
         assert_eq!(places, ["m0", "m1", "m2", "m3", "m4", "m5"]);
-        assert_eq!(rows(&big).await.len(), 6, "{:?}", rows(&big).await);
+        // Mỗi tin đúng một dòng gắn với kiện. Bản gửi trùng tới sau khi tin đã xong có thể có dòng riêng (chữ ký nói thay cho hai tài khoản, dòng đã xong chỉ nói về một), nhưng nó phải đóng, và không kêu gì.
+        let kept = rows(&big).await;
+        assert_eq!(kept.iter().filter(|row| row.1.is_some()).count(), 6, "{kept:?}");
+        assert!(kept.iter().all(|row| row.0 == "applied" && row.2.is_none()), "{kept:?}");
         assert_eq!((paid(&app, "big", &one).await, paid(&app, "big", &two).await), (1_000, 0));
     })
     .await
