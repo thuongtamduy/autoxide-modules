@@ -59,7 +59,7 @@ pub(crate) struct Begun {
 }
 
 impl Begun {
-    /// Đó có phải là chính tin đang tìm kiện không, khi nó tới `parcel`. Cùng hãng, mã tin và mã vận đơn thì là một, trừ khi mã do hãng trả cho một tài khoản mà lần đó chữ ký không nói được: hai tài khoản ở
+    /// Đó có phải là chính tin đang tìm kiện không, khi nó tới `parcel`. Cùng hãng, mã tin, mã vận đơn và nội dung thì là một, trừ khi mã do hãng trả cho một tài khoản mà lần đó chữ ký không nói được: hai tài khoản ở
     /// hãng có thể trùng số. Địa chỉ nhận tin không nói lên gì: người ta đổi địa chỉ ở trang của hãng, tài khoản vẫn thế.
     pub(crate) fn is(&self, parcel: Option<&Parcel>) -> bool {
         same(&self.homes, parcel)
@@ -150,7 +150,7 @@ impl ShippingService {
         let read = tenant.db().read_latest();
         let find = read.find::<Update>().filter(of_message(voice.carrier, said));
         let rows = find.filter(Update::PARCEL_ID.is_not_null()).order_asc(Update::ID).all().await?;
-        let rows = rows.into_iter().map(|row| {
+        let rows = rows.into_iter().filter(|row| says(row, said)).map(|row| {
             let waiting = row.state == update_state::WAITING;
             (Begun { row: row.id, homes: ids_of(&row.homes) }, waiting)
         });
@@ -202,7 +202,7 @@ impl ShippingService {
             happened_at,
             reason: reason_of(said),
             place: foreign(said.place.as_deref(), PLACE_MAX),
-            collected_minor: said.collected_minor.filter(|sum| (0..=AMOUNT_MAX).contains(sum)),
+            collected_minor: collected(said),
             restock: None,
             note: None,
             state: update_state::WAITING.to_owned(),
@@ -227,11 +227,7 @@ impl ShippingService {
             let mut known = known.all().await?;
             known.retain(|known| {
                 let homes = ids_of(&known.homes);
-                // Chưa ai làm mà nói khác thì là hai tin trùng số: dòng cũ không được nói thay tin mới.
-                let agrees =
-                    known.status == row.status && known.collected_minor == row.collected_minor;
-                let agrees = agrees || rank(known) == Rank::Begun;
-                meet(&homes, voice.homes) && same(&homes, target) && agrees
+                meet(&homes, voice.homes) && same(&homes, target) && says(known, said)
             });
             known.sort_by_key(|known| (rank(known), known.id));
             if let Some(known) = known.first() {
@@ -243,7 +239,11 @@ impl ShippingService {
                         homes.extend(more.filter(|home| !voice.homes.contains(home)));
                     }
                     // Chưa ai từng làm theo tin này: nó bị bỏ vì không ai biết mã, hay từng đưa sang một khách mà nay không nói là đã làm. Hãng đã nhắc lại (hay khách đó đưa nó trở lại) thì nó chờ tiếp.
-                    let update = transaction.update::<Update>();
+                    let mut update = transaction.update::<Update>();
+                    if rank(known) != Rank::Waiting {
+                        // Hạn chờ tính lại từ lần nhắc này.
+                        update = update.set(Update::CREATED_AT, row.created_at);
+                    }
                     let update = update
                         .set(Update::HOMES, ids(&homes))
                         .set(Update::STATE, update_state::WAITING.to_owned())
@@ -502,7 +502,18 @@ fn rank(row: &Update) -> Rank {
     }
 }
 
-/// Mọi dòng của cùng một tin: cùng hãng, mã tin và mã vận đơn.
+/// Số tiền hãng báo, nếu là một số có thật.
+fn collected(said: &CarrierUpdate) -> Option<i64> {
+    said.collected_minor.filter(|sum| (0..=AMOUNT_MAX).contains(sum))
+}
+
+/// Dòng `row` nói đúng điều `said` nói. Cùng số mà nói khác thì là một tin khác: của tài khoản khác trùng số, hay hãng sửa lại điều đã báo.
+fn says(row: &Update, said: &CarrierUpdate) -> bool {
+    row.status.as_deref() == said.status.map(|status| status.as_str())
+        && row.collected_minor == collected(said)
+}
+
+/// Mọi dòng cùng hãng, mã tin và mã vận đơn; còn phải xét [`says`] và tài khoản mới là cùng một tin.
 fn of_message(carrier: &str, said: &CarrierUpdate) -> Cond<Update> {
     Cond::all()
         .with(Update::EVENT_KEY.eq(said.event_id.trim().to_owned()))

@@ -94,6 +94,8 @@ struct Told<'u> {
     rows: Vec<(&'u CarrierUpdate, Vec<Begun>)>,
     /// Các dòng còn dở.
     unfinished: Vec<(TenantContext, Uuid)>,
+    /// Khách không trả lời: mỗi khách chỉ được chờ một lần trong cả lượt.
+    silent: Vec<TenantId>,
 }
 
 impl Told<'_> {
@@ -148,9 +150,14 @@ impl ShippingService {
                 tracing::warn!(code = error.code(), "an update of a parcel is worked on later");
             }
         }
-        let mut spread =
-            Spread { left, held: Vec::new(), blocked: false, done: Vec::new(), silent: Vec::new() };
+        let silent = std::mem::take(&mut told.silent);
+        let blocked = !silent.is_empty();
+        let mut spread = Spread { left, held: Vec::new(), blocked, done: Vec::new(), silent };
         for wanted in Wanted::ALL {
+            // Kiện đã huỷ chỉ nhận tin khi chắc rằng không ai khác mang mã đó: còn khách chưa hỏi được thì tin chờ.
+            if wanted == Wanted::Gone && spread.blocked {
+                break;
+            }
             self.spread_to(voice, wanted, &told, &mut spread).await?;
             // Không hãng nào trả mã đó cho tài khoản khác: tin đã làm thì là chính nó.
             for update in std::mem::take(&mut spread.left) {
@@ -192,7 +199,9 @@ impl ShippingService {
                     }
                     Ok(())
                 };
-                in_time(ask).await;
+                if in_time(ask).await.is_none() {
+                    told.silent.push(tenant.id());
+                }
             }
         }
         Ok(())
@@ -240,9 +249,15 @@ impl ShippingService {
                         continue;
                     };
                     let begun = told.of(update);
-                    match self.receive(&tenant, voice, update, parcel, begun).await? {
-                        Taken::Held => spread.held.push(update),
-                        Taken::Done(row) => spread.done.push(row),
+                    match self.receive(&tenant, voice, update, parcel, begun).await {
+                        Ok(Taken::Held) => spread.held.push(update),
+                        Ok(Taken::Done(row)) => spread.done.push(row),
+                        // Đọc được mà không ghi được: tin chờ ở khách nắm tài khoản, tin của các khách khác vẫn đi.
+                        Err(error) => {
+                            let code = error.code();
+                            tracing::warn!(code, "a tenant could not take an update of its parcel");
+                            spread.held.push(update);
+                        }
                     }
                 }
             }
