@@ -400,6 +400,8 @@ fn limit(
     let cap = if rule.benefit.is_gift() { rule.cut_cap } else { rule.legal_cap };
     if let (Some(cap), false) = (cap, given) {
         let wanted = add(currency, shares.iter().copied())?;
+        // Phần trăm làm tròn nửa lên, trần làm tròn xuống: 50% của 99.999 lệch nhau một đồng mỗi dòng. Vẫn hạ xuống, nhưng không gọi đó là vượt hạn mức.
+        let crumbs = i64::try_from(shares.iter().filter(|share| **share > 0).count()).unwrap_or(0);
         let mut rooms = vec![0; shares.len()];
         let (mut past, mut cut) = (0, false);
         for (at, share) in shares.iter_mut().enumerate().filter(|(_, share)| **share > 0) {
@@ -421,7 +423,9 @@ fn limit(
             let most = less(currency, add(currency, gift.iter().copied())?, over)?;
             over = less(currency, add(currency, shares.iter().copied())?, most)?.max(0);
         }
-        over = over.max(past);
+        if past > crumbs {
+            over = over.max(past);
+        }
         // Giảm một số tiền đã hứa: phần một dòng không nhận được thì dồn sang dòng còn chỗ. Giảm phần trăm thì không: dòng kia đã được đúng phần trăm của nó.
         if cut && matches!(rule.benefit, Benefit::Amount(_)) {
             for (at, share) in shares.iter().enumerate() {
@@ -434,7 +438,8 @@ fn limit(
             }
             cut = more < short;
         }
-        law |= cut;
+        let short = less(currency, wanted, add(currency, shares.iter().copied())?)?;
+        law |= cut && short > crumbs;
     }
     if law {
         lowered.push(Lowered::Law);
@@ -453,7 +458,7 @@ fn limit(
     let at_cost = rule.is_at_cost();
     let (bought, reduced, charged) = match set {
         // Quà tặng một phần: phần đã bớt là thứ tính vào hạn mức quà.
-        Some(Set { bought, reduced, .. }) if at_cost => (bought, reduced, Vec::new()),
+        Some(Set { bought, reduced, .. }) if rule.says_at_cost() => (bought, reduced, Vec::new()),
         Some(Set { bought, reduced, gift: Some(gift), .. }) => {
             let gift = if given { gift } else { split(currency, amount, &gift)? };
             (bought, reduced, some(gift))

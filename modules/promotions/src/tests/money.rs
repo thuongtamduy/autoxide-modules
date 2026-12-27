@@ -286,7 +286,7 @@ async fn so_khong_va_so_rat_lon() {
     .unwrap();
 }
 
-/// Đơn được giảm hết tiền trong đợt khuyến mại tập trung, kể cả phí giao.
+/// Hàng được giảm hết tiền trong đợt khuyến mại tập trung: đơn 0 đồng đặt được. Hàng đã về 0 đồng thì không phải hàng mua, nên không làm ra miễn phí giao.
 #[tokio::test]
 async fn giam_mot_tram_phan_tram() {
     TestDatabase::run(async |test| {
@@ -299,9 +299,11 @@ async fn giam_mot_tram_phan_tram() {
             ok(&store, "boss", "PUT", &format!("/promotions/programs/{made}/legal"), Some(json!({"exemption": "concentrated_period"}))).await;
             ok(&store, "boss", "POST", &format!("/promotions/programs/{made}/activate"), None).await;
         }
-        let order = store.guest_buys(&[(&a, 3)], json!({})).await;
-        let seen = store.seen(&order).await;
-        assert_eq!((minor(&seen["amounts"], "total_minor"), minor(&seen["amounts"], "tax_minor")), (0, 0), "{}", seen["amounts"]);
+        for (way, total) in [(store.pickup.clone(), (0, 0)), (store.delivery.clone(), (30_000, 2_727))] {
+            let order = store.guest_buys(&[(&a, 3)], json!({"shipping_method": way})).await;
+            let seen = store.seen(&order).await;
+            assert_eq!((minor(&seen["amounts"], "total_minor"), minor(&seen["amounts"], "tax_minor")), total, "{}", seen["amounts"]);
+        }
         audit(&store).await;
     })
     .await

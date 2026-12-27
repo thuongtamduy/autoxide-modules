@@ -267,9 +267,9 @@ impl PromotionService {
             false => {
                 let unknown = ready.unknown.iter();
                 let unknown = unknown.map(|code| (code.clone(), super::plug::NOT_USABLE));
-                let spare = ready.spare.iter().flatten().map(|(alive, code)| {
+                let spare = ready.spare.iter().flatten().map(|one| {
                     let combined = crate::engine::Reason::NotCombined.as_str();
-                    (code.clone(), if *alive { combined } else { super::plug::NOT_USABLE })
+                    (one.code.clone(), if one.alive { combined } else { super::plug::NOT_USABLE })
                 });
                 unknown.chain(spare).collect()
             }

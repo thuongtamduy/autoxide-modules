@@ -123,7 +123,8 @@ impl Notices {
                 mark(&transaction, row, ENDING).await?;
             }
             if !units.is_empty() {
-                let key = format!("ending:{}", crate::service::day_of(now));
+                // Đánh dấu và xếp job trong cùng transaction nên không kể hai lần; khoá theo ngày thì lượt chạy lại trong ngày đánh dấu mà không ai được báo.
+                let key = format!("ending:{}", Uuid::now_v7());
                 self.tell(&transaction, tenant, false, key, units).await?;
             }
             transaction.commit().await

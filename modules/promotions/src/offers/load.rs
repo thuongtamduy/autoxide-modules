@@ -184,12 +184,16 @@ impl PromotionService {
             // Mỗi chương trình một mã mỗi đơn: mã đầu tiên còn dùng được. Mã đã chết đứng trước không được che mã sống đứng sau, và cũng không được trả lời khác mã không có.
             let alive = |(_, row): &(String, Code)| spent_code(row, buyer, &used.codes).is_none();
             let chosen = codes.iter().position(alive).unwrap_or(0);
+            // Lý do thật chỉ nói cho mã mà website tự đưa ra (`shop.rs`); mã riêng của ai đó thì trả lời như mã không có.
+            let shown =
+                |row: &Code| program.listed && row.batch_id.is_none() && row.max_uses.is_none();
             let (mut code, mut spare) = (None, Vec::new());
             for (at, one) in codes.into_iter().enumerate() {
                 if at == chosen {
                     code = Some(one);
                 } else {
-                    spare.push((alive(&one), one.0));
+                    let (alive, open) = (alive(&one), shown(&one.1));
+                    spare.push(Spare { alive, open, code: one.0 });
                 }
             }
             let wanted: BTreeSet<Uuid> = from_json(&program.group_ids)?;
@@ -221,9 +225,7 @@ impl PromotionService {
                 false => Ok(None),
             };
             let (legal_cap, cut_cap) = (cap(Form::of(&benefit))?, cap(Form::PriceCut)?);
-            // Lý do thật chỉ nói cho mã mà website tự đưa ra (`shop.rs`); mã riêng của ai đó thì trả lời như mã không có.
-            let shown = |row: &Code| row.batch_id.is_none() && row.max_uses.is_none();
-            let open = program.listed && code.as_ref().is_none_or(|(_, row)| shown(row));
+            let open = code.as_ref().map_or(program.listed, |(_, row)| shown(row));
             let rule = Rule {
                 id: program.id,
                 benefit,
@@ -301,8 +303,17 @@ pub(crate) struct Judged {
     pub rule: Rule,
     /// Lý do không được dùng nói ra được.
     pub open: bool,
-    /// Mã khác của cùng chương trình, đã gõ nhưng không dùng tới; `true`: chính nó thì còn dùng được.
-    pub spare: Vec<(bool, String)>,
+    pub spare: Vec<Spare>,
+}
+
+/// Mã khác của cùng chương trình, đã gõ nhưng không dùng tới.
+#[derive(Debug, Clone)]
+pub(crate) struct Spare {
+    /// Chính nó thì còn dùng được.
+    pub alive: bool,
+    /// Như [`Judged::open`], của riêng mã này.
+    pub open: bool,
+    pub code: String,
 }
 
 #[derive(Debug, Clone, Default)]

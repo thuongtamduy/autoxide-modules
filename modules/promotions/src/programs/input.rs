@@ -95,6 +95,13 @@ pub(crate) fn check(input: ProgramInput) -> Result<(ProgramInput, Checked), Erro
     let gifts = check_targets("gifts", input.gifts, found);
     if !gifts.is_empty() && input.benefit.kind != kind::BUY_GET {
         found.push(unused("gifts"));
+    } else if !gifts.is_empty()
+        && !include.is_empty()
+        && include.iter().all(|one| gifts.contains(one))
+    {
+        // Hàng tặng không tính là hàng phải mua, nên chương trình như vậy không bao giờ chạy.
+        let problem = "are the goods to buy: leave this out to give one of the same goods";
+        found.push(FieldError::new("gifts", "same_goods", problem));
     }
     let group_ids: BTreeSet<Uuid> = input.group_ids.into_iter().collect();
     if group_ids.len() > GROUPS_MAX {

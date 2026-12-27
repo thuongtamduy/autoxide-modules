@@ -52,7 +52,7 @@ pub(crate) struct Ready {
     /// Cùng thứ tự `rules`: lý do không được dùng nói ra được.
     pub open: Vec<bool>,
     /// Cùng thứ tự `rules`: mã khác của cùng chương trình (`load::Judged`).
-    pub spare: Vec<Vec<(bool, String)>>,
+    pub spare: Vec<Vec<load::Spare>>,
 }
 
 impl Ready {
@@ -96,7 +96,10 @@ impl PromotionService {
                 spare: Vec::new(),
             });
         }
-        let items = self.items(tenant, lines, day).await?;
+        // Có gõ mã thì luôn hỏi: số câu hỏi database không được nói mã nào có thật.
+        let excluding = |one: &load::Opened| one.program.exclude != "[]";
+        let with_parts = !codes.is_empty() || found.programs.iter().any(excluding);
+        let items = self.items(tenant, lines, with_parts, day).await?;
         let mut basket = Basket::new(currency, policy, items);
         let Sharing { max_percent, max_codes } = found.sharing;
         (basket.order_cap, basket.max_codes) = (max_percent, max_codes);

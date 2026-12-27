@@ -189,7 +189,7 @@ impl PromotionService {
         // Áp lại đúng những khoản đơn đang có trên tiền hàng: quà đã tặng chiếm chỗ trong hạn mức của phí giao. Không chọn lại: thiếu mã đã bị từ chối thì có thể chọn ra bộ khác.
         let goods = again(&ready.basket, &ready.rules, |rule| taken.contains(&rule.id))?;
         if locked {
-            // Người đang bị khoá thì mã phí giao nào cũng như mã không có.
+            // Người đang bị khoá thì không mã phí giao nào được mở.
             for rule in ready.rules.iter_mut().filter(|rule| rule.benefit.is_on_shipping()) {
                 if rule.code.is_some() {
                     rule.closed = Some(Reason::NotForBuyer);
@@ -201,15 +201,15 @@ impl PromotionService {
         let mut refused: Vec<RefusedCode> =
             ready.unknown.iter().map(|code| RefusedCode::new(code, NOT_USABLE)).collect();
         for step in &steps {
+            let Err(reason) = step.result else { continue };
             // Mã thiếu điều kiện khác thì `goods_answer` đã nêu.
-            if let Err(reason) = step.result
-                && needs(&ready.basket, &ready.rules[step.rule])?.is_none()
-            {
+            if locked || needs(&ready.basket, &ready.rules[step.rule])?.is_none() {
                 refuse(&ready, step.rule, Some(reason), &mut refused);
             }
         }
         if locked {
-            refused.clear();
+            // Mã nào vừa không được mở thì phải nói ra: người mua không được lặng lẽ mất khoản họ đang có.
+            refused = refused.iter().map(|one| RefusedCode::new(&one.code, TOO_MANY)).collect();
         }
         let language = Language::of(query.locale);
         let offers = steps.iter().filter_map(|step| {
@@ -228,21 +228,24 @@ impl PromotionService {
         if !self.serves(tenant).await? {
             return Ok(DiscountAnswer::new(Vec::new()));
         }
-        // Bị khoá thì `goods_offers` vừa từ chối mọi mã: không được mở mã nào ở đây.
-        let locked =
-            !query.codes.is_empty() && self.guesses.locked(tenant, query.guesser).await?.is_some();
-        let (mut offers, mut refused) =
-            self.fee_answer(tenant, &query, locked, applied, fee).await?;
-        if !refused.is_empty()
-            && let Some(seconds) =
-                self.guesses.judge(tenant, query.guesser, guessed(&refused)).await?
-        {
-            if !query.preview {
-                return Err(too_many_attempts(seconds));
+        // `orders` chỉ hỏi mã mà bước trước không từ chối, nên đang bị khoá nghĩa là khoá vừa đóng giữa hai bước (thẻ khác, người khác cùng địa chỉ).
+        let mut wait = match query.codes.is_empty() {
+            true => None,
+            false => self.guesses.locked(tenant, query.guesser).await?,
+        };
+        let mut answer = None;
+        if wait.is_none() {
+            let found = self.fee_answer(tenant, &query, false, applied, fee).await?;
+            if !found.1.is_empty() {
+                wait = self.guesses.judge(tenant, query.guesser, guessed(&found.1)).await?;
             }
-            (offers, _) = self.fee_answer(tenant, &query, true, applied, fee).await?;
-            refused = refused.iter().map(|one| RefusedCode::new(&one.code, TOO_MANY)).collect();
+            answer = Some(found);
         }
+        let (offers, refused) = match (wait, answer) {
+            (Some(seconds), _) if !query.preview => return Err(too_many_attempts(seconds)),
+            (None, Some(answer)) => answer,
+            _ => self.fee_answer(tenant, &query, true, applied, fee).await?,
+        };
         if let Some(error) = refusal(&refused).filter(|_| !query.preview) {
             return Err(error);
         }
@@ -257,14 +260,16 @@ fn guessed(refused: &[RefusedCode]) -> impl Iterator<Item = &String> {
 
 /// Ghi lý do cho các mã của chương trình `at`; `why` rỗng: nó áp dụng, hay còn chờ biết phí giao.
 fn refuse(ready: &Ready, at: usize, why: Option<Reason>, refused: &mut Vec<RefusedCode>) {
-    let why = why.map(|reason| told(reason, ready.open[at]));
     if let (Some(code), Some(why)) = (&ready.rules[at].code, why) {
-        refused.push(RefusedCode::new(code, why));
+        refused.push(RefusedCode::new(code, told(why, ready.open[at])));
     }
-    for (alive, code) in &ready.spare[at] {
-        // Mã còn dùng được mà thua mã khác của chính chương trình đó. Chương trình không dùng được thì mọi mã của nó nói cùng một câu.
-        let own = if *alive { why.unwrap_or(Reason::NotCombined.as_str()) } else { NOT_USABLE };
-        refused.push(RefusedCode::new(code, own));
+    for one in &ready.spare[at] {
+        // Mã còn dùng được mà thua mã khác của chính chương trình đó. Chương trình không dùng được thì mỗi mã nói phần mình được nói: gõ mã công khai cạnh một mã riêng không làm lộ mã riêng.
+        let own = match one.alive {
+            true => why.map_or(Reason::NotCombined.as_str(), |why| told(why, one.open)),
+            false => NOT_USABLE,
+        };
+        refused.push(RefusedCode::new(&one.code, own));
     }
 }
 

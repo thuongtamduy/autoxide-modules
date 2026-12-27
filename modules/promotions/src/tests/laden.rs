@@ -25,6 +25,7 @@ fn item(n: u128, quantity: i64, unit: i64, normal: i64) -> Item {
         from_price_list: false,
         tax: TaxTreatment::NotSubject,
         tags: set(&[n, 500 + n]),
+        inside: BTreeSet::new(),
         promotable: true,
     }
 }

@@ -41,6 +41,8 @@ pub(crate) struct Item {
     pub tax: TaxTreatment,
     /// ID biến thể, sản phẩm, thương hiệu, mọi danh mục (cả danh mục trên): thứ chương trình nhắm tới.
     pub tags: BTreeSet<Uuid>,
+    /// Như `tags`, của những món nằm TRONG combo này: chỉ dùng để loại trừ. Loại bia ra thì bia trong hộp quà cũng không được giảm.
+    pub inside: BTreeSet<Uuid>,
     /// `false`: luật không cho khuyến mại hàng này.
     pub promotable: bool,
 }
@@ -195,7 +197,12 @@ impl Rule {
     /// Quà khai theo giá vốn: luật vẫn chặn ở 50% giá hàng phải mua, chỉ là cửa hàng tự lo vì module không biết giá vốn. Nên các dòng hàng của chương trình này không mang thêm quà nào
     /// khác: cộng lại có quá hay không thì không ai nói được.
     fn is_at_cost(&self) -> bool {
-        self.enforce && self.benefit.is_gift() && self.legal_cap.is_none() && self.cut_cap.is_some()
+        self.enforce && self.says_at_cost()
+    }
+
+    /// Như trên, kể cả khi cửa hàng chọn chỉ cảnh báo: giá trị quà là lời cửa hàng tự khai, nên không tính nó vào hạn mức của quà khác theo giá bán.
+    fn says_at_cost(&self) -> bool {
+        self.benefit.is_gift() && self.legal_cap.is_none() && self.cut_cap.is_some()
     }
 
     /// Luật và cửa hàng cho phép áp vào dòng này.
@@ -203,6 +210,7 @@ impl Rule {
         item.promotable
             && (self.with_price_lists || !item.from_price_list)
             && item.tags.is_disjoint(&self.exclude)
+            && item.inside.is_disjoint(&self.exclude)
     }
 
     fn covers(&self, item: &Item) -> bool {

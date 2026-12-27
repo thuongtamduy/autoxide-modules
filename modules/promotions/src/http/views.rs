@@ -418,7 +418,7 @@ impl BasisResponse {
 /// Something to look at before a promotion is turned on.
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub(crate) struct FindingResponse {
-    /// `already_over`, `no_codes`, `above_legal_limit`, `exemption_without_reference`, `notice_missing`, `seller_missing`, `limit_not_announced` or
+    /// `already_over`, `no_codes`, `above_legal_limit`, `outside_periods`, `exemption_without_reference`, `notice_missing`, `seller_missing`, `limit_not_announced` or
     /// `goods_not_promotable`.
     code: String,
     /// `true`: it cannot be turned on before this is put right.

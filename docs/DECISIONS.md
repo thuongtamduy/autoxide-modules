@@ -2762,7 +2762,7 @@ Do phiên thiết kế `promotions` chốt 26/12/2026.
 - **Làm tròn:** phần trăm tính trên tổng các dòng được áp dụng, nửa thì lên, chia xuống dòng theo số dư lớn nhất (`modules_money::Policy::total`). Các trần làm tròn XUỐNG: không vượt dù một đồng.
 - **Kết quả xác định:** dòng hàng xếp theo ID biến thể trước khi tính nên thứ tự bỏ vào giỏ không đổi gì; bằng nhau thì chương trình lập trước thắng. Test 4.000 giỏ và bộ chương trình ngẫu nhiên soát mọi tính chất ở đây.
 - **Loại trừ nhau, chỉ giữa các khoản trên tiền hàng:** cùng `exclusion_group` thì một khoản; số mã giảm tiền hàng mỗi đơn mặc định 1 (cài đặt của nút, 0–10); `exclusive` thì đứng một mình. Lấy bộ mà người mua được giảm nhiều nhất, tính trên số giảm thật khi xếp chồng. Giỏ có chừng chục chương trình cùng dùng được thì xét hết mọi bộ được phép (12 chương trình trên 36 dòng, 10 trên hơn 200 dòng; trang giá xét 100 món một lần thì chừng 8 chương trình mỗi món): kết quả đúng là bộ giảm TIỀN HÀNG nhiều nhất, thêm một khuyến mại không bao giờ làm ai được giảm tiền hàng ít hơn. Nhiều hơn thì tìm gần đúng, có trần công, và có thể không ra bộ lợi nhất.
-- **Phí giao đứng riêng:** mỗi đơn nhiều nhất một khoản, luôn đi cùng các khoản trên tiền hàng; khai `exclusive`, `exclusion_group` cho loại này là lỗi. Vì: phí chỉ biết sau khi tiền hàng đã chốt, nên không so hai bên được; để "không dùng chung" chặn cả phí giao thì một khoản bớt 1.000 đ làm
+- **Phí giao đứng riêng:** tính trên hàng còn phải trả tiền (hàng đã về 0 đồng không làm ra miễn phí giao); mỗi đơn nhiều nhất một khoản, luôn đi cùng các khoản trên tiền hàng; khai `exclusive`, `exclusion_group` cho loại này là lỗi. Vì: phí chỉ biết sau khi tiền hàng đã chốt, nên không so hai bên được; để "không dùng chung" chặn cả phí giao thì một khoản bớt 1.000 đ làm
   người mua mất 30.000 đ. Cửa hàng không cho đi cùng thì chọn hàng, giá trị đơn tối thiểu cho chương trình phí giao.
   Quà và giảm phí giao dùng chung một hạn mức của luật mà tiền hàng xét trước, nên một món quà nhỏ có thể lấy mất chỗ của một khoản miễn phí giao lớn hơn.
 - **Trần**, theo thứ tự: của chương trình (`max_discount_minor`) → của cả đơn (`max_percent` của nút, trên tiền hàng) → của luật, áp cuối trên từng dòng.
@@ -2824,7 +2824,7 @@ Hạn mức, trường hợp vượt, đợt tập trung, hàng cấm, thủ t�
 | --- | --- | --- |
 | TT 39/2025/TT-BCT Điều 4 khoản 1 (01/7/2025) [G] | Giảm giá không quá 50% giá ngay trước thời gian khuyến mại | Trần trên từng dòng lúc tính, cộng cả giá tạm thời của `catalog`; và chặn lúc bật khi phần trăm đã biết là vượt. "Mua A thì B giảm 90%" vẫn thu tiền của B nên cũng là giảm giá: B không dưới nửa giá |
 | TT 39/2025 Điều 3 khoản 1, 2 [G] | Quà không quá 50% giá một đơn vị hàng được khuyến mại, và không quá 50% tổng giá trị hàng | Trần trên đúng những món phải MUA để có quà, không phải mọi món cùng loại trong giỏ; quà của nhiều chương trình trên cùng món cộng lại. Mua 1 tặng 1 vì vậy không bật được, mua 2 tặng 1 thì vừa đúng |
-| TT 39/2025 Điều 3 khoản 4, 5, Điều 4 khoản 2 [G]; QĐ 2210/QĐ-BCT 10/9/2026 [G] | Khuyến mại tập trung: tới 100%. Gồm chương trình do cơ quan nhà nước quyết định, 30 ngày trước Tết, ngày lễ. 11/11, 12/12, Black Friday KHÔNG phải | Khai `concentrated_period` (mọi ngày chạy phải nằm trong đợt có tên trong gói) hay `official_program` (ghi số quyết định) |
+| TT 39/2025 Điều 3 khoản 4, 5, Điều 4 khoản 2 [G]; QĐ 2210/QĐ-BCT 10/9/2026 [G] | Khuyến mại tập trung: tới 100%. Gồm chương trình do cơ quan nhà nước quyết định, 30 ngày trước Tết, ngày lễ. 11/11, 12/12, Black Friday KHÔNG phải | Khai `concentrated_period` (mọi ngày chạy phải nằm trong đợt có tên trong gói; có ngày ở ngoài thì không bật được, trừ khi mức giảm biết trước là vẫn trong hạn mức thường) hay `official_program` (ghi số quyết định) |
 | TT 39/2025 Điều 4 khoản 3 [G] | Bình ổn giá, thực phẩm tươi sống, phá sản / giải thể / đổi địa điểm: không có hạn mức giảm giá | Ba lời khai tương ứng, có ghi văn bản khi cần |
 | TT 39/2025 Điều 3 khoản 3 [G] | Giá trị quà: giá mua vào, giá thành, hay giá thị trường lúc công bố | Tính theo giá đang bán của món quà, trước các khuyến mại ở đây. Quà mua vào rẻ hơn thì lời khai `gift_at_cost`, ghi chứng từ. Module không biết giá vốn nên không cộng được nó với quà khác. Vì vậy, xét theo DÒNG hàng: dòng nào đã mang quà khác thì không tính vào điều kiện (giá trị, số lượng tối thiểu) của một quà hay một khoản miễn phí giao khai như vậy; và khi nó đã áp dụng thì mọi dòng của nó không mang thêm quà nào |
 | NĐ 81/2018/NĐ-CP Điều 5; Luật Thương mại Điều 100 [G] | Cấm khuyến mại rượu mọi độ cồn, thuốc lá, sữa thay thế sữa mẹ, thuốc kê đơn, hàng cấm kinh doanh | Theo nhóm hàng của `catalog`: không bao giờ được giảm, tặng, tính vào điều kiện; combo có một món như vậy cũng thế |
@@ -2833,7 +2833,7 @@ Hạn mức, trường hợp vượt, đợt tập trung, hàng cấm, thủ t�
 | Luật Thương mại 36/2005/QH11 Điều 97 [G] | Công khai tên, địa chỉ, điện thoại thương nhân, địa bàn, thời gian, điều kiện | Chưa khai đủ thì không bật được; `GET /promotions/public/programs` trả đủ |
 | Luật TMĐT 122/2025/QH15 Điều 12 (01/7/2026) [G] | Trước khi đặt phải hiện khuyến mại | `orders` trả từng khoản kèm giải thích trong bản xem trước |
 | Luật Cạnh tranh Điều 45 khoản 6 điểm c, bản từ 01/7/2027 [G] | Số lượng còn lại, giờ đếm ngược phải đúng sự thật | `uses_left` là số thật, cũ nhất 30 giây |
-| NĐ 98/2020/NĐ-CP Điều 33; NĐ 444/2026/NĐ-CP Điều 30 (01/02/2027) [G] | Mức phạt | Vượt hạn mức mặc định chặn; đổi sang cảnh báo là cài đặt của máy chủ, cửa hàng không tự đổi được |
+| NĐ 98/2020/NĐ-CP Điều 33; NĐ 444/2026/NĐ-CP Điều 30 (01/02/2027) [G] | Mức phạt | Vượt hạn mức mặc định chặn; đổi sang cảnh báo là cài đặt của máy chủ, cửa hàng không tự đổi được. Chế độ cảnh báo không nói gì về quà khai giá vốn: giá trị của nó là lời cửa hàng khai |
 
 Cách hiểu đã chọn, vì văn bản không nói thẳng:
 
@@ -2844,7 +2844,7 @@ Cách hiểu đã chọn, vì văn bản không nói thẳng:
 - **Giảm giá cùng với quà:** hai hạn mức riêng, và tặng trước hay giảm trước cũng ra một số. Tiền còn lại của cả bộ không bao giờ dưới nửa giá của những món phải trả tiền.
 - **Giảm một phần phí giao** vẫn là quà như miễn hẳn, dù "giảm 90% cho món B" thì là giảm giá: phí giao là khoản đi kèm việc mua hàng, giảm một phần không thể bị coi nặng hơn miễn hẳn.
 
-Giới hạn (cửa hàng phải tự lo): bia từ 15 độ bị cấm như rượu, và vé xổ số bị cấm, mà `catalog` không có nhóm riêng cho chúng; hàng Nhà nước định giá có giá sàn, giá tối thiểu (NĐ 81 Điều 10 khoản 2, 3). Với những hàng này: đừng đưa vào chương trình, hay khai vào `exclude`.
+Giới hạn (cửa hàng phải tự lo): bia từ 15 độ bị cấm như rượu, và vé xổ số bị cấm, mà `catalog` không có nhóm riêng cho chúng; hàng Nhà nước định giá có giá sàn, giá tối thiểu (NĐ 81 Điều 10 khoản 2, 3). Với những hàng này: đừng đưa vào chương trình, hay khai vào `exclude`; `exclude` tính cả món nằm trong combo.
 Rượu không tính vào điều kiện nào, nhưng phí giao là của cả đơn: đơn có rượu mà hàng khác đủ điều kiện thì phí giao vẫn được giảm.
 
 **Tra lại:** 06/01/2027 (hết chương trình quốc gia; thêm đợt mới vào gói khi Bộ Công Thương công bố), 01/02/2027 (NĐ 444), 01/3/2027 (ngày lễ mới 27/7, 24/11), 01/7/2027 (Luật Cạnh tranh sửa đổi), và mỗi khi Thủ tướng công bố lịch nghỉ Tết, Quốc khánh. Gói không có đợt nào cho một ngày thì hạn mức là 50%: quên cập nhật thì chặt hơn, không bao giờ lỏng hơn.
@@ -2865,7 +2865,7 @@ Rượu không tính vào điều kiện nào, nhưng phí giao là của cả �
 ### Giới hạn
 
 - Báo cáo của một chương trình ở nút trên, sau khi một nhánh đã tách: tiền đã giảm vẫn gồm đơn của nhánh đó, doanh thu thì không, vì đơn đã đi.
-- Mã giảm phí giao còn ít ngân sách: chưa chọn cách giao thì chưa nói là không dùng được, vì với phí nhỏ hơn nó vẫn dùng được. Mã như vậy cũng tốn thêm vài câu hỏi database so với mã không có; dò theo cách đó bị trần 20 mã chặn.
+- Mã giảm phí giao còn ít ngân sách: chưa chọn cách giao thì chưa nói là không dùng được, vì với phí nhỏ hơn nó vẫn dùng được. Mã như vậy cũng tốn thêm vài câu hỏi database so với mã không có; dò theo cách đó bị trần 20 mã chặn. Lúc đặt hàng, gõ nó cạnh một mã đã thua khoản khác thì lỗi nói về mã đã thua.
 - **Hạ giá lâu dài trong lúc chương trình đang chạy:** luật đo từ giá ngay trước thời gian khuyến mại, module đo từ giá lâu dài hiện giờ. Giảm 50% lúc giá 200.000 rồi hạ giá còn 120.000 thì người mua trả 60.000, quá hạn mức. Muốn hạ giá lâu dài thì dừng chương trình trước.
 - Tài khoản bị xoá ở khách mới trong lúc tách mà chưa từng có hồ sơ khách: ID của nó còn ở lượt dùng nằm bên khách cũ. Hồ sơ khách bị cửa hàng xoá (không phải người đó đòi xoá dữ liệu) trong lúc module tắt: ID còn ở lượt dùng như còn ở đơn, không dẫn tới đâu.
 - Nhóm khách của chương trình (`group_ids`) không được kiểm là có thật: nhóm không còn thì không ai được dùng.

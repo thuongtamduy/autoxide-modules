@@ -67,6 +67,17 @@ fn promised(benefit: &Benefit, own_gifts: bool) -> Option<i64> {
     }
 }
 
+/// [`promised`] nói hết mức giảm cao nhất: không phần nào tuỳ giá của hàng.
+fn is_known(benefit: &Benefit, own_gifts: bool) -> bool {
+    let priced = match benefit {
+        Benefit::Tiers { steps, .. } => {
+            steps.iter().any(|step| matches!(step.price, TierPrice::Each(_)))
+        }
+        _ => false,
+    };
+    !priced && promised(benefit, own_gifts).is_some()
+}
+
 /// Mọi ngày `program` chạy đều nằm trong một đợt khuyến mại tập trung.
 fn all_in_periods(program: &Program) -> Result<bool, Error> {
     let (mut day, last) = (day_of(program.starts_at), last_day(program));
@@ -142,6 +153,17 @@ impl PromotionService {
                 "It gives more than the law allows on at least one of its days: give less, change the days, or record why it may (`exemption`).",
             );
             add(self.config.enforce, problem, Some(basis));
+        } else if let Some(one) = exemption.filter(|one| one.within_periods)
+            && !all_in_periods(program)?
+            && !is_known(&benefit, own_gifts)
+        {
+            // Mức giảm tuỳ giá của hàng nên không so trước được: ngoài đợt thì hạn mức về mức thường, và người mua mất phần đã hứa giữa chừng.
+            let problem = FieldError::new(
+                "program",
+                "outside_periods",
+                "It claims a period with a higher limit, but some of its days are in none: let it run only on days of such a period, or drop the exemption.",
+            );
+            add(self.config.enforce, problem, Some(&one.basis));
         }
         if let Some(one) = exemption
             && one.needs_reference

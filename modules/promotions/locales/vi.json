@@ -1,5 +1,6 @@
 {
   "field:Give the document that allows the exemption (`exemption_reference`).": "Hãy ghi văn bản làm căn cứ được vượt hạn mức (`exemption_reference`).",
+  "field:It claims a period with a higher limit, but some of its days are in none: let it run only on days of such a period, or drop the exemption.": "Chương trình khai là khuyến mại tập trung nhưng có ngày không nằm trong đợt nào: hãy chỉ cho chạy trong các ngày của đợt, hoặc bỏ lời khai.",
   "field:It gives more than the law allows on at least one of its days: give less, change the days, or record why it may (`exemption`).": "Có ít nhất một ngày chương trình giảm quá hạn mức của luật: hãy giảm ít hơn, đổi ngày, hoặc ghi vì sao được phép (`exemption`).",
   "field:It has a limit on uses or money that buyers are not told: list it or write the limit into the terms.": "Có giới hạn lượt hay ngân sách mà người mua chưa được biết: hãy cho hiện công khai hoặc ghi giới hạn vào thể lệ.",
   "field:Nobody can use it yet: it asks for a code and has none.": "Chưa ai dùng được: chương trình đòi mã mà chưa có mã nào.",
@@ -7,6 +8,7 @@
   "field:Something it names may not be promoted. Goods like that never get a discount, so take them out.": "Có món được nêu tên mà luật không cho khuyến mại. Hàng như vậy không bao giờ được giảm, nên hãy bỏ ra.",
   "field:The authorities have to be notified before it starts: do it, then record the day (`notified_on`).": "Phải thông báo cho cơ quan nhà nước trước khi bắt đầu: hãy thông báo rồi ghi lại ngày (`notified_on`).",
   "field:The end is in the past: set a later one.": "Ngày kết thúc đã qua: hãy đặt muộn hơn.",
+  "field:are the goods to buy: leave this out to give one of the same goods": "chính là hàng phải mua: hãy bỏ trống để tặng một món cùng loại",
   "field:does not belong to this kind of promotion: leave it out": "không thuộc loại khuyến mại này: hãy bỏ trống",
   "field:is not a customer": "không phải là khách",
   "field:is not a {kind} this unit can sell": "không phải là {kind} mà nút này bán được",

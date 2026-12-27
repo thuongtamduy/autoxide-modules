@@ -26,6 +26,7 @@ fn item(number: u128, count: i64, amount: i64) -> Item {
         from_price_list: false,
         tax: TaxTreatment::NotSubject,
         tags: BTreeSet::from([key(number), key(100 + number)]),
+        inside: BTreeSet::new(),
         promotable: true,
     }
 }

@@ -3,13 +3,16 @@
 //! `TestApp` dựng module như server cùng `content`, `catalog`, `customers`, `inventory`, `orders` THẬT; chỉ danh mục hành chính, hộp thư và hộp thông báo là giả. Đơn hàng đi qua REST
 //! của `orders`, nên phần cắm vào được thử như lúc chạy thật. [`audit`] soát lại mọi con số đếm; gọi nó ở cuối mọi kịch bản.
 
+mod answers;
 mod baskets;
 mod buyable;
 mod buyers;
 mod buying;
+mod claims;
 mod codes;
 mod doors;
 mod engine;
+mod erasing;
 mod files;
 mod first;
 mod guessing;
@@ -45,6 +48,7 @@ mod unfiltered;
 mod units;
 mod wander_levels;
 mod wander_uses;
+mod working;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
