@@ -100,8 +100,11 @@ pub(crate) fn check(input: ProgramInput) -> Result<(ProgramInput, Checked), Erro
         && include.iter().all(|one| gifts.contains(one))
     {
         // Hàng tặng không tính là hàng phải mua, nên chương trình như vậy không bao giờ chạy.
-        let problem = "are the goods to buy: leave this out to give one of the same goods";
-        found.push(FieldError::new("gifts", "same_goods", problem));
+        found.push(FieldError::new(
+            "gifts",
+            "same_goods",
+            "are the goods to buy: leave this out to give one of the same goods",
+        ));
     }
     let group_ids: BTreeSet<Uuid> = input.group_ids.into_iter().collect();
     if group_ids.len() > GROUPS_MAX {
