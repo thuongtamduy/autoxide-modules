@@ -5,7 +5,7 @@ use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
 use crate::loyalty::entity::{
-    Bucket, Entry, Mark, Member, PointsOrder, PointsUse, Program, Tier, TierChange, Version,
+    Bucket, Entry, Fact, Mark, Member, PointsOrder, Program, Tier, TierChange, Version,
 };
 
 /// Hồ sơ một khách mua hàng.
@@ -191,7 +191,7 @@ pub(crate) fn records() -> [RecordInfo; 18] {
         RecordInfo::of::<Bucket>(),
         RecordInfo::of::<Entry>(),
         RecordInfo::of::<PointsOrder>(),
-        RecordInfo::of::<PointsUse>(),
+        RecordInfo::of::<Fact>(),
         RecordInfo::of::<Mark>(),
         RecordInfo::of::<TierChange>(),
     ]

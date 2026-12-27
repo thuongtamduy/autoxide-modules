@@ -74,7 +74,7 @@ impl JobHandler for CatchUp {
         let leg: Option<Leg> =
             serde_json::from_value(job.payload.clone()).map_err(Error::internal)?;
         let leg = leg.unwrap_or_default();
-        if self.0.walk_on(tenant, leg).await? || leg.walk != Walk::Everything {
+        if self.0.walk_on(tenant, leg).await? || leg.walk != Walk::Booked {
             return Ok(());
         }
         self.0.walk(tenant, Leg { walk: Walk::Lost, after: Uuid::nil() }).await?;

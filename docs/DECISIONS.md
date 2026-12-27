@@ -2304,9 +2304,10 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 | --- | --- |
 | `customers_loyalty`, `customers_loyalty_version`, `customers_loyalty_tier` | Chương trình (một cho cả khách thuê) và các bộ quy tắc có ngày bắt đầu, mỗi bộ có các hạng của nó. `tier_id` không đổi qua các bộ |
 | `customers_member` | Hội viên: số dư, hạng, hạn giữ hạng |
-| `customers_points_entry` | Sổ cái: chỉ ghi thêm |
-| `customers_points_bucket` | Ngăn điểm: (lần tham gia, giá trị một điểm, tiền tệ, ngày hết hạn) → còn bao nhiêu, đã mất bao nhiêu |
-| `customers_points_order`, `customers_points_use` | Mỗi đơn của hội viên một dòng: quy tắc chép lúc đặt, đã dùng, đã trả, đã tích; và điểm đã dùng lấy từ ngăn nào |
+| `customers_points_entry` | Sổ cái cho người đọc: chỉ ghi thêm, cộng lại là số dư |
+| `customers_points_fact` | Các việc đã xảy ra, để máy tính lại sổ từ đầu: đơn dùng điểm, điểm quay về, nhân viên sửa, rời, gộp hồ sơ |
+| `customers_points_bucket` | Ngăn điểm: (lần tham gia, giá trị một điểm, tiền tệ, ngày hết hạn) → còn bao nhiêu. Là kết quả, tính lại được từ hai bảng trên dưới |
+| `customers_points_order` | Mỗi đơn của hội viên một dòng: quy tắc chép lúc đặt, đã dùng, đã trả, đang được hưởng bao nhiêu, vào sổ lúc nào |
 | `customers_points_mark` | Lần đặt đã bị bỏ trước khi lệnh lấy điểm của nó tới; sống 7 ngày |
 | `customers_tier_change` | Lịch sử hạng |
 
@@ -2322,8 +2323,10 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 - Phải tự tham gia (hay nhân viên ghi là họ đã đồng ý) mới tích điểm. Đơn đặt trước khi tham gia, đơn của khách vãng lai không tính.
 - Tích khi đơn HOÀN TẤT và đã trả đủ tiền, trên tiền hàng sau mọi khoản giảm, đã gồm thuế, không tính phí giao; làm tròn xuống một lần cho cả đơn. Trả hàng, hoàn tiền, đảo khoản đã ghi: tính lại số ĐÁNG có của cả đơn rồi ghi phần chênh.
 - Hết hạn vào cuối tháng thứ N sau tháng nhận (`expiry_months`, bỏ trống: không hết hạn). Dùng điểm sắp hết hạn trước.
-- **Đòi lại điểm đã tiêu thì số dư âm;** điểm có sau bù trước, còn nợ thì chưa dùng được điểm. Mọi món nợ cùng tiền tệ gộp lại rồi bù theo TIỀN; bù xong mà khách còn điểm thì phần nợ lẻ, không đáng một điểm, bỏ cho khách: không thì vài trăm đồng nợ khoá cả số điểm lớn. Điểm đã hết hạn thì không đòi lại.
-- Điểm về vì đơn huỷ thì dùng được ít nhất 30 ngày nữa, dù hạn cũ đã qua.
+- **Số dư chỉ tuỳ vào dữ kiện, không tuỳ tin nào tới trước** (`loyalty/purse.rs`). Việc mới thì làm thẳng trên túi. Việc cũ đổi (trả hàng, huỷ, đảo tiền, gộp hồ sơ) thì tính lại cả túi từ đầu theo thứ tự thời gian, với con số của hôm nay: món đã trả thì như chưa từng mua, đơn đã huỷ thì như
+  chưa từng dùng điểm; rồi ghi phần chênh vào sổ cái (dòng `expire`, `forfeit` dương là phần tính lại). Đã thử cách nhớ từng phần "đã đòi", "đã bỏ qua" và bỏ: hai đường đi tới cùng một tập đơn ra hai số dư. Test so túi đang có với túi tính lại sau MỌI kịch bản.
+- **Đòi lại điểm đã tiêu thì số dư âm;** điểm có sau bù trước, còn nợ thì chưa dùng được điểm. Mọi món nợ cùng tiền tệ gộp lại rồi bù theo TIỀN; bù xong mà khách còn điểm thì phần nợ lẻ, không đáng một điểm, bỏ cho khách: không thì vài trăm đồng nợ khoá cả số điểm lớn. Trả nợ lớn bằng từng điểm nhỏ thì phần lẻ được nhớ, không xoá được cả món nợ. Điểm đã hết hạn thì không đòi lại.
+- Điểm về vì đơn huỷ hay trả hàng: thời gian bị đơn giữ không tính vào hạn. Hạn cũ đã qua thì còn đúng số ngày nó còn lúc đặt, nhiều nhất 30 ngày; nên đặt rồi huỷ nhiều lần không kéo dài được điểm.
 - **Mỗi lần tham gia là một lần riêng** (`era`): ngăn điểm và đơn mang lần của chúng. Rời là đóng ngăn, nên trả hàng, huỷ, đảo tiền của đơn đặt trước lúc rời không chạm tới điểm có sau khi vào lại (hay điểm của hồ sơ mà nó gộp vào).
 - Rời chương trình: mất điểm, mất hạng, đơn đang đi dở (hay hoàn tất mà chưa trả đủ tiền) không tích, điểm của đơn huỷ sau đó chỉ bù nợ chứ không về; nợ thì còn, để không ai rời rồi vào lại mà xoá nợ. Vào lại thì hạng xét ngay trên chi tiêu trong kỳ, kể cả đơn trước lúc rời: đó là đơn thật của họ.
 - **Trả điểm theo TIỀN, không theo số điểm:** một đơn có thể dùng điểm của hai giá trị. Trả một món thì điểm về đáng đúng số tiền điểm đã bớt cho món đó, phần không đủ một điểm chờ lần trả sau.
@@ -2365,7 +2368,7 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 
 **AI agent:** lệnh sửa điểm chờ người duyệt, nhưng agent được giao quyền nhập đơn, ghi nhận tiền và hoàn tất đơn ở `orders` thì đơn nó làm cũng sinh điểm, như đơn của nhân viên. Không muốn vậy thì đừng giao agent quyền ghi nhận tiền (`orders.payments.write`).
 
-**Giới hạn:** không hẹn ngày điểm bắt đầu dùng được; không có điểm cho việc khác ngoài mua hàng (sinh nhật, giới thiệu): nhân viên cộng tay; không tặng, không chuyển điểm giữa hai người; điểm chỉ trừ ở đơn cùng tiền tệ với chương trình.
+**Giới hạn:** tính lại túi đọc mọi đơn có điểm của MỘT khách, vài nghìn dòng thì vẫn nhanh; không hẹn ngày điểm bắt đầu dùng được; không có điểm cho việc khác ngoài mua hàng (sinh nhật, giới thiệu): nhân viên cộng tay; không tặng, không chuyển điểm giữa hai người; điểm chỉ trừ ở đơn cùng tiền tệ với chương trình.
 
 ### Luật của chương trình (do AI rà 27/12/2026)
 

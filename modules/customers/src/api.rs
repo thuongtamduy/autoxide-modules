@@ -220,7 +220,7 @@ pub trait Loyalty: Send + Sync {
 /// The orders of the module that takes them, as this module needs them.
 #[autoxide_kernel::async_trait]
 pub trait Purchases: Send + Sync {
-    /// The placed orders `ids` (at most [`PURCHASES_MAX`]) that have a customer, in their latest committed state. Unknown ids, and orders still being placed, are left out.
+    /// The placed orders `ids` (at most [`PURCHASES_MAX`]) in their latest committed state, also those whose customer is not known any more. Unknown ids, and orders still being placed, are left out.
     async fn purchases(&self, tenant: &TenantContext, ids: &[Uuid])
     -> Result<Vec<Purchase>, Error>;
 
@@ -324,7 +324,7 @@ pub struct PointsSpent {
 pub enum PurchaseState {
     /// Placed (or about to be), not closed yet.
     Open,
-    /// Delivered, paid, and the time to return it is over.
+    /// Closed: delivered, and the time to return it is over. [`Purchase::paid`] says whether everything is paid.
     Completed,
     Cancelled,
 }

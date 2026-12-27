@@ -20,7 +20,7 @@ impl autoxide_kernel::migration::Migration for Migration {
         for table in [
             "customers_tier_change",
             "customers_points_mark",
-            "customers_points_use",
+            "customers_points_fact",
             "customers_points_order",
             "customers_points_entry",
             "customers_points_bucket",
@@ -110,6 +110,7 @@ fn members(plan: &mut Plan) {
             .column(schema::uuid("customer_id"))
             .column(schema::timestamp_with_time_zone("joined_at"))
             .column(schema::timestamp_with_time_zone("counts_from"))
+            .column(schema::timestamp_with_time_zone("facts_at"))
             .column(schema::uuid("era"))
             .column(schema::string_len("joined_via", 16))
             .column(schema::timestamp_with_time_zone_null("left_at"))
@@ -165,7 +166,7 @@ fn points(plan: &mut Plan) {
             .column(schema::string_len("currency", 3))
             .column(schema::date("expires_on"))
             .column(schema::big_integer("points"))
-            .column(schema::big_integer("gone"))
+            .column(schema::big_integer("credit_minor"))
             .primary_key([
                 "tenant_id",
                 "customer_id",
@@ -220,6 +221,7 @@ fn orders(plan: &mut Plan) {
             .column(schema::uuid("tenant_id"))
             .column(schema::uuid("customer_id"))
             .column(schema::uuid("era"))
+            .column(schema::uuid("line"))
             .column(schema::uuid("unit_id"))
             .column(schema::string_len("currency", 3))
             .column(schema::string_len("status", 16))
@@ -236,8 +238,7 @@ fn orders(plan: &mut Plan) {
             .column(schema::big_integer("returned_minor"))
             .column(schema::big_integer("counted_minor"))
             .column(schema::big_integer("earned"))
-            .column(schema::big_integer("absorbed"))
-            .column(schema::big_integer("reclaimed"))
+            .column(schema::timestamp_with_time_zone_null("earned_at"))
             .column(schema::date_null("counted_on"))
             .column(schema::date_null("expires_on"))
             .column(schema::timestamp_with_time_zone_null("seen_version"))
@@ -256,11 +257,17 @@ fn orders(plan: &mut Plan) {
             .on("customers_points_order", ["tenant_id", "status", "id"]),
     );
     plan.create_table(
-        Table::new("customers_points_use")
+        Table::new("customers_points_fact")
             .column(schema::uuid("id"))
             .column(schema::uuid("tenant_id"))
             .column(schema::uuid("customer_id"))
-            .column(schema::uuid("order_id"))
+            .column(schema::uuid("line"))
+            .column(schema::string_len("kind", 16))
+            .column(schema::timestamp_with_time_zone("happened_at"))
+            .column(schema::uuid_null("order_id"))
+            .column(schema::uuid_null("parent"))
+            .column(schema::uuid_null("to_line"))
+            .column(schema::uuid("era"))
             .column(schema::big_integer("value_minor"))
             .column(schema::string_len("currency", 3))
             .column(schema::date("expires_on"))
@@ -269,12 +276,12 @@ fn orders(plan: &mut Plan) {
             .primary_key(["tenant_id", "id"]),
     );
     plan.create_index(
-        Index::new("customers_points_use_order_idx")
-            .on("customers_points_use", ["tenant_id", "order_id", "id"]),
+        Index::new("customers_points_fact_order_idx")
+            .on("customers_points_fact", ["tenant_id", "order_id", "id"]),
     );
     plan.create_index(
-        Index::new("customers_points_use_customer_idx")
-            .on("customers_points_use", ["tenant_id", "customer_id"]),
+        Index::new("customers_points_fact_customer_idx")
+            .on("customers_points_fact", ["tenant_id", "customer_id", "id"]),
     );
     plan.create_table(
         Table::new("customers_points_mark")

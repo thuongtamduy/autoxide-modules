@@ -25,7 +25,7 @@ use crate::api::Purchases;
 use crate::contacts::{self, SelfTyped};
 use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, source, status};
 use crate::events::{self, CustomerCreated, CustomerDeleted, CustomerUpdated};
-use crate::loyalty::entity::{Bucket, Entry, Member, PointsOrder, PointsUse, TierChange};
+use crate::loyalty::entity::{Bucket, Entry, Fact, Member, PointsOrder, TierChange};
 use crate::permissions::{CUSTOMERS_DELETE, CUSTOMERS_READ, CUSTOMERS_WRITE};
 use crate::scope;
 use crate::settings::Settings;
@@ -450,7 +450,7 @@ pub(crate) async fn delete_rows(transaction: &TenantTx, ids: &[Uuid]) -> Result<
     transaction.delete::<Entry>().filter(Entry::CUSTOMER_ID.is_in(ids())).exec().await?;
     let orders = transaction.delete::<PointsOrder>();
     orders.filter(PointsOrder::CUSTOMER_ID.is_in(ids())).exec().await?;
-    transaction.delete::<PointsUse>().filter(PointsUse::CUSTOMER_ID.is_in(ids())).exec().await?;
+    transaction.delete::<Fact>().filter(Fact::CUSTOMER_ID.is_in(ids())).exec().await?;
     let tiers = transaction.delete::<TierChange>();
     tiers.filter(TierChange::CUSTOMER_ID.is_in(ids())).exec().await?;
     for id in ids() {

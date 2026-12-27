@@ -76,7 +76,7 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 | Số liệu tổng quan | Có (`figures.rs`): hồ sơ nghi trùng, khách mới trong 7 ngày, hội viên |
 
 - **Mọi lệnh đổi dòng con của một khách khoá dòng khách trước** (`service.rs`), và email, số điện thoại chỉ ghi qua `contacts::hold`: đi đường khác là hỏng chống trùng.
-- **Điểm chỉ đổi qua một cửa (`loyalty/book.rs`):** ngăn điểm, số dư và dòng sổ ghi cùng transaction. Thêm lệnh mới thì gọi `Book`; test mới gọi `audit` ở cuối. Tin về đơn thì tính lại số đáng có (`loyalty/orders.rs::due`), đừng cộng trừ theo từng event.
+- **Điểm chỉ đổi qua một cửa (`loyalty/book.rs`):** dòng sổ, việc đã xảy ra và túi điểm ghi cùng transaction. Số dư phải tính lại được từ các việc (`loyalty/purse.rs`): thêm loại thay đổi mới thì thêm vào `Fact` và `events_of`. Thêm lệnh mới thì gọi `Book`; test mới gọi `audit` ở cuối. Tin về đơn thì tính lại số đáng có (`loyalty/orders.rs::due`), đừng cộng trừ theo từng event.
 - Thêm cột chứa dữ liệu của một người thì thêm vào `people.rs` (xuất, xoá) và `merge.rs`. Phần `/me` không bao giờ trả nhóm, nhãn, trạng thái, ghi chú, dấu nghi trùng. Kiểm độc lập trước khi push.
 
 ## `inventory`

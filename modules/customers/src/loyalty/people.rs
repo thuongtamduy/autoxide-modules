@@ -73,12 +73,13 @@ pub(crate) async fn whole(
     }))
 }
 
-/// Số lệnh về điểm và hạng mà tài khoản `user` từng làm.
+/// Số lệnh về điểm, hạng và quy tắc mà tài khoản `user` từng làm.
 pub(crate) async fn written_by(tenant: &TenantContext, user: Uuid) -> Result<i64, Error> {
     let read = tenant.db().read_latest();
     let lines = read.find::<Entry>().filter(Entry::CREATED_BY.eq(Some(user))).count().await?;
     let tiers = read.find::<TierChange>().filter(TierChange::CREATED_BY.eq(Some(user)));
-    Ok(lines + tiers.count().await?)
+    let rules = read.find::<Version>().filter(Version::CREATED_BY.eq(Some(user)));
+    Ok(lines + tiers.count().await? + rules.count().await?)
 }
 
 /// Tài khoản nhân viên bị xoá: bỏ tên họ khỏi những gì họ từng làm; con số ở lại.

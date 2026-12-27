@@ -309,3 +309,6 @@ async fn orders_tat_luc_gop() {
     .await
     .unwrap();
 }
+
+#[path = "moving_rules.rs"]
+mod rules_apart;

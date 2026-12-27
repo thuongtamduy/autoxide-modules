@@ -183,7 +183,7 @@ pub(crate) struct PointsEntryResponse {
     /// back. `expire`. `adjust`: changed by staff. `import`: brought over from another system. `convert`: a debt settled with points of another value. `forfeit`: lost on
     /// leaving.
     kind: String,
-    /// Added; negative: taken.
+    /// Added; negative: taken. An old order that changes is worked out again from its first day, so `expire`, `forfeit` and `convert` can also give points back.
     points: i64,
     order_id: Option<Uuid>,
     /// Last day the added points can be used; `null`: never lost, or points were taken.
@@ -219,7 +219,7 @@ pub(crate) struct MyPointsEntryResponse {
     id: Uuid,
     /// `earn`, `reverse`, `spend`, `refund`, `expire`, `adjust`, `import`, `convert` or `forfeit`.
     kind: String,
-    /// Added; negative: taken.
+    /// Added; negative: taken. An old order that changes is worked out again from its first day, so `expire`, `forfeit` and `convert` can also give points back.
     points: i64,
     order_id: Option<Uuid>,
     /// Last day the added points can be used.

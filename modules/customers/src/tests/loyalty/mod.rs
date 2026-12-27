@@ -15,6 +15,7 @@ mod races;
 mod random;
 mod review;
 mod review2;
+mod review3;
 mod rights;
 mod tiers;
 
@@ -33,7 +34,9 @@ use crate::api::{
     Loyalty, PURCHASES_MAX, PointsLine, PointsOffer, PointsQuery, PointsSpent, Purchase,
     PurchasePart, PurchaseState, Purchases,
 };
-use crate::loyalty::entity::{Bucket, Entry, Member, PointsOrder, PointsUse, kind, order_status};
+use crate::loyalty::book::{events_of, held};
+use crate::loyalty::entity::{Bucket, Entry, Fact, Member, PointsOrder, fact, kind, order_status};
+use crate::loyalty::purse::{Lost, Purse, replay};
 
 /// 10 giờ sáng 20/8/2026 ở Việt Nam.
 pub(super) const OPENING: &str = "2026-08-20T03:00:00Z";
@@ -325,60 +328,74 @@ pub(super) async fn run(app: &TestApp, tenant: &TenantContext, job: &impl Job) {
     settle(app).await;
 }
 
-/// Tổng sổ = tổng các ngăn = số dư; điểm đã đổi cho từng đơn khớp với phần lấy từ các ngăn; điểm của từng đơn khớp với các dòng sổ của nó.
+/// Tổng sổ = tổng các ngăn = số dư; tính lại từ đầu ra đúng túi đang có, kể cả phần đã mất; điểm của từng đơn khớp với các dòng sổ và các việc của nó.
 pub(super) async fn audit(tenant: &TenantContext) {
-    let read = tenant.db().read_latest();
+    let transaction = tenant.db().begin_write().await.unwrap();
+    let read = &transaction;
     let members = read.find::<Member>().all().await.unwrap();
     let buckets = read.find::<Bucket>().all().await.unwrap();
     let entries = read.find::<Entry>().all().await.unwrap();
     let orders = read.find::<PointsOrder>().all().await.unwrap();
-    let uses = read.find::<PointsUse>().all().await.unwrap();
+    let facts = read.find::<Fact>().all().await.unwrap();
+    let today = crate::law::today();
     for member in &members {
         let id = member.customer_id;
-        let held: i64 = buckets.iter().filter(|b| b.customer_id == id).map(|b| b.points).sum();
-        let booked: i64 = entries.iter().filter(|e| e.customer_id == id).map(|e| e.points).sum();
-        assert_eq!((held, booked), (member.points, member.points), "customer {id}");
+        let own: Vec<_> = buckets.iter().filter(|b| b.customer_id == id).cloned().collect();
+        let sum = |kinds: &[&str]| -> i64 {
+            let own = entries.iter().filter(|e| e.customer_id == id);
+            let own = own.filter(|e| kinds.is_empty() || kinds.contains(&e.kind.as_str()));
+            own.map(|e| e.points).sum()
+        };
+        let points: i64 = own.iter().map(|b| b.points).sum();
+        assert_eq!((points, sum(&[])), (member.points, member.points), "customer {id}");
         // Nợ và điểm cùng tiền tệ không cùng tồn tại; điểm chỉ có ở lần tham gia này.
-        let own = || buckets.iter().filter(|b| b.customer_id == id);
-        for one in own().filter(|b| b.points > 0) {
-            assert!(member.left_at.is_none() && one.era == member.era && one.gone == 0, "{one:?}");
-            assert!(own().all(|b| b.points >= 0 || b.currency != one.currency), "customer {id}");
+        for one in own.iter().filter(|b| b.points > 0) {
+            assert!(member.left_at.is_none() && one.era == member.era, "{one:?}");
+            assert!(own.iter().all(|b| b.points >= 0 || b.currency != one.currency), "{id}");
         }
+        // Lượt đầu ngày có thể chưa bỏ điểm vừa quá hạn: bỏ ở cả hai bên rồi mới so.
+        let mut stored = Purse { held: own.into_iter().map(held).collect(), ..Purse::default() };
+        stored.lost = Lost {
+            expired: sum(&[kind::EXPIRE]),
+            forfeited: sum(&[kind::FORFEIT]),
+            converted: sum(&[kind::CONVERT]),
+        };
+        stored.expire(today);
+        let again = replay(events_of(&transaction, id).await.unwrap(), today);
+        assert_eq!(stored.lost, again.lost, "customer {id}");
+        assert_eq!(stored.sorted(), again.sorted(), "customer {id}");
     }
-    for bucket in &buckets {
-        assert!(bucket.gone >= 0, "{bucket:?}");
-        assert!(members.iter().any(|m| m.customer_id == bucket.customer_id), "{bucket:?}");
-    }
+    let known: Vec<Uuid> = members.iter().map(|member| member.customer_id).collect();
+    assert!(buckets.iter().all(|one| one.points != 0 && known.contains(&one.customer_id)));
+    assert!(facts.iter().all(|one| known.contains(&one.customer_id)));
+    assert!(entries.iter().all(|one| known.contains(&one.customer_id)));
     for order in &orders {
         let own = |kinds: &[&str]| -> i64 {
             let own = entries.iter().filter(|e| e.order_id == Some(order.id));
             own.filter(|e| kinds.contains(&e.kind.as_str())).map(|e| e.points).sum()
         };
-        let taken = uses.iter().filter(|one| one.order_id == order.id);
-        let taken = taken.map(|one| (one.points, one.returned));
-        let (points, returned) = taken.fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
-        assert_eq!((points, returned), (order.spent, order.returned), "{order:?}");
-        let own_uses = uses.iter().filter(|one| one.order_id == order.id);
-        let worth =
-            own_uses.map(|one| (one.points * one.value_minor, one.returned * one.value_minor));
-        let worth = worth.fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
-        assert_eq!(worth, (order.spent_minor, order.returned_minor), "{order:?}");
-        assert!(order.returned <= order.spent && order.earned >= 0 && order.absorbed >= 0);
+        let of = |kind: &str| -> Vec<&Fact> {
+            facts.iter().filter(|one| one.order_id == Some(order.id) && one.kind == kind).collect()
+        };
+        let (spends, backs) = (of(fact::SPEND), of(fact::BACK));
+        let sums = (
+            spends.iter().map(|one| one.points).sum::<i64>(),
+            spends.iter().map(|one| one.points * one.value_minor).sum::<i64>(),
+            spends.iter().map(|one| one.returned).sum::<i64>(),
+            spends.iter().map(|one| one.returned * one.value_minor).sum::<i64>(),
+            backs.iter().map(|one| one.points).sum::<i64>(),
+        );
+        let row =
+            (order.spent, order.spent_minor, order.returned, order.returned_minor, order.returned);
+        assert_eq!(sums, row, "{order:?}");
+        assert!(order.returned <= order.spent && order.earned >= 0);
         if order.status == order_status::RELEASED {
             assert_eq!((order.returned, order.earned), (order.spent, 0), "{order:?}");
         }
-        assert_eq!(own(&[kind::SPEND]), -order.spent, "{order:?}");
-        // Đòi lại rồi lại được hưởng, hay trả sớm rồi lấy lại, đều là `reverse`: cộng cả ba loại thì vẫn ra đúng số đơn đang được hưởng và số đã trả.
-        let net = own(&[kind::EARN, kind::REVERSE, kind::REFUND]);
-        assert_eq!(net, order.earned + order.returned + skipped(order), "{order:?}");
+        assert_eq!(own(&[kind::SPEND, kind::REFUND]), order.returned - order.spent, "{order:?}");
+        assert_eq!(own(&[kind::EARN, kind::REVERSE]), order.earned, "{order:?}");
     }
-    let known: Vec<Uuid> = members.iter().map(|member| member.customer_id).collect();
-    assert!(entries.iter().all(|entry| known.contains(&entry.customer_id)));
-}
-
-/// Phần điểm đơn không còn được hưởng nhưng không đòi, vì đã hết hạn.
-fn skipped(order: &PointsOrder) -> i64 {
-    order.absorbed
+    transaction.rollback().await.unwrap();
 }
 
 /// Các dòng sổ của một khách, cũ trước: (loại, số điểm).

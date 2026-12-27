@@ -43,7 +43,7 @@ async fn mixed(test: &TestDatabase, first: i64, second: i64, later: &str) -> (i6
     club.audit().await;
     // Hàng trả làm mất điểm tích của nó; cộng lại để chỉ so phần điểm đã đổi.
     let read = club.here.db().read_latest();
-    let uses = read.find::<PointsUse>().all().await.unwrap();
+    let uses = read.find::<Fact>().all().await.unwrap();
     let back = uses.iter().map(|one| one.returned * one.value_minor).sum();
     (paid, back)
 }

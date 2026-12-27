@@ -16,10 +16,11 @@ use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Duration, Timestamp};
 use uuid::Uuid;
 
-use super::book::{Book, GRACE_DAYS, Note, Slot};
-use super::entity::{Mark, PointsOrder, PointsUse, kind, never, order_status};
+use super::book::{self, Book, GRACE_DAYS, Note};
+use super::entity::{Fact, Mark, PointsOrder, fact, kind, never, order_status};
 use super::plan::{self, Goods, month_end_after};
 use super::program::{Rules, rules_on};
+use super::purse::{Held, Slot};
 use super::walk::Walk;
 use super::{law, plan::redeem};
 use crate::api::{
@@ -84,9 +85,11 @@ async fn row_of(transaction: &TenantTx, order: Uuid) -> Result<Option<PointsOrde
     transaction.find::<PointsOrder>().filter(PointsOrder::ID.eq(order)).one().await
 }
 
-async fn uses_of(transaction: &TenantTx, order: Uuid) -> Result<Vec<PointsUse>, Error> {
-    let find = transaction.find::<PointsUse>().filter(PointsUse::ORDER_ID.eq(order));
-    find.order_asc(PointsUse::ID).all().await
+/// Các ngăn mà đơn đã dùng điểm.
+async fn spends_of(transaction: &TenantTx, order: Uuid) -> Result<Vec<Fact>, Error> {
+    let find = transaction.find::<Fact>().filter(Fact::ORDER_ID.eq(Some(order)));
+    let find = find.filter(Fact::KIND.eq(fact::SPEND.to_owned()));
+    find.order_asc(Fact::ID).all().await
 }
 
 /// Ngày cuối của điểm nhận ngày `day`.
@@ -118,6 +121,7 @@ fn new_row(
         tenant_id: TenantKey::new(tenant.id()),
         customer_id: customer,
         era,
+        line: customer,
         unit_id: purchase.org_id.as_uuid(),
         currency: purchase.currency.code().to_owned(),
         status: order_status::OPEN.to_owned(),
@@ -134,8 +138,7 @@ fn new_row(
         returned_minor: 0,
         counted_minor: 0,
         earned: 0,
-        absorbed: 0,
-        reclaimed: 0,
+        earned_at: None,
         counted_on: None,
         expires_on: None,
         seen_version: None,
@@ -151,6 +154,28 @@ struct Due {
     earned: i64,
     /// Tiền của phần điểm phải quay về.
     back_minor: i64,
+}
+
+/// Để đơn `row` được hưởng đúng `earned` điểm. Bên gọi ghi `row` trước khi đóng sổ.
+fn earn(book: &mut Book<'_>, row: &mut PointsOrder, earned: i64, today: Date, about: &Note) {
+    if row.earned_at.is_some() {
+        // Điểm đã vào sổ một lần: sổ tính lại với con số mới.
+        book.earn_again(earned - row.earned, about);
+        row.earned = earned;
+        return;
+    }
+    // Lần tham gia của đơn đã hết thì đơn không được điểm nữa.
+    if earned == 0 || !book.lives(row.era) {
+        return;
+    }
+    let first = expiry(row.counted_on.unwrap_or(today), row.expiry_months);
+    // Tin tới rất muộn (hai khách thuê vừa gộp lại): điểm vừa nhận không được hết hạn ngay.
+    let soonest = today.checked_add_days(GRACE_DAYS).unwrap_or(today);
+    let expires_on = if first < today { soonest } else { first };
+    let (value_minor, currency) = (row.point_value_minor, row.currency.clone());
+    let slot = Slot { era: row.era, value_minor, currency, expires_on };
+    row.earned_at = Some(book.earn(&slot, earned, about));
+    (row.earned, row.expires_on) = (earned, Some(expires_on));
 }
 
 /// Điều `orders` vừa nói về một đơn.
@@ -224,6 +249,7 @@ impl CustomerService {
         let buckets = find.order_asc(super::entity::Bucket::VALUE_MINOR).all().await?;
         let live = buckets.iter().filter(|bucket| bucket.points < 0 || bucket.expires_on >= today);
         let balance: i64 = live.map(|bucket| bucket.points).sum();
+        let held: Vec<Held> = buckets.into_iter().map(book::held).collect();
         let currency = query.currency;
         let banned = law::banned_groups(today)?;
         let goods: Vec<Goods> = query
@@ -237,7 +263,7 @@ impl CustomerService {
             .collect();
         let rooms = plan::rooms(currency, &goods, law::share(law::PRICE_CUT, today)?)?;
         let room = plan::most_minor(currency, &goods, &rooms, version.max_redeem_percent)?;
-        let pay = |wanted: i64, room: i64| redeem(&buckets, currency.code(), today, wanted, room);
+        let pay = |wanted: i64, room: i64| redeem(&held, currency.code(), today, wanted, room);
         // Còn nợ thì chưa dùng được điểm nào: điểm có thêm phải bù nợ trước.
         let mut most = pay(i64::MAX, room);
         let problem = if version.max_redeem_percent == 0 || version.currency != currency.code() {
@@ -329,24 +355,12 @@ impl CustomerService {
                     (row.currency.as_str(), spent.points, spent.amount_minor);
                 let enough = points >= rules.version.min_redeem_points
                     && rules.version.max_redeem_percent > 0;
-                let plan = redeem(&book.buckets, code, today, points, minor);
+                let plan = redeem(&book.purse.held, code, today, points, minor);
                 if !enough || plan.points != points || plan.minor != minor {
                     return Err(points_changed());
                 }
                 (row.spent, row.spent_minor) = (points, minor);
-                let taken = book.take(kind::SPEND, &plan, &Note::order(purchase.id));
-                let uses = taken.into_iter().map(|(slot, points)| PointsUse {
-                    id: Uuid::now_v7(),
-                    tenant_id: TenantKey::new(tenant.id()),
-                    customer_id: customer.id,
-                    order_id: purchase.id,
-                    value_minor: slot.value_minor,
-                    currency: slot.currency,
-                    expires_on: slot.expires_on,
-                    points,
-                    returned: 0,
-                });
-                transaction.insert_many(uses).exec().await?;
+                book.take(kind::SPEND, &plan, &Note::order(purchase.id));
             }
             transaction.insert(row).exec().await?;
             let (change, member) = book.close().await?;
@@ -412,35 +426,19 @@ impl CustomerService {
         let mut after = PointsOrder { placed, status: status.to_owned(), ..row.clone() };
         after.seen_version = version.or(row.seen_version);
         let about = Note::order(row.id);
-        let mut uses = uses_of(transaction, row.id).await?;
+        let mut spends = spends_of(transaction, row.id).await?;
         if row.status == order_status::RELEASED && status != order_status::RELEASED {
-            // Đơn thành thật mà điểm đã trả: đơn đang có khoản giảm đó nên phải lấy lại, dù số dư thành âm.
+            // Đơn thành thật mà điểm đã trả: đơn đang có khoản giảm đó nên phải lấy lại.
             tracing::warn!(order = %row.id, "the points of an order had been given back too early and are taken again");
-            for one in uses.iter_mut().filter(|one| one.returned > 0) {
-                let slot = Slot {
-                    era: row.era,
-                    value_minor: one.value_minor,
-                    currency: one.currency.clone(),
-                    expires_on: one.expires_on,
-                };
-                book.demand(&slot, one.returned, &about);
-                one.returned = 0;
-            }
+            book.spend_again(&mut spends, &about).await?;
         }
-        book.give_back(&mut uses, due.back_minor, today, row.era, &about);
-        after.returned = uses.iter().map(|one| one.returned).sum();
-        after.returned_minor = uses.iter().map(|one| one.returned * one.value_minor).sum();
-        for one in &uses {
-            let update = transaction.update::<PointsUse>().set(PointsUse::RETURNED, one.returned);
-            update.filter(PointsUse::ID.eq(one.id)).exec().await?;
-        }
-        // Lần tham gia của đơn đã hết: chỉ còn đòi lại, và được hưởng lại đúng phần từng đòi (khoản tiền bị đảo nay đã trả), không tích thêm.
-        let most = row.earned + row.reclaimed + row.absorbed;
-        let earned = if book.lives(row.era) { due.earned } else { due.earned.min(most) };
+        book.give_back(&mut spends, due.back_minor, &about).await?;
+        after.returned = spends.iter().map(|one| one.returned).sum();
+        after.returned_minor = spends.iter().map(|one| one.returned * one.value_minor).sum();
         if after.counted_on.is_none() && counted_on.is_some() {
             after.counted_on = counted_on;
         }
-        self.earn(&mut book, &mut after, earned, today, &about);
+        earn(&mut book, &mut after, due.earned, today, &about);
         after.counted_minor = due.counted_minor;
         let more = after.counted_minor > row.counted_minor || after.earned > row.earned;
         if after != row {
@@ -455,48 +453,6 @@ impl CustomerService {
             self.review_member(transaction, tenant, &customer, member, &rules, today).await?;
         }
         Ok(())
-    }
-
-    /// Cộng thêm hay đòi lại để đơn `row` được hưởng đúng `earned` điểm.
-    fn earn(
-        &self,
-        book: &mut Book<'_>,
-        row: &mut PointsOrder,
-        earned: i64,
-        today: Date,
-        about: &Note,
-    ) {
-        let change = earned - row.earned;
-        if change == 0 {
-            return;
-        }
-        // Tin tới rất muộn (hai khách thuê vừa gộp lại, khoản tiền bị đảo nay đã trả): điểm nhận lúc này không được hết hạn ngay.
-        let soonest = today.checked_add_days(GRACE_DAYS).unwrap_or(today);
-        let usable = |day: Date| if day < today { soonest } else { day };
-        let first = usable(expiry(row.counted_on.unwrap_or(today), row.expiry_months));
-        // Ngăn của đơn không đổi nữa: phần đã mất của nó nằm ở đó.
-        let expires_on = *row.expires_on.get_or_insert(first);
-        let (value_minor, currency) = (row.point_value_minor, row.currency.clone());
-        let slot = Slot { era: row.era, value_minor, currency, expires_on };
-        row.earned = earned;
-        if change < 0 {
-            let gone = book.claw(&slot, -change, about);
-            row.absorbed += gone;
-            row.reclaimed += -change - gone;
-            return;
-        }
-        // Đi ngược đúng thứ tự đã đòi (đã mất trước, đã tiêu sau): cùng một tình trạng của đơn thì cùng một số dư, đi đường nào tới cũng vậy.
-        let back = change.min(row.reclaimed);
-        row.reclaimed -= back;
-        let gone = (change - back).min(row.absorbed);
-        row.absorbed -= gone;
-        // Phần từng thành nợ thì trả món nợ của chính ngăn này trước: món nợ còn lại sau đó mới là của đơn khác.
-        let points = change - gone;
-        let owed = points.min(book.owed(&slot));
-        book.grant(kind::EARN, &slot, owed, about);
-        book.regain(&slot, gone);
-        let expires_on = if book.lives(row.era) { usable(expires_on) } else { expires_on };
-        book.grant(kind::EARN, &Slot { expires_on, ..slot }, points - owed, about);
     }
 
     /// Khớp sổ với đơn `purchase` như `orders` đang nói. `adopt`: đơn chưa có dòng thì lập (hai khách thuê vừa gộp, khách và đơn từng ở hai nơi).

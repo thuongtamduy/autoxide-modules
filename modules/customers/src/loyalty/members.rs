@@ -12,13 +12,12 @@ use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Duration, Timestamp};
 use uuid::Uuid;
 
-use super::book::{self, Book, Note, Slot};
-use super::entity::{
-    Bucket, Entry, Member, PointsOrder, PointsUse, Tier, TierChange, cause, kind, never,
-};
+use super::book::{self, Book, Note};
+use super::entity::{Bucket, Entry, Member, Tier, TierChange, cause, kind, never};
 use super::orders::expiry;
 use super::plan::redeem;
 use super::program::{Rules, rules_on};
+use super::purse::Slot;
 use super::tiers::{NewTier, measure};
 use crate::entity::{Customer, source};
 use crate::events::MemberChanged;
@@ -291,6 +290,7 @@ impl CustomerService {
                 joined_at: now,
                 counts_from: now,
                 era: Uuid::now_v7(),
+                facts_at: now.max(member.facts_at),
                 joined_via: via.to_owned(),
                 left_at: None,
                 identity_number,
@@ -304,6 +304,7 @@ impl CustomerService {
                 joined_at: now,
                 counts_from: now,
                 era: Uuid::now_v7(),
+                facts_at: now,
                 joined_via: via.to_owned(),
                 left_at: None,
                 identity_number,
@@ -364,7 +365,7 @@ impl CustomerService {
         let Some(mut book) = book.filter(|book| book.member.left_at.is_none()) else {
             return Err(not_a_member(customer.id));
         };
-        book.forfeit();
+        book.leave();
         let (change, member) = book.close().await?;
         let told = (change, member.points);
         self.tell_points(transaction, tenant, *actor, customer, told, None).await?;
@@ -460,9 +461,9 @@ impl CustomerService {
                 currency: version.currency.clone(),
                 expires_on: expiry(today, version.expiry_months),
             };
-            book.grant(kind, &slot, points, about);
+            book.give(kind, &slot, points, about);
         } else {
-            let plan = redeem(&book.buckets, &version.currency, today, -points, i64::MAX);
+            let plan = redeem(&book.purse.held, &version.currency, today, -points, i64::MAX);
             if plan.points != -points {
                 return Err(not_enough(plan.points));
             }
@@ -648,21 +649,6 @@ impl CustomerService {
         let both = own.as_ref().filter(|own| own.left_at.is_none() && theirs.left_at.is_none());
         let eras = (theirs.era, both.map_or(theirs.era, |own| own.era));
         book::join(transaction, source, target.id, eras).await?;
-        let update = transaction.update::<PointsOrder>().set(PointsOrder::ERA, eras.1);
-        let update = update.filter(PointsOrder::CUSTOMER_ID.eq(source));
-        update.filter(PointsOrder::ERA.eq(eras.0)).exec().await?;
-        transaction
-            .update::<PointsOrder>()
-            .set(PointsOrder::CUSTOMER_ID, target.id)
-            .filter(PointsOrder::CUSTOMER_ID.eq(source))
-            .exec()
-            .await?;
-        transaction
-            .update::<PointsUse>()
-            .set(PointsUse::CUSTOMER_ID, target.id)
-            .filter(PointsUse::CUSTOMER_ID.eq(source))
-            .exec()
-            .await?;
         transaction
             .update::<TierChange>()
             .set(TierChange::CUSTOMER_ID, target.id)
@@ -674,6 +660,10 @@ impl CustomerService {
             // Chỉ nguồn là hội viên: dòng của nó sang nguyên vẹn.
             let moved = Member { customer_id: target.id, counts_from: now, ..theirs };
             transaction.insert(moved).exec().await?;
+            let book = Book::open(transaction, tenant, actor, target.id, today).await?;
+            let mut book = book.ok_or_else(|| Error::internal("a merged member is missing"))?;
+            book.joined(source);
+            book.close().await?;
             return Ok(());
         };
         let rank = |member: &Member| {
@@ -691,6 +681,7 @@ impl CustomerService {
                 false => now,
             },
             era: if own.left_at.is_some() { theirs.era } else { own.era },
+            facts_at: own.facts_at.max(theirs.facts_at),
             left_at: own.left_at.and(theirs.left_at),
             identity_number: own.identity_number.clone().or(theirs.identity_number.clone()),
             reviewed_version: None,
@@ -699,7 +690,8 @@ impl CustomerService {
         };
         replace_member(transaction, &merged).await?;
         let book = Book::open(transaction, tenant, actor, target.id, today).await?;
-        let book = book.ok_or_else(|| Error::internal("a merged member is missing"))?;
+        let mut book = book.ok_or_else(|| Error::internal("a merged member is missing"))?;
+        book.joined(source);
         let (_, mut member) = book.close().await?;
         let Some(rules) = rules else { return Ok(()) };
         if member.left_at.is_some() {

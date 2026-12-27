@@ -30,7 +30,7 @@ pub(crate) fn relocation() -> Relocation {
         .follow("customers_points_bucket", "customer_id", "customers_customer")
         .follow("customers_points_entry", "customer_id", "customers_customer")
         .follow("customers_points_order", "customer_id", "customers_customer")
-        .follow("customers_points_use", "customer_id", "customers_customer")
+        .follow("customers_points_fact", "customer_id", "customers_customer")
         .follow("customers_tier_change", "customer_id", "customers_customer")
         // Dấu của một lần đặt đang dở, sống vài phút.
         .ephemeral(&["customers_points_mark"])

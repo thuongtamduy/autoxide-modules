@@ -23,7 +23,7 @@ async fn left(club: &Club) -> [i64; 6] {
         read.find::<Bucket>().count().await.unwrap(),
         read.find::<Entry>().count().await.unwrap(),
         read.find::<PointsOrder>().count().await.unwrap(),
-        read.find::<PointsUse>().count().await.unwrap(),
+        read.find::<Fact>().count().await.unwrap(),
         read.find::<TierChange>().count().await.unwrap(),
     ]
 }
@@ -56,7 +56,8 @@ async fn xuat_va_xoa() {
             "the buyer gets no words of staff"
         );
         let staff = people.export(&tenant, Uuid::from_u128(1)).await.unwrap();
-        assert_eq!(staff["customers"]["loyalty_changes_made"], 1);
+        // Một lệnh sửa điểm, và bộ quy tắc của cửa hàng.
+        assert_eq!(staff["customers"]["loyalty_changes_made"], 2);
         // Nhân viên bị xoá: con số ở lại, tên họ thì không.
         user_deleted(&club, 1).await;
         let entries: Vec<Entry> = tenant.db().read_latest().find().all().await.unwrap();

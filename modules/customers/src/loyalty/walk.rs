@@ -33,9 +33,11 @@ const RUN: StdDuration = StdDuration::from_secs(60);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Walk {
-    /// Mọi đơn có khách mà `orders` biết, kể cả đơn chưa có trong sổ: sau khi gộp khách thuê, hay khi một trong hai module vừa chạy lại.
+    /// Mọi đơn có khách mà `orders` biết, kể cả đơn chưa có trong sổ: sau khi gộp khách thuê, hay khi một trong hai module vừa chạy lại. Rồi tới [`Walk::Booked`].
     #[default]
     Everything,
+    /// Mọi đơn trong sổ: `orders` có thể không còn ghi đơn là của ai (dữ liệu người mua đã xoá theo yêu cầu).
+    Booked,
     /// Đơn chưa xong trong sổ, và đơn hoàn tất trong [`LATE_DAYS`] ngày qua: tin trả hàng, đảo tiền của chúng có thể đã thất lạc.
     Recent,
     /// Lần đặt chưa thành đã lâu.
@@ -71,8 +73,12 @@ impl CustomerService {
 
     /// Đi một chặng rồi xếp chặng sau. `false`: đã tới đơn cuối.
     pub(crate) async fn walk_on(&self, tenant: &TenantContext, leg: Leg) -> Result<bool, Error> {
-        let Some(after) = self.walk(tenant, leg).await? else { return Ok(false) };
-        self.plan(tenant, Leg { after, ..leg }).await?;
+        let next = match (self.walk(tenant, leg).await?, leg.walk) {
+            (Some(after), _) => Leg { after, ..leg },
+            (None, Walk::Everything) => Leg { walk: Walk::Booked, after: Uuid::nil() },
+            (None, _) => return Ok(false),
+        };
+        self.plan(tenant, next).await?;
         Ok(true)
     }
 
@@ -137,15 +143,19 @@ impl CustomerService {
         let read = tenant.db().read_latest();
         let find = read.find::<PointsOrder>().filter(PointsOrder::ID.gt(after));
         let open = PointsOrder::STATUS.eq(order_status::OPEN.to_owned());
-        let find = if walk == Walk::Lost {
-            let find = find.filter(open).filter(PointsOrder::PLACED.eq(false));
-            find.filter(PointsOrder::CREATED_AT.lte(old))
-        } else {
-            let since = today().checked_sub_days(LATE_DAYS).unwrap_or_default();
-            let late = Cond::all()
-                .with(PointsOrder::STATUS.eq(order_status::DONE.to_owned()))
-                .with(PointsOrder::COUNTED_ON.gte(Some(since)));
-            find.filter(Cond::any().with(open).with(late))
+        let find = match walk {
+            Walk::Lost => {
+                let find = find.filter(open).filter(PointsOrder::PLACED.eq(false));
+                find.filter(PointsOrder::CREATED_AT.lte(old))
+            }
+            Walk::Booked => find,
+            _ => {
+                let since = today().checked_sub_days(LATE_DAYS).unwrap_or_default();
+                let late = Cond::all()
+                    .with(PointsOrder::STATUS.eq(order_status::DONE.to_owned()))
+                    .with(PointsOrder::COUNTED_ON.gte(Some(since)));
+                find.filter(Cond::any().with(open).with(late))
+            }
         };
         let limit = u64::try_from(ASKED).unwrap_or(1);
         let rows = find.order_asc(PointsOrder::ID).limit(limit).all().await?;
@@ -153,7 +163,11 @@ impl CustomerService {
         let known = purchases.purchases(tenant, &ids).await?;
         let found: BTreeSet<Uuid> = known.iter().map(|purchase| purchase.id).collect();
         for purchase in &known {
-            later(self.settle_purchase(tenant, purchase, false).await, purchase.id);
+            let settled = self.settle_purchase(tenant, purchase, false).await;
+            if settled.is_err() && walk == Walk::Booked {
+                self.plan(tenant, Leg { walk: Walk::One, after: purchase.id }).await?;
+            }
+            later(settled, purchase.id);
         }
         for row in rows.iter().filter(|row| !row.placed && row.created_at <= old) {
             if found.contains(&row.id) {

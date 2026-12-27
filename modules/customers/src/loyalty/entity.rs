@@ -90,6 +90,8 @@ pub(crate) struct Member {
     pub joined_at: Timestamp,
     /// Đơn đặt trước lúc này mà chưa có trong sổ thì không tính: người đặt lúc đó chưa tham gia. Bằng `joined_at`, trừ khi hồ sơ đã được gộp.
     pub counts_from: Timestamp,
+    /// Lúc của việc gần nhất trong sổ: việc sau luôn muộn hơn, dù đồng hồ của hai máy chủ lệch nhau.
+    pub facts_at: Timestamp,
     /// Lần tham gia này. Điểm của lần trước đã mất lúc rời: ngăn điểm, đơn của chúng mang lần của chúng, nên trả hàng của đơn cũ không chạm tới điểm mới.
     pub era: Uuid,
     /// [`crate::entity::source`]: ai cho vào.
@@ -125,8 +127,8 @@ pub(crate) struct Bucket {
     /// Ngày cuối còn dùng được; [`never`] là không hết hạn (khoá chính không nhận `NULL`).
     pub expires_on: Date,
     pub points: i64,
-    /// Điểm của ngăn này đã hết hạn hay bị bỏ khi khách rời chương trình: trả hàng sau đó không đòi lại nữa.
-    pub gone: i64,
+    /// Nợ được trả bằng điểm nhỏ hơn: phần tiền đã trả mà chưa đủ một điểm của ngăn này.
+    pub credit_minor: i64,
 }
 
 /// Một dòng sổ điểm. Chỉ thêm, không sửa số, không xoá (trừ khi xoá cả khách).
@@ -164,6 +166,8 @@ pub(crate) struct PointsOrder {
     pub customer_id: Uuid,
     /// [`Member::era`] lúc đặt.
     pub era: Uuid,
+    /// Hồ sơ lúc đặt; hồ sơ gộp vào hồ sơ khác thì không đổi ([`Fact::line`]).
+    pub line: Uuid,
     /// Nút bán của đơn.
     pub unit_id: Uuid,
     pub currency: String,
@@ -187,10 +191,8 @@ pub(crate) struct PointsOrder {
     pub counted_minor: i64,
     /// Điểm đơn này được hưởng lúc này.
     pub earned: i64,
-    /// Phần điểm bị đòi lại mà không trừ, vì chúng đã hết hạn.
-    pub absorbed: i64,
-    /// Phần điểm bị đòi lại đã trừ thật, vì chúng còn đó hay đã bị tiêu.
-    pub reclaimed: i64,
+    /// Lúc điểm của đơn vào sổ lần đầu; đơn đổi sau đó thì sổ được tính lại như thể điểm vẫn vào lúc này.
+    pub earned_at: Option<Timestamp>,
     /// Ngày đơn được tính lần đầu: kỳ xét hạng và hạn điểm theo ngày này.
     pub counted_on: Option<Date>,
     /// Ngăn mà điểm của đơn nằm.
@@ -201,19 +203,42 @@ pub(crate) struct PointsOrder {
     pub updated_at: Timestamp,
 }
 
-/// Điểm một đơn đã lấy từ một ngăn, để trả về đúng giá trị và hạn của nó.
+/// Loại của [`Fact`].
+pub(crate) mod fact {
+    /// Đơn dùng điểm của một ngăn.
+    pub(crate) const SPEND: &str = "spend";
+    /// Điểm đã dùng quay về (`parent`: dòng `spend`), có thể với hạn mới.
+    pub(crate) const BACK: &str = "back";
+    /// Nhân viên thêm, bớt (`points` âm), hay số dư mang sang.
+    pub(crate) const GIVE: &str = "give";
+    /// Rời chương trình: lần tham gia `era` hết.
+    pub(crate) const CLOSE: &str = "close";
+    /// Hồ sơ `line` gộp vào hồ sơ `to_line`.
+    pub(crate) const JOIN: &str = "join";
+}
+
+/// Một việc đã xảy ra với điểm của một khách, để tính lại sổ từ đầu (`purse::replay`). Điểm TÍCH từ đơn thì nằm ở [`PointsOrder`], vì con số đó đổi theo đơn.
 #[derive(Record, Clone, Debug, PartialEq, Eq)]
-#[record(table = "customers_points_use", scope = tenant)]
-pub(crate) struct PointsUse {
+#[record(table = "customers_points_fact", scope = tenant)]
+pub(crate) struct Fact {
     #[record(primary_key)]
     pub id: Uuid,
     pub tenant_id: TenantKey,
     pub customer_id: Uuid,
-    pub order_id: Uuid,
+    /// Hồ sơ lúc đó. Hồ sơ gộp vào hồ sơ khác thì `customer_id` đổi, cột này thì không: trước lúc gộp, điểm của hai hồ sơ không bù nợ cho nhau.
+    pub line: Uuid,
+    /// [`fact`].
+    pub kind: String,
+    pub happened_at: Timestamp,
+    pub order_id: Option<Uuid>,
+    pub parent: Option<Uuid>,
+    pub to_line: Option<Uuid>,
+    pub era: Uuid,
     pub value_minor: i64,
     pub currency: String,
     pub expires_on: Date,
     pub points: i64,
+    /// Của `spend`: phần đã quay về.
     pub returned: i64,
 }
 

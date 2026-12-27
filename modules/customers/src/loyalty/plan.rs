@@ -5,7 +5,8 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::time::Date;
 use modules_money::{Money, MoneyError, Ratio, RoundingMode};
 
-use super::entity::{Bucket, Tier};
+use super::entity::Tier;
+use super::purse::Held;
 
 /// Số điểm lớn nhất của một lần tính: xa trên mọi chương trình thật, và cộng cả triệu lần vẫn vừa `i64`.
 pub(crate) const POINTS_MAX: i64 = 1_000_000_000_000;
@@ -100,30 +101,30 @@ pub(crate) struct Redeemed {
 
 /// Lấy tối đa `wanted` điểm, bớt tối đa `room` tiền, điểm sắp hết hạn trước. Kết quả chỉ tuỳ vào đầu vào: xem trước và đặt thật ra cùng một số.
 pub(crate) fn redeem(
-    buckets: &[Bucket],
+    held: &[Held],
     currency: &str,
     today: Date,
     wanted: i64,
     room: i64,
 ) -> Redeemed {
-    let mut order: Vec<usize> = (0..buckets.len()).collect();
-    order.sort_by_key(|at| (buckets[*at].expires_on, buckets[*at].value_minor));
+    let mut order: Vec<usize> = (0..held.len()).collect();
+    order.sort_by_key(|at| (held[*at].slot.expires_on, held[*at].slot.value_minor));
     let mut found = Redeemed::default();
     for at in order {
-        let bucket = &buckets[at];
-        let usable = bucket.points > 0
-            && bucket.currency == currency
-            && bucket.expires_on >= today
-            && bucket.value_minor > 0;
+        let Held { slot, points: there, .. } = &held[at];
+        let usable = *there > 0
+            && slot.currency == currency
+            && slot.expires_on >= today
+            && slot.value_minor > 0;
         if !usable {
             continue;
         }
-        let fits = (room - found.minor) / bucket.value_minor;
-        let points = bucket.points.min(wanted - found.points).min(fits);
+        let fits = (room - found.minor) / slot.value_minor;
+        let points = (*there).min(wanted - found.points).min(fits);
         if points > 0 {
             found.points += points;
             // Không tràn: `points <= room / value`.
-            found.minor += points * bucket.value_minor;
+            found.minor += points * slot.value_minor;
             found.taken.push((at, points));
         }
     }
@@ -195,23 +196,17 @@ mod tests {
     use autoxide_kernel::tenancy::TenantId;
     use uuid::Uuid;
 
+    use super::super::purse::Slot;
     use super::*;
 
     fn day(year: i16, month: i8, day: i8) -> Date {
         Date::new(year, month, day).unwrap()
     }
 
-    fn bucket(points: i64, value: i64, expires_on: Date) -> Bucket {
-        Bucket {
-            tenant_id: TenantKey::new(TenantId::from_uuid(Uuid::nil())),
-            customer_id: Uuid::nil(),
-            era: Uuid::nil(),
-            value_minor: value,
-            currency: "VND".to_owned(),
-            expires_on,
-            points,
-            gone: 0,
-        }
+    fn bucket(points: i64, value: i64, expires_on: Date) -> Held {
+        let slot =
+            Slot { era: Uuid::nil(), value_minor: value, currency: "VND".to_owned(), expires_on };
+        Held { slot, points, credit_minor: 0 }
     }
 
     fn tier(rank: i32, threshold: i64) -> Tier {
