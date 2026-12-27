@@ -17,7 +17,8 @@ use crate::api::ParcelStatus as Status;
 use crate::bookings::{by_hand, may_be_booked};
 use crate::entity::{History, Parcel, ParcelLine, Service, booking, kind};
 use crate::errors::{
-    cash_not_allowed, order_not_found, parcel_not_found, service_not_found, wrong_status,
+    carrier_unknown, cash_not_allowed, order_not_found, parcel_not_found, service_not_found,
+    wrong_status,
 };
 use crate::moves::{Right, Step, lock_parcel, next, save};
 use crate::permissions::{SHIPPING_READ, SHIPPING_WRITE};
@@ -198,11 +199,15 @@ impl ShippingService {
         if let Some(id) = asked {
             // Người gói hàng đổi được sang cách khác, miễn là cửa hàng này đang dùng nó.
             let all = offered(&read, tenant, order.org_id).await?;
-            return all
-                .into_iter()
-                .find(|one| one.id == id)
-                .ok_or_else(service_not_found)
-                .map(Some);
+            let service = all.into_iter().find(|one| one.id == id).ok_or_else(service_not_found)?;
+            // Gói của khách không còn bộ nối thì không chọn mới hãng đó được. Cách người mua đã chọn (và đã trả phí) thì vẫn gửi được, ở dưới.
+            if let Some(name) = &service.carrier
+                && chosen(order.shipping_code.as_deref()) != Some(id)
+                && self.carriers.offered_one(tenant, name).await?.is_none()
+            {
+                return Err(carrier_unknown());
+            }
+            return Ok(Some(service));
         }
         let Some(id) = chosen(order.shipping_code.as_deref()) else { return Ok(None) };
         let chain = scope::chain(&read, tenant, order.org_id).await?;

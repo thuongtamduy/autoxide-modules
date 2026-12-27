@@ -28,7 +28,7 @@ pub(crate) const EVENT_MAX: usize = 200;
 const UNKNOWN_DAYS: i64 = 3;
 /// Mã `problem` của một tin không kiện nào nhận.
 pub(crate) const UNKNOWN: &str = "shipping.tracking_code_unknown";
-/// Dấu `problem` của một tin ĐANG CHỜ mà trước đây đã đưa sang khách khác: chỉ làm khi mọi khách trả lời là chưa ai làm nó.
+/// Mã `problem` của một tin mà trước đây đã đưa sang khách khác, đang chờ hay đã thôi chờ: chỉ làm khi mọi khách trả lời là chưa ai làm nó.
 const HANDED_OVER: &str = "shipping.update_handed_over";
 
 /// Kiện nào mang mã của một tin. Xét lần lượt ([`Wanted::ALL`]) và ở MỌI khách trước khi sang mức sau, nên mã thật luôn thắng mã gõ nhầm.
@@ -280,7 +280,9 @@ impl ShippingService {
             Spread::Nowhere => UNKNOWN_DAYS,
         };
         if row.created_at < Timestamp::now() - Duration::from_days(days) {
-            self.close_update(tenant, &row, None, update_state::REFUSED, Some(UNKNOWN)).await?;
+            // Bỏ rồi vẫn phải nhớ là từng đưa sang khách khác: hãng gửi lại thì luật "chờ đủ mọi khách" còn nguyên.
+            let problem = if handed { HANDED_OVER } else { UNKNOWN };
+            self.close_update(tenant, &row, None, update_state::REFUSED, Some(problem)).await?;
         }
         Ok(())
     }
@@ -465,7 +467,11 @@ pub(crate) async fn note(
     let mut known = known.all().await?;
     known.retain(|known| {
         let homes = ids_of(&known.homes);
-        meet(&homes, voice.homes) && same(&homes, parcel) && says(known, said)
+        // Chưa tìm kiện mà dòng đã làm chỉ nói về vài tài khoản của người ký: có thể tin này là của tài khoản còn lại, trùng số. Ghi một dòng chờ để tìm kiện rồi mới biết (`Begun::is`).
+        let all = parcel.is_some()
+            || rank(known) != Rank::Begun
+            || voice.homes.iter().all(|home| homes.contains(home));
+        all && meet(&homes, voice.homes) && same(&homes, parcel) && says(known, said)
     });
     let Some(known) = known.into_iter().min_by_key(|known| (rank(known), known.id)) else {
         let id = row.id;

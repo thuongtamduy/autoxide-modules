@@ -46,6 +46,9 @@ async fn in_time<T>(ask: impl Future<Output = Result<T, Error>>) -> Option<T> {
 /// Khách đã tách đi lâu hơn chừng này mà không trả lời thì thôi, không phải chờ: kiện đặt trước lúc tách nay đã xong từ lâu. Không thì một chi nhánh nghỉ hẳn làm mọi mã gõ tay của khách cũ chờ mãi.
 const LEFT_DAYS: i64 = 180;
 
+/// Đồng hồ của hãng chậm hơn máy chủ nhiều nhất chừng này.
+const CLOCKS_DIFFER: Duration = Duration::from_mins(10);
+
 /// Mở khách ghi trong địa chỉ, và các khách dữ liệu của nó đã sang.
 pub(crate) const RECEIVE: CrossTenant = CrossTenant::new(
     "shipping.receive_updates",
@@ -139,8 +142,11 @@ impl ShippingService {
                 return Ok(Spread::Waits);
             }
             match self.seek(voice, wanted, said, &mut told.silent).await? {
+                // Chưa hỏi đủ thì tin từng đưa đi, hay tin kể chuyện trước cả lúc kiện này được lập (mã được hãng cấp lại), có thể là tin mà khách im lặng kia đã làm.
                 Sought::Found(_, parcel)
-                    if handed && !sure && !told.begun.iter().any(|one| one.is(Some(&parcel))) =>
+                    if !sure
+                        && (handed || said.at + CLOCKS_DIFFER < parcel.created_at)
+                        && !told.begun.iter().any(|one| one.is(Some(&parcel))) =>
                 {
                     return Ok(Spread::Waits);
                 }
@@ -339,11 +345,15 @@ impl Receiver {
             )
             .with_param("max", UPDATES_MAX));
         }
+        for said in &mut updates {
+            name_it(said);
+        }
+        // Không có mã vận đơn thì tin không nói về kiện nào: không có gì để giữ, hay để người tìm.
         let count = updates.len();
-        updates.retain(usable);
+        updates.retain(|said| clean(&tracking_key(&said.tracking_code)));
         if updates.len() < count {
             let carrier = self.carrier.name();
-            tracing::error!(carrier, "a carrier sent updates without a usable id or code");
+            tracing::error!(carrier, "a carrier sent updates without a usable tracking code");
         }
         Ok(updates)
     }
@@ -452,12 +462,21 @@ pub(crate) async fn remember_account(
     transaction.insert(row).exec().await.map(drop)
 }
 
-/// Tin có mã của nó và mã vận đơn, vừa cột.
-fn usable(said: &CarrierUpdate) -> bool {
-    let (event, key) = (said.event_id.trim(), tracking_key(&said.tracking_code));
-    // PostgreSQL không giữ được ký tự NUL, và không mã thật nào có ký tự điều khiển.
-    let clean = |text: &str| !text.is_empty() && !text.chars().any(char::is_control);
-    clean(event) && event.chars().count() <= EVENT_MAX && clean(&key)
+/// PostgreSQL không giữ được ký tự NUL, và không mã thật nào có ký tự điều khiển.
+fn clean(text: &str) -> bool {
+    !text.is_empty() && !text.chars().any(char::is_control)
+}
+
+/// Tin thiếu mã của nó, hay mã không vừa cột, thì lấy nội dung làm mã: tiền trong tin không được mất chỉ vì bộ nối quên một trường.
+fn name_it(said: &mut CarrierUpdate) {
+    let event = said.event_id.trim();
+    if clean(event) && event.chars().count() <= EVENT_MAX {
+        return;
+    }
+    let status = said.status.map(|status| status.as_str());
+    let (code, at) = (tracking_key(&said.tracking_code), said.at.as_unix_micros());
+    let content = format!("{event}\n{code}\n{status:?}\n{:?}\n{at}", said.collected_minor);
+    said.event_id = format!("content:{}", sha256(&content));
 }
 
 /// Sau khi gộp, tài khoản của khách đã gộp là của CẢ khách nhận: đưa dòng của nó lên gốc, để sau này tách nút đó ra thì tài khoản ở lại.

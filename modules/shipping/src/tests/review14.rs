@@ -432,7 +432,10 @@ async fn bao_truoc_khi_dat(test: &TestDatabase, status: &str) {
     let north = split(&app, "acme", tree.a, "north", "spare").await;
     drain(&app).await;
     app.clock().set(at("2026-12-20T09:00:00Z"));
-    assert_eq!(send(&app, &hook, acme.id(), &delivered()).await.0.as_u16(), 200);
+    // Tin kể chuyện của lúc này, không phải của lúc chưa có kiện (tin như vậy phải chờ nhánh trả lời).
+    let mut said = delivered();
+    said[0]["at"] = json!("2026-12-20T09:00:00Z");
+    assert_eq!(send(&app, &hook, acme.id(), &said).await.0.as_u16(), 200);
     turn(&app, &north, status).await;
     next_code(&app, "X1");
     let (order, one) = packed(&app, "boss", &b, None).await;
