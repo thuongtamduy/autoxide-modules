@@ -175,17 +175,29 @@ impl ShippingService {
         let several = voice.homes.len() > 1;
         let mut found: Vec<(TenantContext, Parcel)> = Vec::new();
         for wanted in Wanted::ALL {
-            // Mã do hãng trả thắng mã người gõ, trong một tài khoản. Nhiều tài khoản thì phải biết cả hai loại; kiện đã huỷ thì chỉ hỏi khi không còn ai khác, dù đã xong từ lâu.
+            // Mã do hãng trả thắng mã người gõ, trong một tài khoản. Nhiều tài khoản thì phải biết cả hai loại; kiện đã huỷ thì chỉ hỏi khi không còn kiện nào khác, hay chỉ còn kiện đã xong từ lâu.
             let going = found.iter().any(|(_, parcel)| !is_past(parcel, said));
-            if (going && !several) || (!found.is_empty() && wanted == Wanted::Gone) {
+            if going && (!several || wanted == Wanted::Gone) {
                 break;
             }
             let guess = wanted != Wanted::Given;
             if !told.heard.enough(handed) && (several || handed || guess) {
                 return Ok(Spread::Waits);
             }
+            let live = found.len();
             let heard = self.seek(voice, wanted, said, &mut told, &mut found).await?;
             told.heard = told.heard.and(heard);
+            // Kiện cũ vẫn đứng trước kiện huỷ. Nhưng kiện huỷ mới đây, của đơn khác, thì tin có thể là của nó (mã được cấp lại, huỷ mà hãng vẫn giao): vào nhầm kiện cũ là mất tiền của đơn kia mà không ai biết.
+            if wanted == Wanted::Gone && live > 0 {
+                let orders: Vec<Uuid> = found[..live].iter().map(|(_, one)| one.order_id).collect();
+                let gone = found.split_off(live);
+                if gone
+                    .iter()
+                    .any(|(_, one)| !is_past(one, said) && !orders.contains(&one.order_id))
+                {
+                    return Ok(Spread::Waits);
+                }
+            }
         }
         // Kiện đã xong từ lâu không giành tin với kiện còn đi, ở khách nào hay của tài khoản nào cũng vậy.
         if found.iter().any(|(_, parcel)| !is_past(parcel, said)) {
