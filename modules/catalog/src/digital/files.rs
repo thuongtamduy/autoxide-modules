@@ -139,7 +139,7 @@ impl ProductService {
         let files = self.images.files.as_ref().ok_or_else(unavailable)?;
         let info = files.find(tenant, principal, file_id).await.map_err(at_field)?;
         // File đang công khai thì ai cũng có thể đã tải: người bán phải biết, không lặng lẽ đóng nó.
-        if !self.images.public(tenant, [file_id]).await?.is_empty() {
+        if !self.images.public_now(tenant, [file_id]).await?.is_empty() {
             return Err(Error::validation(vec![FieldError::new(
                 "file_id",
                 "public",

@@ -190,7 +190,7 @@ impl OrderService {
                 && row.status == payment_state::SUCCEEDED
         });
         let source = source.ok_or_else(payment_not_found)?;
-        if input.method.is_none() && self.plugs.gateway(&source.method).is_none() {
+        if input.method.is_none() && self.plugs.gateway(&source.method)?.is_none() {
             return Err(Error::conflict(
                 "orders.gateway_not_offered",
                 "This order cannot be paid online that way.",
@@ -226,7 +226,7 @@ impl OrderService {
         tenant: &TenantContext,
         row: &Payment,
     ) -> Result<(), Error> {
-        let Some(plug) = self.plugs.gateway(&row.method) else { return Ok(()) };
+        let Some(plug) = self.plugs.gateway(&row.method)? else { return Ok(()) };
         let read = tenant.db().read_latest();
         let source = match row.payment_id {
             Some(id) => read.find::<Payment>().filter(Payment::ID.eq(id)).one().await?,

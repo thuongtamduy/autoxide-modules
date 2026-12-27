@@ -71,7 +71,7 @@ impl Module for SlowModule {
         Manifest::new("fakepay", "A slow gateway, for tests.").depends_on(["orders"])
     }
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.require::<dyn Orders>()?.plug_payments(self.0.clone())
+        context.contribute::<dyn Payments>(self.0.clone())
     }
 }
 

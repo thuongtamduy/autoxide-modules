@@ -3,6 +3,7 @@
 //! - `shipping.reconcile`: mười lăm phút một lần, cho từng khách: bước đang dở với đơn, vận đơn chưa đặt / chưa huỷ xong, tiền chưa ghi vào đơn, tin chưa làm theo.
 //! - `shipping.start_day`: so lại mọi kiện đang mở với đơn của nó, thử lại kiện đang vướng, báo hàng tới muộn, bỏ chữ tự do và tin cũ.
 //! - `shipping.work_updates`: ngay sau khi một file nhập được ghi.
+//! - `shipping.follow_updates`: ngay sau khi một tin của hãng được ghi.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -37,6 +38,16 @@ pub(crate) struct WorkUpdates {}
 
 impl Job for WorkUpdates {
     const KIND: &'static str = "shipping.work_updates";
+}
+
+/// Làm theo các tin một hãng vừa gửi.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct FollowUpdates {
+    pub ids: Vec<Uuid>,
+}
+
+impl Job for FollowUpdates {
+    const KIND: &'static str = "shipping.follow_updates";
 }
 
 pub(crate) fn schedules() -> [Schedule; 2] {
@@ -315,6 +326,22 @@ impl JobHandler for Import {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         self.0.work_updates(tenant).await
+    }
+}
+
+pub(crate) struct Follow(pub(crate) Arc<ShippingService>);
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for Follow {
+    /// Tin nào chưa làm được thì vẫn đang chờ: `shipping.reconcile` làm tiếp, nên một tin hỏng không chặn tin sau.
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        let Some(tenant) = &job.tenant else { return Ok(()) };
+        let work = serde_json::from_value(job.payload.clone());
+        let FollowUpdates { ids } = work.map_err(Error::internal)?;
+        for id in ids {
+            later(self.0.work_or_forward(tenant, id).await, id);
+        }
+        Ok(())
     }
 }
 

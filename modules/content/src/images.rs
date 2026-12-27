@@ -35,7 +35,7 @@ pub(crate) type FilesApi = Option<Arc<dyn Files>>;
 /// Ảnh công khai theo ID file: địa chỉ, rộng, cao, các cỡ nhỏ hơn; file không công khai thì không có trong đây.
 pub(crate) type Images = HashMap<Uuid, PublicFile>;
 
-/// Số ID mỗi lần hỏi: giới hạn của `Files::public_files`.
+/// Số ID mỗi lần hỏi: giới hạn của `Files::public_files`, `public_now`.
 const IDS_PER_CALL: usize = 200;
 /// Số ID ảnh nêu trong lỗi.
 const NAMED_MAX: usize = 20;
@@ -54,6 +54,21 @@ pub(crate) async fn public_images(
         images.extend(files.public_files(tenant, chunk).await?);
     }
     Ok(images)
+}
+
+/// Những file trong `ids` ai cũng tải được LÚC NÀY, theo điều vừa ghi chứ không theo bản sao có thể trễ: cho câu trả lời quyết định một lần ghi.
+pub(crate) async fn public_now(
+    files: &FilesApi,
+    tenant: &TenantContext,
+    ids: impl IntoIterator<Item = Uuid>,
+) -> Result<HashSet<Uuid>, Error> {
+    let mut public = HashSet::new();
+    let Some(files) = files else { return Ok(public) };
+    let ids: Vec<Uuid> = ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
+    for chunk in ids.chunks(IDS_PER_CALL) {
+        public.extend(files.public_now(tenant, chunk).await?);
+    }
+    Ok(public)
 }
 
 /// Địa chỉ của ảnh `id` trong `images`; không có ảnh hay ảnh không công khai: `None`.
@@ -117,7 +132,7 @@ impl CheckedImages {
             ids.extend(crate::body::image_ids(&entry.body));
             ids.extend(seo::draft_latest(tenant, entry_id).await?.files());
         }
-        let public = public_images(files, tenant, ids.iter().copied()).await?.into_keys().collect();
+        let public = public_now(files, tenant, ids.iter().copied()).await?;
         let images = Asked::Files { ids, public, opened: Opened::default() };
         Ok(CheckedImages { images, addresses: None })
     }
@@ -132,7 +147,7 @@ impl CheckedImages {
         }
     }
 
-    /// Các ảnh `now` vừa được mở cho lần đăng này: tính là công khai, không hỏi lại (bản sao đọc có thể trễ).
+    /// Các ảnh `now` vừa được mở cho lần đăng này: tính là công khai, không hỏi lại.
     pub(crate) fn with_opened(mut self, now: Opened) -> Self {
         if let Asked::Files { public, opened, .. } = &mut self.images {
             public.extend(&now.files);

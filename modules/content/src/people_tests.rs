@@ -64,6 +64,40 @@ async fn xuat_du_thu_mot_tai_khoan_da_lam() {
     .unwrap();
 }
 
+/// Từng cột do module tự ghi từ người đang gọi đều được nêu cho lượt quét mỗi đêm của `privacy`, và thôi nêu khi đã bỏ dấu. Tài khoản mà người quản lý gõ vào hồ sơ tác giả thì không nêu: không ai kiểm nó có thật.
+#[tokio::test]
+async fn neu_moi_nguoi_con_dau() {
+    use crate::entity::Entry;
+    use crate::revisions::Revision;
+    use crate::schedules::Schedule;
+    TestDatabase::run(async |test| {
+        let app = users(TestApp::builder(test)).module(crate::module()).build().await.unwrap();
+        let new = json!({"kind": "post", "locale": "vi", "title": "Bài"});
+        let post = id(&made(&app, "/entries", "ada", new).await);
+        let (status, answer) =
+            call(&app, "PATCH", &format!("/entries/{post}"), "eve", Some(json!({"title": "Khác"})))
+                .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        made(&app, &format!("/entries/{post}/request-review"), "ada", json!({})).await;
+        let when = json!({"action": "publish", "run_at": at(60)});
+        made(&app, &format!("/entries/{post}/schedules"), "eve", when).await;
+        made(&app, "/authors", "ada", json!({"name": "Gõ tay", "user_id": Uuid::from_u128(0x404)}))
+            .await;
+        let (people, tenant) = (crate::people::People::offline(), app.default_tenant());
+        let mut known = [ADA, 0xe7e].map(Uuid::from_u128);
+        known.sort_unstable();
+        assert_eq!(modules_common::people_check::listed(&people, &tenant).await.unwrap(), known);
+        modules_common::person_marks!(people, tenant, [
+            Entry[ID] CREATED_BY,
+            Revision[ID] CREATED_BY,
+            Schedule[ID] CREATED_BY,
+            EntryAi[ENTRY_ID] REVIEW_REQUESTED_BY,
+        ]);
+    })
+    .await
+    .unwrap();
+}
+
 /// Tác giả khách mời không có tài khoản: tra theo id hồ sơ thì xuất được, xoá được (gỡ khỏi bài, có event), gọi lại vẫn
 /// xong. Email / số điện thoại: module không giữ.
 #[tokio::test]

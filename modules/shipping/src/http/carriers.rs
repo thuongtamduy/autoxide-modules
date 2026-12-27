@@ -37,8 +37,9 @@ pub(crate) struct CarrierResponse {
     pub title: String,
     /// The shop set up its account there, so parcels can be booked.
     pub ready: bool,
-    /// Paste this address into the page of the carrier for updates. It is different for each tenant and stays the same; it is no secret, but gives it to
-    /// nobody else. `null`: the public address of this server is not set (`AUTOXIDE_HTTP_PUBLIC_URL`), or you may not manage the whole tenant.
+    /// Paste this address into the page of the carrier for updates. It is different for each tenant and stays the same; give it to nobody else.
+    /// `null`: this carrier sends no updates, the public address of this server is not set (`AUTOXIDE_HTTP_PUBLIC_URL`), or you may not manage the
+    /// whole tenant.
     pub webhook_url: Option<String>,
 }
 
@@ -57,18 +58,25 @@ pub(crate) async fn listed(
     let whole = scope::root(tenant);
     let whole = principal.require_at(&read, &SHIPPING_MANAGE, scope::target(whole)).await.is_ok();
     let mut rows = Vec::new();
-    for carrier in service.carriers.all() {
-        let path = service.webhook_path(tenant, carrier.name()).await?;
+    for carrier in service.carriers.offered(tenant).await? {
         // Một bộ nối hỏng không được che các bộ nối khác.
         let ready = carrier.ready(tenant, OrgId::from_uuid(org)).await.unwrap_or_else(|error| {
             tracing::warn!(carrier = carrier.name(), code = error.code(), "a carrier is not ready");
             false
         });
+        let webhook_url = match carrier.webhook().filter(|_| whole) {
+            Some(hook) => match service.webhooks.url(tenant, &hook).await {
+                Ok(url) => Some(url),
+                Err(error) if error.code() == "public_url_missing" => None,
+                Err(error) => return Err(error),
+            },
+            None => None,
+        };
         rows.push(CarrierResponse {
             name: carrier.name().to_owned(),
             title: carrier.title().to_owned(),
             ready,
-            webhook_url: service.public_url.link(&path).ok().filter(|_| whole),
+            webhook_url,
         });
     }
     page_of(rows, |row| row.name.clone(), page)
@@ -76,7 +84,7 @@ pub(crate) async fn listed(
 
 /// List connected carriers.
 ///
-/// Requires `shipping.manage` at the unit (without `org_id`: at the root unit). By name.
+/// Requires `shipping.manage` at the unit (without `org_id`: at the root unit). By name. A carrier the plan of the tenant leaves out is not listed.
 #[endpoint(
     get,
     path = "/carriers",

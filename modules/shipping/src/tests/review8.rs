@@ -4,14 +4,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use autoxide_kernel::error::Error;
+use autoxide_kernel::inbound::{InboundRequest, InboundWebhook};
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 use tokio::sync::Semaphore;
 
 use super::carrier::{FakeCarrier, Mood};
 use super::*;
 use crate::api::{
-    BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierMessage, CarrierQuote,
-    CarrierUpdate, QuoteRequest, Shipping,
+    BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierQuote, CarrierUpdate,
+    MessageCheck, QuoteRequest,
 };
 
 const EXPIRED: &str = "fake.token_expired";
@@ -109,12 +110,18 @@ impl Carrier for Script {
     ) -> Result<CarrierLabel, Error> {
         self.inner.label(tenant, booking).await
     }
-    async fn read_webhook(
+    fn webhook(&self) -> Option<InboundWebhook> {
+        self.inner.webhook()
+    }
+    async fn check_message(
         &self,
         tenant: &TenantContext,
-        message: CarrierMessage<'_>,
-    ) -> Result<Vec<CarrierUpdate>, Error> {
-        self.inner.read_webhook(tenant, message).await
+        message: &InboundRequest,
+    ) -> Result<MessageCheck, Error> {
+        self.inner.check_message(tenant, message).await
+    }
+    fn read_message(&self, message: &InboundRequest) -> Result<Vec<CarrierUpdate>, Error> {
+        self.inner.read_message(message)
     }
 }
 
@@ -122,10 +129,10 @@ struct Plug(Arc<Script>);
 
 impl Module for Plug {
     fn manifest(&self) -> Manifest {
-        Manifest::new("fake_carrier", "A scripted carrier.").depends_on(["shipping"])
+        Manifest::new("fake_carrier", "A scripted carrier.")
     }
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.require::<dyn Shipping>()?.plug_carrier(self.0.clone())
+        context.contribute::<dyn Carrier>(self.0.clone())
     }
 }
 
@@ -145,8 +152,8 @@ async fn scripted(test: &TestDatabase) -> (Arc<Store>, Arc<Script>) {
     });
     let builder = depended(TestApp::builder(test))
         .provide::<FakeCarrier>(inner)
-        .module(crate::module())
-        .module(Plug(script.clone()));
+        .module(Plug(script.clone()))
+        .module(crate::module());
     let store = Arc::new(stock_up(people(builder).build().await.unwrap()).await);
     born_earlier(&store).await;
     (store, script)

@@ -27,8 +27,8 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 ### Đồ thử ổn định: xuất và xoá dữ liệu của một người, tạo người phải xác nhận lại đăng nhập
 
-- **Cần gì:** (1) `TestApp` xuất / xoá dữ liệu cá nhân qua đúng các sổ mà core hỏi (`PersonalData`, `SubjectData`): nay phải đi qua `TestApp::modules` (`unstable`), còn
-  `personal_data_modules` / `subject_data_modules` chỉ nói tên module; (2) tạo `Principal` đăng nhập đã lâu ở khách có đánh dấu permission nhạy cảm (nay
+- **Cần gì:** (1) `TestApp` xuất / xoá dữ liệu cá nhân qua đúng các sổ mà core hỏi (`PersonalData`, `SubjectData`): nay phải đi qua `TestApp::modules` (`unstable`); phần ổn định mới có
+  `personal_data_modules`, `subject_data_modules`, `people_with_data`; (2) tạo `Principal` đăng nhập đã lâu ở khách có đánh dấu permission nhạy cảm (nay
   là `unstable::access::StepUp`); (3) lùi rồi nâng lại vài migration trên database đang có dữ liệu (nay là `unstable::migration::Migrator`).
 - **Vì sao chung:** module nào giữ dữ liệu người, có lệnh nhạy cảm hay có bước dữ liệu trong migration đều phải thử; không thuộc ngành nào; không phụ thuộc database.
 - **Module dùng:** mọi module đang có (ngay); mọi module sau.
@@ -44,78 +44,32 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** sắp theo giá hay ngày thì `catalog` ghép `LIKE '% từ%'` cùng luật (`search::matching`).
 - **Ngày ghi / báo điều phối:** 24/12/2026
 
-### Nhóm dòng phải ghi cùng nhau trong khung nhập
-
-- **Cần gì:** `ImportHandler` khai khoá nhóm của một dòng (vd `fn group(&self, row: &Self::Row) -> Option<String>`); các dòng cùng nhóm luôn ở cùng một lượt ghi, một dòng trong nhóm bị từ chối thì cả nhóm không ghi, và chạy thử đưa cả nhóm.
-- **Vì sao chung:** file nào có nhiều dòng tả MỘT việc cũng cần (các lô của một mặt hàng, các vế của một bút toán); không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `inventory` (ngay: kiểm kê nhiều lô của một mặt hàng); `finance` (sau: bút toán nhiều dòng).
-- **Tạm thời trong module:** xét theo lượt 200 dòng của core; dòng bị từ chối thì nhập lại với cột `take_held`.
-- **Ngày ghi / báo điều phối:** 26/12/2026
-
-### Hỏi một lần nhiều đơn vị có đang khoá không
-
-- **Cần gì:** `OrgTree::ensure_writable_unlocked` cho nhiều nút trong một câu truy vấn, vd `OrgTree::writable_of(db, tenant, &[OrgId]) -> HashSet<OrgId>` (nút có mọi nút trên đều đang mở).
-- **Vì sao chung:** module nào gom dữ liệu của nhiều đơn vị cho một câu trả lời cũng phải bỏ đơn vị đang khoá; không thuộc ngành nào; `OrgTree::ancestors_of` đã làm vậy cho nút trên.
-- **Module dùng:** `inventory` (ngay: kho nào bán được); `orders` (sau).
-- **Tạm thời trong module:** hỏi từng nút có kho (`warehouses.rs`, `usable`): số câu theo số đơn vị có kho phục vụ, không theo số hàng.
-- **Ngày ghi / báo điều phối:** 26/12/2026
-
 ### Khai trường nội dung ở hạng ổn định
 
 - **Cần gì:** đưa `unstable::content` (`ContentKind`, `ContentField`, `ContentSource`, `ContentRecord`, `ContentText`, `Want`, `ContentChecker`, `Verdict`…, và `Contents` cho bộ quét), `Manifest::unstable(…).content`, cùng `TestApp::undeclared_content`,
   `unloaded_content` ra hạng ổn định.
 - **Vì sao chung:** luật "sáu thứ" bắt mọi module khai, nên mọi module phải bật feature `unstable` cho mã chạy thật; khi đó trình biên dịch không còn chặn thứ thử nghiệm nào khác. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** cả chín module (ngay); mọi module sau.
+- **Module dùng:** cả mười module (ngay); mọi module sau.
 - **Tạm thời trong module:** dùng bản thử nghiệm, chỉ phần này (`DECISIONS.md`, mục Cách làm).
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
-### Đọc phần góp của module khởi động sau, trong phần ổn định
+### Bỏ app thì core bỏ các phần module đã góp
 
-- **Cần gì:** `StartContext::later_contributions` (hay một cách tương đương) vào `xtask/stable-surface.txt`: module nền đọc phần góp của module đứng sau nó.
-- **Vì sao chung:** module nền nào có chỗ cắm cho module sau cũng cần; không có khái niệm ngành; không đụng database.
-- **Module dùng:** `orders` (ngay: cổng thanh toán, phí giao, giảm giá); `promotions` (ngay: cắm vào `orders`); `shipping` (ngay: hãng vận chuyển); `finance` (sau).
-- **Tạm thời trong module:** `orders::api::Orders` có ba hàm `plug_…` để module sau gọi trong `start` của nó, giữ trong `plugs.rs`.
-- **Ngày ghi / báo điều phối:** 26/12/2026
-
-### Cài đặt danh sách header mà trình duyệt được gửi từ tên miền khác
-
-- **Cần gì:** module khai được header riêng của nó cho CORS (nay danh sách cố định trong core).
-- **Vì sao chung:** khoá phiên của khách chưa đăng nhập (giỏ hàng, bản nháp form, khảo sát) hợp lẽ nhất là một header; không thuộc ngành nào.
-- **Module dùng:** `orders` (ngay: khoá giỏ); `promotions` (sau).
-- **Tạm thời trong module:** khoá giỏ và mã mở đơn đi trong thân request, nên các lệnh ĐỌC giỏ, đọc đơn của khách vãng lai là `POST`.
-- **Ngày ghi / báo điều phối:** 26/12/2026
-
-### Hỏi gói của khách có module nào không, trong phần ổn định
-
-- **Cần gì:** một cách ổn định để module hỏi "khách này đang dùng được module tôi không" (nay chỉ có `unstable::entitlement::EntitlementsHandle::module_enabled`), hoặc core tự chặn phần đóng góp, phần cắm của module mà gói không có.
-- **Vì sao chung:** core chặn route, tool, event, job của module không có trong gói, nhưng không chặn được lời gọi qua trait từ module khác. Module nào cắm vào module khác cũng gặp; không có khái niệm ngành; không chạm database.
-- **Module dùng:** `promotions` (ngay: cắm giảm giá vào `orders`); `shipping` (ngay: cắm phí giao vào `orders`); `finance` (sau).
-- **Tạm thời trong module:** hàm `serves` ở `promotions/src/service.rs` và `shipping/src/service.rs`, mỗi module dùng API thử nghiệm ở đúng một chỗ.
+- **Cần gì:** lúc các module dừng (app của test bị bỏ, máy chủ tắt), core bỏ các `SettingGuard`, và mọi phần góp khác nó đang giữ, như đã làm với danh sách bên xử lý dữ liệu; hoặc `TestApp` báo khi bỏ app mà module còn sống.
+- **Vì sao chung:** module nào cũng giữ `TenantSettings`, mà `TenantSettings` giữ guard của module: guard chỉ cần giữ lại module, trực tiếp hay qua module khác, là thành vòng, không gì báo. Không thuộc ngành nào.
+- **Module dùng:** `catalog`, `content` (ngay: đã gỡ hai vòng như vậy bằng `Weak`); mọi module sau có guard.
+- **Tạm thời trong module:** giữ `Weak` trong guard; `server/tests/released.rs` canh cả server.
+- **Số đo** (27/12/2026, SQLite, bản debug, 20 bài của `shipping` chạy một luồng): khi còn vòng thì cuối lượt 1,6 GB, 82 luồng, 223 file mở và còn tăng; gỡ vòng thì đứng ở 0,6 GB, 7 luồng, 20 file mở. Mỗi app bị giữ lại tốn chừng 50 MB.
 - **Ngày ghi / báo điều phối:** 27/12/2026
 
-### Nhận webhook của nhà cung cấp ngoài, trong phần ổn định
+### Khách nào đã cấp địa chỉ nhận tin
 
-- **Cần gì:** đưa khung nhận tin của `unstable::provider` (địa chỉ theo khách, thân thô, kiểm chữ ký, theo khách qua lượt tách / gộp) ra hạng ổn định, kèm chỗ để bên nhận tự chọn thân trả lời.
-- **Vì sao chung:** hãng vận chuyển, cổng thanh toán, hoá đơn điện tử, mạng xã hội đều gửi tin tới theo cùng cách; không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `shipping` (ngay); module cổng thanh toán, `finance` (sau).
-- **Tạm thời trong module:** `webhooks.rs` dựng địa chỉ bằng `link_token` + mã dẫn xuất từ `SecretKey`, tìm khách bằng `TenantDirectory::link_tenants`; bộ nối kiểm chữ ký.
-- **Ngày ghi / báo điều phối:** 26/12/2026
-
-### Module tự tạo file trong `files`
-
-- **Cần gì:** một hàm ở `autoxide_files::api::Files` để module lưu byte nó có sẵn thành file (tên, loại, nút, hạn tự xoá), không qua lượt tải lên của người dùng.
-- **Vì sao chung:** nhãn vận chuyển, hoá đơn PDF, ảnh do máy tạo; không thuộc ngành nào.
-- **Module dùng:** `shipping` (nhãn), `finance` (hoá đơn, sau).
-- **Tạm thời trong module:** xin nhãn ở hãng mỗi lần bấm và trả thẳng về, không lưu.
-- **Ngày ghi / báo điều phối:** 26/12/2026
-
-### Ảnh nào đang công khai, theo bản mới nhất
-
-- **Cần gì:** `autoxide_files::api::Files` có thêm một hàm như `public_files` mà đọc database chính (hay `FileInfo` nói file có đang công khai), cho chỗ mà câu trả lời dẫn tới một quyết định hay một lần gửi ra ngoài.
-- **Vì sao chung:** "file này còn công khai không" không thuộc ngành nào; module nào gửi, chép hay ghi dựa trên nó đều cần câu trả lời không trễ; không phụ thuộc database.
-- **Module dùng:** `moderation` (ngay: ảnh gửi cho AI chỉ được là ảnh đang công khai); `catalog`, `content` (kiểm file trước khi ghi).
-- **Tạm thời trong module:** `moderation` hỏi `public_files` ngay trước lúc gửi, nên ảnh vừa thôi công khai trong khoảng trễ của bản sao vẫn có thể đi.
-- **Ngày ghi / báo điều phối:** 26/12/2026
+- **Cần gì:** `InboundReceiver::check` / `receive` (hay `InboundRequest`) cho biết khách đã CẤP địa chỉ đang được gọi, bên cạnh khách đang được hỏi.
+- **Vì sao chung:** sau khi tách, hai khách có thể dùng chung một tài khoản ở nhà cung cấp (cùng khoá ký), nên khách được hỏi trước nhận tin của khách kia mà không biết; module nào nhận tin theo tài khoản cũng cần phân biệt. Không thuộc ngành nào; không phụ
+  thuộc database.
+- **Module dùng:** `shipping` (ngay); cổng thanh toán (sau).
+- **Tạm thời trong module:** tin chờ ở khách đã nhận, rồi được đưa đi theo dấu tách / gộp của chính các tài khoản khách đó nắm.
+- **Ngày ghi / báo điều phối:** 27/12/2026
 
 ## Core đã có, module chưa dùng
 
@@ -123,6 +77,9 @@ Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.
 
 - **Khung xuất** (`Manifest::exporters`): `catalog`, `content`, `moderation` đã dùng. `engage` không dùng vì file là dữ liệu cá nhân (`DECISIONS.md`).
 - **Bộ lọc của khung xuất** (`Exporter::filters`): `inventory` chưa dùng, file `inventory.stock`, `inventory.ledger` là mọi dòng người đó được xem; thêm lọc theo kho và ngày khi sửa phần đó.
+- **Nhóm dòng ghi cùng nhau** (`Importer::grouped_by`, `ImportHandler::check_group`): `inventory` chưa dùng cho kiểm kê nhiều lô của một mặt hàng; nay vẫn xét theo lượt 200 dòng, dòng bị từ chối thì nhập lại với cột `take_held`.
+- **Hỏi một lần nhiều nút có đang khoá không** (`OrgTree::frozen_among`): `inventory` (`warehouses.rs`, `usable`) còn hỏi từng nút có kho.
+- **Header riêng cho CORS** (`Manifest::cors_request_headers`): `orders` vẫn nhận khoá giỏ và khoá mở đơn trong thân request. Đổi sang header là đổi hợp đồng với website đang viết, và thân request thì không vào log của máy chủ trung gian.
 - **Kết luận của bộ quét** (`Contents::conclude`, `ContentSource::concluded`): chưa module nào làm gì với kết luận (`DECISIONS.md`, mục Module `moderation`).
 - **Giữ file làm chứng cứ** (`RecordFiles::hold_evidence…`): giữ thêm bản sao của file mà chưa có chỗ xem lại nó và chưa có hạn huỷ thì chỉ là giữ thêm dữ liệu, có khi là dữ liệu cá nhân.
   Dùng khi sổ lệnh ẩn và bản đã đăng có endpoint đọc file được giữ và ngày hết hạn. Tới lúc đó sổ chỉ giữ ID file.

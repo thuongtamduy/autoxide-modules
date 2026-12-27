@@ -350,7 +350,8 @@ impl OrderService {
                 "This order cannot be paid online that way.",
             )
         };
-        let plug = self.plugs.gateway(name).ok_or_else(unknown)?;
+        let gateways = self.plugs.gateways_for(tenant).await?;
+        let plug = gateways.into_iter().find(|one| one.name() == name).ok_or_else(unknown)?;
         if !plug.ready(tenant, OrgId::from_uuid(seen.org_id)).await? {
             return Err(unknown());
         }

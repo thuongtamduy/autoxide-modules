@@ -232,3 +232,41 @@ async fn module_tat_van_xuat_va_xoa() {
     .await
     .unwrap();
 }
+
+/// Từng cột giữ ID tài khoản đều được nêu cho lượt quét mỗi đêm của `privacy`, và thôi nêu khi đã bỏ dấu. Hồ sơ khách không phải là tài khoản nên không bao giờ được nêu.
+#[tokio::test]
+async fn neu_moi_nguoi_con_dau() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 108_000, 20).await;
+        let customer = json!({"name": "Ada", "email": "ada@example.com", "org_id": root(&store).as_uuid()});
+        let customer = id(&ok(&store, "boss", "POST", "/customers", Some(customer)).await);
+        let order = store.buys("lan", &[(&pan, 1)], json!({})).await;
+        store.steps(&order, &["confirm", "ship", "deliver"]).await;
+        let money = json!({"key": "1", "method": "cod", "amount_minor": 1_000});
+        ok(&store, "boss", "POST", &format!("/orders/{}/payments", id(&order)), Some(money)).await;
+        let part = &store.seen(&order).await["lines"][0]["parts"][0]["id"];
+        let back = json!({"order_id": order["id"], "key": "2", "reason": "damaged", "lines": [{"part_id": part, "quantity": 1}]});
+        ok(&store, "boss", "POST", "/orders/returns", Some(back)).await;
+        let own = json!({"key": "3", "org_id": root(&store).as_uuid(), "customer_id": customer, "phone": "0912345678",
+            "lines": [{"variant_id": pan, "quantity": 1}], "shipping_method": store.pickup, "payment_method": "cod"});
+        ok(&store, "boss", "POST", "/orders", Some(own)).await;
+        let cart = json!({"variant_id": pan, "quantity": 2});
+        ok(&store, "minh", "POST", "/orders/cart/lines", Some(cart)).await;
+        let tenant = store.default_tenant();
+        let mut known = [LAN, MINH, BOSS].map(Uuid::from_u128);
+        known.sort_unstable();
+        assert_eq!(modules_common::people_check::listed(&People, &tenant).await.unwrap(), known);
+        // Giỏ của người bị xoá thì mất hẳn, nên cột của giỏ thử riêng, trước khi soát các cột kia.
+        modules_common::people_check::deleted(&People, &tenant, Uuid::from_u128(MINH)).await.unwrap();
+        modules_common::person_marks!(People, tenant, [
+            Order[ID] USER_ID,
+            Order[ID] CREATED_BY,
+            Return[ID] CREATED_BY,
+            Payment[ID] CREATED_BY,
+            History[ID] CREATED_BY,
+        ]);
+    })
+    .await
+    .unwrap();
+}

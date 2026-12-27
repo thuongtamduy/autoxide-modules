@@ -2,21 +2,22 @@
 //! (`shipping::api::…`). Another module takes the trait when it starts — `context.require::<dyn shipping::api::Shipping>()?` — and is
 //! registered after this one.
 //!
-//! **Connecting a carrier.** This repository has no connector. Write one as a module of its own that implements [`Carrier`] and plugs itself in,
-//! once, in its `start`:
+//! **Connecting a carrier.** This repository has no connector. Write one as a module of its own that implements [`Carrier`] and hands it to the
+//! kernel, once, in its `start`. Register it **before** `shipping` (a connector does not depend on it), so that the address for the messages of the
+//! carrier is served:
 //!
 //! ```text
-//! context.require::<dyn shipping::api::Shipping>()?.plug_carrier(Arc::new(MyCarrier { … }))?;
+//! context.contribute::<dyn shipping::api::Carrier>(Arc::new(MyCarrier { … }))?;
 //! ```
+//!
+//! A tenant whose plan leaves the connector out is not offered its fees any more; parcels it booked before still go on. The connector checks no plan.
 //!
 //! The account of the shop at the carrier (keys, secrets) belongs to the connector, as settings of the tenant. This module never sees it. It never
 //! holds money of buyers either: cash on delivery stays between the carrier and the shop, only what was collected is written down.
 
-use std::sync::Arc;
-
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::error::Error;
-use autoxide_kernel::http::Headers;
+use autoxide_kernel::inbound::{InboundAnswer, InboundRequest, InboundWebhook};
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
@@ -24,13 +25,10 @@ use uuid::Uuid;
 /// Most ids per call.
 pub const MAX_IDS: usize = 200;
 
-/// Reads parcels and takes connectors to carriers.
+/// Reads parcels.
 // `#[async_trait]` (kernel re-export): Rust chưa gọi được `async fn` của trait qua `dyn Trait`.
 #[autoxide_kernel::async_trait]
 pub trait Shipping: Send + Sync {
-    /// Adds a carrier. Only while the server starts; an error when its [`name`](Carrier::name) is taken or not a name.
-    fn plug_carrier(&self, carrier: Arc<dyn Carrier>) -> Result<(), Error>;
-
     /// The parcels of the orders `order_ids` (at most [`MAX_IDS`]), oldest first. Permissions are not looked at.
     async fn parcels(
         &self,
@@ -128,7 +126,8 @@ impl ParcelStatus {
 /// server error) means nobody knows, and the call is repeated later. A call is given up after 20 seconds.
 #[autoxide_kernel::async_trait]
 pub trait Carrier: Send + Sync {
-    /// Its name, such as `ghn`: 1 to 32 lower-case letters, digits and `_`. Parcels keep it; never change it.
+    /// Its name, such as `ghn`: 1 to 32 lower-case letters, digits and `_`. Parcels keep it; never change it. A name that is taken, or not a name,
+    /// is an error when the server starts.
     fn name(&self) -> &'static str;
 
     /// Shown to buyers.
@@ -164,21 +163,69 @@ pub trait Carrier: Send + Sync {
     /// it up by `parcel_id`; nothing booked under it: `Ok`; it is then asked a second time a few minutes later, for a booking that was still on its way. Already cancelled: `Ok`. Already picked up: a conflict of your own.
     async fn cancel(&self, tenant: &TenantContext, booking: BookingRef<'_>) -> Result<(), Error>;
 
-    /// The label to print. It is sent on to the person who asked and kept nowhere: it shows the name and address of the buyer.
+    /// The label to print. It shows the name and address of the buyer: it is kept a few days for printing again, then deleted.
     async fn label(
         &self,
         tenant: &TenantContext,
         booking: BookingRef<'_>,
     ) -> Result<CarrierLabel, Error>;
 
-    /// Reads what the carrier sent to the address of the shop (`GET /api/v1/shipping/carriers`). **Check its signature first, on the raw body, in
-    /// constant time, with the secret of `tenant`, and answer an error when it is wrong:** the address alone proves nothing. Then answer the
-    /// updates in it; none is fine (a test message).
-    async fn read_webhook(
+    /// The address the carrier sends its messages to, with its limits; `None`: this carrier sends none. The kernel gives every tenant its own
+    /// (`GET /api/v1/shipping/carriers`), and keeps it working through splits and merges. The path is `/api/v1/shipping/webhooks/<name>` and the
+    /// connection `shipping.connection.<name>`, or the server does not start:
+    ///
+    /// ```
+    /// use autoxide_kernel::inbound::InboundWebhook;
+    ///
+    /// const MESSAGES: InboundWebhook = InboundWebhook::new(
+    ///     "shipping.connection.ghn",
+    ///     "/api/v1/shipping/webhooks/ghn",
+    ///     "Paste into the page of the carrier, under Webhooks.",
+    /// );
+    /// ```
+    fn webhook(&self) -> Option<InboundWebhook> {
+        None
+    }
+
+    /// Whether `message` is genuine for `tenant`. **Check its signature on the raw body, in constant time
+    /// ([`constant_time_eq`](autoxide_kernel::secret::constant_time_eq)), with the secret of `tenant`:** the address alone proves nothing. Asked for
+    /// one tenant after another after a split or a merge: say [`Refused`](MessageCheck::Refused) for one it is not from. Changes nothing. An `Err`
+    /// makes the carrier send it again.
+    async fn check_message(
         &self,
-        tenant: &TenantContext,
-        message: CarrierMessage<'_>,
-    ) -> Result<Vec<CarrierUpdate>, Error>;
+        _tenant: &TenantContext,
+        _message: &InboundRequest,
+    ) -> Result<MessageCheck, Error> {
+        Ok(MessageCheck::Refused)
+    }
+
+    /// The updates in a message that was checked; none is fine (a test message). Only reads `message`: no network, no database.
+    fn read_message(&self, _message: &InboundRequest) -> Result<Vec<CarrierUpdate>, Error> {
+        Ok(Vec::new())
+    }
+
+    /// What to answer when the message was taken, now or before, in the words the carrier expects (some send again until they read exactly that).
+    /// No personal data: it is kept for a month.
+    fn answer(&self, _message: &InboundRequest) -> InboundAnswer {
+        InboundAnswer::json(200, r#"{"received":true}"#)
+    }
+
+    /// What to answer to a message nobody accepted, for a carrier that expects its own wording even then. `None`: `401 inbound.refused`.
+    fn refusal(&self) -> Option<InboundAnswer> {
+        None
+    }
+}
+
+/// What [`Carrier::check_message`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MessageCheck {
+    /// From the account of this tenant: [`Carrier::read_message`] follows.
+    Genuine,
+    /// From the account of this tenant, with nothing to read (a handshake, a test ping): the answer.
+    Answer(InboundAnswer),
+    /// Not from the account of this tenant, or it has none.
+    Refused,
 }
 
 /// The size of a parcel.
@@ -332,15 +379,6 @@ impl std::fmt::Debug for CarrierLabel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CarrierLabel").field("bytes", &self.content.len()).finish_non_exhaustive()
     }
-}
-
-/// A request that came to the address of the shop.
-#[derive(Clone, Copy)]
-#[non_exhaustive]
-pub struct CarrierMessage<'a> {
-    pub headers: &'a Headers,
-    /// The body as it came: a signature covers these bytes.
-    pub body: &'a [u8],
 }
 
 /// What the carrier says about a parcel. It may come twice, and in any order.

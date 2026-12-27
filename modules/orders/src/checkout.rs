@@ -9,11 +9,9 @@
 
 use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx, is_unique_violation};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::secret::sha256;
+use autoxide_kernel::secret::{hex, hmac_sha256, sha256};
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
 use autoxide_kernel::time::{Duration, Timestamp};
-use hmac::{Hmac, KeyInit, Mac};
-use sha2::Sha256;
 use uuid::Uuid;
 
 use crate::api::{AppliedDiscount, DiscountUse};
@@ -85,9 +83,7 @@ impl OrderService {
     /// Mã bí mật mở đơn `id`: 256 bit dẫn xuất từ khoá của máy chủ, tính lại được nên lệnh đặt gọi lại trả đúng mã cũ; database chỉ giữ băm.
     async fn access_secret(&self, tenant: &TenantContext, id: Uuid) -> Result<String, Error> {
         let key = self.secret.derive_for(tenant.id(), ACCESS_PURPOSE).await?;
-        let mut mac = Hmac::<Sha256>::new_from_slice(&key).map_err(Error::internal)?;
-        mac.update(id.as_bytes());
-        Ok(mac.finalize().into_bytes().iter().map(|byte| format!("{byte:02x}")).collect())
+        Ok(hex(&hmac_sha256(&key, id.as_bytes())))
     }
 
     /// Mã mở đơn `order`, nếu đơn mở bằng mã. Khoá của máy chủ đã đổi thì mã cũ không dựng lại được: `None`.
@@ -240,7 +236,7 @@ impl OrderService {
 
     /// Tính lượt dùng mã giảm giá cho đơn, từ thứ đã ghi: lệnh gọi lại phải hỏi đúng câu cũ.
     async fn take_discounts(&self, tenant: &TenantContext, order: &Order) -> Result<(), Error> {
-        let Some(plug) = self.plugs.discounts() else { return Ok(()) };
+        let Some(plug) = self.plugs.discounts()? else { return Ok(()) };
         let read = tenant.db().read_latest();
         let find = read.find::<OrderDiscount>().filter(OrderDiscount::ORDER_ID.eq(order.id));
         let find = find.filter(OrderDiscount::SOURCE.eq(OFFER.to_owned()));
@@ -357,7 +353,7 @@ impl OrderService {
         attempt: i32,
     ) -> Result<(), Error> {
         self.let_go(tenant, who, id, attempt).await?;
-        match self.plugs.discounts() {
+        match self.plugs.discounts()? {
             Some(plug) => plug.release(tenant, id).await,
             None => Ok(()),
         }

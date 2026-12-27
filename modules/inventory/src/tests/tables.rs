@@ -158,3 +158,30 @@ async fn nguoi_lam_xuat_va_xoa() {
     .await
     .unwrap();
 }
+
+/// Từng cột giữ ID người đều được nêu cho lượt quét mỗi đêm của `privacy`, và thôi nêu khi đã bỏ dấu.
+#[tokio::test]
+async fn neu_moi_nguoi_con_dau() {
+    use crate::entity::{Count, Movement, Reservation, Transfer};
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        fill(&app).await;
+        let tenant = app.default_tenant();
+        assert_eq!(
+            modules_common::people_check::listed(&People, &tenant).await.unwrap(),
+            [Uuid::from_u128(ADA)]
+        );
+        modules_common::person_marks!(People, tenant, [
+            Reservation[ID] CREATED_BY,
+            Transfer[ID] CREATED_BY,
+            Transfer[ID] CLOSED_BY,
+            Count[ID] CREATED_BY,
+            Count[ID] CLOSED_BY,
+            Movement[ID] CREATED_BY,
+            Entry[ID] CREATED_BY,
+        ]);
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

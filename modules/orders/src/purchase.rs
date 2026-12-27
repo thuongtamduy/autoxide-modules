@@ -33,6 +33,8 @@ const REFERENCE_MAX: usize = 100;
 const EXPLANATION_MAX: usize = 500;
 /// `OrderDiscount::source` của khoản do module khuyến mại đưa ra.
 pub(crate) const OFFER: &str = "offer";
+/// Lý do của một mã khi cửa hàng không có module giảm giá: cùng chữ với mã không có ở module đó.
+const NOT_USABLE: &str = "not_usable";
 const MANUAL: &str = "manual";
 
 /// Nơi giao người mua đưa ra.
@@ -294,8 +296,9 @@ impl OrderService {
             false => Some(totals::total(currency, &drafts, None, &[], rules)?),
         };
         let codes = checked_codes(&choices.codes)?;
-        let plug = self.plugs.discounts();
-        if plug.is_none() && !codes.is_empty() && !order.preview {
+        let plug = self.plugs.discounts_for(tenant).await?;
+        let no_codes = plug.is_none();
+        if no_codes && !codes.is_empty() && !order.preview {
             return Err(Error::conflict(
                 "orders.no_discount_codes",
                 "This shop has no discount codes.",
@@ -303,7 +306,7 @@ impl OrderService {
         }
         let looked_at = plain.as_ref().map(|plain| discount_lines(&good, plain));
         let looked_at = looked_at.unwrap_or_default();
-        let plug = plug.filter(|_| !looked_at.is_empty());
+        let plug = plug.as_ref().filter(|_| !looked_at.is_empty());
         let query = DiscountQuery {
             org_id: OrgId::from_uuid(place.org_id),
             currency,
@@ -324,6 +327,9 @@ impl OrderService {
         };
         let DiscountAnswer { offers, mut refused } = match plug {
             Some(plug) => plug.offers(tenant, query).await?,
+            // Đang xem mà cửa hàng không có mã nào thì vẫn phải nói từng mã là không dùng được. Lúc đặt đã là lỗi ở trên.
+            None if no_codes => DiscountAnswer::default()
+                .refusing(codes.iter().map(|code| RefusedCode::new(code, NOT_USABLE)).collect()),
             None => DiscountAnswer::default(),
         };
         let mut cuts: Vec<Cut> = offers.iter().map(cut_of).collect();
@@ -599,7 +605,7 @@ impl OrderService {
         if shop.bank_transfer {
             methods.push(method::BANK_TRANSFER.to_owned());
         }
-        for gateway in self.plugs.gateways() {
+        for gateway in self.plugs.gateways_for(tenant).await? {
             if gateway.ready(tenant, OrgId::from_uuid(org)).await? {
                 methods.push(gateway.name().to_owned());
             }

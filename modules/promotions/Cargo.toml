@@ -35,8 +35,6 @@ uuid.workspace = true
 # `unstable` (chỉ test): kho file trong bộ nhớ, tách / gộp khách, xuất và xoá dữ liệu của một người (`docs/DECISIONS.md`).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 autoxide-address.workspace = true
-# `FakeNotifier`.
-autoxide-notifications = { workspace = true, features = ["testing"] }
 inventory = { path = "../inventory" }
 tokio.workspace = true
 

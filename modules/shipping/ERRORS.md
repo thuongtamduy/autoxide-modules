@@ -40,9 +40,7 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="shipping.order_not_found"></a>`shipping.order_not_found` | 404 | No such order where you may look; for a buyer: no order of theirs, or the number and the key do not belong together. | Check the id. A buyer without an account needs the number and the key of the mail. |
 | <a id="shipping.unit_not_found"></a>`shipping.unit_not_found` | 404 | No unit with this id. | Read the organization tree again. |
 | <a id="shipping.site_not_found"></a>`shipping.site_not_found` | 404 | The tenant setting `content.sites` has no such website. | Check the `site` parameter. |
-| <a id="shipping.webhook_unknown"></a>`shipping.webhook_unknown` | 404 | Carriers only: this address belongs to no shop. | Copy the address of `GET /shipping/carriers` again. |
-| <a id="shipping.webhook_later"></a>`shipping.webhook_later` | 503 | Carriers only: the shop is suspended, read-only, or being moved. | Send the message again later. |
-| <a id="shipping.webhook_refused"></a>`shipping.webhook_refused` | 403 | Carriers only: the signature is wrong or the message cannot be read. | Check the secret of the account in the settings of the connector. |
+| <a id="shipping.message_too_long"></a>`shipping.message_too_long` | 400 | Carriers only: one message tells more updates than are taken at once. | Send it in parts. |
 | <a id="shipping.own_session_required"></a>`shipping.own_session_required` | 403 | `/me…` is for the person themselves, signed in: not an API key, app, AI agent or support staff. | Sign the person in. Staff use the endpoints with an id. |
 | <a id="shipping.too_many_requests"></a>`shipping.too_many_requests` | 429 | Too many orders were looked up from one network address. | Wait `Retry-After` seconds. |
 | <a id="shipping.order_not_ready"></a>`shipping.order_not_ready` | 409 | The order was not accepted yet, or is delivered or cancelled. | Accept the order first (`/orders/{id}/confirm`). |

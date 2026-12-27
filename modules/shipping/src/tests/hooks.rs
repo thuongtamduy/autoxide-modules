@@ -282,19 +282,16 @@ async fn tin_gia() {
             json!([event("1", &parcel["tracking_code"], "delivered", "2026-12-20T03:00:00Z")]);
         let stranger = TenantId::from_uuid(Uuid::now_v7());
         let (status, answer) = send(&store, &hook, stranger, &news).await;
-        assert_eq!(
-            (status.as_u16(), answer["code"].as_str()),
-            (403, Some("shipping.webhook_refused"))
-        );
+        assert_eq!((status.as_u16(), answer["code"].as_str()), (401, Some("inbound.refused")));
         let body = json!({"updates": news}).to_string().into_bytes();
         let (status, _) = send_raw(&store, &hook, "", body.clone()).await;
-        assert_eq!(status.as_u16(), 403);
+        assert_eq!(status.as_u16(), 401);
         let mut changed = body.clone();
         changed.push(b' ');
         let (status, _) = send_raw(&store, &hook, &sign(me, &body), changed).await;
-        assert_eq!(status.as_u16(), 403, "chữ ký phủ từng byte");
+        assert_eq!(status.as_u16(), 401, "chữ ký phủ từng byte");
         let (status, _) = send_raw(&store, &hook, &sign(me, b"{"), b"{".to_vec()).await;
-        assert_eq!(status.as_u16(), 403);
+        assert_eq!(status.as_u16(), 400, "ký đúng mà không đọc được");
         // Đổi một chữ của địa chỉ, tên hãng khác, địa chỉ rác.
         let last = if hook.ends_with('0') { "1" } else { "0" };
         let wrong = format!("{}{last}", &hook[..hook.len() - 1]);
@@ -305,11 +302,10 @@ async fn tin_gia() {
             format!("/shipping/webhooks/fake/{}", "a".repeat(64)),
         ] {
             let (status, answer) = send(&store, &hook, me, &news).await;
-            assert_eq!(
-                (status.as_u16(), answer["code"].as_str()),
-                (404, Some("shipping.webhook_unknown")),
-                "{hook}"
-            );
+            // Hãng không có thì là một đường dẫn không có.
+            let code =
+                if hook.contains("/ghost/") { "not_found" } else { "inbound.webhook_unknown" };
+            assert_eq!((status.as_u16(), answer["code"].as_str()), (404, Some(code)), "{hook}");
         }
         assert_eq!(store.seen(&parcel).await["status"], "waiting");
         let (_, page) = call(&store, "reader", "GET", "/shipping/updates", None).await;

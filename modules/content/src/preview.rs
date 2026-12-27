@@ -13,10 +13,9 @@ use std::sync::Arc;
 use autoxide_kernel::config::{ConfigReader, Invalid, Setting, parse_in_range};
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
+use autoxide_kernel::secret::{constant_time_eq, hex, hmac_sha256};
 use autoxide_kernel::tenancy::{TenantContext, TenantId};
 use autoxide_kernel::time::{Duration, Timestamp};
-use hmac::{Hmac, KeyInit, Mac};
-use sha2::Sha256;
 use uuid::Uuid;
 
 use autoxide_kernel::access::Principal;
@@ -54,8 +53,6 @@ const PAYLOAD_BYTES: usize = 24;
 const SIGNATURE_BYTES: usize = 32;
 /// Độ dài token: hai phần hex và dấu chấm.
 const TOKEN_LENGTH: usize = PAYLOAD_BYTES * 2 + 1 + SIGNATURE_BYTES * 2;
-
-type HmacSha256 = Hmac<Sha256>;
 
 /// Cấu hình xem trước, đọc ở `Module::configure`.
 // Không `derive(Debug)`: in cấu hình ra log thì lộ secret. `Arc<[u8]>`: sao cấu hình (mỗi service một bản) chỉ sao con
@@ -134,7 +131,7 @@ impl PreviewService {
         let expires_seconds = expires.as_unix_seconds();
         let expires = Timestamp::from_unix_seconds(expires_seconds)
             .ok_or_else(|| Error::internal("preview expiry out of range"))?;
-        let token = sign(secret, tenant.id(), entry.id, expires_seconds)?;
+        let token = sign(secret, tenant.id(), entry.id, expires_seconds);
         Ok((token, expires))
     }
 
@@ -183,15 +180,9 @@ async fn latest(tenant: &TenantContext, id: Uuid) -> Result<Option<Entry>, Error
 }
 
 /// Token cho mục `id` của khách `tenant`, hết hạn lúc `expires` (giây Unix).
-pub(crate) fn sign(
-    secret: &[u8],
-    tenant: TenantId,
-    id: Uuid,
-    expires: i64,
-) -> Result<String, Error> {
+pub(crate) fn sign(secret: &[u8], tenant: TenantId, id: Uuid, expires: i64) -> String {
     let payload = payload(id, expires);
-    let signature = mac(secret, tenant, &payload)?.finalize().into_bytes();
-    Ok(format!("{}.{}", hex(&payload), hex(&signature)))
+    format!("{}.{}", hex(&payload), hex(&mac(secret, tenant, &payload)))
 }
 
 /// ID mục trong token nếu token do đúng secret ký cho khách `tenant` và chưa hết hạn lúc `now` (giây Unix).
@@ -204,9 +195,10 @@ fn verify(secret: &[u8], tenant: TenantId, token: &str, now: i64) -> Result<Uuid
     let (payload, signature) = token.split_once('.').ok_or_else(invalid)?;
     let payload: [u8; PAYLOAD_BYTES] = unhex(payload).ok_or_else(invalid)?;
     let signature: [u8; SIGNATURE_BYTES] = unhex(signature).ok_or_else(invalid)?;
-    // Kiểm chữ ký TRƯỚC khi tin bất kỳ byte nào của phần dữ liệu. `verify_slice` của thư viện
-    // `hmac` so trong thời gian không đổi: thời gian trả lời không lộ dần chữ ký đúng.
-    mac(secret, tenant, &payload)?.verify_slice(&signature).map_err(|_| invalid())?;
+    // Kiểm chữ ký TRƯỚC khi tin bất kỳ byte nào của phần dữ liệu, so trong thời gian không đổi: thời gian trả lời không lộ dần chữ ký đúng.
+    if !constant_time_eq(&mac(secret, tenant, &payload), &signature) {
+        return Err(invalid());
+    }
     let (id, expires) = payload.split_at(16);
     let id = Uuid::from_slice(id).map_err(|_| invalid())?;
     let expires = i64::from_be_bytes(expires.try_into().map_err(|_| invalid())?);
@@ -226,25 +218,8 @@ fn payload(id: Uuid, expires: i64) -> [u8; PAYLOAD_BYTES] {
 
 /// HMAC của (nhãn ‖ 0 ‖ ID khách ‖ phần dữ liệu). Nhãn và ID khách có độ dài cố định, nên không hai bộ (khách, dữ
 /// liệu) khác nhau nào cho cùng một chuỗi được ký.
-fn mac(secret: &[u8], tenant: TenantId, payload: &[u8]) -> Result<HmacSha256, Error> {
-    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(secret)
-        .map_err(|error| Error::internal(format!("hmac key: {error}")))?;
-    mac.update(LABEL);
-    mac.update(&[0]);
-    mac.update(tenant.as_uuid().as_bytes());
-    mac.update(payload);
-    Ok(mac)
-}
-
-const HEX: &[u8; 16] = b"0123456789abcdef";
-
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        text.push(char::from(HEX[usize::from(byte >> 4)]));
-        text.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    text
+fn mac(secret: &[u8], tenant: TenantId, payload: &[u8]) -> [u8; SIGNATURE_BYTES] {
+    hmac_sha256(secret, &[LABEL, &[0], tenant.as_uuid().as_bytes(), payload].concat())
 }
 
 /// Hex chữ thường đúng `N` byte; sai độ dài hay có ký tự khác (kể cả chữ HOA): `None`.
@@ -300,14 +275,14 @@ mod tests {
     #[test]
     fn token_dung_mo_duoc_va_tra_dung_id() {
         let id = Uuid::now_v7();
-        let token = sign(SECRET, tenant(1), id, NOW + 600).unwrap();
+        let token = sign(SECRET, tenant(1), id, NOW + 600);
         assert_eq!(token.len(), TOKEN_LENGTH);
         assert_eq!(verify(SECRET, tenant(1), &token, NOW).unwrap(), id);
     }
 
     #[test]
     fn sua_bat_ky_ky_tu_nao_cung_bi_tu_choi() {
-        let token = sign(SECRET, tenant(1), Uuid::now_v7(), NOW + 600).unwrap();
+        let token = sign(SECRET, tenant(1), Uuid::now_v7(), NOW + 600);
         for index in 0..token.len() {
             for replacement in ['0', 'f', 'A', '.', 'z'] {
                 let mut changed: Vec<char> = token.chars().collect();
@@ -330,18 +305,18 @@ mod tests {
 
     #[test]
     fn het_han_bi_tu_choi() {
-        let token = sign(SECRET, tenant(1), Uuid::now_v7(), NOW + 600).unwrap();
+        let token = sign(SECRET, tenant(1), Uuid::now_v7(), NOW + 600);
         assert!(verify(SECRET, tenant(1), &token, NOW + 599).is_ok());
         assert!(verify(SECRET, tenant(1), &token, NOW + 600).is_err());
         assert!(verify(SECRET, tenant(1), &token, NOW + 10_000).is_err());
         // Hạn xa hơn trần (dù chữ ký đúng): từ chối.
-        let far = sign(SECRET, tenant(1), Uuid::now_v7(), NOW + 86_401).unwrap();
+        let far = sign(SECRET, tenant(1), Uuid::now_v7(), NOW + 86_401);
         assert!(verify(SECRET, tenant(1), &far, NOW).is_err());
     }
 
     #[test]
     fn token_cua_khach_khac_hay_secret_khac_bi_tu_choi() {
-        let token = sign(SECRET, tenant(1), Uuid::now_v7(), NOW + 600).unwrap();
+        let token = sign(SECRET, tenant(1), Uuid::now_v7(), NOW + 600);
         assert!(verify(SECRET, tenant(2), &token, NOW).is_err());
         assert!(verify(b"another-test-secret-0123456789abcdef", tenant(1), &token, NOW).is_err());
     }

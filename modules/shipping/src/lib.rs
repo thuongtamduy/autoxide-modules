@@ -20,6 +20,7 @@ mod find;
 mod follow;
 mod http;
 mod jobs;
+mod labels;
 mod migration;
 mod moderation;
 mod moves;
@@ -52,21 +53,22 @@ use std::sync::Arc;
 use autoxide_address::api::AdministrativeUnits;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
+use autoxide_kernel::inbound::InboundWebhooks;
 use autoxide_kernel::job::{Job as _, JobRegistration};
 use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{
     DataCategory, Keep, PersonalData, RetentionPolicy, SensitiveReads, USER_DELETED,
 };
-use autoxide_kernel::public_url::PublicUrl;
-use autoxide_kernel::secret::SecretKey;
+use orders::api::ShippingRates;
 
 use crate::follow::Follower;
-use crate::jobs::{Import, Reconcile, StartDay, WorkUpdates};
+use crate::jobs::{Follow, FollowUpdates, Import, Reconcile, StartDay, WorkUpdates};
 use crate::people::People;
 use crate::service::ShippingService;
+use crate::webhooks::Receiver;
 
-/// The `shipping` module, for a server to register: `Autoxide::new().module(shipping::module)`. Register it AFTER `content`, `catalog` and `orders`, and
-/// before the modules that connect carriers.
+/// The `shipping` module, for a server to register: `Autoxide::new().module(shipping::module)`. Register it AFTER `content`, `catalog`, `orders` and the
+/// modules that connect carriers ([`api::Carrier`]).
 pub fn module() -> impl Module {
     ShippingModule
 }
@@ -89,7 +91,10 @@ impl Module for ShippingModule {
         .migrations(migration::all)
         .relocation(relocation::relocation())
         .provides::<dyn api::Shipping>()
+        .provides::<dyn ShippingRates>()
         .optional::<dyn autoxide_notifications::api::Notifier>()
+        // Giữ nhãn vài ngày để in lại; thiếu thì hỏi hãng mỗi lần.
+        .optional::<dyn autoxide_files::api::Attachments>()
         .records(entity::records())
         .permissions(permissions::all())
         .events(events::all())
@@ -105,26 +110,38 @@ impl Module for ShippingModule {
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        let orders = context.require::<dyn orders::api::Orders>()?;
         let service = Arc::new(ShippingService {
             catalog: context.require::<dyn catalog::api::Catalog>()?,
             content: context.require::<dyn content::api::Content>()?,
-            orders: orders.clone(),
+            orders: context.require::<dyn orders::api::Orders>()?,
             addresses: context.require::<dyn AdministrativeUnits>()?,
             outbox: context.kernel()?,
             jobs: context.kernel()?,
             reads: (*context.require::<SensitiveReads>()?).clone(),
-            secret: context.require::<SecretKey>()?,
             directory: context.kernel()?,
-            public_url: (*context.require::<PublicUrl>()?).clone(),
-            carriers: carriers::Carriers::default(),
-            plans: context.kernel()?,
+            webhooks: (*context.require::<InboundWebhooks>()?).clone(),
+            carriers: carriers::Carriers::new(context)?,
+            labels: labels::LabelFiles {
+                store: autoxide_files::api::RecordFiles::new(context),
+                attached: context.require::<dyn autoxide_files::api::Attachments>().ok(),
+            },
+            #[cfg(test)]
+            heard: Default::default(),
         });
-        orders.plug_shipping(Arc::new(rates::Fees(Arc::downgrade(&service))))?;
+        #[cfg(test)]
+        context.provide::<ShippingService>(service.clone())?;
+        context.provide::<dyn ShippingRates>(Arc::new(rates::Fees(service.clone())))?;
         let reconcile = Arc::new(Reconcile(service.clone()));
         context.job(JobRegistration::new(jobs::RECONCILE, reconcile.clone()))?;
         context.job(JobRegistration::new(jobs::START_DAY, Arc::new(StartDay(service.clone()))))?;
         context.job(JobRegistration::new(WorkUpdates::KIND, Arc::new(Import(service.clone()))))?;
+        context
+            .job(JobRegistration::new(FollowUpdates::KIND, Arc::new(Follow(service.clone()))))?;
+        for carrier in service.carriers.all() {
+            let Some(hook) = carrier.webhook() else { continue };
+            let receiver = Receiver { service: service.clone(), carrier: carrier.clone() };
+            context.inbound_webhook(hook, Arc::new(receiver))?;
+        }
         // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, và kiện vừa sang có thể đang dở một bước với đơn.
         let moved = Subscription::new(relocation::FINISHED, reconcile);
         context.subscribe(moved.allowed_while_read_only())?;
@@ -138,7 +155,7 @@ impl Module for ShippingModule {
         context.subscribe(Subscription::new(USER_DELETED, Arc::new(People)))?;
         context.routes(http::routes(&service)?)?;
         context.tools(tools::all(&service))?;
-        context.provide::<dyn api::Shipping>(Arc::new(provided::Provided(service)))
+        context.provide::<dyn api::Shipping>(Arc::new(provided::Provided))
     }
 
     // Module bị tắt vẫn phải bỏ dấu người đã xoá tài khoản, và vẫn xuất được dữ liệu về họ.
@@ -149,7 +166,7 @@ impl Module for ShippingModule {
 }
 
 /// Giữ gì, tới bao giờ (`docs/DECISIONS.md`, mục Module `shipping`).
-fn retention() -> [RetentionPolicy; 4] {
+fn retention() -> [RetentionPolicy; 5] {
     [
         RetentionPolicy::new(
             "shipping.doers",
@@ -169,6 +186,13 @@ fn retention() -> [RetentionPolicy; 4] {
             "What carriers and imported files said about parcels, with the account that imported it: deleted 60 days after it was worked on.",
             DataCategory::Basic,
             Keep::Days(60),
+        ),
+        RetentionPolicy::new(
+            "shipping.labels",
+            "Labels of carriers, which show the name, phone number and address of a buyer, kept in `files` for printing again: deleted 3 days after \
+             the carrier made them.",
+            DataCategory::Basic,
+            Keep::Days(labels::LABEL_DAYS),
         ),
         RetentionPolicy::new(
             "shipping.request_counters",

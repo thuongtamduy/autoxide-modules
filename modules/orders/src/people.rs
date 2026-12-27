@@ -12,7 +12,7 @@ use std::sync::Arc;
 use autoxide_kernel::db::{Cond, Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
-use autoxide_kernel::privacy::{PersonalData, Subject, SubjectData, deleted_user};
+use autoxide_kernel::privacy::{PeoplePage, PersonalData, Subject, SubjectData, deleted_user};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use serde_json::{Value, json};
@@ -195,6 +195,21 @@ impl PersonalData for People {
             "orders_entered": read.find::<Order>().filter(entered).filter(placed()).count().await?,
             "steps_taken": find.count().await?,
         }))
+    }
+
+    /// Những tài khoản mà phần nhận `USER_DELETED` ở dưới còn thứ để bỏ: người mua (tài khoản trong phiên của họ, hay của hồ sơ khách), người nhập đơn, người ghi một bước, một khoản tiền. KHÔNG nêu ID hồ sơ
+    /// khách (`customer_id`): nó không phải tài khoản, nêu ra là mọi module xoá thứ ghi theo ID đó.
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let read = tenant.db().read_latest();
+        let orders = || read.find::<Order>();
+        Ok(page.merge([
+            page.read(orders(), Order::USER_ID).await?,
+            page.read(orders(), Order::CREATED_BY).await?,
+            page.read(read.find::<Cart>(), Cart::USER_ID).await?,
+            page.read(read.find::<Return>(), Return::CREATED_BY).await?,
+            page.read(read.find::<Payment>(), Payment::CREATED_BY).await?,
+            page.read(read.find::<History>(), History::CREATED_BY).await?,
+        ]))
     }
 }
 

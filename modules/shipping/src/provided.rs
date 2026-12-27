@@ -1,6 +1,4 @@
-//! Trait `api::Shipping` cho module khác, dựng trên cùng service với REST.
-
-use std::sync::Arc;
+//! Trait `api::Shipping` cho module khác, chỉ đọc bảng của module.
 
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::Queries as _;
@@ -9,19 +7,14 @@ use autoxide_kernel::tenancy::TenantContext;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::api::{Carrier, MAX_IDS, ParcelInfo, Shipping};
+use crate::api::{MAX_IDS, ParcelInfo, Shipping};
 use crate::entity::{Cash, Parcel};
-use crate::service::ShippingService;
 use crate::steps::status_of;
 
-pub(crate) struct Provided(pub(crate) Arc<ShippingService>);
+pub(crate) struct Provided;
 
 #[autoxide_kernel::async_trait]
 impl Shipping for Provided {
-    fn plug_carrier(&self, carrier: Arc<dyn Carrier>) -> Result<(), Error> {
-        self.0.carriers.add(carrier)
-    }
-
     async fn parcels(
         &self,
         tenant: &TenantContext,

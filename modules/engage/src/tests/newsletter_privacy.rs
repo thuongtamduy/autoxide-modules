@@ -288,3 +288,53 @@ async fn doi_khoa_may_chu_van_nhan_ra_nguoi_tu_choi() {
     .await
     .unwrap();
 }
+
+/// Mọi tài khoản còn dấu ở bản tin được nêu cho lượt quét mỗi đêm của `privacy`: người nhận đã nối địa chỉ, người lập danh sách, lập đợt gửi, chặn địa chỉ; và người HẸN đợt gửi, dù ID của họ chỉ nằm trong ảnh
+/// chụp quyền. Địa chỉ chưa nối tài khoản thì không nêu ai.
+#[tokio::test]
+async fn neu_moi_nguoi_con_dau() {
+    use crate::newsletter::entity::Campaign;
+    TestDatabase::run(async |test| {
+        let (builder, mailer) = with_mailer(test);
+        let app = builder
+            .user("boss", 1, &ALL)
+            .user("sender", 3, &["engage.newsletter.read", "engage.newsletter.send"])
+            .user("reader", 4, &[])
+            .publish_users()
+            .build()
+            .await
+            .unwrap();
+        let site = Site::ready(app, mailer).await;
+        site.sender().await;
+        let weekly = site.list("weekly").await;
+        site.join("bob@example.com", &["weekly"]).await;
+        site.sign_up(ADA, &["weekly"]).await;
+        site.work().await;
+        let token = token_in(&site.mailer.last().unwrap());
+        let answer =
+            site.post(&format!("{PUBLIC}/confirm"), Some("reader"), json!({"token": token})).await;
+        assert_eq!(answer.status_code(), StatusCode::OK, "{}", answer.text());
+        let blocked = json!({"email": "chan@example.com"});
+        let answer = site.post(&format!("{API}/blocked"), Some("boss"), blocked).await;
+        assert!(answer.status_code().is_success(), "{}", answer.text());
+        let id = site.draft(weekly, "Tin").await;
+        let request = site.app.post(&format!("{API}/campaigns/{id}/schedule")).token("sender");
+        let request = request.header("if-match", "*").json(json!({"at": "2026-12-22T05:00:00Z"}));
+        assert_eq!(request.send().await.unwrap().status_code(), StatusCode::OK);
+
+        let people = dormant();
+        let tenant = site.tenant();
+        let listed = async || modules_common::people_check::listed(&people, &tenant).await.unwrap();
+        assert_eq!(listed().await, [1, 3, 4].map(Uuid::from_u128));
+        modules_common::people_check::deleted(&people, &tenant, Uuid::from_u128(3)).await.unwrap();
+        assert_eq!(listed().await, [1, 4].map(Uuid::from_u128));
+        modules_common::person_marks!(people, tenant, [
+            List[ID] CREATED_BY,
+            Campaign[ID] CREATED_BY,
+            Blocked[ID] CREATED_BY,
+            Subscriber[ID] USER_ID,
+        ]);
+    })
+    .await
+    .unwrap();
+}

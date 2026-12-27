@@ -5,10 +5,8 @@
 //! thì dòng cũ mang HMAC của khoá cũ, tách / gộp khách thì mang HMAC của khách cũ (`homes.rs`): luôn TRA bằng mọi khoá ([`Hashes::all`]), GHI bằng khoá hiện tại.
 
 use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::secret::SecretKey;
+use autoxide_kernel::secret::{SecretKey, hex, hmac_sha256};
 use autoxide_kernel::tenancy::TenantContext;
-use hmac::{Hmac, KeyInit, Mac};
-use sha2::Sha256;
 use uuid::Uuid;
 
 use super::homes::homes;
@@ -63,11 +61,8 @@ impl AddressKeys {
     }
 
     pub(crate) fn hash(&self, email: &str) -> Result<Hashes, Error> {
-        let all = self
-            .0
-            .iter()
-            .map(|key| Ok(hex(&sign(key, email.as_bytes())?)))
-            .collect::<Result<Vec<_>, Error>>()?;
+        let hash = |key: &[u8; 32]| hex(&hmac_sha256(key, email.as_bytes()));
+        let all: Vec<String> = self.0.iter().map(hash).collect();
         let current =
             all.first().cloned().ok_or_else(|| Error::internal("no key to hash an address"))?;
         Ok(Hashes { current, all })
@@ -85,17 +80,7 @@ pub(crate) async fn mail_token(
     id: Uuid,
 ) -> Result<String, Error> {
     let key = secret.derive_for(tenant.id(), TOKEN_PURPOSE).await?;
-    Ok(hex(&sign(&key, id.as_bytes())?))
-}
-
-fn sign(key: &[u8], message: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).map_err(Error::internal)?;
-    mac.update(message);
-    Ok(mac.finalize().into_bytes().to_vec())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    Ok(hex(&hmac_sha256(&key, id.as_bytes())))
 }
 
 #[cfg(test)]

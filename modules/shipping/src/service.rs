@@ -8,13 +8,11 @@ use autoxide_address::api::AdministrativeUnits;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Actor, Outbox};
+use autoxide_kernel::inbound::InboundWebhooks;
 use autoxide_kernel::job::JobQueue;
 use autoxide_kernel::privacy::SensitiveReads;
-use autoxide_kernel::public_url::PublicUrl;
-use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::{TenantContext, TenantDirectory};
 use autoxide_kernel::time::{Date, Duration, TimeZone, Timestamp};
-use autoxide_kernel::unstable::entitlement::EntitlementsHandle;
 use catalog::api::Catalog;
 use content::api::{Content, SiteChoice, SiteScope};
 use modules_common::{caller, scope};
@@ -23,6 +21,7 @@ use uuid::Uuid;
 
 use crate::carriers::Carriers;
 use crate::errors::site_not_found;
+use crate::labels::LabelFiles;
 use crate::permissions::SHIPPING_READ;
 
 /// Ngoài phạm vi đọc thì 404, đọc được mà không làm được thì 403.
@@ -36,20 +35,13 @@ pub(crate) struct ShippingService {
     pub(crate) outbox: Outbox,
     pub(crate) jobs: JobQueue,
     pub(crate) reads: SensitiveReads,
-    pub(crate) secret: Arc<SecretKey>,
     pub(crate) directory: TenantDirectory,
-    pub(crate) public_url: PublicUrl,
+    pub(crate) webhooks: InboundWebhooks,
     pub(crate) carriers: Carriers,
-    /// Gói của khách có module này không.
-    pub(crate) plans: EntitlementsHandle,
-}
-
-impl ShippingService {
-    /// Khách `tenant` còn dùng module này không. Phần cắm vào `orders` không đi qua route của module nên core không chặn hộ: gói mất `shipping` thì cửa hàng không mở được trang nào để sửa phí
-    /// hay tắt cách giao, nên đơn mới quay về bảng phí ở `orders` mà họ còn sửa được.
-    pub(crate) async fn serves(&self, tenant: &TenantContext) -> Result<bool, Error> {
-        self.plans.module_enabled(tenant.id(), "shipping").await
-    }
+    pub(crate) labels: LabelFiles,
+    /// Tin vừa nhận, để test làm theo ngay mà không chạy mọi job theo lịch cùng lúc (`tests/kit.rs`).
+    #[cfg(test)]
+    pub(crate) heard: std::sync::Mutex<Vec<(TenantContext, Vec<Uuid>)>>,
 }
 
 /// Bên đang làm, để ghi vào kiện, lịch sử và event.

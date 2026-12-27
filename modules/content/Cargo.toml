@@ -21,7 +21,6 @@ autoxide-notifications.workspace = true
 # `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
 autoxide-kernel = { workspace = true, features = ["unstable"] }
 modules-common.workspace = true
-hmac.workspace = true
 serde.workspace = true
 sha2.workspace = true
 serde_json.workspace = true
@@ -34,8 +33,6 @@ uuid.workspace = true
 # `engage`). Mã chạy thật không dùng gì ở tầng này.
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true
-# `FakeNotifier`.
-autoxide-notifications = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

@@ -51,7 +51,7 @@ pub(crate) fn start(context: &mut StartContext<'_>, core: &Core) -> Result<(), E
     }));
     context.contribute::<dyn SettingGuard>(Arc::new(setting_guard::Guard {
         server: core.shops.server().clone(),
-        content: core.content.clone(),
+        content: Arc::downgrade(&core.content),
     }))?;
     for event in prefixes::WATCHED {
         // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, địa chỉ cũ mất chuyển hướng.

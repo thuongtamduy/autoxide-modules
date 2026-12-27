@@ -341,7 +341,10 @@ async fn cho_o_khach_cu_ma_da_lam_o_nhanh() {
         turn(&app, &north, "suspended").await;
         send(&app, &hook, acme.id(), &cash_only()).await;
         turn(&app, &north, "active").await;
+        // Core đã nhận tin này rồi, nên lần gửi lại chỉ được trả lời; lượt job tới mới đưa tin sang `north`.
         send(&app, &hook, acme.id(), &cash_only()).await;
+        app.clock().advance(Duration::from_mins(16));
+        drain(&app).await;
         assert_eq!(paid(&app, "north", &one_order).await, 125_000);
         fix(&app, "north", &one, "Y1").await;
         let (two_order, _) = packed(&app, "boss", &b, Some("X1")).await;

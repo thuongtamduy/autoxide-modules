@@ -7,19 +7,19 @@
 //! - An order is a document: names, prices, tax and addresses are copies made when it was placed.
 //!
 //! **Plugging in.** This module works alone: delivery fees come from a small table of the shop, discounts are given by hand, money is recorded
-//! by staff. A module that does it better registers itself in its `start`, once:
+//! by staff. A module that does it better hands itself to the kernel in its `start`, once:
 //!
 //! ```ignore
-//! let orders = context.require::<dyn orders::api::Orders>()?;
-//! orders.plug_payments(Arc::new(MyGateway { … }))?;      // any number, each with its own name
-//! orders.plug_shipping(Arc::new(MyRates { … }))?;        // one
-//! orders.plug_discounts(Arc::new(MyPromotions { … }))?;  // one
+//! context.contribute::<dyn orders::api::Payments>(Arc::new(MyGateway { … }))?;     // any number of modules, each with a name of its own
+//! context.provide::<dyn orders::api::ShippingRates>(Arc::new(MyRates { … }))?;     // one module
+//! context.provide::<dyn orders::api::Discounts>(Arc::new(MyPromotions { … }))?;    // one module
 //! ```
+//!
+//! A tenant whose plan leaves that module out buys as if it were not installed: it has nothing to check. What was begun before still reaches it
+//! (counting and giving back the uses of a discount, giving money back), so do not refuse those for the plan.
 //!
 //! This module never holds buyers' money and never sees card data: a gateway sends the buyer to a licensed payment partner and reports back
 //! with [`Orders::payment_result`].
-
-use std::sync::Arc;
 
 use autoxide_kernel::access::{Principal, Risk, ScopedPermission};
 use autoxide_kernel::currency::Currency;
@@ -45,7 +45,7 @@ pub const BACKDATE: ScopedPermission = ScopedPermission::new(
 /// How late a person may record a delivery without [`BACKDATE`].
 pub const BACKDATE_AFTER: Duration = Duration::from_days(7);
 
-/// Reads orders, moves them along, and takes the plugs of other modules.
+/// Reads orders and moves them along.
 // `#[async_trait]` (kernel re-export): Rust chưa gọi được `async fn` của trait qua `dyn Trait`.
 #[autoxide_kernel::async_trait]
 pub trait Orders: Send + Sync {
@@ -147,15 +147,6 @@ pub trait Orders: Send + Sync {
 
     /// Notes that the buyer of an order was told it is late, so that it is not told again. Again: nothing happens.
     async fn told_late(&self, tenant: &TenantContext, order_id: Uuid) -> Result<(), Error>;
-
-    /// Adds a payment gateway. Only while the server starts; an error when its [`name`](Payments::name) is taken or not a name.
-    fn plug_payments(&self, gateway: Arc<dyn Payments>) -> Result<(), Error>;
-
-    /// Sets who works out delivery fees, instead of the fee table of the shop. Only one module may.
-    fn plug_shipping(&self, rates: Arc<dyn ShippingRates>) -> Result<(), Error>;
-
-    /// Sets who gives discounts. Only one module may.
-    fn plug_discounts(&self, discounts: Arc<dyn Discounts>) -> Result<(), Error>;
 }
 
 /// A gateway to a licensed payment partner.
@@ -164,7 +155,8 @@ pub trait Orders: Send + Sync {
 /// back, twice.
 #[autoxide_kernel::async_trait]
 pub trait Payments: Send + Sync {
-    /// Its name, such as `vnpay`: 1 to 32 lower-case letters, digits and `_`. Buyers choose it as the payment method; orders keep it.
+    /// Its name, such as `vnpay`: 1 to 32 lower-case letters, digits and `_`. Buyers choose it as the payment method; orders keep it, so never
+    /// change it. A gateway whose name is taken, or is not a name, is not used, and the log says so.
     fn name(&self) -> &'static str;
 
     /// Whether the shop `org_id` can take payments through it now (an account is set up).

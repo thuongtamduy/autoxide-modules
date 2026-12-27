@@ -1,28 +1,27 @@
-//! Địa chỉ nhận tin của hãng: `POST /shipping/webhooks/{carrier}/{token}`. Mỗi khách thuê một địa chỉ cho mỗi hãng.
+//! Tin hãng gửi về: `POST /shipping/webhooks/{hãng}/{token}`, địa chỉ do core cấp và giữ (`autoxide_kernel::inbound`), mỗi khách thuê một địa chỉ cho mỗi hãng.
 //!
-//! - `token` nêu khách và một mã dẫn xuất từ khoá của khách đó (HMAC trên tên hãng): không lưu ở đâu, không đoán được. Nó chỉ để tìm khách; chữ ký của hãng do bộ nối kiểm bằng khoá bí
-//!   mật của khách đó, trên đúng các byte đã nhận.
-//! - Sau khi tách hay gộp, hãng vẫn gửi tới địa chỉ cũ: core biết dữ liệu của khách đó đã sang đâu (`link_tenants`), và chỉ kiện đặt bằng tài khoản của khách ghi trong địa chỉ
-//!   (`Parcel::booked_in`) mới nghe tin tới đó. Khách đó đã bị gộp thì khách nhận nó kiểm chữ ký thay (`entity::Account` nói ai nhận ai). Vì vậy tài khoản của khách này không bao giờ nói được gì về kiện của khách kia.
-//! - Khung nhận webhook của core (`unstable::provider`) còn thử nghiệm nên không dùng (`docs/CORE-REQUESTS.md`).
+//! - Core tìm khách theo địa chỉ, giới hạn cỡ và nhịp, đi theo khách qua lượt tách / gộp, và nhớ tin đã nhận. Bộ nối kiểm chữ ký bằng khoá của khách đó ([`Receiver`]).
+//! - Nhận là GHI LẠI, trong transaction của core, ở khách nắm tài khoản (`updates.rs`); làm theo là việc của job ngay sau đó. Kiện của tài khoản đó có thể đang ở khách khác (nhánh đã tách): [`ShippingService::spread`]
+//!   tìm nó ở mọi khách dữ liệu đã sang. Chỉ kiện đặt bằng tài khoản mà khách này nắm (`Parcel::booked_in`, `entity::Account`) mới nghe tin, nên tài khoản của khách này không bao giờ nói được gì về kiện của khách kia.
 
 use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::http::Headers;
-use autoxide_kernel::tenancy::{CrossTenant, TenantContext, TenantId, link_token};
-use autoxide_kernel::time::Timestamp;
-use hmac::{Hmac, KeyInit, Mac};
+use autoxide_kernel::inbound::{InboundAnswer, InboundCheck, InboundReceiver, InboundRequest};
+use autoxide_kernel::job::EnqueueOptions;
+use autoxide_kernel::secret::sha256;
+use autoxide_kernel::tenancy::{CrossTenant, LinkTenants, TenantContext, TenantId};
+use autoxide_kernel::time::{Duration, Timestamp};
 use modules_common::scope;
-use sha2::Sha256;
+use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::api::{CarrierMessage, CarrierUpdate};
-use crate::entity::Account;
+use crate::api::{Carrier, CarrierUpdate, MessageCheck};
+use crate::entity::{Account, Parcel};
+use crate::jobs::FollowUpdates;
 use crate::service::ShippingService;
 use crate::text::tracking_key;
-use crate::updates::{Begun, EVENT_MAX, Taken, Voice, Wanted};
+use crate::updates::{Begun, EVENT_MAX, Taken, Voice, Wanted, note};
 
-const PURPOSE: &str = "shipping.webhook";
 /// Một request nêu nhiều hơn chừng này tin thì không phải là một tin nhắn, mà là một file.
 const UPDATES_MAX: usize = 500;
 
@@ -44,29 +43,18 @@ async fn in_time<T>(ask: impl Future<Output = Result<T, Error>>) -> Option<T> {
     }
 }
 
+/// Khách đã tách đi lâu hơn chừng này mà không trả lời thì thôi, không phải chờ: kiện đặt trước lúc tách nay đã xong từ lâu. Không thì một chi nhánh nghỉ hẳn làm mọi mã gõ tay của khách cũ chờ mãi.
+const LEFT_DAYS: i64 = 180;
+
 /// Mở khách ghi trong địa chỉ, và các khách dữ liệu của nó đã sang.
 pub(crate) const RECEIVE: CrossTenant = CrossTenant::new(
     "shipping.receive_updates",
     "Open the tenant whose account at a carrier a parcel was booked with, and those its parcels went to in a split or merge.",
 );
 
-fn unknown() -> Error {
-    Error::not_found("shipping.webhook_unknown", "There is no such address.")
-}
-
-fn signed(key: &[u8; 32], carrier: &str) -> Result<Hmac<Sha256>, Error> {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).map_err(Error::internal)?;
-    mac.update(carrier.as_bytes());
-    Ok(mac)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    let pair = |at: usize| u8::from_str_radix(text.get(at..at + 2)?, 16).ok();
-    (text.len() == 64).then(|| (0..64).step_by(2).map(pair).collect())?
+/// `home_token` luôn viết đúng dạng.
+fn no_tenant() -> Error {
+    Error::internal("a tenant could not be named to look for its parcels")
 }
 
 /// Dạng token nêu khách `home`, như `link_token` viết; phần sau dấu chấm không ai đọc ở đây.
@@ -74,205 +62,219 @@ fn home_token(home: Uuid) -> String {
     format!("t{}.home", home.simple())
 }
 
-/// Kết quả đưa một mẻ tin đi các khách.
-pub(crate) struct Spread<'u> {
-    /// Chưa thấy kiện ở khách nào hỏi được.
-    pub left: Vec<&'u CarrierUpdate>,
-    /// Thấy kiện, nhưng khách giữ nó đang chỉ đọc.
-    pub held: Vec<&'u CarrierUpdate>,
-    /// Có khách đang tạm nghỉ hay không trả lời nên chưa hỏi được.
-    pub blocked: bool,
-    /// Các dòng đã ghi cho những tin có kiện nhận.
-    pub done: Vec<Uuid>,
-    /// Khách không trả lời: không hỏi nữa trong lượt này.
-    silent: Vec<TenantId>,
+/// Một tin đã đi tới đâu.
+pub(crate) enum Spread {
+    /// Dòng ghi nó, ở khách đang giữ kiện.
+    Done(Uuid),
+    /// Chưa quyết được: khách giữ kiện chưa ghi được, hay có khách chưa trả lời nên chưa chắc kiện nào nhận tin này.
+    Waits,
+    /// Đã hỏi mọi khách, không ai có mã đó.
+    Nowhere,
 }
 
-/// Ai đã bắt tay làm những tin nào.
-#[derive(Default)]
-struct Told<'u> {
-    rows: Vec<(&'u CarrierUpdate, Vec<Begun>)>,
+/// Các khách nói gì về một tin đã làm.
+struct Told {
+    begun: Vec<Begun>,
     /// Các dòng còn dở.
     unfinished: Vec<(TenantContext, Uuid)>,
-    /// Khách không trả lời: mỗi khách chỉ được chờ một lần trong cả lượt.
+    /// Khách không trả lời kịp: mỗi khách chỉ được chờ một lần trong cả lượt.
     silent: Vec<TenantId>,
+    heard: Heard,
 }
 
-impl Told<'_> {
-    fn of(&self, said: &CarrierUpdate) -> &[Begun] {
-        let row = self.rows.iter().find(|(one, _)| std::ptr::eq(*one, said));
-        row.map_or(&[], |(_, begun)| begun)
+/// Đã nghe đủ các khách chưa; khách tạm nghỉ, bảo trì hay hỏng là chưa trả lời.
+#[derive(Clone, Copy)]
+struct Heard {
+    every: bool,
+    /// Mọi khách, trừ những khách đã tách đi từ lâu ([`LEFT_DAYS`]).
+    recent: bool,
+}
+
+impl Heard {
+    const ALL: Heard = Heard { every: true, recent: true };
+    const NOT: Heard = Heard { every: false, recent: false };
+
+    fn and(self, other: Heard) -> Heard {
+        Heard { every: self.every && other.every, recent: self.recent && other.recent }
     }
+
+    /// Tin từng đưa sang khách khác thì khách tách đi từ lâu cũng có thể vừa làm nó.
+    fn enough(self, handed: bool) -> bool {
+        if handed { self.every } else { self.recent }
+    }
+}
+
+/// Kiện mang mã của một tin.
+enum Sought {
+    Found(TenantContext, Box<Parcel>),
+    Missing(Heard),
 }
 
 impl ShippingService {
-    /// Phần cuối của địa chỉ nhận tin, để dán vào trang của hãng.
-    pub(crate) async fn webhook_path(
-        &self,
-        tenant: &TenantContext,
-        carrier: &str,
-    ) -> Result<String, Error> {
-        let key = self.secret.derive_for(tenant.id(), PURPOSE).await?;
-        let raw = hex(&signed(&key, carrier)?.finalize().into_bytes());
-        Ok(format!("/api/v1/shipping/webhooks/{carrier}/{}", link_token(tenant, &raw)))
+    // `'t`: kết quả mượn `token`, không mượn `self`, nên chỗ gọi phải giữ token.
+    fn trail<'t>(&self, token: &'t str) -> Result<LinkTenants<'t>, Error> {
+        self.directory.link_tenants(&RECEIVE, None, token)?.ok_or_else(no_tenant)
     }
 
-    async fn is_address_of(
-        &self,
-        issuer: TenantId,
-        carrier: &str,
-        raw: &str,
-    ) -> Result<bool, Error> {
-        let Some(given) = unhex(raw) else { return Ok(false) };
-        // Cả khoá gốc cũ còn trong hạn xoay: địa chỉ đã dán ở trang của hãng vẫn dùng được.
-        for key in self.secret.verification_keys_for(issuer, PURPOSE).await? {
-            // `verify_slice` so trong thời gian không đổi.
-            if signed(&key, carrier)?.verify_slice(&given).is_ok() {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// Đưa các tin tới kiện của chúng, ở bất cứ khách nào đang giữ kiện đặt bằng tài khoản của `voice.homes`. Tin đã có khách bắt tay làm thì thôi.
-    pub(crate) async fn spread<'u>(
+    /// Đưa tin `said` tới kiện của nó, ở bất cứ khách nào đang giữ kiện đặt bằng tài khoản của `voice.homes`. Tin đã có khách bắt tay làm thì thôi.
+    ///
+    /// Một khách không trả lời (tạm nghỉ, hỏng) có thể đang giữ chính mã đó, hay đã làm chính tin này. Vì vậy khi chưa hỏi được mọi khách thì chỉ kiện có mã DO HÃNG TRẢ mới được nghe tin: mã đó chắc chắn là của
+    /// nó. Kiện có mã người gõ thì tin phải chờ, không thì gõ nhầm là ghi tiền của kiện khác vào đơn này. Tin từng đưa sang khách khác (`handed`) thì mã nào cũng phải chờ: khách im lặng có thể đã ghi tiền của nó rồi.
+    pub(crate) async fn spread(
         &self,
         voice: Voice<'_>,
-        left: Vec<&'u CarrierUpdate>,
-    ) -> Result<Spread<'u>, Error> {
-        // Mã có thể đã sang kiện khác từ lúc tin được làm, nên hỏi trước khi tìm kiện. Khách nào không trả lời được thì bỏ qua: nó hỏng không phải là lý do để tin của khách khác đứng lại.
-        let mut told = Told::default();
-        if let Err(error) = self.ask_begun(voice, &left, &mut told).await {
-            tracing::warn!(code = error.code(), "tenants did not say which updates they followed");
-        }
+        said: &CarrierUpdate,
+        handed: bool,
+    ) -> Result<Spread, Error> {
+        // Mã có thể đã sang kiện khác từ lúc tin được làm, nên hỏi trước khi tìm kiện.
+        let mut told = self.ask_begun(voice, said).await;
         for (tenant, row) in &told.unfinished {
             if let Err(error) = self.work_on(tenant, *row).await {
                 tracing::warn!(code = error.code(), "an update of a parcel is worked on later");
             }
         }
-        let silent = std::mem::take(&mut told.silent);
-        let blocked = !silent.is_empty();
-        let mut spread = Spread { left, held: Vec::new(), blocked, done: Vec::new(), silent };
         for wanted in Wanted::ALL {
-            // Kiện đã huỷ chỉ nhận tin khi chắc rằng không ai khác mang mã đó: còn khách chưa hỏi được thì tin chờ.
-            if wanted == Wanted::Gone && spread.blocked {
-                break;
+            let sure = told.heard.enough(handed);
+            if !sure && (wanted != Wanted::Given || (handed && told.begun.is_empty())) {
+                return Ok(Spread::Waits);
             }
-            self.spread_to(voice, wanted, &told, &mut spread).await?;
-            // Không hãng nào trả mã đó cho tài khoản khác: tin đã làm thì là chính nó.
-            for update in std::mem::take(&mut spread.left) {
-                match told.of(update).iter().find(|begun| begun.is(None)) {
-                    Some(begun) => spread.done.push(begun.row),
-                    None => spread.left.push(update),
+            match self.seek(voice, wanted, said, &mut told.silent).await? {
+                Sought::Found(_, parcel)
+                    if handed && !sure && !told.begun.iter().any(|one| one.is(Some(&parcel))) =>
+                {
+                    return Ok(Spread::Waits);
                 }
+                Sought::Found(tenant, parcel) => {
+                    return Ok(
+                        match self.receive(&tenant, voice, said, *parcel, &told.begun).await {
+                            Ok(Taken::Done(row)) => Spread::Done(row),
+                            Ok(Taken::Held) => Spread::Waits,
+                            // Đọc được mà không ghi được: tin chờ ở khách nắm tài khoản.
+                            Err(error) => {
+                                let code = error.code();
+                                tracing::warn!(
+                                    code,
+                                    "a tenant could not take an update of its parcel"
+                                );
+                                Spread::Waits
+                            }
+                        },
+                    );
+                }
+                Sought::Missing(heard) => told.heard = told.heard.and(heard),
+            }
+            // Không hãng nào trả mã đó cho tài khoản khác: tin đã làm thì là chính nó.
+            if let Some(begun) = told.begun.first() {
+                return Ok(Spread::Done(begun.row));
             }
         }
-        Ok(spread)
+        Ok(if told.heard.enough(handed) { Spread::Nowhere } else { Spread::Waits })
     }
 
-    /// Hỏi mọi khách đang giữ kiện của `voice.homes` xem họ đã bắt tay làm tin nào. Mỗi khách có hạn chờ riêng: khách này đứng thì vẫn hỏi khách sau.
-    async fn ask_begun<'u>(
-        &self,
-        voice: Voice<'_>,
-        all: &[&'u CarrierUpdate],
-        told: &mut Told<'u>,
-    ) -> Result<(), Error> {
-        told.rows = all.iter().map(|said| (*said, Vec::new())).collect();
+    /// Hỏi mọi khách có thể đang giữ kiện của `voice.homes` xem họ đã bắt tay làm tin này chưa. Mỗi khách có hạn chờ riêng: khách này đứng thì vẫn hỏi khách sau, và câu trả lời nói rõ là chưa đủ.
+    async fn ask_begun(&self, voice: Voice<'_>, said: &CarrierUpdate) -> Told {
+        let mut told = Told {
+            begun: Vec::new(),
+            unfinished: Vec::new(),
+            silent: Vec::new(),
+            heard: Heard::ALL,
+        };
         let mut asked: Vec<TenantId> = Vec::new();
         for home in voice.homes {
+            let heard = self.ask_begun_of(voice, *home, said, &mut asked, &mut told).await;
+            let heard = heard.unwrap_or_else(|error| {
+                let code = error.code();
+                tracing::warn!(code, "tenants did not say which updates they followed");
+                Heard::NOT
+            });
+            told.heard = told.heard.and(heard);
+        }
+        told
+    }
+
+    async fn ask_begun_of(
+        &self,
+        voice: Voice<'_>,
+        home: Uuid,
+        said: &CarrierUpdate,
+        asked: &mut Vec<TenantId>,
+        told: &mut Told,
+    ) -> Result<Heard, Error> {
+        let token = home_token(home);
+        let mut link = self.trail(&token)?;
+        while let Some(tenant) = link.next().await? {
+            if asked.contains(&tenant.id()) {
+                continue;
+            }
+            asked.push(tenant.id());
+            match in_time(self.begun(&tenant, voice, said)).await {
+                Some(rows) => {
+                    for (begun, waiting) in rows {
+                        if waiting {
+                            told.unfinished.push((tenant.clone(), begun.row));
+                        }
+                        told.begun.push(begun);
+                    }
+                }
+                None => told.silent.push(tenant.id()),
+            }
+        }
+        self.heard(&token, link.ensure_complete().is_ok(), &told.silent).await
+    }
+
+    /// Các khách theo `token` đã trả lời đủ chưa. `served`: không khách nào bị bỏ qua vì đang nghỉ; `silent`: những khách không trả lời.
+    async fn heard(&self, token: &str, served: bool, silent: &[TenantId]) -> Result<Heard, Error> {
+        if served && silent.is_empty() {
+            return Ok(Heard::ALL);
+        }
+        let left = Timestamp::now() - Duration::from_days(LEFT_DAYS);
+        let mut link = self.trail(token)?.issued_at(left);
+        let mut recent = true;
+        while let Some(tenant) = link.next().await? {
+            recent &= !silent.contains(&tenant.id());
+        }
+        Ok(Heard { every: false, recent: recent && link.ensure_complete().is_ok() })
+    }
+
+    /// Tìm kiện ở mức `wanted`, theo dấu tách / gộp của từng tài khoản. Khách trong `silent` thì không hỏi nữa.
+    async fn seek(
+        &self,
+        voice: Voice<'_>,
+        wanted: Wanted,
+        said: &CarrierUpdate,
+        silent: &mut Vec<TenantId>,
+    ) -> Result<Sought, Error> {
+        let key = &tracking_key(&said.tracking_code);
+        let mut asked: Vec<TenantId> = Vec::new();
+        let mut heard = Heard::ALL;
+        for home in voice.homes {
             let token = home_token(*home);
-            let link = self.directory.link_tenants(&RECEIVE, None, &token)?;
-            let mut link = link.ok_or_else(unknown)?;
+            let mut link = self.trail(&token)?;
             while let Some(tenant) = link.next().await? {
                 if asked.contains(&tenant.id()) {
                     continue;
                 }
                 asked.push(tenant.id());
-                let ask = async {
-                    for (said, rows) in &mut told.rows {
-                        for (begun, waiting) in self.begun(&tenant, voice, said).await? {
-                            if waiting {
-                                told.unfinished.push((tenant.clone(), begun.row));
-                            }
-                            rows.push(begun);
-                        }
-                    }
-                    Ok(())
-                };
-                if in_time(ask).await.is_none() {
-                    told.silent.push(tenant.id());
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Một mức của [`Self::spread`], theo dấu tách / gộp của từng tài khoản.
-    async fn spread_to(
-        &self,
-        voice: Voice<'_>,
-        wanted: Wanted,
-        told: &Told<'_>,
-        spread: &mut Spread<'_>,
-    ) -> Result<(), Error> {
-        let mut asked: Vec<TenantId> = Vec::new();
-        for home in voice.homes {
-            if spread.left.is_empty() {
-                return Ok(());
-            }
-            let token = home_token(*home);
-            let link = self.directory.link_tenants(&RECEIVE, None, &token)?;
-            let mut link = link.ok_or_else(unknown)?;
-            while !spread.left.is_empty()
-                && let Some(tenant) = link.next().await?
-            {
-                if asked.contains(&tenant.id()) || spread.silent.contains(&tenant.id()) {
+                if silent.contains(&tenant.id()) {
                     continue;
                 }
-                asked.push(tenant.id());
-                for update in std::mem::take(&mut spread.left) {
-                    if spread.silent.contains(&tenant.id()) {
-                        spread.left.push(update);
-                        continue;
-                    }
-                    let key = &tracking_key(&update.tracking_code);
-                    let find = self.parcel_booked(&tenant, voice.carrier, voice.homes, key, wanted);
-                    let Some(found) = in_time(find).await else {
-                        // Khách này hỏng thì cũng như đang tạm nghỉ: tin của các khách khác vẫn đi.
-                        spread.blocked = true;
-                        spread.silent.push(tenant.id());
-                        spread.left.push(update);
-                        continue;
-                    };
-                    let Some(parcel) = found else {
-                        spread.left.push(update);
-                        continue;
-                    };
-                    let begun = told.of(update);
-                    match self.receive(&tenant, voice, update, parcel, begun).await {
-                        Ok(Taken::Held) => spread.held.push(update),
-                        Ok(Taken::Done(row)) => spread.done.push(row),
-                        // Đọc được mà không ghi được: tin chờ ở khách nắm tài khoản, tin của các khách khác vẫn đi.
-                        Err(error) => {
-                            let code = error.code();
-                            tracing::warn!(code, "a tenant could not take an update of its parcel");
-                            spread.held.push(update);
-                        }
-                    }
+                let find = self.parcel_booked(&tenant, voice.carrier, voice.homes, key, wanted);
+                match in_time(find).await {
+                    Some(Some(parcel)) => return Ok(Sought::Found(tenant, Box::new(parcel))),
+                    Some(None) => {}
+                    // Khách này hỏng thì cũng như đang tạm nghỉ: vẫn hỏi các khách khác.
+                    None => silent.push(tenant.id()),
                 }
             }
-            if spread.left.is_empty() {
-                return Ok(());
-            }
-            match link.ensure_complete() {
-                // Đang bảo trì, đang được dời: chốc lát nữa là xong, hãng gửi lại cả tin nhắn; tin nào đã nhận thì lần sau không làm gì.
-                Err(error) if error.kind().status() >= 500 => return Err(try_later(&error)),
-                // Tạm nghỉ thì có thể rất lâu: không để nó chặn tin của các khách khác.
-                Err(_) => spread.blocked = true,
-                Ok(()) => {}
-            }
+            let served = match link.ensure_complete() {
+                // Đang bảo trì, đang được dời: chốc lát nữa là xong, lượt sau hỏi lại từ đầu.
+                Err(error) if error.kind().status() >= 500 => return Err(error),
+                // Tạm nghỉ thì có thể rất lâu.
+                served => served.is_ok(),
+            };
+            heard = heard.and(self.heard(&token, served, silent).await?);
         }
-        Ok(())
+        Ok(Sought::Missing(heard))
     }
 
     /// Mã `key` hãng đã trả cho một kiện nay ở khách khác, đặt bằng tài khoản khách này đang nắm. Người đang gõ nó vào một kiện ở đây là gõ nhầm. Khách kia tạm nghỉ hay đang hỏng thì không biết được, và
@@ -307,8 +309,7 @@ impl ShippingService {
         key: &str,
     ) -> Result<bool, Error> {
         let token = home_token(home);
-        let link = self.directory.link_tenants(&RECEIVE, None, &token)?;
-        let mut link = link.ok_or_else(unknown)?;
+        let mut link = self.trail(&token)?;
         while let Some(other) = link.next().await? {
             if other.id().as_uuid() == own {
                 continue;
@@ -320,71 +321,103 @@ impl ShippingService {
         }
         Ok(false)
     }
+}
 
-    /// Nhận một tin nhắn của hãng. Trả số tin trong đó.
-    pub(crate) async fn carrier_message(
-        &self,
-        carrier: &str,
-        token: &str,
-        headers: &Headers,
-        body: &[u8],
-    ) -> Result<usize, Error> {
-        let plug = self.carriers.get(carrier).ok_or_else(unknown)?;
-        let follow = || self.directory.link_tenants(&RECEIVE, None, token)?.ok_or_else(unknown);
-        let mut link = follow()?;
-        let issuer = link.issued_by();
-        if !self.is_address_of(issuer, carrier, link.raw()).await? {
-            return Err(unknown());
-        }
-        let issuer = issuer.as_uuid();
-        let mut keeper = link.next().await?;
-        if keeper.as_ref().map(|tenant| tenant.id().as_uuid()) != Some(issuer) {
-            // Khách ghi trong địa chỉ không mở được. Đang được dời, tách hay gộp thì 503 để hãng gửi lại. Đã gộp thì CHỈ khách đã nhận nó mới nắm tài khoản của nó: khách từng tách ra
-            // từ nó thì không, dù cũng nằm trên đường đi của dữ liệu.
-            link.ensure_complete().map_err(|error| try_later(&error))?;
-            link = follow()?;
-            keeper = None;
-            while let Some(tenant) = link.next().await? {
-                if homes_of(&tenant).await?.contains(&issuer) {
-                    keeper = Some(tenant);
-                    break;
-                }
-            }
-        }
-        let Some(keeper) = keeper else {
-            link.ensure_complete().map_err(|error| try_later(&error))?;
-            return Err(unknown());
-        };
-        let message = CarrierMessage { headers, body };
-        let updates = plug.read_webhook(&keeper, message).await.map_err(|error| {
-            tracing::warn!(carrier, code = error.code(), "a message of a carrier was refused");
-            if (400..500).contains(&error.kind().status()) { not_theirs() } else { error }
-        })?;
+/// Nhận tin của một hãng cho core.
+pub(crate) struct Receiver {
+    pub(crate) service: Arc<ShippingService>,
+    pub(crate) carrier: Arc<dyn Carrier>,
+}
+
+impl Receiver {
+    fn read(&self, request: &InboundRequest) -> Result<Vec<CarrierUpdate>, Error> {
+        let mut updates = self.carrier.read_message(request)?;
         if updates.len() > UPDATES_MAX {
-            return Err(not_theirs());
+            return Err(Error::bad_request(
+                "shipping.message_too_long",
+                "One message may tell at most {max} updates.",
+            )
+            .with_param("max", UPDATES_MAX));
         }
+        let count = updates.len();
+        updates.retain(usable);
+        if updates.len() < count {
+            let carrier = self.carrier.name();
+            tracing::error!(carrier, "a carrier sent updates without a usable id or code");
+        }
+        Ok(updates)
+    }
+}
+
+#[autoxide_kernel::async_trait]
+impl InboundReceiver for Receiver {
+    async fn check(
+        &self,
+        tenant: &TenantContext,
+        request: &InboundRequest,
+    ) -> Result<InboundCheck, Error> {
+        match self.carrier.check_message(tenant, request).await? {
+            MessageCheck::Refused => return Ok(InboundCheck::Refused),
+            MessageCheck::Answer(answer) => return Ok(InboundCheck::Answer(answer)),
+            MessageCheck::Genuine => {}
+        }
+        let updates = self.read(request)?;
+        if updates.is_empty() {
+            return Ok(InboundCheck::Answer(self.carrier.answer(request)));
+        }
+        // Core nhận mỗi mã một lần trong 30 ngày. Mã ở đây là NỘI DUNG các tin: cùng mã tin của hãng mà nói khác là một tin khác. Hai trường hợp hãng gửi lại đúng tin cũ mà phải tới được `receive` lần nữa: tin
+        // từng bị bỏ hay đã đưa sang khách khác (`updates::asked_again`), nên lúc đóng của nó nằm trong mã; và khách vừa nhận thêm tài khoản khi gộp, nên chữ ký nay nói được về nhiều kiện hơn, vì vậy các tài khoản cũng nằm trong mã.
+        let mut told: Vec<String> = Vec::with_capacity(updates.len());
+        for said in &updates {
+            let closed = self.service.asked_again(tenant, self.carrier.name(), said).await?;
+            let (event, code) = (said.event_id.trim(), tracking_key(&said.tracking_code));
+            let status = said.status.map(|status| status.as_str());
+            told.push(format!(
+                "{event}\n{code}\n{status:?}\n{:?}\n{closed:?}",
+                said.collected_minor
+            ));
+        }
+        told.sort_unstable();
+        let mut homes = homes_of(tenant).await?;
+        homes.sort_unstable();
+        told.push(format!("{homes:?}"));
+        Ok(InboundCheck::Delivery(sha256(&told.join("\n\n"))))
+    }
+
+    async fn receive(
+        &self,
+        tenant: &TenantContext,
+        transaction: &TenantTx,
+        request: &InboundRequest,
+    ) -> Result<InboundAnswer, Error> {
+        let mut updates = self.read(request)?;
+        // Mỗi tin khoá theo tên của nó: khoá theo một thứ tự chung, không thì hai máy chủ nhận hai mẻ tin chồng nhau có thể chờ nhau vòng tròn.
+        updates.sort_by_cached_key(|said| {
+            (said.event_id.trim().to_owned(), tracking_key(&said.tracking_code))
+        });
         // Khách này nói được về mọi kiện đặt bằng tài khoản nó nắm: người vận hành có thể đã đổi địa chỉ ở trang của hãng sau khi gộp.
-        // Đúng khoá của nó rồi thì địa chỉ cũ của khách đã gộp cũng như địa chỉ của chính nó.
-        let mut homes = vec![issuer];
-        for home in std::iter::once(keeper.id().as_uuid()).chain(homes_of(&keeper).await?) {
+        let mut homes = vec![tenant.id().as_uuid()];
+        let rows = transaction.find::<Account>().order_asc(Account::ID).select((Account::HOME,));
+        for (home,) in rows.all().await? {
             if !homes.contains(&home) {
                 homes.push(home);
             }
         }
-        let count = updates.len();
-        let left: Vec<&CarrierUpdate> = updates.iter().filter(|one| usable(one)).collect();
-        if left.len() < count {
-            tracing::error!(carrier, "a carrier sent updates without a usable id or code");
+        let voice = Voice { carrier: self.carrier.name(), homes: &homes };
+        let mut ids = Vec::with_capacity(updates.len());
+        for said in &updates {
+            ids.push(note(transaction, tenant, voice, said, None).await?);
         }
-        let voice = Voice { carrier, homes: &homes };
-        let spread = self.spread(voice, left).await?;
-        // Chưa ai biết mã đó, hay khách giữ kiện đang không nhận được: giữ ở đây, job đưa đi sau.
-        for update in spread.held.into_iter().chain(spread.left) {
-            if self.keep(&keeper, voice, update).await? == Taken::Held {
-                return Err(webhook_later());
-            }
-        }
-        Ok(updates.len())
+        #[cfg(test)]
+        self.service.heard.lock().unwrap().push((tenant.clone(), ids.clone()));
+        let job = FollowUpdates { ids };
+        let options = EnqueueOptions::default();
+        self.service.jobs.enqueue(transaction, tenant, &job, options).await?;
+        Ok(self.carrier.answer(request))
+    }
+
+    fn refusal(&self) -> Option<InboundAnswer> {
+        self.carrier.refusal()
     }
 }
 
@@ -427,19 +460,6 @@ fn usable(said: &CarrierUpdate) -> bool {
     clean(event) && event.chars().count() <= EVENT_MAX && clean(&key)
 }
 
-/// Khách đang nghỉ, chỉ đọc hay đang được dời: hãng phải gửi lại sau. Nhiều hãng thôi gửi khi nhận 4xx, nên luôn là 503.
-fn try_later(error: &Error) -> Error {
-    tracing::warn!(code = error.code(), "a message of a carrier has to come again");
-    webhook_later()
-}
-
-fn webhook_later() -> Error {
-    Error::unavailable(
-        "shipping.webhook_later",
-        "This shop cannot take messages now. Send it again later.",
-    )
-}
-
 /// Sau khi gộp, tài khoản của khách đã gộp là của CẢ khách nhận: đưa dòng của nó lên gốc, để sau này tách nút đó ra thì tài khoản ở lại.
 pub(crate) async fn raise_accounts(tenant: &TenantContext) -> Result<(), Error> {
     let root = scope::root(tenant);
@@ -450,12 +470,4 @@ pub(crate) async fn raise_accounts(tenant: &TenantContext) -> Result<(), Error> 
         transaction.commit().await
     };
     tenant.db().write_with_retry(work).await
-}
-
-/// Một câu cho mọi cách sai: chữ ký, nội dung không đọc được. Nói rõ hơn thì giúp người đang dò.
-fn not_theirs() -> Error {
-    Error::forbidden(
-        "shipping.webhook_refused",
-        "This message was not accepted: its signature is wrong or it cannot be read.",
-    )
 }

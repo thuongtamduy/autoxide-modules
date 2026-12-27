@@ -14,20 +14,20 @@ mod outside {
     pub(super) use autoxide_kernel::unstable::db::SqlQueries;
 }
 
-fn news(id: &str, code: &str, status: &str, at: &str, collected: Option<i64>) -> Value {
+pub(super) fn news(id: &str, code: &str, status: &str, at: &str, collected: Option<i64>) -> Value {
     json!([{"id": id, "code": code, "status": status, "at": at, "collected": collected}])
 }
 
-fn delivered() -> Value {
+pub(super) fn delivered() -> Value {
     news("1", "X1", "delivered", "2026-12-20T08:00:00Z", Some(125_000))
 }
 
-fn boss() -> Principal {
+pub(super) fn boss() -> Principal {
     Principal::new(Uuid::from_u128(BOSS), everything().into_iter().map(str::to_owned))
 }
 
 /// (khách ghi, trạng thái, kiện, mã lỗi) của mọi tin ở khách.
-async fn rows(tenant: &TenantContext) -> Vec<(String, Option<Uuid>, Option<String>)> {
+pub(super) async fn rows(tenant: &TenantContext) -> Vec<(String, Option<Uuid>, Option<String>)> {
     let read = tenant.db().read_latest();
     let rows = read.find::<Update>().order_asc(Update::ID).all().await.unwrap();
     rows.into_iter().map(|row| (row.state, row.parcel_id, row.problem)).collect()
@@ -76,19 +76,19 @@ async fn busy(app: &TestApp, tenant: &TenantContext, parcel: &Value) {
     doing(app, tenant, parcel, &step, "user").await;
 }
 
-async fn see(app: &TestApp, who: &str, parcel: &Value) -> Value {
+pub(super) async fn see(app: &TestApp, who: &str, parcel: &Value) -> Value {
     ok(app, who, "GET", &format!("/shipping/parcels/{}", id(parcel)), None).await
 }
 
-async fn paid(app: &TestApp, who: &str, order: &Value) -> i64 {
+pub(super) async fn paid(app: &TestApp, who: &str, order: &Value) -> i64 {
     let seen = ok(app, who, "GET", &format!("/orders/{}", id(order)), None).await;
     minor(&seen["amounts"], "paid_minor")
 }
 
-struct Shop {
-    org: Uuid,
-    fake: String,
-    pan: String,
+pub(super) struct Shop {
+    pub org: Uuid,
+    pub fake: String,
+    pub pan: String,
 }
 
 async fn goods_as(
@@ -131,11 +131,16 @@ async fn shop_as(app: &TestApp, who: &str, org: Uuid, name: &str) -> Shop {
     Shop { org, fake, pan }
 }
 
-async fn shop(app: &TestApp, org: Uuid, name: &str) -> Shop {
+pub(super) async fn shop(app: &TestApp, org: Uuid, name: &str) -> Shop {
     shop_as(app, "boss", org, name).await
 }
 
-async fn packed(app: &TestApp, who: &str, shop: &Shop, code: Option<&str>) -> (Value, Value) {
+pub(super) async fn packed(
+    app: &TestApp,
+    who: &str,
+    shop: &Shop,
+    code: Option<&str>,
+) -> (Value, Value) {
     let key = Uuid::now_v7().to_string();
     let order = order_at(app, who, &key, shop.org, &shop.fake, &[(&shop.pan, 1)]).await;
     let mut body = json!({"order_id": order["id"]});
@@ -146,7 +151,7 @@ async fn packed(app: &TestApp, who: &str, shop: &Shop, code: Option<&str>) -> (V
     (order, parcel)
 }
 
-async fn acme(test: &TestDatabase) -> (TestApp, TenantContext, Tree) {
+pub(super) async fn acme(test: &TestDatabase) -> (TestApp, TenantContext, Tree) {
     let app = builder(test)
         .tenant("acme")
         .placement("spare")
@@ -163,13 +168,19 @@ async fn acme(test: &TestDatabase) -> (TestApp, TenantContext, Tree) {
     (app, acme, tree)
 }
 
-async fn split(app: &TestApp, from: &str, org: OrgId, name: &str, place: &str) -> TenantContext {
+pub(super) async fn split(
+    app: &TestApp,
+    from: &str,
+    org: OrgId,
+    name: &str,
+    place: &str,
+) -> TenantContext {
     let made = app.split_tenant(from, org, name, place).await.unwrap();
     app.users().set(name, boss().in_tenant(made.id()));
     made
 }
 
-async fn turn(app: &TestApp, tenant: &TenantContext, status: &str) {
+pub(super) async fn turn(app: &TestApp, tenant: &TenantContext, status: &str) {
     let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
     let sql = write
         .sql("UPDATE kernel_tenants SET status = :status WHERE id = :id")
@@ -184,7 +195,7 @@ fn cash_only() -> Value {
     json!([{"id": "1", "code": "X1", "status": null, "at": "2026-12-20T08:00:00Z", "collected": 125_000}])
 }
 
-async fn fix(app: &TestApp, who: &str, parcel: &Value, code: &str) {
+pub(super) async fn fix(app: &TestApp, who: &str, parcel: &Value, code: &str) {
     let uri = format!("/shipping/parcels/{}", id(parcel));
     ok(app, who, "PATCH", &uri, Some(json!({"tracking_code": code}))).await;
 }
@@ -211,7 +222,7 @@ async fn two(test: &TestDatabase) -> (TestApp, TenantContext, TenantContext, Tre
     (app, acme, big, tree, top)
 }
 
-fn next_code(app: &TestApp, code: &str) {
+pub(super) fn next_code(app: &TestApp, code: &str) {
     app.api::<FakeCarrier>().unwrap().0.lock().unwrap().next_code = Some(code.to_owned());
 }
 

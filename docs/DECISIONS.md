@@ -103,8 +103,8 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   (`migration_tests.rs`): schema phải đúng y bước trước, dòng và giá trị còn nguyên trừ thứ migration cố ý đổi. Bảng mới mà chưa có dữ liệu
   mẫu ở `fill` thì test đỏ. Lùi m0003 đưa mọi mục về nháp: bản trước không có bản đã đăng, để `published` thì nâng lại quản trị thấy
   "đang đăng" mà website 404 (chỉ sửa `down`, `up` và schema không đổi).
-- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ HAI chỗ: `unstable::entitlement` ở `promotions` và `shipping`, hai module cắm vào `orders` (lý do ở mục Module `promotions`, "Ai làm gì"), và `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
-  của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả tám module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
+- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ MỘT chỗ: `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
+  của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả mười module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
   thử nghiệm khác: người xem lại phải giữ. Nâng core thì đọc kỹ phần này trước.
   Ngoài ra chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::storage::Storage` (kho file trong bộ nhớ), `unstable::config::ConfigSource` (đọc cấu hình giả),
   `unstable::access::StepUp` (người phải xác nhận lại đăng nhập), `unstable::access::PermissionHolders` (gửi thật qua `notifications`), `unstable::migration::Migrator` (lùi /
@@ -113,8 +113,9 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   (`modules-common/src/text.rs`, bảng chữ có dấu) thay vì `search::fold` của kernel: vài chục dòng, không
   phải thêm thư viện.
 - Database: chỉ hỗ trợ và chỉ test trên SQLite và PostgreSQL 19 (chủ dự án, 25/12/2026). CI dùng `postgres:19-alpine`. Không dùng thứ chỉ PostgreSQL có.
-- Ghim core theo tag phát hành (hiện `v0.8.0`); sáu crate `autoxide`, `autoxide-kernel`, `autoxide-testkit`,
-  `autoxide-files`, `autoxide-notifications`, `autoxide-address` cùng mốc; CI cài `cargo-autoxide` theo mốc đọc từ `Cargo.toml` (`scripts/core-ref.sh`).
+- Ghim core theo tag phát hành (hiện `v0.9.0`); mọi dòng `autoxide…` trong `Cargo.toml` cùng mốc (`autoxide-auth`, `-privacy`, `-mail` chỉ cho test của `server`); CI cài `cargo-autoxide` theo mốc đọc từ `Cargo.toml` (`scripts/core-ref.sh`).
+- **Không giữ nhau bằng `Arc` thành vòng:** module góp một `SettingGuard` thì guard đó sống trong dịch vụ cài đặt của core, mà module nào cũng giữ dịch vụ đó; guard giữ ngược lại module bằng `Arc` là không gì được giải phóng, kèm mọi kết nối database. Guard, và phần đưa cho module khác giữ, dùng `Weak`.
+  `server/tests/released.rs` dựng mọi module rồi bỏ app và đòi mọi phần công bố phải chết theo. Chương trình thật không thấy lỗi này (nó sống tới lúc tắt), nhưng mỗi app trong test để lại khoảng 50 MB: 20 bài của `shipping` chạy một luồng từng lên 1,6 GB và còn tăng, nay đứng ở 0,6 GB.
 - Thread chạy test có stack 8 MiB (`RUST_MIN_STACK` trong `.cargo/config.toml`, như core): bản debug của một request qua
   khoảng 20 lớp middleware dùng quá 2 MiB mặc định nên test dài tràn stack. Chương trình chạy thật không cần: core tự đặt
   cỡ stack cho runtime của nó.
@@ -183,6 +184,15 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   danh sách ở mục Gate của `CLAUDE.md`). Các việc không chung file chạy song song.
   - Phiên điều phối giữ thêm trong danh sách (23/12/2026, không phải lời chủ dự án): lọc HTML và link của nội dung người dùng đưa
     vào, cùng thay đổi bảo mật khác, vì lỗi ở đó cho người lạ chạy mã trên website. `CLAUDE.md` ghi danh sách đủ.
+
+## Vận hành
+
+- **Đêm đầu sau khi lên core 0.9.0, dữ liệu của người đã mất tài khoản bị dọn ở MỌI module** (27/12/2026). Job `privacy.forget_gone` (02:00 giờ Việt Nam) hỏi từng module đang giữ dấu của ai (`PersonalData::people`), rồi cho mọi module xoá phần của người không còn tài khoản ở khách nào. Trước đó job chỉ nhìn sổ của
+  `privacy`. Dọn rồi không lấy lại được: tên người lập đơn, lập phiếu kho, viết ghi chú, bình luận, giỏ hàng, hồ sơ khách gắn với tài khoản đó.
+  - **Trước đêm đó, người vận hành phải chắc bảng tài khoản đủ.** Database chính từng khôi phục từ bản sao lưu cũ, hay từng chuyển tài khoản giữa hai hệ thống, thì phải có lại đủ tài khoản TRƯỚC khi job chạy; chưa chắc thì tắt module `privacy` tới khi xong.
+  - Khôi phục database về sau cũng vậy: có lại tài khoản trước, rồi mới bật worker.
+- **Module chỉ nêu ID chắc chắn là tài khoản:** cột do chính module ghi từ người đang gọi. Không nêu ID người ta gõ vào (tài khoản gắn với hồ sơ tác giả), hồ sơ khách không có tài khoản, thư đăng ký nhận tin của người vãng lai, người ký lệnh hạn chế theo luật (giữ làm bằng chứng). Nêu nhầm thì dữ liệu thật bị xoá trong đêm; quên nêu thì chỉ là dọn chậm.
+  `menus` và `moderation` không giữ ID người nào.
 
 ## Tách / gộp khách
 
@@ -315,6 +325,7 @@ Chủ dự án duyệt gom, 24/12/2026. Không xin core vì gắn với quy ư�
   Lý do của điều cuối: bản dịch nằm trong `locales/vi.json` của module, luật `i18n` của core chỉ đọc mã nguồn module (câu dời sang đây thì
   thiếu bản dịch mà không ai báo, còn bản dịch cũ bị báo thừa), và hai module đăng ký cùng mã với chữ khác nhau thì server không khởi động. Hàm ở
   đây trả kết quả, hoặc nhận sẵn lỗi của bên gọi.
+- **Đồ thử `people_check`** (`#[doc(hidden)]`, chỉ test gọi): soát TỪNG cột giữ ID người của một module có được `PersonalData::people` nêu và có thôi được nêu sau `auth.user_deleted` không. Ở đây vì tám module cần cùng một luật, và quên một cột thì không test nào khác đỏ.
 - **Đang có:** `contact` (đưa email, số điện thoại về một dạng), `caller` (ai đang gọi, phiên của chính họ), `slug` (ký tự, làm từ tiêu đề, đuôi `-2`), `csv` (đọc file CSV gửi trong request, ghi file có chặn công thức; câu lỗi ở module), `text` (bỏ dấu), `languages` (mã ngôn ngữ, đọc biến môi trường và cài đặt theo khách), `scope`
   (nút nhìn thấy được, 404 / 403 / nút khoá). `scope::Unit` gắn sẵn quyền ĐỌC của loại dữ liệu để chỗ gọi không truyền nhầm nó với quyền
   đang đòi. Module mới khai một hằng `Unit` rồi gọi thẳng; bốn module cũ giữ `scope.rs` mỏng để không phải sửa hơn một trăm chỗ gọi.
@@ -2473,7 +2484,7 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
   gì. "Không sao", quyền xem, tắt nhóm: cùng luật với từ khoá. Dòng mà từ khoá cùng nhóm đã báo thì không báo lần nữa.
 - **Tắt** thì ngừng gửi ngay (lượt đang chuẩn bị cũng bỏ; lượt đã gửi đi rồi thì không rút lại được), giữ khoá và kết quả; bật lại phải xác nhận lưu ý lần nữa. **Xoá** (`DELETE /moderation/ai`) bỏ cả khoá lẫn kết quả, trở lại như chưa từng bật.
 - **Tách, gộp khách:** khoá và cài đặt không bao giờ sang khách khác, kể cả khi gộp vào một khách chưa đặt gì: bên đó chưa ai đồng ý gửi dữ liệu đi. Kết quả đi theo bản ghi.
-- **Giới hạn:** AI nhầm cả hai chiều. `files` trả lời ảnh nào công khai từ database bản sao, có thể trễ một chút. Vì vậy lúc xếp hàng không hỏi nó (ảnh vừa công khai xong không bị bỏ sót), chỉ hỏi lúc xem, 30 giây sau trở đi; ảnh vừa thôi công khai bằng tay vài giây trước lượt xem vẫn có thể được gửi (đã xin core câu trả lời mới nhất: `CORE-REQUESTS.md`). Ảnh đi cùng bản ghi bị ẩn hay thu hồi thì không: `files` từ chối mở theo bản mới nhất. Ảnh chưa quét virus xong hay chưa công khai thì chưa gửi, xem ở lần lưu hay lượt quét hằng ngày sau đó. Ảnh không đọc được thì thử ba lần rồi bỏ qua ảnh,
+- **Giới hạn:** AI nhầm cả hai chiều. Ảnh hỏi lại theo bản mới nhất ngay trước lúc gửi (`Files::public_now`, 27/12/2026): vừa có ảnh nào thôi công khai thì lượt đó không gửi gì, lượt sau xem lại. Còn lại đúng khoảng giữa câu hỏi và lúc gửi. Ảnh đi cùng bản ghi bị ẩn hay thu hồi thì không: `files` từ chối mở theo bản mới nhất. Ảnh chưa quét virus xong hay chưa công khai thì chưa gửi, xem ở lần lưu hay lượt quét hằng ngày sau đó. Ảnh không đọc được thì thử ba lần rồi bỏ qua ảnh,
   phần chữ vẫn được xem. Chưa thử với nhà cung cấp thật (test dùng bên giả và máy chủ HTTP giả).
 
 ### Căn cứ pháp lý của phần AI (do AI rà 24/12/2026)
@@ -2565,7 +2576,7 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (phần 1). Phần để l�
   xuất): nhập lại cùng file không trừ hai lần.
   Hàng của đơn xét một lần cho cả phiếu, nên hàng nằm nhầm lô (dòng bớt, dòng thêm) sửa được dù mọi thứ đang giữ. Với file thì xét theo từng lượt ghi của core (200 dòng): hai dòng của một cặp nằm ở hai lượt, hay có dòng hỏng làm core ghi lại từng dòng,
   thì dòng bớt có thể bị từ chối trong khi dòng thêm đã ghi, và số tồn thừa ra tới khi sửa nốt. Dòng bị từ chối có tên trong danh sách lỗi: nhập lại đúng dòng đó với `take_held` là `true`. Chạy thử cũng xét từng dòng nên báo thừa. Muốn chắc thì
-  dùng phiếu kiểm kê. Đã xin core cách khai nhóm dòng phải ghi cùng nhau (`CORE-REQUESTS.md`).
+  dùng phiếu kiểm kê. Core đã có cách khai nhóm dòng phải ghi cùng nhau, module chưa dùng (`CORE-REQUESTS.md`).
 - **Chuyển kho hai bước:** gửi là trừ ở kho đi; hàng nằm ở phiếu (đang đi đường) tới khi kho đến nhận. Nhận thiếu thì phần thiếu ghi ở phiếu, không vào kho nào. Huỷ là hàng về kho đi. "Đang tới" của một kho tính từ phiếu, không giữ số riêng.
   Gửi được tới kho mình thấy hay kho ở nút trên (cửa hàng trả hàng về kho tổng).
 
@@ -2610,8 +2621,10 @@ Do phiên thiết kế `orders` chốt 26/12/2026 (phần 1). Việc để lại
 
 - **Đơn là bản chép.** Tên, SKU, đơn vị, giá, nhãn và mức thuế, địa chỉ, liên hệ, cách trả tiền, hạn đổi trả đã hứa đều chép vào đơn lúc đặt. ID của module khác chỉ để dẫn tới. Có test đổi mọi thứ ở `catalog`, `customers` rồi so lại đơn.
 - **Chạy trọn vẹn khi chưa có module sau.** Phí giao: bảng phí cố định theo nút, theo tỉnh, miễn phí từ một mức. Giảm giá: nhân viên có quyền riêng gõ tay. Không có cổng: tiền mặt khi nhận, hay chuyển khoản và nhân viên xác nhận.
-- **Chỗ cắm** (`orders::api`): `Payments` (nhiều cổng, mỗi cổng một tên), `ShippingRates` (một), `Discounts` (một). Module sau `require` `dyn Orders` rồi gọi `plug_…` trong `start` của nó: cắm hai lần là lỗi khởi động. Không dùng `contribute` của kernel vì đọc
-  phần góp của module đứng SAU (`later_contributions`) chưa là API ổn định.
+- **Chỗ cắm** (`orders::api`): `Payments` (nhiều cổng, mỗi cổng một tên), `ShippingRates` (một), `Discounts` (một). Module sau đưa phần của nó cho kernel trong `start`: `contribute::<dyn Payments>`, `provide::<dyn ShippingRates>`, `provide::<dyn Discounts>`; `orders` đọc qua `Later` / `LaterContributions` (27/12/2026, thay ba hàm `plug_…`).
+  - **`orders` hỏi gói của khách, module cắm vào thì không:** `for_tenant` chỉ đưa ra phần của module có trong gói. Riêng việc của đơn ĐÃ có (hoàn tiền qua cổng cũ, giữ và nhả lượt giảm giá) thì không xét gói, để gói đổi giữa chừng không làm kẹt tiền của ai.
+  - Mỗi lần tính đơn hỏi MỘT lần có module giảm giá hay không, rồi dùng câu trả lời đó cho cả tiền hàng lẫn phí giao: gói đổi giữa hai bước không cho ra một đơn tính nửa này nửa kia.
+  - Hai cổng cùng tên, hay tên không hợp lệ: cổng sau không được dùng và có một dòng log lỗi (trước là lỗi khởi động; phần góp của module đứng sau chỉ biết khi mọi module đã chạy).
 - **Hợp đồng `Discounts`** (mở rộng 26/12/2026 cho `promotions`): hỏi hai lần, `offers` cho tiền hàng rồi `shipping` cho phí giao, vì phí chỉ biết sau khi người mua chọn cách giao mà bảng phí lại xét tiền hàng SAU giảm. Bên cắm được trả khoản đã chia sẵn theo dòng (`Reduction::Lines`); `orders` trừ đúng
   số đó rồi mới tính thuế, không chia lại. Mã không dùng được thì lúc xem trả `refused_codes` kèm lý do, lúc đặt là lỗi của bên cắm. Đơn chép tên khoản giảm (`reference`), số tiền tính trên đó và câu giải thích, nên sửa hay xoá chương trình không đổi đơn. Lùi `m0004_discount_copy` xoá các dòng giảm phí
   giao khỏi sổ khoản giảm của đơn; con số của đơn không đổi. Chỉ người mua thấy lại mã họ đã gõ; nhân viên thấy tên khoản giảm và `with_code`. Mã gõ sai đếm theo `Typist`: một tài khoản một bộ đếm ở mọi chỗ gõ, API key của nó đếm riêng.
@@ -2756,7 +2769,7 @@ Do phiên thiết kế `promotions` chốt 26/12/2026.
 | --- | --- |
 | Chương trình khuyến mại, mã giảm giá, điều kiện, giới hạn lượt và ngân sách, sổ lượt dùng, hạn mức của luật, thông tin luật buộc công khai, giá sau khuyến mại của một món | Giá bán, giá tạm thời của hàng, danh mục, thương hiệu, nhóm hàng theo luật: `catalog`. Nhóm khách: `customers`. Thuế, tổng tiền, bản chép trong đơn, giảm tay: `orders`. Làm tròn, chia tiền: `modules-money` |
 
-- Cắm vào `orders` qua `plug_discounts`. `orders` không biết gì về chương trình; module này không bao giờ sửa đơn.
+- Cắm vào `orders` qua `provide::<dyn orders::api::Discounts>`. `orders` không biết gì về chương trình; module này không bao giờ sửa đơn.
 - `catalog` cũng giảm giá được (giá tạm thời). Khác nhau: giá tạm thời là GIÁ của hàng, ai xem cũng thấy, không điều kiện; khuyến mại có điều kiện, có giới hạn, hiện thành một dòng riêng trong đơn. Hai thứ dùng cùng lúc thì hạn mức của luật tính chung.
 
 ### Tính tiền
@@ -2808,8 +2821,7 @@ Do phiên thiết kế `promotions` chốt 26/12/2026.
 - Đang bật thì không sửa được, phải tạm dừng: người mua đang thấy nó. Đã từng bật thì không xoá được. Dừng khi đang chạy phải nêu lý do và lý do được giữ.
 - **Cửa hàng tự tắt cho mình** (`PUT /promotions/units/{org_id}/programs/{id}`): quyền xét ở nút của cửa hàng; nút gần nơi bán nhất quyết. Vì vậy người có `promotions.read` ở một nút thấy tên, mức giảm và thời hạn của chương trình ở nút trên đang chạy tới nút đó, không thấy ngân sách hay số liệu.
 - AI agent bật chương trình, bật tắt ở một nút, đổi mức giảm tối đa, thêm, sửa, bỏ, sinh mã: chờ người duyệt. Nhập mã từ file thì agent không được làm, vì tool nhập file của core không có bước duyệt. Lời khai với pháp luật: chỉ một người đang đăng nhập; sửa nội dung chương trình thì lời khai và ngày thông báo bị xoá, phải khai lại.
-- **Gói của khách không có `promotions`:** đơn mới không được giảm, mã nào cũng bị từ chối; đơn đang đặt dở vẫn xong. Vì: cửa hàng lúc đó không mở được trang nào để dừng. Đây là chỗ thứ hai (sau `unstable::content`) mã chạy thật dùng API thử nghiệm của core, `unstable::entitlement`: core
-  chưa có cách ổn định nào để một module được gọi qua trait hỏi gói của khách (`CORE-REQUESTS.md`).
+- **Gói của khách không có `promotions`:** đơn mới không được giảm, mã nào cũng bị từ chối; đơn đang đặt dở vẫn xong. Vì: cửa hàng lúc đó không mở được trang nào để dừng. `orders` là bên hỏi gói (mục Module `orders`, "Chỗ cắm"); module này không kiểm lại.
 
 ### Sáu thứ, và vì sao
 
@@ -2885,7 +2897,7 @@ Do phiên thiết kế `shipping` chốt 26/12/2026 (phần 1). Việc để l�
 | --- | --- |
 | Cách giao, vùng giao, bảng phí, nơi gửi hàng, kiện hàng và hành trình của nó, nói chuyện với hãng vận chuyển, ghi nhận tiền thu hộ và chỗ lệch với hãng | Đơn, địa chỉ người nhận, thuế, khoản tiền của đơn: `orders`. Trừ kho, nhập lại: `inventory`, do `orders` gọi. Bộ nối tới từng hãng, tài khoản và khoá ở hãng: module bộ nối, ngoài repo này. Tiền hãng chuyển về, phí trả hãng: `finance` |
 
-- **Trung lập với hãng.** Repo này không có bộ nối nào, chỉ có hợp đồng `shipping::api::Carrier`. Bộ nối `require` `dyn Shipping` rồi gọi `plug_carrier` trong `start` của nó. Chưa có bộ nối nào thì "tự giao" (`own`) và "nhận tại cửa hàng" (`pickup`) chạy trọn vẹn; mã vận đơn gõ tay, trạng thái bấm tay hay nhập bằng file.
+- **Trung lập với hãng.** Repo này không có bộ nối nào, chỉ có hợp đồng `shipping::api::Carrier`. Bộ nối là một module khởi động TRƯỚC `shipping`, góp phần của nó bằng `contribute::<dyn shipping::api::Carrier>` (27/12/2026, thay `plug_carrier`): địa chỉ nhận tin phải khai lúc khởi động. Gói của khách không có bộ nối thì hãng đó không hiện, không chọn mới được, không có giá; kiện đã đặt vẫn nghe tin, huỷ, in nhãn được. Đăng ký sau `shipping` thì bộ nối không được dùng và có một dòng log lỗi. Chưa có bộ nối nào thì "tự giao" (`own`) và "nhận tại cửa hàng" (`pickup`) chạy trọn vẹn; mã vận đơn gõ tay, trạng thái bấm tay hay nhập bằng file.
 - **Kiện không giữ tên, số điện thoại, địa chỉ người nhận.** Lúc đặt vận đơn thì hỏi `orders` rồi gửi thẳng cho hãng. Vì vậy xoá, hết hạn dữ liệu của người mua chỉ phải làm ở một chỗ. Kiện giữ mã tỉnh, xã để thống kê.
 - **Một chiều:** `shipping` gọi `orders`; `orders` chỉ biết trait `ShippingRates`. `shipping` nghe event của `orders` để theo kịp khi người ta bấm ở màn hình đơn.
 
@@ -2941,11 +2953,17 @@ Do phiên thiết kế `shipping` chốt 26/12/2026 (phần 1). Việc để l�
 
 - **Đặt, huỷ vận đơn không bao giờ làm hai lần:** hợp đồng bắt bộ nối dùng `parcel_id` làm khoá chống trùng ở hãng; hãng im thì trạng thái `to_book` / `to_cancel` ở lại và job hỏi lại. Hãng từ chối (`409` / `422` của bộ nối) thì kiện mang mã của hãng, người sửa rồi đặt lại. Mọi lỗi khác, cả khoá API hết hạn, là chưa biết kết quả. Hãng "không" ở lần hỏi LẠI thì tìm vận đơn (`find`) trước khi tin là không có.
 - **Đã nhờ hãng đặt mà chưa biết kết quả thì không bao giờ quên** (`asked_minor` có, mã vận đơn không): hàng còn ở cửa hàng thì hỏi lại; hàng đã đi, kể cả đã giao, thì chỉ TÌM vận đơn đã có (`Carrier::find`), không đặt cái mới, vì tin và tiền của hãng tìm kiện bằng mã; hãng nói không có, ít nhất hai phút sau lệnh đặt cuối, thì kiện mang `shipping.not_booked`. Huỷ một kiện như vậy thì nhờ hãng huỷ hai lần cách nhau vài phút, phòng khi lệnh đặt còn trên đường. Đang nhờ huỷ mà hãng báo hàng đã đi: bỏ lệnh huỷ. Mỗi lần gọi hãng chờ tối đa 20 giây; hãng treo ba lần trong một lượt job thì để lượt sau, kiện lâu chưa hỏi nhất được hỏi trước, và việc với tiền, với tin làm trước.
-- **Địa chỉ nhận tin** `/api/v1/shipping/webhooks/{hãng}/{mã}`, mỗi khách một địa chỉ mỗi hãng, dẫn xuất từ khoá máy chủ (không lưu, không đoán được). Địa chỉ chỉ để tìm khách; **bộ nối phải kiểm chữ ký** trên đúng các byte nhận được, bằng khoá của khách đó. Mọi cách sai trả lời như nhau.
+- **Địa chỉ nhận tin** `/api/v1/shipping/webhooks/{hãng}/{mã}` do cổng nhận của core cấp và giữ (`autoxide_kernel::inbound`, 27/12/2026): mỗi khách một địa chỉ mỗi hãng, dẫn xuất từ khoá máy chủ (không lưu, không đoán được). Địa chỉ chỉ để tìm khách; **bộ nối phải kiểm chữ ký** trên đúng các byte nhận được, bằng khoá của khách đó (`Carrier::check_message`).
+  Bộ nối cũng chọn câu trả lời (`answer`, `refusal`), nên hãng đòi thân riêng, hay có tin bắt tay, thì nối được. Core lo cỡ, nhịp, tách / gộp, và nhớ tin đã nhận 30 ngày.
+  - **Đường dẫn giữ nguyên nhưng phần mã cuối địa chỉ thì khác bản trước**, vì core dẫn xuất nó theo cách của mình: địa chỉ đã dán từ trước không còn dùng được, phải dán lại. Không giữ thêm đường cũ: chưa có bộ nối nào chạy với bản trước, và hợp đồng của bộ nối cũng đổi nên bộ nối nào cũng phải sửa cùng lúc.
+  - `shipping` vẫn giữ sổ tin của riêng nó (`shipping_update`), không dựa vào sổ 30 ngày của core: cùng mã tin mà nội dung khác là hai tin, một tin có thể tới qua hai địa chỉ sau khi gộp, và tin đã bỏ mà hãng gửi lại thì phải được xét lại.
+  - Core gọi `receive` trong transaction của nó, ở khách nắm tài khoản; ở đó chỉ GHI LẠI tin. Làm theo là việc của job `shipping.follow_updates` ngay sau đó, nên hãng không phải chờ, và một kiện đang bận không làm hỏng câu trả lời.
 - **Tin ghi lại trước rồi mới làm theo** (`shipping_update`): mỗi tin một dòng theo mã tin của hãng + mã vận đơn + nội dung (trạng thái, số tiền), nên gửi lại không làm hai lần. Tin về mã chưa ai biết (hãng báo trước cả câu trả lời đặt) chờ ba ngày rồi bị bỏ, có lý do; gõ mã sau đó rồi nhờ hãng gửi lại thì tin được làm. Giữ 60 ngày.
 - Hãng báo "đã về", "mất": đơn chưa đóng, chờ người xem hàng và nói còn bán lại được không. Hãng báo "đã huỷ", "chờ lấy": không làm gì, vì huỷ kiện là lệnh của cửa hàng.
-- **Nhãn** xin thẳng ở hãng mỗi lần, trả về người bấm, không lưu, không vào bộ nhớ đệm, có quyền riêng (`shipping.labels.read`) và ghi nhật ký đọc dữ liệu cá nhân. Chưa đi qua `files`, vì core chưa cho module tự tạo file (`CORE-REQUESTS.md`).
-- Khung nhận webhook của core (`unstable::provider`) còn thử nghiệm nên không dùng (`CORE-REQUESTS.md`). Giới hạn: câu trả lời cho hãng luôn là JSON của repo này; hãng nào đòi thân riêng thì chưa nối được.
+- **Nhãn** hỏi hãng một lần rồi giữ 3 ngày ở `files` (`RecordFiles::store`, bản ghi `shipping.parcel:<id>`; 27/12/2026), để in lại được khi hãng không trả lời; `?again=true` thì hỏi lại hãng. Có quyền riêng (`shipping.labels.read`), và mỗi lần đọc đều vào nhật ký đọc dữ liệu cá nhân.
+  - **Nhãn là dữ liệu cá nhân của NGƯỜI MUA**, nên file không ghi tên nhân viên bấm in (`uploaded_by`): nếu ghi thì nó nằm trong file của họ và trong bản xuất dữ liệu của họ. Ngoài module này chỉ người có `files.manage` thấy file. Hết 3 ngày thì không đưa ra nữa, và job của core xoá hẳn trong vòng một giờ.
+  - Giữ không được (`files` tắt hay không có trong gói, hết chỗ, không nhận loại file đó, chưa quét xong virus) thì nhãn vẫn tới tay người bấm, lần sau hỏi lại hãng.
+  - Sau khi tách, bản đang giữ đi theo kiện: khách mới in lại được dù vận đơn là của tài khoản cũ.
 
 ### Thu hộ
 
@@ -2983,12 +3001,15 @@ ID nhân viên: xuất cho họ, bỏ khi tài khoản bị xoá. Ghi chú có t
 - **Huỷ, đặt lại, lấy nhãn của kiện đặt bằng tài khoản khách khác thì không gọi hãng** (`shipping.booked_elsewhere`): người làm ở trang của hãng rồi ghi kết quả.
 - **Người vận hành, trước khi tách / gộp:** in nhãn các kiện đang chờ; xử lý hết kiện `booking` `to_book`, `to_cancel`. Trong lúc chuyển, hãng nhận `503` và gửi lại. Đơn chưa gói mà người mua chọn cách giao ở nút trên: gói trước khi tách, hoặc sau đó chọn cách khác lúc gói (`shipping.service_gone`).
 - **Sau khi tách:** khách mới khai tài khoản ở hãng trong bộ nối, dán địa chỉ nhận tin MỚI (`GET /shipping/carriers`) vào trang của hãng cho tài khoản mới; giữ tài khoản cũ và địa chỉ cũ tới khi giao hết kiện cũ. Khai nơi gửi hàng nếu trước đó dùng của nút trên. Nhánh còn dòng phí cũ ở `/orders/shipping-methods` mà cách giao nằm ở nút trên: bảng phí cũ dùng LẠI ngay sau khi tách, nên xoá các dòng đó trước khi tách, hay lập cách giao ở nhánh trước.
-- **Sau khi gộp:** khách nhận nắm luôn tài khoản của khách bị gộp (`shipping_account`): địa chỉ cũ vẫn mở, và chữ ký nay kiểm bằng khoá của khách NHẬN, nói được về mọi kiện của tài khoản khách nhận nắm, không bao giờ bằng khoá của khách khác từng tách ra từ khách bị gộp. Đổi khoá ký ở hãng cho khớp, hay đổi địa chỉ ở hãng sang của khách nhận; chưa đổi thì tin bị từ chối và
+- **Sau khi gộp:** khách nhận nắm luôn tài khoản của khách bị gộp (`shipping_account`): địa chỉ cũ vẫn mở, và chữ ký nay kiểm bằng khoá của khách NHẬN, nói được về mọi kiện của tài khoản khách nhận nắm, không bao giờ bằng khoá của khách khác từng tách ra từ khách bị gộp. Đổi khoá ký ở hãng cho khớp, hay đổi địa chỉ ở hãng sang của khách nhận; chưa đổi thì tin bị từ chối (hãng nhận `503` vì từng có lượt gộp, và gửi lại) và
   người bấm trạng thái bằng tay. Đổi địa chỉ rồi thì tin về kiện của những nhánh từng tách ra từ khách bị gộp vẫn tới đúng chỗ; tách tiếp thì tài khoản ở lại với khách nhận. Vùng hai bên cùng có thì giữ bản của khách nhận: xem lại phí. Khách bị gộp còn dùng bảng phí đơn giản của `orders` mà gốc khách nhận có cách giao ở đây thì chuyển sang cách giao đó: xem lại giá trước khi gộp.
-- **Khách ghi trong địa chỉ đang tạm nghỉ, bảo trì, chỉ đọc hay đang được dời:** hãng nhận `503` và gửi lại; nhưng khách ở NHÁNH đã tách ra mà tạm nghỉ hay chỉ đọc thì không chặn khách khác: hãng nhận `200`, tin chờ ở khách nắm tài khoản và tự đi tiếp khi khách kia trở lại (chờ tối đa 60 ngày). Tách ra rồi gộp về thì kiện `elsewhere` huỷ và đặt lại được như cũ.
+- **Khách ghi trong địa chỉ đang bảo trì hay đang được dời:** hãng nhận `503` và gửi lại; tạm nghỉ, chỉ đọc hay gói không có `shipping` thì hãng nhận `403`, và hãng nào không gửi lại sau `403` thì phải nhờ họ gửi lại. Nhưng khách ở NHÁNH đã tách ra mà tạm nghỉ hay chỉ đọc thì không chặn khách khác: hãng nhận `200`, tin chờ ở khách nắm tài khoản và tự đi tiếp khi khách kia trở lại (chờ tối đa 60 ngày). Tách ra rồi gộp về thì kiện `elsewhere` huỷ và đặt lại được như cũ.
 - **Mã người gõ là lời của người, không phải của hãng.** Nó luôn thuộc tài khoản của khách đang giữ kiện, và thua mã do chính hãng trả lời: hãng trả một mã đã có người gõ vào kiện khác thì mã là của kiện hãng nói, kiện kia mang `shipping.tracking_code_taken` để người xem lại. Module không nhờ hãng huỷ hay in nhãn bằng mã gõ tay
-  (`shipping.booked_by_hand`): gõ nhầm là đụng tới hàng của đơn khác. Mã gõ tay sửa, xoá được khi kiện còn đi; kiện huỷ thì nhả mã ra, và chỉ còn nhận tin của mã đó khi đã hỏi được mọi khách mà không ai mang nó (có khách đang tạm nghỉ hay hỏng thì tin chờ, tối đa 60 ngày). Hãng đã được nhờ đặt mà chưa rõ kết quả, hay đã trả mã, thì không gõ đè được: huỷ kiện rồi lập kiện khác. Gõ một mã hãng đã trả cho kiện của nhánh đã tách ra thì bị từ chối; giới hạn: nhánh đó đang tạm nghỉ hay hỏng lúc gõ thì không hỏi được, và tin tới lúc nó còn nghỉ hay hỏng sẽ làm theo kiện vừa gõ.
-- **Một tin của hãng làm ở đúng một kiện.** Chưa ai làm thì tin chỉ theo MÃ, không thuộc kiện nào, và ở khách đã nhận nó (tách nhánh không mang nó đi): sửa mã, huỷ kiện, tách hay gộp thì lượt sau tìm lại từ đầu. Bắt tay làm thì nó gắn vào kiện trong chính transaction ghi điều đầu tiên, và từ đó làm nốt ở kiện ấy dù mã có sửa. Cùng hãng, mã tin, mã vận đơn và nội dung (trạng thái, số tiền) là cùng một tin, dù tới qua địa chỉ nào; trừ khi mã do hãng trả cho hai tài khoản khác nhau. Nói khác thì là tin khác: hai tài khoản trùng số, hay hãng sửa lại điều đã báo. Trước khi tìm kiện thì hỏi mọi khách xem tin đã có kiện nào nhận chưa; khách không trả lời trong 4 giây thì bỏ qua, để một nhánh hỏng không chặn tin của khách khác. Giới hạn: khách đã làm tin đang tạm nghỉ hay hỏng mà mã đó được gõ vào kiện khác thì hãng gửi lại là ghi tiền lần nữa. Tin chỉ nói được về những tài khoản mà chữ ký nắm LÚC nhận, đi qua bao nhiêu khách cũng vậy.
+  (`shipping.booked_by_hand`): gõ nhầm là đụng tới hàng của đơn khác. Mã gõ tay sửa, xoá được khi kiện còn đi; kiện huỷ thì nhả mã ra, và chỉ còn nhận tin của mã đó khi đã hỏi được mọi khách mà không ai mang nó (có khách đang tạm nghỉ hay hỏng thì tin chờ, tối đa 60 ngày). Hãng đã được nhờ đặt mà chưa rõ kết quả, hay đã trả mã, thì không gõ đè được: huỷ kiện rồi lập kiện khác. Gõ một mã hãng đã trả cho kiện của nhánh đã tách ra thì bị từ chối; nhánh đó đang tạm nghỉ hay hỏng lúc gõ thì không hỏi được nên vẫn cho gõ.
+- **Một tin của hãng làm ở đúng một kiện.** Chưa ai làm thì tin chỉ theo MÃ, không thuộc kiện nào, và ở khách đã nhận nó (tách nhánh không mang nó đi): sửa mã, huỷ kiện, tách hay gộp thì lượt sau tìm lại từ đầu. Bắt tay làm thì nó gắn vào kiện trong chính transaction ghi điều đầu tiên, và từ đó làm nốt ở kiện ấy dù mã có sửa. Cùng hãng, mã tin, mã vận đơn và nội dung (trạng thái, số tiền) là cùng một tin, dù tới qua địa chỉ nào; trừ khi mã do hãng trả cho hai tài khoản khác nhau. Nói khác thì là tin khác: hai tài khoản trùng số, hay hãng sửa lại điều đã báo. Trước khi tìm kiện thì hỏi mọi khách xem tin đã có kiện nào nhận chưa; khách không trả lời trong 4 giây, tạm nghỉ hay hỏng là khách CHƯA trả lời.
+  - **Chưa hỏi đủ mọi khách thì chỉ kiện có mã DO HÃNG TRẢ mới nghe tin ngay.** Kiện có mã người gõ thì tin chờ (tối đa 60 ngày), và người vẫn ghi trạng thái, tiền bằng tay được. Tin từng đưa sang khách khác thì mã nào cũng chờ. Đổi lại: một nhánh vừa tách mà tạm nghỉ thì tin về mã gõ tay của khách cũ tới chậm; vì tiền ghi nhầm đơn khó gỡ hơn tin tới chậm.
+  - Nhánh đã tách đi quá 180 ngày thì không phải chờ nó nữa: kiện đặt trước lúc tách đã xong từ lâu.
+  Tin chỉ nói được về những tài khoản mà chữ ký nắm LÚC nhận, đi qua bao nhiêu khách cũng vậy.
 - **Vì vậy phải xử lý hết `to_book` trước khi tách:** vận đơn đặt bằng tài khoản cũ mà chưa kịp biết mã thì tin của nó nằm ở khách CŨ (`GET /shipping/updates?state=waiting`), và người ghi trạng thái, tiền ở kiện bằng tay.
 - **Tin đang chờ lúc gộp** chỉ nói được về tài khoản đã gửi nó: chữ ký của nó kiểm bằng khoá cũ.
 - **Cài lần đầu:** `AUTOXIDE_HTTP_PUBLIC_URL` để có địa chỉ nhận tin; nơi gửi (`PUT /shipping/senders/{org_id}`); cân nặng của hàng ở `catalog`; cách giao rồi bảng phí. Đổi khoá máy chủ: địa chỉ nhận tin đổi, địa chỉ cũ còn dùng được trong hạn xoay khoá.

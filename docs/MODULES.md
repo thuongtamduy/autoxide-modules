@@ -125,7 +125,7 @@ hiệu lực; không viết số vào code. Mã giảm giá không bao giờ và
 ## `shipping`
 
 **Trạng thái của kiện chỉ đổi qua `moves.rs`** (kiện đi trước, đơn theo) và `follow.rs` (đơn đi trước, kiện theo); đi được bước nào do hàm thuần `steps::judge` quyết. Không gọi `orders` hay hãng trong transaction: ghi ý định, gọi, ghi kết quả. Tiền thu hộ chỉ qua `cash.rs`, cột `problem` chỉ qua `problems.rs`. Mọi điều
-từ ngoài vào (hãng, file) ghi vào `shipping_update` trước rồi mới làm theo; tin của hãng chỉ gắn vào kiện lúc bắt tay làm (`updates::claim`). Test mới gọi `audit` ở cuối: nó đối chiếu mọi kiện với đơn và tiền. Kiện không được có cột tên, địa chỉ, số điện thoại người nhận. Bộ nối hãng viết thành module riêng theo `shipping::api::Carrier`; `tests/carrier.rs` là một bộ nối mẫu.
+từ ngoài vào (hãng, file) ghi vào `shipping_update` trước rồi mới làm theo; tin của hãng chỉ gắn vào kiện lúc bắt tay làm (`updates::claim`). Test mới gọi `audit` ở cuối: nó đối chiếu mọi kiện với đơn và tiền. Kiện không được có cột tên, địa chỉ, số điện thoại người nhận. Bộ nối hãng viết thành module riêng theo `shipping::api::Carrier`, đăng ký TRƯỚC `shipping`; `tests/carrier.rs` là một bộ nối mẫu. Nhãn chỉ qua `labels.rs`: file có hạn 3 ngày, không ghi tên nhân viên vào file.
 
 | Thứ | Ở module này |
 | --- | --- |

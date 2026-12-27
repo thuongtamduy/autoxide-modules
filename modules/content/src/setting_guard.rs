@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::addresses::{self, AddressBook, Prefixes};
 use crate::addresses_view::{all_of, not_enabled, page_there, problem_error};
 use crate::config::{self, Config, LocaleResolver};
-use crate::neighbours::{self, Neighbours, Taken};
+use crate::neighbours::{self, Taken, WeakNeighbours};
 use crate::public::PublishedListing;
 use crate::scope;
 use crate::service::EntryKind;
@@ -25,7 +25,7 @@ use crate::sites::TENANT_SITES;
 pub(crate) struct Guard {
     pub config: Config,
     pub prefixes: Prefixes,
-    pub neighbours: Neighbours,
+    pub neighbours: WeakNeighbours,
 }
 
 /// Mọi cài đặt quyết định ngôn ngữ và địa chỉ của website.
@@ -60,7 +60,7 @@ impl SettingGuard for Guard {
         let new = AddressBook::new(new, self.prefixes.clone(), Some(after));
         // Tắt một ngôn ngữ của cả khách mà website còn khai nó thì được: website thôi phục vụ ngôn ngữ đó.
         let sites = proposed.name() == TENANT_SITES.name();
-        let taken = self.neighbours.taken(tenant).await?;
+        let taken = self.neighbours.get()?.taken(tenant).await?;
         let after = problems(transaction, tenant, &new, &taken, sites).await?;
         if after.is_empty() {
             return Ok(());

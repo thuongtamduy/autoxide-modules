@@ -10,8 +10,7 @@ use autoxide_kernel::module::{Manifest, Module, StartContext};
 
 use super::*;
 use crate::api::{
-    BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierMessage, CarrierQuote,
-    CarrierUpdate, QuoteRequest, Shipping,
+    BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierQuote, QuoteRequest,
 };
 
 /// Hà Nội có hai xã; `merged`: tỉnh 79 đã sáp nhập, không còn hiệu lực.
@@ -113,22 +112,15 @@ impl Carrier for Odd {
     async fn label(&self, _: &TenantContext, _: BookingRef<'_>) -> Result<CarrierLabel, Error> {
         Err(Error::internal("no"))
     }
-    async fn read_webhook(
-        &self,
-        _: &TenantContext,
-        _: CarrierMessage<'_>,
-    ) -> Result<Vec<CarrierUpdate>, Error> {
-        Ok(Vec::new())
-    }
 }
 
 struct OddModule;
 impl Module for OddModule {
     fn manifest(&self) -> Manifest {
-        Manifest::new("odd_carrier", "An odd carrier for tests.").depends_on(["shipping"])
+        Manifest::new("odd_carrier", "An odd carrier for tests.")
     }
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.require::<dyn Shipping>()?.plug_carrier(Arc::new(Odd))
+        context.contribute::<dyn Carrier>(Arc::new(Odd))
     }
 }
 
@@ -151,9 +143,9 @@ async fn wide(test: &TestDatabase) -> (Store, Arc<Units>) {
         .module(inventory::module())
         .module(orders::module())
         .provide::<super::carrier::FakeCarrier>(fake.clone())
-        .module(crate::module())
         .module(super::carrier::Connector(fake))
-        .module(OddModule);
+        .module(OddModule)
+        .module(crate::module());
     (stock_up(people(app).build().await.unwrap()).await, units)
 }
 

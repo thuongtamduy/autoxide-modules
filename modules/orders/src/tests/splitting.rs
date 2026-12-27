@@ -63,7 +63,7 @@ impl Module for GatewayModule {
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.require::<dyn Orders>()?.plug_payments(self.0.clone())
+        context.contribute::<dyn Payments>(self.0.clone())
     }
 }
 

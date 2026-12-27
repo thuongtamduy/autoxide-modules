@@ -25,6 +25,7 @@ use crate::uses::{from_reference, reference};
 pub(crate) const NOT_USABLE: &str = "not_usable";
 pub(crate) const TOO_MANY: &str = "too_many_attempts";
 
+// `Arc` không thành vòng: `orders` chỉ giữ tay cầm yếu (`Later`) tới phần này, chủ của nó là sổ module của core.
 pub(crate) struct Plug(pub(crate) Arc<PromotionService>);
 
 /// Lý do nói ra được cho người gõ mã.
@@ -136,14 +137,6 @@ impl PromotionService {
         tenant: &TenantContext,
         query: DiscountQuery<'_>,
     ) -> Result<DiscountAnswer, Error> {
-        if !self.serves(tenant).await? {
-            let refused: Vec<RefusedCode> =
-                query.codes.iter().map(|code| RefusedCode::new(code, NOT_USABLE)).collect();
-            return match refusal(&refused).filter(|_| !query.preview) {
-                Some(error) => Err(error),
-                None => Ok(DiscountAnswer::new(Vec::new()).refusing(refused)),
-            };
-        }
         let (guesser, codes) = (query.guesser, query.codes);
         let mut wait = self.guesses.enter(tenant, guesser, codes).await?;
         let mut answer = None;
@@ -224,9 +217,6 @@ impl PromotionService {
         applied: &[AppliedDiscount],
         fee: i64,
     ) -> Result<DiscountAnswer, Error> {
-        if !self.serves(tenant).await? {
-            return Ok(DiscountAnswer::new(Vec::new()));
-        }
         // `orders` chỉ hỏi mã mà bước trước không từ chối, nên đang bị khoá nghĩa là khoá vừa đóng giữa hai bước (thẻ khác, người khác cùng địa chỉ).
         let mut wait = match query.codes.is_empty() {
             true => None,

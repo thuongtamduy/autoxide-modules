@@ -1,0 +1,159 @@
+//! Nhãn của kiện: hỏi hãng một lần, rồi giữ bản đó vài ngày ở module `files` để in lại được cả khi hãng không trả lời, và để hỏi ít hơn.
+//!
+//! - Nhãn có tên, số điện thoại, địa chỉ người mua. Nên file thuộc về KIỆN, không về nhân viên bấm in (đó không phải dữ liệu của họ, và không được nằm trong file của họ); tự xoá sau [`KEEP`]; ngoài module này chỉ
+//!   người có quyền `files.manage` thấy nó; mỗi lần đọc qua đây vẫn vào nhật ký đọc dữ liệu cá nhân.
+//! - Khoá của file gồm vận đơn (đặt lại là nhãn khác) và nội dung (hãng làm lại nhãn thì có hai file, bản mới thắng).
+//! - `files` tắt, không có trong gói, hết chỗ, không nhận loại file đó, hay chưa quét xong virus: vẫn đưa nhãn của hãng như thường, chỉ là không giữ được.
+
+use autoxide_files::api::{Attachments, NewFile, RecordFiles, RecordKey};
+use autoxide_kernel::access::Principal;
+use autoxide_kernel::error::Error;
+use autoxide_kernel::event::Actor;
+use autoxide_kernel::pagination::{Order, PageRequest};
+use autoxide_kernel::secret::{hex, hmac_sha256, sha256};
+use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::{Duration, Timestamp};
+use futures_util::TryStreamExt as _;
+use std::sync::Arc;
+use uuid::Uuid;
+
+use crate::api::CarrierLabel;
+use crate::bookings::{by_hand, reference, within};
+use crate::entity::{Parcel, booking};
+use crate::errors::{carrier_silent, is_refusal, parcel_not_found};
+use crate::permissions::SHIPPING_LABELS;
+use crate::service::{ShippingService, UNIT};
+
+/// Đủ để in lại trong lúc hàng còn ở cửa hàng; sau đó hỏi hãng.
+const KEEP: Duration = Duration::from_days(LABEL_DAYS as i64);
+pub(crate) const LABEL_DAYS: u32 = 3;
+
+/// Loại nhãn một hãng được trả, và đuôi file của nó.
+const TYPES: [(&str, &str); 3] =
+    [("application/pdf", "pdf"), ("image/png", "png"), ("text/plain", "txt")];
+
+fn kind_of(content_type: &str) -> Option<(&'static str, &'static str)> {
+    TYPES.into_iter().find(|(known, _)| *known == content_type)
+}
+
+/// Chỗ giữ nhãn, "nếu có": thiếu module `files` thì nhãn hỏi hãng mỗi lần.
+pub(crate) struct LabelFiles {
+    pub(crate) store: RecordFiles,
+    pub(crate) attached: Option<Arc<dyn Attachments>>,
+}
+
+/// Tên vận đơn trong tên file. File do module tự đặt tên, và chỉ module gắn file vào kiện, nên tên là đủ để nhận ra nhãn của đúng vận đơn này.
+fn booking_name(parcel: &Parcel) -> String {
+    let parts = [&parcel.carrier, &parcel.tracking_code, &parcel.booked_ref];
+    let parts = parts.map(|part| part.as_deref().unwrap_or_default());
+    let mut name = sha256(&parts.join("\n"));
+    name.truncate(16);
+    format!("label-{name}")
+}
+
+impl LabelFiles {
+    /// Nhãn mới nhất đã giữ của vận đơn này, còn hạn.
+    async fn kept(
+        &self,
+        tenant: &TenantContext,
+        parcel: &Parcel,
+    ) -> Result<Option<CarrierLabel>, Error> {
+        let Some(attached) = &self.attached else { return Ok(None) };
+        let record = RecordKey::new("shipping.parcel", parcel.id)?;
+        let page = attached.list(tenant, &record, &PageRequest::first(100, Order::Desc)).await?;
+        let (name, old) = (booking_name(parcel), Timestamp::now() - KEEP);
+        let ours = |file: &&autoxide_files::api::FileInfo| {
+            // Job xoá file hết hạn mỗi giờ một lần: quá hạn mà chưa xoá thì cũng coi như không còn.
+            file.name.starts_with(&name) && file.created_at > old
+        };
+        let newest = page.data.iter().filter(ours).max_by_key(|file| (file.created_at, file.id));
+        let Some(newest) = newest else { return Ok(None) };
+        let Some((content_type, _)) = kind_of(&newest.content_type) else { return Ok(None) };
+        let opened = attached.open(tenant, &record, newest.id).await?;
+        let mut content = Vec::new();
+        let mut chunks = opened.content;
+        while let Some(chunk) = chunks.try_next().await? {
+            content.extend_from_slice(&chunk);
+        }
+        Ok(Some(CarrierLabel::new(content_type, content)))
+    }
+
+    async fn keep(
+        &self,
+        tenant: &TenantContext,
+        parcel: &Parcel,
+        label: &CarrierLabel,
+        ending: &str,
+    ) -> Result<(), Error> {
+        let record = RecordKey::new("shipping.parcel", parcel.id)?;
+        let name = booking_name(parcel);
+        // Băm nội dung; tên làm khoá cho tiện, không phải là bí mật.
+        let content = hex(&hmac_sha256(name.as_bytes(), &label.content));
+        let key = format!("{name}-{content}");
+        let file = format!("{name}.{ending}");
+        let file = NewFile::new(key, file, label.content_type, label.content.clone());
+        let file = file.delete_after(Timestamp::now() + KEEP);
+        self.store.store(tenant, Actor::system(), &record, file).await.map(drop)
+    }
+}
+
+impl ShippingService {
+    /// Nhãn của kiện và tên file để tải về. `again`: hỏi lại hãng dù đang giữ một bản.
+    pub(crate) async fn label(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+        again: bool,
+    ) -> Result<(CarrierLabel, String), Error> {
+        let parcel = self.read_parcel(tenant, id).await?;
+        let read = tenant.db().read_latest();
+        let hidden = parcel_not_found;
+        UNIT.require_at(principal, &read, &SHIPPING_LABELS, parcel.org_id, hidden).await?;
+        if parcel.booking != booking::BOOKED || by_hand(&parcel) {
+            return Err(Error::conflict(
+                "shipping.no_label",
+                "Only a parcel booked with a connected carrier has a label.",
+            ));
+        }
+        let kept = match again {
+            true => None,
+            false => self.labels.kept(tenant, &parcel).await.unwrap_or_else(|error| {
+                tracing::debug!(code = error.code(), "a kept label cannot be read");
+                None
+            }),
+        };
+        let label = match kept {
+            Some(label) => label,
+            None => self.ask_label(tenant, &parcel).await?,
+        };
+        let ending = kind_of(label.content_type).map_or("txt", |(_, ending)| ending);
+        // Ghi nhật ký đọc trước khi đưa nhãn ra: không ghi được thì không đưa.
+        let fields = ["recipient_name", "recipient_phone", "address"];
+        self.reads.record(tenant, principal, "shipping", "shipping.parcel", &[id], &fields).await?;
+        Ok((label, format!("{}.{ending}", parcel.number)))
+    }
+
+    /// Hỏi hãng, và giữ lại câu trả lời nếu giữ được.
+    async fn ask_label(
+        &self,
+        tenant: &TenantContext,
+        parcel: &Parcel,
+    ) -> Result<CarrierLabel, Error> {
+        let carrier = self.carrier_of(tenant, parcel)?;
+        let label = within(carrier.label(tenant, reference(parcel))).await.map_err(|error| {
+            if is_refusal(&error) {
+                return error;
+            }
+            tracing::warn!(code = error.code(), "a carrier gave no label");
+            carrier_silent()
+        })?;
+        let Some((_, ending)) = kind_of(label.content_type) else {
+            return Err(Error::internal("a carrier answered a label of an unknown type"));
+        };
+        if let Err(error) = self.labels.keep(tenant, parcel, &label, ending).await {
+            tracing::warn!(code = error.code(), "a label is not kept for printing again");
+        }
+        Ok(label)
+    }
+}

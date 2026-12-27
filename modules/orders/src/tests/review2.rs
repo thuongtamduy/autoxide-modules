@@ -104,7 +104,7 @@ impl Module for GateModule {
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.require::<dyn Orders>()?.plug_discounts(self.0.clone())
+        context.provide::<dyn Discounts>(self.0.clone())
     }
 }
 

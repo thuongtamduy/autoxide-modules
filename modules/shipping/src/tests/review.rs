@@ -9,8 +9,7 @@ use autoxide_testkit::MemoryStorage;
 use self::unstable::Storage;
 use super::*;
 use crate::api::{
-    BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierMessage, CarrierQuote,
-    CarrierUpdate, QuoteRequest, Shipping,
+    BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierQuote, QuoteRequest,
 };
 
 #[cfg(test)]
@@ -130,23 +129,16 @@ impl Carrier for Slow {
     async fn label(&self, _: &TenantContext, _: BookingRef<'_>) -> Result<CarrierLabel, Error> {
         Err(never())
     }
-    async fn read_webhook(
-        &self,
-        _: &TenantContext,
-        _: CarrierMessage<'_>,
-    ) -> Result<Vec<CarrierUpdate>, Error> {
-        Ok(Vec::new())
-    }
 }
 
 struct SlowConnector;
 
 impl Module for SlowConnector {
     fn manifest(&self) -> Manifest {
-        Manifest::new("slow_carrier", "A slow carrier for tests.").depends_on(["shipping"])
+        Manifest::new("slow_carrier", "A slow carrier for tests.")
     }
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.require::<dyn Shipping>()?.plug_carrier(Arc::new(Slow))
+        context.contribute::<dyn Carrier>(Arc::new(Slow))
     }
 }
 
@@ -154,7 +146,7 @@ impl Module for SlowConnector {
 #[tokio::test]
 async fn hang_cham_cong_don() {
     TestDatabase::run(async |test| {
-        let store = stock_up(people(builder(test)).module(SlowConnector).build().await.unwrap()).await;
+        let store = stock_up(people(builder_on(TestApp::builder(test).module(SlowConnector))).build().await.unwrap()).await;
         let pan = store.goods("CHAO", 100_000, 9).await;
         for name in ["Nhanh", "Thường", "Tiết kiệm"] {
             let body = json!({"org_id": root(&store).as_uuid(), "service": {"kind": "carrier", "name": name, "carrier": "slow", "live_fee": true}});

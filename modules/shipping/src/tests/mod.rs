@@ -13,6 +13,8 @@ mod hooks;
 mod interrupted;
 mod isolation;
 pub(crate) mod kit;
+mod labels;
+mod messages;
 mod moderation;
 mod no_cash;
 mod notices;
@@ -41,6 +43,7 @@ mod review7;
 mod review8;
 mod review9;
 mod settings;
+mod silent;
 mod tables;
 mod tools;
 

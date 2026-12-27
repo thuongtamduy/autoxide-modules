@@ -330,10 +330,16 @@ async fn tach_giu_nguyen_website_roi_gop_ve_nhu_cu() {
         publish(app, "north", &north.post).await;
         term(app, "north", world.north.as_uuid(), "category", "muc-moi", None).await;
 
+        let people = crate::people::People::offline();
+        modules_common::people_check::parted(&people, (&acme, &moved), boss().user_id())
+            .await
+            .unwrap();
+
         let before = (north.read(&world, "north").await, shop.read(&world, "north").await);
         app.merge_tenant("acme-north", "acme", world.root).await.unwrap();
         assert_eq!((north.read(&world, "boss").await, shop.read(&world, "boss").await), before);
         assert_eq!((south.read(&world, "boss").await, shared.read(&world, "boss").await), staying);
+        modules_common::people_check::joined(&people, &acme, boss().user_id()).await.unwrap();
     })
     .await
     .unwrap();

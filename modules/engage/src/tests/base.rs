@@ -3,7 +3,7 @@
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler as _};
 use autoxide_kernel::module::{Manifest, Module, StartContext};
-use autoxide_kernel::privacy::{PersonalData, Subject, SubjectData, USER_DELETED};
+use autoxide_kernel::privacy::{PeoplePage, PersonalData, Subject, SubjectData, USER_DELETED};
 use autoxide_kernel::tenancy::TenantContext;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -152,6 +152,12 @@ impl PersonPart for FakePart {
         Ok(())
     }
 
+    /// Mỗi phần nêu một người chung và một người riêng.
+    async fn people(&self, _: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let own = u128::try_from(self.name.len()).unwrap();
+        Ok(page.merge([vec![Uuid::from_u128(100), Uuid::from_u128(own)]]))
+    }
+
     async fn export_subject(&self, _: &TenantContext, subject: &Subject) -> Result<Value, Error> {
         Ok(if *subject == Subject::Phone("+84912345678".to_owned()) {
             json!(1)
@@ -177,6 +183,8 @@ async fn du_lieu_ca_nhan_gom_moi_phan() {
         let people = People { parts: vec![broken, fine.clone()] };
         let user = Uuid::now_v7();
         let tenant = app.default_tenant();
+        let listed = modules_common::people_check::listed(&people, &tenant).await.unwrap();
+        assert_eq!(listed, [5, 8, 100].map(Uuid::from_u128), "gộp các phần, mỗi người một lần");
         let exported = PersonalData::export(&people, &tenant, user).await.unwrap();
         assert_eq!(exported, json!({"forms": {"id": user}, "comments": {"id": user}}));
 

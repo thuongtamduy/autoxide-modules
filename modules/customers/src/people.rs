@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use autoxide_kernel::db::{Cond, Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Actor, Delivered, EventHandler, Outbox};
-use autoxide_kernel::privacy::{PersonalData, Subject, SubjectData, deleted_user};
+use autoxide_kernel::privacy::{PeoplePage, PersonalData, Subject, SubjectData, deleted_user};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use serde_json::{Value, json};
@@ -42,6 +42,16 @@ impl PersonalData for People {
         };
         let wrote = read.find::<Note>().filter(Note::AUTHOR_ID.eq(Some(user_id))).count().await?;
         Ok(json!({ "profile": profile, "notes_written": wrote }))
+    }
+
+    /// Những tài khoản mà phần nhận `USER_DELETED` ở dưới còn thứ để xoá: chủ hồ sơ (gắn bằng phiên của chính họ, không ai gõ được) và người viết ghi chú. ID của hồ sơ thì không nêu: người không có tài khoản sẽ
+    /// bị coi là tài khoản đã xoá.
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let read = tenant.db().read_latest();
+        Ok(page.merge([
+            page.read(read.find::<Customer>(), Customer::USER_ID).await?,
+            page.read(read.find::<Note>(), Note::AUTHOR_ID).await?,
+        ]))
     }
 }
 

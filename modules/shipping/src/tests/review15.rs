@@ -215,14 +215,14 @@ fn next_code(app: &TestApp, code: &str) {
     app.api::<FakeCarrier>().unwrap().0.lock().unwrap().next_code = Some(code.to_owned());
 }
 
-async fn broken(tenant: &TenantContext, table: &str) {
+pub(super) async fn broken(tenant: &TenantContext, table: &str) {
     let write = autoxide_testkit::all_tenants(tenant.database()).begin_write().await.unwrap();
     let sql = format!("ALTER TABLE {table} RENAME TO gone");
     write.sql(&sql).execute().await.unwrap();
     write.commit().await.unwrap();
 }
 
-/// Nhánh đã tách đang HỎNG (đọc bảng nào của nó cũng lỗi): tin về kiện của chính khách cũ. `code`: gõ tay hay hãng trả (đối chứng).
+/// Nhánh đã tách đang HỎNG (đọc bảng nào của nó cũng lỗi): tin về kiện của chính khách cũ. Mã hãng trả thì làm ngay; mã gõ tay thì chờ, vì mã đó có thể là của một kiện ở nhánh.
 async fn nhanh_hong(test: &TestDatabase, typed: bool, table: &str) {
     let (app, acme, tree) = acme(test).await;
     shop(&app, tree.a.as_uuid(), "A").await;
@@ -238,7 +238,8 @@ async fn nhanh_hong(test: &TestDatabase, typed: bool, table: &str) {
     broken(&north, table).await;
     let (status, answer) = send(&app, &hook, acme.id(), &delivered()).await;
     let got = (text(&see(&app, "boss", &one).await["status"]), paid(&app, "boss", &order).await);
-    assert_eq!((status.as_u16(), got), (200, ("delivered".to_owned(), 125_000)), "{answer}");
+    let expected = if typed { ("waiting", 0) } else { ("delivered", 125_000) };
+    assert_eq!((status.as_u16(), (&*got.0, got.1)), (200, expected), "{answer}");
 }
 
 #[tokio::test]
@@ -381,6 +382,11 @@ async fn bo_roi_nhanh_khac_nghi(test: &TestDatabase, other_rests: bool) {
     }
     assert_eq!(send(&app, &hook, acme.id(), &delivered()).await.0.as_u16(), 200);
     pass(&app, Duration::from_mins(20)).await;
+    if other_rests {
+        assert_eq!(paid(&app, "boss", &order).await, 0, "chưa hỏi được `south`");
+        turn(&app, &south, "active").await;
+        pass(&app, Duration::from_mins(20)).await;
+    }
     assert_eq!(
         paid(&app, "boss", &order).await,
         125_000,
@@ -400,7 +406,7 @@ async fn nhanh_khac_dang_mo() {
     TestDatabase::run(async |test| bo_roi_nhanh_khac_nghi(test, false).await).await.unwrap();
 }
 
-/// Hai tài khoản trùng mã vận đơn VÀ mã tin, cả hai mã do hãng trả, sau khi gộp. Tin về kiện P (tài khoản `acme`) không đổi gì ở P ("đã huỷ"), hay P đang bận; rồi tin về Q (tài khoản `north`).
+/// Hai tài khoản trùng mã vận đơn VÀ mã tin, cả hai mã do hãng trả, sau khi gộp: không ai biết tin là của tài khoản nào, nên không kiện nào được ghi trạng thái hay tiền, và tin chờ người xem. Tin về kiện P (tài khoản `acme`) không đổi gì ở P ("đã huỷ"), hay P đang bận; rồi tin về Q (tài khoản `north`).
 async fn trung_hai_tai_khoan(test: &TestDatabase, how: &str) {
     let (app, acme, tree) = acme(test).await;
     let a = shop(&app, tree.a.as_uuid(), "A").await;
@@ -434,11 +440,13 @@ async fn trung_hai_tai_khoan(test: &TestDatabase, how: &str) {
         pass(&app, Duration::from_mins(20)).await;
     }
     let of_p = text(&see(&app, "boss", &p).await["status"]);
-    let of_p = if how == "silent" { "delivered".to_owned() } else { of_p };
     let got =
         (of_p, text(&see(&app, "boss", &q).await["status"]), paid(&app, "boss", &q_order).await);
-    let all = ("delivered".to_owned(), "delivered".to_owned(), 125_000);
-    assert_eq!(got, all, "{:?}", rows(&acme).await);
+    // Bước "đã lấy" đang dở là của nhân viên, không phải của hãng.
+    let own = if how == "busy" { "picked_up" } else { "waiting" };
+    let none = (own.to_owned(), "waiting".to_owned(), 0);
+    assert_eq!(got, none, "{:?}", rows(&acme).await);
+    assert!(rows(&acme).await.iter().any(|(state, ..)| state == "waiting"));
 }
 
 #[tokio::test]

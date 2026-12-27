@@ -3,7 +3,7 @@ use std::sync::{Mutex, OnceLock};
 
 use autoxide_kernel::error::Error;
 use autoxide_kernel::module::{Manifest, Module, StartContext};
-use orders::api::{Guesser, Orders, ShippingQuery, ShippingRate, ShippingRates};
+use orders::api::{Guesser, ShippingQuery, ShippingRate, ShippingRates};
 
 use super::*;
 
@@ -217,7 +217,7 @@ impl Module for Rates {
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.require::<dyn Orders>()?.plug_shipping(self.0.clone())
+        context.provide::<dyn ShippingRates>(self.0.clone())
     }
 }
 

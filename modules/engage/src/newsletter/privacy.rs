@@ -9,12 +9,12 @@
 
 use std::sync::Arc;
 
-use autoxide_kernel::access::{Principal, ScopedPermission};
+use autoxide_kernel::access::{Principal, PrincipalSnapshot, ScopedPermission};
 use autoxide_kernel::db::{Cond, Queries as _, TenantTx, max};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::http::Schema;
-use autoxide_kernel::privacy::Subject;
+use autoxide_kernel::privacy::{PeoplePage, Subject};
 use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -35,6 +35,12 @@ use super::settings::PROOF_KEPT;
 use super::texts;
 use crate::people::PersonPart;
 use crate::permissions::{NEWSLETTER_DELETE, NEWSLETTER_EXPORT};
+
+/// Người hẹn một đợt gửi, đọc từ ảnh chụp quyền lưu ở đợt đó.
+fn requester(snapshot: &str) -> Option<Uuid> {
+    let snapshot: PrincipalSnapshot = serde_json::from_str(snapshot).ok()?;
+    Some(snapshot.restore().user_id())
+}
 
 /// Everything the newsletter part keeps about one address.
 #[derive(Debug, Default, Serialize, Deserialize, Schema)]
@@ -523,6 +529,22 @@ impl PersonPart for AccountPart {
             .exec()
             .await?;
         transaction.commit().await
+    }
+
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let read = tenant.db().read_latest();
+        let campaigns = || read.find::<Campaign>();
+        // Người hẹn gửi có thể không phải người lập đợt, và ID của họ nằm trong ảnh chụp quyền: chỉ các đợt đang chờ gửi mới còn ảnh chụp, nên đọc hết.
+        let waiting = campaigns().filter(Campaign::REQUESTED_BY.is_not_null());
+        let waiting = waiting.select((Campaign::REQUESTED_BY,)).all().await?;
+        let asked = waiting.iter().filter_map(|(snapshot,)| requester(snapshot.as_deref()?));
+        Ok(page.merge([
+            page.read(read.find::<Subscriber>(), Subscriber::USER_ID).await?,
+            page.read(read.find::<List>(), List::CREATED_BY).await?,
+            page.read(campaigns(), Campaign::CREATED_BY).await?,
+            page.read(read.find::<Blocked>(), Blocked::CREATED_BY).await?,
+            asked.collect(),
+        ]))
     }
 
     async fn export_subject(

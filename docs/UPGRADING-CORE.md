@@ -6,8 +6,7 @@ hình — ghi chú nâng cấp nằm trong `CHANGELOG.md` của core.
 
 ## Vì sao nâng được
 
-- Core ghim **một chỗ**: sáu dòng `autoxide`, `autoxide-kernel`, `autoxide-testkit`, `autoxide-notifications`, `autoxide-files`, `autoxide-address` (module
-  `files`, `address`… của core, các module ở đây dùng `api` của chúng) trong `[workspace.dependencies]` của
+- Core ghim **một chỗ**: các dòng `autoxide`, `autoxide-…` (kernel, bộ đồ thử, và những module của core mà module ở đây dùng `api`, hay test của `server` cần) trong `[workspace.dependencies]` của
   `Cargo.toml`, cùng một mốc. CI đọc mốc từ đó (`scripts/core-ref.sh`).
 - Module chỉ dùng **API ổn định** của core (`xtask/stable-surface.txt`, `docs/COMPATIBILITY.md` mục "Rust API for
   modules"), không dùng `autoxide_kernel::unstable::…` (ngoại lệ ghi ở `docs/DECISIONS.md`).
@@ -26,7 +25,7 @@ dựng gói.
    scripts/upgrade-core.sh v0.2.0          # hay một commit đầy đủ của core
    ```
 
-   Script đổi sáu dòng `autoxide*`, lấy `Cargo.lock` của core ở mốc mới rồi `cargo update --workspace`, cài
+   Script đổi mọi dòng `autoxide*`, lấy `Cargo.lock` của core ở mốc mới rồi `cargo update --workspace`, cài
    `cargo autoxide` đúng mốc, chép `CHANGELOG.md` của core vào `target/core-upgrade/` và in vị trí các mục cần đọc.
 2. **Đọc ghi chú:** mọi mục `### Upgrade notes` và `### Breaking (Rust)` của **mọi bản** từ sau mốc cũ tới mốc mới
    (không chỉ bản mới nhất). Ghi lại những điều chạm module này.
@@ -43,6 +42,19 @@ dựng gói.
 7. **Ghi lại:** sửa mốc nêu trong comment của `Cargo.toml` và trong `docs/DECISIONS.md`; điều gì đổi cách làm thì ghi `docs/DECISIONS.md`;
    yêu cầu lên core đã được core làm thì xoá khỏi `docs/CORE-REQUESTS.md` và bỏ phần tạm trong module.
 8. Commit một lần ("Nâng core lên …"), CI xanh.
+
+## Việc riêng của từng mốc
+
+Điều người vận hành và người viết bộ nối phải biết khi lên mốc đó, ngoài ghi chú của core.
+
+### v0.9.0
+
+- **Trước đêm đầu tiên:** `docs/DECISIONS.md`, mục "Vận hành": job dọn dữ liệu của người đã mất tài khoản nay chạy qua mọi module.
+- **Địa chỉ nhận tin của hãng vận chuyển phải dán lại** (`GET /shipping/carriers`): đường dẫn giữ nguyên nhưng phần mã cuối khác. Hãng gửi tới địa chỉ cũ nhận `404`.
+- **Bộ nối tới hãng, cổng thanh toán** (module ngoài repo này) phải sửa cùng lúc:
+  - `orders`: bỏ `plug_payments`, `plug_shipping`, `plug_discounts`; đưa phần của mình bằng `context.contribute::<dyn Payments>`, `context.provide::<dyn ShippingRates>` (khai `provides` trong `manifest`), `context.provide::<dyn Discounts>`. Bộ nối không tự hỏi gói của khách nữa.
+  - `shipping`: bỏ `plug_carrier`, `read_webhook`, `CarrierMessage`; đăng ký TRƯỚC `shipping`, `context.contribute::<dyn Carrier>`, khai `webhook()`, và tách việc nhận tin thành `check_message` (chỉ kiểm chữ ký) và `read_message` (chỉ đọc thân).
+- Trả lời cho hãng đổi mã: chữ ký sai `401` (trước `403`), địa chỉ lạ `404 inbound.webhook_unknown`, khách chỉ đọc hay tạm nghỉ `403` (trước `503`).
 
 ## Kiểm migration hằng ngày
 

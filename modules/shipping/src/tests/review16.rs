@@ -1,13 +1,9 @@
 //! Phản ví dụ của lượt kiểm độc lập thứ mười một, phần `shipping`, `promotions`, `orders` chạy cùng nhau; và chuỗi ngẫu nhiên của cả ba.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
 
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::error::Error;
-use autoxide_kernel::unstable::entitlement::{
-    Entitlements, Limit, TenantAccess, TenantEntitlements,
-};
+use autoxide_testkit::FakePlans;
 
 use super::carrier::FakeCarrier;
 use super::*;
@@ -183,52 +179,17 @@ async fn audit_chat_qua_voi_kien_da_huy() {
     .unwrap();
 }
 
-/// Gói của khách: `true` thì không có `shipping`.
-#[derive(Default)]
-struct Without(Mutex<bool>);
-
-#[autoxide_kernel::async_trait]
-impl Entitlements for Without {
-    async fn snapshot(&self, _: TenantId) -> Result<Arc<TenantEntitlements>, Error> {
-        let mut plan = TenantEntitlements::unrestricted();
-        if *self.0.lock().unwrap() {
-            plan = TenantEntitlements::limited(
-                TenantAccess::Full,
-                Default::default(),
-                Default::default(),
-                Default::default(),
-            );
-            for name in ["content", "catalog", "customers", "inventory", "orders", "promotions"] {
-                plan = plan.enable_module(name);
-            }
-        }
-        Ok(Arc::new(plan))
-    }
-    async fn reserve(&self, _: TenantId, _: &Limit, _: i64, _: &str) -> Result<(), Error> {
-        Ok(())
-    }
-    async fn confirm(&self, _: TenantId, _: &Limit, _: &str) -> Result<(), Error> {
-        Ok(())
-    }
-    async fn release(&self, _: TenantId, _: &Limit, _: &str) -> Result<(), Error> {
-        Ok(())
-    }
-    async fn record_usage(&self, _: TenantId, _: &Limit, _: i64, _: &str) -> Result<(), Error> {
-        Ok(())
-    }
-}
-
 /// Gói mất `shipping`: cửa hàng không mở được trang nào của module (403) để tắt cách giao hay sửa phí, mà đơn mới vẫn tính phí theo nó; bảng phí đơn giản của `orders` (còn sửa được) thì không
 /// dùng tới.
 #[tokio::test]
 async fn goi_khong_co_shipping() {
     TestDatabase::run(async |test| {
-        let plans = Arc::new(Without::default());
+        let plans = FakePlans::default();
         let app = builder(test)
             .module(promotions::module())
             .tenant("acme")
             .user_in("acme", "boss", BOSS, &rights())
-            .provide::<dyn Entitlements>(plans.clone())
+            .plans(&plans)
             .build()
             .await
             .unwrap();
@@ -245,7 +206,8 @@ async fn goi_khong_co_shipping() {
         let simple = json!({"org_id": org, "method": {"name": "Giao thường", "fee_minor": 12_000}});
         let (status, simple) = call(&app, "boss", "POST", "/orders/shipping-methods", Some(simple)).await;
         assert!(status.is_success(), "{simple}");
-        *plans.0.lock().unwrap() = true;
+        let others = ["content", "catalog", "customers", "inventory", "orders", "promotions"];
+        plans.set_modules(acme.id(), &others);
         let (status, answer) = call(&app, "boss", "GET", "/shipping/services", None).await;
         assert_eq!((status.as_u16(), &answer["code"]), (403, &json!("module_not_enabled")));
         let body = json!({"key": "k", "org_id": org, "name": "Ada Example", "phone": "0912345678", "lines": [{"variant_id": pan, "quantity": 1}],

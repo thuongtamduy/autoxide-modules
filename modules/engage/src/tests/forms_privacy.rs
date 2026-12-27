@@ -10,7 +10,7 @@ use super::forms::*;
 use super::kit::SqlQueries as _;
 use super::*;
 use crate::forms::{FormsPerson, SubmissionEmailRow, SubmissionRow, VersionRow, plus_days};
-use crate::people::PersonPart as _;
+use crate::people::{People, PersonPart as _};
 
 async fn stored(app: &TestApp) -> Vec<SubmissionRow> {
     autoxide_testkit::all_tenants(app.database()).read().find().all().await.unwrap()
@@ -395,4 +395,32 @@ fn rows(
         email: "ada@example.com".to_owned(),
     };
     (row, email)
+}
+
+/// Người gửi bài lúc đang đăng nhập và người lập form được nêu cho lượt quét mỗi đêm của `privacy`; bài của khách vãng lai thì không nêu ai.
+#[tokio::test]
+async fn neu_moi_nguoi_con_dau() {
+    use crate::forms::FormRow;
+    TestDatabase::run(async |test| {
+        let app = builder(test).user("ada", 0xada, &ALL).user("bea", 0xbed, &[]).build().await.unwrap();
+        app.clock().set(app.clock().now());
+        make(&app, contact("f")).await;
+        for (who, name) in [("bea", "Bea"), ("", "Khách")] {
+            let uri = "/api/v1/engage/public/forms/f/submissions";
+            let body = super::forms::with_token(&app, filled(name, &format!("{}@example.com", name.len())));
+            let mut request = app.post(uri).json(body.await);
+            if !who.is_empty() {
+                request = request.token(who);
+            }
+            let answer = request.send().await.unwrap();
+            assert_eq!(answer.status_code(), StatusCode::OK, "{}", answer.text());
+        }
+        let (people, tenant) = (People { parts: vec![Arc::new(FormsPerson)] }, app.default_tenant());
+        let mut known = [0xada, 0xbed].map(Uuid::from_u128);
+        known.sort_unstable();
+        assert_eq!(modules_common::people_check::listed(&people, &tenant).await.unwrap(), known);
+        modules_common::person_marks!(people, tenant, [FormRow[ID] CREATED_BY, SubmissionRow[ID] USER_ID]);
+    })
+    .await
+    .unwrap();
 }

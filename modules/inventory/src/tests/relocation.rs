@@ -82,10 +82,21 @@ async fn kho_di_theo_nhanh() {
         }
         assert!(inventory.find_hold(&acme, named("orders:1")).await.unwrap().is_none());
 
+        modules_common::people_check::parted(
+            &crate::people::People,
+            (&acme, &north),
+            boss().user_id(),
+        )
+        .await
+        .unwrap();
+
         app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
         audit_tenant(&acme).await;
         let row = ok(&app, "ada", "GET", &format!("/warehouses/{a}/stock/{pan}"), None).await;
         assert_eq!((&row["on_hand"], &row["reserved"]), (&json!(6), &json!(0)));
+        modules_common::people_check::joined(&crate::people::People, &acme, boss().user_id())
+            .await
+            .unwrap();
     })
     .await
     .unwrap();

@@ -507,6 +507,19 @@ async fn tach_giu_form_va_binh_luan() {
         super::comments::set_phone(app, &moved, LAN, PROVED);
         let name = json!({"display_name": "Lan ở Bắc"});
         ok(app, "PUT", "/engage/public/comments/me", "lan-north", Some(name)).await;
+        // Từng phần của module nêu riêng: người gửi form, người bình luận.
+        let parts: [Arc<dyn crate::people::PersonPart>; 2] = [
+            Arc::new(crate::forms::FormsPerson),
+            Arc::new(crate::comments::privacy::CommentPerson),
+        ];
+        let parts = parts.map(|part| crate::people::People { parts: vec![part] });
+        for (part, user) in parts.iter().zip([BOSS, LAN]) {
+            let user = Uuid::from_u128(user);
+            for tenant in [&acme, &moved] {
+                let listed = modules_common::people_check::listed(part, tenant).await.unwrap();
+                assert!(listed.contains(&user));
+            }
+        }
         app.merge_tenant("acme-north", "acme", world.root).await.unwrap();
         assert_eq!(read("boss", &seeded[0]).await, before.0);
         assert_eq!(read("boss", &seeded[1]).await, before.1);
@@ -516,6 +529,10 @@ async fn tach_giu_form_va_binh_luan() {
         names.sort_unstable();
         assert_eq!(names, ["Lan", "Minh"], "giữ tên ở khách nhận");
         assert_eq!(rows::<Comment>(&acme).await.len(), 4);
+        for (part, user) in parts.iter().zip([BOSS, LAN]) {
+            let user = Uuid::from_u128(user);
+            modules_common::people_check::joined(part, &acme, user).await.unwrap();
+        }
     })
     .await
     .unwrap();

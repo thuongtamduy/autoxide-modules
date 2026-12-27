@@ -592,15 +592,23 @@ async fn close_parcel(
     Ok(Data { data: service.close_parcel(&tenant, &principal, id, &input.note).await?.into() })
 }
 
+/// How to get a label.
+#[derive(Debug, Default, Deserialize, Params)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct LabelQuery {
+    /// `true`: ask the carrier again, even when the label is still kept (it changed something on its side).
+    again: Option<bool>,
+}
+
 /// Get the label of a parcel.
 ///
-/// Requires `shipping.labels.read` at the unit that sells: it shows the name, phone number and address of the buyer. It comes from the carrier each
-/// time and is not kept here; every request is in the log of personal data reads.
+/// Requires `shipping.labels.read` at the unit that sells: it shows the name, phone number and address of the buyer. The carrier is asked once; the
+/// label is then kept 3 days for printing again, also when the carrier does not answer. Every request is in the log of personal data reads.
 #[endpoint(
     get,
     path = "/parcels/{id}/label",
     permission = "shipping.labels.read",
-    params(("id" = Uuid, Path, description = "Id of the parcel.")),
+    params(("id" = Uuid, Path, description = "Id of the parcel."), LabelQuery),
     responses(
         (status = 200, description = "The label: a PDF, a PNG picture or a text for a label printer.", body = Vec<u8>, content_type = "application/octet-stream"),
         (status = 404, description = "No parcel with this id; code `shipping.parcel_not_found`.", body = Problem),
@@ -613,15 +621,11 @@ async fn get_parcel_label(
     tenant: TenantContext,
     principal: Principal,
     Path(id): Path<Uuid>,
+    Query(query): Query<LabelQuery>,
 ) -> Result<NoStore<Download>, Error> {
     principal.may_attempt(&SHIPPING_LABELS)?;
-    let (parcel, label) = service.label(&tenant, &principal, id).await?;
-    let ending = match label.content_type {
-        "application/pdf" => "pdf",
-        "image/png" => "png",
-        _ => "txt",
-    };
-    let name = format!("{}.{ending}", parcel.number);
+    let again = query.again.unwrap_or(false);
+    let (label, name) = service.label(&tenant, &principal, id, again).await?;
     Ok(NoStore(Download::new(label.content, label.content_type, name)))
 }
 

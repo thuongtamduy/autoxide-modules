@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 autoxide-kernel.workspace = true
+serde_json.workspace = true
 uuid.workspace = true
 # Bốn dòng `same-…` không có code nào dùng: chúng bật sẵn tính năng mà `server` bật ở thư viện chung. Thiếu thì `cargo test -p <module>` chọn tính
 # năng khác `cargo test --workspace` và cargo dựng lại khoảng 40 crate, cả core. Server đã có sẵn đúng các tính năng này nên bản chạy thật

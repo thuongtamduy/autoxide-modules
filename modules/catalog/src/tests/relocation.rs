@@ -85,6 +85,8 @@ async fn san_pham_di_theo_nhanh() {
         }
         ok_as(&app, "north", "PATCH", &uri, Some(json!({"category_ids": [own]}))).await;
 
+        modules_common::people_check::parted(&crate::people::People, (&acme, &north), Uuid::from_u128(ADA)).await.unwrap();
+
         app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
         let back = ok(&app, "GET", &uri, None).await;
         let old = app.get(resolve).header("autoxide-tenant", "acme").send().await.unwrap();
@@ -94,6 +96,7 @@ async fn san_pham_di_theo_nhanh() {
         let kept = ok(&app, "GET", &format!("/categories/{shared}"), None).await;
         let names: Vec<&Value> = kept["translations"].as_array().unwrap().iter().map(|one| &one["name"]).collect();
         assert_eq!((names, &kept["org_id"]), (vec![&json!("Common"), &json!("Chung Common")], &json!(tree.root.as_uuid())));
+        modules_common::people_check::joined(&crate::people::People, &acme, Uuid::from_u128(ADA)).await.unwrap();
     })
     .await
     .unwrap();

@@ -310,7 +310,7 @@ impl ProductImages {
     }
 
     async fn is_public(&self, tenant: &TenantContext, file: Option<Uuid>) -> Result<bool, Error> {
-        Ok(!self.public(tenant, file).await?.is_empty())
+        Ok(!self.public_now(tenant, file).await?.is_empty())
     }
 
     /// Ngay sau commit của lệnh đổi trạng thái sản phẩm. Lỗi chỉ ghi log: lệnh đã xong, và job xếp cùng transaction sẽ làm lại.
@@ -410,8 +410,8 @@ impl SettleMany {
         let of = ProductImage::PRODUCT_ID.is_in(ids.iter().copied());
         let columns = (ProductImage::PRODUCT_ID, ProductImage::FILE_ID);
         let pictures = read.find::<ProductImage>().filter(of).select(columns).all().await?;
-        let public = self.0.public(tenant, pictures.iter().map(|(_, file)| *file)).await?;
-        let open = pictures.into_iter().filter(|(_, file)| public.contains_key(file));
+        let public = self.0.public_now(tenant, pictures.iter().map(|(_, file)| *file)).await?;
+        let open = pictures.into_iter().filter(|(_, file)| public.contains(file));
         let open: HashSet<Uuid> = open.map(|(product, _)| product).collect();
         Ok(ids.iter().copied().filter(|id| open.contains(id)).collect())
     }

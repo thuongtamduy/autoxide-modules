@@ -31,7 +31,6 @@ unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-autoxide-notifications = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["net", "io-util", "time"] }
 # `unstable` (chỉ test): lùi / nâng migration.
 autoxide-testkit = { workspace = true, features = ["unstable"] }

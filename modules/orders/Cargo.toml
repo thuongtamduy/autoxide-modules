@@ -28,10 +28,8 @@ autoxide-address.workspace = true
 autoxide-kernel = { workspace = true, features = ["unstable"] }
 modules-common.workspace = true
 modules-money = { path = "../../modules-money" }
-hmac.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
@@ -39,8 +37,6 @@ uuid.workspace = true
 # `unstable` (chỉ test): kho file trong bộ nhớ, tách / gộp khách, xuất và xoá dữ liệu của một người (`docs/DECISIONS.md`).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true
-# `FakeNotifier`.
-autoxide-notifications = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

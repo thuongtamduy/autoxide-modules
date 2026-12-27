@@ -20,6 +20,7 @@ mod other_buyers;
 mod other_tenants;
 mod other_units;
 mod overview;
+mod plans;
 mod plugs;
 mod privacy;
 mod races;
@@ -185,8 +186,13 @@ async fn store(test: &TestDatabase) -> Store {
 
 /// Dựng kho, cách giao, cài đặt trên một app đã có `boss`.
 async fn stock_up(app: TestApp) -> Store {
-    app.clock().set(at("2026-12-20T03:00:00Z"));
     let root = root(&app).as_uuid();
+    stock_up_at(app, root).await
+}
+
+/// Dựng cửa hàng ở nút `root`, khách của `boss`.
+async fn stock_up_at(app: TestApp, root: Uuid) -> Store {
+    app.clock().set(at("2026-12-20T03:00:00Z"));
     let body = json!({"code": "K1", "name": "Kho 1", "org_id": root});
     let house = id(&ok(&app, "boss", "POST", "/inventory/warehouses", Some(body)).await);
     let method = |name: &str, fee: i64, pickup: bool| {

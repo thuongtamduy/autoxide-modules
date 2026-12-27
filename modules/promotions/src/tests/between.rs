@@ -3,7 +3,8 @@ use std::sync::{Mutex, OnceLock};
 
 use autoxide_kernel::error::Error;
 use autoxide_kernel::module::{Manifest, Module, StartContext};
-use orders::api::{Guesser, Orders, ShippingQuery, ShippingRate, ShippingRates};
+use autoxide_testkit::FakePlans;
+use orders::api::{Guesser, ShippingQuery, ShippingRate, ShippingRates};
 
 use super::*;
 
@@ -14,6 +15,8 @@ enum Act {
     Spend(Uuid),
     UseUpCode(Uuid),
     Pause(Uuid),
+    /// Gói của khách mất `promotions`.
+    LosePlan(FakePlans),
 }
 
 #[derive(Default)]
@@ -31,7 +34,10 @@ impl ShippingRates for Between {
     ) -> Result<Vec<ShippingRate>, Error> {
         let act = self.act.lock().unwrap().take();
         if let Some(act) = act {
-            if let Act::Lock(key) = &act {
+            if let Act::LosePlan(plans) = &act {
+                let others = ["content", "catalog", "customers", "inventory", "orders", "rates"];
+                plans.set_modules(tenant.id(), &others);
+            } else if let Act::Lock(key) = &act {
                 let wrong: Vec<String> = (0..21).map(|n| format!("KHAC{n}")).collect();
                 self.service
                     .get()
@@ -70,7 +76,7 @@ impl ShippingRates for Between {
                         .exec()
                         .await
                         .map(drop)?,
-                    Act::Lock(_) => {}
+                    Act::Lock(_) | Act::LosePlan(_) => {}
                 }
                 write.commit().await?;
             }
@@ -87,7 +93,7 @@ impl Module for Rates {
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.require::<dyn Orders>()?.plug_shipping(self.0.clone())
+        context.provide::<dyn ShippingRates>(self.0.clone())
     }
 }
 
@@ -149,4 +155,65 @@ async fn spent() {
 #[tokio::test]
 async fn code_used_up() {
     run("use_up_code").await;
+}
+
+/// Gói của khách mất `promotions` đúng lúc đang tính phí giao của một đơn nhân viên nhập, lệnh không nêu tổng tiền: đơn được đủ các khoản giảm như lúc bắt đầu tính (cả mã của phí giao), có tính lượt;
+/// không phải một nửa số khoản mà không ai được báo. Đơn sau đó mua như cửa hàng không có module.
+#[tokio::test]
+async fn goi_mat_giua_hai_buoc() {
+    TestDatabase::run(async |test| {
+        let (between, plans) = (Arc::new(Between::default()), FakePlans::default());
+        let app = builder(test)
+            .module(Rates(between.clone()))
+            .plans(&plans)
+            .tenant("acme")
+            .user_in("acme", "boss", BOSS, &everything())
+            .build()
+            .await
+            .unwrap();
+        app.clock().set(at(OPENING));
+        let acme = app.tenant("acme").await.unwrap();
+        let root = root_of(acme.id()).as_uuid();
+        settle_in(&app, root, json!({})).await;
+        let (_, goods) = goods_at(&app, "CHAO", 100_000, None, json!({})).await;
+        let house = json!({"code": "A", "name": "Kho A", "org_id": root});
+        let house = id(&ok(&app, "boss", "POST", "/inventory/warehouses", Some(house)).await);
+        let stock = json!({"warehouse_id": house, "kind": "receipt", "reason": "purchase", "lines": [{"variant_id": goods, "quantity": 9}]});
+        ok(&app, "boss", "POST", "/inventory/movements", Some(stock)).await;
+        let ship = json!({"trigger": "code", "benefit": {"kind": "shipping_percent", "percent": "50"}});
+        let ship = runs_at(&app, root, ship).await;
+        let code = json!({"program_id": ship, "code": "NUAPHI", "terms": {}});
+        ok(&app, "boss", "POST", "/promotions/codes", Some(code)).await;
+        let goods_off = runs_at(&app, root, json!({})).await;
+        let body = |key: &str, codes: Value| {
+            json!({"key": key, "org_id": root, "name": "A", "phone": "0912345678", "shipping_method": "fast", "discount_codes": codes,
+                "address": {"province_code": "01", "commune_code": "00004", "line": "1"}, "lines": [{"variant_id": goods, "quantity": 1}],
+                "payment_method": "cod"})
+        };
+        let sums = async |order: &Value| {
+            let seen = ok(&app, "boss", "GET", &format!("/orders/{}", id(order)), None).await;
+            let sums = &seen["amounts"];
+            (minor(sums, "discount_minor"), minor(sums, "shipping_minor"), minor(sums, "total_minor"))
+        };
+        let usual = ok(&app, "boss", "POST", "/orders", Some(body("1", json!(["NUAPHI"])))).await;
+        let usual = sums(&usual).await;
+        assert_eq!(usual, (10_000, 15_000, 105_000));
+
+        *between.act.lock().unwrap() = Some(Act::LosePlan(plans.clone()));
+        let caught = ok(&app, "boss", "POST", "/orders", Some(body("2", json!(["NUAPHI"])))).await;
+        assert_eq!(sums(&caught).await, usual, "đơn thành với một phần khoản giảm");
+        let (status, answer) = call(&app, "boss", "POST", "/orders", Some(body("3", json!(["NUAPHI"])))).await;
+        assert_eq!((status.as_u16(), &answer["code"]), (409, &json!("orders.no_discount_codes")));
+        let after = ok(&app, "boss", "POST", "/orders", Some(body("4", json!([])))).await;
+        assert_eq!(sums(&after).await, (0, 30_000, 130_000));
+
+        plans.set_modules(acme.id(), &["content", "catalog", "customers", "inventory", "orders", "rates", "promotions"]);
+        for program in [&ship, &goods_off] {
+            let seen = ok(&app, "boss", "GET", &format!("/promotions/programs/{program}"), None).await;
+            assert_eq!(minor(&seen, "used_count"), 2, "lượt của đơn thứ hai vẫn được tính");
+        }
+        assert_eq!(audit_tenant(&acme).await, 4);
+    })
+    .await
+    .unwrap();
 }

@@ -113,7 +113,7 @@ impl Module for OrdersModule {
             jobs: context.kernel()?,
             reads: (*context.require::<SensitiveReads>()?).clone(),
             secret: context.require::<SecretKey>()?,
-            plugs: plugs::Plugs::default(),
+            plugs: plugs::Plugs::new(context),
         });
         let expire = Arc::new(Expire(service.clone()));
         context.job(JobRegistration::new(ExpireDue::KIND, expire.clone()))?;

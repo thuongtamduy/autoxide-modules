@@ -217,7 +217,7 @@ async fn khach_thue_nay_khong_cham_duoc_kien_cua_khach_thue_kia() {
         assert_ne!(mine, theirs);
         let news = json!([{"id": "c1", "code": format!("{SECRET}2"), "status": "delivered", "at": "2026-12-20T03:00:00Z", "collected": 109_000}]);
         let c = app.tenant("c").await.unwrap().id();
-        assert_eq!(send(&app, &mine, c, &news).await.0.as_u16(), 403);
+        assert_eq!(send(&app, &mine, c, &news).await.0.as_u16(), 401);
         assert_eq!(send(&app, &theirs, c, &news).await.0.as_u16(), 200);
         let seen = ok(&app, "admin-a", "GET", &format!("/shipping/parcels/{}", them.parcel), None).await;
         assert_eq!(seen["status"], "failed");

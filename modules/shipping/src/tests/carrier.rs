@@ -1,26 +1,30 @@
 //! Hãng giả: nhớ mọi vận đơn đã đặt theo `parcel_id`, trả lời đúng như một bộ nối tử tế, và im hay từ chối khi test bảo. Tin của nó ký HMAC-SHA256 bằng khoá riêng của từng khách.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use autoxide_kernel::error::Error;
+use autoxide_kernel::inbound::{InboundRequest, InboundWebhook};
 use autoxide_kernel::module::{Manifest, Module, StartContext};
+use autoxide_kernel::secret::{hex, hmac_sha256};
 use autoxide_kernel::tenancy::{OrgId, TenantContext, TenantId};
 use autoxide_kernel::time::Timestamp;
-use hmac::{Hmac, KeyInit, Mac};
 use serde_json::Value;
-use sha2::Sha256;
 use uuid::Uuid;
 
 use crate::api::{
-    BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierMessage, CarrierQuote,
-    CarrierUpdate, ParcelStatus, QuoteRequest, Shipping,
+    BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierQuote, CarrierUpdate,
+    MessageCheck, ParcelStatus, QuoteRequest,
 };
 
 /// Mã lỗi riêng của bộ nối, như một module khác.
 const SILENT: &str = "fake.silent";
 const REFUSED: &str = "fake.refused";
-const SIGNATURE: &str = "fake.signature";
+const MESSAGES: InboundWebhook = InboundWebhook::new(
+    "shipping.connection.fake",
+    "/api/v1/shipping/webhooks/fake",
+    "Paste into the page of the carrier for tests.",
+);
 
 /// Hãng cư xử thế nào ở lệnh tới.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -57,9 +61,7 @@ fn secret(tenant: TenantId) -> String {
 }
 
 pub(crate) fn sign(tenant: TenantId, body: &[u8]) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(secret(tenant).as_bytes()).unwrap();
-    mac.update(body);
-    mac.finalize().into_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
+    hex(&hmac_sha256(secret(tenant).as_bytes(), body))
 }
 
 fn silent() -> Error {
@@ -164,22 +166,30 @@ impl Carrier for FakeCarrier {
         _: &TenantContext,
         booking: BookingRef<'_>,
     ) -> Result<CarrierLabel, Error> {
-        let text = format!("LABEL {} NGUOI-NHAN-BI-MAT", booking.tracking_code.unwrap_or("?"));
+        let text =
+            format!("%PDF-1.4\nLABEL {} NGUOI-NHAN-BI-MAT", booking.tracking_code.unwrap_or("?"));
         self.does("label", |_| CarrierLabel::new("application/pdf", text.into_bytes()))
     }
 
-    async fn read_webhook(
+    fn webhook(&self) -> Option<InboundWebhook> {
+        Some(MESSAGES)
+    }
+
+    async fn check_message(
         &self,
         tenant: &TenantContext,
-        message: CarrierMessage<'_>,
-    ) -> Result<Vec<CarrierUpdate>, Error> {
-        let wrong = || Error::forbidden(SIGNATURE, "Wrong signature.");
-        let given = message.headers.get("x-signature").ok_or_else(wrong)?;
+        message: &InboundRequest,
+    ) -> Result<MessageCheck, Error> {
         // Test thì so thường cũng được; bộ nối thật phải so trong thời gian không đổi.
-        if given != sign(tenant.id(), message.body) {
-            return Err(wrong());
-        }
-        let body: Value = serde_json::from_slice(message.body).map_err(|_| wrong())?;
+        let given = message.headers().get("x-signature");
+        Ok(match given == Some(sign(tenant.id(), message.body()).as_str()) {
+            true => MessageCheck::Genuine,
+            false => MessageCheck::Refused,
+        })
+    }
+
+    fn read_message(&self, message: &InboundRequest) -> Result<Vec<CarrierUpdate>, Error> {
+        let body: Value = message.json()?;
         let updates = body["updates"].as_array().cloned().unwrap_or_default();
         Ok(updates.iter().map(update).collect())
     }
@@ -212,18 +222,18 @@ pub(crate) struct Connector(pub(crate) Arc<FakeCarrier>);
 
 impl Module for Connector {
     fn manifest(&self) -> Manifest {
-        Manifest::new("fake_carrier", "A carrier for tests.").depends_on(["shipping"])
+        Manifest::new("fake_carrier", "A carrier for tests.")
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.require::<dyn Shipping>()?.plug_carrier(self.0.clone())
+        context.contribute::<dyn Carrier>(self.0.clone())
     }
 }
 
 /// Tên hãng sai hay trùng thì server không chạy, thay vì hai hãng nghe lẫn tin của nhau.
 #[test]
 fn ten_hang() {
-    struct Named(&'static str);
+    struct Named(&'static str, Option<InboundWebhook>);
     #[autoxide_kernel::async_trait]
     impl Carrier for Named {
         fn name(&self) -> &'static str {
@@ -262,21 +272,21 @@ fn ten_hang() {
         async fn label(&self, _: &TenantContext, _: BookingRef<'_>) -> Result<CarrierLabel, Error> {
             Err(silent())
         }
-        async fn read_webhook(
-            &self,
-            _: &TenantContext,
-            _: CarrierMessage<'_>,
-        ) -> Result<Vec<CarrierUpdate>, Error> {
-            Ok(Vec::new())
+        fn webhook(&self) -> Option<InboundWebhook> {
+            self.1
         }
     }
-    let carriers = crate::carriers::Carriers::default();
-    let results: HashMap<&str, bool> = ["ghn", "", "Hoa", "co cach", "import", "ghtk_2", "a/b"]
-        .into_iter()
-        .map(|name| (name, carriers.add(Arc::new(Named(name))).is_ok()))
-        .collect();
-    let good: Vec<&&str> = results.iter().filter(|(_, ok)| **ok).map(|(name, _)| name).collect();
-    assert_eq!(good.len(), 2, "{good:?}");
-    assert!(results["ghn"] && results["ghtk_2"]);
-    assert!(carriers.add(Arc::new(Named("ghn"))).is_err(), "trùng tên");
+    let known = |names: &[(&'static str, Option<InboundWebhook>)]| {
+        let all = names.iter().map(|(name, hook)| Arc::new(Named(name, *hook)) as Arc<dyn Carrier>);
+        crate::carriers::checked(all.collect()).is_ok()
+    };
+    for name in ["ghn", "ghtk_2"] {
+        assert!(known(&[(name, None)]), "{name}");
+    }
+    for name in ["", "Hoa", "co cach", "import", "a/b"] {
+        assert!(!known(&[(name, None)]), "{name}");
+    }
+    assert!(known(&[("ghn", None), ("fake", Some(MESSAGES))]));
+    assert!(!known(&[("ghn", None), ("ghn", None)]), "trùng tên");
+    assert!(!known(&[("ghn", Some(MESSAGES))]), "địa chỉ nhận tin mang tên hãng khác");
 }

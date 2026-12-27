@@ -121,6 +121,8 @@ async fn chuong_trinh_cua_nhanh_di_cung() {
         assert_eq!(units["data"][0]["enabled"], json!(false));
         let settings = ok(app, "north", "GET", &format!("/promotions/settings/{}", tree.a.as_uuid()), None).await;
         assert_eq!(settings["own"]["max_codes"], json!(3));
+        world.coded(tree.root, "GOC", json!({})).await;
+        modules_common::people_check::parted(&crate::people::People, (&world.acme, &north), boss().user_id()).await.unwrap();
         // Gộp về: mọi thứ về cùng, đơn cũ vẫn huỷ và trả lượt được.
         world.join().await;
         assert_eq!(audit_tenant(&world.acme).await, 3);
@@ -128,6 +130,7 @@ async fn chuong_trinh_cua_nhanh_di_cung() {
         world.cancels("boss", &three).await;
         assert_eq!(world.count("boss", &program).await, (1, 10_000));
         assert_eq!(audit_tenant(&world.acme).await, 1);
+        modules_common::people_check::joined(&crate::people::People, &world.acme, boss().user_id()).await.unwrap();
     })
     .await
     .unwrap();

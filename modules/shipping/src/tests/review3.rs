@@ -621,14 +621,15 @@ mod slow {
     use std::sync::Arc;
 
     use autoxide_kernel::error::Error;
+    use autoxide_kernel::inbound::{InboundRequest, InboundWebhook};
     use autoxide_kernel::module::{Manifest, Module, StartContext};
     use tokio::sync::Semaphore;
 
     use super::super::carrier::FakeCarrier;
     use super::*;
     use crate::api::{
-        BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierMessage,
-        CarrierQuote, CarrierUpdate, QuoteRequest, Shipping,
+        BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierQuote,
+        CarrierUpdate, MessageCheck, QuoteRequest,
     };
 
     pub(super) struct Slow {
@@ -687,12 +688,18 @@ mod slow {
         ) -> Result<CarrierLabel, Error> {
             self.inner.label(tenant, booking).await
         }
-        async fn read_webhook(
+        fn webhook(&self) -> Option<InboundWebhook> {
+            self.inner.webhook()
+        }
+        async fn check_message(
             &self,
             tenant: &TenantContext,
-            message: CarrierMessage<'_>,
-        ) -> Result<Vec<CarrierUpdate>, Error> {
-            self.inner.read_webhook(tenant, message).await
+            message: &InboundRequest,
+        ) -> Result<MessageCheck, Error> {
+            self.inner.check_message(tenant, message).await
+        }
+        fn read_message(&self, message: &InboundRequest) -> Result<Vec<CarrierUpdate>, Error> {
+            self.inner.read_message(message)
         }
     }
 
@@ -700,10 +707,10 @@ mod slow {
 
     impl Module for Plug {
         fn manifest(&self) -> Manifest {
-            Manifest::new("fake_carrier", "A slow carrier for tests.").depends_on(["shipping"])
+            Manifest::new("fake_carrier", "A slow carrier for tests.")
         }
         fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-            context.require::<dyn Shipping>()?.plug_carrier(self.0.clone())
+            context.contribute::<dyn Carrier>(self.0.clone())
         }
     }
 
@@ -716,8 +723,8 @@ mod slow {
         });
         let builder = depended(TestApp::builder(test))
             .provide::<FakeCarrier>(inner)
-            .module(crate::module())
-            .module(Plug(slow.clone()));
+            .module(Plug(slow.clone()))
+            .module(crate::module());
         (Arc::new(stock_up(people(builder).build().await.unwrap()).await), slow)
     }
 }
