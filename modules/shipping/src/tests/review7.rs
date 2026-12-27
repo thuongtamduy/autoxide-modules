@@ -177,9 +177,12 @@ async fn khach_cu_go_ma_cua_kien_da_di() {
         let a = world.shop(world.tree.a.as_uuid(), "A").await;
         let b = world.shop(world.tree.b.as_uuid(), "B").await;
         let (_, theirs) = world.packed("boss", &a).await;
-        world.split("acme", world.tree.a, "north", "spare").await;
+        let north = world.split("acme", world.tree.a, "north", "spare").await;
         drain(app).await;
+        // Khách kia đang mở thì gõ là bị từ chối ngay (`review11.rs`); đang tạm nghỉ thì không ai biết.
+        status_of(&world, &north, "suspended").await;
         let (_, mine) = typed(&world, "boss", &b, &text(&theirs["tracking_code"])).await;
+        status_of(&world, &north, "active").await;
         let uri = format!("/shipping/parcels/{}", id(&mine));
         ok(app, "boss", "POST", &format!("{uri}/status"), Some(json!({"status": "delivered"})))
             .await;

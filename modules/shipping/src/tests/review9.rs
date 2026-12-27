@@ -541,6 +541,18 @@ impl World {
         minor(&seen["amounts"], "paid_minor")
     }
 
+    async fn status(&self, tenant: &TenantContext, status: &str) {
+        let all = autoxide_testkit::all_tenants(self.app.database());
+        let write = all.begin_write().await.unwrap();
+        let sql = write
+            .sql("UPDATE kernel_tenants SET status = :status WHERE id = :id")
+            .bind("status", status.to_owned())
+            .bind("id", tenant.id().as_uuid());
+        assert_eq!(sql.execute().await.unwrap(), 1);
+        write.commit().await.unwrap();
+        self.app.registry().invalidate(tenant.id());
+    }
+
     async fn read_only(&self, tenant: &TenantContext, yes: bool) {
         let all = autoxide_testkit::all_tenants(self.app.database());
         let write = all.begin_write().await.unwrap();
@@ -567,7 +579,10 @@ async fn tin_cho_khach_chi_doc_toi_ma_go_tay() {
         let code = text(&theirs["tracking_code"]);
         let north = world.split("north").await;
         drain(app).await;
+        // Khách kia đang mở thì gõ là bị từ chối ngay (`review11.rs`); đang tạm nghỉ thì không ai biết.
+        world.status(&north, "suspended").await;
         let (mine_order, mine) = world.packed("boss", &b, Some(&code)).await;
+        world.status(&north, "active").await;
         world.read_only(&north, true).await;
         app.clock().set(at("2026-12-20T09:00:00Z"));
         let said = news("1", &code, "delivered", "2026-12-20T08:00:00Z", Some(125_000));
