@@ -121,8 +121,7 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.
 
-- **Khung xuất** (`Manifest::exporters`): `catalog`, `content`, `moderation` đã dùng. `engage` không dùng vì file là dữ liệu cá nhân (`DECISIONS.md`).
-- **Bộ lọc của khung xuất** (`Exporter::filters`): `inventory` chưa dùng, file `inventory.stock`, `inventory.ledger` là mọi dòng người đó được xem; thêm lọc theo kho và ngày khi sửa phần đó.
+- **Khung xuất** (`Manifest::exporters`): `catalog`, `content`, `inventory`, `moderation` đã dùng. `engage` không dùng vì file là dữ liệu cá nhân (`DECISIONS.md`).
 - **Kết luận của bộ quét** (`Contents::conclude`, `ContentSource::concluded`): chưa module nào làm gì với kết luận (`DECISIONS.md`, mục Module `moderation`).
 - **Giữ file làm chứng cứ** (`RecordFiles::hold_evidence…`): giữ thêm bản sao của file mà chưa có chỗ xem lại nó và chưa có hạn huỷ thì chỉ là giữ thêm dữ liệu, có khi là dữ liệu cá nhân.
   Dùng khi sổ lệnh ẩn và bản đã đăng có endpoint đọc file được giữ và ngày hết hạn. Tới lúc đó sổ chỉ giữ ID file.
