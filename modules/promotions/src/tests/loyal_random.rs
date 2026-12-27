@@ -220,6 +220,8 @@ async fn runs_all(test: &TestDatabase, seed: u64, wholesale: bool, rounds: usize
         }
         assert_eq!(points(&store, "lan").await, before, "round {round}: everything came back");
     }
+    // Kịch bản có thật sự trả bằng điểm, và có dòng chạm sát hạn mức.
+    assert!(tight > 0 && paid > 0, "{tight} {paid}");
     audit(&store).await;
 }
 
