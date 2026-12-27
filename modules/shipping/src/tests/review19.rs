@@ -166,6 +166,7 @@ async fn nhan_cu_ve_muon() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         "kho B".clone_into(&mut says.lock().unwrap());
+        store.app.clock().advance(Duration::from_secs(1));
         assert_eq!(label(&store, &parcel).await.1, "kho B");
         store.app.clock().advance(Duration::from_secs(5));
         open.send(()).unwrap();

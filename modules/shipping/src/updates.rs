@@ -63,15 +63,7 @@ pub(crate) struct Voice<'a> {
 /// Một tin đã có khách bắt tay làm cho một kiện: dòng của nó, và các tài khoản nó nói được lúc đó.
 pub(crate) struct Begun {
     pub row: Uuid,
-    homes: Vec<Uuid>,
-}
-
-impl Begun {
-    /// Đó có phải là chính tin đang tìm kiện không, khi nó tới `parcel`. Cùng hãng, mã tin, mã vận đơn và nội dung thì là một, trừ khi mã do hãng trả cho một tài khoản mà lần đó chữ ký không nói được: hai tài khoản ở
-    /// hãng có thể trùng số. Địa chỉ nhận tin không nói lên gì: người ta đổi địa chỉ ở trang của hãng, tài khoản vẫn thế.
-    pub(crate) fn is(&self, parcel: Option<&Parcel>) -> bool {
-        same(&self.homes, parcel)
-    }
+    pub homes: Vec<Uuid>,
 }
 
 /// Mã do hãng trả thì đã rõ tin về kiện đó là của tài khoản nào.
@@ -82,6 +74,11 @@ fn account_of(parcel: &Parcel) -> Option<Uuid> {
 /// `homes`: các tài khoản một dòng nói được, đã biết là có chung với tin đang tới.
 fn same(homes: &[Uuid], parcel: Option<&Parcel>) -> bool {
     parcel.and_then(account_of).is_none_or(|account| homes.contains(&account))
+}
+
+/// `homes` có đủ mọi tài khoản của `wanted`.
+pub(crate) fn covers(homes: &[Uuid], wanted: &[Uuid]) -> bool {
+    wanted.iter().all(|home| homes.contains(home))
 }
 
 fn meet(one: &[Uuid], two: &[Uuid]) -> bool {
@@ -102,18 +99,20 @@ pub(crate) struct UpdateFilter {
     pub org_id: Option<Uuid>,
     pub state: Option<String>,
     pub parcel_id: Option<Uuid>,
+    /// Chỉ những tin cần người xem.
+    pub problem: bool,
 }
 
 impl ShippingService {
-    /// Kiện mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` nói tới bằng mã này; khách đứng trước được tìm trước.
-    pub(crate) async fn parcel_booked(
+    /// Các kiện ở khách `tenant` mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` nói tới bằng mã này: mỗi tài khoản một kiện, kiện còn đi trước kiện đã xong.
+    pub(crate) async fn parcels_booked(
         &self,
         tenant: &TenantContext,
         carrier: &str,
         homes: &[Uuid],
         key: &str,
         wanted: Wanted,
-    ) -> Result<Option<Parcel>, Error> {
+    ) -> Result<Vec<Parcel>, Error> {
         let read = tenant.db().read_latest();
         let find = read.find::<Parcel>().filter(Parcel::TRACKING_KEY.eq(Some(key.to_owned())));
         let find = find.filter(Parcel::CARRIER.eq(Some(carrier.to_owned())));
@@ -126,31 +125,11 @@ impl ShippingService {
             let gone = wanted == Wanted::Gone;
             rows.retain(|row| (status_of(row) == Status::Cancelled) == gone);
         }
-        // Sau khi gộp, hai tài khoản của khách này có thể trùng số ở hãng, mà tin không nói nó của tài khoản nào: thà để người xem còn hơn ghi tiền vào đơn của người khác.
-        let one = rows.first().map(|row| row.booked_in);
-        if rows.iter().any(|row| Some(row.booked_in) != one) {
-            return Err(Error::internal("two accounts at a carrier have the same tracking code"));
-        }
         let of = |home: &Uuid| {
             let mine = rows.iter().filter(|row| row.booked_in == Some(*home));
-            mine.max_by_key(|row| (!is_over(row), row.id))
+            mine.max_by_key(|row| (!is_over(row), row.id)).cloned()
         };
-        Ok(homes.iter().find_map(of).cloned())
-    }
-
-    /// Đưa tin `said` tới `parcel` ở khách `tenant`. `begun`: mọi dòng các khách nói đã bắt tay làm theo tin này.
-    pub(crate) async fn receive(
-        &self,
-        tenant: &TenantContext,
-        voice: Voice<'_>,
-        said: &CarrierUpdate,
-        parcel: Parcel,
-        begun: &[Begun],
-    ) -> Result<Taken, Error> {
-        if let Some(begun) = begun.iter().find(|begun| begun.is(Some(&parcel))) {
-            return Ok(Taken::Done(begun.row));
-        }
-        self.record(tenant, voice, said, parcel).await
+        Ok(homes.iter().filter_map(of).collect())
     }
 
     /// Các dòng của chính tin này mà khách `tenant` đã bắt tay làm cho kiện của họ, và dòng nào còn dở (máy chủ dừng giữa chừng).
@@ -171,12 +150,12 @@ impl ShippingService {
     }
 
     /// Ghi tin lại trước, rồi làm theo nó cho `parcel`. Dòng ghi ở đây CHƯA thuộc kiện nào: chỉ lúc bắt tay làm nó mới gắn vào kiện ([`claim`]).
-    async fn record(
+    pub(crate) async fn record(
         &self,
         tenant: &TenantContext,
         voice: Voice<'_>,
         said: &CarrierUpdate,
-        parcel: Parcel,
+        parcel: &Parcel,
     ) -> Result<Taken, Error> {
         match self.directory.ensure_writable(tenant).await {
             Err(error) if is_refusal(&error) || error.code() == "tenant_read_only" => {
@@ -184,18 +163,17 @@ impl ShippingService {
             }
             other => other?,
         }
-        let target = &parcel;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             // Khoá kiện trước: kiện vừa sang khách khác thì lệnh này không để lại dòng nào mồ côi.
-            lock_parcel(&transaction, target.id).await?;
-            let id = note(&transaction, tenant, voice, said, Some(target)).await?;
+            lock_parcel(&transaction, parcel.id).await?;
+            let id = note(&transaction, tenant, voice, said, Some(parcel)).await?;
             transaction.commit().await?;
             Ok(id)
         };
         let id = tenant.db().write_with_retry(work).await?;
         // Đã ghi lại rồi nên hỏng ở đây thì job làm tiếp.
-        if let Err(error) = self.work_for(tenant, id, Some(parcel)).await {
+        if let Err(error) = self.work_for(tenant, id, Some(parcel.clone())).await {
             tracing::warn!(code = error.code(), "an update of a parcel is worked on later");
         }
         Ok(Taken::Done(id))
@@ -244,13 +222,9 @@ impl ShippingService {
         let answer = self.follow_update(tenant, &who, &parcel, &row).await;
         let (state, problem) = match answer {
             // Tin chỉ báo tiền mà số tiền không đọc được thì chưa làm được gì cả.
-            Ok(_) if unreadable(&row) && row.status.is_none() => {
-                (update_state::REFUSED, row.problem.clone())
-            }
-            Ok(Outcome::Late) => {
-                (update_state::LATE, row.problem.clone().filter(|_| unreadable(&row)))
-            }
-            Ok(_) => (update_state::APPLIED, row.problem.clone().filter(|_| unreadable(&row))),
+            Ok(_) if unreadable(&row) && row.status.is_none() => (update_state::REFUSED, None),
+            Ok(Outcome::Late) => (update_state::LATE, None),
+            Ok(_) => (update_state::APPLIED, None),
             // Kiện vừa theo nhánh của nó sang khách khác: tin còn nguyên, lượt sau đưa nó theo.
             Err(error) if row.parcel_id.is_none() && error.code() == parcel_not_found().code() => {
                 return Err(error);
@@ -260,6 +234,8 @@ impl ShippingService {
             }
             Err(error) => return Err(error),
         };
+        // Có một số tiền phải hỏi hãng thì điều đó nói trước: việc bị từ chối đã thấy ở `state`.
+        let problem = if unreadable(&row) { Some(AMOUNT_UNREADABLE.to_owned()) } else { problem };
         self.close_update(tenant, &row, Some(&parcel), state, problem.as_deref()).await
     }
 
@@ -297,12 +273,19 @@ impl ShippingService {
         if days == 0 || row.created_at < Timestamp::now() - Duration::from_days(days) {
             return self.close_update(tenant, &row, None, update_state::REFUSED, Some(why)).await;
         }
-        if why == UNDECIDED && row.problem.is_none() {
+        // Mọi khách đã trả lời, chỉ là chưa ai có mã đó: lý do cũ không còn đúng.
+        let now = (why != UNKNOWN).then_some(why);
+        if row.problem.as_deref() != now {
+            let was = &row.problem;
             let work = move || async move {
                 let transaction = tenant.db().begin_write().await?;
                 let update = transaction.update::<Update>();
-                let update = update.set(Update::PROBLEM, Some(why.to_owned()));
-                let update = update.filter(Update::ID.eq(id)).filter(Update::PROBLEM.is_null());
+                let update = update.set(Update::PROBLEM, now.map(str::to_owned));
+                let update = update.filter(Update::ID.eq(id));
+                let update = update.filter(match was {
+                    Some(was) => Update::PROBLEM.eq(Some(was.clone())),
+                    None => Update::PROBLEM.is_null(),
+                });
                 let waiting = Update::STATE.eq(update_state::WAITING.to_owned());
                 update.filter(waiting).exec().await?;
                 transaction.commit().await
@@ -324,7 +307,7 @@ impl ShippingService {
         let silent = [Status::Waiting, Status::Ready, Status::Cancelled];
         let status = status.filter(|status| row.source == IMPORT || !silent.contains(status));
         let Some(status) = status else {
-            if let Some(collected) = row.collected_minor {
+            if let Some(collected) = collected(row) {
                 self.told_cash(tenant, who, parcel.id, collected, row).await?;
                 return Ok(Outcome::Moved);
             }
@@ -334,7 +317,7 @@ impl ShippingService {
             reason: row.reason.clone(),
             place: row.place.clone(),
             note: row.note.clone(),
-            collected_minor: row.collected_minor,
+            collected_minor: collected(row),
             restock: row.restock,
             strict: row.source == IMPORT,
             told_by: Some(row.id),
@@ -441,6 +424,9 @@ impl ShippingService {
         if let Some(parcel) = filter.parcel_id {
             wanted = wanted.with(Update::PARCEL_ID.eq(Some(parcel)));
         }
+        if filter.problem {
+            wanted = wanted.with(Update::PROBLEM.is_not_null());
+        }
         let read = tenant.db().read_latest();
         let find = read.find::<Update>();
         let find = find.filter(principal.scope(&SHIPPING_READ, Update::ORG_ID, no_owner)?);
@@ -475,12 +461,11 @@ pub(crate) async fn note(
         happened_at: micros(said.at.min(now)),
         reason: reason_of(said),
         place: foreign(said.place.as_deref(), PLACE_MAX),
-        collected_minor: collected(said),
+        collected_minor: amount_of(said),
         restock: None,
         note: None,
         state: update_state::WAITING.to_owned(),
-        problem: (said.collected_minor.is_some() && collected(said).is_none())
-            .then(|| AMOUNT_UNREADABLE.to_owned()),
+        problem: None,
         created_by: None,
         created_by_kind: CARRIER.to_owned(),
         created_at: now,
@@ -493,10 +478,8 @@ pub(crate) async fn note(
     let mut known = known.all().await?;
     known.retain(|known| {
         let homes = ids_of(&known.homes);
-        // Chưa tìm kiện mà dòng đã làm chỉ nói về vài tài khoản của người ký: có thể tin này là của tài khoản còn lại, trùng số. Ghi một dòng chờ để tìm kiện rồi mới biết (`Begun::is`).
-        let all = parcel.is_some()
-            || rank(known) != Rank::Begun
-            || voice.homes.iter().all(|home| homes.contains(home));
+        // Chưa tìm kiện mà dòng đã làm chỉ nói về vài tài khoản của người ký: có thể tin này là của tài khoản còn lại, trùng số. Ghi một dòng chờ để tìm kiện rồi mới biết (`ShippingService::spread`).
+        let all = parcel.is_some() || rank(known) != Rank::Begun || covers(&homes, voice.homes);
         all && meet(&homes, voice.homes) && same(&homes, parcel) && says(known, said)
     });
     let Some(known) = known.into_iter().min_by_key(|known| (rank(known), known.id)) else {
@@ -520,7 +503,6 @@ pub(crate) async fn note(
         // từ lần nhắc này. Từng đưa đi thì phải nhớ: khách đã nhận nó có thể đang không trả lời được, và làm lần nữa ở đây là ghi tiền hai lần.
         let problem = (rank == Rank::Forwarded || known.problem.as_deref() == Some(HANDED_OVER))
             .then(|| HANDED_OVER.to_owned());
-        let problem = problem.or(row.problem);
         update = update
             .set(Update::CREATED_AT, now)
             .set(Update::STATE, update_state::WAITING.to_owned())
@@ -553,13 +535,21 @@ fn rank(row: &Update) -> Rank {
     }
 }
 
+/// Ghi thay cho một số tiền không có thật (âm, quá lớn): cột không nhận số âm, mà dòng phải nhớ là hãng đã nói một số.
+pub(crate) const NOT_AN_AMOUNT: i64 = i64::MAX;
+
+fn amount_of(said: &CarrierUpdate) -> Option<i64> {
+    let known = |sum: i64| if (0..=AMOUNT_MAX).contains(&sum) { sum } else { NOT_AN_AMOUNT };
+    said.collected_minor.map(known)
+}
+
 /// Số tiền hãng báo, nếu là một số có thật.
-fn collected(said: &CarrierUpdate) -> Option<i64> {
-    said.collected_minor.filter(|sum| (0..=AMOUNT_MAX).contains(sum))
+fn collected(row: &Update) -> Option<i64> {
+    row.collected_minor.filter(|sum| (0..=AMOUNT_MAX).contains(sum))
 }
 
 fn unreadable(row: &Update) -> bool {
-    row.problem.as_deref() == Some(AMOUNT_UNREADABLE)
+    row.collected_minor.is_some() && collected(row).is_none()
 }
 
 /// Tin kể chuyện cũ hơn sổ tin (trừ đi vài ngày cho giờ của hãng lệch): nó có thể đã làm rồi mà dòng của nó đã dọn. Dòng dọn sau [`UPDATE_DAYS`] kể từ lúc làm, mà không tin nào được làm trước khi chuyện của nó xảy ra, nên tin mới hơn mốc này thì dòng chắc chắn còn.
@@ -570,7 +560,7 @@ pub(crate) fn forgotten(said: &CarrierUpdate) -> bool {
 /// Dòng `row` nói đúng điều `said` nói. Cùng số mà nói khác thì là một tin khác: của tài khoản khác trùng số, hay hãng sửa lại điều đã báo.
 fn says(row: &Update, said: &CarrierUpdate) -> bool {
     row.status.as_deref() == said.status.map(|status| status.as_str())
-        && row.collected_minor == collected(said)
+        && row.collected_minor == amount_of(said)
 }
 
 /// Mọi dòng cùng hãng, mã tin và mã vận đơn; còn phải xét [`says`] và tài khoản mới là cùng một tin.
@@ -615,8 +605,7 @@ fn said_again(row: &Update) -> CarrierUpdate {
     said.status = row.status.as_deref().and_then(Status::parse);
     said.reason.clone_from(&row.reason);
     said.place.clone_from(&row.place);
-    // Số không đọc được vẫn là số không đọc được khi tin sang khách khác.
-    said.collected_minor = if unreadable(row) { Some(-1) } else { row.collected_minor };
+    said.collected_minor = row.collected_minor;
     said
 }
 

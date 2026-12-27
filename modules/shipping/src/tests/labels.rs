@@ -65,7 +65,7 @@ async fn labels_left(app: &TestApp) -> i64 {
     rows[0].0
 }
 
-/// Mỗi vận đơn một nhãn: huỷ rồi lập kiện mới thì không đưa nhãn của kiện cũ; hai người cùng bấm thì một file.
+/// Mỗi vận đơn một nhãn: huỷ rồi lập kiện mới thì không đưa nhãn của kiện cũ; nhiều người cùng bấm thì ai cũng có nhãn, và lần sau dùng bản đã giữ.
 #[tokio::test]
 async fn cung_bam_mot_luc() {
     TestDatabase::run(async |test| {
@@ -79,7 +79,11 @@ async fn cung_bam_mot_luc() {
         for ask in asks.collect::<Vec<_>>() {
             assert_eq!(ask.await.unwrap(), 200);
         }
-        assert_eq!(labels_left(&store).await, 1);
+        let kept = labels_left(&store).await;
+        assert!((1..=6).contains(&kept), "{kept}");
+        store.carrier().set(Mood::Down);
+        assert_eq!(label(&store, "boss", &parcel, "").await.0, 200, "bản đã giữ");
+        assert_eq!(labels_left(&store).await, kept);
     })
     .await
     .unwrap();

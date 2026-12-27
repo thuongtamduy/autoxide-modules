@@ -205,7 +205,12 @@ impl ShippingService {
                 && chosen(order.shipping_code.as_deref()) != Some(id)
                 && self.carriers.offered_one(tenant, name).await?.is_none()
             {
-                return Err(carrier_unknown());
+                // Đơn đã có kiện: đây là gọi lại lệnh cũ, không phải chọn mới. `create_parcel` trả kiện đó, hay nói là đã có kiện khác.
+                let find = read.find::<Parcel>().filter(Parcel::ORDER_ID.eq(order.id));
+                let find = find.filter(Parcel::STATUS.ne(Status::Cancelled.as_str().to_owned()));
+                if find.count().await? == 0 {
+                    return Err(carrier_unknown());
+                }
             }
             return Ok(Some(service));
         }

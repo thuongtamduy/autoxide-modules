@@ -9,6 +9,7 @@ use super::version_string;
 use crate::entity::{Cash, History, Parcel, ParcelLine, Update};
 use crate::own::Journey;
 use crate::parcels::ParcelView;
+use crate::updates::NOT_AN_AMOUNT;
 
 /// A parcel, without the goods in it. It has no name or address: read the order for those.
 #[derive(Debug, Serialize, Deserialize, Schema)]
@@ -207,6 +208,7 @@ pub(crate) struct ParcelUpdateResponse {
     pub happened_at: Timestamp,
     pub reason: Option<String>,
     pub place: Option<String>,
+    /// `null`: it told no amount, or one that cannot be true (then `problem` is `shipping.update_amount_unreadable`).
     pub collected_minor: Option<i64>,
     /// `waiting`, `applied`, `late` (older than what was known: only added to the journey) or `refused` (see `problem`).
     pub state: String,
@@ -227,7 +229,7 @@ impl From<Update> for ParcelUpdateResponse {
             happened_at: row.happened_at,
             reason: row.reason,
             place: row.place,
-            collected_minor: row.collected_minor,
+            collected_minor: row.collected_minor.filter(|sum| *sum != NOT_AN_AMOUNT),
             state: row.state,
             problem: row.problem,
             received_at: row.created_at,

@@ -70,12 +70,12 @@ async fn in_time<T>(work: impl Future<Output = Result<T, Error>>) -> Result<T, E
 }
 
 impl LabelFiles {
-    /// File nhãn mới nhất đã giữ của vận đơn này, còn hạn.
-    async fn newest(
+    /// Bản đã giữ, còn hạn, của câu trả lời cho lần HỎI hãng gần nhất: câu trả lời của lần hỏi trước có thể về sau.
+    async fn kept(
         &self,
         tenant: &TenantContext,
         parcel: &Parcel,
-    ) -> Result<Option<FileInfo>, Error> {
+    ) -> Result<Option<CarrierLabel>, Error> {
         let Some(attached) = &self.attached else { return Ok(None) };
         let record = RecordKey::new("shipping.parcel", parcel.id)?;
         let page = attached.list(tenant, &record, &PageRequest::first(100, Order::Desc)).await?;
@@ -84,19 +84,11 @@ impl LabelFiles {
             // Job xoá file hết hạn mỗi giờ một lần: quá hạn mà chưa xoá thì cũng coi như không còn.
             file.name.starts_with(&name) && file.created_at > old
         };
-        let newest = page.data.into_iter().filter(ours);
-        Ok(newest.max_by_key(|file| (file.created_at, file.id)))
-    }
-
-    async fn kept(
-        &self,
-        tenant: &TenantContext,
-        parcel: &Parcel,
-    ) -> Result<Option<CarrierLabel>, Error> {
-        let Some(attached) = &self.attached else { return Ok(None) };
-        let Some(newest) = self.newest(tenant, parcel).await? else { return Ok(None) };
+        // Trong tên, lúc hỏi đứng ngay sau phần đầu và luôn đủ 16 chữ số, nên tên lớn nhất là lần hỏi mới nhất.
+        let all = page.data.into_iter().filter(ours);
+        let newest = all.max_by(|one, two| (&one.name, one.id).cmp(&(&two.name, two.id)));
+        let Some(newest) = newest else { return Ok(None) };
         let Some((content_type, _)) = kind_of(&newest.content_type) else { return Ok(None) };
-        let record = RecordKey::new("shipping.parcel", parcel.id)?;
         let opened = attached.open(tenant, &record, newest.id).await?;
         let mut content = Vec::new();
         let mut chunks = opened.content;
@@ -115,19 +107,12 @@ impl LabelFiles {
         asked: Timestamp,
     ) -> Result<(), Error> {
         let record = RecordKey::new("shipping.parcel", parcel.id)?;
-        let name = booking_name(parcel);
         // Băm nội dung; tên làm khoá cho tiện, không phải là bí mật.
+        let name = booking_name(parcel);
         let mut content = hex(&hmac_sha256(name.as_bytes(), &label.content));
         content.truncate(16);
-        let file = format!("{name}-{content}.{ending}");
-        let newest = self.newest(tenant, parcel).await?;
-        // Có bản được giữ sau lúc bắt đầu hỏi thì câu trả lời này tới muộn: có thể là nhãn trước lúc sửa ở trang của hãng.
-        if newest.as_ref().is_some_and(|newest| newest.name == file || newest.created_at >= asked) {
-            return Ok(());
-        }
-        // Khoá gồm bản đang là mới nhất: hai người bấm cùng lúc thì một file, còn hãng quay về nhãn của lần trước nữa thì vẫn là một file mới.
-        let after = newest.map_or(Uuid::nil(), |newest| newest.id).simple();
-        let key = format!("{name}-{content}-{after}");
+        let key = format!("{name}-{:016x}-{content}", asked.as_unix_micros());
+        let file = format!("{key}.{ending}");
         let file = NewFile::new(key, file, label.content_type, label.content.clone());
         let file = file.delete_after(Timestamp::now() + KEEP);
         self.store.store(tenant, Actor::system(), &record, file).await.map(drop)

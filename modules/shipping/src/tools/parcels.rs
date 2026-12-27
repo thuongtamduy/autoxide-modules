@@ -157,6 +157,8 @@ pub(crate) struct ListUpdatesInput {
     /// `waiting`, `applied`, `late` or `refused`.
     state: Option<String>,
     parcel_id: Option<Uuid>,
+    /// `true`: only those with a `problem`, which somebody has to look at.
+    problem: Option<bool>,
     /// Maximum number of items to return, 1 to 200. Defaults to 50.
     #[schema(minimum = 1, maximum = 200)]
     limit: Option<u32>,
@@ -423,7 +425,7 @@ pub(super) fn cash(service: &Arc<ShippingService>) -> Vec<Tool> {
         .idempotent(),
         Tool::new(
             "list_updates",
-            "List what carriers and imported files said, newest first. `state: refused` gives what changed nothing, and why.",
+            "List what carriers and imported files said, newest first. `state: refused` gives what changed nothing, `problem: true` what somebody has to look at, and why.",
             move |tenant: TenantContext, principal: Principal, input: ListUpdatesInput| {
                 let service = updates.clone();
                 async move {
@@ -431,6 +433,7 @@ pub(super) fn cash(service: &Arc<ShippingService>) -> Vec<Tool> {
                         org_id: input.org_id,
                         state: input.state,
                         parcel_id: input.parcel_id,
+                        problem: input.problem,
                     };
                     let (filter, page) =
                         (filter.filter()?, newest_first(input.limit, input.cursor)?);

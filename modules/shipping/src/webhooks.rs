@@ -21,7 +21,7 @@ use crate::entity::{Account, Parcel};
 use crate::jobs::FollowUpdates;
 use crate::service::ShippingService;
 use crate::text::tracking_key;
-use crate::updates::{Begun, EVENT_MAX, Taken, Voice, Wanted, forgotten, note};
+use crate::updates::{Begun, EVENT_MAX, Taken, Voice, Wanted, covers, forgotten, note};
 
 /// Một request nêu nhiều hơn chừng này tin thì không phải là một tin nhắn, mà là một file.
 const UPDATES_MAX: usize = 500;
@@ -30,17 +30,14 @@ const UPDATES_MAX: usize = 500;
 pub(crate) const ASK_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// Khách vừa để hết hạn chờ thì chừng này sau mới hỏi lại: mỗi tin chờ nó một lần thì vài chục tin là hết giờ của cả lượt job.
-const HANGING: std::time::Duration = std::time::Duration::from_secs(60);
+const HANGING: Duration = Duration::from_mins(1);
 
 /// Các khách vừa không trả lời kịp, và lúc đó.
 #[derive(Default)]
-pub(crate) struct Hanging(std::sync::Mutex<HashMap<TenantId, std::time::Instant>>);
+pub(crate) struct Hanging(std::sync::Mutex<HashMap<TenantId, Timestamp>>);
 
 impl Hanging {
-    fn since(
-        &self,
-        change: impl FnOnce(&mut HashMap<TenantId, std::time::Instant>) -> bool,
-    ) -> bool {
+    fn since(&self, change: impl FnOnce(&mut HashMap<TenantId, Timestamp>) -> bool) -> bool {
         // Khoá bị "nhiễm độc" (một luồng panic lúc đang giữ) vẫn dùng được: bảng này sai thì chỉ là hỏi thừa một lần.
         change(&mut self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
@@ -51,13 +48,15 @@ impl Hanging {
         tenant: TenantId,
         ask: impl Future<Output = Result<T, Error>>,
     ) -> Option<T> {
-        if self.since(|all| all.get(&tenant).is_some_and(|at| at.elapsed() < HANGING)) {
+        if self.since(|all| {
+            all.get(&tenant).is_some_and(|at| (*at..*at + HANGING).contains(&Timestamp::now()))
+        }) {
             return None;
         }
         let answer = tokio::time::timeout(ASK_WAIT, ask).await;
         self.since(|all| match answer {
             Ok(_) => all.remove(&tenant).is_some(),
-            Err(_) => all.insert(tenant, std::time::Instant::now()).is_none(),
+            Err(_) => all.insert(tenant, Timestamp::now()).is_none(),
         });
         match answer {
             Ok(Ok(answer)) => Some(answer),
@@ -139,12 +138,6 @@ impl Heard {
     }
 }
 
-/// Kiện mang mã của một tin.
-enum Sought {
-    Found(TenantContext, Box<Parcel>),
-    Missing(Heard),
-}
-
 impl ShippingService {
     // `'t`: kết quả mượn `token`, không mượn `self`, nên chỗ gọi phải giữ token.
     fn trail<'t>(&self, token: &'t str) -> Result<LinkTenants<'t>, Error> {
@@ -153,8 +146,11 @@ impl ShippingService {
 
     /// Đưa tin `said` tới kiện của nó, ở bất cứ khách nào đang giữ kiện đặt bằng tài khoản của `voice.homes`. Tin đã có khách bắt tay làm thì thôi.
     ///
-    /// Một khách không trả lời (tạm nghỉ, hỏng) có thể đang giữ chính mã đó, hay đã làm chính tin này. Vì vậy khi chưa hỏi được mọi khách thì chỉ kiện có mã DO HÃNG TRẢ mới được nghe tin: mã đó chắc chắn là của
-    /// nó. Kiện có mã người gõ thì tin phải chờ, không thì gõ nhầm là ghi tiền của kiện khác vào đơn này. Tin từng đưa sang khách khác (`handed`) thì mã nào cũng phải chờ: khách im lặng có thể đã ghi tiền của nó rồi.
+    /// Một tin là tiền của ĐÚNG MỘT đơn, nên chỉ làm khi chắc nó của kiện nào; chưa chắc thì chờ ([`Spread::Waits`]), và người xem thấy nó đang chờ. Hai thứ làm cho không chắc:
+    ///
+    /// - **Có khách không trả lời** (tạm nghỉ, hỏng): họ có thể đang giữ chính mã đó, hay đã làm chính tin này. Khi đó chỉ kiện có mã DO HÃNG TRẢ mới được nghe tin. Mã người gõ có thể gõ nhầm; tin từng đưa sang khách
+    ///   khác (`handed`) hay kể chuyện trước lúc hãng nhận kiện (mã được cấp lại) thì có thể khách im lặng đã ghi tiền của nó rồi.
+    /// - **Chữ ký nói thay cho nhiều tài khoản** (sau khi gộp khách): hai tài khoản có thể trùng số ở hãng, mà tin không nói nó của tài khoản nào. Khi đó phải nghe đủ mọi khách, và mọi kiện mang mã này phải thuộc CÙNG một tài khoản.
     pub(crate) async fn spread(
         &self,
         voice: Voice<'_>,
@@ -168,50 +164,59 @@ impl ShippingService {
                 tracing::warn!(code = error.code(), "an update of a parcel is worked on later");
             }
         }
+        // Lần đó đã nói được về mọi tài khoản mà lần này nói được: chính là nó, hãng gửi lại.
+        if let Some(begun) = told.begun.iter().find(|begun| covers(&begun.homes, voice.homes)) {
+            return Ok(Spread::Done(begun.row));
+        }
+        let several = voice.homes.len() > 1;
+        let mut found: Vec<(TenantContext, Parcel)> = Vec::new();
         for wanted in Wanted::ALL {
-            let sure = told.heard.enough(handed);
-            if !sure && (wanted != Wanted::Given || (handed && told.begun.is_empty())) {
+            // Mã do hãng trả thắng mã người gõ, trong một tài khoản. Nhiều tài khoản thì phải biết cả hai loại; kiện đã huỷ thì chỉ hỏi khi không còn ai khác.
+            if !found.is_empty() && (!several || wanted == Wanted::Gone) {
+                break;
+            }
+            let guess = wanted != Wanted::Given;
+            if !told.heard.enough(handed) && (several || handed || guess) {
                 return Ok(Spread::Waits);
             }
-            match self.seek(voice, wanted, said, &mut told.silent).await? {
-                // Chưa hỏi đủ thì tin từng đưa đi, hay tin kể chuyện trước cả lúc kiện này được lập (mã được hãng cấp lại), có thể là tin mà khách im lặng kia đã làm.
-                Sought::Found(_, parcel)
-                    if !sure
-                        && (handed || said.at + CLOCKS_DIFFER < parcel.created_at)
-                        && !told.begun.iter().any(|one| one.is(Some(&parcel))) =>
-                {
-                    return Ok(Spread::Waits);
-                }
-                Sought::Found(_, parcel)
-                    if forgotten(said) && !told.begun.iter().any(|one| one.is(Some(&parcel))) =>
-                {
-                    return Ok(Spread::Old);
-                }
-                Sought::Found(tenant, parcel) => {
-                    return Ok(
-                        match self.receive(&tenant, voice, said, *parcel, &told.begun).await {
-                            Ok(Taken::Done(row)) => Spread::Done(row),
-                            Ok(Taken::Held) => Spread::Waits,
-                            // Đọc được mà không ghi được: tin chờ ở khách nắm tài khoản.
-                            Err(error) => {
-                                let code = error.code();
-                                tracing::warn!(
-                                    code,
-                                    "a tenant could not take an update of its parcel"
-                                );
-                                Spread::Waits
-                            }
-                        },
-                    );
-                }
-                Sought::Missing(heard) => told.heard = told.heard.and(heard),
-            }
-            // Không hãng nào trả mã đó cho tài khoản khác: tin đã làm thì là chính nó.
-            if let Some(begun) = told.begun.first() {
-                return Ok(Spread::Done(begun.row));
-            }
+            let heard = self.seek(voice, wanted, said, &mut told.silent, &mut found).await?;
+            told.heard = told.heard.and(heard);
         }
-        Ok(if told.heard.enough(handed) { Spread::Nowhere } else { Spread::Waits })
+        let sure = told.heard.enough(handed);
+        if !sure && (several || handed || found.is_empty()) {
+            return Ok(Spread::Waits);
+        }
+        if let Some(begun) = told.begun.first() {
+            // Tin này đã làm cho một tài khoản. Không kiện nào của tài khoản khác mang mã đó thì chính là nó; có thì có thể là tin giống hệt của tài khoản kia, và máy không biết được.
+            let ours = |account: Option<Uuid>| {
+                account.is_some_and(|one| told.begun.iter().any(|begun| begun.homes.contains(&one)))
+            };
+            return Ok(match found.iter().all(|(_, parcel)| ours(parcel.booked_in)) {
+                true => Spread::Done(begun.row),
+                false => Spread::Waits,
+            });
+        }
+        let Some((tenant, parcel)) = found.first() else { return Ok(Spread::Nowhere) };
+        if found.iter().any(|(_, other)| other.booked_in != parcel.booked_in) {
+            return Ok(Spread::Waits);
+        }
+        let known = parcel.asked_at.filter(|_| parcel.code_given).unwrap_or(parcel.created_at);
+        if !sure && said.at + CLOCKS_DIFFER < known {
+            return Ok(Spread::Waits);
+        }
+        if forgotten(said) {
+            return Ok(Spread::Old);
+        }
+        Ok(match self.record(tenant, voice, said, parcel).await {
+            Ok(Taken::Done(row)) => Spread::Done(row),
+            Ok(Taken::Held) => Spread::Waits,
+            // Đọc được mà không ghi được: tin chờ ở khách nắm tài khoản.
+            Err(error) => {
+                let code = error.code();
+                tracing::warn!(code, "a tenant could not take an update of its parcel");
+                Spread::Waits
+            }
+        })
     }
 
     /// Hỏi mọi khách có thể đang giữ kiện của `voice.homes` xem họ đã bắt tay làm tin này chưa. Mỗi khách có hạn chờ riêng: khách này đứng thì vẫn hỏi khách sau, và câu trả lời nói rõ là chưa đủ.
@@ -279,14 +284,15 @@ impl ShippingService {
         Ok(Heard { every: false, recent: recent && link.ensure_complete().is_ok() })
     }
 
-    /// Tìm kiện ở mức `wanted`, theo dấu tách / gộp của từng tài khoản. Khách trong `silent` thì không hỏi nữa.
+    /// Thêm vào `found` mọi kiện ở mức `wanted`, theo dấu tách / gộp của từng tài khoản. Khách trong `silent` thì không hỏi nữa. Một tài khoản thì hãng không trả cùng mã cho hai kiện đang đi, nên gặp mã hãng trả là dừng.
     async fn seek(
         &self,
         voice: Voice<'_>,
         wanted: Wanted,
         said: &CarrierUpdate,
         silent: &mut Vec<TenantId>,
-    ) -> Result<Sought, Error> {
+        found: &mut Vec<(TenantContext, Parcel)>,
+    ) -> Result<Heard, Error> {
         let key = &tracking_key(&said.tracking_code);
         let mut asked: Vec<TenantId> = Vec::new();
         let mut heard = Heard::ALL;
@@ -301,10 +307,14 @@ impl ShippingService {
                 if silent.contains(&tenant.id()) {
                     continue;
                 }
-                let find = self.parcel_booked(&tenant, voice.carrier, voice.homes, key, wanted);
+                let find = self.parcels_booked(&tenant, voice.carrier, voice.homes, key, wanted);
                 match self.hanging.ask(tenant.id(), find).await {
-                    Some(Some(parcel)) => return Ok(Sought::Found(tenant, Box::new(parcel))),
-                    Some(None) => {}
+                    Some(parcels) => {
+                        found.extend(parcels.into_iter().map(|parcel| (tenant.clone(), parcel)));
+                        if voice.homes.len() == 1 && !found.is_empty() {
+                            return Ok(heard);
+                        }
+                    }
                     // Khách này hỏng thì cũng như đang tạm nghỉ: vẫn hỏi các khách khác.
                     None => silent.push(tenant.id()),
                 }
@@ -317,7 +327,7 @@ impl ShippingService {
             };
             heard = heard.and(self.heard(&token, served, silent).await?);
         }
-        Ok(Sought::Missing(heard))
+        Ok(heard)
     }
 
     /// Mã `key` hãng đã trả cho một kiện nay ở khách khác, đặt bằng tài khoản khách này đang nắm. Người đang gõ nó vào một kiện ở đây là gõ nhầm. Khách kia tạm nghỉ hay đang hỏng thì không biết được, và
@@ -365,7 +375,7 @@ impl ShippingService {
                 continue;
             }
             let given = Wanted::Given;
-            if self.parcel_booked(&other, carrier, &[home], key, given).await?.is_some() {
+            if !self.parcels_booked(&other, carrier, &[home], key, given).await?.is_empty() {
                 return Ok(true);
             }
         }
