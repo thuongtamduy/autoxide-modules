@@ -147,6 +147,7 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
     `postgres-catalog` ghi); trước là một cache 2,3 GB.
   - **Chia lại 24/12/2026:** `catalog` lớn nhất (26 phút test trên Postgres) mà chưa được xếp nên chạy ở cả hai nửa; nay `postgres-catalog` là
     `catalog`, `postgres-rest` là phần còn lại. Tạo module mới thì xếp nó vào một nửa trong cùng nhánh.
+  - **Chia lại 27/12/2026:** `shipping` (33 phút test trên Postgres) sang `postgres-catalog`, vì `postgres-rest` đã 89 phút trên hạn 100 khi không có cache của core mới; mỗi nửa nay khoảng một giờ.
   - **CI dựng thư viện với `opt-level = 1`**; máy của phiên chỉ khi có gói dựng sẵn (dưới), không thì giữ 0. Đo trên máy 4 nhân, 38 test của `catalog`: SQLite 39 → 19 giây, Postgres
     75 → 39 giây; đổi lại lần dựng đầu khoảng 18 → 27 phút và mỗi lần sửa dựng lại 19 → 24 giây. Chỉ tối ưu thư viện ngoài core: 23 và 46 giây. Chỉ tối ưu
     khoảng mười thư viện JSON hay dùng: không nhanh hơn (37 và 76 giây).
