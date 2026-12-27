@@ -63,7 +63,7 @@ async fn don_cu_tra_roi_huy() {
             let a = club.buys(ada, 1_000_000).await;
             let x = club.places(ada, &[goods(1_000_000)], 100).await.unwrap();
             leave(&club, ada).await;
-            club.clock().advance(Duration::from_mins(5).try_into().unwrap());
+            club.clock().advance(Duration::from_mins(5));
             club.enrol(ada).await;
             club.buys(ada, 1_000_000).await;
             assert_eq!(club.points(ada).await, 100);
