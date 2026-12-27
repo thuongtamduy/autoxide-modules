@@ -1,7 +1,7 @@
 //! Phí giao lúc đặt hàng: cài `orders::api::ShippingRates`, và phép thử của nhân viên trả thêm vì sao một cách giao không dùng được.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use autoxide_kernel::currency::Currency;
@@ -298,14 +298,21 @@ pub(crate) fn chosen(code: Option<&str>) -> Option<Uuid> {
     Uuid::parse_str(code?.strip_prefix(CODE)?).ok()
 }
 
-/// Phần cắm vào `orders`.
-pub(crate) struct Fees(pub(crate) Arc<ShippingService>);
+/// Phần cắm vào `orders`. Giữ bằng `Weak`: service giữ `Orders`, `Orders` giữ phần này, nên giữ bằng `Arc` là một vòng không bao giờ được giải phóng (mỗi lần dựng app trong test rò cả app).
+pub(crate) struct Fees(pub(crate) Weak<ShippingService>);
+
+impl Fees {
+    /// Module còn chạy thì service luôn còn: route, job giữ nó.
+    fn service(&self) -> Result<Arc<ShippingService>, Error> {
+        self.0.upgrade().ok_or_else(|| Error::internal("the module `shipping` has stopped"))
+    }
+}
 
 #[autoxide_kernel::async_trait]
 impl ShippingRates for Fees {
     /// Nơi bán chưa có cách giao nào, kể cả cách đang tắt, thì `orders` dùng bảng phí của nó. Đã có mà tắt hết thì là không giao, không phải là quay về bảng cũ.
     async fn ready(&self, tenant: &TenantContext, org_id: OrgId) -> Result<bool, Error> {
-        if !self.0.serves(tenant).await? {
+        if !self.service()?.serves(tenant).await? {
             return Ok(false);
         }
         let read = tenant.db().read_latest();
@@ -326,7 +333,7 @@ impl ShippingRates for Fees {
             goods: query.goods,
             goods_minor: query.goods_minor,
         };
-        let quoted = self.0.quote(tenant, ask).await?;
+        let quoted = self.service()?.quote(tenant, ask).await?;
         let rates = quoted.offers.into_iter().filter_map(|offer| {
             let priced = offer.result.ok()?;
             let (id, name) = (code_of(offer.service.id), offer.service.name);

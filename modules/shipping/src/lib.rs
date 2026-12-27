@@ -120,7 +120,7 @@ impl Module for ShippingModule {
             carriers: carriers::Carriers::default(),
             plans: context.kernel()?,
         });
-        orders.plug_shipping(Arc::new(rates::Fees(service.clone())))?;
+        orders.plug_shipping(Arc::new(rates::Fees(Arc::downgrade(&service))))?;
         let reconcile = Arc::new(Reconcile(service.clone()));
         context.job(JobRegistration::new(jobs::RECONCILE, reconcile.clone()))?;
         context.job(JobRegistration::new(jobs::START_DAY, Arc::new(StartDay(service.clone()))))?;

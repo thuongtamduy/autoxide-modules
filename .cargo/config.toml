@@ -11,3 +11,7 @@ AWS_LC_SYS_USE_SYSTEM = "0"
 # bản debug đi qua khoảng 20 lớp middleware của core, tốn quá 2 MiB mặc định nên test dài tràn stack ("has overflowed
 # its stack"). Chép từ `.cargo/config.toml` của core; chương trình chạy thật tự đặt cùng cỡ này cho runtime của nó.
 RUST_MIN_STACK = "8388608"
+# glibc giữ riêng một vùng nhớ cho mỗi luồng (tới 8 vùng mỗi nhân) và gần như không trả lại phần đã dùng xong. Mỗi test là một luồng dựng cả
+# server, nên bộ test vài trăm bài của một module từng lên hơn 13 GB và bị hệ điều hành giết trên máy 16 GB. Ít vùng hơn thì tốn ít bộ nhớ
+# hơn nhưng chậm hơn một chút. Chỉ có tác dụng khi chạy bằng cargo.
+MALLOC_ARENA_MAX = "8"
