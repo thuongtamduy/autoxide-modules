@@ -68,7 +68,7 @@ jobs:
     name: check (${{ matrix.part }})
     runs-on: ubuntu-24.04
     # Lần chạy đầu sau khi nâng core dựng lại mọi thư viện có tối ưu, không có cache: lâu gấp vài lần bình thường.
-    timeout-minutes: 100
+    timeout-minutes: 130
     strategy:
       # Một phần đỏ thì huỷ các phần còn lại, khỏi tốn phút.
       fail-fast: true
