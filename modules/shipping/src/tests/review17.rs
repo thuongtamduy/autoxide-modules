@@ -856,7 +856,7 @@ async fn kien_huy_nhanh_mo() {
     TestDatabase::run(async |test| kien_huy_nhan_thay(test, "").await).await.unwrap();
 }
 
-/// `north` đọc được mà KHÔNG ghi được (sổ tin hỏng, đĩa đầy, bản sao chỉ đọc). Một tin nhắn mang hai tin: của `north` và của `south`.
+/// Sổ tin của `north` hỏng, bảng kiện thì đọc được. Một tin nhắn mang hai tin, mã đều do người gõ: của `north` và của `south`. Không biết `north` đã làm tin nào chưa nên cả hai chờ, không tin nào mất, và làm khi `north` trả lời được.
 async fn nhanh_khong_ghi_duoc(test: &TestDatabase, broken: bool, south_first: bool) {
     let (app, acme, tree) = acme(test).await;
     let a = shop(&app, tree.a.as_uuid(), "A").await;
@@ -886,8 +886,17 @@ async fn nhanh_khong_ghi_duoc(test: &TestDatabase, broken: bool, south_first: bo
         codes.push(send(&app, &hook, acme.id(), &said).await.0.as_u16());
         pass(&app, Duration::from_mins(20)).await;
     }
-    let got = (text(&see(&app, "south", &one).await["status"]), paid(&app, "south", &order).await);
-    assert_eq!(got, ("delivered".to_owned(), 125_000), "{codes:?} {:?}", rows(&acme).await);
+    let south = async || {
+        let status = text(&see(&app, "south", &one).await["status"]);
+        (status, paid(&app, "south", &order).await)
+    };
+    if broken {
+        assert_eq!(south().await, ("waiting".to_owned(), 0), "{codes:?} {:?}", rows(&acme).await);
+        rename(&north, "gone", "shipping_update").await;
+        pass(&app, Duration::from_mins(20)).await;
+    }
+    let done = ("delivered".to_owned(), 125_000);
+    assert_eq!(south().await, done, "{codes:?} {:?}", rows(&acme).await);
 }
 
 #[tokio::test]
@@ -900,7 +909,7 @@ async fn nhanh_ghi_duoc() {
     TestDatabase::run(async |test| nhanh_khong_ghi_duoc(test, false, true).await).await.unwrap();
 }
 
-/// `count` nhánh nằm chung một database đang đứng. Tin về kiện mã gõ của khách cũ. Chỉ PostgreSQL.
+/// `count` nhánh nằm chung một database đang đứng. Tin về kiện mã gõ của khách cũ: hãng được trả lời ngay, tin chờ, rồi làm khi database đó chạy lại. Chỉ PostgreSQL.
 async fn nhieu_nhanh_dung(test: &TestDatabase, count: usize) {
     if test.backend() == autoxide_kernel::config::DatabaseBackend::Sqlite {
         return;
@@ -933,7 +942,9 @@ async fn nhieu_nhanh_dung(test: &TestDatabase, count: usize) {
     let took = start.elapsed();
     drop(write);
     let got = paid(&app, "boss", &order).await;
-    assert!(got == 125_000 && took.as_secs() < 30, "{got}, chờ {took:?}, {answer:?}");
+    assert!(got == 0 && took.as_secs() < 30, "{got}, chờ {took:?}, {answer:?}");
+    pass(&app, Duration::from_mins(20)).await;
+    assert_eq!(paid(&app, "boss", &order).await, 125_000);
 }
 
 #[tokio::test]

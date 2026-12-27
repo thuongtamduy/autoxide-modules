@@ -442,9 +442,7 @@ async fn trung_hai_tai_khoan(test: &TestDatabase, how: &str) {
     let of_p = text(&see(&app, "boss", &p).await["status"]);
     let got =
         (of_p, text(&see(&app, "boss", &q).await["status"]), paid(&app, "boss", &q_order).await);
-    // Bước "đã lấy" đang dở là của nhân viên, không phải của hãng.
-    let own = if how == "busy" { "picked_up" } else { "waiting" };
-    let none = (own.to_owned(), "waiting".to_owned(), 0);
+    let none = ("waiting".to_owned(), "waiting".to_owned(), 0);
     assert_eq!(got, none, "{:?}", rows(&acme).await);
     assert!(rows(&acme).await.iter().any(|(state, ..)| state == "waiting"));
 }

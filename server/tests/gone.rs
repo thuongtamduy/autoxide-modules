@@ -24,11 +24,12 @@ async fn app(test: &TestDatabase, apart: bool) -> TestApp {
     TestApp::builder(test)
         .setting("AUTOXIDE_MAIL_FILE_DIR", &mails.display().to_string())
         .setting("AUTOXIDE_HTTP_PUBLIC_URL", "https://api.example.com")
+        // Chỉ dùng trong test.
+        .setting("AUTOXIDE_SECRET_KEY", "khoa-chi-dung-trong-test-0123456789-abcdef")
         .setting("APP_CATALOG_LAW_PACK", "none")
         .tenant("parent")
         .child_tenant("child", "parent", apart)
         .principal_in("parent", "owner", Principal::with_all_permissions(Uuid::from_u128(0xd90)))
-        .publish_users()
         .module(autoxide_mail::module())
         .module(autoxide_auth::module())
         .module(autoxide_privacy::module())
@@ -98,7 +99,7 @@ async fn works(app: &TestApp, who: &str, org: Uuid) {
         .await;
     let service = json!({"org_id": org, "service": {"name": format!("Giao {who}"), "kind": "own"}});
     let service = id(&call(app, who, "POST", "/shipping/services", service).await);
-    let fees = json!({"rates": [{"fee_minor": 30_000}]});
+    let fees = json!({"rates": [{"fee_minor": 30_000, "min_days": 1, "max_days": 3}]});
     call(app, who, "POST", &format!("/shipping/services/{service}/tariffs"), fees).await;
     let order = json!({"key": who, "org_id": org, "name": "Ada Example", "phone": "0912345678",
         "address": {"province_code": "01", "commune_code": "00004", "line": "1"}, "lines": [{"variant_id": variant, "quantity": 1}],
@@ -120,7 +121,11 @@ async fn traces(
     let mut found = Vec::new();
     for (table, columns) in schema {
         for column in columns {
-            let sql = format!("SELECT count(*) AS total FROM {table} WHERE {column} = :user");
+            // `engage` giữ ID vài ngày trong một dấu "đã quên", để bình luận đang gửi dở lúc xoá không sống lại.
+            let marked = table == "engage_comment_account";
+            let unless = if marked { " AND forgotten_at IS NULL" } else { "" };
+            let sql =
+                format!("SELECT count(*) AS total FROM {table} WHERE {column} = :user{unless}");
             let rows = everyone.read_latest().sql(&sql).bind("user", user).all().await;
             let rows: Vec<(i64,)> = rows.unwrap();
             if rows[0].0 > 0 {

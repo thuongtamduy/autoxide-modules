@@ -8,7 +8,9 @@ use std::sync::{Arc, Weak};
 
 use autoxide_address::api::AdministrativeUnits;
 use autoxide_address::api::testing::FakeAdministrativeUnits;
-use autoxide_testkit::{TestApp, TestDatabase};
+use autoxide_kernel::access::AccountVerification;
+use autoxide_kernel::mail::Mailer;
+use autoxide_testkit::{FakeAccountVerification, FakeMailer, TestApp, TestDatabase};
 
 /// Tay cầm yếu tới phần một module công bố: tên của nó, và nó còn sống không.
 type Watched = (&'static str, Box<dyn Fn() -> bool>);
@@ -23,6 +25,10 @@ async fn bo_app_thi_khong_module_nao_con_song() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .setting("AUTOXIDE_HTTP_PUBLIC_URL", "https://api.example.com")
+            // Chỉ dùng trong test.
+            .setting("AUTOXIDE_SECRET_KEY", "khoa-chi-dung-trong-test-0123456789-abcdef")
+            .provide::<dyn Mailer>(Arc::new(FakeMailer::new()))
+            .provide::<dyn AccountVerification>(Arc::new(FakeAccountVerification::default()))
             .user("ada", 0xada, &["content.read"])
             .module(autoxide_files::module())
             .module(content::module())

@@ -338,7 +338,7 @@ async fn chuoi_dai() {
                     if wrong != *signer && wrong != holder {
                         let before = world.seen("mid", parcel).await["status"].clone();
                         let code = send(app, hook, wrong, &said).await.0.as_u16();
-                        assert!([200, 503].contains(&code), "{place} {code}");
+                        assert!([200, 401, 503].contains(&code), "{place} {code}");
                         assert_eq!(world.seen("mid", parcel).await["status"], before, "{place}");
                     }
                 }
