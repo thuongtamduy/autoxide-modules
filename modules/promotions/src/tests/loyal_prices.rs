@@ -161,3 +161,37 @@ async fn qua_theo_gia_moi_nguoi() {
         .unwrap();
     }
 }
+
+/// Món tặng là món rẻ nhất theo đúng thước của hạn mức. Giá hạng làm chảo rẻ hơn cốc, nhưng quà vẫn là cốc: chọn chảo thì vượt hạn mức, và người ở hạng lại trả nhiều hơn người thường.
+#[tokio::test]
+async fn chon_qua_theo_gia_moi_nguoi() {
+    for (public, tier) in [(61_000, 58_000), (100_000, 50_000)] {
+        TestDatabase::run(async |test| {
+            let (store, list, lan, minh) = shop(test).await;
+            let (pan, cup) = (store.goods("CHAO", public).await, store.goods("COC", 60_000).await);
+            store.clock().advance(Duration::from_mins(5));
+            let items = json!([{"variant_id": pan, "amount_minor": tier}]);
+            sets(&store, json!({"price_list_id": list, "tax_included": true, "items": items}))
+                .await;
+            store.clock().advance(Duration::from_mins(5));
+            drain(&store).await;
+            let benefit =
+                json!({"kind": "buy_get", "percent": null, "buy_quantity": 2, "get_quantity": 1});
+            store
+                .runs(
+                    json!({"title": "Mua 2 tặng 1", "with_price_lists": true, "benefit": benefit}),
+                )
+                .await;
+            for (who, me, price) in [("lan", &lan, tier), ("minh", &minh, public)] {
+                let tried = store.tries(&[(&pan, 1), (&cup, 2)], json!({"customer_id": me})).await;
+                let order = store.buys(who, &[(&pan, 1), (&cup, 2)], json!({})).await;
+                let amounts = store.seen(&order).await["amounts"].clone();
+                let found = (minor(&amounts, "goods_minor"), minor(&amounts, "discount_minor"));
+                assert_eq!(found, (price + 120_000, 60_000), "{who}");
+                assert_eq!(minor(&tried, "discount_minor"), 60_000, "{who}");
+            }
+        })
+        .await
+        .unwrap();
+    }
+}

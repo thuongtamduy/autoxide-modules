@@ -49,6 +49,13 @@ pub(crate) struct Item {
     pub promotable: bool,
 }
 
+impl Item {
+    /// Giá trị của cả dòng khi đem tặng: giá mọi người đang trả ([`Self::market`]).
+    pub(crate) fn gift_value(&self) -> i64 {
+        self.market.map_or(self.amount, |everyone| everyone.max(self.amount))
+    }
+}
+
 /// Giỏ hàng, dòng xếp theo ID biến thể.
 #[derive(Debug, Clone)]
 pub(crate) struct Basket {

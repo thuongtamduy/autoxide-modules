@@ -136,7 +136,7 @@ fn units_at(units: &Units, at: usize) -> i64 {
     units.iter().find(|one| one.0 == at).map_or(0, |one| one.1)
 }
 
-/// Mua X tặng Y. Món được giảm là món RẺ nhất theo giá bán (trước các khoản giảm ở đây, cũng là giá trị quà theo luật), lấy TRƯỚC; hàng phải mua là những món đắt nhất trong số còn lại, nên không món nào vừa là hàng mua vừa là quà của chính nó.
+/// Mua X tặng Y. Món được giảm là món RẺ nhất theo giá bán trước các khoản giảm ở đây, lấy TRƯỚC (món tặng hẳn thì theo giá trị quà của luật, [`Item::gift_value`]: chọn theo thước khác với hạn mức thì chọn phải món không tặng được); hàng phải mua là những món đắt nhất trong số còn lại, nên không món nào vừa là hàng mua vừa là quà của chính nó.
 fn buy_get(
     basket: &Basket,
     rule: &Rule,
@@ -183,7 +183,10 @@ fn buy_get(
             cheapest.push(at);
         }
     }
-    let listed = |at: usize| (basket.items[at].amount, basket.items[at].quantity);
+    let listed = |at: usize| {
+        let item = &basket.items[at];
+        (if gift { item.gift_value() } else { item.amount }, item.quantity)
+    };
     cheapest.sort_by(|a, b| {
         // Cùng giá bán thì lấy món còn nguyên giá.
         let now = unit_price((state.price[*b], paid(*b)), (state.price[*a], paid(*a)));
@@ -254,8 +257,7 @@ fn free_goods(
     let mut market = 0;
     for (at, units) in &reduced {
         let item = &basket.items[*at];
-        let price = item.market.map_or(item.amount, |everyone| everyone.max(item.amount));
-        let own = part(currency, price, (*units, item.quantity), RoundingMode::HalfUp)?;
+        let own = part(currency, item.gift_value(), (*units, item.quantity), RoundingMode::HalfUp)?;
         market = add(currency, [market, own])?;
     }
     let mut weights = vec![0; state.price.len()];
