@@ -480,5 +480,7 @@ fn vietnam_day() -> String {
     (Timestamp::now() + Duration::from_hours(7)).date_utc().format("%Y-%m-%d").to_string()
 }
 
+#[path = "points_apart.rs"]
+mod apart;
 #[path = "points_moving.rs"]
 mod moving;
