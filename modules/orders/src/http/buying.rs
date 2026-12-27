@@ -159,7 +159,8 @@ pub(crate) struct CheckOutRequest {
     /// An email address or a phone number is needed. The confirmation goes to the email address.
     email: Option<String>,
     phone: Option<String>,
-    /// Needed when something has to be delivered.
+    /// Needed when something has to be delivered, and when `address_required` of the quote is `true`: then, for goods the buyer fetches, it is
+    /// where the buyer lives.
     #[schema(inline)]
     address: Option<DeliverToRequest>,
     /// `code` of one of the `shipping_methods` of the quote; needed when there are goods.
@@ -310,6 +311,9 @@ pub(crate) struct QuoteResponse {
     total_minor: i64,
     /// The buyer has to confirm to be at least this old (`confirm_age`). Goods the law or the shop bars from cash (alcohol) take cash out of the `payment_methods`.
     min_age: Option<i32>,
+    /// `true`: the buyer gives their own address (`address`) even when they fetch the goods: the law asks for it, as for alcohol bought
+    /// online.
+    address_required: bool,
     /// Terms to show before the buyer orders. Within how many hours the shop accepts an order that is paid on delivery; after that it cancels itself.
     answer_hours: i32,
     /// Within how many hours an order has to be paid when it is not paid on delivery; after that it cancels itself.
@@ -367,6 +371,7 @@ impl QuoteResponse {
             payment_methods: quote.payment_methods,
             bank_instructions: quote.shop.bank_instructions.filter(|_| transfer),
             min_age: quote.min_age,
+            address_required: quote.asks_address,
             answer_hours: quote.shop.answer_hours,
             payment_hours: quote.shop.payment_hours,
             return_days: quote.shop.return_days,

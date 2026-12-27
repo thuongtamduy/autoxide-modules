@@ -308,8 +308,10 @@ impl OrderService {
                         "This order is not delivered to an address.",
                     ));
                 }
-                // Phí giao đã tính cho tỉnh cũ: sang tỉnh khác thì đặt đơn mới.
-                if before.province_code.as_deref() != Some(to.province_code.as_str()) {
+                // Phí giao đã tính cho tỉnh cũ: sang tỉnh khác thì đặt đơn mới. Địa chỉ người mua khai khi tự đến nhận thì không có phí nào.
+                if !before.pickup
+                    && before.province_code.as_deref() != Some(to.province_code.as_str())
+                {
                     return Err(Error::conflict(
                         "orders.other_province",
                         "The delivery fee was worked out for another province: cancel this order and place a new one.",
@@ -317,6 +319,7 @@ impl OrderService {
                 }
                 after.recipient_name = Some(to.name.clone());
                 after.recipient_phone.clone_from(&to.phone);
+                after.province_code = Some(to.province_code.clone());
                 after.province_name = Some(to.province_name.clone());
                 after.commune_code = Some(to.commune_code.clone());
                 after.commune_name = Some(to.commune_name.clone());

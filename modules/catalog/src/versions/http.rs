@@ -76,6 +76,10 @@ pub(crate) struct VersionLabelResponse {
     /// Sentences shown word for word, such as warnings, by language.
     statements: Vec<Names>,
     min_age: Option<i32>,
+    /// Visitors stated their name and age before they saw it.
+    age_declaration: bool,
+    /// An order placed online could not be paid in cash.
+    no_cash: bool,
     max_per_order: Option<i64>,
     /// Code of the reason the law frees the goods from labels.
     exemption: Option<String>,
@@ -102,6 +106,8 @@ impl From<VersionFull> for ProductVersionResponse {
             lines,
             statements,
             min_age,
+            age_declaration,
+            no_cash,
             max_per_order,
             exemption,
             documents,
@@ -122,6 +128,8 @@ impl From<VersionFull> for ProductVersionResponse {
                 lines,
                 statements,
                 min_age,
+                age_declaration,
+                no_cash,
                 max_per_order,
                 exemption,
                 documents: documents.collect(),

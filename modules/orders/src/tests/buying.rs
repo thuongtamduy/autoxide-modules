@@ -240,6 +240,75 @@ async fn khach_bi_chan_va_tuoi() {
     .unwrap();
 }
 
+/// Rượu, bia bán trên mạng: người tự đến nhận vẫn khai nơi ở, tiền mặt không ghi được kể cả nhân viên; bán tại cửa hàng thì được.
+#[tokio::test]
+async fn ruou_bia_tu_den_nhan() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let (beer, pan) = (store.goods("BIA", 108_000, 99).await, store.goods("CHAO", 108_000, 99).await);
+        // Đơn đặt TRƯỚC khi có quy tắc: vẫn nhận tiền mặt như lúc đặt.
+        let (before, _) = store.guest_buys(&[(&beer, 1)], json!({"payment_method": "bank_transfer"})).await;
+        let all = ok(&store, "boss", "GET", "/catalog/products", None).await;
+        let of = all.as_array().unwrap().iter().find(|one| one.to_string().contains("Hàng BIA"));
+        let shelf = json!({"translations": [{"locale": "vi", "name": "Bia"}]});
+        let shelf = id(&ok(&store, "boss", "POST", "/catalog/categories", Some(shelf)).await);
+        let product = format!("/catalog/products/{}", id(of.unwrap()));
+        ok(&store, "boss", "PATCH", &product, Some(json!({"category_ids": [shelf]}))).await;
+        for kind in ["age_declaration", "no_cash"] {
+            let rule = json!({"kind": kind, "reason": "Rượu, bia", "category_id": shelf, "effective_from": "2020-01-01"});
+            ok(&store, "boss", "POST", "/catalog/rules", Some(rule)).await;
+        }
+        drain(&store).await;
+        let pickup = json!({"shipping_method": store.pickup, "payment_method": "bank_transfer"});
+
+        let cart = store.guest_cart(&[(&beer, 1), (&pan, 1)]).await;
+        let quote = json!({"cart_key": cart, "shipping_method": store.pickup});
+        let quote = ok(&store, "", "POST", "/orders/checkout/quote", Some(quote)).await;
+        assert_eq!((&quote["address_required"], &quote["payment_methods"]), (&json!(true), &json!(["bank_transfer"])));
+        let mut order = store.order("k", 216_000);
+        merge(&mut order, pickup.clone());
+        merge(&mut order, json!({"cart_key": cart, "address": null, "phone": null}));
+        let invalid = (422, "validation_failed");
+        let answer = refused(&store, "", "POST", "/orders/checkout", Some(order.clone()), invalid).await;
+        assert_eq!(problems(&answer), ["address:required"]);
+        // Không ai giao hàng nên số điện thoại không bắt buộc.
+        merge(&mut order, json!({"address": {"province_code": "01", "commune_code": "00004", "line": "12 Trang Tien"}}));
+        let placed = ok(&store, "", "POST", "/orders/checkout", Some(order)).await["order"].clone();
+        let seen = store.seen(&placed).await;
+        assert_eq!((&seen["pickup"], &seen["address"]["line"]), (&json!(true), &json!("12 Trang Tien")), "{seen}");
+        assert_eq!((&seen["amounts"]["shipping_minor"], &seen["no_cash"]), (&json!(0), &json!(true)));
+
+        let pay = |method: &str| Some(json!({"key": method, "method": method, "amount_minor": 1_000, "reference": "FT1"}));
+        let uri = |order: &Value| format!("/orders/{}/payments", id(order));
+        let expected = (409, "orders.cash_not_allowed");
+        refused(&store, "boss", "POST", &uri(&placed), pay("cod"), expected).await;
+        ok(&store, "boss", "POST", &uri(&placed), pay("bank_transfer")).await;
+        ok(&store, "boss", "POST", &uri(&before), pay("cod")).await;
+
+        // Hàng khác: địa chỉ gửi kèm khi tự đến nhận bị bỏ, như trước.
+        let (plain, _) = store.guest_buys(&[(&pan, 1)], pickup.clone()).await;
+        let plain = store.seen(&plain).await;
+        assert_eq!((&plain["address"], &plain["no_cash"]), (&Value::Null, &json!(false)));
+
+        // Nhân viên: bán tại cửa hàng thì nhận tiền mặt và không hỏi địa chỉ; nhập đơn để giao thì không nhận.
+        let mut counter = json!({"key": "a", "org_id": root(&store).as_uuid(), "name": "Bob Example", "phone": "0912 000 333",
+            "lines": [{"variant_id": beer, "quantity": 1}], "shipping_method": store.pickup, "payment_method": "cod"});
+        let sold = ok(&store, "clerk", "POST", "/orders", Some(counter.clone())).await;
+        assert_eq!(store.seen(&sold).await["no_cash"], false);
+        ok(&store, "boss", "POST", &uri(&sold), pay("cod")).await;
+        merge(&mut counter, json!({"key": "b", "shipping_method": store.delivery,
+            "address": {"province_code": "01", "commune_code": "00004", "line": "5 Hang Bai"}}));
+        let answer = refused(&store, "clerk", "POST", "/orders", Some(counter.clone()), invalid).await;
+        assert_eq!(problems(&answer), ["payment_method:not_offered"]);
+        counter["payment_method"] = json!("bank_transfer");
+        let sent = ok(&store, "clerk", "POST", "/orders", Some(counter)).await;
+        refused(&store, "boss", "POST", &uri(&sent), pay("cod"), expected).await;
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}
+
 /// Phí giao: theo tỉnh, miễn phí từ một mức (tính sau giảm giá), và website không giao tới thì nói ngay.
 #[tokio::test]
 async fn phi_giao() {

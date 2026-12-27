@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::api::{PaymentOutcome, PaymentRequest, PaymentResult, PaymentStart};
 use crate::balance;
 use crate::entity::{Order, Payment, method, payment_kind, payment_state, status};
-use crate::errors::{payment_not_found, wrong_status};
+use crate::errors::{cash_not_allowed, payment_not_found, wrong_status};
 use crate::events::{PaymentChanged, PaymentSnapshot};
 use crate::history::Action;
 use crate::lifecycle::{next, stop_waiting};
@@ -256,6 +256,9 @@ impl OrderService {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_order(&transaction, id).await?;
             right.check(&transaction, &before).await?;
+            if before.no_cash && *method == method::COD {
+                return Err(cash_not_allowed());
+            }
             let undone = reversed(&transaction, id).await?;
             let find = transaction.find::<Payment>();
             let find = find.filter(Payment::REQUEST_KEY.eq(Some(request_key.clone())));
