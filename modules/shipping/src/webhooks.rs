@@ -175,9 +175,9 @@ impl ShippingService {
         let several = voice.homes.len() > 1;
         let mut found: Vec<(TenantContext, Parcel)> = Vec::new();
         for wanted in Wanted::ALL {
-            // Mã do hãng trả thắng mã người gõ, trong một tài khoản. Nhiều tài khoản thì phải biết cả hai loại; kiện đã huỷ thì chỉ hỏi khi không còn ai khác.
-            let going = found.iter().any(|(_, parcel)| !is_past(parcel));
-            if going && (!several || wanted == Wanted::Gone) {
+            // Mã do hãng trả thắng mã người gõ, trong một tài khoản. Nhiều tài khoản thì phải biết cả hai loại; kiện đã huỷ thì chỉ hỏi khi không còn ai khác, dù đã xong từ lâu.
+            let going = found.iter().any(|(_, parcel)| !is_past(parcel, said));
+            if (going && !several) || (!found.is_empty() && wanted == Wanted::Gone) {
                 break;
             }
             let guess = wanted != Wanted::Given;
@@ -187,16 +187,13 @@ impl ShippingService {
             let heard = self.seek(voice, wanted, said, &mut told, &mut found).await?;
             told.heard = told.heard.and(heard);
         }
-        // Kiện đã xong từ lâu không giành tin với kiện còn đi, ở khách nào hay của tài khoản nào cũng vậy. Chỉ còn những kiện như thế thì mỗi tài khoản lấy kiện mới nhất.
-        if found.iter().any(|(_, parcel)| !is_past(parcel)) {
-            found.retain(|(_, parcel)| !is_past(parcel));
-        } else {
-            found.sort_by_key(|(_, parcel)| (parcel.booked_in, std::cmp::Reverse(parcel.id)));
-            found.dedup_by_key(|(_, parcel)| parcel.booked_in);
+        // Kiện đã xong từ lâu không giành tin với kiện còn đi, ở khách nào hay của tài khoản nào cũng vậy.
+        if found.iter().any(|(_, parcel)| !is_past(parcel, said)) {
+            found.retain(|(_, parcel)| !is_past(parcel, said));
         }
         let sure = told.heard.enough(handed);
         // Chưa nghe đủ thì chỉ mã hãng trả của một kiện còn đi là chắc: câu hỏi cuối cùng cũng có thể là câu một khách không trả lời.
-        let certain = |parcel: &Parcel| parcel.code_given && !is_past(parcel);
+        let certain = |parcel: &Parcel| parcel.code_given && !is_past(parcel, said);
         let given = found.first().is_some_and(|(_, parcel)| certain(parcel));
         if !sure && (several || handed || !given) {
             return Ok(Spread::Waits);
@@ -350,7 +347,7 @@ impl ShippingService {
                     Some(parcels) => {
                         found.extend(parcels.into_iter().map(|parcel| (tenant.clone(), parcel)));
                         let sure = |(_, parcel): &(TenantContext, Parcel)| {
-                            wanted == Wanted::Given && !is_past(parcel)
+                            wanted == Wanted::Given && !is_past(parcel, said)
                         };
                         if voice.homes.len() == 1 && found.iter().any(sure) {
                             return Ok(heard);

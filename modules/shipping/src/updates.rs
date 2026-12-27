@@ -81,9 +81,9 @@ pub(crate) fn covers(homes: &[Uuid], wanted: &[Uuid]) -> bool {
     wanted.iter().all(|home| homes.contains(home))
 }
 
-/// Kiện đã xong quá lâu để hãng còn nói về nó: tin nào về nó mà tới lúc này thì sổ tin cũng không còn nhớ đã làm chưa.
-pub(crate) fn is_past(parcel: &Parcel) -> bool {
-    let old = Timestamp::now() - Duration::from_days(UPDATE_DAYS);
+/// Lúc chuyện trong tin xảy ra thì kiện đã xong quá lâu để hãng còn nói về nó. So với lúc đó, không với lúc đang làm: tin chờ bao lâu thì câu trả lời cũng không đổi.
+pub(crate) fn is_past(parcel: &Parcel, said: &CarrierUpdate) -> bool {
+    let old = said.at.min(Timestamp::now()) - Duration::from_days(UPDATE_DAYS);
     is_over(parcel) && parcel.closed_at.is_some_and(|at| at < old)
 }
 

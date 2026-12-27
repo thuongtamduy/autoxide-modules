@@ -181,10 +181,10 @@ impl ShippingService {
             }
             Ok(label) => label,
         };
+        self.label_answered(tenant, parcel.id, asked).await?;
         let Some((_, ending)) = kind_of(label.content_type) else {
             return Err(Error::internal("a carrier answered a label of an unknown type"));
         };
-        self.label_answered(tenant, parcel.id, asked).await?;
         if !steady(parcel) {
             return Ok(label);
         }
