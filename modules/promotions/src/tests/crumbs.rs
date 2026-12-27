@@ -23,6 +23,7 @@ fn cut(
             quantity: 1,
             amount: *amount,
             normal: *normal,
+            market: None,
             from_price_list: false,
             tax: TaxTreatment::NotSubject,
             tags: BTreeSet::from([id]),

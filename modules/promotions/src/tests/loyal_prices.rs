@@ -122,3 +122,42 @@ async fn mo_ban_ngay_trong_dot() {
     .await
     .unwrap();
 }
+
+/// Quà tính theo giá thị trường (Thông tư 39/2025 Điều 3 khoản 3): cốc mọi người mua 90.000 đ vượt nửa giá chảo, nên không tặng hẳn được, kể cả cho người có giá hạng 50.000 đ. Cốc mà ai cũng đang mua 50.000 đ thì được.
+#[tokio::test]
+async fn qua_theo_gia_moi_nguoi() {
+    for everyone in [false, true] {
+        TestDatabase::run(async |test| {
+            let (store, list, lan, minh) = shop(test).await;
+            let (pan, cup) = (store.goods("CHAO", 100_000).await, store.goods("COC", 90_000).await);
+            let items = json!([{"variant_id": cup, "amount_minor": 50_000}]);
+            store.clock().advance(Duration::from_mins(5));
+            sets(&store, match everyone {
+                false => json!({"price_list_id": list, "tax_included": true, "items": items}),
+                true => json!({"ends_at": "2026-08-31T00:00:00Z", "items": items}),
+            })
+            .await;
+            store.clock().advance(Duration::from_mins(5));
+            drain(&store).await;
+            let benefit = json!({"kind": "buy_get", "percent": null, "buy_quantity": 1, "get_quantity": 1});
+            store.runs(json!({"title": "Mua chảo tặng cốc", "with_price_lists": true, "include": [{"kind": "variant", "id": pan}],
+                "gifts": [{"kind": "variant", "id": cup}], "benefit": benefit})).await;
+            let mut found = Vec::new();
+            for (who, me) in [("lan", &lan), ("minh", &minh)] {
+                let tried = store.tries(&[(&pan, 1), (&cup, 1)], json!({"customer_id": me})).await;
+                let off = minor(&tried, "discount_minor");
+                let order = store.buys(who, &[(&pan, 1), (&cup, 1)], json!({})).await;
+                assert_eq!(minor(&store.seen(&order).await["amounts"], "discount_minor"), off);
+                found.push((off, tried["steps"][0]["lowered_by"].clone()));
+            }
+            let expected = match everyone {
+                // Không tặng hẳn được thì là giảm giá, mà giá hạng đã giảm 40.000 đ: Lan và Minh cùng trả 45.000 đ cho cốc.
+                false => [(5_000, json!(["legal_cap"])), (45_000, json!(["legal_cap"]))],
+                true => [(50_000, json!([])), (50_000, json!([]))],
+            };
+            assert_eq!(found, expected);
+        })
+        .await
+        .unwrap();
+    }
+}

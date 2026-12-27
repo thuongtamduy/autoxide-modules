@@ -21,6 +21,7 @@ fn item(n: u128, count: i64, amount: i64) -> Item {
         quantity: count,
         amount,
         normal: amount,
+        market: None,
         from_price_list: false,
         tax: TaxTreatment::NotSubject,
         tags: BTreeSet::from([key(n), key(100 + n)]),

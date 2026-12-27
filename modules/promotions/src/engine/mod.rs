@@ -37,6 +37,8 @@ pub(crate) struct Item {
     pub amount: i64,
     /// Giá cả dòng ngay trước mọi đợt giảm đang chạy: trần của luật tính trên số này. Không bao giờ dưới `amount`.
     pub normal: i64,
+    /// Giá mọi người đang trả cho cả dòng, khi người mua này có giá riêng của hạng hội viên: giá trị của món quà theo luật.
+    pub market: Option<i64>,
     pub from_price_list: bool,
     pub tax: TaxTreatment,
     /// ID biến thể, sản phẩm, thương hiệu, mọi danh mục (cả danh mục trên): thứ chương trình nhắm tới.

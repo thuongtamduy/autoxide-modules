@@ -47,6 +47,7 @@ impl PromotionService {
                 quantity: line.quantity,
                 amount: line.amount,
                 normal: line.before.map_or(line.amount, |before| before.max(line.amount)),
+                market: line.everyone,
                 from_price_list: line.from_price_list,
                 tax: tax(line.tax_category.as_deref(), day),
                 // Hàng vừa bị xoá thì không biết nó là gì: không khuyến mại.

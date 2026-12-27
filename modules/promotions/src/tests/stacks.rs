@@ -21,6 +21,7 @@ fn item(n: u128, quantity: i64, unit: i64) -> Item {
         quantity,
         amount: unit * quantity,
         normal: unit * quantity,
+        market: None,
         from_price_list: false,
         tax: TaxTreatment::NotSubject,
         tags: set(&[n, 1_000 + n]),

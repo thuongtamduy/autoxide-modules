@@ -67,6 +67,7 @@ fn lines(query: &DiscountQuery<'_>) -> Vec<Line> {
         quantity: line.quantity,
         amount: line.amount_minor,
         before: line.before_minor,
+        everyone: line.everyone_minor,
         from_price_list: line.from_price_list,
         tax_category: line.tax_category.clone(),
     });

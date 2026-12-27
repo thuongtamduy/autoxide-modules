@@ -203,8 +203,8 @@ pub(crate) struct Order<'a> {
     pub preview: bool,
 }
 
-/// Các dòng mua được của lần mua như bên giảm giá thấy. `plain`: tiền từng dòng khi chưa giảm gì.
-fn discount_lines(good: &[PricedLine], plain: &Totals) -> Vec<DiscountLine> {
+/// Các dòng mua được của lần mua như bên giảm giá thấy. `plain`: tiền từng dòng khi chưa giảm gì. `rewarded`: người mua có giá riêng của hạng.
+fn discount_lines(good: &[PricedLine], plain: &Totals, rewarded: bool) -> Vec<DiscountLine> {
     let rows = good.iter().zip(&plain.lines).filter_map(|(line, parts)| {
         let (info, price) = (line.info.as_ref()?, line.price.as_ref()?);
         Some(DiscountLine {
@@ -213,6 +213,7 @@ fn discount_lines(good: &[PricedLine], plain: &Totals) -> Vec<DiscountLine> {
             quantity: line.quantity,
             amount_minor: parts.iter().map(|part| part.amount_minor).sum(),
             before_minor: price.regular_minor.and_then(|one| one.checked_mul(line.quantity)),
+            everyone_minor: line.ceiling_minor.filter(|_| rewarded),
             from_price_list: price.price_list_id.is_some(),
             tax_category: info.tax_category.clone(),
         })
@@ -310,7 +311,9 @@ impl OrderService {
                 "This shop has no discount codes.",
             ));
         }
-        let looked_at = plain.as_ref().map(|plain| discount_lines(&good, plain));
+        let looked_at = plain.as_ref();
+        let looked_at =
+            looked_at.map(|plain| discount_lines(&good, plain, buyer.has_reward_prices()));
         let looked_at = looked_at.unwrap_or_default();
         let plug = plug.filter(|_| !looked_at.is_empty());
         let query = DiscountQuery {

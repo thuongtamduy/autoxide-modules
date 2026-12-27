@@ -493,6 +493,9 @@ pub struct DiscountLine {
     /// What this buyer would pay for as many before any promotion, tax included: without the temporary price that holds now, and without the prices of
     /// their loyalty tier. `None`: no such price holds.
     pub before_minor: Option<i64>,
+    /// Set when this buyer pays the prices of their loyalty tier: what everyone else pays for as many now, tax included. The law values a gift at its
+    /// market price, so at this one.
+    pub everyone_minor: Option<i64>,
     /// The price comes from a price list, not the one for everyone.
     pub from_price_list: bool,
     /// Its category in the tax table; `None`: not known, or a bundle.

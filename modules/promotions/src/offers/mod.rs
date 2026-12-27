@@ -38,6 +38,8 @@ pub(crate) struct Line {
     pub quantity: i64,
     pub amount: i64,
     pub before: Option<i64>,
+    /// `engine::Item::market`.
+    pub everyone: Option<i64>,
     pub from_price_list: bool,
     pub tax_category: Option<String>,
 }

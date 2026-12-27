@@ -539,7 +539,7 @@ async fn phi_giao_cua_don_co_ruou() {
         ok(&store, "boss", "PUT", &format!("/catalog/categories/{drinks}/rule-groups"), Some(json!({"groups": ["label-07"]}))).await;
         // Thử thẳng phép tính với nhãn cấm lấy từ `catalog`: bán rượu cần giấy tờ mà test không dựng.
         let service = service(&store);
-        let line = |variant: &str, product: &str, amount: i64| crate::offers::Line { variant_id: uuid(variant), product_id: uuid(product), quantity: 1, amount, before: None, from_price_list: false, tax_category: None };
+        let line = |variant: &str, product: &str, amount: i64| crate::offers::Line { variant_id: uuid(variant), product_id: uuid(product), quantity: 1, amount, before: None, everyone: None, from_price_list: false, tax_category: None };
         let make = async |sku: &str, more: Value| {
             let mut body = json!({"kind": "physical", "translations": [{"locale": "vi", "name": sku}], "variants": [{"sku": sku, "price": {"amount_minor": 100_000}}]});
             merge(&mut body, more);

@@ -129,7 +129,7 @@ impl PromotionService {
         }
         let mut prices: HashMap<Uuid, ListPrice> = HashMap::new();
         // Giá của hạng hội viên là quyền lợi của một chương trình khuyến mại: hạn mức đo từ giá mọi người đang trả, như `orders`.
-        let mut usual: HashMap<Uuid, i64> = HashMap::new();
+        let mut usual: HashMap<Uuid, (i64, i64)> = HashMap::new();
         let rewarded = buyer.is_some_and(|buyer| buyer.reward_price_list_id().is_some());
         for (at, ids) in &groups {
             let mut query = PriceQuery::new(OrgId::from_uuid(*at), currency, ids);
@@ -138,7 +138,7 @@ impl PromotionService {
                 let found = found.into_iter().filter(|price| price.tax_included);
                 usual.extend(found.map(|price| {
                     let usual = price.regular_minor.unwrap_or(price.amount_minor);
-                    (price.variant_id, usual.max(price.amount_minor))
+                    (price.variant_id, (usual.max(price.amount_minor), price.amount_minor))
                 }));
             }
             if let Some(list) = buyer.and_then(Customer::price_list_id) {
@@ -154,7 +154,8 @@ impl PromotionService {
                 continue;
             }
             // Kể cả khi giá đang trả là đợt giảm chung, rẻ hơn giá hạng.
-            let before = price.regular_minor.max(usual.get(id).copied());
+            let before = price.regular_minor.max(usual.get(id).map(|(usual, _)| *usual));
+            let everyone = usual.get(id).map(|(_, now)| times(currency, *now, *quantity));
             let before = before.map(|before| times(currency, before, *quantity));
             let line = Line {
                 variant_id: *id,
@@ -162,6 +163,7 @@ impl PromotionService {
                 quantity: *quantity,
                 amount: times(currency, price.amount_minor, *quantity)?,
                 before: before.transpose()?,
+                everyone: everyone.transpose()?,
                 from_price_list: price.price_list_id.is_some(),
                 tax_category: info.tax_category.clone(),
             };

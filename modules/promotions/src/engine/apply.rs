@@ -240,7 +240,8 @@ fn worth(basket: &Basket, state: &State, units: &Units) -> Result<Shares, Error>
 }
 
 /// Món tặng hẳn. Quà không được quá trần của luật trên giá trị các món phải mua để có nó, KHÔNG phải trên mọi món cùng loại trong giỏ: mua thêm một cái không làm quà đắt gấp đôi thành đúng luật.
-/// Giá trị của quà là giá đang bán của nó (giá thị trường, Thông tư 39/2025 Điều 3 khoản 3), không phải phần còn lại sau các khoản giảm trước.
+/// Giá trị của quà là giá đang bán của nó (giá thị trường, Thông tư 39/2025 Điều 3 khoản 3), không phải phần còn lại sau các khoản giảm trước, cũng không phải giá riêng của
+/// hạng hội viên.
 fn free_goods(
     basket: &Basket,
     rule: &Rule,
@@ -253,7 +254,8 @@ fn free_goods(
     let mut market = 0;
     for (at, units) in &reduced {
         let item = &basket.items[*at];
-        let own = part(currency, item.amount, (*units, item.quantity), RoundingMode::HalfUp)?;
+        let price = item.market.map_or(item.amount, |everyone| everyone.max(item.amount));
+        let own = part(currency, price, (*units, item.quantity), RoundingMode::HalfUp)?;
         market = add(currency, [market, own])?;
     }
     let mut weights = vec![0; state.price.len()];
