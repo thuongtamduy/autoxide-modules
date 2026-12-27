@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::{IdInput, OfCustomerInput, VersionInput};
 use crate::http::loyalty::{LoyaltyReportResponse, LoyaltyVersionRequest, LoyaltyVersionResponse};
 use crate::http::members::{
-    LoyaltyMemberResponse, MembershipResponse, PointsEntryResponse, TierChangeResponse,
+    LoyaltyMemberResponse, LoyaltyMembershipResponse, PointsEntryResponse, TierChangeResponse,
 };
 use crate::loyalty::members::{Adjustment, TierChoice};
 use crate::permissions::{CUSTOMERS_READ, CUSTOMERS_WRITE, LOYALTY_ADJUST, LOYALTY_MANAGE};
@@ -243,7 +243,7 @@ pub(super) fn members(service: &Arc<CustomerService>) -> Vec<Tool> {
                 let service = get.clone();
                 async move {
                     let found = service.member(&tenant, &principal, input.id).await?;
-                    Ok::<_, Error>(MembershipResponse::from(found))
+                    Ok::<_, Error>(LoyaltyMembershipResponse::from(found))
                 }
             },
         )
@@ -258,7 +258,7 @@ pub(super) fn members(service: &Arc<CustomerService>) -> Vec<Tool> {
                     let EnrolInput { id, agreed, identity_number } = input;
                     let found =
                         service.enrol(&tenant, &principal, id, agreed, identity_number).await?;
-                    Ok::<_, Error>(MembershipResponse::from(found))
+                    Ok::<_, Error>(LoyaltyMembershipResponse::from(found))
                 }
             },
         )
@@ -318,7 +318,7 @@ pub(super) fn members(service: &Arc<CustomerService>) -> Vec<Tool> {
                     let SetTierInput { id, tier_id, until, note } = input;
                     let wanted = TierChoice { tier_id, until, note };
                     let found = service.choose_tier(&tenant, &principal, id, &wanted).await?;
-                    Ok::<_, Error>(MembershipResponse::from(found))
+                    Ok::<_, Error>(LoyaltyMembershipResponse::from(found))
                 }
             },
         )

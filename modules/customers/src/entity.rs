@@ -4,7 +4,9 @@ use autoxide_kernel::db::{Record, RecordInfo, TenantKey};
 use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
-use crate::loyalty::entity as loyalty;
+use crate::loyalty::entity::{
+    Bucket, Entry, Mark, Member, PointsOrder, PointsUse, Program, Tier, TierChange, Version,
+};
 
 /// Hồ sơ một khách mua hàng.
 // `scope = tenant`: handle `tenant.db()` tự thêm `tenant_id = <khách đang gọi>` vào MỌI truy vấn trên bảng này.
@@ -182,15 +184,15 @@ pub(crate) fn records() -> [RecordInfo; 18] {
         RecordInfo::of::<CustomerLabel>(),
         RecordInfo::of::<Note>(),
         RecordInfo::of::<Merged>(),
-        RecordInfo::of::<loyalty::Program>(),
-        RecordInfo::of::<loyalty::Version>(),
-        RecordInfo::of::<loyalty::Tier>(),
-        RecordInfo::of::<loyalty::Member>(),
-        RecordInfo::of::<loyalty::Bucket>(),
-        RecordInfo::of::<loyalty::Entry>(),
-        RecordInfo::of::<loyalty::PointsOrder>(),
-        RecordInfo::of::<loyalty::PointsUse>(),
-        RecordInfo::of::<loyalty::Mark>(),
-        RecordInfo::of::<loyalty::TierChange>(),
+        RecordInfo::of::<Program>(),
+        RecordInfo::of::<Version>(),
+        RecordInfo::of::<Tier>(),
+        RecordInfo::of::<Member>(),
+        RecordInfo::of::<Bucket>(),
+        RecordInfo::of::<Entry>(),
+        RecordInfo::of::<PointsOrder>(),
+        RecordInfo::of::<PointsUse>(),
+        RecordInfo::of::<Mark>(),
+        RecordInfo::of::<TierChange>(),
     ]
 }

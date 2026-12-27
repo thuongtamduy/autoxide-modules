@@ -104,7 +104,7 @@ pub(crate) struct NextTierResponse {
 
 /// Taking part in the loyalty programme.
 #[derive(Debug, Serialize, Deserialize, Schema)]
-pub(crate) struct MembershipResponse {
+pub(crate) struct LoyaltyMembershipResponse {
     customer_id: Uuid,
     joined_at: Timestamp,
     /// Name of the programme; `null`: there is none now.
@@ -132,7 +132,7 @@ pub(crate) struct MembershipResponse {
     identity_number_end: Option<String>,
 }
 
-impl From<Membership> for MembershipResponse {
+impl From<Membership> for LoyaltyMembershipResponse {
     fn from(found: Membership) -> Self {
         let tier = found.tier().map(|tier| MemberTierResponse {
             tier_id: tier.tier_id,
@@ -153,7 +153,7 @@ impl From<Membership> for MembershipResponse {
         });
         let version = found.rules.as_ref().map(|rules| &rules.version);
         let paper = found.member.identity_number.as_deref();
-        MembershipResponse {
+        LoyaltyMembershipResponse {
             customer_id: found.member.customer_id,
             joined_at: found.member.joined_at,
             program: version.map(|version| version.name.clone()),
@@ -377,7 +377,7 @@ impl From<BalancesOutcome> for ImportPointsResponse {
     path = "/me/membership",
     signed_in,
     responses(
-        (status = 200, description = "Your points and tier.", body = Data<MembershipResponse>),
+        (status = 200, description = "Your points and tier.", body = Data<LoyaltyMembershipResponse>),
         (status = 403, description = "Not a sign-in session of the person themselves; code `customers.own_session_required`.", body = Problem),
         (status = 404, description = "You have no profile yet (`customers.profile_not_found`), or do not take part (`customers.not_taking_part`).", body = Problem),
     )
@@ -386,7 +386,7 @@ async fn get_my_membership(
     State(service): State<Arc<CustomerService>>,
     tenant: TenantContext,
     principal: Principal,
-) -> Result<NoStore<Data<MembershipResponse>>, Error> {
+) -> Result<NoStore<Data<LoyaltyMembershipResponse>>, Error> {
     let found = service.own_membership(&tenant, &principal).await?;
     Ok(NoStore(Data { data: found.into() }))
 }
@@ -400,7 +400,7 @@ async fn get_my_membership(
     signed_in,
     request_body = JoinLoyaltyRequest,
     responses(
-        (status = 200, description = "Your membership.", body = Data<MembershipResponse>),
+        (status = 200, description = "Your membership.", body = Data<LoyaltyMembershipResponse>),
         (status = 403, description = "Not a sign-in session of the person themselves; code `customers.own_session_required`.", body = Problem),
         (status = 404, description = "You have no profile yet: save it with `PATCH /customers/me`; code `customers.profile_not_found`.", body = Problem),
         (status = 409, description = "This shop takes no new members now; code `customers.no_loyalty_program`.", body = Problem),
@@ -412,7 +412,7 @@ async fn join_loyalty(
     tenant: TenantContext,
     principal: Principal,
     ValidJson(input): ValidJson<JoinLoyaltyRequest>,
-) -> Result<NoStore<Data<MembershipResponse>>, Error> {
+) -> Result<NoStore<Data<LoyaltyMembershipResponse>>, Error> {
     let JoinLoyaltyRequest { agreed, identity_number } = input;
     let found = service.join_myself(&tenant, &principal, agreed, identity_number).await?;
     Ok(NoStore(Data { data: found.into() }))
@@ -502,7 +502,7 @@ async fn list_members(
     permission = "customers.read",
     params(("id" = Uuid, Path, description = "Id of the customer.")),
     responses(
-        (status = 200, description = "Their points and tier.", body = Data<MembershipResponse>),
+        (status = 200, description = "Their points and tier.", body = Data<LoyaltyMembershipResponse>),
         (status = 404, description = "No customer with this id in your scope (`customers.customer_not_found`), or they do not take part (`customers.not_a_member`).", body = Problem),
     )
 )]
@@ -511,7 +511,7 @@ async fn get_customer_membership(
     tenant: TenantContext,
     principal: Principal,
     Path(id): Path<Uuid>,
-) -> Result<NoStore<Data<MembershipResponse>>, Error> {
+) -> Result<NoStore<Data<LoyaltyMembershipResponse>>, Error> {
     principal.may_attempt(&CUSTOMERS_READ)?;
     let found = service.member(&tenant, &principal, id).await?;
     Ok(NoStore(Data { data: found.into() }))
@@ -528,7 +528,7 @@ async fn get_customer_membership(
     params(("id" = Uuid, Path, description = "Id of the customer.")),
     request_body = JoinLoyaltyRequest,
     responses(
-        (status = 200, description = "Their membership.", body = Data<MembershipResponse>),
+        (status = 200, description = "Their membership.", body = Data<LoyaltyMembershipResponse>),
         (status = 403, description = "Missing permission `customers.write` or `customers.read` (`permission_denied`), it does not cover this customer (`org_out_of_scope`), or the unit is not active (`org_frozen`).", body = Problem),
         (status = 404, description = "No customer with this id in your scope; code `customers.customer_not_found`.", body = Problem),
         (status = 409, description = "There is no programme to join now; code `customers.no_loyalty_program`.", body = Problem),
@@ -541,7 +541,7 @@ async fn enrol_customer(
     principal: Principal,
     Path(id): Path<Uuid>,
     ValidJson(input): ValidJson<JoinLoyaltyRequest>,
-) -> Result<NoStore<Data<MembershipResponse>>, Error> {
+) -> Result<NoStore<Data<LoyaltyMembershipResponse>>, Error> {
     principal.may_attempt(&CUSTOMERS_WRITE)?;
     let JoinLoyaltyRequest { agreed, identity_number } = input;
     let found = service.enrol(&tenant, &principal, id, agreed, identity_number).await?;
@@ -643,7 +643,7 @@ async fn adjust_customer_points(
     params(("id" = Uuid, Path, description = "Id of the customer.")),
     request_body = SetCustomerTierRequest,
     responses(
-        (status = 200, description = "Their membership.", body = Data<MembershipResponse>),
+        (status = 200, description = "Their membership.", body = Data<LoyaltyMembershipResponse>),
         (status = 403, description = "Missing permission `customers.loyalty.adjust` or `customers.read` (`permission_denied`), it does not cover this customer (`org_out_of_scope`), or the unit is not active (`org_frozen`).", body = Problem),
         (status = 404, description = "No customer with this id in your scope (`customers.customer_not_found`), or they do not take part (`customers.not_a_member`).", body = Problem),
         (status = 409, description = "There is no programme now; code `customers.no_loyalty_program`.", body = Problem),
@@ -656,7 +656,7 @@ async fn set_customer_tier(
     principal: Principal,
     Path(id): Path<Uuid>,
     ValidJson(input): ValidJson<SetCustomerTierRequest>,
-) -> Result<NoStore<Data<MembershipResponse>>, Error> {
+) -> Result<NoStore<Data<LoyaltyMembershipResponse>>, Error> {
     principal.may_attempt(&LOYALTY_ADJUST)?;
     let found = service.choose_tier(&tenant, &principal, id, &input.into()).await?;
     Ok(NoStore(Data { data: found.into() }))
