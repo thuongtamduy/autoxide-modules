@@ -74,9 +74,11 @@ fn one(
         let lines = covered(basket, rule);
         let mut normal = 0;
         for at in &lines {
-            // Món đã mua để có quà khai theo giá vốn thì không mang thêm gì.
-            let units = (state.paid(basket, *at) - state.reserved[*at]).max(0);
-            normal = add(currency, [normal, normal_of(basket, *at, units)?])?;
+            // Hàng của một quà khai theo giá vốn không mang thêm gì; hàng đã về 0 đồng thì không phải hàng mua.
+            if !state.closed[*at] && state.price[*at] > 0 {
+                let units = state.paid(basket, *at);
+                normal = add(currency, [normal, normal_of(basket, *at, units)?])?;
+            }
         }
         let given = add(currency, lines.iter().map(|at| state.charged[*at]))?;
         let room = less(currency, at_most(currency, normal, cap)?, given)?.max(0);
@@ -86,9 +88,7 @@ fn one(
         } else if amount > room {
             over = less(currency, amount, room)?;
         }
-    } else if rule.is_at_cost()
-        && covered(basket, rule).iter().all(|at| state.unladen(basket, *at) == 0)
-    {
+    } else if rule.is_at_cost() && state.clean(basket, rule)?.is_empty() {
         return Ok(Err(Reason::NothingLeft));
     }
     if amount == 0 {
@@ -106,7 +106,7 @@ fn one(
         reduced: Vec::new(),
         given: Vec::new(),
         charged: Vec::new(),
-        reserved: Vec::new(),
+        closed: Vec::new(),
         lowered,
         free: 0,
         over,

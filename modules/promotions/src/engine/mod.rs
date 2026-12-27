@@ -192,8 +192,8 @@ impl Rule {
         (!self.is_on_lines(), self.priority, self.id)
     }
 
-    /// Quà khai theo giá vốn: luật vẫn chặn ở 50% giá món phải mua, chỉ là cửa hàng tự lo vì module không biết giá vốn. Nên món mua để có quà này không được mang thêm quà nào khác:
-    /// cộng lại có quá hay không thì không ai nói được.
+    /// Quà khai theo giá vốn: luật vẫn chặn ở 50% giá hàng phải mua, chỉ là cửa hàng tự lo vì module không biết giá vốn. Nên các dòng hàng của chương trình này không mang thêm quà nào
+    /// khác: cộng lại có quá hay không thì không ai nói được.
     fn is_at_cost(&self) -> bool {
         self.enforce && self.benefit.is_gift() && self.legal_cap.is_none() && self.cut_cap.is_some()
     }
@@ -312,8 +312,8 @@ pub(crate) struct Cut {
     pub given: Vec<(usize, i64)>,
     /// Giá trị quà tính vào hạn mức của từng dòng phải mua.
     pub charged: Vec<(usize, i64)>,
-    /// Số món phải mua để có một quà khai theo giá vốn: chúng không mang thêm quà khác.
-    pub reserved: Vec<(usize, i64)>,
+    /// Các dòng hàng của một quà khai theo giá vốn: từ đó chúng không mang thêm quà khác.
+    pub closed: Vec<usize>,
     pub lowered: Vec<Lowered>,
     /// Số món được giảm, với "mua X tặng Y".
     pub free: i64,
@@ -342,10 +342,8 @@ struct State {
     tight: Vec<Option<i32>>,
     /// Số món của dòng mà một chương trình trước đòi phải mua: chúng không được tặng đi, không thì người ta giữ quà mà không mua gì.
     bound: Vec<i64>,
-    /// Riêng các chương trình tặng quà có tính vào hạn mức.
-    carrying: Vec<i64>,
-    /// Số món đã mua để có quà khai theo giá vốn, không tính trong `bound`.
-    reserved: Vec<i64>,
+    /// Dòng đã dùng cho một quà khai theo giá vốn.
+    closed: Vec<bool>,
     /// Trần của cả đơn còn chừng này.
     order_room: Option<i64>,
 }
@@ -361,8 +359,7 @@ impl State {
             charged: vec![0; basket.items.len()],
             tight: vec![None; basket.items.len()],
             bound: vec![0; basket.items.len()],
-            carrying: vec![0; basket.items.len()],
-            reserved: vec![0; basket.items.len()],
+            closed: vec![false; basket.items.len()],
             order_room: room.transpose()?,
         })
     }
@@ -394,10 +391,21 @@ impl State {
         i64::try_from(carried / worth + i128::from(carried % worth > 0)).unwrap_or(i64::MAX)
     }
 
-    /// Số món của dòng `at` chưa mang quà nào.
-    fn unladen(&self, basket: &Basket, at: usize) -> i64 {
-        let laden = self.loaded(basket, at).max(self.carrying[at]);
-        (self.paid(basket, at) - self.reserved[at]).saturating_sub(laden).max(0)
+    /// Hàng mà một quà khai theo giá vốn dựa vào được: còn phải trả tiền, không mang quà nào, và cộng lại vẫn đủ điều kiện của chương trình. Rỗng: không có.
+    fn clean(&self, basket: &Basket, rule: &Rule) -> Result<Vec<usize>, Error> {
+        let mut lines = covered(basket, rule);
+        lines.retain(|at| self.price[*at] > 0 && self.charged[*at] == 0 && !self.closed[*at]);
+        let (mut amount, mut units) = (0, 0);
+        for at in &lines {
+            let (item, paid) = (&basket.items[*at], self.paid(basket, *at));
+            let share = (paid, item.quantity.max(1));
+            let own = crate::sums::part(basket.currency, item.amount, share, RoundingMode::Down)?;
+            (amount, units) = (crate::sums::add(basket.currency, [amount, own])?, units + paid);
+        }
+        if amount < rule.min_amount || units < rule.min_quantity {
+            lines.clear();
+        }
+        Ok(lines)
     }
 
     fn take(&mut self, basket: &Basket, rule: &Rule, cut: &Cut) -> Result<(), Error> {
@@ -415,14 +423,11 @@ impl State {
             }
         }
         // Hai chương trình cùng dựa vào một món mua được, nên lấy số lớn nhất chứ không cộng.
-        for (at, units) in cut.bought.iter().filter(|_| cut.reserved.is_empty()) {
+        for (at, units) in &cut.bought {
             self.bound[*at] = self.bound[*at].max(*units);
-            if !cut.charged.is_empty() {
-                self.carrying[*at] = self.carrying[*at].max(*units);
-            }
         }
-        for (at, units) in &cut.reserved {
-            self.reserved[*at] += units;
+        for at in &cut.closed {
+            self.closed[*at] = true;
         }
         if let Some(room) = &mut self.order_room {
             *room = crate::sums::less(currency, *room, cut.amount)?;
@@ -482,7 +487,10 @@ fn may_change(rule: &Rule, reason: Reason) -> bool {
     rule.closed.is_none()
         && match reason {
             Reason::UsedUp => true,
-            Reason::NothingLeft => matches!(rule.benefit, Benefit::BuyGet { .. }),
+            // Bớt vài món thì "mua X tặng Y" chọn món khác, và giá theo số lượng về bậc khác.
+            Reason::NothingLeft => {
+                matches!(rule.benefit, Benefit::BuyGet { .. } | Benefit::Tiers { .. })
+            }
             _ => false,
         }
 }
@@ -537,6 +545,19 @@ pub(crate) fn goods(basket: &Basket, rules: &[Rule]) -> Result<Vec<Step>, Error>
 fn total_of(basket: &Basket, steps: &[Step]) -> Result<i64, Error> {
     let amounts = steps.iter().filter_map(|step| step.result.as_ref().ok());
     crate::sums::add(basket.currency, amounts.map(|cut| cut.amount))
+}
+
+/// Áp lại đúng các chương trình `chosen`, không chọn gì nữa: các khoản mà đơn đang có.
+pub(crate) fn again(
+    basket: &Basket,
+    rules: &[Rule],
+    chosen: impl Fn(&Rule) -> bool,
+) -> Result<Vec<Step>, Error> {
+    let mut order: Vec<usize> = (0..rules.len())
+        .filter(|at| !rules[*at].benefit.is_on_shipping() && chosen(&rules[*at]))
+        .collect();
+    order.sort_by_key(|at| rules[*at].order());
+    stack(basket, rules, &order, &State::new(basket)?)
 }
 
 /// Trừ lần lượt các chương trình `order`.

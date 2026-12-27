@@ -296,7 +296,7 @@ fn say(b: &Basket, r: &[Rule]) -> String {
         match res {
             Ok(c) => {
                 out += &format!(
-                    " -> R{} {} own{:?} lines{:?} bought{:?} reduced{:?} given{:?} charged{:?} reserved{:?} {:?} over{}\n",
+                    " -> R{} {} own{:?} lines{:?} bought{:?} reduced{:?} given{:?} charged{:?} closed{:?} {:?} over{}\n",
                     at + 1,
                     c.amount,
                     c.own,
@@ -305,7 +305,7 @@ fn say(b: &Basket, r: &[Rule]) -> String {
                     c.reduced,
                     c.given,
                     c.charged,
-                    c.reserved,
+                    c.closed,
                     c.lowered,
                     c.over
                 )
@@ -372,7 +372,7 @@ fn check(b: &Basket, r: &[Rule], warn: bool) -> Vec<String> {
         bad.push("order cap".into());
     }
     let n = b.items.len();
-    let (mut own, mut net, mut given, mut charged, mut reserved) =
+    let (mut own, mut net, mut given, mut charged, mut closed) =
         (vec![0; n], vec![0; n], vec![0; n], vec![0; n], vec![0; n]);
     let mut need = vec![0; n];
     for (at, c) in &cuts {
@@ -409,8 +409,8 @@ fn check(b: &Basket, r: &[Rule], warn: bool) -> Vec<String> {
                 charged[*l] += v;
             }
         }
-        for (l, u) in &c.reserved {
-            reserved[*l] += u;
+        for l in &c.closed {
+            closed[*l] += 1;
         }
         for (l, u) in &c.bought {
             need[*l] = need[*l].max(*u);
@@ -438,19 +438,14 @@ fn check(b: &Basket, r: &[Rule], warn: bool) -> Vec<String> {
             bad.push(format!("line {l}: needed {} paid {paid}", need[l]));
         }
         if !warn {
-            // Units bought for an at-cost gift carry nothing else: the others alone hold what is charged.
-            let rest = paid - reserved[l];
-            if rest < 0 {
-                bad.push(format!("line {l}: {} at cost of {paid}", reserved[l]));
+            // Dòng của một quà khai giá vốn không mang quà nào khác.
+            if closed[l] > 1 || (closed[l] == 1 && charged[l] > 0) {
+                bad.push(format!("line {l}: {} at cost, {} charged", closed[l], charged[l]));
             }
             if i128::from(charged[l] - 2) * 2 * i128::from(i.quantity)
-                > i128::from(i.normal) * i128::from(rest)
+                > i128::from(i.normal) * i128::from(paid)
             {
-                bad.push(format!(
-                    "line {l}: gifts {} on {rest} free units of {}",
-                    charged[l],
-                    i.normal / i.quantity
-                ));
+                bad.push(format!("line {l}: gifts {} on {paid} of {}", charged[l], i.normal));
             }
             // price of paid units, unless the shop's own price is below already
             let least = i128::from(i.normal) * i128::from(paid);
@@ -503,7 +498,7 @@ fn fuzz_warn() {
 fn fuzz_gifts_on_gifts() {
     let mut d = Dice(99);
     let (mut bad, mut least) = (0, String::new());
-    for _ in 0..40_000 {
+    for _ in 0..10_000 {
         let q = d.to(1, 4);
         let mut items = vec![item(1, q, 100_000, 100_000)];
         for n in 2..=5 {

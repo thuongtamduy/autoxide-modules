@@ -422,9 +422,9 @@ impl OrderService {
         if let Some(plug) = plug.filter(|_| settled) {
             // Mã vừa bị từ chối thì không hỏi lại: bên giảm giá có thể từ chối vì người này gõ quá nhiều mã, và hỏi lần nữa là cho họ xét thêm một lần.
             let turned_down = |code: &&String| refused.iter().any(|one| one.code == **code);
-            let codes: Vec<String> =
+            let left: Vec<String> =
                 codes.iter().filter(|code| !turned_down(code)).cloned().collect();
-            let query = DiscountQuery { codes: &codes, ..query };
+            let query = DiscountQuery { codes: &left, ..query };
             let answer =
                 self.shipping_offers(tenant, plug, query, &discounts, fee.as_ref()).await?;
             for offer in &answer.offers {
@@ -432,6 +432,8 @@ impl OrderService {
                 discounts.push(Applied::offered(offer, true));
             }
             refused.extend(answer.refused);
+            // Theo thứ tự đã gõ: mã bị từ chối ở bước nào là chuyện của bên giảm giá.
+            refused.sort_by_key(|one| codes.iter().position(|code| *code == one.code));
         }
         let totals = match (before, &fee) {
             (Some(_), Some(fee)) => {

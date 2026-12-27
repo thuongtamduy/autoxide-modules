@@ -3,6 +3,7 @@
 //! **Không lộ mã nào tồn tại.** Mã không có, hết hạn, đã tắt, hết lượt, không dành cho người này, chưa đủ điều kiện: cùng một câu `not_usable`, và đều tính là một lần đoán sai. Chỉ
 //! hai trường hợp nói rõ hơn: mã đúng nhưng thua một khoản lợi hơn (`not_combined`), và chương trình vốn đã hiện công khai.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use autoxide_kernel::error::Error;
@@ -14,8 +15,9 @@ use orders::api::{
 use uuid::Uuid;
 
 use super::{Buyer, Line, Ready};
+use crate::codes::normalized;
 use crate::engine::explain::{Language, sentence};
-use crate::engine::{Basket, Cut, Reason, Rule, Step, needs, shipping};
+use crate::engine::{Basket, Cut, Reason, Rule, Step, again, needs, shipping};
 use crate::errors::{code_not_combined, code_not_usable, too_many_attempts};
 use crate::service::PromotionService;
 use crate::uses::{from_reference, reference};
@@ -38,12 +40,20 @@ pub(crate) fn told(reason: Reason, listed: bool) -> &'static str {
 
 /// Lúc đặt thật, mã không dùng được là lỗi.
 fn refusal(refused: &[RefusedCode]) -> Option<Error> {
-    let first = refused.first()?;
-    Some(if first.reason == Reason::NotCombined.as_str() {
-        code_not_combined()
-    } else {
-        code_not_usable()
-    })
+    if refused.is_empty() {
+        return None;
+    }
+    // Một mã không dùng được là đủ nói câu đó: nói theo mã đứng đầu danh sách thì câu trả lời đổi theo mã nào có thật.
+    let lost = refused.iter().all(|one| one.reason == Reason::NotCombined.as_str());
+    Some(if lost { code_not_combined() } else { code_not_usable() })
+}
+
+/// Các mã bị từ chối đúng thứ tự đã gõ, mỗi kiểu gõ một dòng: thứ tự hay số dòng khác đi là nói ra mã nào có thật.
+fn as_typed(refused: Vec<RefusedCode>, codes: &[String]) -> Vec<RefusedCode> {
+    let known: HashMap<String, String> =
+        refused.into_iter().map(|one| (normalized(&one.code), one.reason)).collect();
+    let told = |code: &String| Some(RefusedCode::new(code, known.get(&normalized(code))?.clone()));
+    codes.iter().filter_map(told).collect()
 }
 
 fn buyer(query: &DiscountQuery<'_>) -> Buyer {
@@ -118,7 +128,7 @@ impl PromotionService {
         let offers = steps.iter().filter_map(|step| {
             step.result.as_ref().ok().map(|cut| offer(&ready, step.rule, cut, language))
         });
-        Ok((offers.collect(), refused))
+        Ok((offers.collect(), as_typed(refused, codes)))
     }
 
     async fn goods_offers(
@@ -166,19 +176,26 @@ impl PromotionService {
         &self,
         tenant: &TenantContext,
         query: &DiscountQuery<'_>,
-        codes: &[String],
+        locked: bool,
         applied: &[AppliedDiscount],
         fee: i64,
     ) -> Result<(Vec<DiscountOffer>, Vec<RefusedCode>), Error> {
-        let ready = self.ready_for(tenant, query, codes).await?;
+        let mut ready = self.ready_for(tenant, query, query.codes).await?;
         let taken: Vec<Uuid> = applied
             .iter()
             .filter_map(|one| from_reference(one.reference.as_deref()?))
             .map(|(program, _)| program)
             .collect();
-        // Tính lại đúng những khoản đơn đang có trên tiền hàng: quà đã tặng chiếm chỗ trong hạn mức của phí giao.
-        let mut goods = ready.goods()?;
-        goods.retain(|step| taken.contains(&ready.rules[step.rule].id));
+        // Áp lại đúng những khoản đơn đang có trên tiền hàng: quà đã tặng chiếm chỗ trong hạn mức của phí giao. Không chọn lại: thiếu mã đã bị từ chối thì có thể chọn ra bộ khác.
+        let goods = again(&ready.basket, &ready.rules, |rule| taken.contains(&rule.id))?;
+        if locked {
+            // Người đang bị khoá thì mã phí giao nào cũng như mã không có.
+            for rule in ready.rules.iter_mut().filter(|rule| rule.benefit.is_on_shipping()) {
+                if rule.code.is_some() {
+                    rule.closed = Some(Reason::NotForBuyer);
+                }
+            }
+        }
         let steps: Vec<Step> = shipping(&ready.basket, &ready.rules, &goods, fee)?;
         // `orders` chỉ hỏi lại mã chưa bị từ chối; mã nay không mở được gì (vừa hết hạn, hay bên gọi hỏi thẳng) thì cũng là một lần gõ sai.
         let mut refused: Vec<RefusedCode> =
@@ -191,11 +208,14 @@ impl PromotionService {
                 refuse(&ready, step.rule, Some(reason), &mut refused);
             }
         }
+        if locked {
+            refused.clear();
+        }
         let language = Language::of(query.locale);
         let offers = steps.iter().filter_map(|step| {
             step.result.as_ref().ok().map(|cut| offer(&ready, step.rule, cut, language))
         });
-        Ok((offers.collect(), refused))
+        Ok((offers.collect(), as_typed(refused, query.codes)))
     }
 
     async fn fee_offers(
@@ -211,9 +231,8 @@ impl PromotionService {
         // Bị khoá thì `goods_offers` vừa từ chối mọi mã: không được mở mã nào ở đây.
         let locked =
             !query.codes.is_empty() && self.guesses.locked(tenant, query.guesser).await?.is_some();
-        let codes = if locked { &[] } else { query.codes };
         let (mut offers, mut refused) =
-            self.fee_answer(tenant, &query, codes, applied, fee).await?;
+            self.fee_answer(tenant, &query, locked, applied, fee).await?;
         if !refused.is_empty()
             && let Some(seconds) =
                 self.guesses.judge(tenant, query.guesser, guessed(&refused)).await?
@@ -221,7 +240,7 @@ impl PromotionService {
             if !query.preview {
                 return Err(too_many_attempts(seconds));
             }
-            (offers, _) = self.fee_answer(tenant, &query, &[], applied, fee).await?;
+            (offers, _) = self.fee_answer(tenant, &query, true, applied, fee).await?;
             refused = refused.iter().map(|one| RefusedCode::new(&one.code, TOO_MANY)).collect();
         }
         if let Some(error) = refusal(&refused).filter(|_| !query.preview) {
