@@ -190,14 +190,23 @@ impl PromotionService {
         let priced = self.priced(tenant, input.org_id, currency, price_list, &input.lines).await?;
         let lines: Vec<Line> = priced.into_iter().map(|(_, _, line)| line).collect();
         let (org, codes) = (input.org_id, &input.codes);
-        let mut ready =
-            self.ready(tenant, org, currency, buyer, &lines, codes, also.clone()).await?;
-        // Mã mở được chương trình nào thì lý do nằm ở bước của chương trình đó: nhân viên được xem chương trình.
-        let limited = !codes.is_empty()
-            && self.guesses.judge(tenant, guesser, &ready.unknown).await?.is_some();
-        if limited {
-            ready = self.ready(tenant, org, currency, buyer, &lines, &[], also).await?;
+        let mut limited = self.guesses.enter(tenant, guesser, codes).await?.is_some();
+        let mut ready = None;
+        if !limited {
+            let found = self.ready(tenant, org, currency, buyer, &lines, codes, also.clone()).await;
+            if !codes.is_empty() {
+                if let Ok(found) = &found {
+                    // Mã mở được chương trình nào thì lý do nằm ở bước của chương trình đó: nhân viên được xem chương trình.
+                    limited = self.guesses.judge(tenant, guesser, &found.unknown).await?.is_some();
+                }
+                self.guesses.leave(tenant, guesser, codes).await?;
+            }
+            ready = Some(found?);
         }
+        let ready = match ready.filter(|_| !limited) {
+            Some(ready) => ready,
+            None => self.ready(tenant, org, currency, buyer, &lines, &[], also).await?,
+        };
         let goods = ready.goods()?;
         let fee = input.shipping_fee_minor.unwrap_or_default();
         let on_fee = shipping(&ready.basket, &ready.rules, &goods, fee)?;

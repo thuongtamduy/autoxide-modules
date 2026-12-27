@@ -4,7 +4,7 @@
 use autoxide_kernel::error::Error;
 use modules_money::{Discount, Money, Ratio};
 
-use super::{Basket, Benefit, Cut, Lowered, Reason, Rule, Step, covered, needs};
+use super::{Basket, Benefit, Cut, Lowered, Reason, Rule, Step, covered, needs, normal_of};
 use crate::sums::{self, add, at_most, less};
 
 /// `goods`: các bước đã xét trên tiền hàng, như [`super::goods`] trả. `fee`: phí giao đã gồm thuế.
@@ -14,10 +14,15 @@ pub(crate) fn shipping(
     goods: &[Step],
     fee: i64,
 ) -> Result<Vec<Step>, Error> {
+    // Hàng đã mua thật, và quà đã tính vào nó.
+    let mut paid: Vec<i64> = basket.items.iter().map(|item| item.quantity).collect();
     let mut gifts = vec![0; basket.items.len()];
-    for step in goods.iter().filter(|step| rules[step.rule].benefit.is_gift()) {
-        for (at, own) in step.result.iter().flat_map(|cut| &cut.counted) {
-            gifts[*at] = add(basket.currency, [gifts[*at], *own])?;
+    for cut in goods.iter().filter_map(|step| step.result.as_ref().ok()) {
+        for (at, units) in &cut.given {
+            paid[*at] -= units;
+        }
+        for (at, value) in &cut.charged {
+            gifts[*at] = add(basket.currency, [gifts[*at], *value])?;
         }
     }
     let mut order: Vec<usize> =
@@ -25,7 +30,7 @@ pub(crate) fn shipping(
     order.sort_by_key(|at| rules[*at].order());
     let mut steps = Vec::with_capacity(order.len());
     for at in order {
-        steps.push(Step { rule: at, result: one(basket, &rules[at], &gifts, fee)? });
+        steps.push(Step { rule: at, result: one(basket, &rules[at], (&paid, &gifts), fee)? });
     }
     let amount = |step: &Step| step.result.as_ref().map_or(0, |cut| cut.amount);
     // Cái đứng trước thắng khi bằng nhau.
@@ -43,7 +48,7 @@ pub(crate) fn shipping(
 fn one(
     basket: &Basket,
     rule: &Rule,
-    gifts: &[i64],
+    (paid, gifts): (&[i64], &[i64]),
     fee: i64,
 ) -> Result<Result<Cut, Reason>, Error> {
     if let Some(reason) = needs(basket, rule)? {
@@ -69,9 +74,12 @@ fn one(
         lowered.push(Lowered::Program);
     }
     if let Some(cap) = rule.legal_cap {
-        // Giao hàng miễn phí là dịch vụ tặng kèm: không quá trần trên giá trị hàng được khuyến mại.
+        // Giao hàng miễn phí là dịch vụ tặng kèm: cộng với quà khác, không quá trần trên giá trị hàng phải MUA. Món đã được tặng không phải hàng mua.
         let lines = covered(basket, rule);
-        let normal = add(currency, lines.iter().map(|at| basket.items[*at].normal))?;
+        let mut normal = 0;
+        for at in &lines {
+            normal = add(currency, [normal, normal_of(basket, *at, paid[*at].max(0))?])?;
+        }
         let given = add(currency, lines.iter().map(|at| gifts[*at]))?;
         let room = less(currency, at_most(currency, normal, cap)?, given)?.max(0);
         if amount > room && rule.enforce {
@@ -91,8 +99,11 @@ fn one(
         base: fee,
         amount,
         lines: Vec::new(),
-        counted: Vec::new(),
+        own: Vec::new(),
+        bought: Vec::new(),
+        reduced: Vec::new(),
         given: Vec::new(),
+        charged: Vec::new(),
         lowered,
         free: 0,
         over,

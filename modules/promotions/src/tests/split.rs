@@ -168,7 +168,8 @@ async fn ho_so_gop_luc_dang_tach() {
         let north = world.split().await;
         let merge = json!({"source_id": one, "source_version": "*"});
         ok(app, "north", "POST", &format!("/customers/{two}/merge"), Some(merge)).await;
-        // Người thứ ba đòi xoá dữ liệu ở khách mới.
+        // Người thứ ba huỷ đơn rồi đòi xoá dữ liệu ở khách mới.
+        ok(app, "north", "POST", &format!("/orders/{}/cancel", id(&sold)), Some(json!({"reason": "other"}))).await;
         People.erase(&north, &Subject::Contact(uuid(&gone))).await.unwrap();
         app.modules().personal_data().subjects().erase(&north, &Subject::Contact(uuid(&gone))).await.unwrap();
         drain(app).await;
@@ -363,9 +364,9 @@ async fn dang_dat_luc_tach() {
         for tenant in [&world.acme, &north] {
             crate::jobs::check_all(&service, tenant).await.unwrap();
         }
-        // Lần đặt đã sang khách mới, nhưng lệnh trả muộn tới khách cũ vẫn trả được lượt còn ở đây.
+        // Lần đặt đã sang khách mới và có thể thành ở đó: khách cũ để nguyên lượt, đếm dư chứ không cho dư. Gộp về thì hết dư.
         let seen = ok(app, "boss", "GET", &format!("/promotions/programs/{program}"), None).await;
-        assert_eq!(seen["used_count"], json!(0));
+        assert_eq!(seen["used_count"], json!(1));
         let merged = app
             .merge_tenant("acme-a", "acme", tree.root)
             .await
@@ -373,6 +374,9 @@ async fn dang_dat_luc_tach() {
             .map_err(|e| e.to_string());
         assert_eq!(merged, Ok(()));
         drain(app).await;
+        // Quá một giờ mà `orders` không biết nó: lần đặt đã bị bỏ, lượt được trả.
+        app.clock().advance(Duration::from_hours(2));
+        crate::jobs::check_all(&service, &world.acme).await.unwrap();
         assert_eq!(audit_tenant(&world.acme).await, 0);
     })
     .await

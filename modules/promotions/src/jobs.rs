@@ -10,12 +10,15 @@ use std::sync::Arc;
 
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
-use autoxide_kernel::job::{JobContext, JobHandler, Schedule};
+use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, Schedule};
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::notice::Notices;
-use crate::service::PromotionService;
+use crate::people::MatchBuyers;
+use crate::service::{PromotionService, day_of};
 
 pub(crate) const RECONCILE: &str = "promotions.reconcile";
 pub(crate) const START_DAY: &str = "promotions.start_day";
@@ -64,7 +67,24 @@ impl JobHandler for CatchUp {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         check_all(&self.0, tenant).await?;
-        self.0.align_people(tenant, true).await
+        self.0.match_buyers(tenant, MatchBuyers::default()).await
+    }
+}
+
+/// Loại job mà core tự xếp khi module chạy lại; module tự xếp thêm sau tách / gộp.
+#[derive(Debug, Serialize, Deserialize)]
+struct Again {}
+
+impl Job for Again {
+    const KIND: &'static str = CATCH_UP;
+}
+
+impl PromotionService {
+    /// Xếp một lượt khớp lại cả sổ.
+    async fn catch_up(&self, tenant: &TenantContext) -> Result<(), Error> {
+        let transaction = tenant.db().begin_write().await?;
+        self.jobs.enqueue(&transaction, tenant, &Again {}, EnqueueOptions::default()).await?;
+        transaction.commit().await
     }
 }
 
@@ -81,9 +101,20 @@ impl JobHandler for StartDay {
         let checked = check_all(&self.service, tenant).await;
         let resumed = self.service.resume_batches(tenant).await;
         let dropped = self.service.drop_marks(tenant).await;
+        let settled = self.service.settle_settings(tenant).await;
+        // Mỗi tuần một lần khớp người mua trên cả sổ: đơn bỏ dấu người mua muộn (khi nó đóng) thì sổ này cũng phải bỏ.
+        let matched = match weekly(Timestamp::now()) {
+            true => self.service.match_buyers(tenant, MatchBuyers::default()).await,
+            false => Ok(()),
+        };
         let told = self.notices.ending_soon(tenant, self.service.config.notice_days).await;
-        checked.and(resumed).and(dropped).and(told)
+        checked.and(resumed).and(dropped).and(settled).and(matched).and(told)
     }
+}
+
+/// Chủ nhật, giờ Việt Nam.
+fn weekly(now: Timestamp) -> bool {
+    day_of(now).format("%u") == "7"
 }
 
 /// Một đơn đổi trạng thái.
@@ -105,8 +136,21 @@ pub(crate) struct Moved(pub(crate) Arc<PromotionService>);
 impl EventHandler for Moved {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         self.0.resume_batches(&event.tenant).await?;
-        check_all(&self.0, &event.tenant).await?;
-        // Hồ sơ gộp, xoá ở khách kia trong lúc tách: chỉ nay mới thấy. Vừa GỘP thì mọi hồ sơ đã ở đây, nên hồ sơ không có là đã xoá; vừa TÁCH thì có thể nó ở lại khách cũ.
-        self.0.align_people(&event.tenant, event.payload["kind"] == "merge").await
+        self.0.settle_settings(&event.tenant).await?;
+        // Phần đi hết cả sổ thì làm trong job: một event không được chạy quá lâu.
+        self.0.catch_up(&event.tenant).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moi_tuan_mot_lan() {
+        let at = |raw: &str| Timestamp::parse_rfc3339(raw).unwrap();
+        // 23/8/2026 là Chủ nhật; 17 giờ UTC hôm trước là 0 giờ ở Việt Nam.
+        assert!(weekly(at("2026-08-22T17:30:00Z")) && !weekly(at("2026-08-22T16:30:00Z")));
+        assert!(!weekly(at("2026-08-23T17:30:00Z")));
     }
 }

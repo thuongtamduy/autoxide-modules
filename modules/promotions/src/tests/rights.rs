@@ -219,7 +219,8 @@ async fn event_lo_khi_tat_duoc_khop_lai() {
         let seen = ok(app, "boss", "GET", &format!("/promotions/programs/{program}"), None).await;
         assert_eq!(
             (minor(&again["amounts"], "discount_minor"), left),
-            (0, 0),
+            // Hồ sơ của người thứ ba bị xoá mà đơn còn nêu nó: ID không dẫn tới đâu, để nguyên như ở đơn, vì hồ sơ không thấy được cũng có thể đang ở khách khác.
+            (0, 1),
             "used_count {}",
             seen["used_count"]
         );
@@ -367,6 +368,41 @@ async fn go_module_roi_cam_lai() {
         crate::jobs::check_all(&service(&app), &app.default_tenant()).await.unwrap();
         assert_eq!((before, counted(&app, &program).await), ((2, 20_000), (1, 10_000)));
         audit_tenant(&app.default_tenant()).await;
+    })
+    .await
+    .unwrap();
+}
+
+#[cfg(test)]
+mod kit {
+    pub(super) use autoxide_kernel::unstable::storage::Storage;
+}
+
+/// Tool nhập file của core không phải đường vòng: agent thêm mã ở đó cũng không được.
+#[tokio::test]
+async fn agent_khong_them_ma_qua_nhap_file() {
+    TestDatabase::run(async |test| {
+        let agent = Principal::new(Uuid::from_u128(0xa1), everything().into_iter().map(str::to_owned));
+        let agent = agent.with_actor_kind(ActorKind::Agent);
+        let app = people(builder(test))
+            .principal("agent", agent)
+            .provide::<dyn kit::Storage>(Arc::new(autoxide_testkit::MemoryStorage::new()))
+            .publish_users()
+            .build()
+            .await
+            .unwrap();
+        let store = stock_up(app).await;
+        let program = store.runs(json!({"trigger": "code"})).await;
+        let client = store.mcp("agent").await.unwrap();
+        let args = json!({"program_id": program, "code": "TRUCTIEP", "terms": {}});
+        let direct = client.call_tool(tool("promotions.create_code", args)).await.unwrap();
+        assert_eq!(direct.is_error, Some(true));
+        let args = json!({"importer": "promotions.codes", "content": format!("program_id,code\n{program},QUAFILE\n")});
+        let answer = client.call_tool(tool("kernel.create_import", args)).await.unwrap();
+        client.cancel().await.unwrap();
+        drain(&store).await;
+        let made = call(&store, "boss", "POST", "/promotions/codes/search", Some(json!({"code": "QUAFILE"}))).await;
+        assert_eq!(made.0.as_u16(), 404, "agent tự thêm được mã: {} | {answer:?}", made.1);
     })
     .await
     .unwrap();

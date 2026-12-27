@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::exports::{
@@ -211,12 +212,24 @@ fn span(
 
 struct CodesImport(Arc<PromotionService>);
 
+/// Thêm mã là cho đi tiền: AI agent gọi `create_code` thì phải chờ người duyệt, nên cũng không được đi đường tool nhập file của core.
+fn no_agents(principal: &Principal) -> Result<(), Error> {
+    if principal.actor_kind() != ActorKind::Agent {
+        return Ok(());
+    }
+    Err(Error::forbidden(
+        "promotions.import_needs_person",
+        "An AI agent may not import discount codes: add them one by one, or as a batch, where a person approves it.",
+    ))
+}
+
 #[autoxide_kernel::async_trait]
 impl ImportHandler for CodesImport {
     type Row = Code;
 
     async fn check(&self, context: &ImportContext, row: &ImportRow) -> Result<Code, Error> {
         let (tenant, principal) = (context.tenant(), context.principal());
+        no_agents(principal)?;
         let mut problems = Vec::new();
         let code = check_code("code", row.text("code").unwrap_or_default(), &mut problems);
         let terms = CodeTerms {
@@ -248,6 +261,7 @@ impl ImportHandler for CodesImport {
         transaction: &TenantTx,
         rows: Vec<Code>,
     ) -> Result<(), Error> {
+        no_agents(context.principal())?;
         // Khoá theo ID như mọi lệnh khoá nhiều chương trình, không theo thứ tự dòng trong file.
         let programs: BTreeSet<Uuid> = rows.iter().map(|row| row.program_id).collect();
         for id in programs {

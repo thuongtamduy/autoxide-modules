@@ -3,6 +3,7 @@
 //! `TestApp` dựng module như server cùng `content`, `catalog`, `customers`, `inventory`, `orders` THẬT; chỉ danh mục hành chính, hộp thư và hộp thông báo là giả. Đơn hàng đi qua REST
 //! của `orders`, nên phần cắm vào được thử như lúc chạy thật. [`audit`] soát lại mọi con số đếm; gọi nó ở cuối mọi kịch bản.
 
+mod buyers;
 mod buying;
 mod codes;
 mod engine;
@@ -12,6 +13,7 @@ mod isolation;
 mod law;
 mod moderation;
 mod money;
+mod moves;
 mod notices;
 mod overview;
 mod privacy;
@@ -596,4 +598,12 @@ impl Tree {
         write.commit().await.unwrap();
         self
     }
+}
+
+/// Module vừa chạy lại sau khi lỡ event: đúng loại job mà core xếp lúc đó.
+async fn catch_up(app: &TestApp, tenant: &TenantContext) {
+    let service = service(app);
+    crate::jobs::check_all(&service, tenant).await.unwrap();
+    service.match_buyers(tenant, crate::people::MatchBuyers::default()).await.unwrap();
+    drain(app).await;
 }

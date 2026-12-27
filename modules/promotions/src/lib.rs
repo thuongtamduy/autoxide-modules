@@ -60,7 +60,7 @@ use crate::guard::Guesses;
 use crate::jobs::{CatchUp, Moved, OrderChanged, Reconcile, StartDay};
 use crate::moderation::Declared;
 use crate::offers::plug::Plug;
-use crate::people::{Customers, People};
+use crate::people::{Customers, MatchBuyers, Matcher, People};
 use crate::service::PromotionService;
 
 /// The `promotions` module, for a server to register: `Autoxide::new().module(promotions::module)`. Register it AFTER `content`, `catalog`, `customers`
@@ -142,6 +142,7 @@ impl Module for PromotionsModule {
         context.job(JobRegistration::new(MakeCodes::KIND, Arc::new(Generator(service.clone()))))?;
         context.job(JobRegistration::new(jobs::RECONCILE, Arc::new(Reconcile(service.clone()))))?;
         context.job(JobRegistration::new(jobs::CATCH_UP, Arc::new(CatchUp(service.clone()))))?;
+        context.job(JobRegistration::new(MatchBuyers::KIND, Arc::new(Matcher(service.clone()))))?;
         let notices = notice::start(context)?;
         let start_day = StartDay { service: service.clone(), notices };
         context.job(JobRegistration::new(jobs::START_DAY, Arc::new(start_day)))?;

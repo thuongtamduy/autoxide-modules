@@ -2,8 +2,9 @@
 //! thêm được gì.
 //!
 //! - **Chỉ mã sai mới đếm**, và đếm sau khi đã xét: bốn mươi người cùng một mạng, mỗi người một mã đúng, không ai khoá ai.
-//! - **Câu trả lời chỉ ra khỏi đây sau khi đếm xong.** Bắn nhiều lệnh cùng lúc thì lệnh nào đếm quá mức sẽ bị giữ câu trả lời lại, và mã đúng tìm được sau lúc khoá cũng vậy.
-//! - **Máy chủ của website** gõ hộ mọi người mua: đếm riêng từng giỏ, nên một kẻ dò chỉ khoá chính nó. Trần chung của máy chủ cao hơn nhiều, chỉ để chặn dò bằng rất nhiều giỏ.
+//! - **Đang bị khoá thì không xét mã nào**, cũng không ghi là đã thử: mã gõ lúc bị khoá thì hết khoá gõ lại vẫn phải tính như mã mới.
+//! - **Câu trả lời chỉ ra khỏi đây sau khi đếm xong**, và mỗi người chỉ được xét chừng [`AT_ONCE`] mã cùng một lúc: bắn cả nghìn lệnh cùng lúc không biết thêm được bao nhiêu.
+//! - **Máy chủ của website** gõ hộ mọi người mua: đếm riêng từng giỏ, nên một kẻ dò chỉ khoá chính giỏ của nó. Giỏ đã bị khoá thì không cộng thêm vào trần chung của máy chủ.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -19,6 +20,9 @@ const HOUR: Duration = Duration::from_secs(3600);
 /// Gõ nhầm vài lần, thử vài mã cũ: vẫn thừa. Dò một mã 60 bit thì không đi tới đâu.
 const PER_PERSON: u32 = 20;
 const PER_SERVER: u32 = 20_000;
+/// Số mã đang xét cùng lúc của một người. Quá thì chờ vài giây, không phải một giờ: nhiều người thật có thể đứng sau cùng một địa chỉ.
+const AT_ONCE: u32 = 60;
+const MOMENT: Duration = Duration::from_secs(5);
 
 pub(crate) struct Guesses {
     person: Throttle,
@@ -29,6 +33,8 @@ pub(crate) struct Guesses {
     close: Throttle,
     /// Hỏi khoá đó có đang đóng không. Cùng khoá đếm với `close` nhưng trần không ai tới, nên hỏi bao nhiêu lần cũng không tự đóng.
     look: Throttle,
+    /// Mã đang xét dở; lần nào xong thì trả lại chỗ, máy chủ dừng giữa chừng thì chỗ tự trống sau một phút.
+    now: Throttle,
 }
 
 impl Guesses {
@@ -40,6 +46,8 @@ impl Guesses {
             again: of(1)?,
             close: of(0)?,
             look: of(1_000_000_000)?,
+            now: Throttle::new("promotions", AT_ONCE, Duration::from_secs(60))?
+                .with_lock(MOMENT)?,
         })
     }
 
@@ -52,6 +60,46 @@ impl Guesses {
         buyer.into_iter().chain([(&self.server, guesser.key.to_owned())]).collect()
     }
 
+    /// Trước khi xét các mã `codes`: người gõ có phải chờ không, bao nhiêu giây. Được xét thì xong phải gọi [`leave`](Self::leave).
+    pub(crate) async fn enter(
+        &self,
+        tenant: &TenantContext,
+        guesser: Guesser<'_>,
+        codes: &[String],
+    ) -> Result<Option<u64>, Error> {
+        if codes.is_empty() {
+            return Ok(None);
+        }
+        if let Some(seconds) = self.locked(tenant, guesser).await? {
+            return Ok(Some(seconds));
+        }
+        let key = self.now_key(guesser);
+        for _ in codes {
+            if let Outcome::Limited { retry_after } = self.now.hit(tenant, &key).await? {
+                return Ok(Some(retry_after));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) async fn leave(
+        &self,
+        tenant: &TenantContext,
+        guesser: Guesser<'_>,
+        codes: &[String],
+    ) -> Result<(), Error> {
+        let key = self.now_key(guesser);
+        for _ in codes {
+            self.now.refund(tenant, &key).await?;
+        }
+        Ok(())
+    }
+
+    fn now_key(&self, guesser: Guesser<'_>) -> String {
+        let who = self.counted(guesser).into_iter().next().map(|(_, who)| who);
+        format!("now:{}", who.unwrap_or_default())
+    }
+
     /// Ghi các mã sai `wrong`, rồi nói người gõ có đang bị khoá không: số giây phải chờ. Bị khoá thì bên gọi phải bỏ mọi điều vừa biết về các mã.
     pub(crate) async fn judge(
         &self,
@@ -59,6 +107,9 @@ impl Guesses {
         guesser: Guesser<'_>,
         wrong: impl IntoIterator<Item = &String>,
     ) -> Result<Option<u64>, Error> {
+        if let Some(seconds) = self.locked(tenant, guesser).await? {
+            return Ok(Some(seconds));
+        }
         let counted = self.counted(guesser);
         let wrong: BTreeSet<String> = wrong.into_iter().map(|code| normalized(code)).collect();
         for code in wrong {
@@ -68,16 +119,19 @@ impl Guesses {
                 continue;
             }
             for (throttle, who) in &counted {
-                if !throttle.hit(tenant, &format!("guess:{who}")).await?.is_allowed() {
-                    let _ = self.close.hit(tenant, &closed(who)).await?;
-                    if guesser.many && *who == guesser.key {
-                        tracing::warn!(
-                            "a website server typed so many wrong discount codes that all its codes are refused for an hour"
-                        );
-                    }
+                if throttle.hit(tenant, &format!("guess:{who}")).await?.is_allowed() {
+                    continue;
                 }
+                if guesser.many && *who == guesser.key {
+                    tracing::warn!(
+                        "a website server typed so many wrong discount codes that all its codes are refused for an hour"
+                    );
+                }
+                let _ = self.close.hit(tenant, &closed(who)).await?;
+                return self.locked(tenant, guesser).await;
             }
         }
+        // Lệnh khác của cùng người vừa khoá trong lúc lệnh này đang xét.
         self.locked(tenant, guesser).await
     }
 

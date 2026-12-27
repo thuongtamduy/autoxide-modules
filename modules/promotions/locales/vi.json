@@ -41,6 +41,7 @@
   "promotions.code_not_combined": "Mã này không dùng chung được với khoản giảm lợi hơn mà đơn đang có. Hãy bỏ mã để tiếp tục.",
   "promotions.code_not_found": "Không có mã giảm giá nào có ID này.",
   "promotions.code_not_usable": "Mã này không dùng được cho đơn này: có thể gõ nhầm, đã hết hạn, hết lượt, hoặc không dành cho người mua hay hàng này.",
+  "promotions.import_needs_person": "AI agent không được nhập mã giảm giá từ file: hãy thêm từng mã hay sinh cả lô, ở đó có người duyệt.",
   "promotions.not_ready": "Chưa bật được khuyến mại này; `errors` nêu còn thiếu gì, phần kiểm tra của chương trình nêu căn cứ pháp luật.",
   "promotions.offer_changed": "Một khuyến mại của đơn vừa kết thúc hoặc hết lượt. Hãy xem lại tổng tiền.",
   "promotions.person_required": "Chỉ người đang đăng nhập mới khai được: đây là lời khai của cửa hàng với pháp luật.",

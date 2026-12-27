@@ -32,6 +32,7 @@ While buyers look at a cart nothing is refused: `refused_codes` of the quote has
 | <a id="promotions.batch_not_found"></a>`promotions.batch_not_found` | 404 | No batch of codes with this id where you may look. | List the batches again. |
 | <a id="promotions.site_not_found"></a>`promotions.site_not_found` | 404 | The tenant setting `content.sites` has no such website. | Check the `site` parameter. |
 | <a id="promotions.person_required"></a>`promotions.person_required` | 403 | What the shop declares about the law is stated by a signed-in person: not by an API key, app or AI agent. | Ask a person who holds `promotions.publish` to do it. |
+| <a id="promotions.import_needs_person"></a>`promotions.import_needs_person` | 403 | An AI agent tried to import discount codes from a file, which would go around the approval that adding codes needs. | Let the agent add codes with `create_code` or `create_code_batch`, or a person import the file. |
 | <a id="promotions.not_ready"></a>`promotions.not_ready` | 409 | The promotion cannot be turned on yet. `errors` has one entry per reason with the codes of `GET /promotions/programs/{id}/check`, which also gives the legal basis. | Put right what blocks, then turn it on again. |
 | <a id="promotions.program_running"></a>`promotions.program_running` | 409 | It is turned on, so it cannot be changed: buyers see it. | Pause it first. |
 | <a id="promotions.program_finished"></a>`promotions.program_finished` | 409 | It was ended, for good. | Make a new promotion. |

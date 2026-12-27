@@ -134,18 +134,28 @@ impl PromotionService {
                 None => Ok(DiscountAnswer::new(Vec::new()).refusing(refused)),
             };
         }
-        let (mut offers, mut refused) = self.goods_answer(tenant, &query, query.codes).await?;
-        if !query.codes.is_empty()
-            && let Some(seconds) =
-                self.guesses.judge(tenant, query.guesser, guessed(&refused)).await?
-        {
-            if !query.preview {
-                return Err(too_many_attempts(seconds));
+        let (guesser, codes) = (query.guesser, query.codes);
+        let mut wait = self.guesses.enter(tenant, guesser, codes).await?;
+        let mut answer = None;
+        if wait.is_none() {
+            let found = self.goods_answer(tenant, &query, codes).await;
+            if !codes.is_empty() {
+                if let Ok((_, refused)) = &found {
+                    wait = self.guesses.judge(tenant, guesser, guessed(refused)).await?;
+                }
+                self.guesses.leave(tenant, guesser, codes).await?;
             }
-            // Bỏ hết những gì vừa biết về các mã, tính lại như không gõ mã nào.
-            (offers, _) = self.goods_answer(tenant, &query, &[]).await?;
-            refused = query.codes.iter().map(|code| RefusedCode::new(code, TOO_MANY)).collect();
+            answer = Some(found?);
         }
+        let (offers, refused) = match (wait, answer) {
+            (Some(seconds), _) if !query.preview => return Err(too_many_attempts(seconds)),
+            (None, Some(answer)) => answer,
+            // Bỏ hết những gì vừa biết về các mã, tính như không gõ mã nào.
+            _ => {
+                let (offers, _) = self.goods_answer(tenant, &query, &[]).await?;
+                (offers, codes.iter().map(|code| RefusedCode::new(code, TOO_MANY)).collect())
+            }
+        };
         if let Some(error) = refusal(&refused).filter(|_| !query.preview) {
             return Err(error);
         }

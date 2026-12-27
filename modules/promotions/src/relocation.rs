@@ -10,6 +10,7 @@ use autoxide_kernel::tenancy::Relocation;
 use crate::batches::MakeCodes;
 use crate::jobs::{RECONCILE, START_DAY};
 use crate::notice::Tell;
+use crate::people::MatchBuyers;
 
 /// Event của core, ghi ở khách NHẬN dữ liệu khi lượt tách / gộp đã xong.
 pub(crate) const FINISHED: &str = "kernel.relocation_finished";
@@ -23,5 +24,5 @@ pub(crate) fn relocation() -> Relocation {
         .follow("promotions_batch", "program_id", "promotions_program")
         .follow("promotions_code", "program_id", "promotions_program")
         .follow("promotions_use", "program_id", "promotions_program")
-        .stay_jobs(&[MakeCodes::KIND, RECONCILE, START_DAY, Tell::KIND])
+        .stay_jobs(&[MakeCodes::KIND, MatchBuyers::KIND, RECONCILE, START_DAY, Tell::KIND])
 }

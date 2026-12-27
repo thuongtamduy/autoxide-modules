@@ -1,4 +1,6 @@
 //! Đơn ngẫu nhiên (hạt giống cố định) qua `orders` THẬT, từ đặt tới trả hết hàng, so với một phép tính viết lại độc lập: không dùng `engine`, không dùng `modules_money`.
+use std::collections::BTreeSet;
+
 use super::*;
 
 struct Dice(u64);
@@ -105,17 +107,23 @@ impl Plan {
 }
 
 /// Từng chương trình trừ bao nhiêu trên từng dòng.
-type Cuts = Vec<(usize, Vec<(usize, i64)>)>;
+type Cuts = Vec<(usize, Units)>;
+/// Theo dòng: số món, hay số tiền.
+type Units = Vec<(usize, i64)>;
 
 /// (trừ trên từng dòng của từng chương trình trên hàng, trừ trên phí của từng chương trình).
 fn model(rows: &[Row], plans: &[Plan], fee: i64) -> (Cuts, Option<(usize, i64)>) {
-    let mut left: Vec<i64> = rows.iter().map(|row| row.amount).collect();
-    // Giá trước khuyến mại của phần hàng mà tiền ở dòng trả cho; đã giảm giá bao nhiêu; quà tính vào dòng; số món đã tặng hẳn.
-    let mut base: Vec<i64> = rows.iter().map(|row| row.normal).collect();
-    let mut cuts: Vec<i64> = rows.iter().map(|row| row.normal - row.amount).collect();
-    let (mut gifts, mut given) = (vec![0; rows.len()], vec![0; rows.len()]);
+    // Sổ hàng: mỗi dòng còn phải trả bao nhiêu, cho mấy món; và giá trị quà tính vào nó.
+    let mut price: Vec<i64> = rows.iter().map(|row| row.amount).collect();
+    let mut paid: Vec<i64> = rows.iter().map(|row| row.count).collect();
+    let mut gifts = vec![0; rows.len()];
     let flat: Vec<Row> = rows.iter().map(|row| Row { tax: 0, ..row.clone() }).collect();
-    let mut taken = Vec::new();
+    let regular = |at: usize, units: i64| rows[at].normal * units / rows[at].count;
+    let mut taken: Cuts = Vec::new();
+    // Chương trình bị một trần hạ xuống.
+    let mut lowered = BTreeSet::new();
+    // Bộ của từng "mua X tặng Y": (vị trí trong `taken`, món phải mua, món được giảm, có tặng hẳn không).
+    let mut sets: Vec<(usize, Units, Units, bool)> = Vec::new();
     let is_line = |plan: &Plan| {
         plan.only.is_some()
             || matches!(plan.kind, Kind::Each(_) | Kind::Pair { .. } | Kind::Steps { .. })
@@ -137,26 +145,25 @@ fn model(rows: &[Row], plans: &[Plan], fee: i64) -> (Cuts, Option<(usize, i64)>)
         if !enough(plan, &mine) {
             continue;
         }
-        let weights: Vec<(usize, i64)> = mine.iter().map(|one| (*one, left[*one])).collect();
+        let weights: Units = mine.iter().map(|one| (*one, price[*one])).collect();
         let whole: i64 = weights.iter().map(|one| one.1).sum();
-        // Của "mua X tặng Y": tính vào hạn mức ở dòng nào; món nào được tặng hẳn.
-        let mut counts: Option<Vec<(usize, i64)>> = None;
-        let mut pair: Option<Vec<(usize, i64)>> = None;
-        let mut off: Vec<(usize, i64)> = match &plan.kind {
+        // Giảm giá được tới đâu mà món phải trả tiền không dưới nửa giá.
+        let room = |one: usize| (price[one] - (regular(one, paid[one]) + 1) / 2).max(0);
+        let mut set: Option<(Units, Units, Units)> = None;
+        let mut off: Units = match &plan.kind {
             Kind::Fee(_) | Kind::FeeAmount(_) => continue,
             Kind::Percent(share) => spread(half_up(whole, *share, 10_000), &weights, rows),
             Kind::Amount(most) => spread(whole.min(*most), &weights, rows),
             Kind::Each(each) => {
-                mine.iter().map(|one| (*one, left[*one].min(each * rows[*one].count))).collect()
+                mine.iter().map(|one| (*one, price[*one].min(each * paid[*one]))).collect()
             }
-            Kind::Steps { from, share, more, price } => mine
+            Kind::Steps { from, share, more, price: each } => mine
                 .iter()
                 .map(|one| {
-                    let count = rows[*one].count;
-                    let off = if count >= *more {
-                        (left[*one] - price * count).max(0)
-                    } else if count >= *from {
-                        half_up(left[*one], *share, 10_000)
+                    let off = if paid[*one] >= *more {
+                        (price[*one] - each * paid[*one]).max(0)
+                    } else if paid[*one] >= *from {
+                        half_up(price[*one], *share, 10_000)
                     } else {
                         0
                     };
@@ -164,129 +171,179 @@ fn model(rows: &[Row], plans: &[Plan], fee: i64) -> (Cuts, Option<(usize, i64)>)
                 })
                 .collect(),
             Kind::Pair { buy, get, share } => {
-                let units: i64 = mine.iter().map(|one| rows[*one].count).sum();
-                let sets = units / (buy + get);
-                let by = |price: &dyn Fn(usize) -> i64, a: usize, b: usize| {
-                    let each =
-                        |x: usize, y: usize| i128::from(price(x)) * i128::from(rows[y].count);
-                    each(a, b).cmp(&each(b, a))
+                let free = *share == 10_000;
+                let many = mine.iter().map(|one| paid[*one]).sum::<i64>() / (buy + get);
+                let cross = |a: (i64, i64), b: (i64, i64)| {
+                    (i128::from(a.0) * i128::from(b.1)).cmp(&(i128::from(b.0) * i128::from(a.1)))
                 };
-                let mut cheap = mine.clone();
-                cheap.sort_by(|a, b| by(&|x| left[x], *a, *b).then(rows[*a].id.cmp(&rows[*b].id)));
-                let take = |from: &[usize], mut wanted: i64| -> Vec<(usize, i64)> {
-                    let mut taken = Vec::new();
-                    for one in from {
-                        let own = wanted.min(rows[*one].count);
-                        if own > 0 {
-                            taken.push((*one, own));
+                let take =
+                    |from: &[usize], mut wanted: i64, most: &dyn Fn(usize) -> i64| -> Units {
+                        let mut taken = Vec::new();
+                        for one in from {
+                            let own = wanted.min(most(*one));
+                            if own > 0 {
+                                taken.push((*one, own));
+                                wanted -= own;
+                            }
                         }
-                        wanted -= own;
-                    }
-                    taken
-                };
-                let reduced = take(&cheap, sets * get);
-                let prices: Vec<(usize, i64)> = reduced
-                    .iter()
-                    .map(|(one, own)| (*one, half_up(left[*one], *own, rows[*one].count)))
-                    .collect();
-                let value: i64 = prices.iter().map(|one| one.1).sum();
-                let counted = if *share == 10_000 {
-                    // Quà: nhiều nhất nửa giá của những món đắt nhất, đủ số phải mua.
-                    let mut dear = mine.clone();
-                    dear.sort_by(|a, b| {
-                        by(&|x| rows[x].normal, *b, *a).then(rows[*a].id.cmp(&rows[*b].id))
-                    });
-                    let bought = take(&dear, sets * buy);
-                    let worth =
-                        |one: usize, own: i64| half_up(rows[one].normal, own, rows[one].count);
-                    let mut weights: Vec<(usize, i64)> =
-                        bought.iter().map(|(one, own)| (*one, worth(*one, *own))).collect();
-                    let most = if bought.iter().all(|(one, _)| gifts[*one] == 0 && given[*one] == 0)
-                    {
-                        weights.iter().map(|one| one.1).sum::<i64>() / 2
-                    } else {
-                        for (one, weight) in &mut weights {
-                            let own =
-                                reduced.iter().find(|two| two.0 == *one).map_or(0, |two| two.1);
-                            let paid = (rows[*one].count - given[*one] - own).max(0);
-                            let paid = rows[*one].normal * paid / rows[*one].count;
-                            *weight = (*weight / 2).min((paid / 2 - gifts[*one]).max(0));
-                        }
-                        weights.iter().map(|one| one.1).sum()
+                        taken
                     };
-                    pair = Some(reduced.clone());
-                    spread(value.min(most), &weights, &flat)
-                } else {
-                    // Giảm giá của chính món đó: mỗi món nhiều nhất nửa giá trước khuyến mại.
-                    let mut own = spread(half_up(value, *share, 10_000), &prices, &flat);
-                    for (one, off) in &mut own {
-                        let room = (base[*one] / 2 - cuts[*one]).max(0);
-                        let units = reduced.iter().find(|two| two.0 == *one).unwrap().1;
-                        *off = (*off).min(room * units / rows[*one].count);
+                let mut cheap: Vec<usize> =
+                    mine.iter().copied().filter(|one| paid[*one] > 0).collect();
+                cheap.sort_by(|a, b| {
+                    cross((price[*a], paid[*a]), (price[*b], paid[*b]))
+                        .then(rows[*a].id.cmp(&rows[*b].id))
+                });
+                // Hàng đang mang quà của chương trình khác phải ở lại đủ để quà đó không quá nửa giá của nó.
+                let spare = |one: usize| {
+                    let mut most = paid[one];
+                    while free
+                        && most > 0
+                        && 2 * gifts[one] * rows[one].count > rows[one].normal * (paid[one] - most)
+                    {
+                        most -= 1;
                     }
-                    own
+                    if gifts[one] == 0 || !free { paid[one] } else { most }
                 };
-                let value = counted.iter().map(|one| one.1).sum();
-                counts = Some(counted);
-                spread(value, &weights, &flat)
+                let reduced = take(&cheap, many * get, &spare);
+                let count: i64 = reduced.iter().map(|one| one.1).sum();
+                if count == 0 {
+                    continue;
+                }
+                let mut dear = mine.clone();
+                dear.sort_by(|a, b| {
+                    let normal = |one: usize| (rows[one].normal, rows[one].count);
+                    (gifts[*a] > 0)
+                        .cmp(&(gifts[*b] > 0))
+                        .then(cross(normal(*b), normal(*a)))
+                        .then(rows[*a].id.cmp(&rows[*b].id))
+                });
+                let gone =
+                    |one: usize| reduced.iter().find(|two| two.0 == one).map_or(0, |two| two.1);
+                let sets = (count + get - 1) / get;
+                let bought = take(&dear, sets * buy, &|one| paid[one] - gone(one));
+                let now: Units = reduced
+                    .iter()
+                    .map(|(one, own)| (*one, half_up(price[*one], *own, paid[*one])))
+                    .collect();
+                if free {
+                    let market: i64 = reduced
+                        .iter()
+                        .map(|(one, own)| half_up(rows[*one].amount, *own, rows[*one].count))
+                        .sum();
+                    let mut worth: Units =
+                        bought.iter().map(|(one, own)| (*one, regular(*one, *own))).collect();
+                    let most = if bought.iter().all(|one| gifts[one.0] == 0) {
+                        worth.iter().map(|one| one.1).sum::<i64>() / 2
+                    } else {
+                        for (one, value) in &mut worth {
+                            let left = regular(*one, paid[*one] - gone(*one)) / 2 - gifts[*one];
+                            *value = (*value / 2).min(left.max(0));
+                        }
+                        worth.iter().map(|one| one.1).sum()
+                    };
+                    if market <= most {
+                        set = Some((bought, reduced, spread(market, &worth, &flat)));
+                        now
+                    } else {
+                        set = Some((bought, reduced, spread(most, &worth, &flat)));
+                        lowered.insert(*at);
+                        now.into_iter()
+                            .map(|(one, value)| {
+                                let part =
+                                    i128::from(value) * i128::from(most) / i128::from(market);
+                                (one, i64::try_from(part).unwrap())
+                            })
+                            .collect()
+                    }
+                } else {
+                    let value = half_up(now.iter().map(|one| one.1).sum(), *share, 10_000);
+                    set = Some((bought, reduced, Vec::new()));
+                    spread(value, &now, &flat)
+                }
             }
         };
         let sum: i64 = off.iter().map(|one| one.1).sum();
         if let Some(cap) = plan.cap.filter(|cap| *cap < sum) {
             // Chia trần theo phần đã tính; bằng nhau thì dòng đứng trước.
             off = spread(cap, &off.clone(), &flat);
+            lowered.insert(*at);
         }
-        if counts.is_none() {
-            let room = |one: usize| (base[one] / 2 - cuts[one]).max(0);
+        let gift = matches!(plan.kind, Kind::Pair { share: 10_000, .. });
+        let free = gift && !lowered.contains(at);
+        if !free {
+            let part = |one: usize| match &set {
+                None => room(one),
+                Some((_, reduced, _)) => {
+                    let own = reduced.iter().find(|two| two.0 == one).map_or(0, |two| two.1);
+                    room(one) * own / paid[one].max(1)
+                }
+            };
             let wanted: i64 = off.iter().map(|one| one.1).sum();
             for (one, share) in &mut off {
-                *share = (*share).min(room(*one));
+                *share = (*share).min(part(*one));
             }
             let short = wanted - off.iter().map(|one| one.1).sum::<i64>();
             if short > 0 && matches!(plan.kind, Kind::Amount(_)) {
-                let rooms: Vec<(usize, i64)> = off
-                    .iter()
-                    .filter(|one| one.1 > 0 || room(one.0) > 0)
-                    .map(|(one, share)| (*one, room(*one) - share))
-                    .collect();
+                let rooms: Units =
+                    off.iter().map(|(one, share)| (*one, part(*one) - share)).collect();
                 let more = short.min(rooms.iter().map(|one| one.1).sum());
                 for (one, more) in spread(more, &rooms, &flat) {
                     off.iter_mut().find(|two| two.0 == one).unwrap().1 += more;
                 }
             }
         }
-        let total: i64 = off.iter().map(|one| one.1).sum();
-        let counted = counts.map_or_else(|| off.clone(), |own| spread(total, &own, &flat));
         off.retain(|one| one.1 > 0);
         off.sort_unstable();
         if off.is_empty() {
             continue;
         }
-        let before = left.clone();
         for (one, share) in &off {
-            left[*one] -= share;
+            price[*one] -= share;
         }
-        for (one, share) in counted {
-            if pair.is_some() { gifts[one] += share } else { cuts[one] += share }
-        }
-        if let Some(free) = pair {
-            // Cả bộ mang mức đã giảm của dòng giảm sâu nhất.
-            for (one, own) in free {
-                given[one] += own;
+        if let Some((bought, reduced, charged)) = set {
+            let total: i64 = off.iter().map(|one| one.1).sum();
+            let charged = if free || !gift { charged } else { spread(total, &charged, &flat) };
+            for (one, value) in charged {
+                gifts[one] += value;
             }
-            let depth = |one: usize| (i128::from(cuts[one]), i128::from(before[one]));
-            let deepest = mine.iter().map(|one| depth(*one)).filter(|one| one.0 > 0);
-            let deepest = deepest.max_by(|a, b| (a.0 * b.1).cmp(&(b.0 * a.1)));
-            for one in &mine {
-                let money = i128::from(left[*one]);
-                cuts[*one] = match deepest {
-                    None => 0,
-                    Some((cut, whole)) => i64::try_from((money * cut + whole - 1) / whole).unwrap(),
-                };
-                base[*one] = left[*one] + cuts[*one];
+            if free {
+                for (one, own) in &reduced {
+                    paid[*one] -= own;
+                }
             }
+            sets.push((taken.len(), bought, reduced, free));
         }
         taken.push((*at, off));
+    }
+    // Chia tiền của từng bộ xuống các món trong bộ, theo giá cuối cùng.
+    let mut net = price.clone();
+    for (at, bought, reduced, free) in sets {
+        let own = taken[at].1.clone();
+        let total: i64 = own.iter().map(|one| one.1).sum();
+        let of =
+            |all: &Units, one: usize| all.iter().find(|two| two.0 == one).map_or(0, |two| two.1);
+        let weights: Units = (0..rows.len())
+            .map(|one| {
+                let units = of(&bought, one) + if free { 0 } else { of(&reduced, one) };
+                let mine = match paid[one] {
+                    0 => 0,
+                    all => net[one] * units.min(all) / all,
+                };
+                (one, of(&own, one) + mine)
+            })
+            .filter(|one| one.1 > 0)
+            .collect();
+        let mut shares = spread(total, &weights, &flat);
+        for (one, off) in &own {
+            net[*one] += off;
+        }
+        for (one, share) in &shares {
+            net[*one] -= share;
+        }
+        shares.retain(|one| one.1 > 0);
+        shares.sort_unstable();
+        taken[at].1 = shares;
     }
     let mut best: Option<(usize, i64)> = None;
     for at in order {
@@ -300,7 +357,7 @@ fn model(rows: &[Row], plans: &[Plan], fee: i64) -> (Cuts, Option<(usize, i64)>)
         if !enough(plan, &mine) {
             continue;
         }
-        let room = mine.iter().map(|one| rows[*one].normal).sum::<i64>() / 2
+        let room = mine.iter().map(|one| regular(*one, paid[*one])).sum::<i64>() / 2
             - mine.iter().map(|one| gifts[*one]).sum::<i64>();
         let off = off.min(plan.cap.unwrap_or(i64::MAX)).min(room.max(0));
         if off > 0 && best.is_none_or(|(_, most)| off > most) {

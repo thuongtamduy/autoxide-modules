@@ -559,3 +559,65 @@ async fn phi_giao_cua_don_co_ruou() {
     .await
     .unwrap();
 }
+
+/// Mua 2 áo tặng 1 phụ kiện, trong giỏ còn đồng hồ cũng thuộc nhóm quà nhưng không được tặng: đồng hồ giữ nguyên giá, thuế của nó đúng, trả lại nó thì hoàn đủ tiền của nó.
+#[tokio::test]
+async fn tra_mon_ngoai_bo_qua() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let standard = json!({"tax_category": "vat.standard"});
+        let (shirt, socks, watch) = (store.goods("AO", 100_000).await, store.goods("TAT", 50_000).await, store.goods_with("DONGHO", 1_000_000, standard).await.1);
+        let only = |ids: &[&str]| -> Value { ids.iter().map(|id| json!({"kind": "variant", "id": id})).collect() };
+        store.runs(json!({"title": "Mua 2 áo tặng 1 phụ kiện", "include": only(&[&shirt]), "gifts": only(&[&socks, &watch]),
+            "benefit": {"kind": "buy_get", "percent": null, "buy_quantity": 2, "get_quantity": 1}})).await;
+        let order = store.guest_buys(&[(&shirt, 2), (&socks, 1), (&watch, 1)], json!({})).await;
+        let seen = store.seen(&order).await;
+        let line = |id: &str| seen["lines"].as_array().unwrap().iter().find(|line| line["variant_id"] == json!(id)).unwrap();
+        // 50.000 chia trên bộ 250.000: áo 40.000, tất 10.000.
+        assert_eq!([&shirt, &socks, &watch].map(|id| minor(line(id), "total_minor")), [160_000, 40_000, 1_000_000]);
+        assert_eq!(minor(line(&watch), "tax_minor"), 90_909, "10% trong 1.000.000 đã gồm thuế");
+        for step in ["confirm", "ship", "deliver"] {
+            store.step(&order, step).await;
+        }
+        let mut back = Vec::new();
+        for (key, id_) in [("1", &watch), ("2", &socks)] {
+            let body = json!({"order_id": id(&order), "key": key, "reason": "defective", "lines": [{"part_id": line(id_)["parts"][0]["id"], "quantity": 1}]});
+            let made = id(&ok(&store, "boss", "POST", "/orders/returns", Some(body)).await);
+            let got = ok(&store, "boss", "POST", &format!("/orders/returns/{made}/receive"), Some(json!({"refund_shipping": false}))).await;
+            back.push(minor(&got, "total_minor"));
+        }
+        assert_eq!(back, [1_000_000, 40_000]);
+        audit_tenant(&store.default_tenant()).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Trong đợt khuyến mại tập trung (hạn mức 100%): xem trước, thử giỏ và đơn ra cùng một số, và khoản giảm nói bao nhiêu thì bớt đúng bấy nhiêu.
+#[tokio::test]
+async fn dot_tap_trung_noi_gi_giam_nay() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        store.clock().set(at("2026-12-26T03:00:00Z"));
+        let (a, b) = (store.goods("A", 100_000).await, store.goods("B", 80_000).await);
+        for (priority, benefit) in [
+            (1, json!({"kind": "buy_get", "percent": "50", "buy_quantity": 1, "get_quantity": 1})),
+            (2, json!({"kind": "amount", "percent": null, "amount_minor": 130_000})),
+            (3, json!({"percent": "5"})),
+        ] {
+            let dates = json!({"priority": priority, "benefit": benefit, "starts_at": "2026-12-26T00:00:00Z", "ends_at": "2026-12-30T00:00:00Z"});
+            let made = store.drafts(dates).await;
+            let uri = format!("/promotions/programs/{made}");
+            ok(&store, "boss", "PUT", &format!("{uri}/legal"), Some(json!({"exemption": "concentrated_period"}))).await;
+            ok(&store, "boss", "POST", &format!("{uri}/activate"), None).await;
+        }
+        let cart = [(a.as_str(), 1), (b.as_str(), 1)];
+        // 180.000 − 40.000 − 130.000 = 10.000, rồi 5% của 10.000.
+        assert_eq!(minor(&store.tries(&cart, json!({})).await, "discount_minor"), 170_500);
+        let order = store.seen(&store.guest_buys(&cart, json!({})).await).await;
+        let taken: Vec<i64> = order["discounts"].as_array().unwrap().iter().map(|one| minor(one, "amount_minor")).collect();
+        assert_eq!((taken, minor(&order["amounts"], "discount_minor")), (vec![40_000, 130_000, 500], 170_500));
+    })
+    .await
+    .unwrap();
+}

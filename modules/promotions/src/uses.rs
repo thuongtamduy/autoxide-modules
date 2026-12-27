@@ -91,6 +91,11 @@ async fn lock_order(transaction: &TenantTx, order: Uuid) -> Result<Option<UsedOr
     find.for_update().one().await
 }
 
+/// Khoá chính của dấu "đã trả trước khi lấy" của đơn `order`. Khác ID của đơn: dấu ở lại khách cũ khi tách, và lúc gộp về nó không được chiếm chỗ của dòng đơn thật.
+fn mark_id(order: Uuid) -> Uuid {
+    Uuid::from_u128(order.as_u128() ^ 0x5052_4f4d_4f5f_4d41_524b_5f52_454c_4541)
+}
+
 /// Đơn đang ở đâu, theo cách sổ này gọi.
 fn status_of(order: &OrderInfo) -> &'static str {
     match order.status.as_str() {
@@ -112,6 +117,16 @@ impl PromotionService {
         if wanted.is_empty() {
             return Ok(());
         }
+        // Hồ sơ vừa được gộp vào hồ sơ khác thì lượt tính cho hồ sơ ở lại; event gộp có thể đã tới trước đơn này.
+        let customer = match uses.customer_id {
+            Some(id) => {
+                let known = self.customers.customers(tenant, &[id]).await?.remove(&id);
+                Some(known.map_or(id, |customer| customer.id))
+            }
+            None => None,
+        };
+        let mut uses = uses;
+        uses.customer_id = customer;
         let uses = &uses;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
@@ -120,6 +135,10 @@ impl PromotionService {
                 Some(row) if row.status == use_status::RELEASED => return Err(offer_changed()),
                 Some(_) => return Ok(()),
                 None => {}
+            }
+            let mark = transaction.find::<UsedOrder>().filter(UsedOrder::ID.eq(mark_id(order)));
+            if mark.exists().await? {
+                return Err(offer_changed());
             }
             let now = Timestamp::now();
             let org = uses.org_id.as_uuid();
@@ -272,9 +291,16 @@ impl PromotionService {
                     self.bring(&transaction, &row, use_status::RELEASED, placed).await?;
                 }
                 None => {
+                    // Có lượt mà không có dòng đơn: đơn đã sang khách khác khi tách, và có thể đã thành ở đó. Để nguyên (thà đếm dư); gộp về thì khớp theo đơn.
+                    let uses = transaction.find::<Use>().filter(Use::ORDER_ID.eq(order));
+                    let mark = transaction.find::<UsedOrder>();
+                    let mark = mark.filter(UsedOrder::ID.eq(mark_id(order)));
+                    if uses.exists().await? || mark.exists().await? {
+                        return Ok(());
+                    }
                     let now = Timestamp::now();
                     let mark = UsedOrder {
-                        id: order,
+                        id: mark_id(order),
                         tenant_id: TenantKey::new(tenant.id()),
                         org_id: scope::root(tenant),
                         customer_id: None,

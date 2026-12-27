@@ -250,3 +250,100 @@ async fn ma_khong_di_dau() {
     .await
     .unwrap();
 }
+
+async fn answers(store: &Store, who: &str, codes: &[String]) -> (i64, Vec<String>) {
+    let quote = store.quote(who, None, json!({"discount_codes": codes})).await;
+    let refused = quote["refused_codes"].as_array().unwrap().iter();
+    (minor(&quote, "discount_minor"), refused.map(|one| text(&one["reason"])).collect())
+}
+
+/// Gõ sẵn cả loạt mã trong lúc bị khoá không giúp gì: hết khoá gõ lại vẫn chỉ được hai mươi mã sai.
+#[tokio::test]
+async fn go_truoc_luc_bi_khoa() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 100_000).await;
+        store.runs_with_code("DUNGMA", json!({}), json!({})).await;
+        store.fills("lan", &[(&pan, 1)]).await;
+        for n in 0..3 {
+            let codes: Vec<String> = (0..10).map(|k| format!("KHOA{n}X{k}")).collect();
+            answers(&store, "lan", &codes).await;
+        }
+        store.clock().advance(Duration::from_mins(50));
+        let mut batches: Vec<Vec<String>> =
+            (0..20).map(|n| (0..9).map(|k| format!("DOAN{n}X{k}")).collect()).collect();
+        batches[19].push("DUNGMA".to_owned());
+        for codes in &batches {
+            let (off, seen) = answers(&store, "lan", codes).await;
+            assert_eq!(off, 0);
+            assert!(seen.iter().all(|one| one == "too_many_attempts"), "{seen:?}");
+        }
+        store.clock().advance(Duration::from_mins(11));
+        let mut tried = 0;
+        let mut found = 0;
+        for codes in &batches {
+            let (off, seen) = answers(&store, "lan", codes).await;
+            tried += seen.iter().filter(|one| *one == "not_usable").count();
+            found = off.max(found);
+        }
+        assert_eq!(
+            (tried <= 20, found),
+            (true, 0),
+            "xét được {tried} mã sai khác nhau trong giờ này, tìm ra mã đúng giảm {found}"
+        );
+    })
+    .await
+    .unwrap();
+}
+
+/// Một giỏ gõ hai vạn mã sai chỉ khoá chính nó: giỏ đã bị khoá không cộng thêm vào trần chung của website.
+#[tokio::test]
+async fn mot_gio_khong_khoa_ca_website() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let service = service(&store);
+        let tenant = store.default_tenant();
+        let one = orders::api::Guesser::server("codes:key:web", Some("cart:xau"));
+        let other = orders::api::Guesser::server("codes:key:web", Some("cart:tot"));
+        let wrong: Vec<String> = (0..20_002).map(|n| format!("SAI{n}")).collect();
+        for part in wrong.chunks(10) {
+            service.guesses.judge(&tenant, one, part).await.unwrap();
+        }
+        assert!(service.guesses.locked(&tenant, one).await.unwrap().is_some());
+        let seen = service.guesses.locked(&tenant, other).await.unwrap();
+        assert_eq!(seen, None, "giỏ khác của cùng website cũng bị khoá");
+    })
+    .await
+    .unwrap();
+}
+
+/// Bắn cùng lúc hai trăm mã khác nhau, một nửa đúng một nửa sai: biết được nhiều nhất chừng số mã được xét cùng lúc.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ban_cung_luc() {
+    TestDatabase::run(async |test| {
+        let store = Arc::new(store(test).await);
+        let pan = store.goods("CHAO", 100_000).await;
+        let (program, _) = store.runs_with_code("DUNG0", json!({}), json!({})).await;
+        for n in 1..100 {
+            let body = json!({"program_id": program, "code": format!("DUNG{n}"), "terms": {}});
+            ok(&store, "boss", "POST", "/promotions/codes", Some(body)).await;
+        }
+        store.fills("lan", &[(&pan, 1)]).await;
+        let tasks: Vec<_> = (0..200)
+            .map(|n| {
+                let (store, clock) = (store.clone(), store.clock().clone());
+                let code = if n % 2 == 0 { format!("DUNG{}", n / 2) } else { format!("SAI{n}") };
+                tokio::spawn(async move { clock.run(answers(&store, "lan", &[code])).await })
+            })
+            .collect();
+        let mut known = 0;
+        for task in tasks {
+            let (off, wrong) = task.await.unwrap();
+            known += usize::from(off > 0 || wrong == ["not_usable"]);
+        }
+        assert!(known <= 120, "biết được {known} mã");
+        assert_eq!(answers(&store, "lan", &["DUNG1".to_owned()]).await.1, ["too_many_attempts"]);
+    })
+    .await
+    .unwrap();
+}

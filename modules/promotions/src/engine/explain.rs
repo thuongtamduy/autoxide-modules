@@ -86,7 +86,7 @@ pub(crate) fn sentence(rule: &Rule, cut: &Cut, currency: Currency, language: Lan
         }
         Benefit::BuyGet { buy, get, percent: of, .. } => {
             let free = cut.free;
-            let partly = cut.lowered.contains(&Lowered::Law);
+            let partly = !cut.lowered.is_empty();
             match (vi, *of == WHOLE) {
                 (true, true) if partly => {
                     format!(
