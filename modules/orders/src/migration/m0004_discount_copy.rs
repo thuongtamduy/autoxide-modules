@@ -8,7 +8,7 @@ pub(crate) struct DiscountCopy;
 
 impl Migration for DiscountCopy {
     fn name(&self) -> &'static str {
-        "m0003_discount_copy"
+        "m0004_discount_copy"
     }
 
     fn up(&self, plan: &mut Plan) {

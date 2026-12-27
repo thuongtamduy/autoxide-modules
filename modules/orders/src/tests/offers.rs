@@ -271,7 +271,7 @@ async fn don_dau_tien_va_gia_truoc_dot_giam() {
 }
 
 #[cfg(test)]
-mod steps_of_m0003 {
+mod steps_of_m0004 {
     use autoxide_kernel::migration::ModuleMigrations;
     use autoxide_kernel::unstable::migration::Migrator;
     use autoxide_testkit::TestApp;
@@ -287,17 +287,17 @@ mod steps_of_m0003 {
     }
 }
 
-/// Lùi m0003 một bước khi đang có đơn giảm cả hàng lẫn phí giao, rồi nâng lại: khoản của hàng còn, của phí giao mất dòng mà tiền đơn không đổi, đơn vẫn giao, huỷ được.
+/// Lùi m0004 một bước khi đang có đơn giảm cả hàng lẫn phí giao, rồi nâng lại: khoản của hàng còn, của phí giao mất dòng mà tiền đơn không đổi, đơn vẫn giao, huỷ được.
 #[tokio::test]
-async fn lui_nang_m0003_co_du_lieu() {
+async fn lui_nang_m0004_co_du_lieu() {
     TestDatabase::run(async |test| {
         let (store, _) = shelved(test).await;
         let pan = store.goods("CHAO", 108_000, 9).await;
         let (one, _) = store.guest_buys(&[(&pan, 2)], codes(&["DONG", "SHIP"])).await;
         let (two, _) = store.guest_buys(&[(&pan, 2)], codes(&["DONG", "SHIP"])).await;
         let before = store.seen(&one).await;
-        steps_of_m0003::down(&store).await;
-        steps_of_m0003::up(&store).await;
+        steps_of_m0004::down(&store).await;
+        steps_of_m0004::up(&store).await;
         let after = store.seen(&one).await;
         assert_eq!(before["amounts"], after["amounts"]);
         assert_eq!(after["discounts"].as_array().unwrap().len(), 1, "{after}");
