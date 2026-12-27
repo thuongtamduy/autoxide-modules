@@ -198,7 +198,7 @@ pub(crate) struct ToCountResponse {
     expires_on: Option<Date>,
     /// It has a line in this count already.
     counted: bool,
-    /// What the ledger says now; `null`: the count is blind and you may only count.
+    /// What the ledger says now; `null`: you may only count, or the count is blind and you may not post it.
     on_hand: Option<i64>,
 }
 
@@ -207,7 +207,7 @@ pub(crate) async fn sheet_page(
     service: &InventoryService,
     tenant: &TenantContext,
     page: Page<ToCount>,
-    sees_ledger: bool,
+    sees_stock: bool,
 ) -> Result<Page<ToCountResponse>, Error> {
     let variants = page.data.iter().map(|one| one.lot.variant_id);
     let goods = Goods::load(service.catalog.as_ref(), tenant, variants).await?;
@@ -220,7 +220,7 @@ pub(crate) async fn sheet_page(
         manufactured_on: one.lot.manufactured_on,
         expires_on: one.lot.expires_on,
         counted: one.counted,
-        on_hand: sees_ledger.then_some(one.lot.on_hand),
+        on_hand: sees_stock.then_some(one.lot.on_hand),
     }))
 }
 
@@ -402,7 +402,7 @@ async fn list_count_sheet(
     may_open(&principal)?;
     let request = PageRequest::try_from(page)?;
     let (row, page) = service.list_count_sheet(&tenant, &principal, id, &request).await?;
-    let sees = service.sees_ledger(&tenant, &principal, &row).await?;
+    let sees = service.sees_stock(&tenant, &principal, &row).await?;
     sheet_page(&service, &tenant, page, sees).await
 }
 

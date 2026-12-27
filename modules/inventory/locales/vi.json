@@ -2,6 +2,7 @@
   "field:`{code}` was not sent with that line": "`{code}` không đi theo dòng đó",
   "field:can only be given on a receipt": "chỉ ghi được trên phiếu nhập",
   "field:can only be shared out when every line has a cost": "chỉ chia được khi dòng nào cũng có giá",
+  "field:cannot change: the lines have prices you may not see": "không đổi được: các dòng có đơn giá mà bạn không được xem",
   "field:must be 1 to {max} characters": "phải dài 1 đến {max} ký tự",
   "field:must be 1 to {max} letters without accents, digits, `-` or `_`": "phải là 1 tới {max} chữ cái không dấu, chữ số, `-` hoặc `_`",
   "field:must be 1 to {max} letters, digits, `-`, `_`, `.` and `:`": "phải là 1 tới {max} chữ không dấu, chữ số, `-`, `_`, `.` và `:`",

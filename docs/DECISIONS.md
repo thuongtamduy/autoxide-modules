@@ -2526,7 +2526,7 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
 - Kho thuộc một nút của cây tổ chức (`org_id`): kho của cửa hàng ở nút cửa hàng, kho tổng ở nút trên. Kho không dời nút: sổ của nó thuộc nút cũ, lập kho mới rồi chuyển hàng.
 - **`serves`** nói nơi bán nào lấy được hàng của kho: `own_unit` (chỉ nút của nó), `units_below` (nút của nó và các nút dưới; mặc định), `everyone` (mọi nút của khách: cho website cả khách bán từ kho cửa hàng). Người của kho tự
   mở, không nút nào tự lấy được hàng của nút khác.
-- Đơn lấy hàng theo `priority` (nhỏ trước). Ưu tiên MỘT kho đủ cả đơn; không kho nào đủ thì chia theo thứ tự (bên gọi cấm chia được). Kho tắt, kho của nút đang khoá thì không bán, nhưng vẫn nhập, trừ hàng đã giữ, chuyển đi được.
+- Đơn lấy hàng theo `priority` (nhỏ trước). Ưu tiên MỘT kho đủ cả đơn; không kho nào đủ thì chia theo thứ tự (bên gọi cấm chia được). Kho tắt thì không bán, nhưng vẫn nhập, trừ hàng đã giữ, chuyển đi được. Kho của nút đang khoá thì không ghi gì, trừ việc làm nốt hàng đã giữ: chọn chiếc, trừ, nhả, hoàn.
 - Xoá kho chỉ khi nó chưa có dòng sổ nào; đã có thì tắt.
 
 ### Số tồn và sổ kho
@@ -2570,7 +2570,7 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
 ### Mua hàng
 
 - **Nhà cung cấp** thuộc một nút; kho của nút đó và các nút dưới mua được. Không giữ tên người liên hệ, số điện thoại, email: kho không cần, mà đó là dữ liệu cá nhân. Mã duy nhất trong khách nhờ khoá trong code, không bằng chỉ mục: hai khách trùng mã vẫn phải gộp được.
-- **Đơn mua** của một kho, nhiều dòng, mỗi biến thể một dòng. Không gửi gì cho nhà cung cấp, không đổi tồn. Sửa được khi còn mở: dòng đã có hàng về thì còn đó và không ít hơn số đã về. Người sửa không được xem giá vốn gửi lại đơn giá trống thì đơn giá cũ còn nguyên. Đóng là thôi chờ phần còn lại (`closed`, hay `cancelled` khi chưa về gì). Không tự cấp số đơn, chỉ có `reference`.
+- **Đơn mua** của một kho, nhiều dòng, mỗi biến thể một dòng. Không gửi gì cho nhà cung cấp, không đổi tồn. Sửa được khi còn mở: dòng đã có hàng về thì còn đó và không ít hơn số đã về. Người sửa không được xem giá vốn gửi lại đơn giá trống thì đơn giá cũ còn nguyên, và họ không đổi được thứ tiền của đơn có đơn giá. Đóng là thôi chờ phần còn lại (`closed`, hay `cancelled` khi chưa về gì). Không tự cấp số đơn, chỉ có `reference`.
 - **Nhận hàng** nhiều lần, mỗi lần một phiếu nhập trong sổ. Về thừa là 409 trừ khi nói rõ `accept_more`. Lệnh nhận đòi đúng phiên bản vừa đọc, không nhận `*`: gửi lại cùng một chuyến thì 412, không vào kho hai lần.
 - **Đề xuất nhập** (`GET /inventory/reorder`): hàng đang ở hay dưới ngưỡng, trừ đi thứ đang tới từ kho khác và từ đơn mua. Có `reorder_to` thì đề xuất tới mức đó, không thì vừa đủ để qua ngưỡng. Không tự đặt hàng.
 
@@ -2629,8 +2629,8 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
   Nhận với `more_coming` đòi đúng phiên bản vừa đọc, không nhận `*`: gửi lại cùng một chuyến thì 412, không vào kho hai lần. Huỷ phiếu đã nhận một phần thì chỉ phần chưa nhận quay về.
 - **Kiểm kê không khoá kho:** cửa hàng vẫn bán và nhập trong lúc đếm, hai luật ở trên lo phần phát sinh; khoá thì phải đóng cửa hàng. Đổi lại người đếm phải đếm cả hàng đã lấy khỏi kệ cho đơn mà chưa rời kho.
   Theo khu: phiếu có `location`, danh sách phải đếm (`/sheet`) là các lô ở chỗ bắt đầu bằng chuỗi đó. Đếm mù (`blind`): người chỉ có `inventory.count` hay `inventory.read` không thấy số sổ và chênh lệch của phiếu tới khi chốt; người chốt (`inventory.adjust`) thấy, vì họ phải quyết. Người có `inventory.read` vẫn xem được tồn ở
-  màn khác, nên người đếm chỉ nên có `inventory.count`: khi đó họ không thấy số sổ của phiếu nào tới khi chốt, kể cả phiếu mở không mù, và không mở được phiếu của nhánh khác.
-- **AI agent không tự sửa tồn:** điều chỉnh tay, chốt kiểm kê, giải quyết chênh lệch, khai giá vốn đều chờ người duyệt. Chỗ không có bước duyệt (điều chỉnh qua `POST /movements`, phiếu nhập / xuất với lý do mất, tìm thấy, ghi sai, vỡ, hết hạn hay "khác", `take_held`, file kiểm kê, tồn đầu kỳ, giá vốn) thì agent, và mọi lệnh qua MCP, bị từ chối: 403 `inventory.needs_a_person`.
+  màn khác, nên người đếm chỉ nên có `inventory.count`: khi đó họ không thấy số sổ của phiếu nào tới khi chốt, kể cả phiếu mở không mù, và không mở được phiếu của nhánh khác. Phiếu đã chốt thì họ xem được số sổ của lần kiểm đó, không phải số lúc này.
+- **AI agent không tự sửa tồn:** điều chỉnh tay, chốt kiểm kê, giải quyết chênh lệch, khai giá vốn đều chờ người duyệt. Chỗ không có bước duyệt (điều chỉnh qua `POST /movements`, phiếu nhập / xuất với lý do mất, tìm thấy, ghi sai, vỡ, hết hạn hay "khác", `take_held`, nhận thừa so với phiếu chuyển hay đơn mua, nêu tiền lúc hàng vào kho, file kiểm kê, tồn đầu kỳ, giá vốn) thì agent, và mọi lệnh qua MCP, bị từ chối: 403 `inventory.needs_a_person`. Agent vẫn nhập, xuất, nhận hàng theo đúng đơn mua (đơn giá là của đơn), giữ và trừ hàng: đó là ghi lại việc hàng ngày, sổ nói rõ agent làm, và quyền mua hàng là quyền riêng.
 - **Gọi lại lệnh lập phiếu** (phiếu nhập / xuất, điều chỉnh, chuyển, đơn mua): `key` tuỳ chọn, riêng của từng kho và từng loại lệnh, trả lại phiếu cũ; cùng khoá mà khác nội dung là 409. Có nó vì `Idempotency-Key` của core hết hạn và không theo kho sang khách khác.
 
 ### Quyền
@@ -2658,11 +2658,13 @@ Event, cùng transaction: `inventory.stock_changed` (kèm số thứ tự để 
   Hai bên cùng dùng một khoá hoàn cho cùng một lần giữ thì vẫn gộp được: khoá hoàn duy nhất theo cả kho.
   Phiếu chuyển đang đi đường giữa hai bên đi theo kho gửi và không nhận được nữa: nhận hay huỷ hết TRƯỚC khi tách. Đã lỡ thì ở khách của kho GỬI: huỷ (hàng thật ra chưa đi), hoặc xác nhận đã giao (`POST /transfers/{id}/settle`, phiếu thành `handed_over`) rồi bên kia nhập kho bằng tay kèm giá vốn. Để nguyên tới khi gộp về thì lại nhận được.
   Đơn mua đi theo kho của nó, kèm nhà cung cấp. Dòng nào là sản phẩm của nút TRÊN (ở lại khách cũ) thì khách mới không nhận được, 404 `inventory.variant_not_found`: đóng đơn đó, hay đợi gộp về.
-  Hàng đang nằm ở kho mà sản phẩm của nó ở lại nút trên thì khách mới vẫn xuất, điều chỉnh, kiểm kê, chuyển đi được, nhưng không nhập thêm và không bán được.
+  Hàng đang nằm ở kho mà sản phẩm của nó ở lại nút trên thì khách mới vẫn xuất, điều chỉnh, kiểm kê, chuyển đi được, nhưng không nhập thêm và không bán được. Kho đang có sổ của món nào thì luôn đưa món đó ra được: cũng vậy khi dời nút, gộp vào dưới nút khác, hay hàng của chi nhánh hoàn về kho tổng.
+  Lô mới của món mà `catalog` ở đây không biết thì theo các lô đang có: có lô nào ghi hạn dùng thì lô mới cũng phải có hạn.
+  Phiếu kiểm kê mở lúc tách mà có dòng của món khách mới không biết: đếm lại dòng đó là 0 rồi chốt.
   Lần giữ đã giao một phần: gọi lại phần cũ ở bên nào cũng không trừ thêm. Đổi thứ đang giữ thì phải đợi gộp về, vì không biết bên kia còn giữ gì.
 - Trang quản trị phải có `/inventory/stock`, `/inventory/lots`, `/inventory/purchases` (nhận `org_id`), `/inventory/transfers` và `/inventory/transfers/{id}`, là chỗ thông báo mở tới.
 - **Khi nâng qua `m0004_costs_and_papers`:** dừng hết máy chủ bản cũ trước. Bản cũ trừ hàng mà không trừ giá vốn, nên lệnh của nó bị database từ chối hoặc để sổ lệch. Phiếu chuyển cũ nhận thiếu được coi là đã mất phần thiếu, không mở ra chờ giải quyết.
-- **Giới hạn đã biết:** giá vốn không tính lại lùi thời gian; chi phí mua về chỉ chia theo giá trị (không theo cân nặng); `promotions` chưa dùng giá vốn cho quà tặng.
+- **Giới hạn đã biết:** giá vốn đi theo hàng, nên người xem giá ở kho nhận (chuyển tới, hoàn về) biết giá của phần vừa tới dù nó từ kho họ không xem được giá; người khai được giá vốn mà không có quyền xem vẫn dò ra được giá, nên giao hai quyền cùng nhau; giá vốn không tính lại lùi thời gian; chi phí mua về chỉ chia theo giá trị (không theo cân nặng); `promotions` chưa dùng giá vốn cho quà tặng.
 
 ## Module `orders`
 

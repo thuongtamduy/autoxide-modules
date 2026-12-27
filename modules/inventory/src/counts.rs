@@ -224,9 +224,16 @@ impl InventoryService {
         principal: &Principal,
         row: &Count,
     ) -> Result<bool, Error> {
-        if row.status == count_status::POSTED {
-            return Ok(true);
-        }
+        Ok(row.status == count_status::POSTED || self.sees_stock(tenant, principal, row).await?)
+    }
+
+    /// Số LÚC NÀY của các lô: phiếu đã chốt từ lâu cũng không mở nó ra cho người đang đếm mù phiếu khác.
+    pub(crate) async fn sees_stock(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        row: &Count,
+    ) -> Result<bool, Error> {
         let read = tenant.db().read_latest();
         if scope::allows(principal, &read, &INVENTORY_ADJUST, row.org_id).await? {
             return Ok(true);
@@ -347,7 +354,20 @@ impl InventoryService {
         if !scope::allows(principal, &read, &INVENTORY_ADJUST, row.org_id).await? {
             UNIT.require_at(principal, &read, &INVENTORY_COUNT, row.org_id, hidden).await?;
         }
-        let variants = lines.iter().map(|line| line.variant_id);
+        // Dòng đã có trong phiếu mà nay đếm là 0: không cần biết hàng là gì. Đó là cách bỏ một dòng khi hàng của nó không còn ở khách này sau lượt tách.
+        let zeros = lines.iter().filter(|line| line.counted == 0).map(|line| line.variant_id);
+        let find = read.find::<CountLine>().filter(CountLine::COUNT_ID.eq(id));
+        let find = find.filter(CountLine::VARIANT_ID.is_in(zeros));
+        let dropped: HashSet<Uuid> = find
+            .select((CountLine::VARIANT_ID,))
+            .all()
+            .await?
+            .into_iter()
+            .map(|(id,)| id)
+            .collect();
+        let needed =
+            lines.iter().filter(|line| line.counted > 0 || !dropped.contains(&line.variant_id));
+        let variants = needed.map(|line| line.variant_id);
         let goods = self.goods_here(tenant, row.warehouse_id, variants).await?;
         goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, row.org_id).await?;
         let (lines, goods) = (&lines, &goods);
@@ -367,13 +387,14 @@ impl InventoryService {
             let mut rows = Vec::new();
             let mut problems = Vec::new();
             for (at, line) in lines.iter().enumerate() {
-                let info = &goods.stocked(line.variant_id)?;
+                let track_lots =
+                    goods.is_there(line.variant_id) && goods.stocked(line.variant_id)?.track_lots;
                 let lot = line.lot.clone().unwrap_or_default();
                 let known = lots.iter().find(|known| {
                     !known.promise && known.variant_id == line.variant_id && known.code == lot.code
                 });
                 let on_hand = known.map_or(0, |lot| lot.on_hand);
-                if info.track_lots && lot.code.is_empty() && on_hand == 0 {
+                if track_lots && lot.code.is_empty() && on_hand == 0 {
                     problems.push(lot_required(&format!("lines.{at}.lot")));
                 }
                 let stock = stocks.iter().find(|stock| stock.variant_id == line.variant_id);
@@ -456,7 +477,8 @@ impl InventoryService {
                 CountLine { reason: why.map(|one| one.reason.clone()), ..line }
             })
             .collect();
-        let variants = lines.iter().map(|line| line.variant_id);
+        let wrong = lines.iter().filter(|line| line.counted != line.expected);
+        let variants = wrong.map(|line| line.variant_id);
         let goods = self.goods_here(tenant, seen.warehouse_id, variants).await?;
         let who = Who::of(principal);
         let (seen, lines, goods, who) = (&seen, &lines, &goods, &who);
@@ -499,7 +521,12 @@ impl InventoryService {
                     manufactured_on: line.manufactured_on,
                     expires_on: line.expires_on,
                 });
-                let info = &goods.stocked(line.variant_id)?;
+                // Dòng khớp sổ thì không cần biết hàng là gì: `catalog` có thể không còn nó.
+                let info = &if goods.is_there(line.variant_id) || line.counted != line.expected {
+                    goods.stocked(line.variant_id)?
+                } else {
+                    Traits::unknown(line.variant_id)
+                };
                 let (lot_field, day) =
                     (format!("lines.{at}.lot"), format!("lines.{at}.lot.expires_on"));
                 let fields = LotFields { lot: &lot_field, expires_on: &day };

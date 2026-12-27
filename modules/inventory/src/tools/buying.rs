@@ -110,12 +110,12 @@ pub(crate) struct ReceivePurchaseInput {
     /// Number of the bill or delivery note; omitted: that of the purchase.
     reference: Option<String>,
     note: Option<String>,
-    /// For a purchase in another currency than the shop's: what one whole unit of it is worth, as a decimal number.
+    /// For a purchase in another currency than the shop's: what one whole unit of it is worth, as a decimal number. Only a person may give it, over REST.
     exchange_rate: Option<String>,
-    /// Freight, unloading, import duty and the like, in the smallest unit of the shop's currency: shared out to the lines by value.
+    /// Freight, unloading, import duty and the like, in the smallest unit of the shop's currency: shared out to the lines by value. Only a person may give it, over REST.
     #[schema(minimum = 0)]
     extra_cost_minor: Option<i64>,
-    /// `true`: also take in more than was ordered. Default `false`.
+    /// `true`: also take in more than was ordered. Default `false`. Only a person may send it, over REST.
     accept_more: Option<bool>,
     /// What arrived. What is not named has not arrived.
     #[schema(inline)]

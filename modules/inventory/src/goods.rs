@@ -39,6 +39,13 @@ pub(crate) struct Traits {
     pub shelf_life: Option<ShelfLife>,
 }
 
+impl Traits {
+    /// Của hàng mà `catalog` không biết: gọi bằng ID, chưa thấy lô nào.
+    pub(crate) fn unknown(id: Uuid) -> Self {
+        Traits { sku: id.to_string(), track_lots: false, track_expiry: false, shelf_life: None }
+    }
+}
+
 impl From<&VariantInfo> for Traits {
     fn from(info: &VariantInfo) -> Self {
         Traits {
@@ -57,6 +64,9 @@ pub(crate) struct Goods {
     /// Hàng đang nằm trong kho mà `catalog` ở khách này không có: sản phẩm của nút trên ở lại khách cũ khi nhánh tách ra. Theo lô hay không thì nhìn
     /// các lô đang có. Chỉ lệnh lấy hàng ra, đếm, sửa sổ nhận nó.
     left: HashMap<Uuid, Traits>,
+    /// Hàng đã có sổ ở kho mà lệnh đang làm: đưa ra, đếm, sửa sổ được cả khi sản phẩm của nó nay thuộc nút khác (dời nút, gộp vào chỗ khác, hàng hoàn về
+    /// kho không bán nó).
+    here: HashSet<Uuid>,
 }
 
 /// Thứ phải giữ hay trừ của các dòng đã nêu, sau khi tách combo.
@@ -80,16 +90,23 @@ impl Goods {
             let found = catalog.variants(tenant, ids, None).await?;
             goods.extend(found.into_iter().map(|info| (info.id, info)));
         }
-        Ok(Goods { known: goods, left: HashMap::new() })
+        Ok(Goods { known: goods, ..Goods::default() })
     }
 
     pub(crate) fn one(info: VariantInfo) -> Self {
-        Goods { known: HashMap::from([(info.id, info)]), left: HashMap::new() }
+        Goods { known: HashMap::from([(info.id, info)]), ..Goods::default() }
     }
 
-    /// Thêm hàng chỉ còn trong kho.
-    pub(crate) fn with_left(mut self, left: HashMap<Uuid, Traits>) -> Self {
-        self.left = left;
+    /// Thêm điều biết được từ các lô của một kho, theo biến thể.
+    pub(crate) fn with_lots(mut self, lots: HashMap<Uuid, Traits>) -> Self {
+        self.here = lots.keys().copied().collect();
+        self.left = lots.into_iter().filter(|(id, _)| !self.known.contains_key(id)).collect();
+        self
+    }
+
+    /// Để đi sang kho khác: có sổ ở kho này không cho hàng quyền vào kho kia.
+    pub(crate) fn leaving(mut self) -> Self {
+        self.here.clear();
         self
     }
 
@@ -122,6 +139,11 @@ impl Goods {
         Ok(info.into())
     }
 
+    /// Biến thể có thật, hay ít ra đang có sổ ở kho.
+    pub(crate) fn is_there(&self, id: Uuid) -> bool {
+        self.known.contains_key(&id) || self.left.contains_key(&id)
+    }
+
     pub(crate) fn is_tracked(&self, id: Uuid) -> bool {
         self.get(id).is_some_and(|info| info.kind == PHYSICAL)
     }
@@ -130,7 +152,7 @@ impl Goods {
         self.get(id).is_some_and(|info| info.kind == BUNDLE)
     }
 
-    /// Mọi biến thể đã hỏi phải thuộc hàng mà kho ở nút `org` thấy được: của nút đó hay nút trên. Hàng nháp của nút trên cũng như không có,
+    /// Mọi biến thể đã hỏi phải là hàng có tồn, và thuộc hàng mà kho ở nút `org` thấy được: của nút đó hay nút trên. Hàng nháp của nút trên cũng như không có,
     /// trừ với người làm được việc ở chính nút đó. Gọi TRƯỚC transaction: nó hỏi `catalog`.
     pub(crate) async fn ensure_seen_at(
         &self,
@@ -141,10 +163,11 @@ impl Goods {
     ) -> Result<(), Error> {
         let db = &tenant.db().read_latest();
         let chain = scope::chain(db, tenant, org).await?;
-        if let Some(info) = self.known.values().find(|info| !chain.contains(&info.org_id)) {
+        let known = || self.known.values().filter(|info| !self.here.contains(&info.id));
+        if let Some(info) = known().find(|info| !chain.contains(&info.org_id)) {
             return Err(variant_not_found(info.id));
         }
-        let doubtful = self.known.values().filter(|info| info.org_id != org && !info.sellable);
+        let doubtful = known().filter(|info| info.org_id != org && !info.sellable);
         let products: BTreeSet<Uuid> = doubtful.map(|info| info.product_id).collect();
         let products: Vec<Uuid> = products.into_iter().collect();
         let mut drafts = HashSet::new();
@@ -157,9 +180,10 @@ impl Goods {
                 }
             }
         }
-        match self.known.values().find(|info| drafts.contains(&info.product_id)) {
+        match known().find(|info| drafts.contains(&info.product_id)) {
             Some(info) => Err(variant_not_found(info.id)),
-            None => Ok(()),
+            // Sau cùng: hàng của nút khác thì câu trả lời không nói nó là loại gì.
+            None => self.known.keys().try_for_each(|id| self.stocked(*id).map(drop)),
         }
     }
 }

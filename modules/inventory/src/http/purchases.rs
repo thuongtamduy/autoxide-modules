@@ -151,10 +151,12 @@ pub(crate) struct ArrivedLineRequest {
     /// Required when the variant is tracked by lot.
     #[schema(inline)]
     lot: Option<LotRequest>,
-    /// What one cost, in the currency of the purchase; omitted: as agreed on the purchase.
+    /// What one cost, in the currency of the purchase; omitted: as agreed on the purchase. An AI agent, and any call over MCP, may not give
+    /// it.
     #[schema(minimum = 0)]
     unit_cost_minor: Option<i64>,
-    /// What these goods cost together, instead of `unit_cost_minor`: when the total of the bill does not divide evenly.
+    /// What these goods cost together, instead of `unit_cost_minor`: when the total of the bill does not divide evenly. Likewise only from a
+    /// person.
     #[schema(minimum = 0)]
     total_cost_minor: Option<i64>,
     /// Serial numbers of these goods, at most one for each; the rest can be recorded later.
@@ -169,13 +171,13 @@ pub(crate) struct ReceivePurchaseRequest {
     pub(crate) reference: Option<String>,
     /// At most 500 characters. Do not write personal data here.
     pub(crate) note: Option<String>,
-    /// For a purchase in another currency than the shop's: what one whole unit of it is worth, as a decimal number.
+    /// For a purchase in another currency than the shop's: what one whole unit of it is worth, as a decimal number. An AI agent, and any call over MCP, may not send it.
     #[schema(example = "26345.5")]
     pub(crate) exchange_rate: Option<String>,
-    /// Freight, unloading, import duty and other costs of getting the goods here, in the smallest unit of the shop's currency: shared out to the lines by value.
+    /// Freight, unloading, import duty and other costs of getting the goods here, in the smallest unit of the shop's currency: shared out to the lines by value. An AI agent, and any call over MCP, may not send it.
     #[schema(minimum = 0)]
     pub(crate) extra_cost_minor: Option<i64>,
-    /// `true`: also take in more than was ordered. Default `false`.
+    /// `true`: also take in more than was ordered. Default `false`. An AI agent, and any call over MCP, may not send it.
     pub(crate) accept_more: Option<bool>,
     /// 1 to 200 lines: all are taken in, or none. What is not named has not arrived.
     #[schema(inline, min_items = 1, max_items = 200)]

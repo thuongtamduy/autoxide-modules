@@ -34,7 +34,7 @@ pub(crate) struct MovementLineRequest {
     #[schema(inline)]
     lot: Option<LotRequest>,
     /// On a receipt: what one unit cost, in the currency of the shop, without the tax it gets back. Left out: the cost of these goods is not known
-    /// until it is set.
+    /// until it is set. An AI agent, and any call over MCP, may not give it: use `POST /inventory/costs`.
     #[schema(inline)]
     unit_cost: Option<UnitCost>,
     /// Serial numbers of these goods, at most one for each. Coming in, they are recorded; going out, these pieces go first.

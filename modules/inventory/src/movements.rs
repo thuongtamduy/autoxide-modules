@@ -18,7 +18,7 @@ use modules_common::caller;
 
 use crate::book::{Book, Cost, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
 use crate::entity::{Lot, Movement, Warehouse, kind, serial_state};
-use crate::errors::{needs_person, refuse, text};
+use crate::errors::{needs_person, refuse, text, variant_not_found};
 use crate::events::{MovementPosted, MovementSnapshot};
 use crate::goods::{Goods, Traits};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_WRITE};
@@ -378,24 +378,27 @@ impl InventoryService {
         let (input, kind) = check(input)?;
         let once = &Once::new(MOVEMENT, input.key.clone().as_deref(), &input)?;
         let currency = self.catalog.currency(tenant).await?;
-        let variants = input.lines.iter().map(|line| line.variant_id);
-        let goods = if kind == kind::RECEIPT {
-            self.goods(tenant, variants).await?
-        } else {
-            self.goods_here(tenant, input.warehouse_id, variants).await?
-        };
         // Mất, tìm thấy, ghi sai là sửa sổ: quyền điều chỉnh, dù ghi dưới tên phiếu nhập hay phiếu xuất.
         let corrects = kind == kind::ADJUSTMENT || reason::is_correction(&input.reason);
         let permission: &ScopedPermission =
             if corrects { &INVENTORY_ADJUST } else { &INVENTORY_WRITE };
         let org = self.unit_of_house(tenant, principal, permission, input.warehouse_id).await?;
         // Điều chỉnh là chỗ che được mất hàng: AI agent thì phải đi đường chờ người duyệt (`adjust_stock`).
-        if !approved
-            && (corrects || input.take_held || UNPROVEN.contains(&input.reason.as_str()))
-            && caller::kind(principal) == ActorKind::Agent
-        {
+        // Đơn giá người ta tự nêu trên phiếu nhập cũng đổi giá vốn của cả lô.
+        let doubtful = corrects
+            || input.take_held
+            || UNPROVEN.contains(&input.reason.as_str())
+            || input.lines.iter().any(|line| line.unit_cost.is_some());
+        if !approved && doubtful && caller::kind(principal) == ActorKind::Agent {
             return Err(needs_person());
         }
+        // Hỏi hàng sau khi hỏi kho: kho không thấy được thì câu trả lời như nhau với mọi mã hàng.
+        let variants = input.lines.iter().map(|line| line.variant_id);
+        let goods = if kind == kind::RECEIPT {
+            self.goods(tenant, variants).await?
+        } else {
+            self.goods_here(tenant, input.warehouse_id, variants).await?
+        };
         goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, org).await?;
         let who = Who::of(principal);
         let (input, goods, who) = (&input, &goods, &who);
@@ -418,7 +421,7 @@ impl InventoryService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Các biến thể của một phiếu, đều phải là hàng có tồn.
+    /// Các biến thể của một phiếu, đều phải có thật. Có tồn được không thì [`Goods::ensure_seen_at`] xét, sau khi biết người gọi được thấy hàng.
     pub(crate) async fn goods(
         &self,
         tenant: &TenantContext,
@@ -426,12 +429,14 @@ impl InventoryService {
     ) -> Result<Goods, Error> {
         let ids: BTreeSet<Uuid> = ids.into_iter().collect();
         let goods = Goods::load(self.catalog.as_ref(), tenant, ids.iter().copied()).await?;
-        ids.iter().try_for_each(|id| goods.stocked(*id).map(drop))?;
-        Ok(goods)
+        match ids.into_iter().find(|id| goods.get(*id).is_none()) {
+            Some(id) => Err(variant_not_found(id)),
+            None => Ok(goods),
+        }
     }
 
     /// Như [`goods`](Self::goods), cho lệnh lấy hàng ra, đếm hay sửa sổ ở kho `warehouse_id`: hàng đang có sổ ở kho này thì nhận cả khi `catalog` không còn
-    /// biết nó. Không thì sau khi tách khách, tồn của sản phẩm thuộc nút trên không ai đưa về 0 được.
+    /// biết nó (tách khách mà sản phẩm ở lại nút trên), hay nó nay thuộc nút khác. Không thì không ai đưa số tồn của nó về 0 được.
     pub(crate) async fn goods_here(
         &self,
         tenant: &TenantContext,
@@ -440,26 +445,35 @@ impl InventoryService {
     ) -> Result<Goods, Error> {
         let ids: BTreeSet<Uuid> = ids.into_iter().collect();
         let goods = Goods::load(self.catalog.as_ref(), tenant, ids.iter().copied()).await?;
-        let unknown = ids.iter().copied().filter(|id| goods.get(*id).is_none());
-        let unknown: Vec<Uuid> = unknown.collect();
-        let mut left = HashMap::new();
-        if !unknown.is_empty() {
-            let read = tenant.db().read_latest();
-            let find = read.find::<Lot>().filter(Lot::WAREHOUSE_ID.eq(warehouse_id));
-            let find = find.filter(Lot::VARIANT_ID.is_in(unknown)).filter(Lot::PROMISE.eq(false));
-            for (id, code) in find.select((Lot::VARIANT_ID, Lot::CODE)).all().await? {
-                let traits = left.entry(id).or_insert_with(|| Traits {
-                    sku: id.to_string(),
-                    track_lots: false,
-                    track_expiry: false,
-                    shelf_life: None,
-                });
-                traits.track_lots |= !code.is_empty();
-            }
+        let goods = goods.with_lots(self.lots_here(tenant, warehouse_id, &ids).await?);
+        match ids.into_iter().find(|id| !goods.is_there(*id)) {
+            Some(id) => Err(variant_not_found(id)),
+            None => Ok(goods),
         }
-        let goods = goods.with_left(left);
-        ids.iter().try_for_each(|id| goods.stocked(*id).map(drop))?;
-        Ok(goods)
+    }
+
+    /// Theo lô, theo hạn hay không, nhìn từ các lô mà kho đang có sổ: thứ duy nhất còn nói được khi `catalog` không biết biến thể.
+    pub(crate) async fn lots_here(
+        &self,
+        tenant: &TenantContext,
+        warehouse_id: Uuid,
+        ids: &BTreeSet<Uuid>,
+    ) -> Result<HashMap<Uuid, Traits>, Error> {
+        let mut found = HashMap::new();
+        if ids.is_empty() {
+            return Ok(found);
+        }
+        let read = tenant.db().read_latest();
+        let find = read.find::<Lot>().filter(Lot::WAREHOUSE_ID.eq(warehouse_id));
+        let find = find.filter(Lot::VARIANT_ID.is_in(ids.iter().copied()));
+        let find = find.filter(Lot::PROMISE.eq(false));
+        let lots = find.select((Lot::VARIANT_ID, Lot::CODE, Lot::EXPIRES_ON)).all().await?;
+        for (id, code, expires_on) in lots {
+            let traits = found.entry(id).or_insert_with(|| Traits::unknown(id));
+            traits.track_lots |= !code.is_empty();
+            traits.track_expiry |= expires_on.is_some();
+        }
+        Ok(found)
     }
 
     #[expect(clippy::too_many_arguments)]

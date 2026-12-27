@@ -179,8 +179,6 @@ impl InventoryService {
     ) -> Result<Transfer, Error> {
         let (input, lots) = check(input)?;
         let once = &Once::new(TRANSFER, key.as_deref(), &input)?;
-        let variants = input.lines.iter().map(|line| line.variant_id);
-        let goods = self.goods_here(tenant, input.from_warehouse_id, variants).await?;
         let from_org = self
             .unit_of_house(tenant, principal, &INVENTORY_WRITE, input.from_warehouse_id)
             .await?;
@@ -189,7 +187,9 @@ impl InventoryService {
         let find = read.find::<Warehouse>().filter(Warehouse::ID.eq(to));
         let house = find.one().await?.ok_or_else(|| warehouse_not_found(to))?;
         destination(&read, tenant, principal, from_org, &house).await?;
-        // Kho đến phải thấy được hàng: không thì hàng tới nơi mà không ai ở đó bán hay đếm được.
+        // Kho đến phải thấy được hàng, dù kho đi đang có nó: không thì hàng tới nơi mà không ai ở đó bán được.
+        let variants = input.lines.iter().map(|line| line.variant_id);
+        let goods = self.goods_here(tenant, input.from_warehouse_id, variants).await?.leaving();
         goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, house.org_id).await?;
         let who = Who::of(principal);
         let (input, lots, who) = (&input, &lots, &who);

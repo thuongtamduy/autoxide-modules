@@ -180,11 +180,13 @@ impl InventoryService {
         let info = info.ok_or_else(missing)?;
         let variant_id = info.id;
         let goods = Goods::one(info);
-        let info = goods.stocked(variant_id)?;
+        let goods =
+            goods.with_lots(self.lots_here(tenant, house.id, &BTreeSet::from([variant_id])).await?);
         let seen = goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, house.org_id);
         seen.await.map_err(|error| {
             if error.code() == "inventory.variant_not_found" { missing() } else { error }
         })?;
+        let info = goods.stocked(variant_id)?;
         Ok(Place { warehouse_id: house.id, variant_id, info })
     }
 }

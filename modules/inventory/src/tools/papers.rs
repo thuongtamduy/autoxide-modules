@@ -515,7 +515,7 @@ pub(super) fn counts(service: &Arc<InventoryService>) -> Vec<Tool> {
                     let page = newest_first(input.limit, input.cursor)?;
                     let page = service.list_count_sheet(&tenant, &principal, input.id, &page);
                     let (row, page) = page.await?;
-                    let sees = service.sees_ledger(&tenant, &principal, &row).await?;
+                    let sees = service.sees_stock(&tenant, &principal, &row).await?;
                     let page: Result<Page<ToCountResponse>, Error> =
                         sheet_page(&service, &tenant, page, sees).await;
                     page

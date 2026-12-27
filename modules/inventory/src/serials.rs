@@ -548,14 +548,9 @@ impl InventoryService {
             if !lines.iter().any(|line| line.warehouse_id == warehouse_id) {
                 return Err(hold_not_found());
             }
-            UNIT.require_write_at(
-                principal,
-                &transaction,
-                &INVENTORY_WRITE,
-                house.org_id,
-                hold_not_found,
-            )
-            .await?;
+            // Nút đang khoá vẫn giao được hàng đã giữ, nên vẫn chọn chiếc cho nó được.
+            let org = house.org_id;
+            UNIT.require_at(principal, &transaction, &INVENTORY_WRITE, org, hold_not_found).await?;
             if held.is_empty() {
                 return Err(Error::conflict(
                     "inventory.hold_closed",

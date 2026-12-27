@@ -203,9 +203,13 @@ async fn lui_roi_nang_lai() {
         let now = Timestamp::now();
         if times.get() == 1 {
             let write = autoxide_testkit::all_tenants(database).begin_write().await.unwrap();
-            for (n, status, returned, lost) in
-                [(1_u128, "handed_over", 0, 3), (2, "received", 3, 0), (3, "in_transit", 0, 0)]
-            {
+            for (n, status, received, returned, lost) in [
+                (1_u128, "handed_over", 2, 0, 3),
+                (2, "received", 2, 3, 0),
+                (3, "in_transit", 2, 0, 0),
+                // Về lại hết: lùi thì bỏ, không thì nâng lại nó thành hàng mất.
+                (4, "received", 0, 5, 0),
+            ] {
                 write
                     .insert(Transfer {
                         id: Uuid::from_u128(n),
@@ -242,7 +246,7 @@ async fn lui_roi_nang_lai() {
                         manufactured_on: None,
                         expires_on: None,
                         quantity: 5,
-                        received: Some(2),
+                        received: Some(received),
                         extra: 0,
                         returned,
                         lost,

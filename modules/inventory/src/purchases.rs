@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use autoxide_kernel::access::Principal;
+use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::{Col, Queries as _, TenantKey, TenantLatest, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
@@ -12,13 +12,13 @@ use autoxide_kernel::event::Change;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Timestamp};
-use modules_common::scope;
+use modules_common::{caller, scope};
 use modules_money::{ExchangeRate, Money, Ratio, RoundingMode};
 use uuid::Uuid;
 
 use crate::book::{Book, Cost, Delta, Missing, Paper, Slot, Who};
 use crate::entity::{Movement, Purchase, PurchaseLine, Supplier, Warehouse, kind, purchase_status};
-use crate::errors::{purchase_not_found, refuse, text};
+use crate::errors::{needs_person, purchase_not_found, refuse, text};
 use crate::events::{PurchaseChanged, PurchaseSnapshot};
 use crate::goods::Goods;
 use crate::movements::{
@@ -382,6 +382,15 @@ impl InventoryService {
                     "Goods of this purchase already arrived, so its currency cannot change.",
                 ));
             }
+            let hidden = !sees && lines.iter().any(|line| line.unit_cost_minor.is_some());
+            if hidden && after.currency != before.currency {
+                // Con số giữ nguyên mà đổi thứ tiền là đơn giá khác hẳn, và người này không thấy để sửa.
+                return Err(Error::validation(vec![FieldError::new(
+                    "currency",
+                    "hidden_costs",
+                    "cannot change: the lines have prices you may not see",
+                )]));
+            }
             let find = PurchaseLine::PURCHASE_ID.eq(id);
             for known in &lines {
                 let kept = input.lines.iter().find(|line| line.variant_id == known.variant_id);
@@ -462,6 +471,12 @@ impl InventoryService {
         seen: Timestamp,
     ) -> Result<(Purchase, Movement), Error> {
         let input = check_arrival(input)?;
+        // Giá đã thoả thuận nằm ở đơn mua. Nhận quá số đặt hay nêu tiền khác lúc nhận là đổi giá vốn của cả lô: phải là người, như `POST /costs`.
+        let own_prices = input.lines.iter().any(|line| line.cost.is_some());
+        let money = own_prices || input.extra_cost_minor.is_some() || input.exchange_rate.is_some();
+        if (money || input.accept_more) && caller::kind(principal) == ActorKind::Agent {
+            return Err(needs_person());
+        }
         let currency = self.catalog.currency(tenant).await?;
         // Dòng của đơn không đổi hàng của nó, và đơn đổi thì phiên bản đổi: đọc trước transaction để hỏi `catalog` là đủ.
         let row = self.purchase_to_receive(tenant, principal, id).await?;

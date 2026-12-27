@@ -185,6 +185,11 @@ impl Migration for CostsAndPapers {
             "UPDATE inventory_transfer_line SET quantity = quantity - returned WHERE quantity > returned AND {}",
             of_transfer("received")
         ));
+        // Dòng đã về hết thì không còn gì để kể.
+        plan.sql(format!(
+            "DELETE FROM inventory_transfer_line WHERE returned > 0 AND quantity = returned AND COALESCE(received, 0) = 0 AND {}",
+            of_transfer("received")
+        ));
         // Bản trước không biết phiếu nào đã giao luôn cho khách khác: với nó thì phiếu đó đã xong.
         plan.sql("UPDATE inventory_transfer SET status = 'cancelled' WHERE status = 'handed_over'");
         // Dòng sổ chỉ đổi giá vốn không có chỗ ở bản trước, mà bỏ nó đi thì số thứ tự thủng: ghi lại thành điều chỉnh 0.

@@ -373,8 +373,7 @@ async fn nut_bi_khoa_khong_ghi_gi() {
             ("POST", format!("/transfers/{}/settle", id(&odd)), Some(json!({}))),
             ("POST", "/counts".to_owned(), Some(json!({"warehouse_id": a}))),
             ("PUT", format!("/counts/{count}/lines"), Some(json!({"lines": [{"variant_id": pan, "counted": 1}]}))),
-            ("PUT", format!("/holds/{held}/serials"), Some(json!({"warehouse_id": a, "lines": []}))),
-            // Trừ hàng đã giữ ở nút khoá là cố ý (DECISIONS); giữ THÊM thì `POST /holds` cấm.
+            // Trừ hàng đã giữ, và chọn chiếc cho nó, ở nút khoá là cố ý (DECISIONS); giữ THÊM thì `POST /holds` cấm.
             ("POST", "/holds".to_owned(), Some(json!({"key": "h2", "org_id": tree.a.as_uuid(), "lines": line}))),
             ("PUT", format!("/holds/{held}/lines"), Some(json!({"lines": [{"variant_id": pan, "quantity": 9}]}))),
         ] {
@@ -385,6 +384,146 @@ async fn nut_bi_khoa_khong_ghi_gi() {
         if answer["code"] != "org_frozen" { odd_ones.push(format!("receive purchase: {status} {}", answer["code"])); }
         audit(&app).await;
         assert!(odd_ones.is_empty(), "NÚT KHOÁ MÀ QUA: {odd_ones:#?}");
+    })
+    .await
+    .unwrap();
+}
+
+/// Người chỉ có `inventory.count` đọc danh sách của một phiếu ĐÃ chốt trong lúc đang đếm mù phiếu khác.
+#[tokio::test]
+async fn dem_mu_khong_nhin_qua_phieu_cu() {
+    TestDatabase::run(async |test| {
+        let app = builder(test).user("dem", 0xde, &["inventory.count"]).build().await.unwrap();
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        post(&app, receipt(&house, &pan, 10)).await;
+        let old =
+            id(&ok(&app, "ada", "POST", "/counts", Some(json!({"warehouse_id": house}))).await);
+        ok(
+            &app,
+            "ada",
+            "PUT",
+            &format!("/counts/{old}/lines"),
+            Some(json!({"lines": [{"variant_id": pan, "counted": 10}]})),
+        )
+        .await;
+        ok(&app, "ada", "POST", &format!("/counts/{old}/post"), Some(json!({}))).await;
+        // Tháng sau: hàng về thêm, đếm mù.
+        post(&app, receipt(&house, &pan, 7309)).await;
+        let blind = id(&ok(
+            &app,
+            "ada",
+            "POST",
+            "/counts",
+            Some(json!({"warehouse_id": house, "blind": true})),
+        )
+        .await);
+        assert_eq!(
+            listed(&app, "dem", &format!("/counts/{blind}/sheet")).await[0]["on_hand"],
+            Value::Null
+        );
+        let sheet = listed(&app, "dem", &format!("/counts/{old}/sheet")).await;
+        assert_eq!(sheet[0]["on_hand"], Value::Null, "{sheet:?}");
+        // Số của chính lần kiểm đã chốt thì xem được.
+        assert_eq!(listed(&app, "dem", &format!("/counts/{old}/lines")).await[0]["expected"], 10);
+    })
+    .await
+    .unwrap();
+}
+
+/// Nút bị khoá mà hàng đã giữ có ghi đủ số sê-ri: DECISIONS nói trừ hàng đã giữ vẫn được.
+#[tokio::test]
+async fn nut_bi_khoa_van_giao_hang_da_giu() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let tree = Tree::planned().plant(&tenant).await;
+        let pan = goods(&app, "MAY").await;
+        let a = warehouse(&app, "A", json!({"org_id": tree.a.as_uuid()})).await;
+        post(&app, with_serials(receipt(&a, &pan, 2), &["S1", "S2"])).await;
+        let held = json!({"key": "h", "org_id": tree.a.as_uuid(), "lines": [{"variant_id": pan, "quantity": 1}]});
+        let held = id(&ok(&app, "ada", "POST", "/holds", Some(held)).await);
+        let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+        OrgTree::set_writable(&write, tenant.id(), tree.a, false).await.unwrap();
+        write.commit().await.unwrap();
+        let first = raw(&app, "ada", "POST", &format!("/holds/{held}/commit"), None).await;
+        let pick = json!({"warehouse_id": a, "lines": [{"variant_id": pan, "serials": ["S1"]}]});
+        let pick = raw(&app, "ada", "PUT", &format!("/holds/{held}/serials"), Some(pick)).await;
+        let then = raw(&app, "ada", "POST", &format!("/holds/{held}/commit"), None).await;
+        assert_eq!(then.0, 200, "giao: {} / chọn chiếc: {} / giao lại: {}", first.1["code"], pick.1["code"], then.1["code"]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Người mua hàng không xem được giá đổi thứ tiền của đơn, để trống đơn giá: 45.000 đồng thành 45.000 xu.
+#[tokio::test]
+async fn doi_tien_khi_khong_thay_gia() {
+    TestDatabase::run(async |test| {
+        let app = builder(test).user("mua", 0x30a, &["inventory.read", "inventory.purchase", "catalog.read"]).build().await.unwrap();
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        let order = json!({"warehouse_id": house, "currency": "VND", "lines": [{"variant_id": pan, "quantity": 5, "unit_cost_minor": 45_000}]});
+        let order = id(&ok(&app, "ada", "POST", "/purchases", Some(order)).await);
+        let body = json!({"currency": "USD", "lines": [{"variant_id": pan, "quantity": 5}]});
+        let (status, answer) = raw(&app, "mua", "PUT", &format!("/purchases/{order}"), Some(body)).await;
+        assert_eq!((status, problems(&answer)), (422, vec!["currency:hidden_costs".to_owned()]));
+        let after = ok(&app, "ada", "GET", &format!("/purchases/{order}"), None).await;
+        assert_eq!((&after["currency"], &after["lines"][0]["unit_cost_minor"]), (&json!("VND"), &json!(45_000)));
+    })
+    .await
+    .unwrap();
+}
+
+/// Biến thể của nhánh B: hàng thật và dịch vụ thì người nhánh A nhận câu trả lời như ID bịa.
+#[tokio::test]
+async fn loai_hang_cua_nhanh_khac_khong_lo() {
+    TestDatabase::run(async |test| {
+        let tree = Tree::planned();
+        let all: Vec<(&str, Scope)> = ALL.iter().chain(&["catalog.read"]).map(|name| (*name, Scope::Subtree)).collect();
+        let app = builder(test).member("north", 0x1, tree.a, &all).build().await.unwrap();
+        let tree = tree.plant(&app.default_tenant()).await;
+        let house = warehouse(&app, "A", json!({"org_id": tree.a.as_uuid()})).await;
+        let hidden = warehouse(&app, "B", json!({"org_id": tree.b.as_uuid()})).await;
+        let body = json!({"kind": "service", "org_id": tree.b.as_uuid(), "translations": [{"locale": "vi", "name": "Dịch vụ mật"}],
+            "variants": [{"sku": "DV-B", "price": {"amount_minor": 1000}}]});
+        let (status, made) = call(&app, "ada", "POST", "/catalog/products", "*", Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        let service = id(&made["data"]["variants"][0]);
+        let theirs = goods_at(&app, "HANG-B", Some(tree.b), json!({})).await;
+        let fake = Uuid::now_v7().to_string();
+        let mut answers = Vec::new();
+        for variant in [&service, &theirs, &fake] {
+            for house in [&house, &hidden] {
+                let (status, answer) = raw(&app, "north", "POST", "/movements", Some(receipt(house, variant, 1))).await;
+                answers.push((status, answer["code"].as_str().unwrap().to_owned()));
+            }
+        }
+        assert!(answers[0..2] == answers[4..6] && answers[2..4] == answers[4..6], "dịch vụ B, hàng B, ID bịa (kho mình, kho giấu): {answers:#?}");
+    })
+    .await
+    .unwrap();
+}
+
+/// AI agent nhập hàng, nhận đơn mua được, nhưng không tự nêu tiền và không nhận quá số đặt: mỗi thứ đó đổi giá vốn của cả lô.
+#[tokio::test]
+async fn agent_khong_tu_neu_gia() {
+    TestDatabase::run(async |test| {
+        let agent = ["inventory.read", "inventory.write", "catalog.read"].map(str::to_owned);
+        let agent = Principal::new(Uuid::from_u128(0xa9), agent).with_actor_kind(ActorKind::Agent);
+        let app = builder(test).principal("agent", agent).build().await.unwrap();
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        let person = (403, "inventory.needs_a_person");
+        refused(&app, "agent", "POST", "/movements", Some(priced(&house, &pan, 5, 9)), person).await;
+        ok(&app, "agent", "POST", "/movements", Some(receipt(&house, &pan, 5))).await;
+        let order = json!({"warehouse_id": house, "lines": [{"variant_id": pan, "quantity": 4, "unit_cost_minor": 100}]});
+        let order = id(&ok(&app, "ada", "POST", "/purchases", Some(order)).await);
+        for more in [json!({"quantity": 9, "accept_more": true}), json!({"extra_cost_minor": 1}), json!({"exchange_rate": "2"})] {
+            let (status, answer) = receive_order(&app, "agent", &order, more).await;
+            assert_eq!((status, answer["code"].as_str().unwrap()), person);
+        }
+        assert_eq!(receive_order(&app, "agent", &order, json!({"quantity": 4})).await.0, 200);
+        let row = stock(&app, &house, &pan).await;
+        assert_eq!((&row["on_hand"], &row["cost"]["amount_minor"]), (&json!(9), &json!(400)));
+        audit(&app).await;
     })
     .await
     .unwrap();
