@@ -178,14 +178,12 @@ async fn random_orders(test: &TestDatabase, seed: u64) {
                 all[usize::try_from(d.within(0, 4)).unwrap()],
             );
             let mut plan = match d.within(0, 6) {
-                0..=2 => gift(
-                    &title,
-                    n,
-                    &[one, two],
-                    &[[&g, &h][usize::try_from(d.within(0, 1)).unwrap()]],
-                    d.within(1, 2),
-                    1,
-                ),
+                0..=2 => {
+                    let free = [&g, &h][usize::try_from(d.within(0, 1)).unwrap()];
+                    // Hàng tặng chính là hàng phải mua thì không lập được.
+                    let one = if one == free && two == free { &a } else { one };
+                    gift(&title, n, &[one, two], &[free], d.within(1, 2), 1)
+                }
                 3 => gift(&title, n, &[one, two], &[], d.within(2, 3), 1),
                 4 => {
                     json!({"title": title, "priority": n, "benefit": {"percent": d.within(1, 50).to_string()}})
