@@ -15,7 +15,7 @@ use autoxide_kernel::tenancy::{TenantContext, root_of};
 use autoxide_kernel::time::Duration;
 use autoxide_kernel::unstable::db::SqlQueries as _;
 use autoxide_testkit::http::Method;
-use autoxide_testkit::{TestApp, TestDatabase};
+use autoxide_testkit::{ColumnSnapshot, TestApp, TestDatabase};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -112,21 +112,28 @@ async fn works(app: &TestApp, who: &str, org: Uuid) {
     call(app, who, "POST", "/promotions/programs", program).await;
 }
 
+/// Một bảng và các cột có thể mang ID người của nó; `true`: ID nằm trong một đoạn chữ.
+type Table = (String, Vec<(String, bool)>);
+
 /// Bảng nghiệp vụ nào còn giữ `user` ở một cột ID người, đọc thẳng lược đồ: không tin danh sách module tự nêu. Trả `bảng.cột`.
-async fn traces(
-    everyone: &AllTenants<'_>,
-    schema: &[(String, Vec<String>)],
-    user: Uuid,
-) -> Vec<String> {
+async fn traces(everyone: &AllTenants<'_>, schema: &[Table], user: Uuid) -> Vec<String> {
     let mut found = Vec::new();
     for (table, columns) in schema {
-        for column in columns {
+        for (column, text) in columns {
             // `engage` giữ ID vài ngày trong một dấu "đã quên", để bình luận đang gửi dở lúc xoá không sống lại.
             let marked = table == "engage_comment_account";
             let unless = if marked { " AND forgotten_at IS NULL" } else { "" };
-            let sql =
-                format!("SELECT count(*) AS total FROM {table} WHERE {column} = :user{unless}");
-            let rows = everyone.read_latest().sql(&sql).bind("user", user).all().await;
+            let count = format!("SELECT count(*) AS total FROM {table} WHERE {column}");
+            let read = everyone.read_latest();
+            // Người đặt lịch gửi bản tin nằm trong một bản chép quyền (chữ JSON), không phải trong cột kiểu ID.
+            let rows = if *text {
+                read.sql(&format!("{count} LIKE :user"))
+                    .bind("user", format!("%{user}%"))
+                    .all()
+                    .await
+            } else {
+                read.sql(&format!("{count} = :user{unless}")).bind("user", user).all().await
+            };
             let rows: Vec<(i64,)> = rows.unwrap();
             if rows[0].0 > 0 {
                 found.push(format!("{table}.{column}"));
@@ -137,7 +144,7 @@ async fn traces(
 }
 
 /// Mọi cột có thể mang ID người trong bảng của các module nghiệp vụ. Bảng event, job là sổ của core, có hạn riêng.
-async fn person_columns(tenant: &TenantContext) -> Vec<(String, Vec<String>)> {
+async fn person_columns(tenant: &TenantContext) -> Vec<Table> {
     const OURS: [&str; 9] = [
         "catalog_",
         "content_",
@@ -159,8 +166,14 @@ async fn person_columns(tenant: &TenantContext) -> Vec<(String, Vec<String>)> {
     let mut found = Vec::new();
     for table in snapshot.tables {
         let person = |name: &str| name.ends_with("_by") || name == "user_id" || name == "author_id";
-        let columns = table.columns.iter().map(|column| column.name.clone());
-        found.push((table.name.clone(), columns.filter(|name| person(name)).collect()));
+        // `promised_by` là một ngày.
+        let person =
+            |column: &ColumnSnapshot| person(&column.name) && !column.kind.contains("date");
+        let columns = table.columns.iter().filter(|column| person(column));
+        let text =
+            |kind: &str| !kind.contains("uuid") && (kind.contains("text") || kind.contains("char"));
+        let columns = columns.map(|column| (column.name.clone(), text(&column.kind)));
+        found.push((table.name.clone(), columns.collect()));
     }
     found
 }
