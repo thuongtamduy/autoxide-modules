@@ -45,6 +45,13 @@ fn held_until(expires_at: Option<Timestamp>) -> Timestamp {
     expires_at.map_or(now + KEPT, |at| (at + SLACK).max(now + Duration::from_mins(1)))
 }
 
+/// Kho vừa nhận hạn `applied` cho lần giữ `attempt`: so với đơn `now`, đọc SAU đó, thì không phải gọi kho nữa. Đơn đã nhả hay đã trừ thì hạn không còn nghĩa gì. Đơn đang
+/// `to_keep` thì vẫn phải so: lệnh mang hạn mới có thể đã gọi kho xong TRƯỚC ta và chỉ còn ghi `held`, nên không ai gọi lại nữa.
+pub(crate) fn keeps_right(now: &Order, attempt: i32, applied: Option<Timestamp>) -> bool {
+    let holds = [stock::HELD, stock::TO_KEEP].contains(&now.stock.as_str());
+    !holds || now.hold_attempt != attempt || now.expires_at == applied
+}
+
 /// Giữ xong thì còn việc gì: đơn không có hạn thì phải nới hạn của lần giữ.
 pub(crate) fn after_hold(order: &Order) -> &'static str {
     if order.expires_at.is_some() { stock::HELD } else { stock::TO_KEEP }
@@ -279,11 +286,7 @@ impl OrderService {
     ) -> Result<(), Error> {
         for _ in 0..STEPS {
             let Some(now) = self.read_order(tenant, id).await? else { return Ok(()) };
-            // Còn `to_keep` thì vòng lặp của lệnh gọi làm tiếp; đã nhả hay đã trừ thì hạn không còn nghĩa gì.
-            if now.stock != stock::HELD || now.hold_attempt != attempt {
-                return Ok(());
-            }
-            if now.expires_at == applied {
+            if keeps_right(&now, attempt, applied) {
                 return Ok(());
             }
             let (key, until) = (hold_id(id, attempt), Some(held_until(now.expires_at)));
