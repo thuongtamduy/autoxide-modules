@@ -39,7 +39,13 @@ async fn service(app: &TestApp, body: Value) -> String {
     id(&ok(app, "boss", "POST", "/shipping/services", Some(body)).await)
 }
 
-async fn tariff(app: &TestApp, service: &str, body: Value) -> Value {
+/// Dòng nào không nêu số ngày thì là 1–3 ngày.
+async fn tariff(app: &TestApp, service: &str, mut body: Value) -> Value {
+    for rate in body["rates"].as_array_mut().unwrap() {
+        if rate["max_days"].is_null() {
+            (rate["min_days"], rate["max_days"]) = (json!(1), json!(3));
+        }
+    }
     ok(app, "boss", "POST", &format!("/shipping/services/{service}/tariffs"), Some(body)).await
 }
 
@@ -130,10 +136,10 @@ async fn bang_phi_theo_ngay_hieu_luc() {
         let pan = store.goods("CHAO", 100_000, 9).await;
         let uri = format!("/shipping/services/{}/tariffs", store.own);
         let before = store.order(&store.own, &pan).await;
-        let coming = json!({"starts_at": "2026-12-22T00:00:00+07:00", "note": "Tết", "rates": [{"fee_minor": 45_000}]});
+        let coming = json!({"starts_at": "2026-12-22T00:00:00+07:00", "note": "Tết", "rates": [{"fee_minor": 45_000, "min_days": 1, "max_days": 3}]});
         let coming = ok(&store, "boss", "POST", &uri, Some(coming)).await;
         assert_eq!(coming["in_force"], false);
-        let again = json!({"starts_at": "2026-12-22T00:00:00+07:00", "rates": [{"fee_minor": 1}]});
+        let again = json!({"starts_at": "2026-12-22T00:00:00+07:00", "rates": [{"fee_minor": 1, "min_days": 1, "max_days": 3}]});
         refused(&store, "boss", "POST", &uri, Some(again), (409, "shipping.tariff_exists")).await;
         let fee = async || quoted(&store, None, HANOI, &[(&pan, 1)], 100_000).await["Giao tiêu chuẩn"].clone();
         assert_eq!(fee().await, 30_000);
@@ -147,11 +153,11 @@ async fn bang_phi_theo_ngay_hieu_luc() {
         // Bảng đã bắt đầu thì ở lại làm chứng; bảng chưa bắt đầu xoá được; không lập bảng lùi ngày.
         let started = format!("{uri}/{}", id(&coming));
         refused(&store, "boss", "DELETE", &started, None, (409, "shipping.tariff_started")).await;
-        let later = json!({"starts_at": "2027-02-01T00:00:00Z", "rates": [{"fee_minor": 1}]});
+        let later = json!({"starts_at": "2027-02-01T00:00:00Z", "rates": [{"fee_minor": 1, "min_days": 1, "max_days": 3}]});
         let later = ok(&store, "boss", "POST", &uri, Some(later)).await;
         ok(&store, "boss", "DELETE", &format!("{uri}/{}", id(&later)), None).await;
         refused(&store, "boss", "DELETE", &format!("{uri}/{}", id(&later)), None, (404, "shipping.tariff_not_found")).await;
-        let past = json!({"starts_at": "2026-12-20T00:00:00Z", "rates": [{"fee_minor": 1}]});
+        let past = json!({"starts_at": "2026-12-20T00:00:00Z", "rates": [{"fee_minor": 1, "min_days": 1, "max_days": 3}]});
         let answer = refused(&store, "boss", "POST", &uri, Some(past), (422, "validation_failed")).await;
         assert_eq!(problems(&answer), ["starts_at:range"]);
         // Đơn cũ giữ phí cũ, đơn mới phí mới.
@@ -171,7 +177,7 @@ async fn nguoi_mua_thay_dung_phi() {
         let pan = store.goods("CHAO", 100_000, 9).await;
         let cart = ok(&store, "", "POST", "/orders/cart/lines", Some(json!({"variant_id": pan, "quantity": 1}))).await;
         let address = json!({"province_code": "01", "commune_code": "00004", "line": "12 Trang Tien"});
-        let ask = json!({"cart_key": cart["cart_key"], "address": address, "shipping_method": store.fake});
+        let ask = json!({"cart_key": cart["cart_key"], "address": address, "shipping_method": chosen(&store.fake)});
         let quote = ok(&store, "", "POST", "/orders/checkout/quote", Some(ask.clone())).await;
         let seen: Vec<Value> = quote["shipping_methods"].as_array().unwrap().iter()
             .map(|one| json!([one["name"], one["fee_minor"], one["pickup"], one["min_days"], one["max_days"]])).collect();
@@ -179,7 +185,7 @@ async fn nguoi_mua_thay_dung_phi() {
         assert_eq!(json!(seen), expected);
         assert_eq!((minor(&quote, "shipping_minor"), minor(&quote, "total_minor")), (25_000, 125_000));
         let body = json!({"checkout_key": "k1", "cart_key": cart["cart_key"], "expected_total_minor": 125_000, "name": "Ada Example", "email": "ada@example.com",
-            "phone": "0912 345 678", "address": address, "shipping_method": store.fake, "payment_method": "cod"});
+            "phone": "0912 345 678", "address": address, "shipping_method": chosen(&store.fake), "payment_method": "cod"});
         // Phí đổi đúng lúc bấm đặt: đơn không được lặng lẽ mang giá khác.
         store.app.clock().advance(Duration::from_mins(1));
         tariff(&store, &store.fake, flat(26_000)).await;
@@ -290,7 +296,7 @@ async fn bat_tat_theo_don_vi() {
         // Vùng của nhánh A không dùng được cho cách giao ở gốc.
         let zone = json!({"org_id": tree.a.as_uuid(), "zone": {"name": "A", "areas": [{"province_code": "01"}]}});
         let zone = id(&ok(&store, "boss", "POST", "/shipping/zones", Some(zone)).await);
-        let body = json!({"rates": [{"zone_id": zone, "fee_minor": 1}]});
+        let body = json!({"rates": [{"zone_id": zone, "fee_minor": 1, "min_days": 1, "max_days": 3}]});
         let uri = format!("/shipping/services/{}/tariffs", store.own);
         let answer = refused(&store, "boss", "POST", &uri, Some(body.clone()), (422, "validation_failed")).await;
         assert_eq!(problems(&answer), ["rates.0.zone_id:not_found"]);

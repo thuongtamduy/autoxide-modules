@@ -3,7 +3,7 @@
 
 use autoxide_kernel::event::{Change, Event, EventInfo};
 use autoxide_kernel::http::Schema;
-use autoxide_kernel::time::Timestamp;
+use autoxide_kernel::time::{Date, Timestamp};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -90,6 +90,20 @@ change_event!(
     ParcelLate(ParcelSnapshot),
     "shipping.parcel_late"
 );
+
+/// Payload of `shipping.order_overdue`: the buyer was promised the goods before today, and they were not even packed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Schema)]
+pub(crate) struct OrderOverdue {
+    pub order_id: Uuid,
+    /// The unit that sells.
+    pub org_id: Uuid,
+    pub order_number: String,
+    pub promised_by: Date,
+}
+
+impl Event for OrderOverdue {
+    const NAME: &'static str = "shipping.order_overdue";
+}
 
 /// Cash collected for a parcel, as events tell it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Schema)]
@@ -270,13 +284,17 @@ pub(crate) fn parcel_subject(id: Uuid) -> Option<String> {
     Some(format!("shipping.parcel:{id}"))
 }
 
-pub(crate) fn all() -> [EventInfo; 11] {
+pub(crate) fn all() -> [EventInfo; 12] {
     [
         EventInfo::of::<ParcelCreated>("A parcel was created for an order.").about_unit(),
         EventInfo::of::<ParcelMoved>("A parcel is somewhere else now.").about_unit(),
         EventInfo::of::<ParcelChanged>("A parcel was corrected or booked.").about_unit(),
         EventInfo::of::<ParcelProblem>("Somebody has to look at a parcel.").about_unit(),
         EventInfo::of::<ParcelLate>("A parcel is later than the buyer was told.").about_unit(),
+        EventInfo::of::<OrderOverdue>(
+            "An order is later than the buyer was told, and has no parcel.",
+        )
+        .about_unit(),
         EventInfo::of::<CashChanged>("Cash of a parcel was reported, recorded or checked.")
             .about_unit(),
         EventInfo::of::<ServiceChanged>("A way to deliver was added, changed or deleted.")

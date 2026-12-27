@@ -110,14 +110,14 @@ chiếu với kho. Thêm cột dữ liệu cá nhân thì thêm vào `people.rs`
 
 ## `shipping`
 
-**Trạng thái của kiện chỉ đổi qua `moves.rs`** (kiện đi trước, đơn theo) và `follow.rs` (đơn đi trước, kiện theo); đi được bước nào do hàm thuần `steps::judge` quyết. Không gọi `orders` hay hãng trong transaction: ghi ý định, gọi, ghi kết quả. Tiền thu hộ chỉ qua `cash.rs`. Mọi điều
+**Trạng thái của kiện chỉ đổi qua `moves.rs`** (kiện đi trước, đơn theo) và `follow.rs` (đơn đi trước, kiện theo); đi được bước nào do hàm thuần `steps::judge` quyết. Không gọi `orders` hay hãng trong transaction: ghi ý định, gọi, ghi kết quả. Tiền thu hộ chỉ qua `cash.rs`, cột `problem` chỉ qua `problems.rs`. Mọi điều
 từ ngoài vào (hãng, file) ghi vào `shipping_update` trước rồi mới làm theo. Test mới gọi `audit` ở cuối: nó đối chiếu mọi kiện với đơn và tiền. Kiện không được có cột tên, địa chỉ, số điện thoại người nhận. Bộ nối hãng viết thành module riêng theo `shipping::api::Carrier`; `tests/carrier.rs` là một bộ nối mẫu.
 
 | Thứ | Ở module này |
 | --- | --- |
 | MCP | Có: mọi endpoint của nhân viên có tool cùng tên, cùng permission, cùng service. Không cần: nhãn (tên, địa chỉ người mua), phần của người mua và của hãng |
 | AI | Khai không quét (`moderation.rs`): ghi chú chỉ nhân viên đọc, chữ về cách giao do người quản lý viết |
-| Thông báo | Có (`notice.rs`): đang giao, giao hụt, sẵn sàng tới lấy, tới muộn cho người mua; giao hụt, hàng về, kiện vướng, trễ hẹn, tiền thu hộ lệch cho cửa hàng. "Đã lấy", "đã giao": `orders` báo |
+| Thông báo | Có (`notice.rs`): đang giao, giao hụt, sẵn sàng tới lấy, tới muộn cho người mua; giao hụt, hàng về, kiện vướng, trễ hẹn (kể cả đơn chưa gói), tiền thu hộ lệch cho cửa hàng. "Đã lấy", "đã giao": `orders` báo |
 | Nhập / xuất file | Có, CSV qua khung của core: nhập trạng thái hàng loạt; xuất kiện có lọc. Bảng phí, vùng: không cần, đổi vài lần một năm |
 | Tìm kiếm chung | Có (`find.rs`): mã vận đơn hay số đơn gõ đủ. Cách giao, vùng: không cần, vài chục dòng |
 | Số liệu tổng quan | Có (`find.rs`): kiện chờ gửi, giao hụt, hàng về chờ xem, đang vướng; chi tiết ở `GET /shipping/stats` |

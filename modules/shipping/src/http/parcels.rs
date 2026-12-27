@@ -35,6 +35,7 @@ pub(super) fn routes(service: Arc<ShippingService>) -> Routes {
         list_parcel_history,
         record_parcel_status,
         cancel_parcel,
+        close_parcel,
         book_parcel,
         retry_parcel,
         get_parcel_label,
@@ -140,6 +141,9 @@ pub(crate) struct UpdateParcelRequest {
     pub(crate) width_mm: Option<i32>,
     #[schema(minimum = 1)]
     pub(crate) height_mm: Option<i32>,
+    /// What the connected carrier collects from the buyer now, after you changed it at the carrier: this module cannot change it there.
+    #[schema(minimum = 0)]
+    pub(crate) carrier_cash_minor: Option<i64>,
     /// At most 1000 characters; only staff sees it.
     pub(crate) note: Option<String>,
 }
@@ -155,6 +159,7 @@ impl From<UpdateParcelRequest> for ParcelChange {
                 width_mm: input.width_mm,
                 height_mm: input.height_mm,
             },
+            asked_minor: input.carrier_cash_minor,
             note: input.note.map(Some),
         }
     }
@@ -205,6 +210,14 @@ pub(crate) struct CancelParcelRequest {
     pub(crate) note: Option<String>,
     /// `true`: you cancelled it at the carrier yourself, so the carrier is not asked. Default `false`.
     pub(crate) cancelled_at_carrier: Option<bool>,
+}
+
+/// How a parcel nothing can bring back in line was dealt with.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CloseParcelRequest {
+    /// What was done, 1 to 1000 characters; only staff sees it. Do not write personal data here.
+    pub(crate) note: String,
 }
 
 /// Which parcels to count.
@@ -330,7 +343,7 @@ async fn list_parcels(
     responses(
         (status = 201, description = "The parcel.", body = Data<FullParcelResponse>),
         (status = 404, description = "No such order (`shipping.order_not_found`) or way to deliver (`shipping.service_not_found`).", body = Problem),
-        (status = 409, description = "The order is not accepted yet or already over (`shipping.order_not_ready`), has no goods to send (`shipping.nothing_to_send`), already has another parcel (`shipping.parcel_exists`), or the tracking code is taken (`shipping.tracking_code_taken`).", body = Problem),
+        (status = 409, description = "The order is not accepted yet or already over (`shipping.order_not_ready`), waits for the money of the buyer (`shipping.order_not_paid`), has no goods to send (`shipping.nothing_to_send`), already has another parcel (`shipping.parcel_exists`), the way to deliver the buyer chose is gone (`shipping.service_gone`), or the tracking code is taken (`shipping.tracking_code_taken`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]
@@ -371,7 +384,8 @@ async fn get_parcel(
 
 /// Correct a parcel.
 ///
-/// Requires `shipping.write` at the unit that sells and the `If-Match` header. Once a connected carrier booked it, only the note can change.
+/// Requires `shipping.write` at the unit that sells and the `If-Match` header. Once a connected carrier booked it, only
+/// `carrier_cash_minor` and the note can change.
 #[endpoint(
     patch,
     path = "/parcels/{id}",
@@ -432,7 +446,8 @@ async fn list_parcel_history(
 ///
 /// Requires `shipping.write` at the unit that sells. The order follows: when the goods leave they are taken out of the warehouse, a delivery makes the
 /// tax of that day final, goods that come back close the order. When the order cannot follow (not paid, not in stock), nothing is recorded and the
-/// answer says why. Again with the same status: nothing more happens.
+/// answer says why. Again with the same status: nothing more
+/// happens; `failed` again without the same `at` is another attempt that failed.
 #[endpoint(
     post,
     path = "/parcels/{id}/status",
@@ -539,6 +554,36 @@ async fn retry_parcel(
     principal.may_attempt(&SHIPPING_WRITE)?;
     let (who, right) = (Who::staff(&principal), Right::Staff(&principal, &SHIPPING_WRITE));
     Ok(Data { data: service.retry(&tenant, &who, right, id).await?.into() })
+}
+
+/// Close a parcel that ended where its order did not.
+///
+/// Requires `shipping.write` at the unit that sells. For a parcel that was delivered although its order was cancelled (`problem` is
+/// `shipping.order_cancelled`), or that the carrier took although it was cancelled here (`shipping.still_at_carrier`), once you dealt with it: the
+/// buyer keeps and pays the goods, or somebody brought them back. Only the `problem` goes away; correct the stock and the money yourself. For goods
+/// that came back you can record `returned` instead. Again: nothing more happens.
+#[endpoint(
+    post,
+    path = "/parcels/{id}/close",
+    permission = "shipping.write",
+    params(("id" = Uuid, Path, description = "Id of the parcel.")),
+    request_body = CloseParcelRequest,
+    responses(
+        (status = 200, description = "The parcel now.", body = Data<ParcelResponse>),
+        (status = 404, description = "No parcel with this id; code `shipping.parcel_not_found`.", body = Problem),
+        (status = 409, description = "The parcel can still go on, or its `problem` is another one (`shipping.wrong_status`): use `…/retry` or `…/status`.", body = Problem),
+        (status = 422, description = "The note is missing or too long; see `errors`.", body = Problem),
+    )
+)]
+async fn close_parcel(
+    State(service): State<Arc<ShippingService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+    ValidJson(input): ValidJson<CloseParcelRequest>,
+) -> Result<Data<ParcelResponse>, Error> {
+    principal.may_attempt(&SHIPPING_WRITE)?;
+    Ok(Data { data: service.close_parcel(&tenant, &principal, id, &input.note).await?.into() })
 }
 
 /// Get the label of a parcel.

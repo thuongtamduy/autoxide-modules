@@ -16,16 +16,19 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | `areas` | `length`, `unknown` | No or too many places; a province or commune that is not in force. |
 | `rates` | `length`, `pickup` | No or too many lines; a zone in the fees of a way to deliver where buyers fetch the goods. |
 | `rates.<n>.zone_id` | `not_found`, `duplicate` | Not a zone of the unit or a unit above it; the same line twice. |
-| `rates.<n>.max_days` | `days` | Without `min_days`, or less than it. |
+| `rates.<n>.max_days` | `required`, `days` | Buyers have to know when they get the goods; without `min_days`, or less than it. |
 | `rates.<n>.step_grams` | `required` | `step_fee_minor` needs it. |
 | `sender.phone`, `sender.province_code`, `sender.commune_code` | `phone`, `address.…` | Not a phone number; refused by the module `address`. |
 | `service_id` | `no_address` | The order has no address: only a way to deliver where the buyer fetches the goods fits. |
 | `at` | `future`, `before_order`, `before_shipping` | Later than now; before the order was placed; before the goods left. |
+| `active` | `required` | At the unit of the way to deliver itself it is on or off. |
+| `carrier_name` | `connected` | The parcel goes with a connected carrier: its name is fixed. |
+| `carrier_cash_minor` | `not_booked`, `range` | Only a parcel booked with a connected carrier has it. |
 | `reason` | `required`, `only_failed` | A failed delivery needs its reason; nothing else has one. |
 | `restock` | `required`, `lost`, `only_returned` | Say whether goods that came back can be sold again; lost goods cannot. |
 | `collected_minor` | `only_delivered` | Cash is told with a delivery. |
 | `from` | `range` | After `to`, or more than 366 days before it. |
-| `parcel` (imported files) | `not_found`, `ambiguous` | No parcel you may change has this code; several have it. |
+| `parcel` (imported files) | `not_found`, `ambiguous` | No parcel you may change has this code; several have it: send its id. |
 
 | Code | Status | Meaning | What to do |
 | ---- | ------ | ------- | ---------- |
@@ -42,12 +45,14 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="shipping.own_session_required"></a>`shipping.own_session_required` | 403 | `/me…` is for the person themselves, signed in: not an API key, app, AI agent or support staff. | Sign the person in. Staff use the endpoints with an id. |
 | <a id="shipping.too_many_requests"></a>`shipping.too_many_requests` | 429 | Too many orders were looked up from one network address. | Wait `Retry-After` seconds. |
 | <a id="shipping.order_not_ready"></a>`shipping.order_not_ready` | 409 | The order was not accepted yet, or is delivered or cancelled. | Accept the order first (`/orders/{id}/confirm`). |
+| <a id="shipping.order_not_paid"></a>`shipping.order_not_paid` | 409 | The buyer pays this order before it is sent and has not paid all of it. | Wait for the money, or record it in the order. |
 | <a id="shipping.nothing_to_send"></a>`shipping.nothing_to_send` | 409 | The order has only services or digital goods. | Record its steps in the order. |
+| <a id="shipping.service_gone"></a>`shipping.service_gone` | 409 | The way to deliver the buyer chose was deleted, or stayed with the tenant the shop was split off from. | Send the order again with a `service_id` of `GET /shipping/services`. |
 | <a id="shipping.parcel_exists"></a>`shipping.parcel_exists` | 409 | The order already has another parcel; the message has its number. | Cancel that one first. |
 | <a id="shipping.parcel_busy"></a>`shipping.parcel_busy` | 409 | Another step of this parcel is being recorded in its order. | Read the parcel again in a moment. A step that was interrupted is finished by itself within a few minutes. |
-| <a id="shipping.parcel_booked"></a>`shipping.parcel_booked` | 409 | The carrier has the parcel as it is; only its note can change. | Cancel it and make a new one. |
+| <a id="shipping.parcel_booked"></a>`shipping.parcel_booked` | 409 | The carrier has the parcel as it is; only its note and `carrier_cash_minor` can change. | Cancel it and make a new one. |
 | <a id="shipping.wrong_status"></a>`shipping.wrong_status` | 409 | Not possible from where the parcel is; the message says where that is. | Read the parcel again. |
-| <a id="shipping.order_cancelled"></a>`shipping.order_cancelled` | 409 | The order of the parcel was cancelled, so it cannot be delivered. Also the `problem` of a parcel that is still on its way for a cancelled order. | Bring the goods back and record `returned`, or cancel the parcel at the carrier. |
+| <a id="shipping.order_cancelled"></a>`shipping.order_cancelled` | 409 | The order of the parcel was cancelled, so it cannot be delivered. Also the `problem` of a parcel that is still on its way for a cancelled order. | Bring the goods back and record `returned`, or cancel the parcel at the carrier. It was delivered and the buyer keeps the goods: settle it with them, correct the stock, then `POST …/close`. |
 | <a id="shipping.tracking_code_taken"></a>`shipping.tracking_code_taken` | 409 | Another parcel booked with this carrier has the code. Also the `problem` of a parcel the carrier answered such a code for. | Check the code; ask whoever made the connector when the carrier answered it. |
 | <a id="shipping.no_label"></a>`shipping.no_label` | 409 | No connected carrier booked this parcel. | Print a label of your own. |
 | <a id="shipping.address_missing"></a>`shipping.address_missing` | 409 | The order has no address any more (its personal data was erased). | Cancel the parcel. |
@@ -73,6 +78,7 @@ connector, or one of these:
 
 | `problem` | On | Meaning | What to do |
 | --------- | -- | ------- | ---------- |
-| `shipping.cash_changed` | parcel | The carrier collects another amount than the buyer still owes. | Cancel the parcel and make a new one, or change it at the carrier. |
+| `shipping.cash_changed` | parcel | The carrier collects `carrier_cash_minor`, the buyer still owes `cash_minor`. | Cancel the parcel and make a new one, or change it at the carrier and send the new amount as `carrier_cash_minor`. |
+| `shipping.still_at_carrier` | parcel | It was cancelled here, but the carrier took it or will fetch it. | Settle it with the carrier, then `POST …/close`. |
 | `shipping.cash_reported_twice` | collection | Another amount was reported after one was recorded. | Compare with the carrier, then `POST …/check`. |
 | `shipping.tracking_code_unknown` | update | Nobody knew this tracking code for three days. | Look for a parcel whose code was typed wrong. |

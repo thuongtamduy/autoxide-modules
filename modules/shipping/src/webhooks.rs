@@ -3,16 +3,21 @@
 //! - `token` nêu khách và một mã dẫn xuất từ khoá của khách đó (HMAC trên tên hãng): không lưu ở đâu, không đoán được. Nó chỉ để tìm khách; chữ ký của hãng do bộ nối kiểm bằng khoá bí
 //!   mật của khách đó, trên đúng các byte đã nhận.
 //! - Sau khi tách hay gộp, hãng vẫn gửi tới địa chỉ cũ: core biết dữ liệu của khách đó đã sang đâu (`link_tenants`), và chỉ kiện đặt bằng tài khoản của khách ghi trong địa chỉ
-//!   (`Parcel::booked_in`) mới nghe tin tới đó. Vì vậy tài khoản của khách này không bao giờ nói được gì về kiện của khách kia.
+//!   (`Parcel::booked_in`) mới nghe tin tới đó. Khách đó đã bị gộp thì khách nhận nó kiểm chữ ký thay (`entity::Account` nói ai nhận ai). Vì vậy tài khoản của khách này không bao giờ nói được gì về kiện của khách kia.
 //! - Khung nhận webhook của core (`unstable::provider`) còn thử nghiệm nên không dùng (`docs/CORE-REQUESTS.md`).
 
+use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::http::Headers;
 use autoxide_kernel::tenancy::{CrossTenant, TenantContext, TenantId, link_token};
+use autoxide_kernel::time::Timestamp;
 use hmac::{Hmac, KeyInit, Mac};
+use modules_common::scope;
 use sha2::Sha256;
+use uuid::Uuid;
 
-use crate::api::CarrierMessage;
+use crate::api::{CarrierMessage, CarrierUpdate};
+use crate::entity::Account;
 use crate::service::ShippingService;
 
 const PURPOSE: &str = "shipping.webhook";
@@ -82,36 +87,52 @@ impl ShippingService {
         body: &[u8],
     ) -> Result<usize, Error> {
         let plug = self.carriers.get(carrier).ok_or_else(unknown)?;
-        let mut link = self.directory.link_tenants(&RECEIVE, None, token)?.ok_or_else(unknown)?;
+        let follow = || self.directory.link_tenants(&RECEIVE, None, token)?.ok_or_else(unknown);
+        let mut link = follow()?;
         let issuer = link.issued_by();
         if !self.is_address_of(issuer, carrier, link.raw()).await? {
             return Err(unknown());
         }
-        let Some(first) = link.next().await? else {
-            // Khách đang được dời, tách hay gộp thì 503 để hãng gửi lại; không còn khách nào thì địa chỉ này hết dùng.
+        let issuer = issuer.as_uuid();
+        let mut keeper = link.next().await?;
+        if keeper.as_ref().map(|tenant| tenant.id().as_uuid()) != Some(issuer) {
+            // Khách ghi trong địa chỉ không mở được. Đang được dời, tách hay gộp thì 503 để hãng gửi lại. Đã gộp thì CHỈ khách đã nhận nó mới nắm tài khoản của nó: khách từng tách ra
+            // từ nó thì không, dù cũng nằm trên đường đi của dữ liệu.
+            link.ensure_complete()?;
+            link = follow()?;
+            keeper = None;
+            while let Some(tenant) = link.next().await? {
+                if homes_of(&tenant).await?.contains(&issuer) {
+                    keeper = Some(tenant);
+                    break;
+                }
+            }
+        }
+        let Some(keeper) = keeper else {
             link.ensure_complete()?;
             return Err(unknown());
         };
         let message = CarrierMessage { headers, body };
-        let updates = plug.read_webhook(&first, message).await.map_err(|error| {
+        let updates = plug.read_webhook(&keeper, message).await.map_err(|error| {
             tracing::warn!(carrier, code = error.code(), "a message of a carrier was refused");
             if (400..500).contains(&error.kind().status()) { not_theirs() } else { error }
         })?;
         if updates.len() > UPDATES_MAX {
             return Err(not_theirs());
         }
-        let mut left = Vec::new();
-        for update in &updates {
-            if !self.receive(&first, carrier, issuer.as_uuid(), update, false).await? {
-                left.push(update);
-            }
+        // Khách này nói được về mọi kiện đặt bằng tài khoản nó nắm: người vận hành có thể đã đổi địa chỉ ở trang của hãng sau khi gộp.
+        let mut homes = vec![issuer];
+        if keeper.id().as_uuid() == issuer {
+            homes.extend(homes_of(&keeper).await?);
         }
+        let mut left: Vec<&CarrierUpdate> = updates.iter().collect();
+        let mut link = follow()?;
         while !left.is_empty()
             && let Some(tenant) = link.next().await?
         {
             let mut still = Vec::new();
             for update in left {
-                if !self.receive(&tenant, carrier, issuer.as_uuid(), update, false).await? {
+                if !self.receive(&tenant, carrier, &homes, update, false).await? {
                     still.push(update);
                 }
             }
@@ -122,10 +143,41 @@ impl ShippingService {
             link.ensure_complete()?;
         }
         for update in left {
-            self.receive(&first, carrier, issuer.as_uuid(), update, true).await?;
+            self.receive(&keeper, carrier, &homes, update, true).await?;
         }
         Ok(updates.len())
     }
+}
+
+/// Các khách mà `tenant` nắm tài khoản ở hãng: chính nó, và những khách đã gộp vào nó.
+pub(crate) async fn homes_of(tenant: &TenantContext) -> Result<Vec<Uuid>, Error> {
+    let read = tenant.db().read_latest();
+    let rows = read.find::<Account>().order_asc(Account::ID).select((Account::HOME,)).all().await?;
+    Ok(rows.into_iter().map(|(home,)| home).collect())
+}
+
+/// Ghi rằng khách này có tài khoản ở hãng, trước khi kiện đầu tiên đặt bằng nó: khách này bị gộp thì dòng đó sang khách nhận (`entity::Account`).
+pub(crate) async fn remember_account(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+) -> Result<(), Error> {
+    let own = tenant.id().as_uuid();
+    let known = || transaction.find::<Account>().filter(Account::HOME.eq(own));
+    if known().exists().await? {
+        return Ok(());
+    }
+    transaction.lock_key("shipping.account").await?;
+    if known().exists().await? {
+        return Ok(());
+    }
+    let row = Account {
+        id: Uuid::now_v7(),
+        tenant_id: TenantKey::new(tenant.id()),
+        org_id: scope::root(tenant),
+        home: own,
+        created_at: Timestamp::now(),
+    };
+    transaction.insert(row).exec().await.map(drop)
 }
 
 /// Một câu cho mọi cách sai: chữ ký, nội dung không đọc được. Nói rõ hơn thì giúp người đang dò.

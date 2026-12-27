@@ -30,6 +30,10 @@ pub(crate) fn order_not_found() -> Error {
     Error::not_found("shipping.order_not_found", "There is no such order.")
 }
 
+pub(crate) fn unit_not_found() -> Error {
+    Error::not_found("shipping.unit_not_found", "There is no such unit.")
+}
+
 pub(crate) fn site_not_found() -> Error {
     Error::not_found("shipping.site_not_found", "There is no such website.")
 }

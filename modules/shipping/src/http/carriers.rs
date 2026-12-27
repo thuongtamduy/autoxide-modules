@@ -13,7 +13,7 @@ use modules_common::scope;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::errors::site_not_found;
+use crate::errors::unit_not_found;
 use crate::permissions::SHIPPING_MANAGE;
 use crate::service::ShippingService;
 
@@ -38,7 +38,7 @@ pub(crate) struct CarrierResponse {
     /// The shop set up its account there, so parcels can be booked.
     pub ready: bool,
     /// Paste this address into the page of the carrier for updates. It is different for each tenant and stays the same; it is no secret, but gives it to
-    /// nobody else. `null`: the public address of this server is not set (`AUTOXIDE_HTTP_PUBLIC_URL`).
+    /// nobody else. `null`: the public address of this server is not set (`AUTOXIDE_HTTP_PUBLIC_URL`), or you may not manage the whole tenant.
     pub webhook_url: Option<String>,
 }
 
@@ -52,7 +52,10 @@ pub(crate) async fn listed(
 ) -> Result<Page<CarrierResponse>, Error> {
     let org = org.unwrap_or_else(|| root_of(tenant.id()).as_uuid());
     let read = tenant.db().read_latest();
-    scope::read(principal, &read, &SHIPPING_MANAGE, org, site_not_found).await?;
+    scope::read(principal, &read, &SHIPPING_MANAGE, org, unit_not_found).await?;
+    // Địa chỉ nhận tin là của cả khách thuê, không của một nhánh: chỉ người quản lý ở gốc thấy.
+    let whole = scope::root(tenant);
+    let whole = principal.require_at(&read, &SHIPPING_MANAGE, scope::target(whole)).await.is_ok();
     let mut rows = Vec::new();
     for carrier in service.carriers.all() {
         let path = service.webhook_path(tenant, carrier.name()).await?;
@@ -65,7 +68,7 @@ pub(crate) async fn listed(
             name: carrier.name().to_owned(),
             title: carrier.title().to_owned(),
             ready,
-            webhook_url: service.public_url.link(&path).ok(),
+            webhook_url: service.public_url.link(&path).ok().filter(|_| whole),
         });
     }
     page_of(rows, |row| row.name.clone(), page)
@@ -81,6 +84,7 @@ pub(crate) async fn listed(
     params(CarrierListQuery, NaturalOrderPageQuery),
     responses(
         (status = 200, description = "One page of carriers; empty: this server has no connector.", body = Page<CarrierResponse>),
+        (status = 404, description = "There is no such unit; code `shipping.unit_not_found`.", body = Problem),
         (status = 422, description = "A paging parameter is invalid; see `errors`.", body = Problem),
     )
 )]

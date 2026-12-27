@@ -10,12 +10,13 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use autoxide_kernel::time::Timestamp;
 use catalog::api::MAX_IDS;
+use futures_util::future::join_all;
 use modules_common::scope;
 use orders::api::{ShippingQuery, ShippingRate, ShippingRates};
 use uuid::Uuid;
 
 use crate::api::{ParcelSender, ParcelSize, QuoteRequest};
-use crate::entity::{Rate, Service, Tariff, kind};
+use crate::entity::{Rate, Service, Tariff, Zone, kind};
 use crate::fees::{self, Load, Match};
 use crate::senders;
 use crate::service::ShippingService;
@@ -44,6 +45,7 @@ pub(crate) enum Refusal {
     NotThere,
     TooHeavy,
     TooLong,
+    TooCheap,
     TooDear,
     NoTariff,
     CarrierSilent,
@@ -56,6 +58,7 @@ impl Refusal {
             Refusal::NotThere => "not_served",
             Refusal::TooHeavy => "too_heavy",
             Refusal::TooLong => "too_long",
+            Refusal::TooCheap => "goods_too_cheap",
             Refusal::TooDear => "goods_too_valuable",
             Refusal::NoTariff => "no_fee_table",
             Refusal::CarrierSilent => "carrier_unavailable",
@@ -144,20 +147,28 @@ impl ShippingService {
         let read = tenant.db().read_latest();
         let (load, without_weight) = self.load_of(tenant, ask.goods).await?;
         let ids: Vec<Uuid> = services.iter().map(|service| service.id).collect();
-        let tariffs = in_force(&read, &ids, Timestamp::now()).await?;
+        let tariffs = in_force(&read, &ids, ask.currency, Timestamp::now()).await?;
         let ids: Vec<Uuid> = tariffs.values().map(|tariff| tariff.id).collect();
         let rates = rates_of(&read, &ids).await?;
         let zones: Vec<Uuid> = rates.values().flatten().filter_map(|rate| rate.zone_id).collect();
-        let areas = areas_of(&read, &zones).await?;
+        let find = read.find::<Zone>().filter(Zone::ID.is_in(zones));
+        let mut areas: HashMap<Uuid, Vec<Area>> = HashMap::new();
+        for zone in find.all().await? {
+            let mut here = areas_of(&zone);
+            here.retain(|area| Some(area.province_code.as_str()) == ask.province_code);
+            areas.insert(zone.id, here);
+        }
         let book = Book { tariffs, rates, areas };
         let live = services.iter().any(|service| service.live_fee);
         let from = if live { senders::effective(&read, tenant, ask.org_id).await? } else { None };
         let from = from.map(ParcelSender::from);
-        let mut offers = Vec::with_capacity(services.len());
-        for service in services {
-            let result = self.price(tenant, &ask, &service, load, &book, from.as_ref()).await?;
-            offers.push(Offer { service, result });
-        }
+        // Hỏi cùng lúc: một hãng treo ở ba cách giao vẫn chỉ mất một lần chờ. `join_all` chạy mọi việc trên cùng một task, nên không phải `'static`.
+        let (ask, book, from) = (&ask, &book, from.as_ref());
+        let priced = services.into_iter().map(|service| async move {
+            let result = self.price(tenant, ask, &service, load, book, from).await;
+            Offer { service, result }
+        });
+        let offers = join_all(priced).await;
         Ok(Quoted { load, without_weight, offers })
     }
 
@@ -169,24 +180,27 @@ impl ShippingService {
         load: Load,
         book: &Book,
         from: Option<&ParcelSender>,
-    ) -> Result<Result<Priced, Refusal>, Error> {
+    ) -> Result<Priced, Refusal> {
         let tariff = book.tariffs.get(&service.id);
-        // Bảng phí lập khi cửa hàng còn bán bằng tiền tệ khác thì không dùng được cho đơn này.
-        let tariff = tariff.filter(|tariff| tariff.currency == ask.currency.code());
         let grams = load.chargeable(tariff.and_then(|tariff| tariff.volume_divisor));
         if service.max_weight_grams.is_some_and(|most| grams > most) {
-            return Ok(Err(Refusal::TooHeavy));
+            return Err(Refusal::TooHeavy);
         }
         if service.max_length_mm.is_some_and(|most| load.longest_mm > most) {
-            return Ok(Err(Refusal::TooLong));
+            return Err(Refusal::TooLong);
         }
         if service.max_goods_minor.is_some_and(|most| ask.goods_minor > most) {
-            return Ok(Err(Refusal::TooDear));
+            return Err(Refusal::TooDear);
+        }
+        // Bộ nối của hãng đã gỡ: phí cố định cũng không bán được, vì không ai chở.
+        let gone = |name: &str| self.carriers.get(name).is_none();
+        if service.carrier.as_deref().is_some_and(gone) {
+            return Err(Refusal::CarrierSilent);
         }
         if service.live_fee {
-            return Ok(self.ask_carrier(tenant, ask, service, load, from).await);
+            return self.ask_carrier(tenant, ask, service, load, from).await;
         }
-        let Some(tariff) = tariff else { return Ok(Err(Refusal::NoTariff)) };
+        let Some(tariff) = tariff else { return Err(Refusal::NoTariff) };
         let rates = book.rates.get(&tariff.id).map(Vec::as_slice).unwrap_or_default();
         let places = |zone: Uuid| {
             let areas = book.areas.get(&zone)?;
@@ -198,16 +212,23 @@ impl ShippingService {
                 Some(zone) => places(zone).is_some(),
             };
             let nowhere = service.kind != kind::PICKUP && ask.province_code.is_none();
-            return Ok(Err(match rates.iter().any(anywhere) {
+            // Vừa cân nặng mà vẫn không có dòng nào: tiền hàng chưa đạt mốc thấp nhất.
+            let light = fees::pick(rates, places, grams, i64::MAX).is_some();
+            return Err(match rates.iter().any(anywhere) {
+                true if light => Refusal::TooCheap,
                 true => Refusal::TooHeavy,
                 false if nowhere => Refusal::NoAddress,
                 false => Refusal::NotThere,
-            }));
+            });
         };
-        Ok(Ok(Priced {
-            fee_minor: fees::fee(rate, ask.currency, grams, ask.goods_minor)?,
-            days: rate.min_days.zip(rate.max_days),
-        }))
+        match fees::fee(rate, ask.currency, grams, ask.goods_minor) {
+            Ok(fee_minor) => Ok(Priced { fee_minor, days: rate.min_days.zip(rate.max_days) }),
+            // Nặng tới mức phí không còn viết được bằng một con số thật (hay nấc phí gõ nhầm): chỉ mất cách giao này.
+            Err(error) => {
+                tracing::warn!(service = %service.id, code = error.code(), "a delivery fee is too large");
+                Err(Refusal::TooHeavy)
+            }
+        }
     }
 
     /// Hãng hỏng hay chậm không làm hỏng việc mua hàng: người mua chọn cách giao khác.
@@ -235,7 +256,10 @@ impl ShippingService {
         let answer = tokio::time::timeout(QUOTE_WAIT, carrier.quote(tenant, request)).await;
         match answer {
             Ok(Ok(Some(quote))) if quote.fee_minor >= 0 => {
-                Ok(Priced { fee_minor: quote.fee_minor, days: quote.days })
+                // Số ngày vô lý của bộ nối thì coi như không nói, còn hơn hẹn người mua một điều sai.
+                let sound =
+                    |(fewest, most): &(i32, i32)| (0..=*most).contains(fewest) && *most <= 90;
+                Ok(Priced { fee_minor: quote.fee_minor, days: quote.days.filter(sound) })
             }
             Ok(Ok(None)) => Err(Refusal::NotThere),
             Ok(Ok(Some(_))) => {
@@ -256,6 +280,19 @@ impl ShippingService {
             }
         }
     }
+}
+
+/// Mã cách giao mà người mua gửi và đơn giữ. Có tiền tố, để không lẫn với mã của bảng phí đơn giản ở `orders`: đơn giữ mã của module này mà cách giao không còn thì phải nói ra, không
+/// lặng lẽ thành tự giao.
+const CODE: &str = "shipping:";
+
+fn code_of(service: Uuid) -> String {
+    format!("{CODE}{service}")
+}
+
+/// Cách giao đơn đã chọn; `None`: đơn không chọn cách nào của module này.
+pub(crate) fn chosen(code: Option<&str>) -> Option<Uuid> {
+    Uuid::parse_str(code?.strip_prefix(CODE)?).ok()
 }
 
 /// Phần cắm vào `orders`.
@@ -286,7 +323,7 @@ impl ShippingRates for Fees {
         let quoted = self.0.quote(tenant, ask).await?;
         let rates = quoted.offers.into_iter().filter_map(|offer| {
             let priced = offer.result.ok()?;
-            let (id, name) = (offer.service.id.to_string(), offer.service.name);
+            let (id, name) = (code_of(offer.service.id), offer.service.name);
             let mut rate = ShippingRate::new(id, name, priced.fee_minor);
             if offer.service.kind == kind::PICKUP {
                 rate = rate.pickup();

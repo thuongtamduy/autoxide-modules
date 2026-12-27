@@ -12,12 +12,14 @@ use autoxide_kernel::event::{Change, Delivered, EventHandler};
 use autoxide_kernel::job::{Job, JobContext, JobHandler, Schedule};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
+use orders::api::OrderInfo;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::entity::{Cash, Parcel, Update, booking, cash_state, kind, update_state};
-use crate::events::{ParcelLate, ParcelSnapshot, parcel_subject};
+use crate::entity::{Cash, Parcel, Update, booking, cash_state, update_state};
+use crate::events::{OrderOverdue, ParcelLate, ParcelSnapshot, parcel_subject};
 use crate::moves::{Right, STUCK, lock_parcel, next, save};
+use crate::problems::ORDER_CANCELLED;
 use crate::service::{ShippingService, Who, day_of};
 use crate::steps::{is_over, status_of};
 
@@ -162,6 +164,44 @@ impl ShippingService {
         }
     }
 
+    /// Đơn quá ngày đã hẹn mà chưa có kiện nào: không kiện nào kêu thay nó, nên tìm ở `orders`. Event ghi trước, dấu "đã báo" ghi sau: đứt ở giữa thì lượt sau ghi lại, và tin trùng khoá
+    /// chỉ đi một lần.
+    async fn tell_unpacked(&self, tenant: &TenantContext) -> Result<(), Error> {
+        let today = day_of(Timestamp::now());
+        let mut after = None;
+        loop {
+            let orders = self.orders.overdue(tenant, today, after).await?;
+            let Some(last) = orders.last() else { return Ok(()) };
+            after = Some(last.id);
+            let read = tenant.db().read_latest();
+            let find = read.find::<Parcel>().filter(Parcel::STATUS.ne("cancelled".to_owned()));
+            let find = find.filter(Parcel::ORDER_ID.is_in(orders.iter().map(|order| order.id)));
+            let packed: Vec<(Uuid,)> = find.select((Parcel::ORDER_ID,)).all().await?;
+            for order in orders.iter().filter(|order| !packed.contains(&(order.id,))) {
+                later(self.mark_unpacked(tenant, order).await, order.id);
+            }
+        }
+    }
+
+    async fn mark_unpacked(&self, tenant: &TenantContext, order: &OrderInfo) -> Result<(), Error> {
+        let Some((_, promised_by)) = order.promised else { return Ok(()) };
+        let event = &OrderOverdue {
+            order_id: order.id,
+            org_id: order.org_id,
+            order_number: order.number.clone(),
+            promised_by,
+        };
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let subject = Some(format!("shipping.order:{}", order.id));
+            let who = Who::system();
+            self.outbox.record(&transaction, tenant, who.actor, subject, event).await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await?;
+        self.orders.told_late(tenant, order.id).await
+    }
+
     /// Kiện quá ngày đã hứa: ghi event một lần cho mỗi ngày hứa, để người mua và cửa hàng được báo.
     async fn tell_late(&self, tenant: &TenantContext) -> Result<(), Error> {
         let today = day_of(Timestamp::now());
@@ -170,7 +210,6 @@ impl ShippingService {
             let late = || {
                 Cond::all()
                     .with(Parcel::CLOSED_AT.is_null())
-                    .with(Parcel::KIND.ne(kind::PICKUP.to_owned()))
                     .with(Parcel::EXPECTED_TO.lt(Some(today)))
             };
             let rows = self.parcels_after(tenant, after, late).await?;
@@ -190,7 +229,9 @@ impl ShippingService {
             use crate::api::ParcelStatus as Status;
             let coming = [Status::Waiting, Status::PickedUp, Status::InTransit, Status::Failed];
             let told = before.late_told == before.expected_to;
-            if told || is_over(&before) || !coming.contains(&status_of(&before)) {
+            // Đơn đã huỷ thì không còn lời hẹn nào; cửa hàng đã được báo là phải lấy hàng về.
+            let off = before.problem.as_deref() == Some(ORDER_CANCELLED);
+            if told || off || is_over(&before) || !coming.contains(&status_of(&before)) {
                 return Ok(());
             }
             let after = Parcel { late_told: before.expected_to, ..next(&before) };
@@ -242,6 +283,7 @@ impl JobHandler for StartDay {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         self.0.compare_all(tenant, true).await?;
         self.0.tell_late(tenant).await?;
+        self.0.tell_unpacked(tenant).await?;
         crate::people::forget_due(tenant).await
     }
 }

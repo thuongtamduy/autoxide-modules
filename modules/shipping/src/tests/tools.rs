@@ -76,8 +76,8 @@ async fn tool_lam_nhu_rest() {
         assert_eq!(done(c, "get_zone", json!({"id": zone["id"]})).await["name"], "HN");
         assert_eq!(done(c, "list_zones", json!({})).await["data"].as_array().unwrap().len(), 1);
         done(c, "update_zone", json!({"id": zone["id"], "version": "*", "zone": {"name": "HN 2", "areas": [{"province_code": "01"}]}})).await;
-        done(c, "create_tariff", json!({"id": made["id"], "tariff": {"rates": [{"fee_minor": 7_000, "zone_id": zone["id"]}]}})).await;
-        let later = done(c, "create_tariff", json!({"id": made["id"], "tariff": {"starts_at": "2027-01-01T00:00:00Z", "rates": [{"fee_minor": 1}]}})).await;
+        done(c, "create_tariff", json!({"id": made["id"], "tariff": {"rates": [{"fee_minor": 7_000, "min_days": 1, "max_days": 3, "zone_id": zone["id"]}]}})).await;
+        let later = done(c, "create_tariff", json!({"id": made["id"], "tariff": {"starts_at": "2027-01-01T00:00:00Z", "rates": [{"fee_minor": 1, "min_days": 1, "max_days": 3}]}})).await;
         assert_eq!(done(c, "list_tariffs", own.clone()).await["data"].as_array().unwrap().len(), 2);
         done(c, "delete_tariff", json!({"id": made["id"], "tariff_id": later["id"]})).await;
         let ask_fee = json!({"province_code": "01", "commune_code": "00004", "goods": [{"variant_id": pan, "quantity": 1}], "goods_minor": 100_000});

@@ -28,6 +28,7 @@ mod own;
 mod parcels;
 mod people;
 mod permissions;
+mod problems;
 mod provided;
 mod rates;
 mod relocation;

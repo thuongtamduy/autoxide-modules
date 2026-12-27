@@ -9,10 +9,10 @@ async fn buys(store: &Store, who: &str, variant: &str, service: &str) -> (Value,
     let body = json!({"variant_id": variant, "quantity": 1});
     let cart = ok(store, who, "POST", "/orders/cart/lines", Some(body)).await;
     let address = json!({"province_code": "01", "commune_code": "00004", "line": "12 Trang Tien"});
-    let ask = json!({"cart_key": cart["cart_key"], "address": address, "shipping_method": service});
+    let ask = json!({"cart_key": cart["cart_key"], "address": address, "shipping_method": chosen(service)});
     let quote = ok(store, who, "POST", "/orders/checkout/quote", Some(ask)).await;
     let body = json!({"checkout_key": Uuid::now_v7(), "cart_key": cart["cart_key"], "expected_total_minor": quote["total_minor"], "name": "Ada Example",
-        "email": "ada@example.com", "phone": "0912 345 678", "address": address, "shipping_method": service, "payment_method": "cod"});
+        "email": "ada@example.com", "phone": "0912 345 678", "address": address, "shipping_method": chosen(service), "payment_method": "cod"});
     let placed = ok(store, who, "POST", "/orders/checkout", Some(body)).await;
     let order = placed["order"].clone();
     ok(store, "boss", "POST", &format!("/orders/{}/confirm", id(&order)), None).await;
@@ -110,7 +110,7 @@ async fn trang_chinh_sach() {
         let zone = json!({"org_id": root(&store).as_uuid(), "zone": {"name": "Nội thành", "areas": [{"province_code": "01"}]}});
         let zone = id(&ok(&store, "boss", "POST", "/shipping/zones", Some(zone)).await);
         store.app.clock().advance(Duration::from_mins(1));
-        let rates = json!({"rates": [{"zone_id": zone, "fee_minor": 20_000, "min_days": 1, "max_days": 1, "free_from_minor": 500_000}, {"fee_minor": 40_000}]});
+        let rates = json!({"rates": [{"zone_id": zone, "fee_minor": 20_000, "min_days": 1, "max_days": 1, "free_from_minor": 500_000}, {"fee_minor": 40_000, "min_days": 2, "max_days": 5}]});
         ok(&store, "boss", "POST", &format!("/shipping/services/{}/tariffs", store.own), Some(rates)).await;
         ok(&store, "boss", "POST", "/shipping/services", Some(service_body(root(&store).as_uuid(), "Chưa có phí", "own"))).await;
         let answer = store.get("/api/v1/shipping/public/services").send().await.unwrap();
@@ -122,6 +122,7 @@ async fn trang_chinh_sach() {
         assert_eq!((&first["inspection"], &first["carrier"], &first["rates"][0]["zone"]), (&json!("look"), &Value::Null, &json!("Nội thành")));
         assert_eq!((minor(&first["rates"][0], "free_from_minor"), minor(&first["rates"][1], "fee_minor")), (500_000, 40_000));
         assert_eq!(page["data"][2]["carrier"], "Hãng Giả");
+        assert_eq!(first["zones"], json!([{"name": "Nội thành", "areas": [{"province_code": "01", "province_name": "Thanh pho Ha Noi", "commune_code": null, "commune_name": null}]}]));
         let (_, one) = call(&store, "", "GET", "/shipping/public/services?limit=2", None).await;
         let cursor = text(&one["pagination"]["next_cursor"]);
         let (_, two) = call(&store, "", "GET", &format!("/shipping/public/services?limit=2&cursor={cursor}"), None).await;

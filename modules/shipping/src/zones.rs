@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::db::{Col, Handle, InTenant, Queries, TenantKey, TenantTx};
+use autoxide_kernel::db::{Col, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::{Actor, Change};
 use autoxide_kernel::pagination::{Page, PageRequest};
@@ -13,7 +13,7 @@ use autoxide_kernel::version;
 use modules_common::scope;
 use uuid::Uuid;
 
-use crate::entity::{Rate, Zone, ZoneArea};
+use crate::entity::{Rate, Zone};
 use crate::errors::zone_not_found;
 use crate::events::{ZoneChanged, ZoneSnapshot};
 use crate::permissions::{SHIPPING_MANAGE, SHIPPING_READ};
@@ -44,9 +44,34 @@ pub(crate) struct ZoneView {
     pub areas: Vec<Area>,
 }
 
-fn area(row: ZoneArea) -> Area {
-    let commune_code = Some(row.commune_code).filter(|code| !code.is_empty());
-    Area { province_code: row.province_code, commune_code }
+impl Area {
+    fn written(&self) -> String {
+        match &self.commune_code {
+            Some(commune) => format!("{}/{commune}", self.province_code),
+            None => self.province_code.clone(),
+        }
+    }
+
+    fn read(raw: &str) -> Self {
+        let (province, commune) = match raw.split_once('/') {
+            Some((province, commune)) => (province, Some(commune.to_owned())),
+            None => (raw, None),
+        };
+        Area { province_code: province.to_owned(), commune_code: commune }
+    }
+}
+
+/// Tỉnh, xã của vùng, đúng thứ tự mã.
+pub(crate) fn areas_of(zone: &Zone) -> Vec<Area> {
+    zone.areas.split_whitespace().map(Area::read).collect()
+}
+
+fn written(areas: &[Area]) -> String {
+    areas.iter().map(Area::written).collect::<Vec<_>>().join(" ")
+}
+
+fn view(zone: Zone) -> ZoneView {
+    ZoneView { areas: areas_of(&zone), zone }
 }
 
 impl ShippingService {
@@ -88,12 +113,9 @@ impl ShippingService {
                 .get(area.province_code.as_str())
                 .is_some_and(|communes| communes.contains(code)),
         };
+        // Mã nào có dấu `/` hay khoảng trắng thì không có trong danh mục, nên cách ghi ở `Zone::areas` không bao giờ nhập nhằng.
         if let Some(wrong) = areas.iter().find(|area| !known(area)) {
-            let mut code = wrong.province_code.clone();
-            if let Some(commune) = &wrong.commune_code {
-                code = format!("{code}/{commune}");
-            }
-            let code: String = code.chars().take(40).collect();
+            let code: String = wrong.written().chars().take(40).collect();
             problems.push(
                 FieldError::new(
                     "areas",
@@ -105,6 +127,25 @@ impl ShippingService {
         }
         text::finish(problems)?;
         Ok(ZoneInput { name, areas: areas.into_iter().collect() })
+    }
+
+    /// Tên của các nơi `areas` nêu, theo (mã tỉnh, mã xã); mã xã rỗng là chính tỉnh đó. Nơi không còn hiệu lực thì không có tên.
+    pub(crate) async fn names_of(
+        &self,
+        areas: &[Area],
+    ) -> Result<HashMap<(String, String), String>, Error> {
+        let mut found = HashMap::new();
+        for unit in self.addresses.provinces(COUNTRY, None).await? {
+            found.insert((unit.code, String::new()), unit.name);
+        }
+        let divided = areas.iter().filter(|area| area.commune_code.is_some());
+        let divided: BTreeSet<&str> = divided.map(|area| area.province_code.as_str()).collect();
+        for province in divided {
+            for unit in self.addresses.communes(COUNTRY, province, None).await? {
+                found.insert((province.to_owned(), unit.code), unit.name);
+            }
+        }
+        Ok(found)
     }
 
     pub(crate) async fn list_zones(
@@ -122,9 +163,7 @@ impl ShippingService {
             find = find.filter(Zone::ORG_ID.eq(org));
         }
         let page = find.page(Zone::ID, page).await?;
-        let ids: Vec<Uuid> = page.data.iter().map(|zone| zone.id).collect();
-        let mut areas = areas_of(&read, &ids).await?;
-        Ok(page.map(|zone| ZoneView { areas: areas.remove(&zone.id).unwrap_or_default(), zone }))
+        Ok(page.map(view))
     }
 
     pub(crate) async fn get_zone(
@@ -137,8 +176,7 @@ impl ShippingService {
         let find = read.find::<Zone>().filter(Zone::ID.eq(id));
         let zone = find.one().await?.ok_or_else(zone_not_found)?;
         scope::read(principal, &read, &SHIPPING_READ, zone.org_id, zone_not_found).await?;
-        let areas = areas_of(&read, &[id]).await?.remove(&id).unwrap_or_default();
-        Ok(ZoneView { zone, areas })
+        Ok(view(zone))
     }
 
     pub(crate) async fn create_zone(
@@ -156,6 +194,7 @@ impl ShippingService {
             tenant_id: TenantKey::new(tenant.id()),
             org_id: org,
             name: input.name.clone(),
+            areas: written(&input.areas),
             created_at: now,
             updated_at: now,
         };
@@ -173,7 +212,6 @@ impl ShippingService {
                 .with_param("max", ZONES_MAX));
             }
             transaction.insert(zone.clone()).exec().await?;
-            write_areas(&transaction, zone, &input.areas).await?;
             let change = Change::created(ZoneSnapshot::of(zone, &input.areas));
             self.zone_event(&transaction, tenant, principal, zone.id, change).await?;
             transaction.commit().await
@@ -194,19 +232,18 @@ impl ShippingService {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_zone(&transaction, principal, id, expected).await?;
-            let was = areas_of(&transaction, &[id]).await?.remove(&id).unwrap_or_default();
             let after = Zone {
                 name: input.name.clone(),
+                areas: written(&input.areas),
                 updated_at: next_version(before.updated_at),
                 ..before.clone()
             };
             let update = transaction.update::<Zone>().set(Zone::NAME, after.name.clone());
+            let update = update.set(Zone::AREAS, after.areas.clone());
             let update = update.set(Zone::UPDATED_AT, after.updated_at);
             update.filter(Zone::ID.eq(id)).exec().await?;
-            transaction.delete::<ZoneArea>().filter(ZoneArea::ZONE_ID.eq(id)).exec().await?;
-            write_areas(&transaction, &after, &input.areas).await?;
-            let (was, now) =
-                (ZoneSnapshot::of(&before, &was), ZoneSnapshot::of(&after, &input.areas));
+            let was = ZoneSnapshot::of(&before, &areas_of(&before));
+            let now = ZoneSnapshot::of(&after, &input.areas);
             let change = Change::updated(was, now);
             self.zone_event(&transaction, tenant, principal, id, change).await?;
             transaction.commit().await?;
@@ -233,10 +270,8 @@ impl ShippingService {
                     "A fee table uses this zone. Delete the ways to deliver that use it, or keep the zone.",
                 ));
             }
-            let was = areas_of(&transaction, &[id]).await?.remove(&id).unwrap_or_default();
-            transaction.delete::<ZoneArea>().filter(ZoneArea::ZONE_ID.eq(id)).exec().await?;
             transaction.delete::<Zone>().filter(Zone::ID.eq(id)).exec().await?;
-            let change = Change::deleted(ZoneSnapshot::of(&before, &was));
+            let change = Change::deleted(ZoneSnapshot::of(&before, &areas_of(&before)));
             self.zone_event(&transaction, tenant, principal, id, change).await?;
             transaction.commit().await
         };
@@ -257,31 +292,6 @@ impl ShippingService {
     }
 }
 
-/// Tỉnh, xã của các vùng `ids`, theo vùng, đúng thứ tự mã.
-pub(crate) async fn areas_of<D: Queries + Handle<Access = InTenant>>(
-    db: &D,
-    ids: &[Uuid],
-) -> Result<HashMap<Uuid, Vec<Area>>, Error> {
-    let find = db.find::<ZoneArea>().filter(ZoneArea::ZONE_ID.is_in(ids.iter().copied()));
-    let find = find.order_asc(ZoneArea::PROVINCE_CODE).order_asc(ZoneArea::COMMUNE_CODE);
-    let mut found: HashMap<Uuid, Vec<Area>> = HashMap::new();
-    for row in find.all().await? {
-        found.entry(row.zone_id).or_default().push(area(row));
-    }
-    Ok(found)
-}
-
-async fn write_areas(transaction: &TenantTx, zone: &Zone, areas: &[Area]) -> Result<(), Error> {
-    let rows = areas.iter().map(|area| ZoneArea {
-        id: Uuid::now_v7(),
-        tenant_id: zone.tenant_id,
-        zone_id: zone.id,
-        province_code: area.province_code.clone(),
-        commune_code: area.commune_code.clone().unwrap_or_default(),
-    });
-    transaction.insert_many(rows).exec().await.map(drop)
-}
-
 async fn lock_zone(
     transaction: &TenantTx,
     principal: &Principal,
@@ -296,4 +306,21 @@ async fn lock_zone(
         return Err(version::changed());
     }
     Ok(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ghi_roi_doc_lai() {
+        let area = |province: &str, commune: Option<&str>| Area {
+            province_code: province.to_owned(),
+            commune_code: commune.map(str::to_owned),
+        };
+        let areas = [area("01", None), area("01", Some("00004")), area("79", None)];
+        assert_eq!(written(&areas), "01 01/00004 79");
+        let back: Vec<Area> = written(&areas).split_whitespace().map(Area::read).collect();
+        assert_eq!(back, areas);
+    }
 }

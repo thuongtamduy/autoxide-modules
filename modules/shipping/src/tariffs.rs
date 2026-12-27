@@ -4,8 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use autoxide_kernel::access::Principal;
+use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::{
-    Executor, Handle, InTenant, Queries, TenantKey, TenantTx, is_unique_violation,
+    Cond, Executor, Handle, InTenant, Queries, TenantKey, TenantTx, is_unique_violation, max,
 };
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::{Actor, Change};
@@ -152,7 +153,8 @@ impl ShippingService {
         let page = find.page(Tariff::ID, page).await?;
         let ids: Vec<Uuid> = page.data.iter().map(|tariff| tariff.id).collect();
         let mut rates = rates_of(&read, &ids).await?;
-        let current = in_force(&read, &[service], Timestamp::now()).await?;
+        let currency = self.catalog.currency(tenant).await?;
+        let current = in_force(&read, &[service], currency, Timestamp::now()).await?;
         let current = current.get(&service).map(|tariff| tariff.id);
         Ok(page.map(|tariff| TariffView {
             rates: rates.remove(&tariff.id).unwrap_or_default(),
@@ -294,6 +296,17 @@ async fn check_zones(
     let mut wanted: Vec<Uuid> = rates.iter().filter_map(|rate| rate.zone_id).collect();
     wanted.sort_unstable();
     wanted.dedup();
+    if service.kind != kind::PICKUP {
+        let silent = rates.iter().filter(|rate| rate.max_days.is_none());
+        let silent = silent.map(|rate| {
+            FieldError::new(
+                format!("rates.{}.max_days", rate.position),
+                "required",
+                "is required: buyers have to know when they get the goods before they order",
+            )
+        });
+        text::finish(silent.collect())?;
+    }
     if wanted.is_empty() {
         return Ok(());
     }
@@ -332,14 +345,26 @@ pub(crate) async fn rates_of<D: Queries + Handle<Access = InTenant>>(
     Ok(found)
 }
 
-/// Bảng phí đang áp dụng lúc `at` của từng cách giao: bảng bắt đầu muộn nhất trong các bảng đã bắt đầu.
+/// Bảng phí đang áp dụng lúc `at` của từng cách giao: bảng bắt đầu muộn nhất trong các bảng đã bắt đầu, tính bằng tiền tệ `currency` cửa hàng đang bán (bảng của tiền tệ khác
+/// không dùng được, nên cũng không được che bảng dùng được).
 pub(crate) async fn in_force<D: Queries + Handle<Access = InTenant>>(
     db: &D,
     services: &[Uuid],
+    currency: Currency,
     at: Timestamp,
 ) -> Result<HashMap<Uuid, Tariff>, Error> {
-    let find = db.find::<Tariff>().filter(Tariff::SERVICE_ID.is_in(services.iter().copied()));
-    let find = find.filter(Tariff::STARTS_AT.lte(at)).order_asc(Tariff::STARTS_AT);
-    // Bảng sau đè bảng trước: vòng cuối cùng còn lại bảng muộn nhất.
-    Ok(find.all().await?.into_iter().map(|tariff| (tariff.service_id, tariff)).collect())
+    let own = || {
+        Cond::all()
+            .with(Tariff::SERVICE_ID.is_in(services.iter().copied()))
+            .with(Tariff::CURRENCY.eq(currency.code().to_owned()))
+    };
+    let find = db.find::<Tariff>().filter(own()).filter(Tariff::STARTS_AT.lte(at));
+    let find = find.select((Tariff::SERVICE_ID, max(Tariff::STARTS_AT)));
+    let latest: HashMap<Uuid, Option<Timestamp>> =
+        find.group_by(Tariff::SERVICE_ID).all().await?.into_iter().collect();
+    let starts: Vec<Timestamp> = latest.values().copied().flatten().collect();
+    let find = db.find::<Tariff>().filter(own()).filter(Tariff::STARTS_AT.is_in(starts));
+    let rows = find.all().await?.into_iter();
+    let rows = rows.filter(|row| latest.get(&row.service_id) == Some(&Some(row.starts_at)));
+    Ok(rows.map(|tariff| (tariff.service_id, tariff)).collect())
 }

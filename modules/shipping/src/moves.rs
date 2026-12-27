@@ -25,7 +25,8 @@ use crate::events::{
     ParcelChanged, ParcelCreated, ParcelMoved, ParcelProblem, ParcelSnapshot, parcel_subject,
 };
 use crate::permissions::{SHIPPING_CASH, SHIPPING_WRITE};
-use crate::service::{ShippingService, UNIT, Who, day_of, micros, next_version};
+use crate::problems::{self, STILL_AT_CARRIER};
+use crate::service::{ShippingService, UNIT, Who, micros, next_version};
 use crate::steps::{self, Verdict, has_left, is_over, judge, status_of};
 use crate::text::{self, NOTE_MAX};
 
@@ -35,9 +36,6 @@ pub(crate) const STUCK: Duration = Duration::from_mins(2);
 const AHEAD: Duration = Duration::from_mins(5);
 /// Số vòng làm nốt việc dở của lệnh trước rồi mới tới lệnh này.
 const ROUNDS: usize = 4;
-
-/// Mã `problem`: đơn đã huỷ mà hàng còn ở ngoài.
-pub(crate) const ORDER_CANCELLED: &str = "shipping.order_cancelled";
 
 /// Ai được làm một lệnh trên kiện. Kiểm TRONG transaction, sau khi đã khoá kiện.
 #[derive(Clone, Copy)]
@@ -94,7 +92,7 @@ impl Step {
         Status::parse(&self.to).unwrap_or(Status::Waiting)
     }
 
-    fn settles(&self) -> bool {
+    pub(crate) fn settles(&self) -> bool {
         self.restock.is_some() && matches!(self.status(), Status::Returned | Status::Lost)
     }
 }
@@ -213,6 +211,13 @@ pub(crate) fn next(before: &Parcel) -> Parcel {
     Parcel { updated_at: next_version(before.updated_at), ..before.clone() }
 }
 
+/// Hành trình đã có đúng điều này, đúng lúc này.
+async fn told_before(transaction: &TenantTx, parcel: &Parcel, step: &Step) -> Result<bool, Error> {
+    let find = transaction.find::<History>().filter(History::PARCEL_ID.eq(parcel.id));
+    let find = find.filter(History::STATUS.eq(step.to.clone()));
+    Ok(find.filter(History::HAPPENED_AT.eq(step.at)).one().await?.is_some())
+}
+
 /// Bỏ ý định.
 fn undone(parcel: &mut Parcel) {
     (parcel.doing, parcel.doing_at) = (None, None);
@@ -246,10 +251,13 @@ pub(crate) async fn save(transaction: &TenantTx, after: &Parcel) -> Result<(), E
         .set(Parcel::WIDTH_MM, after.width_mm)
         .set(Parcel::HEIGHT_MM, after.height_mm)
         .set(Parcel::CASH_MINOR, after.cash_minor)
+        .set(Parcel::ASKED_MINOR, after.asked_minor)
         .set(Parcel::EXPECTED_FROM, after.expected_from)
         .set(Parcel::EXPECTED_TO, after.expected_to)
         .set(Parcel::LATE_TOLD, after.late_told)
         .set(Parcel::NOTE, after.note.clone())
+        .set(Parcel::CANCEL_NOTE, after.cancel_note.clone())
+        .set(Parcel::CLEANED_AT, after.cleaned_at)
         .set(Parcel::PICKED_UP_AT, after.picked_up_at)
         .set(Parcel::DELIVERED_AT, after.delivered_at)
         .set(Parcel::DELIVERY_MINUTES, after.delivery_minutes)
@@ -258,12 +266,11 @@ pub(crate) async fn save(transaction: &TenantTx, after: &Parcel) -> Result<(), E
     update.filter(Parcel::ID.eq(after.id)).exec().await.map(drop)
 }
 
-/// Khoảng ngày dự kiến tới tay người mua, đếm từ lúc `from`.
-pub(crate) fn expect(parcel: &mut Parcel, from: Timestamp) {
-    let day = day_of(from);
-    let after = |days: Option<i32>| days.and_then(|days| day.checked_add_days(days.into()));
-    parcel.expected_from = after(parcel.min_days);
-    parcel.expected_to = after(parcel.max_days);
+/// Vừa có chữ tự do mới ở kiện `id`: nếu nó đã được dọn một lần thì lượt dọn tới phải dọn lại.
+pub(crate) async fn clean_again(transaction: &TenantTx, id: Uuid) -> Result<(), Error> {
+    let update = transaction.update::<Parcel>().set(Parcel::CLEANED_AT, None);
+    let update = update.filter(Parcel::ID.eq(id)).filter(Parcel::CLEANED_AT.is_not_null());
+    update.exec().await.map(drop)
 }
 
 impl ShippingService {
@@ -300,6 +307,9 @@ impl ShippingService {
             created_by: who.user_id,
             created_by_kind: who.kind.chars().take(16).collect(),
         };
+        if row.note.is_some() {
+            clean_again(transaction, parcel.id).await?;
+        }
         transaction.insert(row).exec().await.map(drop)
     }
 
@@ -394,6 +404,10 @@ impl ShippingService {
                     self.post_cash_of(tenant, &parcel).await;
                     return Ok((*parcel, outcome));
                 }
+                Begun::Refused(parcel) => {
+                    self.post_cash_of(tenant, &parcel).await;
+                    return Err(wrong_status(&parcel));
+                }
                 Begun::Claimed => {
                     let parcel = self.finish(tenant, id).await?;
                     return Ok((parcel, Outcome::Moved));
@@ -427,10 +441,22 @@ impl ShippingService {
             }
             let to = step.status();
             let settles = step.settles() && !before.settled;
-            match judge(&before, to, step.at) {
-                Verdict::No => return Err(wrong_status(&before)),
+            match judge(&before, to, step.at, step.settles()) {
+                Verdict::No if step.strict => return Err(wrong_status(&before)),
+                Verdict::No => {
+                    self.told_after_end(&transaction, tenant, who, &before, step).await?;
+                    transaction.commit().await?;
+                    return Ok(Begun::Refused(Box::new(before)));
+                }
                 Verdict::Late => {
-                    self.note_step(&transaction, who, &before, step, false).await?;
+                    // Hai máy chủ cùng làm một tin: bên sau thấy nó đã ở hành trình.
+                    if !told_before(&transaction, &before, step).await? {
+                        self.note_step(&transaction, who, &before, step, false).await?;
+                    }
+                    if let Some(collected) = step.collected_minor {
+                        let at = step.at;
+                        self.report_cash(&transaction, tenant, who, &before, collected, at).await?;
+                    }
                     transaction.commit().await?;
                     return Ok(Begun::Done(Box::new(before), Outcome::Late));
                 }
@@ -465,6 +491,28 @@ impl ShippingService {
             Ok(Begun::Done(Box::new(after), Outcome::Moved))
         };
         tenant.db().write_with_retry(work).await
+    }
+
+    /// Hãng báo một điều sau khi kiện đã đóng. Kiện không đi nữa, nhưng tiền đã thu là tiền thật, và kiện đã huỷ mà hãng vẫn lấy hàng thì có người phải lo.
+    async fn told_after_end(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        who: &Who,
+        before: &Parcel,
+        step: &Step,
+    ) -> Result<(), Error> {
+        if status_of(before) == Status::Cancelled && has_left(step.status()) {
+            let mut after = next(before);
+            problems::hold(&mut after, STILL_AT_CARRIER);
+            save(transaction, &after).await?;
+            self.note_step(transaction, who, &after, step, false).await?;
+            self.parcel_events(transaction, tenant, who, Some(before), &after).await?;
+        }
+        if let Some(collected) = step.collected_minor {
+            self.report_cash(transaction, tenant, who, before, collected, step.at).await?;
+        }
+        Ok(())
     }
 
     /// Nhịp 2 và 3 của bước đang dở của kiện; không có gì dở thì trả kiện như nó đang là. Cũng là việc của job.
@@ -588,12 +636,6 @@ impl ShippingService {
         let to = step.status();
         let mut after = next(before);
         undone(&mut after);
-        // Đơn đã huỷ mà hàng còn ở ngoài thì vẫn còn vướng tới khi hàng về; việc khác đi được bước mới là hết vướng.
-        let stays = before.problem.as_deref() == Some(ORDER_CANCELLED) && !step.settles();
-        if problem.is_some() || !stays {
-            after.problem_at = problem.as_ref().map(|_| after.updated_at);
-            after.problem = problem;
-        }
         after.status = step.to.clone();
         after.status_at = step.at;
         after.reason = step.reason.clone();
@@ -602,29 +644,26 @@ impl ShippingService {
         }
         if has_left(to) && before.picked_up_at.is_none() {
             after.picked_up_at = Some(step.at);
-            expect(&mut after, step.at);
         }
         if to == Status::Delivered {
             delivered_at(&mut after, step.at);
-        }
-        if to == Status::PickedUp && before.booking == booking::TO_CANCEL {
-            // Đang nhờ hãng huỷ mà hãng đã lấy hàng: lần huỷ đó coi như không được.
-            after.booking = booking::BOOKED.to_owned();
-        }
-        if has_left(to) && before.booking == booking::TO_BOOK {
-            // Hàng đi rồi mà hãng chưa nhận đặt: không đặt nữa.
-            after.booking = booking::NONE.to_owned();
+        } else if before.delivered_at.is_some() {
+            // Đã giao cho một đơn đã huỷ, nay hàng về: lần giao đó không còn được tính.
+            (after.delivered_at, after.delivery_minutes) = (None, None);
         }
         after.settled = before.settled || step.settles();
-        if is_over(&after) {
-            after.closed_at = Some(after.updated_at);
+        if has_left(to) {
+            booked_on_the_way(&mut after);
         }
+        after.closed_at = is_over(&after).then_some(after.updated_at);
+        problems::settle(&mut after, problem.as_deref());
         save(transaction, &after).await?;
         self.note_step(transaction, who, &after, step, true).await?;
         self.parcel_events(transaction, tenant, who, Some(before), &after).await?;
         if let Some(collected) = step.collected_minor {
             self.report_cash(transaction, tenant, who, &after, collected, step.at).await?;
-        } else if after.settled || to == Status::Cancelled {
+        }
+        if after.settled || to == Status::Cancelled {
             self.void_cash(transaction, tenant, who, &after).await?;
         }
         Ok(after)
@@ -663,11 +702,10 @@ impl ShippingService {
                 return Ok(before);
             }
             let mut after = next(&before);
-            after.problem_at = code.as_ref().map(|_| after.updated_at);
-            after.problem.clone_from(code);
             if let Some(at) = at.filter(|_| after.delivered_at.is_some()) {
                 delivered_at(&mut after, at);
             }
+            problems::settle(&mut after, code.as_deref());
             save(&transaction, &after).await?;
             self.parcel_events(&transaction, tenant, who, Some(&before), &after).await?;
             transaction.commit().await?;
@@ -690,8 +728,25 @@ pub(crate) fn delivered_at(parcel: &mut Parcel, at: Timestamp) {
     parcel.delivery_minutes = (parcel.kind != kind::PICKUP).then_some(minutes);
 }
 
+/// Hàng đã đi mà việc với hãng còn dở. Đang nhờ huỷ: lần huỷ đó coi như không được, vận đơn vẫn sống. Đang nhờ đặt: hãng có thể đã nhận mà câu trả lời mất, nên hỏi tiếp để biết mã; chưa hề
+/// hỏi, hay kiện đã xong, thì thôi.
+fn booked_on_the_way(after: &mut Parcel) {
+    let asking = after.asked_minor.is_some() && !is_over(after);
+    let asking = asking && !matches!(status_of(after), Status::Returned | Status::Lost);
+    let state = match after.booking.as_str() {
+        booking::TO_CANCEL if after.tracking_code.is_some() => booking::BOOKED,
+        booking::TO_CANCEL | booking::TO_BOOK if asking => booking::TO_BOOK,
+        booking::TO_CANCEL | booking::TO_BOOK => booking::NONE,
+        _ => return,
+    };
+    after.booking = state.to_owned();
+    after.cancel_note = None;
+}
+
 enum Begun {
     Done(Box<Parcel>, Outcome),
+    /// Hãng báo điều kiện không đi được nữa; phần còn ghi được thì đã ghi.
+    Refused(Box<Parcel>),
     /// Đã ghi ý định: gọi [`ShippingService::finish`].
     Claimed,
     /// Ý định của một lệnh đã chết.

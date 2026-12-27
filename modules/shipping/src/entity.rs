@@ -1,7 +1,7 @@
 //! Bảng `shipping_…`. Riêng của module; ID của module khác chỉ để dẫn tới. Tên, địa chỉ, số điện thoại người nhận KHÔNG có ở đây: chúng nằm trong đơn (`orders`), hỏi
 //! lại đúng lúc đặt vận đơn, nên yêu cầu xoá dữ liệu của một người chỉ phải làm ở một chỗ.
 //!
-//! Ba nhóm: cách bán (`Service`, `Switch`, `Zone`, `ZoneArea`, `Tariff`, `Rate`, `Sender`), kiện hàng (`Parcel`, `ParcelLine`, `History`), và thứ bên
+//! Ba nhóm: cách bán (`Service`, `Switch`, `Zone`, `Tariff`, `Rate`, `Sender`), kiện hàng (`Parcel`, `ParcelLine`, `History`), và thứ bên
 //! ngoài báo (`Update`, `Cash`).
 
 use autoxide_kernel::db::{Record, RecordInfo, TenantKey};
@@ -122,20 +122,11 @@ pub(crate) struct Zone {
     pub tenant_id: TenantKey,
     pub org_id: Uuid,
     pub name: String,
+    /// Các tỉnh, xã trong vùng (`zones::Area`), cách nhau một dấu cách: `<mã tỉnh>` hay `<mã tỉnh>/<mã xã>`. Nằm ngay trong dòng vùng, không ở bảng con: vùng của nút trên được chép sang khi
+    /// tách, mỗi bên sửa bản của mình, và lúc gộp core giữ NGUYÊN dòng của khách nhận. Bảng con thì các dòng của hai bên trộn vào nhau.
+    pub areas: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
-}
-
-#[derive(Record, Clone, Debug, PartialEq, Eq)]
-#[record(table = "shipping_zone_area", scope = tenant)]
-pub(crate) struct ZoneArea {
-    #[record(primary_key)]
-    pub id: Uuid,
-    pub tenant_id: TenantKey,
-    pub zone_id: Uuid,
-    pub province_code: String,
-    /// Rỗng: cả tỉnh.
-    pub commune_code: String,
 }
 
 /// Bảng phí của một cách giao, áp dụng từ `starts_at` tới khi bảng sau bắt đầu. Đã bắt đầu thì không sửa, không xoá.
@@ -202,6 +193,19 @@ pub(crate) struct Sender {
     pub updated_at: Timestamp,
 }
 
+/// Khách thuê này nắm tài khoản ở hãng của khách `home`: của chính nó, và của những khách đã gộp vào nó. Dòng nằm ở nút gốc nên tách một nhánh thì ở lại, gộp cả khách thì đi theo, trong
+/// chính lượt gộp: đó là cách duy nhất module biết khách nào nối tiếp khách nào.
+#[derive(Record, Clone, Debug, PartialEq, Eq)]
+#[record(table = "shipping_account", scope = tenant)]
+pub(crate) struct Account {
+    #[record(primary_key)]
+    pub id: Uuid,
+    pub tenant_id: TenantKey,
+    pub org_id: Uuid,
+    pub home: Uuid,
+    pub created_at: Timestamp,
+}
+
 /// Một kiện của một đơn.
 #[derive(Record, Clone, PartialEq, Eq)]
 #[record(table = "shipping_parcel", scope = tenant)]
@@ -258,17 +262,19 @@ pub(crate) struct Parcel {
     pub commune_code: Option<String>,
     pub currency: String,
     pub goods_minor: i64,
-    /// Tiền phải thu của người mua.
+    /// Tiền phải thu của người mua: phần đơn còn nợ.
     pub cash_minor: i64,
-    pub min_days: Option<i32>,
-    pub max_days: Option<i32>,
-    /// Dự kiến tới tay người mua trong khoảng này; tính lại lúc hàng đi.
+    /// Số hãng đã được nhờ thu, từ lúc lệnh đặt đầu tiên rời máy: hãng có thể đã nhận dù chưa trả lời. `None`: chưa nhờ, hay hãng đã từ chối.
+    pub asked_minor: Option<i64>,
+    /// Đã hẹn tới tay người mua trong khoảng này. Chốt lúc lập kiện: lời hẹn không tự lùi khi cửa hàng gửi muộn.
     pub expected_from: Option<Date>,
     pub expected_to: Option<Date>,
     /// Đã báo người mua là hàng tới muộn hơn ngày này.
     pub late_told: Option<Date>,
     /// Chỉ nhân viên thấy.
     pub note: Option<String>,
+    /// Lý do huỷ, giữ trong lúc hãng chưa trả lời lệnh huỷ; huỷ xong thì nó sang hành trình.
+    pub cancel_note: Option<String>,
 
     pub picked_up_at: Option<Timestamp>,
     pub delivered_at: Option<Timestamp>,
@@ -401,7 +407,7 @@ pub(crate) fn records() -> [RecordInfo; 12] {
         RecordInfo::of::<Service>(),
         RecordInfo::of::<Switch>(),
         RecordInfo::of::<Zone>(),
-        RecordInfo::of::<ZoneArea>(),
+        RecordInfo::of::<Account>(),
         RecordInfo::of::<Tariff>(),
         RecordInfo::of::<Rate>(),
         RecordInfo::of::<Sender>(),

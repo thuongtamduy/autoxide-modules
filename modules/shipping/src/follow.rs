@@ -12,10 +12,12 @@ use orders::api::OrderInfo;
 use uuid::Uuid;
 
 use crate::api::ParcelStatus as Status;
-use crate::entity::{Parcel, booking, kind};
+use crate::cash::lock_of;
+use crate::entity::{Parcel, cash_state, kind};
 use crate::errors::is_refusal;
-use crate::moves::{ORDER_CANCELLED, Right, Step, delivered_at, lock_parcel, next, save};
+use crate::moves::{Right, Step, delivered_at, lock_parcel, next, save};
 use crate::parcels::cash_of;
+use crate::problems::{self, ORDER_CANCELLED};
 use crate::service::{ShippingService, Who};
 use crate::steps::{has_left, is_over, status_of};
 
@@ -27,8 +29,6 @@ pub(crate) const EVENTS: [&str; 5] = [
     "orders.order_edited",
     "orders.payment_changed",
 ];
-/// Mã `problem`: hãng đang thu hộ một số, mà đơn còn nợ một số khác.
-const CASH_CHANGED: &str = "shipping.cash_changed";
 
 pub(crate) struct Follower(pub(crate) Arc<ShippingService>);
 
@@ -71,6 +71,10 @@ impl ShippingService {
         }
         let now = Timestamp::now();
         match order.status.as_str() {
+            // Giao rồi đơn mới huỷ (hãng báo giao một đơn chưa trả tiền, rồi đơn hết hạn): nay vướng vì đơn đã huỷ. Hết vướng rồi (có người đóng việc) thì thôi.
+            "cancelled" if status == Status::Delivered && parcel.problem.is_some() => {
+                self.off(tenant, parcel.id).await
+            }
             "cancelled" if is_over(parcel) => Ok(()),
             "cancelled"
                 if order.delivery_status == "undelivered" && parcel.kind != kind::PICKUP =>
@@ -80,18 +84,14 @@ impl ShippingService {
                 let step = Step { restock: Some(false), ..Step::new(to, now) };
                 self.put(tenant, parcel, &step).await
             }
-            "cancelled" if has_left(status) => {
-                self.mark(tenant, parcel.id, Some(ORDER_CANCELLED)).await
-            }
+            "cancelled" if has_left(status) => self.off(tenant, parcel.id).await,
             "cancelled" => {
                 let who = &Who::system();
                 let cancelled =
                     self.cancel_parcel(tenant, who, Right::System, parcel.id, None, false).await;
                 match cancelled {
                     // Hãng không huỷ được: có người phải lấy hàng về hay tự huỷ ở hãng.
-                    Err(error) if is_refusal(&error) => {
-                        self.mark(tenant, parcel.id, Some(ORDER_CANCELLED)).await
-                    }
+                    Err(error) if is_refusal(&error) => self.off(tenant, parcel.id).await,
                     other => other.map(drop),
                 }
             }
@@ -107,7 +107,7 @@ impl ShippingService {
                 // Đơn đã giao xong: hết vướng, và lúc giao là lúc đơn đã ghi (thuế chốt theo nó).
                 let at = order.delivered_at;
                 self.amend(tenant, parcel.id, |after| {
-                    (after.problem, after.problem_at) = (None, None);
+                    problems::clear(after);
                     if let Some(at) = at {
                         delivered_at(after, at);
                     }
@@ -116,13 +116,17 @@ impl ShippingService {
             }
             "delivered" | "completed" if !is_over(parcel) => {
                 let at = order.delivered_at.unwrap_or(now);
-                self.put(tenant, parcel, &Step::new(Status::Delivered, at)).await
+                self.put(tenant, parcel, &Step::new(Status::Delivered, at)).await?;
+                if order.due_minor == 0 {
+                    self.nothing_due(tenant, parcel.id).await?;
+                }
+                Ok(())
             }
             "shipped" if status == Status::Waiting && parcel.kind != kind::PICKUP => {
                 let at = order.shipped_at.unwrap_or(now);
                 self.put(tenant, parcel, &Step::new(Status::PickedUp, at)).await
             }
-            "confirmed" | "preparing" if !has_left(status) => {
+            "confirmed" | "preparing" | "shipped" if !is_over(parcel) => {
                 self.follow_cash(tenant, parcel.id, cash_of(order)).await
             }
             _ => Ok(()),
@@ -145,20 +149,9 @@ impl ShippingService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Đặt hay bỏ mã `problem`; đang đúng mã đó thì không làm gì.
-    async fn mark(
-        &self,
-        tenant: &TenantContext,
-        id: Uuid,
-        problem: Option<&str>,
-    ) -> Result<(), Error> {
-        self.amend(tenant, id, |after| {
-            if after.problem.as_deref() != problem {
-                after.problem = problem.map(str::to_owned);
-                after.problem_at = problem.map(|_| after.updated_at);
-            }
-        })
-        .await
+    /// Đơn đã huỷ mà hàng của kiện còn ở ngoài.
+    async fn off(&self, tenant: &TenantContext, id: Uuid) -> Result<(), Error> {
+        self.amend(tenant, id, |after| problems::hold(after, ORDER_CANCELLED)).await
     }
 
     /// Sửa kiện `id` theo đơn; không có gì đổi, hay một lệnh đang đi dở, thì thôi.
@@ -198,27 +191,24 @@ impl ShippingService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Hàng chưa đi mà số còn nợ đổi: sửa số phải thu. Hãng đã nhận thu hộ số cũ thì không sửa được từ đây, nên báo người.
+    /// Số đơn còn nợ đổi trước khi giao: sửa số phải thu. Hãng đã được nhờ thu số cũ thì không sửa được từ đây, nên kiện mang `cash_changed`.
     async fn follow_cash(&self, tenant: &TenantContext, id: Uuid, due: i64) -> Result<(), Error> {
-        let seen = self.read_parcel(tenant, id).await?;
-        let booked = [booking::BOOKED, booking::TO_CANCEL, booking::ELSEWHERE];
-        let booked = booked.contains(&seen.booking.as_str()) || seen.booking == booking::TO_BOOK;
-        let warned = seen.problem.as_deref() == Some(CASH_CHANGED);
-        if seen.cash_minor == due {
-            return if warned { self.mark(tenant, id, None).await } else { Ok(()) };
-        }
-        if booked {
-            return self.mark(tenant, id, Some(CASH_CHANGED)).await;
-        }
         let who = &Who::system();
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_parcel(&transaction, id).await?;
-            if before.updated_at != seen.updated_at || before.doing.is_some() {
+            if before.cash_minor == due || is_over(&before) || before.doing.is_some() {
+                return Ok(());
+            }
+            // Đã có tiền của kiện này: đơn bớt nợ là vì chính nó.
+            let cash = lock_of(&transaction, id).await?;
+            let waits = [cash_state::OPEN, cash_state::VOID];
+            if cash.is_some_and(|cash| !waits.contains(&cash.state.as_str())) {
                 return Ok(());
             }
             let mut after = next(&before);
             after.cash_minor = due;
+            problems::weigh_cash(&mut after);
             save(&transaction, &after).await?;
             self.expect_cash(&transaction, tenant, who, &after).await?;
             self.parcel_events(&transaction, tenant, who, Some(&before), &after).await?;

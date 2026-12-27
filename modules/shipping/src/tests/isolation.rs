@@ -34,7 +34,7 @@ async fn seed(app: &TestApp, who: &str, org: Uuid) -> Seeded {
     ok(app, who, "POST", "/shipping/services", Some(other)).await;
     let mut tariff = String::new();
     for start in ["2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z"] {
-        let body = json!({"starts_at": start, "note": SECRET, "rates": [{"fee_minor": 5_000, "zone_id": zone}]});
+        let body = json!({"starts_at": start, "note": SECRET, "rates": [{"fee_minor": 5_000, "min_days": 1, "max_days": 3, "zone_id": zone}]});
         let uri = format!("/shipping/services/{service}/tariffs");
         tariff = id(&ok(app, who, "POST", &uri, Some(body)).await);
     }

@@ -16,13 +16,15 @@ use uuid::Uuid;
 use crate::api::ParcelStatus as Status;
 use crate::entity::{History, Parcel, ParcelLine, Service, booking, kind};
 use crate::errors::{order_not_found, parcel_not_found, service_not_found, wrong_status};
-use crate::moves::{Right, Step, expect, lock_parcel, next, save};
+use crate::moves::{Right, Step, lock_parcel, next, save};
 use crate::permissions::{SHIPPING_READ, SHIPPING_WRITE};
-use crate::rates::Ask;
-use crate::service::{ShippingService, UNIT, Who};
+use crate::problems;
+use crate::rates::{Ask, chosen};
+use crate::service::{ShippingService, UNIT, Who, day_of};
 use crate::services::{GRAMS_MAX, LENGTH_MAX, offered};
 use crate::steps::{is_over, status_of};
 use crate::text::{self, CODE_MAX, NOTE_MAX, tracking_key};
+use crate::webhooks::remember_account;
 
 /// Kích thước kiện người đóng gói đo được.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -49,6 +51,8 @@ pub(crate) struct ParcelChange {
     pub carrier_name: Option<Option<String>>,
     pub tracking_code: Option<Option<String>>,
     pub size: Size,
+    /// Số hãng nay thu, sau khi người ta sửa nó ở hãng.
+    pub asked_minor: Option<i64>,
     pub note: Option<Option<String>>,
 }
 
@@ -184,11 +188,17 @@ impl ShippingService {
                 .ok_or_else(service_not_found)
                 .map(Some);
         }
-        let chosen = order.shipping_code.as_deref().and_then(|code| Uuid::parse_str(code).ok());
-        let Some(id) = chosen else { return Ok(None) };
+        let Some(id) = chosen(order.shipping_code.as_deref()) else { return Ok(None) };
         let chain = scope::chain(&read, tenant, order.org_id).await?;
         let find = read.find::<Service>().filter(Service::ID.eq(id));
-        find.filter(Service::ORG_ID.is_in(chain)).one().await
+        // Đã xoá, hay ở lại với khách cũ khi tách: người mua đã chọn (và trả phí cho) một cách không còn nữa, nên người gói phải chọn thay, không tự đoán.
+        let kept = find.filter(Service::ORG_ID.is_in(chain)).one().await?;
+        kept.map(Some).ok_or_else(|| {
+            Error::conflict(
+                "shipping.service_gone",
+                "The way to deliver the buyer chose is not here any more. Say with `service_id` how to send this order.",
+            )
+        })
     }
 
     /// Lập kiện cho đơn. Gọi lại khi đơn đã có kiện sống y như vậy thì trả chính kiện đó.
@@ -206,6 +216,12 @@ impl ShippingService {
                 "A parcel is made for an order the shop accepted and that was not delivered yet; this one is `{status}`.",
             )
             .with_param("status", &order.status));
+        }
+        if order.payment_method != "cod" && order.due_minor > 0 && order.status != "shipped" {
+            return Err(Error::conflict(
+                "shipping.order_not_paid",
+                "The buyer pays this order before it is sent, and has not paid all of it yet.",
+            ));
         }
         let goods: Vec<_> = order.parts.iter().filter(|part| part.kind == "physical").collect();
         if goods.is_empty() {
@@ -241,12 +257,19 @@ impl ShippingService {
             goods: &wanted,
             goods_minor: order.goods_minor - order.discount_minor,
         };
-        let days = match &service {
-            Some(service) => self.days_of(tenant, &ask, service).await?,
-            None => None,
-        };
         let who = &Who::staff(principal);
         let now = Timestamp::now();
+        // Lời hẹn là của lúc đặt hàng. Đơn không có (nhân viên gõ phí, bảng phí đơn giản của `orders`) thì hẹn từ hôm nay theo cách giao đang dùng.
+        let promised = match (&service, order.promised) {
+            (_, Some(promised)) => Some(promised),
+            (Some(service), None) => {
+                let day = day_of(now);
+                let after = |days: i32| day.checked_add_days(days.into());
+                let days = self.days_of(tenant, &ask, service).await?;
+                days.and_then(|(fewest, most)| after(fewest).zip(after(most)))
+            }
+            (None, None) => None,
+        };
         let carrier = service.as_ref().and_then(|service| service.carrier.clone());
         let plug = carrier.as_deref().and_then(|name| self.carriers.get(name));
         let title = plug.as_ref().map(|plug| plug.title().to_owned());
@@ -258,7 +281,7 @@ impl ShippingService {
             (None, _) => booking::NONE,
         };
         let key = input.tracking_code.as_deref().map(tracking_key);
-        let mut parcel = Parcel {
+        let parcel = Parcel {
             id: Uuid::now_v7(),
             tenant_id: TenantKey::new(tenant.id()),
             org_id: order.org_id,
@@ -300,12 +323,14 @@ impl ShippingService {
             currency: order.currency.code().to_owned(),
             goods_minor: ask.goods_minor,
             cash_minor: cash_of(order),
-            min_days: days.map(|(fewest, _)| fewest),
-            max_days: days.map(|(_, most)| most),
-            expected_from: None,
-            expected_to: None,
-            late_told: None,
+            // Đặt ở trang của hãng bằng tay thì họ đã khai số đang nợ.
+            asked_minor: (booking == booking::BOOKED).then(|| cash_of(order)),
+            expected_from: promised.map(|(first, _)| first),
+            expected_to: promised.map(|(_, last)| last),
+            // Người mua đã được báo trễ khi hàng còn chưa gói thì không báo lần nữa cho cùng lời hẹn.
+            late_told: promised.map(|(_, last)| last).filter(|_| order.late_told),
             note: input.note.clone(),
+            cancel_note: None,
             picked_up_at: None,
             delivered_at: None,
             delivery_minutes: None,
@@ -316,7 +341,6 @@ impl ShippingService {
             created_at: now,
             updated_at: now,
         };
-        expect(&mut parcel, now);
         let lines: Vec<ParcelLine> = (0..)
             .zip(&goods)
             .map(|(position, part)| ParcelLine {
@@ -353,6 +377,9 @@ impl ShippingService {
             let parcel = Parcel { position, number, ..parcel.clone() };
             transaction.insert(parcel.clone()).exec().await?;
             transaction.insert_many(lines.iter().cloned()).exec().await?;
+            if parcel.carrier.is_some() {
+                remember_account(&transaction, tenant).await?;
+            }
             let step = Step::new(Status::Waiting, now);
             self.note_step(&transaction, who, &parcel, &step, true).await?;
             self.open_cash(&transaction, tenant, who, &parcel).await?;
@@ -449,6 +476,8 @@ impl ShippingService {
         let tracking_code = &line("tracking_code", &change.tracking_code, &mut problems);
         let note = change.note.as_ref();
         let note = &note.map(|note| text::note("note", note.as_deref(), NOTE_MAX, &mut problems));
+        let asked = change.asked_minor;
+        text::optional_range("carrier_cash_minor", asked, 0, text::AMOUNT_MAX, &mut problems);
         text::finish(problems)?;
         let who = &Who::staff(principal);
         let size = change.size;
@@ -463,9 +492,19 @@ impl ShippingService {
             let mut after = next(&before);
             if let Some(note) = note {
                 after.note.clone_from(note);
+                if note.is_some() {
+                    after.cleaned_at = None;
+                }
             }
             let about_goods =
                 carrier_name.is_some() || tracking_code.is_some() || size != Size::default();
+            if carrier_name.is_some() && before.carrier.is_some() {
+                return Err(Error::validation(vec![FieldError::new(
+                    "carrier_name",
+                    "connected",
+                    "cannot change: it is the name of the connected carrier",
+                )]));
+            }
             if about_goods {
                 let free = [booking::NONE, booking::REFUSED, booking::ELSEWHERE];
                 if is_over(&before) {
@@ -477,7 +516,24 @@ impl ShippingService {
                         "The carrier booked this parcel as it is. Cancel it and make a new one to change its size or tracking code.",
                     ));
                 }
+                if before.carrier.is_some() {
+                    remember_account(&transaction, tenant).await?;
+                }
                 rewrite(&mut after, carrier_name.as_ref(), tracking_code.as_ref(), size, tenant);
+            }
+            if asked.is_some() {
+                if is_over(&before) {
+                    return Err(wrong_status(&before));
+                }
+                if after.booking != booking::BOOKED {
+                    return Err(Error::validation(vec![FieldError::new(
+                        "carrier_cash_minor",
+                        "not_booked",
+                        "is only for a parcel booked with a connected carrier",
+                    )]));
+                }
+                after.asked_minor = asked;
+                problems::weigh_cash(&mut after);
             }
             save(&transaction, &after).await?;
             self.parcel_events(&transaction, tenant, who, Some(&before), &after).await?;
@@ -497,19 +553,21 @@ fn rewrite(
     size: Size,
     tenant: &TenantContext,
 ) {
-    if let Some(name) = carrier_name
-        && after.carrier.is_none()
-    {
+    if let Some(name) = carrier_name {
         after.carrier_name.clone_from(name);
     }
     if let Some(code) = tracking_code {
         after.tracking_key = code.as_deref().map(tracking_key);
         after.tracking_code.clone_from(code);
-        // Người gõ mã của một vận đơn họ tự đặt ở hãng đã cắm vào: từ nay nghe tin của mã đó, bằng tài khoản của khách này.
+        // Người gõ mã của một vận đơn họ tự đặt ở hãng đã cắm vào: từ nay nghe tin của mã đó, bằng tài khoản của khách này. Kiện đang `elsewhere` thì vận đơn tra được là của tài khoản CŨ: tin về nó
+        // tới địa chỉ cũ, nên giữ nguyên tài khoản.
         if after.carrier.is_some() && code.is_some() {
+            if after.booking != booking::ELSEWHERE {
+                after.booked_in = Some(tenant.id().as_uuid());
+            }
             after.booking = booking::BOOKED.to_owned();
-            after.booked_in = Some(tenant.id().as_uuid());
-            (after.problem, after.problem_at) = (None, None);
+            after.asked_minor = after.asked_minor.or(Some(after.cash_minor));
+            problems::settle(after, None);
         }
     }
     after.weight_grams = size.weight_grams.unwrap_or(after.weight_grams);

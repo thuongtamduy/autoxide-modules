@@ -165,7 +165,7 @@ async fn phien_ban_va_vung() {
             store.app.clock().advance(Duration::from_mins(1));
             let zone = json!({"zone": {"name": "HN", "areas": [{"province_code": "01"}]}, "org_id": root(&store).as_uuid()});
             let zone = id(&ok(&store, "boss", "POST", "/shipping/zones", Some(zone)).await);
-            let table = json!({"rates": [{"zone_id": zone, "fee_minor": 1}]});
+            let table = json!({"rates": [{"zone_id": zone, "fee_minor": 1, "min_days": 1, "max_days": 3}]});
             let answers = at_once(&store, vec![
                 post(format!("{uri}/tariffs"), table),
                 ("boss", "DELETE", format!("/shipping/zones/{zone}"), None),

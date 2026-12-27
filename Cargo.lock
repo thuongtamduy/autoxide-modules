@@ -4605,6 +4605,7 @@ dependencies = [
  "catalog",
  "content",
  "customers",
+ "futures-util",
  "hmac 0.13.0",
  "inventory",
  "modules-common",

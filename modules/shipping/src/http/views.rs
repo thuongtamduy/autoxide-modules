@@ -53,8 +53,11 @@ pub(crate) struct ParcelResponse {
     pub commune_code: Option<String>,
     pub currency: String,
     pub goods_minor: i64,
-    /// Cash to collect from the buyer.
+    /// Cash to collect from the buyer: what the order still owes.
     pub cash_minor: i64,
+    /// Cash the connected carrier was asked to collect. Another amount than `cash_minor`: `problem` is `shipping.cash_changed`. `null`: no carrier was
+    /// asked.
+    pub carrier_cash_minor: Option<i64>,
     /// The buyer was told to expect it between these days.
     pub expected_from: Option<Date>,
     pub expected_to: Option<Date>,
@@ -100,6 +103,7 @@ impl From<Parcel> for ParcelResponse {
             currency: row.currency,
             goods_minor: row.goods_minor,
             cash_minor: row.cash_minor,
+            carrier_cash_minor: row.asked_minor,
             expected_from: row.expected_from,
             expected_to: row.expected_to,
             note: row.note,

@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::api::ParcelSender;
 use crate::entity::Sender;
+use crate::errors::unit_not_found;
 use crate::events::{SenderChanged, SenderSnapshot};
 use crate::permissions::{SHIPPING_MANAGE, SHIPPING_READ};
 use crate::service::{ShippingService, next_version};
@@ -38,10 +39,6 @@ impl SenderView {
     }
 }
 
-fn nowhere() -> Error {
-    Error::not_found("shipping.unit_not_found", "There is no such unit.")
-}
-
 impl ShippingService {
     pub(crate) async fn sender_of(
         &self,
@@ -50,7 +47,7 @@ impl ShippingService {
         org: Uuid,
     ) -> Result<SenderView, Error> {
         let read = tenant.db().read_latest();
-        scope::read(principal, &read, &SHIPPING_READ, org, nowhere).await?;
+        scope::read(principal, &read, &SHIPPING_READ, org, unit_not_found).await?;
         view(&read, tenant, org).await
     }
 

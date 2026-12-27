@@ -25,6 +25,7 @@ use crate::own::{Limits, account};
 use crate::service::ShippingService;
 use crate::services::offered;
 use crate::tariffs::{in_force, rates_of};
+use crate::zones::{Area, areas_of};
 
 /// Trang chính sách giao hàng đọc lại sau chừng này giây.
 const FRESH_SECONDS: u32 = 60;
@@ -66,10 +67,35 @@ pub(crate) struct PublicDeliveryServiceResponse {
     pub description: Option<String>,
     /// `look`: buyers may see and count the goods before they pay. `try`: they may also try them.
     pub inspection: String,
+    /// Not offered for heavier orders, longer goods, or goods that cost more.
     pub max_weight_grams: Option<i64>,
-    pub currency: Option<String>,
+    pub max_length_mm: Option<i32>,
+    pub max_goods_minor: Option<i64>,
+    pub currency: String,
+    /// Cubic centimetres that count as one kilogram: the higher of weight and volume counts. `null`: only the weight counts.
+    pub volume_divisor: Option<i32>,
+    /// The places the zones of `rates` stand for.
+    pub zones: Vec<PublicDeliveryZoneResponse>,
     /// Fees, tax included. Empty: the carrier is asked for the fee when the buyer gives an address.
     pub rates: Vec<PublicDeliveryRateResponse>,
+}
+
+/// A zone, and where it is.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct PublicDeliveryZoneResponse {
+    pub name: String,
+    pub areas: Vec<PublicDeliveryAreaResponse>,
+}
+
+/// A province, or one commune of it.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct PublicDeliveryAreaResponse {
+    pub province_code: String,
+    /// `null`: no longer in force.
+    pub province_name: Option<String>,
+    /// `null`: the whole province.
+    pub commune_code: Option<String>,
+    pub commune_name: Option<String>,
 }
 
 /// A line of the fees.
@@ -119,22 +145,45 @@ impl Front {
         let read = tenant.db().read_latest();
         let services = offered(&read, tenant, org).await?;
         let ids: Vec<Uuid> = services.iter().map(|service| service.id).collect();
-        let tariffs = in_force(&read, &ids, Timestamp::now()).await?;
+        let currency = self.service.catalog.currency(tenant).await?;
+        let tariffs = in_force(&read, &ids, currency, Timestamp::now()).await?;
         let ids: Vec<Uuid> = tariffs.values().map(|tariff| tariff.id).collect();
         let mut rates = rates_of(&read, &ids).await?;
         let zones = rates.values().flatten().filter_map(|rate| rate.zone_id);
         let zones: Vec<Uuid> = zones.collect();
-        let find = read.find::<Zone>().filter(Zone::ID.is_in(zones));
+        let found = read.find::<Zone>().filter(Zone::ID.is_in(zones)).all().await?;
+        let areas: HashMap<Uuid, Vec<Area>> =
+            found.iter().map(|zone| (zone.id, areas_of(zone))).collect();
         let names: HashMap<Uuid, String> =
-            find.select((Zone::ID, Zone::NAME)).all().await?.into_iter().collect();
+            found.into_iter().map(|zone| (zone.id, zone.name)).collect();
+        let every: Vec<Area> = areas.values().flatten().cloned().collect();
+        let places = &self.service.names_of(&every).await?;
         let shown = services.into_iter().filter_map(|service| {
             let tariff = tariffs.get(&service.id).filter(|_| !service.live_fee);
-            // Chưa có bảng phí thì người mua chưa chọn được, nên cũng chưa nói là có.
-            if tariff.is_none() && !service.live_fee {
+            let plug = service.carrier.as_deref().map(|name| self.service.carriers.get(name));
+            // Bộ nối của hãng đã gỡ thì không ai chở; chưa có bảng phí thì người mua chưa chọn được. Cả hai đều chưa nói là có.
+            if matches!(plug, Some(None)) || (tariff.is_none() && !service.live_fee) {
                 return None;
             }
             let lines = tariff.and_then(|tariff| rates.remove(&tariff.id)).unwrap_or_default();
-            let plug = service.carrier.as_deref().and_then(|name| self.service.carriers.get(name));
+            let mut used: Vec<Uuid> = lines.iter().filter_map(|rate| rate.zone_id).collect();
+            used.sort_unstable();
+            used.dedup();
+            let place = |area: &Area| {
+                let province = area.province_code.clone();
+                let commune = area.commune_code.clone();
+                let name = |commune: String| places.get(&(province.clone(), commune)).cloned();
+                PublicDeliveryAreaResponse {
+                    province_name: name(String::new()),
+                    commune_name: commune.clone().and_then(&name),
+                    commune_code: commune,
+                    province_code: province.clone(),
+                }
+            };
+            let zones = used.iter().filter_map(|zone| {
+                let areas = areas.get(zone)?.iter().map(place).collect();
+                Some(PublicDeliveryZoneResponse { name: names.get(zone)?.clone(), areas })
+            });
             let line = |rate: crate::entity::Rate| PublicDeliveryRateResponse {
                 zone: rate.zone_id.and_then(|zone| names.get(&zone).cloned()),
                 from_goods_minor: rate.from_goods_minor,
@@ -151,11 +200,15 @@ impl Front {
                 id: service.id,
                 name: service.name,
                 kind: service.kind,
-                carrier: plug.map(|plug| plug.title().to_owned()),
+                carrier: plug.flatten().map(|plug| plug.title().to_owned()),
                 description: service.description,
                 inspection: service.inspection,
                 max_weight_grams: service.max_weight_grams,
-                currency: tariff.map(|tariff| tariff.currency.clone()),
+                max_length_mm: service.max_length_mm,
+                max_goods_minor: service.max_goods_minor,
+                currency: currency.code().to_owned(),
+                volume_divisor: tariff.and_then(|tariff| tariff.volume_divisor),
+                zones: zones.collect(),
                 rates: lines.into_iter().map(line).collect(),
             };
             Some((service.position, answer))
@@ -181,7 +234,7 @@ impl Front {
 /// List how a website delivers.
 ///
 /// No sign-in needed. For the page about delivery, which the law asks for: who delivers, where, within how many days, what it costs, and what the buyer
-/// may check before paying. In the order of the shop. Answers carry `Cache-Control` for shared caches.
+/// may check before paying. In the order of the shop. Empty for a shop that still uses the simple fees of `/orders/shipping-methods`. Answers carry `Cache-Control` for shared caches.
 #[endpoint(
     get,
     path = "/public/services",

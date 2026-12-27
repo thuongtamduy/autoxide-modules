@@ -6,7 +6,7 @@ use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::time::Timestamp;
+use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
 use crate::api::{
@@ -14,7 +14,7 @@ use crate::api::{
     PartInfo, PaymentResult, Payments, RefundOutcome, ShipTo, ShippingRates,
 };
 use crate::balance;
-use crate::entity::{Order, Part, method};
+use crate::entity::{Order, Part, method, status};
 use crate::errors::order_not_found;
 use crate::lifecycle::Carrier;
 use crate::notice::Teller;
@@ -88,6 +88,8 @@ fn info(order: Order, parts: Vec<Part>) -> Result<OrderInfo, Error> {
         shipping_code: order.shipping_code,
         pickup: order.pickup,
         placed_at: order.placed_at.unwrap_or(order.created_at),
+        promised: order.promised_from.zip(order.promised_by),
+        late_told: order.late_told_at.is_some(),
         shipped_at: order.shipped_at,
         delivered_at: order.delivered_at,
         ship_to,
@@ -153,6 +155,43 @@ impl Orders for Provided {
         at: Option<Timestamp>,
     ) -> Result<(), Error> {
         self.0.deliver(tenant, &Who::module(actor), Right::System, order_id, at).await.map(drop)
+    }
+
+    async fn overdue(
+        &self,
+        tenant: &TenantContext,
+        today: Date,
+        after: Option<Uuid>,
+    ) -> Result<Vec<OrderInfo>, Error> {
+        let read = tenant.db().read_latest();
+        let here = [status::CONFIRMED, status::PREPARING].map(str::to_owned);
+        let find = read.find::<Order>().filter(Order::STATUS.is_in(here));
+        let find = find.filter(Order::PROMISED_BY.lt(Some(today)));
+        let find = find.filter(Order::LATE_TOLD_AT.is_null());
+        let find = find.filter(Order::ID.gt(after.unwrap_or_else(Uuid::nil)));
+        let limit = u64::try_from(MAX_IDS).unwrap_or(1);
+        let rows = find.order_asc(Order::ID).limit(limit).all().await?;
+        let ids: Vec<Uuid> = rows.iter().map(|order| order.id).collect();
+        let mut parts = parts_by_order(&read, &ids).await?;
+        rows.into_iter()
+            .map(|order| {
+                let own = parts.remove(&order.id).unwrap_or_default();
+                info(order, own)
+            })
+            .collect()
+    }
+
+    // Không đổi `updated_at`: người đang sửa đơn không phải đọc lại vì một dấu nội bộ.
+    async fn told_late(&self, tenant: &TenantContext, order_id: Uuid) -> Result<(), Error> {
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let update = transaction.update::<Order>();
+            let update = update.set(Order::LATE_TOLD_AT, Some(Timestamp::now()));
+            let update = update.filter(Order::ID.eq(order_id));
+            update.filter(Order::LATE_TOLD_AT.is_null()).exec().await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await
     }
 
     async fn undelivered(

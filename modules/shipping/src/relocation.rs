@@ -18,12 +18,12 @@ pub(crate) fn relocation() -> Relocation {
             "shipping_switch",
             "shipping_tariff",
             "shipping_sender",
+            "shipping_account",
             "shipping_parcel",
             "shipping_update",
             "shipping_cash",
         ])
         .shared_from_above("shipping_zone", &[("shipping_rate", "zone_id")])
-        .follow("shipping_zone_area", "zone_id", "shipping_zone")
         .follow("shipping_rate", "tariff_id", "shipping_tariff")
         .follow("shipping_parcel_line", "parcel_id", "shipping_parcel")
         .follow("shipping_history", "parcel_id", "shipping_parcel")

@@ -108,12 +108,23 @@ async fn so_phai_thu_doi() {
         let (order, parcel) = store.packed(&store.fake, &pan).await;
         step(&store, &order, "payments", pay(25_000)).await;
         let seen = store.seen(&parcel).await;
-        assert_eq!((&seen["problem"], minor(&seen, "cash_minor")), (&json!("shipping.cash_changed"), 125_000));
+        let told = (minor(&seen, "cash_minor"), minor(&seen, "carrier_cash_minor"));
+        assert_eq!((&seen["problem"], told), (&json!("shipping.cash_changed"), (100_000, 125_000)));
+        // Hãng sửa số thu hộ theo lời cửa hàng: ghi lại ở đây thì hết vướng.
+        let uri = format!("/shipping/parcels/{}", id(&parcel));
+        let fixed = json!({"carrier_cash_minor": 100_000});
+        let fixed = ok(&store, "boss", "PATCH", &uri, Some(fixed)).await;
+        assert_eq!((&fixed["problem"], minor(&fixed, "carrier_cash_minor")), (&Value::Null, 100_000));
         // Huỷ kiện, lập lại: hãng thu đúng số mới, hết vướng.
         ok(&store, "boss", "POST", &format!("/shipping/parcels/{}/cancel", id(&parcel)), Some(json!({}))).await;
         let again = store.pack(&order).await;
         assert_eq!((&again["problem"], minor(&again, "cash_minor")), (&Value::Null, 100_000));
-        assert_eq!(audit(&store).await, 3);
+        // Kiện tự giao: không hãng nào được nhờ thu.
+        let (_, own) = store.packed(&store.own, &pan).await;
+        let uri = format!("/shipping/parcels/{}", id(&own));
+        let (status, answer) = call(&store, "boss", "PATCH", &uri, Some(json!({"carrier_cash_minor": 1}))).await;
+        assert_eq!((status.as_u16(), problems(&answer)), (422, vec!["carrier_cash_minor:not_booked".to_owned()]));
+        assert_eq!(audit(&store).await, 4);
     })
     .await
     .unwrap();
@@ -125,11 +136,7 @@ async fn hang_giao_ma_don_chua_theo_kip() {
     TestDatabase::run(async |test| {
         let store = store(test).await;
         let pan = store.goods("CHAO", 100_000, 9).await;
-        let body = json!({"key": "b", "org_id": root(&store).as_uuid(), "name": "Ada Example", "phone": "0912345678", "lines": [{"variant_id": pan, "quantity": 1}],
-            "address": {"province_code": "01", "commune_code": "00004", "line": "1"}, "shipping_method": store.fake, "payment_method": "bank_transfer"});
-        let order = ok(&store, "boss", "POST", "/orders", Some(body)).await;
-        ok(&store, "boss", "POST", &format!("/orders/{}/confirm", id(&order)), None).await;
-        let parcel = store.pack(&order).await;
+        let (order, parcel) = store.unpaid_again(&store.fake, &pan).await;
         store.app.clock().set(at("2026-12-21T08:00:00Z"));
         let code = &parcel["tracking_code"];
         store.tells(json!([{"id": "1", "code": code, "status": "delivered", "at": "2026-12-21T01:00:00Z"}])).await;

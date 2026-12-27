@@ -87,6 +87,15 @@ pub(crate) struct CancelParcelInput {
     cancelled_at_carrier: Option<bool>,
 }
 
+/// How a parcel nothing can bring back in line was dealt with.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CloseParcelInput {
+    id: Uuid,
+    /// What was done, 1 to 1000 characters; only staff sees it.
+    note: String,
+}
+
 /// Which parcels to count.
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
@@ -259,7 +268,7 @@ pub(super) fn parcels(service: &Arc<ShippingService>) -> Vec<Tool> {
 
 pub(super) fn steps(service: &Arc<ShippingService>) -> Vec<Tool> {
     let (record, cancel) = (service.clone(), service.clone());
-    let (book, retry) = (service.clone(), service.clone());
+    let (book, retry, close) = (service.clone(), service.clone(), service.clone());
     vec![
         Tool::new(
             "record_parcel_status",
@@ -274,8 +283,7 @@ pub(super) fn steps(service: &Arc<ShippingService>) -> Vec<Tool> {
             },
         )
         .requires(SHIPPING_WRITE)
-        .destructive()
-        .idempotent(),
+        .destructive(),
         Tool::new(
             "cancel_parcel",
             "Cancel a parcel that has not left, and its booking at the carrier. The order stays.",
@@ -323,6 +331,20 @@ pub(super) fn steps(service: &Arc<ShippingService>) -> Vec<Tool> {
                     let who = Who::staff(&principal);
                     let right = Right::Staff(&principal, &SHIPPING_WRITE);
                     let parcel = service.retry(&tenant, &who, right, input.id).await?;
+                    Ok::<ParcelResponse, Error>(parcel.into())
+                }
+            },
+        )
+        .requires(SHIPPING_WRITE)
+        .idempotent(),
+        Tool::new(
+            "close_parcel",
+            "Close a parcel that was delivered for a cancelled order, or taken by the carrier after it was cancelled, once somebody dealt with it. No status, stock or money changes.",
+            move |tenant: TenantContext, principal: Principal, input: CloseParcelInput| {
+                let service = close.clone();
+                async move {
+                    let (id, note) = (input.id, &input.note);
+                    let parcel = service.close_parcel(&tenant, &principal, id, note).await?;
                     Ok::<ParcelResponse, Error>(parcel.into())
                 }
             },

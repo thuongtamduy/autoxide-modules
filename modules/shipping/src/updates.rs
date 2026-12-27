@@ -19,6 +19,7 @@ use crate::permissions::SHIPPING_READ;
 use crate::service::{CARRIER, ShippingService, Who, micros};
 use crate::steps::REASONS;
 use crate::text::{AMOUNT_MAX, foreign, tracking_key};
+use crate::webhooks::homes_of;
 
 const PLACE_MAX: usize = 200;
 const EVENT_MAX: usize = 200;
@@ -35,26 +36,29 @@ pub(crate) struct UpdateFilter {
 }
 
 impl ShippingService {
-    /// Kiện mà tài khoản của khách `home` ở hãng `carrier` nói tới bằng mã này.
+    /// Kiện mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` nói tới bằng mã này; khách đứng trước được tìm trước.
     async fn parcel_booked(
         &self,
         tenant: &TenantContext,
         carrier: &str,
-        home: Uuid,
+        homes: &[Uuid],
         key: &str,
     ) -> Result<Option<Parcel>, Error> {
         let read = tenant.db().read_latest();
         let find = read.find::<Parcel>().filter(Parcel::TRACKING_KEY.eq(Some(key.to_owned())));
         let find = find.filter(Parcel::CARRIER.eq(Some(carrier.to_owned())));
-        find.filter(Parcel::BOOKED_IN.eq(Some(home))).one().await
+        let wanted = homes.iter().copied().map(Some);
+        let rows = find.filter(Parcel::BOOKED_IN.is_in(wanted)).all().await?;
+        let of = |home: &Uuid| rows.iter().find(|row| row.booked_in == Some(*home));
+        Ok(homes.iter().find_map(of).cloned())
     }
 
-    /// Nhận tin `said` của hãng, gửi tới địa chỉ của khách `home`, tại khách `tenant`. `false`: khách này không có kiện đó, và `keep` không đòi giữ lại chờ.
+    /// Nhận tin `said` của hãng tại khách `tenant`. `homes`: những khách mà bên gửi nắm tài khoản, khách ghi trong địa chỉ đứng đầu. `false`: khách này không có kiện đó, và `keep` không đòi giữ lại chờ.
     pub(crate) async fn receive(
         &self,
         tenant: &TenantContext,
         carrier: &str,
-        home: Uuid,
+        homes: &[Uuid],
         said: &CarrierUpdate,
         keep: bool,
     ) -> Result<bool, Error> {
@@ -63,7 +67,7 @@ impl ShippingService {
         if key.is_empty() || event.is_empty() || event.chars().count() > EVENT_MAX {
             return Err(Error::internal("a carrier sent an update without a usable id or code"));
         }
-        let parcel = self.parcel_booked(tenant, carrier, home, &key).await?;
+        let parcel = self.parcel_booked(tenant, carrier, homes, &key).await?;
         if parcel.is_none() && !keep {
             return Ok(false);
         }
@@ -75,7 +79,11 @@ impl ShippingService {
             tenant_id: TenantKey::new(tenant.id()),
             org_id: parcel.as_ref().map_or_else(|| scope::root(tenant), |parcel| parcel.org_id),
             space: tenant.id().as_uuid(),
-            home,
+            home: parcel
+                .as_ref()
+                .and_then(|parcel| parcel.booked_in)
+                .or_else(|| homes.first().copied())
+                .unwrap_or_else(|| tenant.id().as_uuid()),
             source: carrier.to_owned(),
             event_key: event.to_owned(),
             parcel_id: parcel.as_ref().map(|parcel| parcel.id),
@@ -138,7 +146,12 @@ impl ShippingService {
         }
         let parcel = match row.parcel_id {
             Some(parcel) => Some(self.read_parcel(tenant, parcel).await?),
-            None => self.parcel_booked(tenant, &row.source, row.home, &row.tracking_key).await?,
+            None => {
+                let own = tenant.id().as_uuid();
+                let more = if row.home == own { homes_of(tenant).await? } else { Vec::new() };
+                let homes: Vec<Uuid> = std::iter::once(row.home).chain(more).collect();
+                self.parcel_booked(tenant, &row.source, &homes, &row.tracking_key).await?
+            }
         };
         let Some(parcel) = parcel else {
             let old = row.created_at < Timestamp::now() - Duration::from_days(UNKNOWN_DAYS);

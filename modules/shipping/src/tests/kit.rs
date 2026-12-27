@@ -275,6 +275,11 @@ pub(crate) async fn receive(app: &TestApp, house: &str, variant: &str, count: i6
     ok(app, "boss", "POST", "/inventory/movements", Some(body)).await;
 }
 
+/// Mã cách giao `service` như người mua gửi lúc đặt.
+pub(crate) fn chosen(service: &str) -> String {
+    format!("shipping:{service}")
+}
+
 /// Đơn do nhân viên `who` nhập ở nút `org`, COD, phí giao 30.000 đ, đã xác nhận.
 pub(crate) async fn order_at(
     app: &TestApp,
@@ -289,7 +294,7 @@ pub(crate) async fn order_at(
         .map(|(variant, count)| json!({"variant_id": variant, "quantity": count}))
         .collect();
     let body = json!({"key": key, "org_id": org, "name": "Ada Example", "email": "ada@example.com", "phone": "0912345678",
-        "address": {"province_code": "01", "commune_code": "00004", "line": "12 Trang Tien"}, "lines": lines, "shipping_method": service,
+        "address": {"province_code": "01", "commune_code": "00004", "line": "12 Trang Tien"}, "lines": lines, "shipping_method": chosen(service),
         "payment_method": "cod"});
     let made = ok(app, who, "POST", "/orders", Some(body)).await;
     ok(app, who, "POST", &format!("/orders/{}/confirm", id(&made)), None).await;
@@ -331,6 +336,35 @@ impl Store {
         let order = self.order(service, variant).await;
         let parcel = self.pack(&order).await;
         (order, parcel)
+    }
+
+    /// Đơn trả trước đã trả đủ và đã gói, rồi khoản tiền bị đảo (ngân hàng đòi lại): từ đây đơn không cho hàng đi.
+    pub(crate) async fn unpaid_again(&self, service: &str, variant: &str) -> (Value, Value) {
+        let body = json!({"key": Uuid::now_v7().to_string(), "org_id": root(self).as_uuid(), "name": "Ada Example", "email": "ada@example.com", "phone": "0912345678",
+            "lines": [{"variant_id": variant, "quantity": 1}], "address": {"province_code": "01", "commune_code": "00004", "line": "1"},
+            "shipping_method": chosen(service), "payment_method": "bank_transfer"});
+        let order = ok(self, "boss", "POST", "/orders", Some(body)).await;
+        let uri = format!("/orders/{}", id(&order));
+        ok(self, "boss", "POST", &format!("{uri}/confirm"), None).await;
+        let early = json!({"order_id": order["id"]});
+        refused(
+            self,
+            "boss",
+            "POST",
+            "/shipping/parcels",
+            Some(early),
+            (409, "shipping.order_not_paid"),
+        )
+        .await;
+        let sum = minor(&self.order_seen(&order).await["amounts"], "total_minor");
+        let pay = json!({"key": "truoc", "method": "bank_transfer", "amount_minor": sum, "reference": "GD-TRUOC"});
+        ok(self, "boss", "POST", &format!("{uri}/payments"), Some(pay)).await;
+        let parcel = self.pack(&order).await;
+        let payment = text(&self.order_seen(&order).await["payments"][0]["id"]);
+        let back = format!("{uri}/payments/{payment}/reverse");
+        ok(self, "boss", "POST", &back, Some(json!({"note": "ngân hàng đòi lại"}))).await;
+        drain(self).await;
+        (self.order_seen(&order).await, parcel)
     }
 
     pub(crate) async fn seen(&self, parcel: &Value) -> Value {
@@ -567,12 +601,12 @@ pub(crate) fn blank_parcel() -> Parcel {
         currency: "VND".to_owned(),
         goods_minor: 0,
         cash_minor: 0,
-        min_days: None,
-        max_days: None,
+        asked_minor: None,
         expected_from: None,
         expected_to: None,
         late_told: None,
         note: None,
+        cancel_note: None,
         picked_up_at: None,
         delivered_at: None,
         delivery_minutes: None,

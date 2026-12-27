@@ -45,7 +45,12 @@ pub(crate) struct ServiceInput {
 }
 
 impl ShippingService {
-    fn check_service(&self, input: ServiceInput) -> Result<ServiceInput, Error> {
+    /// `kept`: hãng cách giao đang có; giữ nguyên được cả khi bộ nối của nó đã gỡ, để còn sửa và tắt được.
+    fn check_service(
+        &self,
+        input: ServiceInput,
+        kept: Option<&str>,
+    ) -> Result<ServiceInput, Error> {
         let mut problems = Vec::new();
         let given =
             |text: &Option<String>| text.as_deref().is_some_and(|one| !one.trim().is_empty());
@@ -57,7 +62,9 @@ impl ShippingService {
         let inspection = text::choice("inspection", seen, inspection::ALL, &mut problems);
         let by_carrier = kind == kind::CARRIER;
         let carrier = input.carrier.as_deref().map(str::trim).filter(|name| !name.is_empty());
-        if by_carrier && carrier.is_none_or(|name| self.carriers.get(name).is_none()) {
+        if by_carrier
+            && carrier.is_none_or(|name| Some(name) != kept && self.carriers.get(name).is_none())
+        {
             problems.push(FieldError::new(
                 "carrier",
                 "unknown",
@@ -129,7 +136,7 @@ impl ShippingService {
         org: Option<Uuid>,
         input: ServiceInput,
     ) -> Result<Service, Error> {
-        let input = self.check_service(input)?;
+        let input = self.check_service(input, None)?;
         let org = self.unit_for(tenant, principal, org).await?;
         let now = Timestamp::now();
         let row = &Service {
@@ -196,7 +203,10 @@ impl ShippingService {
         input: ServiceInput,
         expected: Option<Timestamp>,
     ) -> Result<Service, Error> {
-        let input = &self.check_service(input)?;
+        let read = tenant.db().read_latest();
+        let seen = read.find::<Service>().filter(Service::ID.eq(id)).one().await?;
+        let kept = seen.and_then(|service| service.carrier);
+        let input = &self.check_service(input, kept.as_deref())?;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_service(&transaction, principal, id, expected).await?;
@@ -285,12 +295,25 @@ impl ShippingService {
             principal.require_write_at(&transaction, &SHIPPING_MANAGE, scope::target(org)).await?;
             OrgTree::ensure_exists(&transaction, tenant.id(), OrgId::from_uuid(org)).await?;
             let find = transaction.find::<Service>().filter(Service::ID.eq(id));
-            let service = find.for_share().one().await?.ok_or_else(service_not_found)?;
+            let service = find.for_update().one().await?.ok_or_else(service_not_found)?;
             // Cách giao của nhánh khác thì với nút này là không có.
             if !scope::chain(&transaction, tenant, org).await?.contains(&service.org_id) {
                 return Err(service_not_found());
             }
-            transaction.lock_key(&format!("shipping.switch:{id}:{org}")).await?;
+            if service.org_id == org {
+                // Ở chính nút của cách giao thì chỉ có MỘT chỗ nói bật hay tắt: cột `active` của nó.
+                let after = turned(&service, active)?;
+                if after.active == service.active {
+                    return Ok(());
+                }
+                let update = transaction.update::<Service>().set(Service::ACTIVE, after.active);
+                let update = update.set(Service::UPDATED_AT, after.updated_at);
+                update.filter(Service::ID.eq(id)).exec().await?;
+                let old = ServiceSnapshot::of(&service);
+                let change = Change::updated(old, ServiceSnapshot::of(&after));
+                self.service_event(&transaction, tenant, principal, id, change).await?;
+                return transaction.commit().await;
+            }
             let own = || Switch::SERVICE_ID.eq(id);
             let find = transaction.find::<Switch>().filter(own()).filter(Switch::ORG_ID.eq(org));
             let before = find.one().await?;
@@ -353,6 +376,17 @@ impl ShippingService {
         let event = ServiceChanged(change);
         self.outbox.record(transaction, tenant, Actor::from(principal), subject, &event).await
     }
+}
+
+fn turned(service: &Service, active: Option<bool>) -> Result<Service, Error> {
+    let Some(active) = active else {
+        return Err(Error::validation(vec![FieldError::new(
+            "active",
+            "required",
+            "is required at the unit of the way to deliver itself",
+        )]));
+    };
+    Ok(Service { active, updated_at: next_version(service.updated_at), ..service.clone() })
 }
 
 /// Cách giao `id`, đã khoá, người gọi quản lý được nó, đúng phiên bản.

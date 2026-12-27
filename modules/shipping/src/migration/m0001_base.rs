@@ -12,7 +12,7 @@ const TABLES: [&str; 12] = [
     "shipping_service",
     "shipping_switch",
     "shipping_zone",
-    "shipping_zone_area",
+    "shipping_account",
     "shipping_tariff",
     "shipping_rate",
     "shipping_sender",
@@ -59,11 +59,7 @@ const INDEXES: &[(&str, &str, &[&str])] = &[
 const UNIQUE: &[(&str, &str, &[&str])] = &[
     ("shipping_switch", "shipping_switch_unique", &["tenant_id", "service_id", "org_id"]),
     ("shipping_sender", "shipping_sender_unique", &["tenant_id", "org_id"]),
-    (
-        "shipping_zone_area",
-        "shipping_zone_area_unique",
-        &["tenant_id", "zone_id", "province_code", "commune_code"],
-    ),
+    ("shipping_account", "shipping_account_unique", &["tenant_id", "home"]),
     ("shipping_tariff", "shipping_tariff_unique", &["tenant_id", "service_id", "starts_at"]),
     ("shipping_parcel", "shipping_parcel_unique", &["tenant_id", "order_id", "position"]),
     // Mã vận đơn duy nhất trong tài khoản của một khách ở một hãng. Mã người ta gõ cho hãng không cắm vào thì `booked_in` rỗng, và rỗng thì không so.
@@ -91,7 +87,7 @@ impl Migration for Base {
         plan.create_table(service());
         plan.create_table(switch());
         plan.create_table(zone());
-        plan.create_table(zone_area());
+        plan.create_table(account());
         plan.create_table(tariff());
         plan.create_table(rate());
         plan.create_table(sender());
@@ -222,19 +218,17 @@ fn zone() -> Table {
         .column(schema::uuid("tenant_id"))
         .column(schema::uuid("org_id"))
         .column(schema::string_len("name", 200))
+        .column(schema::text("areas"))
         .column(at("created_at"))
         .column(at("updated_at"))
         .primary_key(["tenant_id", "id"])
 }
 
-fn zone_area() -> Table {
-    Table::new("shipping_zone_area")
-        .column(schema::uuid("id"))
-        .column(schema::uuid("tenant_id"))
-        .column(schema::uuid("zone_id"))
-        .column(schema::string_len("province_code", 16))
-        .column(schema::string_len("commune_code", 16))
-        .primary_key(["tenant_id", "id"])
+fn account() -> Table {
+    table("shipping_account")
+        .column(schema::uuid("org_id"))
+        .column(schema::uuid("home"))
+        .column(at("created_at"))
 }
 
 fn tariff() -> Table {
@@ -318,12 +312,12 @@ fn parcel() -> Table {
         .column(schema::string_len("currency", 3))
         .column(amount("goods_minor"))
         .column(amount("cash_minor"))
-        .column(schema::integer_null("min_days"))
-        .column(schema::integer_null("max_days"))
+        .column(amount_null("asked_minor"))
         .column(schema::date_null("expected_from"))
         .column(schema::date_null("expected_to"))
         .column(schema::date_null("late_told"))
         .column(schema::string_len_null("note", 1000))
+        .column(schema::string_len_null("cancel_note", 1000))
         .column(at_null("picked_up_at"))
         .column(at_null("delivered_at"))
         .column(amount_null("delivery_minutes"))

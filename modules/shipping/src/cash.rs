@@ -16,12 +16,14 @@ use modules_common::scope;
 use orders::api::CollectedCash;
 use uuid::Uuid;
 
+use crate::api::ParcelStatus as Status;
 use crate::entity::{Cash, Parcel, cash_state};
 use crate::errors::{cash_not_found, is_refusal};
 use crate::events::{CashChanged, CashSnapshot};
-use crate::moves::lock_parcel;
+use crate::moves::{clean_again, lock_parcel};
 use crate::permissions::{SHIPPING_CASH, SHIPPING_READ};
 use crate::service::{ShippingService, UNIT, Who, next_version};
+use crate::steps::status_of;
 use crate::text::{self, AMOUNT_MAX};
 
 const NOTE_MAX: usize = 500;
@@ -82,7 +84,7 @@ async fn save(transaction: &TenantTx, after: &Cash) -> Result<(), Error> {
 }
 
 /// Dòng tiền của kiện, đã khoá (kiện khoá trước nó).
-async fn lock_of(transaction: &TenantTx, parcel: Uuid) -> Result<Option<Cash>, Error> {
+pub(crate) async fn lock_of(transaction: &TenantTx, parcel: Uuid) -> Result<Option<Cash>, Error> {
     let find = transaction.find::<Cash>().filter(Cash::PARCEL_ID.eq(parcel));
     find.for_update().one().await
 }
@@ -178,6 +180,10 @@ impl ShippingService {
         at: Timestamp,
     ) -> Result<(), Error> {
         let known = lock_of(transaction, parcel.id).await?;
+        // "Tới giờ thu được 0 đồng" khi hàng chưa tới nơi là chưa thu, không phải là đã thu xong 0 đồng.
+        if collected == 0 && who.user_id.is_none() && status_of(parcel) != Status::Delivered {
+            return Ok(());
+        }
         // Kiện không phải thu gì mà hãng báo 0 đồng thì không có gì để ghi.
         if known.is_none() && collected == 0 {
             return Ok(());
@@ -187,8 +193,10 @@ impl ShippingService {
         let mut after = Cash { updated_at: next_version(before.updated_at), ..before.clone() };
         let waits = [cash_state::OPEN, cash_state::REFUSED, cash_state::VOID];
         if waits.contains(&before.state.as_str()) {
-            let refused_again =
-                before.state == cash_state::REFUSED && before.collected_minor == Some(collected);
+            // Hãng nhắc lại số đã bị đơn từ chối thì thôi; người ghi lại nó là vừa gỡ xong chỗ vướng ở đơn, nên thử lại.
+            let refused_again = before.state == cash_state::REFUSED
+                && before.collected_minor == Some(collected)
+                && who.user_id.is_none();
             if refused_again {
                 return Ok(());
             }
@@ -198,8 +206,12 @@ impl ShippingService {
             after.collected_at = Some(at);
             after.reported_by = who.user_id;
             after.reported_by_kind = Some(who.kind.clone());
-            after.problem = None;
-            after.odd = collected != before.expected_minor;
+            // Đơn đã từ chối một số khác mà hãng báo: số mới vẫn được thử, nhưng hai số khác nhau thì phải có người hỏi hãng số nào đúng.
+            let other = before.state == cash_state::REFUSED
+                && before.collected_minor != Some(collected)
+                && who.user_id.is_none();
+            after.problem = other.then(|| REPORTED_TWICE.to_owned());
+            after.odd = other || collected != before.expected_minor;
             (after.checked_at, after.checked_by, after.check_note) = (None, None, None);
         } else if before.collected_minor == Some(collected) {
             return Ok(());
@@ -396,6 +408,7 @@ impl ShippingService {
                 ..before.clone()
             };
             save(&transaction, &after).await?;
+            clean_again(&transaction, parcel.id).await?;
             self.cash_event(&transaction, tenant, who, Some(&before), &after).await?;
             transaction.commit().await?;
             Ok(after)

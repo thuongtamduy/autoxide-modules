@@ -18,6 +18,7 @@ use autoxide_notifications::api::{
     Recipient,
 };
 use orders::api::BuyerMessage;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::api::ParcelStatus as Status;
@@ -25,7 +26,7 @@ use crate::entity::{Parcel, kind};
 use crate::errors::is_refusal;
 use crate::permissions::{SHIPPING_CASH, SHIPPING_WRITE};
 use crate::service::ShippingService;
-use crate::steps::status_of;
+use crate::steps::{is_over, status_of};
 
 const BOTH: &[Channel] = &[Channel::InApp, Channel::Email];
 
@@ -107,6 +108,12 @@ const STAFF_LATE: NotificationKind = kind(NotificationTemplate::new(
     "Parcel {parcel} should have reached the buyer by now. The buyer was told; ask the carrier.",
     "Parcel {parcel} is late",
 ));
+const STAFF_UNPACKED: NotificationKind = kind(NotificationTemplate::new(
+    "shipping.order_overdue",
+    "Order {number} is late and not packed",
+    "The buyer of order {number} should have the goods by now, and it has no parcel yet. The buyer was told; pack it, or cancel the order.",
+    "Order {number} is late and not packed",
+));
 const STAFF_CASH: NotificationKind = kind(NotificationTemplate::new(
     "shipping.cash_odd",
     "Cash of parcel {parcel} does not match",
@@ -114,13 +121,26 @@ const STAFF_CASH: NotificationKind = kind(NotificationTemplate::new(
     "Cash of parcel {parcel} does not match",
 ));
 
-const KINDS: [NotificationKind; 9] =
-    [COMING, MISSED, READY, LATE, STAFF_FAILED, STAFF_BACK, STAFF_PROBLEM, STAFF_LATE, STAFF_CASH];
+const KINDS: [NotificationKind; 10] = [
+    COMING,
+    MISSED,
+    READY,
+    LATE,
+    STAFF_FAILED,
+    STAFF_BACK,
+    STAFF_PROBLEM,
+    STAFF_LATE,
+    STAFF_UNPACKED,
+    STAFF_CASH,
+];
 
 const MOVED: &str = "shipping.parcel_moved";
 const PROBLEM: &str = "shipping.parcel_problem";
 const IS_LATE: &str = "shipping.parcel_late";
 const CASH: &str = "shipping.cash_changed";
+const UNPACKED: &str = "shipping.order_overdue";
+/// Trang của một đơn (giao diện của `orders`).
+const ORDERS_PAGE: &str = "/orders";
 
 struct Teller {
     service: Arc<ShippingService>,
@@ -138,7 +158,7 @@ pub(crate) fn start(
         }
     }
     let teller = Arc::new(Teller { service: service.clone(), notifier });
-    for event in [MOVED, PROBLEM, IS_LATE, CASH] {
+    for event in [MOVED, PROBLEM, IS_LATE, CASH, UNPACKED] {
         context.subscribe(Subscription::new(event, teller.clone()))?;
     }
     Ok(())
@@ -148,6 +168,9 @@ pub(crate) fn start(
 impl EventHandler for Teller {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         let tenant = &event.tenant;
+        if event.name == UNPACKED {
+            return self.unpacked(tenant, &event.payload).await;
+        }
         let after = &event.payload["after"];
         let id = |field: &str| after[field].as_str().and_then(|id| Uuid::parse_str(id).ok());
         if event.name == CASH {
@@ -175,9 +198,15 @@ impl EventHandler for Teller {
             return self.tell_staff(tenant, &parcel, STAFF_PROBLEM, staff, page, key).await;
         }
         if event.name == IS_LATE {
+            // Vừa tới nơi trước khi tin kịp đi.
+            if is_over(&parcel) || status_of(&parcel) == Status::Ready {
+                return Ok(());
+            }
             let key =
                 format!("{id}:{}", parcel.late_told.map(|day| day.to_string()).unwrap_or_default());
             self.tell_buyer(tenant, &parcel, LATE, MAIL_LATE, &key).await?;
+            // Kiện này bị huỷ rồi lập kiện khác thì người mua không nghe lại cùng một lời hẹn.
+            self.service.orders.told_late(tenant, parcel.order_id).await?;
             return self.tell_staff(tenant, &parcel, STAFF_LATE, staff, page, key).await;
         }
         // Nhiều tin của hãng tới một lúc thì chỉ báo điều còn đúng: không báo "đang giao" cho hàng đã giao.
@@ -217,11 +246,39 @@ impl Teller {
         mail: MailTemplate,
         key: &str,
     ) -> Result<(), Error> {
+        self.tell_buyer_of(tenant, parcel.order_id, kind, mail, key).await
+    }
+
+    async fn tell_buyer_of(
+        &self,
+        tenant: &TenantContext,
+        order: Uuid,
+        kind: NotificationKind,
+        mail: MailTemplate,
+        key: &str,
+    ) -> Result<(), Error> {
+        let known = self.service.orders.orders(tenant, &[order]).await?;
+        // Đơn đã huỷ thì người mua không còn chờ gì, dù hàng còn đang trên đường về.
+        if known.iter().all(|order| order.status == "cancelled") {
+            return Ok(());
+        }
         let message = BuyerMessage::new(kind, mail, key);
-        match self.service.orders.tell_buyer(tenant, parcel.order_id, message).await {
+        match self.service.orders.tell_buyer(tenant, order, message).await {
             Err(error) if error.code() == "orders.order_not_found" => Ok(()),
             other => other,
         }
+    }
+
+    /// Đơn quá hẹn mà chưa gói: báo người mua và người gói hàng.
+    async fn unpacked(&self, tenant: &TenantContext, payload: &Value) -> Result<(), Error> {
+        let id = |field: &str| payload[field].as_str().and_then(|id| Uuid::parse_str(id).ok());
+        let (Some(order), Some(org)) = (id("order_id"), id("org_id")) else { return Ok(()) };
+        let day = payload["promised_by"].as_str().unwrap_or_default();
+        let key = format!("{order}:{day}");
+        self.tell_buyer_of(tenant, order, LATE, MAIL_LATE, &key).await?;
+        let params = json!({"number": payload["order_number"]});
+        let (page, staff) = (format!("{ORDERS_PAGE}/{order}"), SHIPPING_WRITE.name());
+        self.tell_holders(tenant, org, STAFF_UNPACKED, staff, params, page, key).await
     }
 
     async fn tell_staff(
@@ -233,9 +290,23 @@ impl Teller {
         link: String,
         key: String,
     ) -> Result<(), Error> {
+        let params = json!({"parcel": parcel.number});
+        self.tell_holders(tenant, parcel.org_id, kind, permission, params, link, key).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn tell_holders(
+        &self,
+        tenant: &TenantContext,
+        org: Uuid,
+        kind: NotificationKind,
+        permission: &str,
+        params: Value,
+        link: String,
+        key: String,
+    ) -> Result<(), Error> {
         let Some(notifier) = &self.notifier else { return Ok(()) };
-        let to = Recipient::Holders(HolderGroup::new(permission, parcel.org_id));
-        let params = serde_json::json!({"parcel": parcel.number});
+        let to = Recipient::Holders(HolderGroup::new(permission, org));
         let message = Notification::new(kind.key(), to, params, key).link(link);
         match notifier.notify(tenant.id(), message).await {
             // Server không có module liệt kê được người giữ quyền, hay một nút quá đông: chạy lại cũng vậy.

@@ -26,6 +26,8 @@ autoxide-address.workspace = true
 autoxide-kernel = { workspace = true, features = ["unstable"] }
 modules-common.workspace = true
 modules-money = { path = "../../modules-money" }
+# `join_all`: hỏi phí mọi cách giao cùng lúc.
+futures-util = { workspace = true, features = ["alloc"] }
 hmac.workspace = true
 serde.workspace = true
 serde_json.workspace = true

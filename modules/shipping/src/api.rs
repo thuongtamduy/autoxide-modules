@@ -260,7 +260,7 @@ pub struct BookRequest<'a> {
     pub currency: Currency,
     /// What the goods cost, for the declared value.
     pub goods_minor: i64,
-    /// Cash to collect from the buyer; 0: none.
+    /// Cash to collect from the buyer; 0: none. When the same parcel is asked for again, it is the amount of the first time.
     pub cash_minor: i64,
 }
 
@@ -344,13 +344,15 @@ pub struct CarrierUpdate {
     pub tracking_code: String,
     /// `None`: only the cash is told. [`Waiting`](ParcelStatus::Waiting) and [`Ready`](ParcelStatus::Ready) say nothing and are ignored.
     pub status: Option<ParcelStatus>,
-    /// When it happened, not when it was sent: the day of a delivery decides its tax rates.
+    /// When it happened, not when it was sent: the day of a delivery decides its tax rates. Except for a delivery, an update older than what is known
+    /// goes to the journey and changes nothing.
     pub at: Timestamp,
     /// Why a delivery failed: one of the reasons of `POST /api/v1/shipping/parcels/{id}/status`; anything else becomes `other`.
     pub reason: Option<String>,
     /// Name of a depot or an area, at most 200 characters. Buyers see it, so never a person or a phone number.
     pub place: Option<String>,
-    /// The cash collected from the buyer so far.
+    /// The cash taken from the buyer, all of it: the first amount above 0 becomes a payment of the order, another one later waits for a person. 0 counts
+    /// only once the parcel is delivered.
     pub collected_minor: Option<i64>,
 }
 

@@ -258,6 +258,11 @@ pub(crate) struct Order {
     pub shipped_at: Option<Timestamp>,
     /// Lúc hàng rời cửa hàng theo lời bên vận chuyển, ghi từ khi bắt đầu trừ kho; thành `shipped_at` khi giao xong. Riêng một cột vì `shipped_at` có giá trị nghĩa là đã giao cho vận chuyển.
     pub left_at: Option<Timestamp>,
+    /// Khoảng ngày giao đã hẹn với người mua lúc đặt, giờ Việt Nam. `None`: không hẹn.
+    pub promised_from: Option<Date>,
+    pub promised_by: Option<Date>,
+    /// Đã báo người mua là trễ hẹn.
+    pub late_told_at: Option<Timestamp>,
     /// Lúc người mua nhận hàng; quyết mức thuế. Ghi muộn thì sớm hơn `delivery_recorded_at`.
     pub delivered_at: Option<Timestamp>,
     /// Lúc có người ghi là đã giao: từ đây người mua mới xin trả hàng được, nên hạn trả tính từ đây.

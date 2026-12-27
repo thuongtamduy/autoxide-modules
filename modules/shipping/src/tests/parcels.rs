@@ -32,7 +32,7 @@ async fn di_het_duong() {
         let left = store.say(&parcel, json!({"status": "picked_up"})).await;
         assert_eq!(
             (&left["picked_up_at"], &left["expected_to"]),
-            (&json!("2026-12-21T02:00:00Z"), &json!("2026-12-24"))
+            (&json!("2026-12-21T02:00:00Z"), &json!("2026-12-23"))
         );
         assert_eq!(store.stock_of(&pan).await, (8, 0), "hàng rời kho khi được lấy");
         let seen = store.order_seen(&order).await;
@@ -249,7 +249,7 @@ async fn huy_roi_lap_lai() {
         assert!(seen.to_string().contains("Xe Nhanh") && seen.to_string().contains("xn 01"), "{seen}");
 
         let body = json!({"key": "p", "org_id": root(&store).as_uuid(), "name": "Ada Example", "phone": "0912345678", "lines": [{"variant_id": pan, "quantity": 1}],
-            "address": {"province_code": "01", "commune_code": "00004", "line": "1"}, "shipping_method": store.own, "payment_method": "cod"});
+            "address": {"province_code": "01", "commune_code": "00004", "line": "1"}, "shipping_method": chosen(&store.own), "payment_method": "cod"});
         let pending = ok(&store, "boss", "POST", "/orders", Some(body)).await;
         let ask = Some(json!({"order_id": pending["id"]}));
         refused(&store, "boss", "POST", PARCELS, ask, (409, "shipping.order_not_ready")).await;
@@ -334,12 +334,8 @@ async fn don_chua_tra_tien() {
     TestDatabase::run(async |test| {
         let store = store(test).await;
         let pan = store.goods("CHAO", 100_000, 9).await;
-        let body = json!({"key": "b", "org_id": root(&store).as_uuid(), "name": "Ada Example", "phone": "0912345678", "lines": [{"variant_id": pan, "quantity": 1}],
-            "address": {"province_code": "01", "commune_code": "00004", "line": "1"}, "shipping_method": store.own, "payment_method": "bank_transfer"});
-        let order = ok(&store, "boss", "POST", "/orders", Some(body)).await;
+        let (order, parcel) = store.unpaid_again(&store.own, &pan).await;
         let uri = format!("/orders/{}", id(&order));
-        ok(&store, "boss", "POST", &format!("{uri}/confirm"), None).await;
-        let parcel = store.pack(&order).await;
         assert_eq!(parcel["cash_minor"], 0, "chuyển khoản thì không thu gì khi giao");
         store.cannot_say(&parcel, json!({"status": "delivered"}), (409, "orders.not_paid")).await;
         let seen = store.seen(&parcel).await;

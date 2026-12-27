@@ -37,6 +37,7 @@ pub(crate) const FIELDS: &[ContentField] = &[
         &[
             "CancelParcelRequest.note",
             "CheckCashCollectionRequest.note",
+            "CloseParcelRequest.note",
             "CreateDeliveryTariffRequest.note",
             "CreateParcelRequest.carrier_name",
             "CreateParcelRequest.note",

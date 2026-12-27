@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx};
+use autoxide_kernel::db::{Cond, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::exports::{
     ExportColumn, ExportContext, ExportFilter, ExportHandler, ExportRow, Exporter,
@@ -33,7 +33,7 @@ use crate::service::{ShippingService, UNIT, Who, micros};
 use crate::steps::{Verdict, is_over, judge};
 
 const COLUMNS: [ImportColumn; 8] = [
-    ImportColumn::text("parcel", "Tracking code or number of the parcel, or number of its order.")
+    ImportColumn::text("parcel", "Tracking code, number or id of the parcel, or number of its order.")
         .required()
         .max_length(100),
     ImportColumn::text(
@@ -69,7 +69,7 @@ pub(crate) const PARCEL_UPDATES: Importer = Importer::new(
     &COLUMNS,
 );
 
-const EXPORT_COLUMNS: [ExportColumn; 21] = [
+const EXPORT_COLUMNS: [ExportColumn; 22] = [
     ExportColumn::text("number", "Number of the parcel."),
     ExportColumn::text("order_number", "Number of the order."),
     ExportColumn::new("org_id", ColumnKind::Uuid, "The unit that sells."),
@@ -91,6 +91,7 @@ const EXPORT_COLUMNS: [ExportColumn; 21] = [
     ExportColumn::new("delivered_at", ColumnKind::Timestamp, "When the buyer got them."),
     ExportColumn::text("problem", "Code of what somebody has to look at."),
     ExportColumn::new("settled", ColumnKind::Boolean, "It came back and its order was closed."),
+    ExportColumn::new("id", ColumnKind::Uuid, "Id of the parcel."),
 ];
 
 const STATUSES: [&str; 10] = [
@@ -160,7 +161,10 @@ impl UpdatesImport {
         };
         let read = context.tenant().db().read_latest();
         let number = Parcel::NUMBER.eq(code.trim().to_uppercase());
-        let named = autoxide_kernel::db::Cond::any().with(coded(code)).with(number);
+        let named = match Uuid::parse_str(code.trim()) {
+            Ok(id) => Cond::all().with(Parcel::ID.eq(id)),
+            Err(_) => Cond::any().with(coded(code)).with(number),
+        };
         let find = read.find::<Parcel>().filter(named).order_desc(Parcel::ID).limit(20);
         let mut rows = Vec::new();
         for row in find.all().await? {
@@ -173,11 +177,14 @@ impl UpdatesImport {
                 Err(error) => return Err(error),
             }
         }
-        if rows.len() > 1 {
+        // Hai khách đã gộp có thể có hai đơn cùng số: chỉ đoán giữa các kiện của MỘT đơn.
+        let one_order =
+            rows.iter().all(|row| Some(row.order_id) == rows.first().map(|one| one.order_id));
+        if rows.len() > 1 && one_order {
             rows.retain(|row| row.status != Status::Cancelled.as_str());
         }
         let open = rows.iter().filter(|row| !is_over(row)).count();
-        if rows.len() > 1 && open == 1 {
+        if rows.len() > 1 && one_order && open == 1 {
             rows.retain(|row| !is_over(row));
         }
         match rows.len() {
@@ -186,7 +193,7 @@ impl UpdatesImport {
             _ => Err(Error::validation(vec![FieldError::new(
                 "parcel",
                 "ambiguous",
-                "names several parcels; use the number of the one you mean",
+                "names several parcels; use the id of the one you mean",
             )])),
         }
     }
@@ -213,15 +220,17 @@ impl ImportHandler for UpdatesImport {
         let (tenant, principal) = (context.tenant(), context.principal());
         self.0.may_say(tenant, principal, parcel.id, &step, now).await?;
         // Nói trước điều chắc chắn hỏng. Kiện còn có thể đổi trước khi dòng này được làm theo, và một file có thể có nhiều chặng của một kiện.
-        if is_over(&parcel) && judge(&parcel, step.status(), step.at) == Verdict::No {
+        if is_over(&parcel) && judge(&parcel, step.status(), step.at, step.settles()) == Verdict::No
+        {
             return Err(crate::errors::wrong_status(&parcel));
         }
-        // Cùng kiện, cùng chặng, cùng lúc là cùng một dòng, dù nằm ở file nào. Không nêu lúc nào thì lấy ngày: nhập lại trong ngày vẫn là một.
+        // Cùng kiện, cùng chặng, cùng lúc, cùng lời kể là cùng một dòng, dù nằm ở file nào. File sau nêu thêm số tiền thì là một dòng khác. Không nêu lúc nào thì lấy ngày: nhập lại trong ngày vẫn là một.
         let moment = said.at.map_or_else(
             || crate::service::day_of(now).to_string(),
             |at| micros(at).as_unix_micros().to_string(),
         );
-        let key = sha256(&format!("{}:{}:{moment}:{:?}", parcel.id, step.to, step.restock));
+        let told = (&step.reason, step.collected_minor, step.restock);
+        let key = sha256(&format!("{}:{}:{moment}:{told:?}", parcel.id, step.to));
         Ok(Row { parcel: parcel.id, org: parcel.org_id, key, step })
     }
 
@@ -244,7 +253,21 @@ impl ImportHandler for UpdatesImport {
         }
         for row in rows {
             let find = transaction.find::<Update>().filter(Update::EVENT_KEY.eq(row.key.clone()));
-            if find.filter(Update::SOURCE.eq(IMPORT.to_owned())).exists().await? {
+            let known = find.filter(Update::SOURCE.eq(IMPORT.to_owned())).one().await?;
+            if let Some(known) = known {
+                // Lần trước đơn từ chối: người ta đã sửa nguyên nhân rồi nhập lại, nên làm lại đúng dòng đó. Dòng đã làm xong thì thôi.
+                if known.state == update_state::REFUSED {
+                    let update = transaction.update::<Update>();
+                    let update = update
+                        .set(Update::STATE, update_state::WAITING.to_owned())
+                        .set(Update::PROBLEM, None)
+                        .set(Update::DONE_AT, None)
+                        .set(Update::NOTE, row.step.note.clone())
+                        .set(Update::PLACE, row.step.place.clone())
+                        .set(Update::CREATED_BY, who.user_id)
+                        .set(Update::CREATED_BY_KIND, who.kind.clone());
+                    update.filter(Update::ID.eq(known.id)).exec().await?;
+                }
                 continue;
             }
             let step = row.step;
@@ -343,6 +366,7 @@ impl ExportHandler for ParcelsExport {
                 .with("delivered_at", row.delivered_at)
                 .with("problem", row.problem)
                 .with("settled", row.settled)
+                .with("id", row.id)
         }))
     }
 }

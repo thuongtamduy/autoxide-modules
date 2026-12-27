@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::version_string;
 use crate::entity::{Rate, Service, inspection};
-use crate::errors::order_not_found;
+use crate::errors::unit_not_found;
 use crate::permissions::{SHIPPING_MANAGE, SHIPPING_READ};
 use crate::rates::{Ask, Offer, Quoted};
 use crate::service::ShippingService;
@@ -280,7 +280,8 @@ pub(crate) struct DeliveryRateRequest {
     step_fee_minor: Option<i64>,
     /// Free when the goods cost at least this much after discounts. Omitted: never.
     free_from_minor: Option<i64>,
-    /// Buyers are told they get the goods within `min_days` to `max_days` days. Tell them: the law asks for it before they order.
+    /// Buyers get the goods within `min_days` to `max_days` days from the day they order. Required unless they fetch the goods: the law wants them to
+    /// know before they order.
     #[schema(minimum = 0, maximum = 90)]
     min_days: Option<i32>,
     #[schema(minimum = 0, maximum = 90)]
@@ -373,7 +374,7 @@ pub(crate) struct QuotedDeliveryServiceResponse {
     pub fee_minor: Option<i64>,
     pub min_days: Option<i32>,
     pub max_days: Option<i32>,
-    /// `address_missing`, `not_served`, `too_heavy`, `too_long`, `goods_too_valuable`, `no_fee_table` or `carrier_unavailable`.
+    /// `address_missing`, `not_served`, `too_heavy`, `too_long`, `goods_too_cheap`, `goods_too_valuable`, `no_fee_table` or `carrier_unavailable`.
     pub not_offered: Option<String>,
 }
 
@@ -417,7 +418,7 @@ pub(crate) async fn quoted(
         Some(org) => org,
         None => principal.default_unit(&read, &SHIPPING_READ).await?.as_uuid(),
     };
-    scope::read(principal, &read, &SHIPPING_READ, org, order_not_found).await?;
+    scope::read(principal, &read, &SHIPPING_READ, org, unit_not_found).await?;
     let currency = service.catalog.currency(tenant).await?;
     let goods: Vec<(Uuid, i64)> =
         input.goods.iter().map(|line| (line.variant_id, line.quantity)).collect();
@@ -595,7 +596,7 @@ async fn delete_service(
 /// Turn a way to deliver on or off for a unit.
 ///
 /// Requires `shipping.manage` at that unit, not at the unit of the way to deliver: each shop decides for itself. The nearest unit above that says
-/// something counts for a unit that says nothing.
+/// something counts for a unit that says nothing. At the unit of the way to deliver itself this changes its `active`.
 #[endpoint(
     put,
     path = "/services/{id}/units/{org_id}",
@@ -605,6 +606,7 @@ async fn delete_service(
     responses(
         (status = 204, description = "Done."),
         (status = 404, description = "No such way to deliver at this unit or above it; code `shipping.service_not_found`.", body = Problem),
+        (status = 422, description = "At the unit of the way to deliver itself `active` is required; see `errors`.", body = Problem),
     )
 )]
 async fn switch_service(
@@ -709,6 +711,7 @@ async fn delete_tariff(
     request_body = QuoteDeliveryRequest,
     responses(
         (status = 200, description = "Every way to deliver turned on there.", body = Data<QuoteDeliveryResponse>),
+        (status = 404, description = "There is no such unit; code `shipping.unit_not_found`.", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]

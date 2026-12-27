@@ -204,6 +204,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 | Sản phẩm, bộ sưu tập, bảng giá, giấy tờ ở nút TRÊN | Ở lại. Combo của nhánh có món ở nút trên thì hết mua được tới khi thay món hay gộp về. Giấy của cơ sở cũ không dùng cho khách mới |
 | Khách của nhánh (`customers`): hồ sơ, sổ địa chỉ, ghi chú, nhãn đang mang, dấu vết hồ sơ đã gộp | Đi. Khách ở nút TRÊN ở lại, kể cả người vẫn mua ở nhánh |
 | Đơn của nhánh (`orders`): dòng, tiền, lịch sử, trả hàng, cài đặt và cách giao đặt ở nhánh | Đi theo nút bán, cả lần đặt đang dở. Giỏ ở lại. Cài đặt, cách giao ở nút TRÊN ở lại. Tài khoản người mua không có vai trò ở nhánh thì ở lại (core): đơn của họ mở bằng số và mã |
+| Kiện hàng của nhánh (`shipping`): hành trình, tiền thu hộ, tin của hãng, cách giao, bảng phí, nơi gửi đặt ở nhánh | Đi theo nút bán, cùng đơn của nó. Vùng ở nút TRÊN mà bảng phí của nhánh đang dùng thì chép sang. Cách giao, nơi gửi ở nút trên ở lại. Tài khoản ở hãng (trong bộ nối) ở lại |
 | Nhóm, nhãn khách ở nút TRÊN | Thứ khách của nhánh đang mang được chép sang, từ đó mỗi bên sửa bản của mình. Bảng giá của nhóm ở nút trên thì ở lại: nhóm mua giá chung tới khi gắn bảng giá khác |
 | Menu, vị trí, trang, bài, chuyển hướng, tiền tố địa chỉ ở nút TRÊN | Ở lại, dù website của nhánh đang hiện nhờ |
 | Tên hiển thị của người bình luận, sổ đồng ý của `privacy`, mọi cài đặt | Ở lại |
@@ -214,7 +215,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 
 1. Chạy thử (`--dry-run`), sửa hết xung đột và đọc cảnh báo. `taken`: nhánh khác của cùng khách đã tách vào database đó và hai bên dùng chung một ảnh
    hay tài khoản; chọn database khác.
-2. Gói dịch vụ mặc định của khách mới phải có `content`, `menus`, `engage`, `catalog`, `customers`, `inventory`, `orders`, `moderation`. Thiếu thì dữ liệu vẫn đi đúng nhưng việc đến giờ không chạy.
+2. Gói dịch vụ mặc định của khách mới phải có `content`, `menus`, `engage`, `catalog`, `customers`, `inventory`, `orders`, `shipping`, `moderation`. Thiếu thì dữ liệu vẫn đi đúng nhưng việc đến giờ không chạy.
 3. Ghi lại những thứ ở nút trên mà website của nhánh đang hiện nhờ: menu, vị trí và banner, trang chung, chuyển hướng (dòng "ở lại" trong bảng).
 4. Ghi lại tiền tố địa chỉ website của nhánh đang dùng (`GET /content/addresses?site=…`).
 5. Bài, hồ sơ tác giả, menu lưu từ trước bản này: ảnh chỉ đi theo khi đã GẮN vào bản ghi. Người có `files.manage` đăng lại bài có ảnh của người khác,
@@ -245,6 +246,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 10. `orders`, làm NGAY: đặt lại cách bán ở nút gốc mới (hướng dẫn chuyển khoản, các thời hạn, cách làm tròn thuế) và cách giao, vì đơn chuyển khoản đang chờ mất hướng dẫn mà hạn trả tiền vẫn chạy; gia hạn (`/extend`) các đơn đó.
     Đặt lại trang xem đơn `orders.link.guest_order`. Xem danh sách đơn chờ: đơn đặt trong vài phút trước khi tách không có tin báo. Đơn mà kho giữ hàng cho nó ở lại thì báo thiếu trong vòng 15 phút (`stock=short`): nhập hàng rồi
     giữ lại, hay huỷ và hoàn tiền. Hàng của các đơn đã đi mà nay quay về: nhập kho bằng tay nếu kho đã xuất nó, hay một trong các kho đó, ở lại khách cũ. Ở khách cũ: bấm giao thử hay chờ một tuần thì đơn lấy hàng ở kho vừa đi mới hiện thiếu.
+11. `shipping`: lập lại cách giao và nơi gửi trước đó dùng của nút trên, rồi làm mục "Sau khi tách" ở Module `shipping`. Trước khi tách và trước khi gộp cũng có việc, ghi ở đó.
 
 ### GỘP: trước
 
@@ -2711,13 +2713,15 @@ Do phiên thiết kế `shipping` chốt 26/12/2026 (phần 1). Việc để l�
 
 ### Cách giao và phí
 
-- **Cách giao** thuộc một nút, dùng được ở nút đó và các nút dưới. Nút nào cũng tự bật / tắt được cho mình; nút gần nhất có nói thắng.
+- **Cách giao** thuộc một nút, dùng được ở nút đó và các nút dưới. Nút dưới tự bật / tắt được cho mình; nút gần nhất có nói thắng. Ở chính nút của cách giao thì chỉ có một chỗ nói: `active` của nó.
 - **Nơi bán chưa có cách giao nào ở đây thì bảng phí đơn giản của `orders` (`/orders/shipping-methods`) vẫn dùng.** Lập cách đầu tiên (ở nút đó hay nút trên) là chuyển hẳn sang đây, kể cả khi tắt hết: tắt hết nghĩa là không giao, không phải là quay về bảng cũ.
 - **Vùng** là danh sách tỉnh, xã đang có hiệu lực. **Dòng phí** chọn theo thứ tự: vùng nêu địa chỉ rõ nhất (xã, rồi tỉnh, rồi dòng không nêu vùng) → mốc tiền hàng cao nhất đã đạt → khung cân nặng hẹp nhất vừa. Vùng rõ nhất thắng TRƯỚC: vùng xa có bảng riêng mà hàng quá nặng thì không giao, không rơi về giá chung rẻ hơn.
 - **Cân nặng** là số lớn hơn giữa cân thật và cân quy đổi theo thể tích (`volume_divisor`), cộng từ `catalog`. Hàng chưa có cân nặng tính 0 gam; `POST /shipping/quote` nêu tên các hàng đó.
-- **Bảng phí có ngày hiệu lực**, bảng mới nhất đã bắt đầu thì áp dụng. Bảng đã bắt đầu không sửa, không xoá được: nó là bằng chứng người mua đã trả theo mức nào. Sửa vùng thì áp ngay cho mọi bảng đang dùng nó. Đơn đã đặt giữ phí của nó.
-- **Phí hỏi hãng mỗi lần** (`live_fee`): chờ tối đa 4 giây; hãng im hay lỗi thì cách đó không hiện, cách khác vẫn bán. Chỉ gửi cân nặng, chưa gửi kích thước.
+- **Bảng phí có ngày hiệu lực**, bảng bắt đầu muộn nhất trong các bảng đã bắt đầu thì áp dụng, chỉ tính bảng đúng tiền tệ cửa hàng đang bán. Đổi tiền tệ thì lập bảng mới và xem lại `max_goods_minor`. Dòng phí nào cũng phải nêu số ngày giao, trừ cách người mua tới lấy. Bảng đã bắt đầu không sửa, không xoá được: nó là bằng chứng người mua đã trả theo mức nào. Sửa vùng thì áp ngay cho mọi bảng đang dùng nó. Đơn đã đặt giữ phí của nó.
+- **Phí hỏi hãng mỗi lần** (`live_fee`): mọi cách giao hỏi cùng lúc, chờ tối đa 4 giây; hãng im hay lỗi thì cách đó không hiện, cách khác vẫn bán. Bộ nối bị gỡ thì mọi cách giao của hãng đó thôi bán, vẫn sửa và tắt được. Chỉ gửi cân nặng, chưa gửi kích thước. Hãng không nói số ngày thì người mua không thấy số ngày: bộ nối nên luôn trả.
 - Phí đã gồm thuế, số nguyên; phép nhân theo nấc cân qua `modules-money`. Phí giao chịu thuế theo `shipping_tax_category` của `orders`.
+- **Lời hẹn ngày giao chốt lúc ĐẶT HÀNG**, đếm từ ngày đặt, giữ ở đơn (`promised_from`, `promised_by`). Kiện chép lại; gửi muộn, đổi bảng phí, hãng im đều không dời nó. Đơn không có lời hẹn (nhân viên gõ phí, bảng phí đơn giản) thì hẹn từ ngày lập kiện. Quá hẹn thì người mua và cửa hàng được báo một lần, kể cả khi đơn chưa
+  có kiện nào (`Orders::overdue`). Giới hạn: đơn chuyển khoản trả muộn vẫn đếm từ ngày đặt.
 - **Người mua luôn được xem và đếm hàng trước khi trả tiền** (`inspection`: `look`, hay `try` khi cho thử). Không có lựa chọn cấm xem, vì luật cấm.
 
 ### Kiện và đơn
@@ -2735,17 +2739,22 @@ Do phiên thiết kế `shipping` chốt 26/12/2026 (phần 1). Việc để l�
 | `returned`, `lost` | đã về, mất | khi người nói hàng còn bán lại được không (`restock`): đơn đóng, `undelivered` |
 | `cancelled` | huỷ trước khi đi | |
 
-- **Nhảy cóc về phía trước được, lùi thì không.** Hãng bỏ sót hay báo sai thứ tự là chuyện thường. Tin cũ hơn điều đã biết thì vào hành trình (`moved: false`), không đổi trạng thái. Không ra khỏi `delivered`, `cancelled` hay kiện đã đóng: hàng trả sau khi đã nhận là việc trả hàng của `orders`. Hành trình chỉ ghi thêm, có người ghi, lúc xảy ra và lúc ghi.
+- **Nhảy cóc về phía trước được, lùi thì không.** Hãng bỏ sót hay báo sai thứ tự là chuyện thường. Tin cũ hơn điều đã biết thì vào hành trình (`moved: false`), không đổi trạng thái; trừ "đã giao", và "đã về", "mất" do NGƯỜI đã xem hàng nói. Không ra khỏi `delivered`, `cancelled` hay kiện đã đóng: hàng trả sau khi đã nhận là việc trả hàng của `orders`. Hành trình chỉ ghi thêm, có người ghi, lúc xảy ra và lúc ghi.
 - **Kiện và đơn là hai module nên một bước đi ba nhịp:** ghi ý định vào kiện → gọi `orders` ngoài transaction → ghi kết quả. Máy chủ dừng ở đâu thì job mỗi 15 phút hay người bấm lại làm nốt, không gì xảy ra hai lần. Trong lúc đó lệnh khác nhận `shipping.parcel_busy`.
 - **Nhân viên (và file nhập) bấm mà đơn từ chối thì kiện đứng yên**, lỗi nói đúng lý do của đơn. **Hãng báo mà đơn từ chối thì kiện vẫn ghi sự thật** và mang `problem` cho tới khi có người sửa rồi bấm thử lại, hay lượt đầu ngày tự thử.
 - **Lúc giao:** người gõ ngày xa hơn 7 ngày cần `orders.deliveries.backdate` (module này tự kiểm). Giờ của hãng ở tương lai thì lấy lúc nhận; trước lúc hàng rời cửa hàng thì lấy lúc đó. Đơn đã ghi giao trước rồi thì kiện theo ngày của đơn, vì thuế đã chốt.
-- **`orders` có thêm** cho việc này: lúc hàng rời cửa hàng thật (`Parcel::left_at`, cột `left_at`), nên hãng báo muộn vẫn ghi đúng ngày giao; mã cách giao đã chọn (`shipping_code`); `order_of_buyer`, `collected`, `tell_buyer`; số ngày giao trong lựa chọn lúc đặt.
+- **`orders` có thêm** cho việc này: lúc hàng rời cửa hàng thật (`Parcel::left_at`, cột `left_at`), nên hãng báo muộn vẫn ghi đúng ngày giao; mã cách giao đã chọn (`shipping_code`); lời hẹn ngày giao và dấu đã báo trễ (`overdue`, `told_late`); `order_of_buyer`, `collected`, `tell_buyer`; số ngày giao trong lựa chọn lúc đặt.
+- **Đơn trả trước phải trả đủ rồi mới gói** (`shipping.order_not_paid`), như bước chuẩn bị của `orders`: đặt vận đơn là mất tiền thật.
 - **Đơn huỷ khi hàng còn ở cửa hàng:** kiện và vận đơn huỷ theo. Hãng không chịu huỷ, hay hàng đã đi, thì kiện mang `shipping.order_cancelled` tới khi hàng về.
+- **`problem` do một chỗ quyết** (`problems.rs`). Ba loại: *ở lại tới khi có người hay hàng về giải quyết* (`shipping.order_cancelled`, `shipping.still_at_carrier`), lệnh khác làm được cũng không xoá; *lệnh vừa rồi bị từ chối*, hết khi lệnh đó hay bước sau nó làm được; *hãng đang thu số khác* (`shipping.cash_changed`), tính từ hai cột tiền của
+  kiện chứ không nhớ riêng. Nhiều điều cùng vướng thì hiện điều đứng trước.
+- **Lối ra khi kiện và đơn không còn khớp được** (`POST …/close`, có ghi chú): hãng đã giao cho một đơn đã huỷ, hay vẫn lấy một kiện đã huỷ ở đây. Đóng chỉ là thôi nhắc: không đổi kho, tiền, trạng thái. Hàng về thì ghi `returned` thay vì đóng. Người mua giữ hàng thì người làm sửa kho bằng phiếu điều chỉnh, vì đơn đã huỷ đã nhả hàng.
 - **Thứ tự khoá:** cách giao → vùng; kiện → tiền thu hộ. Không giữ khoá nào khi gọi `orders` hay hãng.
 
 ### Hãng vận chuyển
 
 - **Đặt, huỷ vận đơn không bao giờ làm hai lần:** hợp đồng bắt bộ nối dùng `parcel_id` làm khoá chống trùng ở hãng; hãng im thì trạng thái `to_book` / `to_cancel` ở lại và job hỏi lại. Hãng từ chối (`409` / `422` của bộ nối) thì kiện mang mã của hãng, người sửa rồi đặt lại.
+- **Câu trả lời của hãng tới muộn vẫn được tính.** Hàng đã đi mà lệnh đặt chưa có trả lời: vẫn hỏi tiếp để biết mã, vì tin và tiền của hãng tìm kiện bằng mã đó. Huỷ kiện trong lúc lệnh đặt còn trên đường: mã về thì huỷ lại ở hãng. Đang nhờ huỷ mà hãng báo hàng đã đi: bỏ lệnh huỷ.
 - **Địa chỉ nhận tin** `/api/v1/shipping/webhooks/{hãng}/{mã}`, mỗi khách một địa chỉ mỗi hãng, dẫn xuất từ khoá máy chủ (không lưu, không đoán được). Địa chỉ chỉ để tìm khách; **bộ nối phải kiểm chữ ký** trên đúng các byte nhận được, bằng khoá của khách đó. Mọi cách sai trả lời như nhau.
 - **Tin ghi lại trước rồi mới làm theo** (`shipping_update`): mỗi tin một dòng theo mã tin của hãng + mã vận đơn, nên gửi lại không làm hai lần. Tin về mã chưa ai biết (hãng báo trước cả câu trả lời đặt) chờ ba ngày rồi bị bỏ, có lý do. Giữ 60 ngày.
 - Hãng báo "đã về", "mất": đơn chưa đóng, chờ người xem hàng và nói còn bán lại được không. Hãng báo "đã huỷ", "chờ lấy": không làm gì, vì huỷ kiện là lệnh của cửa hàng.
@@ -2756,7 +2765,8 @@ Do phiên thiết kế `shipping` chốt 26/12/2026 (phần 1). Việc để l�
 
 - **Chỉ ghi nhận, không giữ tiền, không số dư.** Mỗi kiện nhiều nhất một khoản (`shipping_cash`). Số đã thu (hãng báo, file nhập, người bấm) thành khoản tiền mặt của đơn qua `Orders::collected`, khoá `shipping:<ID khoản>`, nên báo lại, chạy lại không ghi hai lần.
 - **Lần báo đầu tiên thắng.** Báo lại số khác: không ghi đè, đánh dấu `odd`. Thu khác số phải thu, hay đơn từ chối (nhân viên đã ghi tay chính tiền đó, số vượt quá số còn nợ): cũng `odd`, có thông báo, và người đối soát đóng lại bằng ghi chú. Đóng không đổi con số nào.
-- Số phải thu theo số đơn còn nợ tới khi hàng đi. Hãng đang thu hộ số cũ thì kiện mang `shipping.cash_changed`.
+- **Hai con số ở kiện:** `cash_minor` theo số đơn còn nợ tới khi giao; `carrier_cash_minor` là số hãng đã được nhờ thu, ghi TRƯỚC khi gọi hãng và giữ nguyên ở mọi lần hỏi lại. Khác nhau thì kiện mang `shipping.cash_changed`: huỷ rồi lập kiện mới, hay sửa ở trang của hãng rồi ghi số mới vào `carrier_cash_minor`.
+- **Tiền hãng báo không bao giờ mất im lặng:** báo trên kiện đã đóng, đã huỷ, hay ở tin tới muộn vẫn thành khoản của đơn, hoặc khoản lệch chờ người. 0 đồng chỉ có nghĩa khi đã giao. Khoản bị đơn từ chối: gỡ chỗ vướng ở đơn rồi ghi lại đúng số đó thì nó vào đơn.
 
 ### Quyền
 
@@ -2766,7 +2776,7 @@ Theo nút BÁN của đơn: `shipping.read` (không có dữ liệu người mua
 ### Người mua
 
 - Tra hành trình bằng tài khoản (`GET /shipping/me/orders/{id}`), hay số đơn + mã (`POST /shipping/guest/view`): ai được xem do `orders` quyết (`order_of_buyer`), mọi cách sai trả lời giống nhau, đếm theo địa chỉ mạng. Không có ghi chú, `problem`, ai ghi.
-- `GET /shipping/public/services`: trang chính sách giao hàng luật đòi (ai giao, vùng, số ngày, phí, được kiểm hàng thế nào).
+- `GET /shipping/public/services`: trang chính sách giao hàng luật đòi (ai giao, vùng gồm tỉnh xã nào, số ngày, phí và cách quy đổi cân nặng, giới hạn, được kiểm hàng thế nào). Cửa hàng còn dùng bảng phí đơn giản của `orders` thì trang này rỗng: lập cách giao ở đây, hay tự viết trang chính sách ở `content`.
 
 ### Dữ liệu cá nhân
 
@@ -2776,8 +2786,8 @@ ID nhân viên: xuất cho họ, bỏ khi tài khoản bị xoá. Ghi chú có t
 
 - **MCP:** mọi endpoint của nhân viên trừ nhãn (tên, địa chỉ người mua không đi vào hội thoại của agent). Phần của người mua, của hãng không có tool.
 - **AI:** không trường nào được quét: ghi chú chỉ nhân viên đọc, chữ về cách giao do người quản lý viết.
-- **Thông báo:** người mua: đang giao, giao hụt, sẵn sàng tới lấy, tới muộn hơn đã hẹn. "Đã đưa cho vận chuyển" và "đã giao" thì `orders` đã báo, ở đây không báo lần nữa. Cửa hàng: giao hụt, hàng về, kiện vướng, trễ hẹn, tiền lệch.
-- **Nhập / xuất:** nhập trạng thái hàng loạt (`shipping.parcel_updates`); dòng hợp lệ được ghi lại rồi làm theo ngay sau đó, dòng đơn từ chối nằm ở `GET /shipping/updates?state=refused`. Xuất kiện có lọc (`shipping.parcels`), không có dữ liệu người mua. Bảng phí, vùng: không có file, đổi vài lần một năm, qua API và MCP.
+- **Thông báo:** người mua: đang giao, giao hụt, sẵn sàng tới lấy, tới muộn hơn đã hẹn. "Đã đưa cho vận chuyển" và "đã giao" thì `orders` đã báo, ở đây không báo lần nữa. Cửa hàng: giao hụt, hàng về, kiện vướng, trễ hẹn (kể cả đơn chưa gói), tiền lệch. Đơn đã huỷ thì người mua không nhận tin nào nữa.
+- **Nhập / xuất:** nhập trạng thái hàng loạt (`shipping.parcel_updates`); dòng hợp lệ được ghi lại rồi làm theo ngay sau đó, dòng đơn từ chối nằm ở `GET /shipping/updates?state=refused`, sửa nguyên nhân rồi nhập lại đúng file đó là được làm lại. Dòng đã làm xong nhập lại thì không làm gì; dòng nêu thêm số tiền là dòng khác. Xuất kiện có lọc (`shipping.parcels`), không có dữ liệu người mua. Bảng phí, vùng: không có file, đổi vài lần một năm, qua API và MCP.
 - **Tìm kiếm chung:** mã vận đơn hay số đơn gõ đủ. **Số liệu:** chờ gửi, giao hụt, hàng về chờ xem, đang vướng; `GET /shipping/stats`: theo trạng thái, tỉ lệ không giao được, thời gian giao trung bình (không tính người mua tới lấy).
 
 ### Tách, gộp khách, việc người vận hành
@@ -2785,9 +2795,12 @@ ID nhân viên: xuất cho họ, bỏ khi tài khoản bị xoá. Ghi chú có t
 - Kiện đi theo nút bán cùng dòng hàng, hành trình, tiền, tin. Bước đang dở với đơn, tiền chưa vào đơn, tin chưa làm theo đều đi cùng, và khách mới làm nốt ngay sau lượt tách / gộp.
 - **Vận đơn gắn với tài khoản của khách đã đặt nó** (`booked_in`). Sau khi tách, hãng vẫn gửi tin về kiện cũ tới địa chỉ cũ, và tin tới đúng kiện ở khách mới. Chỉ tài khoản đã đặt nói được về kiện đó, nên hai khách không nói được gì về kiện của nhau dù trùng mã.
 - **Huỷ, đặt lại, lấy nhãn của kiện đặt bằng tài khoản khách khác thì không gọi hãng** (`shipping.booked_elsewhere`): người làm ở trang của hãng rồi ghi kết quả.
-- **Người vận hành, trước khi tách / gộp:** in nhãn các kiện đang chờ; xử lý hết kiện `booking` `to_book`, `to_cancel`. Trong lúc chuyển, hãng nhận `503` và gửi lại.
+- **Người vận hành, trước khi tách / gộp:** in nhãn các kiện đang chờ; xử lý hết kiện `booking` `to_book`, `to_cancel`. Trong lúc chuyển, hãng nhận `503` và gửi lại. Đơn chưa gói mà người mua chọn cách giao ở nút trên: gói trước khi tách, hoặc sau đó chọn cách khác lúc gói (`shipping.service_gone`).
 - **Sau khi tách:** khách mới khai tài khoản ở hãng trong bộ nối, dán địa chỉ nhận tin MỚI (`GET /shipping/carriers`) vào trang của hãng cho tài khoản mới; giữ tài khoản cũ và địa chỉ cũ tới khi giao hết kiện cũ. Khai nơi gửi hàng nếu trước đó dùng của nút trên.
-- **Sau khi gộp:** địa chỉ của khách bị gộp vẫn mở, nhưng chữ ký nay kiểm bằng tài khoản của khách NHẬN. Đổi khoá ký ở hãng cho khớp, hay đổi địa chỉ ở hãng sang của khách nhận; chưa đổi thì tin bị từ chối và người bấm trạng thái bằng tay.
+- **Sau khi gộp:** khách nhận nắm luôn tài khoản của khách bị gộp (`shipping_account`): địa chỉ cũ vẫn mở, và chữ ký nay kiểm bằng khoá của khách NHẬN, không bao giờ bằng khoá của khách khác từng tách ra từ khách bị gộp. Đổi khoá ký ở hãng cho khớp, hay đổi địa chỉ ở hãng sang của khách nhận; chưa đổi thì tin bị từ chối và
+  người bấm trạng thái bằng tay. Vùng hai bên cùng có thì giữ bản của khách nhận: xem lại phí. Khách bị gộp còn dùng bảng phí đơn giản của `orders` mà gốc khách nhận có cách giao ở đây thì chuyển sang cách giao đó: xem lại giá trước khi gộp.
+- **Khách ghi trong địa chỉ đang tạm nghỉ, bảo trì hay đang được dời:** hãng nhận `503` và gửi lại. Tách ra rồi gộp về thì kiện `elsewhere` huỷ và đặt lại được như cũ.
+- **Giới hạn:** ở kiện `elsewhere`, mã gõ tay được hiểu là mã của tài khoản cũ. Muốn gửi bằng tài khoản mới: huỷ kiện (`cancelled_at_carrier`) rồi lập kiện khác.
 - **Cài lần đầu:** `AUTOXIDE_HTTP_PUBLIC_URL` để có địa chỉ nhận tin; nơi gửi (`PUT /shipping/senders/{org_id}`); cân nặng của hàng ở `catalog`; cách giao rồi bảng phí. Đổi khoá máy chủ: địa chỉ nhận tin đổi, địa chỉ cũ còn dùng được trong hạn xoay khoá.
 - Trang phải có: `/shipping/parcels/{id}`, `/shipping/collections/{id}` cho nhân viên (thông báo mở tới). Màn `shipping.parcels`. Trang đơn của người mua hiện hành trình; trang chính sách giao hàng ở website.
 
@@ -2797,10 +2810,10 @@ ID nhân viên: xuất cho họ, bỏ khi tài khoản bị xoá. Ghi chú có t
 
 | Văn bản, điều (hiệu lực) | Nội dung | Ở module |
 | --- | --- | --- |
-| Luật TMĐT 122/2025/QH15 Điều 11 khoản 3, Điều 12 khoản 1–3 (01/7/2026) [G]; Luật 19/2023/QH15 Điều 21 khoản 1, Điều 37 khoản 1 (01/7/2024) [G] | Trước khi đặt phải hiện cách giao, thời hạn, chi phí | Lựa chọn lúc đặt có tên, phí, số ngày; phí nằm trong tổng phải gửi lại |
+| Luật TMĐT 122/2025/QH15 Điều 11 khoản 3, Điều 12 khoản 1–3 (01/7/2026) [G]; Luật 19/2023/QH15 Điều 21 khoản 1, Điều 37 khoản 1 (01/7/2024) [G] | Trước khi đặt phải hiện cách giao, thời hạn, chi phí | Lựa chọn lúc đặt có tên, phí, số ngày (bắt buộc ở bảng phí); phí nằm trong tổng phải gửi lại |
 | NĐ 248/2026/NĐ-CP Điều 13; Điều 8 khoản 1, Điều 9 khoản 2 (01/7/2026) [G] | Chính sách giao hàng công khai: cách giao, ai giao, thời hạn, giới hạn vùng, kiểm hàng | `GET /shipping/public/services` |
 | Luật 19/2023/QH15 Điều 10 khoản 1 điểm i [G] | Cấm ngăn người tiêu dùng kiểm hàng | `inspection` không có lựa chọn cấm |
-| Bộ luật Dân sự 91/2015/QH13 Điều 353, 354, 434 [G] | Giao chậm phải báo ngay | Lượt đầu ngày báo người mua khi quá hẹn, một lần mỗi ngày hẹn |
+| Bộ luật Dân sự 91/2015/QH13 Điều 353, 354, 434 [G] | Giao chậm phải báo ngay | Lượt đầu ngày báo người mua khi quá ngày đã hẹn lúc đặt, dù hàng đã gói hay chưa |
 | Bộ luật Dân sự Điều 441 khoản 1 [G] | Rủi ro thuộc bên bán tới lúc người mua nhận | Mất, hỏng trên đường: đơn đóng `undelivered`, tiền đã trả phải hoàn |
 | Luật 48/2024/QH15 Điều 7 khoản 2; NĐ 254/2026/NĐ-CP Điều 9 khoản 1 (01/7/2026) [G] | Phí thu thêm thuộc giá tính thuế; hoá đơn lúc giao | Phí đã gồm thuế; ngày giao thật chốt thuế |
 | NĐ 52/2024/NĐ-CP Điều 3 khoản 17, Điều 8 khoản 7, Điều 22 [G] | Thu hộ là dịch vụ trung gian phải có phép | Chỉ ghi nhận số hãng báo (suy luận: phần mềm ghi sổ không phải là thu hộ) |

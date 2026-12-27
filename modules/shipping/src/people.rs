@@ -33,6 +33,11 @@ impl PersonalData for People {
         let tariffs = find.order_asc(Tariff::ID).select((Tariff::ID, Tariff::CREATED_AT));
         let find = read.find::<Cash>().filter(Cash::CHECKED_BY.eq(Some(user_id)));
         let checks = find.order_asc(Cash::ID).select((Cash::PARCEL_NUMBER, Cash::CHECKED_AT));
+        let find = read.find::<Cash>().filter(Cash::REPORTED_BY.eq(Some(user_id)));
+        let reports = find.order_asc(Cash::ID).select((Cash::PARCEL_NUMBER, Cash::COLLECTED_AT));
+        let find = read.find::<Update>().filter(Update::CREATED_BY.eq(Some(user_id)));
+        let imports = find.order_asc(Update::ID);
+        let imports = imports.select((Update::PARCEL_ID, Update::STATUS, Update::CREATED_AT));
         Ok(json!({
             "parcels_created": parcels.all().await?.into_iter()
                 .map(|(number, at)| json!({"number": number, "created_at": at}))
@@ -42,6 +47,12 @@ impl PersonalData for People {
                 .collect::<Vec<_>>(),
             "fee_tables_created": tariffs.all().await?.into_iter()
                 .map(|(id, at)| json!({"id": id, "created_at": at}))
+                .collect::<Vec<_>>(),
+            "cash_recorded": reports.all().await?.into_iter()
+                .map(|(number, at)| json!({"parcel": number, "collected_at": at}))
+                .collect::<Vec<_>>(),
+            "rows_imported": imports.all().await?.into_iter()
+                .map(|(parcel, status, at)| json!({"parcel_id": parcel, "status": status, "imported_at": at}))
                 .collect::<Vec<_>>(),
             "cash_checked": checks.all().await?.into_iter()
                 .map(|(number, at)| json!({"parcel": number, "checked_at": at}))
@@ -94,7 +105,10 @@ pub(crate) async fn forget_due(tenant: &TenantContext) -> Result<(), Error> {
         let ids = &ids;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
-            let update = transaction.update::<Parcel>().set(Parcel::NOTE, None);
+            let update = transaction
+                .update::<Parcel>()
+                .set(Parcel::NOTE, None)
+                .set(Parcel::CANCEL_NOTE, None);
             let update = update.set(Parcel::CLEANED_AT, Some(now));
             update.filter(Parcel::ID.is_in(ids.iter().copied())).exec().await?;
             let update = transaction.update::<History>().set(History::NOTE, None);

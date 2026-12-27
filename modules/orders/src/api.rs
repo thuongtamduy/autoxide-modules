@@ -136,6 +136,18 @@ pub trait Orders: Send + Sync {
         message: BuyerMessage<'_>,
     ) -> Result<(), Error>;
 
+    /// Orders of the tenant the shop accepted whose goods are still in the shop although the buyer was told to have them by a day before `today`
+    /// ([`OrderInfo::promised`]), and nobody told the buyer yet: at most [`MAX_IDS`], after the id `after`, by id.
+    async fn overdue(
+        &self,
+        tenant: &TenantContext,
+        today: Date,
+        after: Option<Uuid>,
+    ) -> Result<Vec<OrderInfo>, Error>;
+
+    /// Notes that the buyer of an order was told it is late, so that it is not told again. Again: nothing happens.
+    async fn told_late(&self, tenant: &TenantContext, order_id: Uuid) -> Result<(), Error>;
+
     /// Adds a payment gateway. Only while the server starts; an error when its [`name`](Payments::name) is taken or not a name.
     fn plug_payments(&self, gateway: Arc<dyn Payments>) -> Result<(), Error>;
 
@@ -527,6 +539,10 @@ pub struct OrderInfo {
     /// The buyer fetches the goods.
     pub pickup: bool,
     pub placed_at: Timestamp,
+    /// The buyer was told, before they ordered, to get the goods between these days (in Vietnam); `None`: nothing was said.
+    pub promised: Option<(Date, Date)>,
+    /// The buyer was told that it is late ([`Orders::told_late`]).
+    pub late_told: bool,
     /// When the goods left the shop.
     pub shipped_at: Option<Timestamp>,
     /// When the buyer got the goods, not when somebody recorded it.

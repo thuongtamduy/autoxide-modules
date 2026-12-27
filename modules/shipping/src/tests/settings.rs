@@ -38,7 +38,8 @@ async fn dau_vao_sai() {
             (json!([{"fee_minor": 1, "min_days": 3, "max_days": 2}]), vec!["rates.0.max_days:days"]),
             (json!([{"fee_minor": 1, "min_days": 3}]), vec!["rates.0.max_days:days"]),
             (json!([{"fee_minor": 1}, {"fee_minor": 2}]), vec!["rates.1.zone_id:duplicate"]),
-            (json!([{"fee_minor": 1, "zone_id": Uuid::now_v7()}]), vec!["rates.0.zone_id:not_found"]),
+            (json!([{"fee_minor": 1}]), vec!["rates.0.max_days:required"]),
+            (json!([{"fee_minor": 1, "min_days": 1, "max_days": 2, "zone_id": Uuid::now_v7()}]), vec!["rates.0.zone_id:not_found"]),
         ] {
             let body = Some(json!({"rates": rates}));
             let answer = refused(&store, "boss", "POST", &uri, body, (422, "validation_failed")).await;
