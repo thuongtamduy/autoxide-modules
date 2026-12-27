@@ -129,9 +129,21 @@ impl Purse {
         for currency in currencies {
             self.settle_currency(&currency);
         }
-        for one in &mut self.held {
+        for at in 0..self.held.len() {
+            let one = &mut self.held[at];
             if one.points > 0 && self.closed.contains(&one.slot.era) {
-                self.lost.forfeited -= std::mem::take(&mut one.points);
+                let gone = std::mem::take(&mut one.points);
+                self.lost.forfeited -= gone;
+                let (money, currency) =
+                    (worth(gone, one.slot.value_minor), one.slot.currency.clone());
+                // Điểm mất ở đây trả nợ lẻ trước: ai rời thì không còn khoản nào chờ đòi nhỏ hơn thứ vừa mất.
+                let rests = self.held.iter_mut();
+                let mut rests = rests.filter(|one| {
+                    one.points == 0 && one.credit_minor < 0 && one.slot.currency == currency
+                });
+                if let Some(rest) = rests.next() {
+                    rest.credit_minor = small((i128::from(rest.credit_minor) + money).min(0));
+                }
             }
         }
         self.tidy();
@@ -438,6 +450,17 @@ mod tests {
         let events =
             vec![moves(0, ADA, far(1, 100), -250), close, moves(2, ADA, far(1, 10_000), 1)];
         assert_eq!(balance(events), -150);
+    }
+
+    /// Rời thì điểm mất, nhưng điểm mất đó trả nợ lẻ trước.
+    #[test]
+    fn roi_thi_het_no_le() {
+        let close = |points: i64| {
+            let have = moves(0, ADA, far(1, 1_000), points);
+            let gone = event(3, ADA, What::Close(Uuid::from_u128(1)));
+            replay(vec![have, moves(1, ADA, far(1, 100), -4), gone], day(2026, 8, 25))
+        };
+        assert_eq!((close(5).held, close(5).lost.forfeited), (vec![], -5));
     }
 
     /// Bên có điểm còn nhớ 890 đ nợ lẻ, bên kia nợ 2 điểm cùng ngăn: gộp là 2.890 đ, nợ nào vào hồ sơ nào trước cũng vậy.

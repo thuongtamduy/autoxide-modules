@@ -153,8 +153,8 @@ impl PromotionService {
             if !price.tax_included {
                 continue;
             }
-            let usual = usual.get(id).copied().filter(|_| price.price_list_id.is_some());
-            let before = price.regular_minor.max(usual);
+            // Kể cả khi giá đang trả là đợt giảm chung, rẻ hơn giá hạng.
+            let before = price.regular_minor.max(usual.get(id).copied());
             let before = before.map(|before| times(currency, before, *quantity));
             let line = Line {
                 variant_id: *id,
