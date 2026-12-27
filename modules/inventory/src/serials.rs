@@ -17,11 +17,15 @@ use autoxide_kernel::time::Timestamp;
 use modules_common::scope;
 use uuid::Uuid;
 
-use crate::book::{Book, Missing, Paper, Slot, Taken, Who, is_expired, today};
-use crate::entity::{Reservation, Serial, SerialMove, Warehouse, hold_status, serial_state};
+use crate::book::{Book, Missing, Paper, Slot, Taken, Who};
+use crate::counts::lot_required;
+use crate::entity::{
+    Reservation, ReservationLine, Serial, SerialMove, Warehouse, hold_status, serial_state,
+};
 use crate::errors::{hold_not_found, refuse, serial_not_found, variant_not_found};
 use crate::events::SerialsChanged;
-use crate::leaving::at_own_lot;
+use crate::hold_parts::shrink;
+use crate::leaving::{Shift, follow_pieces, promised_before, spoken_for};
 use crate::movements::{LINES_MAX, LotInput, outgoing};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ, INVENTORY_WRITE};
 use crate::service::{InventoryService, UNIT, house_for, share_houses};
@@ -88,7 +92,7 @@ fn already_known(code: &str) -> Error {
 fn picked_elsewhere(code: &str) -> Error {
     Error::conflict(
         "inventory.serial_in_other_lot",
-        "The serial number `{code}` was picked for this order, but fewer goods leave its lot than were picked there, or its lot cannot be sold. Pick again exactly the pieces that leave now.",
+        "The serial number `{code}` cannot leave with this order now: fewer goods leave than were picked, the lots held for it still have enough, or its lot has none free or cannot be sold. Pick again exactly the pieces that leave now.",
     )
     .with_param("code", code)
 }
@@ -320,6 +324,20 @@ pub(crate) async fn unpick(
     update.filter(Serial::ID.is_in(serials)).exec().await.map(drop)
 }
 
+/// Ghi các phần giữ đã dời lô vào dòng của lần giữ.
+async fn shift(transaction: &TenantTx, shifts: Vec<Shift>) -> Result<(), Error> {
+    let mut left: BTreeMap<Uuid, i64> = BTreeMap::new();
+    for Shift { line, lot_id, quantity } in shifts {
+        let left = left.entry(line.id).or_insert(line.quantity);
+        *left -= quantity;
+        shrink(transaction, line.id, *left).await?;
+        // Số thứ tự của dòng gốc: đơn này vẫn tới trước như cũ.
+        let moved = ReservationLine { id: Uuid::now_v7(), lot_id, quantity, ..line };
+        transaction.insert(moved).exec().await?;
+    }
+    Ok(())
+}
+
 /// Hàng của lần giữ `hold_id` vừa đi: các chiếc `serials` đã chọn cho nó đi cùng. `gone`: bao nhiêu cái đã đi ở mỗi lô.
 pub(crate) async fn go_with_hold(
     transaction: &TenantTx,
@@ -450,7 +468,10 @@ impl InventoryService {
             Book::open(transaction, tenant, &self.outbox, who, houses, &variants, missing).await?;
         let named = outgoing(&book, slot, lot)?;
         let empty = || book.lot_by_code(slot, "").map(|lot| lot.id);
-        let lot_id = named.or_else(empty).ok_or_else(|| variant_not_found(variant_id))?;
+        let lot_id = named.or_else(empty).ok_or_else(|| match book.has_lots(slot) {
+            true => Error::validation(vec![lot_required("lot")]),
+            false => variant_not_found(variant_id),
+        })?;
         arrive(transaction, tenant, &mut book, slot, lot_id, codes, None).await?;
         let left = book.lot(slot, lot_id).map_or(0, |lot| lot.on_hand - lot.serials);
         if left < 0 {
@@ -560,7 +581,7 @@ impl InventoryService {
                 .with_param("status", &row.status));
             }
             let stocks = held.iter().map(|line| line.stock_id);
-            let book = Book::open_rows(&transaction, tenant, &self.outbox, who, stocks).await?;
+            let mut book = Book::open_rows(&transaction, tenant, &self.outbox, who, stocks).await?;
             let before = picked(&transaction, id).await?;
             let own = before.iter().filter(|serial| serial.warehouse_id == warehouse_id);
             unpick(&transaction, own.map(|serial| serial.id)).await?;
@@ -570,17 +591,7 @@ impl InventoryService {
                 let find = find.filter(Serial::VARIANT_ID.eq(*variant_id));
                 let found = find.filter(Serial::CODE.is_in(codes.iter().cloned())).all().await?;
                 let slot = Slot { variant_id: *variant_id, warehouse_id };
-                // Đơn giữ bao nhiêu ở mỗi lô; phần đặt trước, và phần mà lô đã giữ nay hết hạn hay không còn đủ, thì lấy ở lô nào còn hàng cũng được.
-                let own = held.iter().filter(|line| line.variant_id == *variant_id).cloned();
-                let own: Vec<_> = own.collect();
-                let mut by_lot: BTreeMap<Uuid, i64> = BTreeMap::new();
-                let mut anywhere = 0;
-                for (line, part) in own.iter().zip(at_own_lot(&book, &own)) {
-                    *by_lot.entry(line.lot_id).or_default() += part;
-                    anywhere += line.quantity - part;
-                }
-                let day = today(Timestamp::now());
-                let mut spare: BTreeMap<Uuid, i64> = BTreeMap::new();
+                let mut pieces: BTreeMap<Uuid, i64> = BTreeMap::new();
                 let mut ids = Vec::new();
                 for code in codes {
                     let serial = found.iter().find(|serial| serial.code == *code);
@@ -589,28 +600,27 @@ impl InventoryService {
                             && serial.hold_id.is_none_or(|hold| hold == id)
                     };
                     let serial = serial.filter(free).ok_or_else(|| not_here(code))?;
-                    match by_lot.get_mut(&serial.lot_id) {
-                        Some(left) if *left > 0 => *left -= 1,
-                        _ => {
-                            let lot = book.lot(slot, serial.lot_id);
-                            let lot = lot.filter(|lot| !is_expired(lot.expires_on, day));
-                            let left = spare
-                                .entry(serial.lot_id)
-                                .or_insert(lot.map_or(0, |lot| lot.on_hand - lot.reserved));
-                            if anywhere == 0 || *left <= 0 {
-                                return Err(picked_elsewhere(code));
-                            }
-                            (anywhere, *left) = (anywhere - 1, *left - 1);
-                        }
-                    }
+                    *pieces.entry(serial.lot_id).or_default() += 1;
                     ids.push(serial.id);
                 }
+                let own = held.iter().filter(|line| line.variant_id == *variant_id).cloned();
+                let own: Vec<_> = own.collect();
+                let others = spoken_for(&transaction, id, &own).await?;
+                let earlier = promised_before(&transaction, &book, &own).await?;
+                let shifts =
+                    follow_pieces(&mut book, &row, slot, &own, &others, &earlier, &pieces)?;
+                let shifts = shifts.map_err(|lot_id| {
+                    let named = found.iter().find(|serial| serial.lot_id == lot_id);
+                    picked_elsewhere(named.map_or("", |serial| &serial.code))
+                })?;
+                shift(&transaction, shifts).await?;
                 let update = transaction.update::<Serial>().set(Serial::HOLD_ID, Some(id));
                 let update = update.set(Serial::UPDATED_AT, Timestamp::now());
                 update.filter(Serial::ID.is_in(ids)).exec().await?;
                 self.serials_event(&transaction, tenant, who, &house, *variant_id, "picked", codes)
                     .await?;
             }
+            book.close().await?;
             transaction.commit().await?;
             Ok(wanted.values().map(|codes| count(codes.len())).sum())
         };

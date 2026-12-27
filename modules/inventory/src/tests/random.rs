@@ -3,7 +3,7 @@
 
 use super::races::together;
 use super::*;
-use crate::entity::Reservation;
+use crate::entity::{Count, Reservation};
 
 struct Rng(u64);
 
@@ -61,7 +61,67 @@ async fn step(app: &TestApp, world: &World, rng: &mut Rng, tag: &str) -> (String
         let find = read.find::<Reservation>().filter(Reservation::STATUS.eq(status.to_owned()));
         find.all().await.unwrap()
     };
-    let (name, method, uri, body) = match rng.below(24) {
+    let (name, method, uri, body) = match rng.below(34) {
+        24..=26 => {
+            let counts = {
+                let read = tenant.db().read_latest();
+                read.find::<Count>()
+                    .filter(Count::STATUS.eq("open".to_owned()))
+                    .all()
+                    .await
+                    .unwrap()
+            };
+            match (rng.one(&counts), rng.below(4)) {
+                (None, _) | (_, 0) => {
+                    ("mo kiem", "POST", "/counts".to_owned(), json!({"warehouse_id": house}))
+                }
+                (Some(row), 1) => (
+                    "chot kiem",
+                    "POST",
+                    format!("/counts/{}/post", row.id),
+                    json!({"take_held": rng.below(2) == 0}),
+                ),
+                (Some(row), _) => {
+                    let mut line = json!({"variant_id": variant, "counted": rng.below(9)});
+                    if lotted {
+                        line["lot"] = json!({"code": lot.0, "expires_on": lot.1});
+                    }
+                    ("dem", "PUT", format!("/counts/{}/lines", row.id), json!({"lines": [line]}))
+                }
+            }
+        }
+        27 | 28 => {
+            let codes: Vec<String> =
+                (0..1 + rng.below(2)).map(|n| format!("T{}{n}", rng.below(30))).collect();
+            let mut body = json!({"warehouse_id": house, "variant_id": variant, "serials": codes});
+            if lotted {
+                body["lot"] = json!({"code": lot.0});
+            }
+            ("ghi so", "POST", "/serials".to_owned(), body)
+        }
+        29 => {
+            let codes = here(app, rng, &house, &variant, 2).await;
+            (
+                "go so",
+                "POST",
+                "/serials/remove".to_owned(),
+                json!({"warehouse_id": house, "variant_id": variant, "serials": codes}),
+            )
+        }
+        30 => {
+            let (method, uri) = ("PUT", format!("/warehouses/{house}/stock/{variant}/settings"));
+            (
+                "dat nguong",
+                method,
+                uri,
+                json!({"min_days_left": rng.below(20), "low_threshold": rng.below(5), "allow_backorder": rng.below(3) == 0}),
+            )
+        }
+        31..=33 => {
+            let held = holds("held").await;
+            let Some(row) = rng.one(&held) else { return ("-".to_owned(), 0, Value::Null) };
+            ("giao", "POST", format!("/holds/{}/commit", row.id), Value::Null)
+        }
         20..=23 => {
             let (papers, lines) = {
                 let read = tenant.db().read_latest();
@@ -310,7 +370,7 @@ async fn world(app: &TestApp) -> World {
 }
 
 /// Các việc phải có ít nhất một lần làm được trong lượt chạy lần lượt: không thì lượt chạy không thử gì.
-const WORKS: [&str; 17] = [
+const WORKS: [&str; 22] = [
     "nhap",
     "xuat",
     "dieu chinh",
@@ -328,6 +388,11 @@ const WORKS: [&str; 17] = [
     "gia",
     "dat mua",
     "ve hang",
+    "dem",
+    "chot kiem",
+    "ghi so",
+    "go so",
+    "dat nguong",
 ];
 
 #[tokio::test]
@@ -337,7 +402,7 @@ async fn ngau_nhien_lan_luot() {
         let world = world(&app).await;
         let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
         let mut done: BTreeMap<String, usize> = BTreeMap::new();
-        for n in 0..900 {
+        for n in 0..1_200 {
             let (what, status, answer) = step(&app, &world, &mut rng, &n.to_string()).await;
             assert!(status < 500, "{n} {status} {what} {answer}");
             if status > 0 && status < 300 {
@@ -349,6 +414,87 @@ async fn ngau_nhien_lan_luot() {
                 conserve(&app).await;
             }
         }
+        // Dọn hết: phiếu nào cũng huỷ hay đóng được, lần giữ nào cũng nhả được, rồi hàng nào cũng đưa về 0 được.
+        let (papers, held) = {
+            let tenant = app.default_tenant();
+            let read = tenant.db().read_latest();
+            let papers = read.find::<Transfer>().all().await.unwrap();
+            let held = read
+                .find::<Reservation>()
+                .filter(Reservation::STATUS.eq("held".to_owned()))
+                .all()
+                .await
+                .unwrap();
+            (papers, held)
+        };
+        for row in held {
+            ok(&app, "ada", "POST", &format!("/holds/{}/release", row.id), None).await;
+        }
+        for row in papers {
+            let own = format!("/transfers/{}", row.id);
+            if row.status == "in_transit" {
+                ok(&app, "ada", "POST", &format!("{own}/cancel"), None).await;
+            }
+            let now = ok(&app, "ada", "GET", &own, None).await;
+            if now["discrepancy"] == true {
+                ok(
+                    &app,
+                    "ada",
+                    "POST",
+                    &format!("{own}/settle"),
+                    Some(json!({"deduct_extra": false})),
+                )
+                .await;
+            }
+        }
+        let lots = {
+            let tenant = app.default_tenant();
+            let read = tenant.db().read_latest();
+            read.find::<Lot>().filter(Lot::ON_HAND.gt(0)).all().await.unwrap()
+        };
+        for lot in lots {
+            let codes: Vec<String> = {
+                let tenant = app.default_tenant();
+                let read = tenant.db().read_latest();
+                let rows = read
+                    .find::<Serial>()
+                    .filter(Serial::LOT_ID.eq(lot.id))
+                    .filter(Serial::STATE.eq("in_stock".to_owned()))
+                    .all()
+                    .await
+                    .unwrap();
+                rows.into_iter().map(|row| row.code).collect()
+            };
+            let mut line =
+                json!({"variant_id": lot.variant_id, "quantity": -lot.on_hand, "serials": codes});
+            if !lot.code.is_empty() {
+                line["lot"] = json!({"code": lot.code});
+            }
+            ok(
+                &app,
+                "ada",
+                "POST",
+                "/adjustments",
+                Some(json!({"warehouse_id": lot.warehouse_id, "reason": "loss", "lines": [line]})),
+            )
+            .await;
+        }
+        conserve(&app).await;
+        let left: Vec<Lot> = {
+            let tenant = app.default_tenant();
+            let read = tenant.db().read_latest();
+            read.find::<Lot>().all().await.unwrap()
+        };
+        assert!(
+            left.iter().all(|lot| (
+                lot.on_hand,
+                lot.reserved,
+                lot.costed,
+                lot.cost_minor,
+                lot.serials
+            ) == (0, 0, 0, 0, 0)),
+            "{left:#?}"
+        );
         let never: Vec<_> = WORKS.iter().filter(|work| !done.contains_key(**work)).collect();
         assert!(never.is_empty(), "chưa lần nào làm được: {never:?}; {done:?}");
     })

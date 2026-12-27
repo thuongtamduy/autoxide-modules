@@ -328,3 +328,44 @@ async fn tru_bu_hang_ghi_du_so() {
     .await
     .unwrap();
 }
+
+/// Cùng một lô, kho gửi có ngày sản xuất, kho đến không ghi: hàng tới nơi phải nhận được.
+#[tokio::test]
+async fn nhan_lo_khac_ngay_san_xuat() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (a, b) = (warehouse(&app, "K1", json!({})).await, warehouse(&app, "K2", json!({})).await);
+        let milk = milk(&app, "SUA").await;
+        let mut body = lot_receipt(&a, &milk, 5, "L", "2098-01-01");
+        body["lines"][0]["lot"]["manufactured_on"] = json!("2027-01-01");
+        post(&app, body).await;
+        post(&app, lot_receipt(&b, &milk, 1, "L", "2098-01-01")).await;
+        let sent = json!({"from_warehouse_id": a, "to_warehouse_id": b, "lines": [{"variant_id": milk, "quantity": 2}]});
+        let paper = id(&ok(&app, "ada", "POST", "/transfers", Some(sent)).await);
+        let (status, answer) = call(&app, "ada", "POST", &format!("/inventory/transfers/{paper}/receive"), "*", Some(json!({}))).await;
+        audit(&app).await;
+        assert!(status.is_success(), "{answer}");
+    })
+    .await
+    .unwrap();
+}
+
+/// Bấm nhận một chuyến không có gì, rồi huỷ: chưa nhận gì thì phiếu là đã huỷ.
+#[tokio::test]
+async fn nhan_chuyen_rong_roi_huy() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (a, b) = (warehouse(&app, "K1", json!({})).await, warehouse(&app, "K2", json!({})).await);
+        let pan = goods(&app, "CHAO").await;
+        post(&app, receipt(&a, &pan, 5)).await;
+        let sent = json!({"from_warehouse_id": a, "to_warehouse_id": b, "lines": [{"variant_id": pan, "quantity": 2}]});
+        let paper = ok(&app, "ada", "POST", "/transfers", Some(sent)).await;
+        let line = paper["lines"][0]["id"].clone();
+        part_came(&app, "ada", &id(&paper), json!({"lines": [{"line_id": line, "received": 0}]})).await;
+        let paper = ok(&app, "ada", "POST", &format!("/transfers/{}/cancel", id(&paper)), None).await;
+        audit(&app).await;
+        assert_eq!(paper["status"], "cancelled", "{paper}");
+    })
+    .await
+    .unwrap();
+}

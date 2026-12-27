@@ -238,3 +238,26 @@ async fn lo_ngan_han_vo_mot_cai() {
     .await
     .unwrap();
 }
+
+/// Giữ 3 ở lô A và 3 ở lô B; cả lô A vỡ. Giao trước 3 cái: 3 cái lô B đang nằm đó, giữ cho chính đơn này.
+#[tokio::test]
+async fn giao_phan_khi_lo_dau_da_mat() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let house = warehouse(&app, "K1", json!({})).await;
+        let milk = milk(&app, "SUA").await;
+        post(&app, lot_receipt(&house, &milk, 3, "A", "2098-01-01")).await;
+        post(&app, lot_receipt(&house, &milk, 3, "B", "2099-01-01")).await;
+        hold(&app, "orders:1", &[of(&milk, 6)]).await;
+        let mut broken = receipt(&house, &milk, 3);
+        broken["lines"][0]["lot"] = json!({"code": "A"});
+        (broken["kind"], broken["reason"], broken["take_held"]) =
+            (json!("issue"), json!("damage"), json!(true));
+        post(&app, broken).await;
+        let gone = part(&app, "p1", &[of(&milk, 3)]).await.map(drop);
+        audit(&app).await;
+        assert_eq!(gone, Ok(()));
+    })
+    .await
+    .unwrap();
+}

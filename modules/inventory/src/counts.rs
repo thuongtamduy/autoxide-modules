@@ -119,7 +119,7 @@ impl Counted<'_> {
     }
 }
 
-fn lot_required(field: &str) -> FieldError {
+pub(crate) fn lot_required(field: &str) -> FieldError {
     FieldError::new(field, "required", "must name the lot: this variant is tracked by lot")
 }
 

@@ -1,17 +1,17 @@
-//! Hàng của một lần giữ rời kho: lô nào, chiếc nào. Dùng cho cả giao đủ (`holds.rs`) và giao từng phần (`hold_parts.rs`).
+//! Hàng của một lần giữ rời kho: lô nào, chiếc nào. Dùng cho cả giao đủ (`holds.rs`), giao từng phần (`hold_parts.rs`) và lúc người lấy hàng chọn chiếc (`serials.rs`).
 //!
-//! Lấy ở đúng lô đã giữ khi lô còn hạn và còn hàng; phần lô đó không đủ (hết hạn, vỡ, mất) và phần đặt trước thì lấy ở lô khác. Chiếc người lấy hàng đã chọn (`pick_serials`)
-//! luôn quyết định lô: họ đang cầm nó trên tay.
+//! Lấy ở đúng lô đã giữ khi lô còn hạn và còn hàng; phần lô đó không đủ (hết hạn, vỡ, mất) và phần đặt trước thì lấy ở lô khác. Người lấy hàng cầm trên tay một chiếc của lô
+//! khác thì phần giữ của đơn CHUYỂN sang lô đó ngay lúc chọn ([`follow_pieces`]): không đơn nào tới sau giành được nó, và lúc giao thì chiếc nào cũng nằm trong lô đang giữ.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use autoxide_kernel::db::{Queries as _, TenantTx, sum};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::time::{Date, Timestamp};
+use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
 use crate::book::{Book, Cost, Delta, Slot, is_expired, today};
-use crate::entity::{Reservation, ReservationLine, Serial, hold_status, kind};
+use crate::entity::{Lot, Reservation, ReservationLine, Serial, hold_status, kind, serial_state};
 use crate::holds::{hold_paper, slot_of};
 use crate::movements::reason;
 use crate::worth::Worth;
@@ -35,50 +35,57 @@ pub(crate) fn chosen(serials: &[Serial]) -> Chosen {
     chosen
 }
 
-/// Mỗi dòng giữ còn lấy được bao nhiêu ở ĐÚNG lô của nó. Phần đặt trước là 0.
-pub(crate) fn at_own_lot(book: &Book<'_>, lines: &[ReservationLine]) -> Vec<i64> {
+/// Số chiếc ở mỗi lô của `lines` đã được chọn cho lần giữ KHÁC: chúng còn trên kệ, nhưng không phải để lần giữ `id` lấy.
+pub(crate) async fn spoken_for(
+    transaction: &TenantTx,
+    id: Uuid,
+    lines: &[ReservationLine],
+) -> Result<HashMap<Uuid, i64>, Error> {
+    let find = transaction.find::<Serial>();
+    let find = find.filter(Serial::LOT_ID.is_in(lines.iter().map(|line| line.lot_id)));
+    let find = find.filter(Serial::STATE.eq(serial_state::IN_STOCK.to_owned()));
+    let find = find.filter(Serial::HOLD_ID.is_not_null());
+    let mut others = HashMap::new();
+    for (lot_id, hold_id) in find.select((Serial::LOT_ID, Serial::HOLD_ID)).all().await? {
+        if hold_id != Some(id) {
+            *others.entry(lot_id).or_default() += 1;
+        }
+    }
+    Ok(others)
+}
+
+/// Mỗi dòng giữ còn lấy được bao nhiêu ở ĐÚNG lô của nó. Phần đặt trước là 0. `others`: [`spoken_for`].
+pub(crate) fn at_own_lot(
+    book: &Book<'_>,
+    lines: &[ReservationLine],
+    others: &HashMap<Uuid, i64>,
+) -> Vec<i64> {
     let today = today(Timestamp::now());
     let mut left: HashMap<Uuid, i64> = HashMap::new();
     let parts = lines.iter().map(|line| {
-        let there = left.entry(line.lot_id).or_insert_with(|| there(book, line, today));
-        let part = line.quantity.min(*there).max(0);
-        *there -= part;
+        let left = left.entry(line.lot_id).or_insert_with(|| {
+            let lot = book.lot(slot_of(line), line.lot_id);
+            let lot = lot.filter(|lot| !lot.promise && !is_expired(lot.expires_on, today));
+            let there = lot.map_or(0, |lot| lot.on_hand);
+            (there - others.get(&line.lot_id).copied().unwrap_or(0)).max(0)
+        });
+        let part = line.quantity.min(*left);
+        *left -= part;
         part
     });
     parts.collect()
 }
 
-fn there(book: &Book<'_>, line: &ReservationLine, today: Date) -> i64 {
-    let lot = book.lot(slot_of(line), line.lot_id);
-    lot.filter(|lot| !lot.promise && !is_expired(lot.expires_on, today))
-        .map_or(0, |lot| lot.on_hand)
-}
-
-/// Các chiếc đã chọn mà lô của chúng không nằm trong phần giữ được ở `own`: chúng thay cho phần thiếu.
-fn beyond(lines: &[ReservationLine], own: &[i64], chosen: &Chosen) -> Chosen {
-    let mut left = chosen.clone();
-    for (line, part) in lines.iter().zip(own) {
-        if let Some(count) = left.get_mut(&(slot_of(line), line.lot_id)) {
-            *count = (*count - part).max(0);
-        }
-    }
-    left.retain(|_, count| *count > 0);
-    left
-}
-
-fn in_slot(chosen: &Chosen, slot: Slot) -> i64 {
-    chosen.iter().filter(|((own, _), _)| *own == slot).map(|(_, count)| count).sum()
-}
-
-/// Lấy `quantity` cái ở những dòng nào của `lines` (một biến thể): các chiếc đã chọn trước, rồi hàng có thật trước hàng đặt trước, theo thứ tự đã giữ. Trả số cái của
-/// từng dòng và số cái không đủ.
+/// Lấy `quantity` cái ở những dòng nào của `lines` (một biến thể): các chiếc đã chọn trước, rồi hàng còn ở đúng lô đang giữ, rồi phần phải lấy ở lô khác, sau cùng là
+/// phần đặt trước; trong mỗi hạng thì theo thứ tự đã giữ. Trả số cái của từng dòng và số cái không đủ.
 pub(crate) fn share(
     book: &Book<'_>,
     lines: &[ReservationLine],
+    others: &HashMap<Uuid, i64>,
     chosen: &Chosen,
     quantity: i64,
 ) -> (Vec<i64>, i64) {
-    let own = at_own_lot(book, lines);
+    let own = at_own_lot(book, lines, others);
     let mut parts = vec![0; lines.len()];
     let mut left = quantity;
     let mut picked = chosen.clone();
@@ -88,23 +95,84 @@ pub(crate) fn share(
             (parts[at], left, *count) = (part, left - part, *count - part);
         }
     }
-    let mut others: BTreeMap<Slot, i64> = BTreeMap::new();
-    for ((slot, _), count) in beyond(lines, &own, chosen) {
-        *others.entry(slot).or_default() += count;
-    }
-    for (at, line) in lines.iter().enumerate() {
-        if let Some(count) = others.get_mut(&slot_of(line)) {
-            let part = (line.quantity - own[at]).min(*count).min(left);
-            (parts[at], left, *count) = (parts[at] + part, left - part, *count - part);
-        }
-    }
     let mut order: Vec<usize> = (0..lines.len()).collect();
     order.sort_by_key(|at| (is_promise(book, &lines[*at]), lines[*at].sequence, lines[*at].id));
-    for at in order {
-        let part = (lines[at].quantity - parts[at]).min(left);
-        (parts[at], left) = (parts[at] + part, left - part);
+    let whole: Vec<i64> = lines.iter().map(|line| line.quantity).collect();
+    for most in [&own, &whole] {
+        for at in &order {
+            let part = (most[*at] - parts[*at]).min(left).max(0);
+            (parts[*at], left) = (parts[*at] + part, left - part);
+        }
     }
     (parts, left)
+}
+
+/// Phần giữ của một dòng dời sang lô khác.
+pub(crate) struct Shift {
+    pub line: ReservationLine,
+    pub lot_id: Uuid,
+    pub quantity: i64,
+}
+
+/// Người lấy hàng cầm `pieces` cái ở mỗi lô của `slot`. Chỗ nào nhiều hơn phần lần giữ `row` có ở lô đó thì dời phần giữ từ lô không còn đáp ứng được (hay từ phần đặt
+/// trước) sang; trả các phần đã dời, bên gọi ghi vào các dòng. `Err`: lô không dời sang được, vì các lô đang giữ vẫn đủ, hay nó không bán được, không còn trống, hay đã hứa cho
+/// đơn đặt trước tới sớm hơn.
+pub(crate) fn follow_pieces(
+    book: &mut Book<'_>,
+    row: &Reservation,
+    slot: Slot,
+    lines: &[ReservationLine],
+    others: &HashMap<Uuid, i64>,
+    earlier: &HashMap<Uuid, i64>,
+    pieces: &BTreeMap<Uuid, i64>,
+) -> Result<Result<Vec<Shift>, Uuid>, Error> {
+    let own = at_own_lot(book, lines, others);
+    let mut here: BTreeMap<Uuid, i64> = BTreeMap::new();
+    let mut loose: Vec<(&ReservationLine, i64)> = Vec::new();
+    for (line, part) in lines.iter().zip(own) {
+        *here.entry(line.lot_id).or_default() += part;
+        loose.push((line, line.quantity - part));
+    }
+    loose.sort_by_key(|(line, _)| (is_promise(book, line), line.sequence, line.id));
+    let today = today(Timestamp::now());
+    let (from, to) = (
+        hold_paper(kind::RELEASE, reason::LOT_REPLACED, row),
+        hold_paper(kind::HOLD, reason::LOT_REPLACED, row),
+    );
+    let mut shifts = Vec::new();
+    for (lot_id, count) in pieces {
+        let mut short = count - here.get(lot_id).copied().unwrap_or(0);
+        for (line, left) in &mut loose {
+            let part = short.min(*left);
+            if part <= 0 {
+                continue;
+            }
+            let promise = is_promise(book, line);
+            // Đơn đã giữ thật thì được hứa từ trước rồi: lô còn quá ít ngày cho đơn mới vẫn được.
+            let sellable = |lot: &&Lot| {
+                let until = if promise { lot.sell_until } else { lot.expires_on };
+                !lot.promise && !is_expired(until, today)
+            };
+            let lot = book.lot(slot, *lot_id).filter(sellable);
+            if lot.map_or(0, |lot| lot.on_hand - lot.reserved) < part {
+                return Ok(Err(*lot_id));
+            }
+            if promise {
+                let queue = earlier.get(&line.id).copied().unwrap_or(0) + book.owed(slot);
+                if book.pick(slot, part.saturating_add(queue)).1 > 0 {
+                    return Ok(Err(*lot_id));
+                }
+            }
+            book.apply(slot, line.lot_id, Delta::reserved(-part), &from, Cost::Unknown)?;
+            book.apply(slot, *lot_id, Delta::reserved(part), &to, Cost::Unknown)?;
+            shifts.push(Shift { line: (*line).clone(), lot_id: *lot_id, quantity: part });
+            (*left, short) = (*left - part, short - part);
+        }
+        if short > 0 {
+            return Ok(Err(*lot_id));
+        }
+    }
+    Ok(Ok(shifts))
 }
 
 /// Số đã đặt trước ở cùng chỗ TRƯỚC mỗi dòng đặt trước của `lines` mà còn chờ, theo ID dòng, không kể các dòng của chính lần giữ này. Thứ tự là số thứ tự sổ lúc giữ,
@@ -142,31 +210,12 @@ pub(crate) fn take_out(
     book: &mut Book<'_>,
     row: &Reservation,
     lines: &[ReservationLine],
+    others: &HashMap<Uuid, i64>,
     earlier: &HashMap<Uuid, i64>,
-    chosen: &Chosen,
 ) -> Result<Gone, Error> {
     let sale = hold_paper(kind::SALE, reason::ORDER, row);
     let swap = hold_paper(kind::RELEASE, reason::LOT_REPLACED, row);
-    let mut own = at_own_lot(book, lines);
-    let mut others = beyond(lines, &own, chosen);
-    // Lô đã giữ có hàng lại sau khi người ta chọn chiếc ở lô khác: chiếc đã chọn thắng, phần giữ chưa ai chọn chiếc nào thì nhường.
-    for slot in lines.iter().map(slot_of).collect::<BTreeSet<_>>() {
-        let short: i64 = lines
-            .iter()
-            .zip(&own)
-            .filter(|(line, _)| slot_of(line) == slot)
-            .map(|(line, part)| line.quantity - part)
-            .sum();
-        let mut over = in_slot(&others, slot) - short;
-        let mut kept = chosen.clone();
-        for (at, line) in lines.iter().enumerate().filter(|(_, line)| slot_of(line) == slot) {
-            let count = kept.entry((slot, line.lot_id)).or_default();
-            let named = own[at].min(*count);
-            *count -= named;
-            let part = (own[at] - named).min(over).max(0);
-            (own[at], over) = (own[at] - part, over - part);
-        }
-    }
+    let own = at_own_lot(book, lines, others);
     let mut gone = Gone::new();
     let mut add = |slot: Slot, lot_id: Uuid, quantity: i64, worth: Worth| {
         let own = gone.entry((slot, lot_id)).or_insert((0, Worth::UNKNOWN));
@@ -196,7 +245,6 @@ pub(crate) fn take_out(
         }
     }
     homeless.sort_by_key(|part| (part.promise, part.sequence));
-    let today = today(Timestamp::now());
     for part in homeless {
         let (slot, quantity) = (part.slot, part.quantity);
         let missing = |left: i64| {
@@ -216,19 +264,7 @@ pub(crate) fn take_out(
         if left > 0 {
             return Err(missing(left.min(quantity)));
         }
-        let mut wanted = quantity;
-        for ((_, lot_id), count) in others.iter_mut().filter(|((own, _), _)| *own == slot) {
-            let free = book.lot(slot, *lot_id).filter(|lot| !is_expired(lot.expires_on, today));
-            let free = free.map_or(0, |lot| lot.on_hand - lot.reserved);
-            let some = (*count).min(free).min(wanted);
-            if some > 0 {
-                let worth =
-                    book.apply(slot, *lot_id, Delta::on_hand(-some), &sale, Cost::Unknown)?;
-                add(slot, *lot_id, some, worth)?;
-                (*count, wanted) = (*count - some, wanted - some);
-            }
-        }
-        let (parts, left) = find(book, wanted);
+        let (parts, left) = find(book, quantity);
         if left > 0 {
             return Err(missing(left));
         }

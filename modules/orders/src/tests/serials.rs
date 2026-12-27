@@ -74,3 +74,100 @@ async fn lo_het_han_thi_chon_chiec_lo_khac() {
     .await
     .unwrap();
 }
+
+async fn hold_of(store: &Store, order: &Value) -> Uuid {
+    let now = row(store, order).await;
+    let key = format!("{}:{}", now.id, now.hold_attempt);
+    let inventory = store.api::<dyn Inventory>().unwrap();
+    inventory
+        .find_hold(&store.default_tenant(), HoldKey::new("orders", &key))
+        .await
+        .unwrap()
+        .unwrap()
+        .id
+}
+
+async fn milk_of(store: &Store) -> String {
+    let body = json!({"kind": "physical", "tax_category": "vat.standard_reducible",
+        "translations": [{"locale": "vi", "name": "Sữa", "unit": "hộp"}],
+        "variants": [{"sku": "SUA", "price": {"amount_minor": 108_000}, "track_lots": true, "track_expiry": true}]});
+    let made = ok(store, "boss", "POST", "/catalog/products", Some(body)).await;
+    ok(store, "boss", "POST", &format!("/catalog/products/{}/put-on-sale", id(&made)), None).await;
+    id(&made["variants"][0])
+}
+
+async fn comes(store: &Store, milk: &str, lot: &str, day: &str, codes: &[&str]) {
+    let body = json!({"warehouse_id": store.house, "kind": "receipt", "reason": "purchase", "lines": [
+        {"variant_id": milk, "quantity": codes.len(), "lot": {"code": lot, "expires_on": day}, "serials": codes}]});
+    ok(store, "boss", "POST", "/inventory/movements", Some(body)).await;
+}
+
+/// Hai đơn giữ A1, A2; A2 vỡ; đơn 1 đã chọn A1 và chờ giao. Đơn 2 lấy B1 đang nằm trong kho.
+#[tokio::test]
+async fn hai_don_mot_chiec_con_lai() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let milk = milk_of(&store).await;
+        comes(&store, &milk, "A", "2098-01-01", &["A1", "A2"]).await;
+        comes(&store, &milk, "B", "2099-01-01", &["B1", "B2"]).await;
+        let (one, _) = store.guest_buys(&[(&milk, 1)], json!({})).await;
+        let (two, _) = store.guest_buys(&[(&milk, 1)], json!({})).await;
+        store.step(&one, "confirm").await;
+        store.step(&two, "confirm").await;
+        let out = json!({"warehouse_id": store.house, "kind": "issue", "reason": "damage", "lines": [
+            {"variant_id": milk, "quantity": 1, "lot": {"code": "A"}, "serials": ["A2"]}]});
+        ok(&store, "boss", "POST", "/inventory/movements", Some(out)).await;
+        let picked = |code: &str| Some(json!({"warehouse_id": store.house, "lines": [{"variant_id": milk, "serials": [code]}]}));
+        let uri = |hold: Uuid| format!("/inventory/holds/{hold}/serials");
+        ok(&store, "boss", "PUT", &uri(hold_of(&store, &one).await), picked("A1")).await;
+        let (status, chosen) = call(&store, "boss", "PUT", &uri(hold_of(&store, &two).await), picked("B1")).await;
+        let (shipped, answer) = call(&store, "boss", "POST", &format!("/orders/{}/ship", id(&two)), Some(json!({}))).await;
+        assert!(status.is_success() && shipped.is_success(), "chọn B1: {chosen}\ngiao: {answer}");
+    })
+    .await
+    .unwrap();
+}
+
+/// Bấm giao, chọn chiếc, huỷ, giao cùng lúc nhiều vòng: đơn dừng ở một chỗ có nghĩa, kho khớp với đơn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn giao_chon_huy_cung_luc() {
+    TestDatabase::run(async |test| {
+        let store = Arc::new(store(test).await);
+        let phone = store.goods("MAY", 108_000, 40).await;
+        let codes: Vec<String> = (0..40).map(|n| format!("S{n}")).collect();
+        let body = json!({"warehouse_id": store.house, "variant_id": phone, "serials": codes});
+        ok(&store, "boss", "POST", "/inventory/serials", Some(body)).await;
+        for round in 0..8 {
+            let (order, _) = store.guest_buys(&[(&phone, 1)], json!({})).await;
+            store.step(&order, "confirm").await;
+            let own = hold_of(&store, &order).await;
+            let ship = (format!("/orders/{}/ship", id(&order)), "POST", json!({}));
+            let pick = (format!("/inventory/holds/{own}/serials"), "PUT",
+                json!({"warehouse_id": store.house, "lines": [{"variant_id": phone, "serials": [format!("S{round}")]}]}));
+            let cancel = (format!("/orders/{}/cancel", id(&order)), "POST", json!({"reason": "buyer_asked"}));
+            let mut works = vec![ship.clone(), pick, ship.clone(), ship];
+            if round % 2 == 0 { works.push(cancel) }
+            let tasks: Vec<_> = works.into_iter().map(|(uri, method, body)| {
+                let store = store.clone();
+                tokio::spawn(async move { let (status, answer) = call(&store, "boss", method, &uri, Some(body)).await; (uri, status.as_u16(), answer) })
+            }).collect();
+            for task in tasks {
+                let (uri, status, answer) = task.await.unwrap();
+                assert!(status < 500, "{uri} {status} {answer}");
+            }
+            drain(&store).await;
+            let now = row(&store, &order).await;
+            if now.status != "shipped" && now.status != "cancelled" {
+                // Vẫn phải giao được.
+                let uri = format!("/inventory/holds/{}/serials", hold_of(&store, &order).await);
+                let body = json!({"warehouse_id": store.house, "lines": [{"variant_id": phone, "serials": [format!("S{round}")]}]});
+                ok(&store, "boss", "PUT", &uri, Some(body)).await;
+                store.step(&order, "ship").await;
+                assert_eq!(row(&store, &order).await.stock, "committed");
+            }
+        }
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}

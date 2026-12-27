@@ -15,7 +15,7 @@ use crate::entity::{Request, Reservation, ReservationLine, Warehouse, hold_statu
 use crate::goods;
 use crate::holds::{add_up, asked, closed, hold_paper, holding_houses, set_aside, slot_of};
 use crate::keys::{Key, checked};
-use crate::leaving::{chosen, is_promise, share};
+use crate::leaving::{chosen, is_promise, share, spoken_for};
 use crate::movements::reason;
 use crate::serials::{picked, unpick};
 use crate::service::{InventoryService, share_houses};
@@ -121,7 +121,7 @@ async fn spread_parts(transaction: &TenantTx, row: &Reservation) -> Result<(), E
 }
 
 /// Giảm số của một dòng đang giữ còn `left`; 0 thì bỏ dòng.
-async fn shrink(transaction: &TenantTx, id: Uuid, left: i64) -> Result<(), Error> {
+pub(crate) async fn shrink(transaction: &TenantTx, id: Uuid, left: i64) -> Result<(), Error> {
     let own = ReservationLine::ID.eq(id);
     if left == 0 {
         return transaction.delete::<ReservationLine>().filter(own).exec().await.map(drop);
@@ -164,7 +164,8 @@ impl InventoryService {
             for (variant_id, quantity) in wanted {
                 let own = held.iter().filter(|line| line.variant_id == *variant_id).cloned();
                 let own: Vec<ReservationLine> = own.collect();
-                let (parts, left) = share(&book, &own, &picked, *quantity);
+                let others = spoken_for(&transaction, row.id, &own).await?;
+                let (parts, left) = share(&book, &own, &others, &picked, *quantity);
                 if left > 0 {
                     return Err(part_too_large(*variant_id, left));
                 }

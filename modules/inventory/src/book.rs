@@ -300,6 +300,11 @@ impl<'a> Book<'a> {
         self.shelves.get(&slot)?.lots.iter().find(|lot| lot.id == lot_id)
     }
 
+    /// Kho có lô nào của biến thể không, kể cả lô đã hết.
+    pub(crate) fn has_lots(&self, slot: Slot) -> bool {
+        self.shelves.get(&slot).is_some_and(|shelf| shelf.lots.iter().any(|lot| !lot.promise))
+    }
+
     /// Lô mang mã `code`, nếu đã có. Chỗ của hàng đặt trước không phải là lô.
     pub(crate) fn lot_by_code(&self, slot: Slot, code: &str) -> Option<&Lot> {
         self.shelves.get(&slot)?.lots.iter().find(|lot| !lot.promise && lot.code == code)
@@ -327,6 +332,14 @@ impl<'a> Book<'a> {
             return Ok(lot.id);
         }
         self.new_lot(slot, facts, false)
+    }
+
+    /// Lô của hàng ĐÃ có lô ở kho khác (chuyển tới, hoàn về): hàng đang đứng trước cửa thì phải nhận được, nên hai kho ghi khác ngày sản xuất thì giữ ngày của kho
+    /// này. Hạn dùng khác nhau thì vẫn là lỗi: nó quyết định ngày thôi bán.
+    pub(crate) fn lot_again(&mut self, slot: Slot, facts: LotFacts) -> Result<Uuid, Error> {
+        let known = self.lot_by_code(slot, &facts.code).is_some();
+        let manufactured_on = facts.manufactured_on.filter(|_| !known);
+        self.lot_for(slot, &LotFacts { manufactured_on, ..facts })
     }
 
     /// Chỗ ghi hàng đặt trước của dòng tồn.

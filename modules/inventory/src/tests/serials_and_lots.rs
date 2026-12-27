@@ -25,9 +25,13 @@ async fn pick(
     (status.as_u16(), answer["code"].as_str().unwrap_or_default().to_owned())
 }
 
-async fn commit(app: &TestApp) -> Result<(), String> {
-    let gone = orders(app).commit(&app.default_tenant(), Actor::system(), named("orders:1")).await;
+async fn commit_of(app: &TestApp, key: &str) -> Result<(), String> {
+    let gone = orders(app).commit(&app.default_tenant(), Actor::system(), named(key)).await;
     gone.map(drop).map_err(|error| error.code().to_owned())
+}
+
+async fn commit(app: &TestApp) -> Result<(), String> {
+    commit_of(app, "orders:1").await
 }
 
 async fn part(app: &TestApp, key: &str, lines: &[Quantity]) -> Result<(), String> {
@@ -222,6 +226,137 @@ async fn hoan_kho_khac_va_ghi_so_cung_luc() {
             assert!(back.0 < 500 && again.0 < 500, "{back:?} {again:?}");
         }
         audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Hàng của lô `lot` vỡ, kể cả phần đang giữ cho đơn.
+fn broken(house: &str, variant: &str, quantity: i64, lot: &str, codes: &[&str]) -> Value {
+    json!({"warehouse_id": house, "kind": "issue", "reason": "damage", "take_held": true,
+        "lines": [{"variant_id": variant, "quantity": quantity, "lot": {"code": lot}, "serials": codes}]})
+}
+
+fn at(text: &str) -> Timestamp {
+    Timestamp::parse_rfc3339(text).unwrap()
+}
+
+/// Lô A có A1, A2 (ghi số), giữ cho hai đơn; A2 vỡ. Đơn 1 đã chọn A1. Đơn 2 phải lấy được chiếc của lô B.
+#[tokio::test]
+async fn hai_don_mot_chiec_con_lai() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let house = warehouse(&app, "K1", json!({})).await;
+        let milk = milk(&app, "SUA").await;
+        post(&app, lot_serials(&house, &milk, "A", "2098-01-01", &["A1", "A2"])).await;
+        let one = hold(&app, "orders:1", &[of(&milk, 1)]).await;
+        let two = hold(&app, "orders:2", &[of(&milk, 1)]).await;
+        post(&app, lot_serials(&house, &milk, "B", "2099-01-01", &["B1"])).await;
+        post(&app, broken(&house, &milk, 1, "A", &["A2"])).await;
+        assert_eq!(pick(&app, one.id, &house, &milk, &["A1"]).await.0, 200);
+        assert_eq!(commit_of(&app, "orders:2").await, Err("inventory.serials_required".to_owned()));
+        assert_eq!(pick(&app, two.id, &house, &milk, &["A1"]).await.1, "inventory.serial_not_here");
+        let b1 = pick(&app, two.id, &house, &milk, &["B1"]).await;
+        let after = commit_of(&app, "orders:2").await;
+        audit(&app).await;
+        assert_eq!((b1.0, after), (200, Ok(())));
+    })
+    .await
+    .unwrap();
+}
+
+/// Lô A có A1, A2 giữ cho hai đơn, lô B còn B1, B2. A2 chuyển sang cửa hàng khác bằng phiếu BÌNH THƯỜNG (kho cho, vì lô B đủ bù). Đơn 1 đã chọn A1. Đơn 2 lấy B1.
+#[tokio::test]
+async fn chuyen_di_mot_chiec_van_giao_duoc_ca_hai() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let house = warehouse(&app, "K1", json!({})).await;
+        let other = warehouse(&app, "K2", json!({"serves": "own_unit", "priority": 9})).await;
+        let milk = milk(&app, "SUA").await;
+        post(&app, lot_serials(&house, &milk, "A", "2098-01-01", &["A1", "A2"])).await;
+        post(&app, lot_serials(&house, &milk, "B", "2099-01-01", &["B1", "B2"])).await;
+        let one = hold(&app, "orders:1", &[of(&milk, 1)]).await;
+        let two = hold(&app, "orders:2", &[of(&milk, 1)]).await;
+        let sent = json!({"from_warehouse_id": house, "to_warehouse_id": other, "lines": [{"variant_id": milk, "quantity": 1, "serials": ["A2"]}]});
+        ok(&app, "ada", "POST", "/transfers", Some(sent)).await;
+        assert_eq!(pick(&app, one.id, &house, &milk, &["A1"]).await.0, 200);
+        let b1 = pick(&app, two.id, &house, &milk, &["B1"]).await;
+        let after = commit_of(&app, "orders:2").await;
+        audit(&app).await;
+        assert_eq!(commit(&app).await, Ok(()));
+        assert_eq!(sold(&app).await, ["A1", "B1"]);
+        assert_eq!((b1.0, after), (200, Ok(())));
+    })
+    .await
+    .unwrap();
+}
+
+/// Lô đã giữ hết hạn, đã chọn B1 của lô B. Một đơn MỚI tới trước khi giao: đơn cũ vẫn phải giao được đúng chiếc đã chọn.
+#[tokio::test]
+async fn don_moi_khong_gianh_chiec_da_chon() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        app.clock().set(at("2027-06-01T03:00:00Z"));
+        let house = warehouse(&app, "K1", json!({})).await;
+        let milk = milk(&app, "SUA").await;
+        post(&app, lot_serials(&house, &milk, "A", "2027-06-03", &["A1"])).await;
+        post(&app, lot_serials(&house, &milk, "B", "2027-12-01", &["B1"])).await;
+        post(&app, lot_serials(&house, &milk, "C", "2028-12-01", &["C1"])).await;
+        let one = hold(&app, "orders:1", &[of(&milk, 1)]).await;
+        app.clock().set(at("2027-06-05T03:00:00Z"));
+        assert_eq!(pick(&app, one.id, &house, &milk, &["B1"]).await.0, 200);
+        let two = hold(&app, "orders:2", &[of(&milk, 1)]).await;
+        // Đơn mới được giữ ở lô còn trống, không phải lô của chiếc đang cầm.
+        assert_eq!(two.lines[0].lot.as_deref(), Some("C"));
+        assert_eq!(commit(&app).await, Ok(()));
+        assert_eq!(pick(&app, two.id, &house, &milk, &["C1"]).await.0, 200);
+        assert_eq!(commit_of(&app, "orders:2").await, Ok(()));
+        assert_eq!(sold(&app).await, ["B1", "C1"]);
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Đặt trước, hàng về ở lô còn ít ngày: kho cho chọn chiếc thì phải cho giao.
+#[tokio::test]
+async fn dat_truoc_lo_ngan_ngay() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        app.clock().set(at("2027-06-01T03:00:00Z"));
+        let house = warehouse(&app, "K1", json!({"allow_backorder": true})).await;
+        let milk = milk(&app, "SUA").await;
+        let uri = format!("/warehouses/{house}/stock/{milk}/settings");
+        ok(&app, "ada", "PUT", &uri, Some(json!({"min_days_left": 30}))).await;
+        let one = hold(&app, "orders:1", &[of(&milk, 1)]).await;
+        post(&app, lot_serials(&house, &milk, "A", "2027-06-10", &["A1"])).await;
+        let chosen = pick(&app, one.id, &house, &milk, &["A1"]).await;
+        assert_eq!(chosen, (409, "inventory.serial_in_other_lot".to_owned()));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Hai kho, đơn giữ ở cả hai; ở K2 chọn chiếc lô khác vì lô đã giữ mất, rồi lô đã giữ có hàng lại; giao trước 1 cái (chiếc đang cầm).
+#[tokio::test]
+async fn giao_phan_chiec_da_chon_o_kho_hai() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let a = warehouse(&app, "K1", json!({"priority": 1})).await;
+        let b = warehouse(&app, "K2", json!({"priority": 2})).await;
+        let milk = milk(&app, "SUA").await;
+        post(&app, lot_receipt(&a, &milk, 1, "A", "2098-01-01")).await;
+        post(&app, lot_receipt(&b, &milk, 1, "A", "2098-01-01")).await;
+        post(&app, lot_serials(&b, &milk, "B", "2099-01-01", &["B1"])).await;
+        let one = hold(&app, "orders:1", &[of(&milk, 2)]).await;
+        assert_eq!(one.lines.len(), 2, "{one:?}");
+        post(&app, broken(&b, &milk, 1, "A", &[])).await;
+        assert_eq!(pick(&app, one.id, &b, &milk, &["B1"]).await.0, 200);
+        post(&app, lot_receipt(&b, &milk, 1, "A", "2098-01-01")).await;
+        let gone = part(&app, "p1", &[of(&milk, 1)]).await;
+        audit(&app).await;
+        assert_eq!(gone, Ok(()));
     })
     .await
     .unwrap();

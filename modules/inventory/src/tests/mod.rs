@@ -17,6 +17,7 @@ mod listing;
 mod movements;
 mod moving;
 mod moving_twice;
+mod no_dead_end;
 mod org;
 mod other_units;
 mod overview;

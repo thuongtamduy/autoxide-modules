@@ -22,7 +22,7 @@ use crate::events::HoldSnapshot;
 use crate::expiry;
 use crate::goods;
 use crate::keys::{Key, freed, reference};
-use crate::leaving::{chosen, promised_before, take_out};
+use crate::leaving::{promised_before, spoken_for, take_out};
 use crate::movements::{check_line_count, check_quantity, reason};
 use crate::serials::{go_with_hold, picked, unpick};
 use crate::service::{InventoryService, skipped};
@@ -527,7 +527,8 @@ impl InventoryService {
         let mut serials = picked(transaction, row.id).await?;
         serials.retain(|serial| lines.iter().any(|line| line.variant_id == serial.variant_id));
         let earlier = promised_before(transaction, book, lines).await?;
-        let gone = take_out(book, row, lines, &earlier, &chosen(&serials))?;
+        let others = spoken_for(transaction, row.id, lines).await?;
+        let gone = take_out(book, row, lines, &others, &earlier)?;
         let by_lot = gone.iter().map(|((_, lot_id), (quantity, _))| (*lot_id, *quantity));
         go_with_hold(transaction, book, row.id, &serials, &by_lot.collect()).await?;
         let ids = ReservationLine::ID.is_in(lines.iter().map(|line| line.id));

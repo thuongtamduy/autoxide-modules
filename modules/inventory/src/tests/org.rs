@@ -189,7 +189,7 @@ async fn khach_nay_khong_thay_gi_cua_khach_kia() {
                     "POST",
                     "/movements".to_owned(),
                     Some(receipt(&house, &milk, 1)),
-                    "inventory.variant_not_found",
+                    "inventory.warehouse_not_found",
                 ),
                 ("DELETE", format!("/warehouses/{house}"), None, "inventory.warehouse_not_found"),
                 ("POST", format!("/holds/{}/commit", id(&held)), None, "inventory.hold_not_found"),

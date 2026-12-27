@@ -44,7 +44,7 @@ fn return_key_reused(key: &str) -> Error {
 fn did_not_leave(code: &str) -> Error {
     Error::conflict(
         "inventory.serial_did_not_leave",
-        "The serial number `{code}` did not leave with this order, is already back, or more pieces are named than come back.",
+        "The serial number `{code}` did not leave with this order, is already back, goods of its lot all came back before without their numbers, or more pieces are named than come back.",
     )
     .with_param("code", code)
 }
@@ -214,7 +214,7 @@ impl InventoryService {
                     manufactured_on: lot.manufactured_on,
                     expires_on: lot.expires_on,
                 });
-                let lot_id = book.lot_for(slot, &facts.unwrap_or_default())?;
+                let lot_id = book.lot_again(slot, facts.unwrap_or_default())?;
                 // Hàng về mang đúng giá vốn nó đã mang đi.
                 let out = line.quantity - line.returned;
                 let own = Worth::read(line.costed, line.cost_minor, line.cost_currency.as_deref())?;

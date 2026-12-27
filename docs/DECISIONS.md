@@ -2584,7 +2584,8 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
 
 - **Ghi số là tuỳ chỗ, đã ghi thì phải đúng:** kho chưa quét số vẫn bán được. Nhưng số chiếc đã ghi ở một lô không bao giờ hơn số hàng nằm đó: hàng ra mà phần chưa ghi số không đủ thì 409 `inventory.serials_required` tới khi có người nói chiếc nào đi. Kiểm kê thấy thiếu cũng vậy: phải điều chỉnh đúng chiếc bị mất.
 - Đơn thì chọn chiếc trước (`PUT /inventory/holds/{id}/serials`, với lần giữ của mọi module, vì người lấy hàng làm việc ở kho), chiếc đã chọn đi cùng lần trừ kế tiếp. Chọn lại thì thay. Đơn của `orders` mà chưa chọn đủ thì lệnh giao bị từ chối, đơn trở lại chờ giao: chọn xong bấm giao lại, hay sửa, huỷ như thường.
-- **Chiếc người lấy hàng cầm trên tay quyết định lô:** chọn được chiếc ở lô khác cho phần mà lô đã giữ không đáp ứng (hết hạn, vỡ, bị mang đi) và cho phần đặt trước. Lô đã giữ còn đủ thì phải chọn ở lô đó; chiếc quá hạn không bao giờ chọn được.
+- **Chiếc người lấy hàng cầm trên tay quyết định lô:** chọn được chiếc ở lô khác cho phần mà lô đã giữ không đáp ứng (hết hạn, vỡ, bị mang đi, chỉ còn chiếc của đơn khác) và cho phần đặt trước đã tới lượt.
+  Lúc chọn, phần giữ của đơn dời luôn sang lô đó, nên đơn tới sau không giành được nó. Lô đã giữ còn đủ thì phải chọn ở lô đó; chiếc quá hạn không bao giờ chọn được.
 - Một chiếc có MỘT dòng ở mỗi kho nó từng qua, kèm từng bước. Trong một khách, một số của một biến thể chỉ nằm ở một nơi (khoá theo biến thể), và một phiếu không nêu một chiếc hai lần. Hai khách cùng ghi một số thì gộp vẫn được, và cả hai dòng còn đó cho người gỡ.
 
 ### Giữ hàng
@@ -2605,7 +2606,7 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
 - **Lượt chạy theo lô** (nhả quá hạn, lô hết hạn, đối soát, gửi thông báo): một bản ghi lỗi thì ghi log, đếm vào `inventory_records_skipped_total` rồi đi tiếp. Lần giữ nhả không được thì thử lại sau 15 phút, không phải mỗi phút.
 - **Đối soát** mỗi đầu ngày và ngay sau khi nhận dữ liệu tách / gộp: ghi lại tóm tắt sai của lần giữ; lô có số giữ khác tổng các dòng thì báo log lỗi và đếm vào `inventory_holds_adrift_total`, KHÔNG tự sửa vì không biết bên nào sai.
   Nhả một lần giữ mà lô không còn giữ đủ thì nhả đúng số còn lại, cũng báo và đếm: báo lỗi mãi thì lần giữ đó không bao giờ đóng được.
-- **Giao một phần** (`commit_part`): trừ vài món, phần còn lại vẫn giữ; khoá riêng của từng phần chống trừ hai lần. Lấy hàng có thật trước hàng đặt trước, lô có chiếc đã chọn trước lô khác. Giao một phần rồi nhả nốt thì lần giữ là đã đi nhưng `incomplete`.
+- **Giao một phần** (`commit_part`): trừ vài món, phần còn lại vẫn giữ; khoá riêng của từng phần chống trừ hai lần. Lấy chiếc đã chọn trước, rồi hàng còn ở lô đang giữ, sau cùng là hàng đặt trước. Giao một phần rồi nhả nốt thì lần giữ là đã đi nhưng `incomplete`.
 - **Đổi thứ đang giữ** (`change`): nêu TẤT CẢ những gì đơn cần, kể cả phần đã đi; thêm thì giữ thêm, bớt thì nhả, trong một transaction, thiếu một món thì không gì đổi. Không giữ ít hơn số đã đi.
 - Lần giữ của module khác (`orders`) không nhả hay trừ tay qua REST được: chỉ module đó biết đơn đang ở đâu. REST chỉ đụng lần giữ do REST lập (bên giữ `api`). Ngoại lệ: lần giữ mà nút bán không còn ở khách này (mục Tách, gộp).
 - `orders` không giữ hàng trong transaction của mình được (khác module): ghi đơn kèm khoá trước, gọi giữ, rồi xác nhận; đứt giữa chừng thì gọi lại cùng khoá, hay để lần giữ tự hết hạn.
@@ -2620,7 +2621,7 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
   thì dòng bớt có thể bị từ chối trong khi dòng thêm đã ghi, và số tồn thừa ra tới khi sửa nốt. Dòng bị từ chối có tên trong danh sách lỗi: nhập lại đúng dòng đó với `take_held` là `true`. Chạy thử cũng xét từng dòng nên báo thừa. Muốn chắc thì
   dùng phiếu kiểm kê. Đã xin core cách khai nhóm dòng phải ghi cùng nhau (`CORE-REQUESTS.md`).
 - **Chuyển kho hai bước:** gửi là trừ ở kho đi; hàng nằm ở phiếu (đang đi đường) tới khi kho đến nhận. Nhận thiếu thì phần thiếu ghi ở phiếu, không vào kho nào. Huỷ là hàng về kho đi. "Đang tới" của một kho tính từ phiếu, không giữ số riêng.
-  Gửi được tới kho mình thấy hay kho ở nút trên (cửa hàng trả hàng về kho tổng).
+  Gửi được tới kho mình thấy hay kho ở nút trên (cửa hàng trả hàng về kho tổng). Hai kho ghi khác ngày sản xuất cho cùng một lô thì hàng tới vẫn nhận được và kho đến giữ ngày của nó; khác hạn dùng thì là lỗi.
   Mỗi dòng luôn đủ: đã gửi = đã nhận + đã về kho đi + coi là mất + còn thiếu, và giá vốn đi cùng hàng.
 - **Nhận nhiều chuyến:** `more_coming` là còn chuyến sau, phiếu chưa xong. Không có nó thì phiếu xong, thiếu (hay về thừa, phải nói rõ `accept_extra`) là **chênh lệch**: báo người có `inventory.adjust` ở kho ĐI, vì hàng mất hay chưa trừ là của kho đó. Họ nói phần thiếu tìm thấy ở đâu, còn lại coi là mất (giá vốn
   của nó ở lại phiếu cho kế toán); phần thừa thì trừ ở kho đi hay không (`deduct_extra`). AI agent gọi thì chờ người duyệt, và không tự nhận thừa được. Kho đi ghi đủ số sê-ri thì

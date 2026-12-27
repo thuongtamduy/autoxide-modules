@@ -361,7 +361,7 @@ impl InventoryService {
                         manufactured_on: line.manufactured_on,
                         expires_on: line.expires_on,
                     };
-                    let lot_id = book.lot_for(slot, &facts)?;
+                    let lot_id = book.lot_again(slot, facts)?;
                     // Hàng thừa là hàng cùng lô mà kho đi đếm sót: đáng giá như phần đã ghi.
                     let at_start = Worth::read(
                         line.sent_costed,
@@ -430,7 +430,9 @@ impl InventoryService {
             )
             .await?;
             let paper = paper(kind::TRANSFER_IN, reason::TRANSFER_CANCELLED, &row);
-            let untouched = lines.iter().all(|line| line.received.is_none());
+            // Bấm nhận một chuyến không có cái nào thì vẫn là chưa nhận gì.
+            let nothing = |line: &TransferLine| line.received.unwrap_or(0) == 0 && line.extra == 0;
+            let untouched = lines.iter().all(nothing);
             let mut after = Vec::new();
             for line in lines {
                 let back = line.missing();
