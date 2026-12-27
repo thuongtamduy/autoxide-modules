@@ -289,9 +289,54 @@ pub(crate) struct ScheduleId {
     schedule_id: Uuid,
 }
 
+/// The schedules of the whole website, one page at a time.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AllSchedulesInput {
+    /// Only schedules with this status: `pending`, `done`, `failed` or `canceled`.
+    status: Option<String>,
+    /// Maximum number of schedules to return, 1 to 200. Defaults to 50.
+    #[schema(minimum = 1, maximum = 200)]
+    limit: Option<u32>,
+    /// Where to continue: the `next_cursor` of the previous page. Omit for the first page.
+    cursor: Option<String>,
+    /// `desc` (newest first, the default) or `asc` (oldest first).
+    order: Option<String>,
+}
+
 pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
     let (list, create, cancel) = (service.clone(), service.clone(), service.clone());
+    let (all, get) = (service.clone(), service.clone());
     vec![
+        Tool::new(
+            "all_schedules",
+            "List the times set to publish or take down posts and pages of the whole website, newest first (`status=pending`: \
+             what is coming); follow `pagination.next_cursor` for more.",
+            move |tenant: TenantContext, principal: Principal, input: AllSchedulesInput| {
+                let service = all.clone();
+                async move {
+                    let page = PageInput::new(input.limit, input.cursor, input.order).page()?;
+                    let found = service.list_all_schedules(&tenant, &principal, input.status, &page);
+                    Ok::<Page<ScheduleResponse>, Error>(found.await?.map(ScheduleResponse::from))
+                }
+            },
+        )
+        .requires(CONTENT_READ)
+        .read_only(),
+        Tool::new(
+            "get_schedule",
+            "Get one time set to publish or take down a post or page, with its status.",
+            move |tenant: TenantContext, principal: Principal, input: ScheduleId| {
+                let service = get.clone();
+                async move {
+                    let found =
+                        service.get_schedule(&tenant, &principal, input.id, input.schedule_id);
+                    Ok::<_, Error>(ScheduleResponse::from(found.await?))
+                }
+            },
+        )
+        .requires(CONTENT_READ)
+        .read_only(),
         Tool::new(
             "list_schedules",
             "List the times set to publish or take down a post or page, newest first, with their status (`pending`, \

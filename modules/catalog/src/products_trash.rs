@@ -22,7 +22,7 @@ use crate::products::{
 };
 use crate::products_write::{self as write, Clash};
 use crate::restrictions::{self, entity::TargetKind};
-use crate::{ai_label, price_spans, related, scope, search};
+use crate::{ai_label, price_spans, related, scope, search, stock};
 use crate::{bundles, closing, collections, digital, documents};
 
 impl ProductService {
@@ -171,6 +171,7 @@ impl ProductService {
             let of_variants = PricePlan::VARIANT_ID.is_in(chunk.to_vec());
             transaction.delete::<PricePlan>().filter(of_variants).exec().await?;
         }
+        stock::erase(transaction, &variants).await?;
         facets::erase(transaction, &variants).await?;
         bundles::erase(transaction, &ids).await?;
         digital::erase(transaction, tenant, &ids).await?;

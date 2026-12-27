@@ -146,9 +146,11 @@ pub(crate) fn problems(full: &ProductFull, conditions: &Conditions, until: Date)
             }
             Require::Ban { .. } => Some((Flaw::Banned, start, 1)),
             Require::Picture => full.image_file_ids.is_empty().then_some((Flaw::Missing, start, 1)),
-            Require::Statement { .. } | Require::MinAge { .. } | Require::MaxPerOrder { .. } => {
-                None
-            }
+            Require::Statement { .. }
+            | Require::MinAge { .. }
+            | Require::AgeDeclaration
+            | Require::NoCash
+            | Require::MaxPerOrder { .. } => None,
         };
         let Some((flaw, from, count)) = lacking else { continue };
         if from > until || duty.to.is_some_and(|to| to < from) {
@@ -196,9 +198,11 @@ impl Duty {
             Require::OneOf { groups } => Some(key_of_groups(groups)),
             Require::Ban { .. } => Some(format!("sale.{}", self.code)),
             Require::Picture => Some("images".to_owned()),
-            Require::Statement { .. } | Require::MinAge { .. } | Require::MaxPerOrder { .. } => {
-                None
-            }
+            Require::Statement { .. }
+            | Require::MinAge { .. }
+            | Require::AgeDeclaration
+            | Require::NoCash
+            | Require::MaxPerOrder { .. } => None,
         }
     }
 }

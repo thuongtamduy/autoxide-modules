@@ -69,6 +69,7 @@ pub(crate) fn start(context: &mut StartContext<'_>, core: &Core) -> Result<(), E
         context.subscribe(Subscription::new(event, service.clone()))?;
     }
     context.tools(tools::all(&service, &history))?;
+    context.tools(tools::images(&service))?;
     context.routes(http::routes(service))?;
     context.routes(addresses_http::routes(history))?;
     let (shops, content) = (core.shops.clone(), core.content.clone());

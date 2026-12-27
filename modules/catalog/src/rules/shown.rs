@@ -81,6 +81,8 @@ pub(crate) struct Shown {
     /// hàng đó còn đang bán hay không là việc của trạng thái.
     pub allowed: bool,
     pub min_age: Option<i32>,
+    pub age_declaration: bool,
+    pub no_cash: bool,
     /// Số lượng tối đa của SẢN PHẨM (mọi biến thể cộng lại) trong một đơn.
     pub max_per_order: Option<i64>,
     pub statements: Vec<Names>,
@@ -118,6 +120,8 @@ impl Shown {
             }
             match &duty.require {
                 Require::MinAge { years } => shown.min_age = shown.min_age.max(Some(*years)),
+                Require::AgeDeclaration => shown.age_declaration = true,
+                Require::NoCash => shown.no_cash = true,
                 Require::MaxPerOrder { quantity } => {
                     shown.max_per_order =
                         Some(shown.max_per_order.map_or(*quantity, |known| known.min(*quantity)));
@@ -174,6 +178,8 @@ impl Shown {
         self.allowed &= part.allowed;
         self.groups.extend(part.groups.iter().cloned());
         self.min_age = self.min_age.max(part.min_age);
+        self.age_declaration |= part.age_declaration;
+        self.no_cash |= part.no_cash;
         // Món chỉ được 5 cái mỗi đơn mà combo có 2 thì tối đa 2 combo; không đủ một combo thì không bán được.
         let sets = part.max_per_order.map(|most| most / quantity.max(1));
         self.allowed &= sets != Some(0);
@@ -294,13 +300,30 @@ where
     Ok(parts.collect())
 }
 
-/// Tuổi tối thiểu của các sản phẩm `products` có quy định tuổi, cho danh sách công khai: website che hàng trước khi hỏi tuổi.
-pub(crate) async fn min_ages<D>(
+/// Điều website phải hỏi trước khi cho xem một sản phẩm.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct AgeGate {
+    pub min_age: Option<i32>,
+    /// Hỏi cả tên, trước khi cho xem hay tìm thấy.
+    pub declaration: bool,
+}
+
+impl AgeGate {
+    fn and(self, other: AgeGate) -> AgeGate {
+        AgeGate {
+            min_age: self.min_age.max(other.min_age),
+            declaration: self.declaration || other.declaration,
+        }
+    }
+}
+
+/// Điều phải hỏi trước khi cho xem các sản phẩm `products`, cho danh sách công khai: website che hàng trước khi hỏi tuổi. Không phải hỏi gì thì vắng.
+pub(crate) async fn age_gates<D>(
     db: &D,
     tenant: &TenantContext,
     shop: &Shop,
     products: &[ProductFull],
-) -> Result<HashMap<Uuid, i32>, Error>
+) -> Result<HashMap<Uuid, AgeGate>, Error>
 where
     D: Queries + Executor,
     Tenant: AcceptedBy<D::Access>,
@@ -316,21 +339,23 @@ where
     }
     let subjects: Vec<Subject<'_>> = all.iter().map(Subject::from).collect();
     let conditions = applied::without_documents(db, tenant, shop, &subjects).await?;
-    let age = |conditions: &Conditions| {
+    let gate = |conditions: &Conditions| {
         let duties = conditions.duties.iter().filter(|duty| duty.applies_on(conditions.today));
-        let years = duties.filter_map(|duty| match &duty.require {
-            Require::MinAge { years } => Some(*years),
-            _ => None,
+        let asked = duties.map(|duty| match &duty.require {
+            Require::MinAge { years } => AgeGate { min_age: Some(*years), declaration: false },
+            Require::AgeDeclaration => AgeGate { min_age: None, declaration: true },
+            _ => AgeGate::default(),
         });
-        years.max()
+        asked.fold(AgeGate::default(), AgeGate::and)
     };
-    let mut ages: HashMap<Uuid, i32> =
-        conditions.iter().filter_map(|(id, one)| Some((*id, age(one)?))).collect();
+    let mut gates: HashMap<Uuid, AgeGate> =
+        conditions.iter().map(|(id, one)| (*id, gate(one))).collect();
     for part in parts {
-        if let Some(years) = ages.get(&part.product_id).copied() {
-            let known = ages.entry(part.bundle_id).or_insert(years);
-            *known = (*known).max(years);
+        if let Some(inside) = gates.get(&part.product_id).copied() {
+            let known = gates.entry(part.bundle_id).or_default();
+            *known = known.and(inside);
         }
     }
-    Ok(ages)
+    gates.retain(|_, gate| *gate != AgeGate::default());
+    Ok(gates)
 }

@@ -399,6 +399,8 @@ impl Store {
     /// Một bước của đơn do `boss` làm; trả trạng thái mới của đơn.
     async fn step(&self, order: &Value, what: &str) -> Value {
         let body = match what {
+            // Đơn tự đến lấy thì không có bên giao hàng nào.
+            "ship" if order["pickup"] == true => Some(json!({})),
             "ship" => Some(json!({"carrier": "Xe Nhanh", "tracking_code": "XN1"})),
             "cancel" => Some(json!({"reason": "buyer_asked"})),
             "undeliver" => Some(json!({"restock": true})),

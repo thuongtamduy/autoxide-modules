@@ -44,6 +44,15 @@ pub trait Catalog: Send + Sync {
         locale: Option<&str>,
     ) -> Result<Vec<VariantInfo>, Error>;
 
+    /// Like [`Catalog::variants_by_code`] for many codes at once, such as the lines of an order file: one answer per different
+    /// code, in the order asked, with no variant when nothing has it. At most [`MAX_IDS`].
+    async fn variants_by_codes(
+        &self,
+        tenant: &TenantContext,
+        codes: &[&str],
+        locale: Option<&str>,
+    ) -> Result<Vec<CodeMatch>, Error>;
+
     /// The prices of variants when they are sold at one unit (a store, a website) at this moment, ordered by variant id: the
     /// price of the nearest unit, a temporary price before a lasting one, the price of the buyer's price list when it is lower.
     /// The website of that unit shows the same prices; a website of the whole tenant sells every product at the price of the
@@ -322,6 +331,16 @@ pub struct VariantInfo {
     pub image_file_id: Option<Uuid>,
 }
 
+/// What has one of the codes asked for ([`Catalog::variants_by_codes`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CodeMatch {
+    /// The code as asked, without the spaces around it.
+    pub code: String,
+    /// Ordered by id: none, one, or two when the SKU of one is the barcode of another.
+    pub variants: Vec<VariantInfo>,
+}
+
 /// The net content of a variant: `count` packs of `value` `unit` each, whole numbers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -537,6 +556,10 @@ pub struct SaleConditions {
     pub allowed: bool,
     /// The buyer must be at least this old.
     pub min_age: Option<i32>,
+    /// Visitors state their name and age before they see it online; the buyer gives their name, their address and a way to pay without cash.
+    pub age_declaration: bool,
+    /// An order placed online may not be paid in cash, on delivery included.
+    pub no_cash: bool,
     /// Most of the PRODUCT in one order, all its variants together.
     pub max_per_order: Option<i64>,
     /// Sentences the buyer must see, in the language asked for, else in Vietnamese.

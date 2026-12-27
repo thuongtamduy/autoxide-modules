@@ -1,6 +1,6 @@
 {
-  "version": "2026-12-24.4",
-  "reviewed": "Do AI rà ngày 23/12/2026 từ các văn bản nêu ở `sources`. Không phải ý kiến pháp lý. Riêng các quy tắc bắt đầu 24/12/2026 (`tobacco-online`, `e-cigarettes-online`, `nicotine-pouch-shisha-online`, `e-cigarette-parts-online`, `tobacco-materials-online`) chặn sớm hơn luật, theo quyết định của chủ dự án ngày 24/12/2026.",
+  "version": "2026-12-26.1",
+  "reviewed": "Do AI rà ngày 23/12/2026 từ các văn bản nêu ở `sources`; riêng `nd-24-2020` và Điều 16 `luat-44-2019` rà lại ngày 26/12/2026. Không phải ý kiến pháp lý. Riêng các quy tắc bắt đầu 24/12/2026 (`tobacco-online`, `e-cigarettes-online`, `nicotine-pouch-shisha-online`, `e-cigarette-parts-online`, `tobacco-materials-online`) chặn sớm hơn luật, theo quyết định của chủ dự án ngày 24/12/2026.",
   "sources": [
     {"code": "nd-37-2026", "title": "Nghị định 37/2026/NĐ-CP", "url": "https://congbao.chinhphu.vn/van-ban/nghi-dinh-so-37-2026-nd-cp-468865.htm", "read": "original"},
     {
@@ -26,6 +26,12 @@
       "code": "luat-44-2019",
       "title": "Luật Phòng, chống tác hại của rượu, bia 44/2019/QH14",
       "url": "https://congbao.chinhphu.vn/van-ban/luat-so-44-2019-qh14-29251.htm",
+      "read": "original"
+    },
+    {
+      "code": "nd-24-2020",
+      "title": "Nghị định 24/2020/NĐ-CP",
+      "url": "https://datafiles.chinhphu.vn/cpp/files/vbpq/2020/02/24.signed.pdf",
       "read": "original"
     },
     {
@@ -169,6 +175,28 @@
         },
         "from": "2020-01-01",
         "require": {"type": "min_age", "years": 18}
+      },
+      {
+        "code": "alcohol-declaration",
+        "source": "nd-24-2020",
+        "article": "Điều 6 khoản 1",
+        "names": {
+          "vi": "Website bán rượu, bia hỏi tên, tuổi của người xem trước khi cho xem, tìm; người mua khai tên, địa chỉ cư trú, cách trả tiền không dùng tiền mặt",
+          "en": "An online shop asks visitors their name and age before they see or search alcohol; buyers give their name, address and a way to pay without cash"
+        },
+        "from": "2020-02-24",
+        "require": {"type": "age_declaration"}
+      },
+      {
+        "code": "alcohol-no-cash",
+        "source": "luat-44-2019",
+        "article": "Điều 16 khoản 4",
+        "names": {
+          "vi": "Bán rượu, bia trên mạng: không nhận tiền mặt, kể cả lúc giao hàng",
+          "en": "Alcohol sold online: no cash, on delivery included"
+        },
+        "from": "2020-01-01",
+        "require": {"type": "no_cash"}
       }
     ],
     "label-08": [
@@ -234,6 +262,28 @@
           },
           "from": "2020-01-01",
           "require": {"type": "min_age", "years": 18}
+        },
+        {
+          "code": "beer-declaration",
+          "source": "nd-24-2020",
+          "article": "Điều 6 khoản 1",
+          "names": {
+            "vi": "Website bán rượu, bia hỏi tên, tuổi của người xem trước khi cho xem, tìm; người mua khai tên, địa chỉ cư trú, cách trả tiền không dùng tiền mặt",
+            "en": "An online shop asks visitors their name and age before they see or search alcohol; buyers give their name, address and a way to pay without cash"
+          },
+          "from": "2020-02-24",
+          "require": {"type": "age_declaration"}
+        },
+        {
+          "code": "beer-no-cash",
+          "source": "luat-44-2019",
+          "article": "Điều 16 khoản 4",
+          "names": {
+            "vi": "Bán rượu, bia trên mạng: không nhận tiền mặt, kể cả lúc giao hàng",
+            "en": "Alcohol sold online: no cash, on delivery included"
+          },
+          "from": "2020-01-01",
+          "require": {"type": "no_cash"}
         }
       ]
     },

@@ -421,7 +421,7 @@ async fn du_lieu_da_lech_tu_chua() {
             let update = write.update::<Reservation>().set(Reservation::STATUS, kept.to_owned());
             update.exec().await.unwrap();
             write.commit().await.unwrap();
-            tables::redo_last(&world.app).await;
+            tables::redo_since_base(&world.app).await;
             audit_tenant(&world.acme).await;
             let expected = if north_sells {
                 [(3, HoldStatus::Committed), (2, HoldStatus::Held)]

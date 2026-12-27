@@ -55,6 +55,16 @@ async fn doc_theo_lo() {
         let both = catalog.variants_by_code(&tenant, "4006381333931", None).await.unwrap();
         assert_eq!(both.len(), 2);
         assert!(catalog.variants_by_code(&tenant, "KHONG-CO", None).await.unwrap().is_empty());
+        // Nhiều mã một lần: đúng thứ tự hỏi, mã lặp một lần, mã không có thì rỗng.
+        let asked = ["KHONG-CO", " cg26 ", "4006381333931", "cg26", "", "AO"];
+        let matched = catalog.variants_by_codes(&tenant, &asked, Some("en")).await.unwrap();
+        let shape: Vec<(&str, usize)> =
+            matched.iter().map(|one| (one.code.as_str(), one.variants.len())).collect();
+        assert_eq!(shape, [("KHONG-CO", 0), ("cg26", 1), ("4006381333931", 2), ("AO", 1)]);
+        assert_eq!(matched[1].variants[0], *big);
+        let many = vec!["X"; crate::api::MAX_IDS + 1];
+        let error = catalog.variants_by_codes(&tenant, &many, None).await.unwrap_err();
+        assert_eq!(error.code(), "catalog.too_many_ids");
         let products = catalog.products(&tenant, &[uuid(&made)]).await.unwrap();
         let (pans, kitchen): (Uuid, Uuid) = (pans.parse().unwrap(), kitchen.parse().unwrap());
         assert_eq!(products[0].category_ids, [pans]);

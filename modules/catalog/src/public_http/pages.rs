@@ -242,6 +242,8 @@ pub(crate) struct PublicProductSummary {
     ai: PublicCatalogAiResponse,
     /// Buyers must be at least this old: ask their age before you show the product. `null`: no such rule.
     min_age: Option<i32>,
+    /// `true`: visitors state their name and age before they see or find the product.
+    age_declaration: bool,
 }
 
 /// One value of an option.
@@ -413,8 +415,10 @@ pub(crate) async fn summaries(
     let shown = listing.products.iter().filter_map(|full| {
         let brand = full.product.brand_id.and_then(|id| listing.brands.get(&id));
         let summary = summary(full, brand, listing, &urls, view)?;
+        let gate = listing.age_gates.get(&full.product.id).copied().unwrap_or_default();
         Some(PublicProductSummary {
-            min_age: listing.min_ages.get(&full.product.id).copied(),
+            min_age: gate.min_age,
+            age_declaration: gate.declaration,
             ..summary
         })
     });
@@ -462,6 +466,7 @@ fn summary(
         price_to_minor: price_to,
         ai: PublicCatalogAiResponse::of(&text.ai_label, text.ai_reviewed),
         min_age: None,
+        age_declaration: false,
     })
 }
 

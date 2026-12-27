@@ -76,6 +76,10 @@ pub(crate) struct VersionLabelResponse {
     /// Sentences shown word for word, such as warnings, by language.
     statements: Vec<Names>,
     min_age: Option<i32>,
+    /// Visitors stated their name and age before they saw it.
+    age_declaration: bool,
+    /// An order placed online could not be paid in cash.
+    no_cash: bool,
     max_per_order: Option<i64>,
     /// Code of the reason the law frees the goods from labels.
     exemption: Option<String>,
@@ -102,6 +106,8 @@ impl From<VersionFull> for ProductVersionResponse {
             lines,
             statements,
             min_age,
+            age_declaration,
+            no_cash,
             max_per_order,
             exemption,
             documents,
@@ -122,6 +128,8 @@ impl From<VersionFull> for ProductVersionResponse {
                 lines,
                 statements,
                 min_age,
+                age_declaration,
+                no_cash,
                 max_per_order,
                 exemption,
                 documents: documents.collect(),
@@ -200,6 +208,17 @@ pub(crate) struct CategoryAtResponse {
     restricted: bool,
 }
 
+impl CategoryAtResponse {
+    pub(super) fn of(at: Timestamp, moment: Moment) -> Self {
+        CategoryAtResponse {
+            at,
+            org_id: moment.org_id,
+            restricted: moment.restricted,
+            shown: moment.version.map(CategoryVersionResponse::from),
+        }
+    }
+}
+
 /// The moment to look at.
 #[derive(Debug, Deserialize, Params)]
 #[into_params(parameter_in = Query)]
@@ -223,7 +242,7 @@ pub(crate) struct EraseHolderRequest {
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub(crate) struct ErasedHolderResponse {
     /// `0`: there was nothing left to erase.
-    erased: u64,
+    pub(super) erased: u64,
 }
 
 /// List the published versions of a product.
@@ -384,13 +403,7 @@ async fn get_category_at(
     principal.may_attempt(&CATALOG_READ)?;
     let target = (TargetKind::Category, id);
     let moment = service.at(&tenant, &principal, target, query.at, query.org_id).await?;
-    let data = CategoryAtResponse {
-        at: query.at,
-        org_id: moment.org_id,
-        restricted: moment.restricted,
-        shown: moment.version.map(CategoryVersionResponse::from),
-    };
-    Ok(Data { data })
+    Ok(Data { data: CategoryAtResponse::of(query.at, moment) })
 }
 
 /// Erase whom a document was issued to from old versions.

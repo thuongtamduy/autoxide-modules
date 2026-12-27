@@ -189,6 +189,8 @@ pub(crate) struct PublicFilter {
     pub attributes: Vec<Asked>,
     /// Khoảng giá, ở tiền tệ bán.
     pub prices: PriceRange,
+    /// Chỉ hàng còn ở kho mà website này lấy được (`stock.rs`).
+    pub in_stock: bool,
 }
 
 /// Một danh mục đang hiện, trong ngôn ngữ hỏi.
@@ -205,7 +207,7 @@ pub(crate) struct Listing {
     pub brands: HashMap<Uuid, Brand>,
     pub prices: Prices,
     /// Tuổi tối thiểu của sản phẩm nào có quy định.
-    pub min_ages: HashMap<Uuid, i32>,
+    pub age_gates: HashMap<Uuid, shown::AgeGate>,
     /// Danh sách đang lọc biến thể: chỉ giá của các biến thể này được hiện. `None`: mọi biến thể.
     pub fits: Option<HashSet<Uuid>>,
 }
@@ -388,8 +390,8 @@ impl PublicService {
         let brands = products.iter().filter_map(|full| full.product.brand_id).collect();
         let brands = brands_of(read, view, brands).await?;
         let prices = Self::prices(read, view, &products, at).await?;
-        let min_ages = shown::min_ages(read, &view.tenant, &view.shop, &products).await?;
-        Ok(Listing { products, brands, prices, min_ages, fits: None })
+        let age_gates = shown::age_gates(read, &view.tenant, &view.shop, &products).await?;
+        Ok(Listing { products, brands, prices, age_gates, fits: None })
     }
 
     /// Sản phẩm của danh mục (cả danh mục con) và thương hiệu đang lọc.

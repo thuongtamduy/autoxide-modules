@@ -64,7 +64,8 @@ pub(crate) struct SaleRuleResponse {
     #[schema(example = "goods-origin")]
     code: String,
     /// `attribute` (a value buyers must be told), `statement` (a sentence buyers must see), `document`, `min_age`,
-    /// `max_per_order`, `ban`, `picture` (the product needs one) or `one_of` (the category must also be in one of `groups`).
+    /// `age_declaration` (visitors state their name and age before they see the goods online), `no_cash` (no cash for an order placed
+    /// online), `max_per_order`, `ban`, `picture` (the product needs one) or `one_of` (the category must also be in one of `groups`).
     #[schema(example = "attribute")]
     kind: String,
     /// What it asks, per language. The text of the law itself is in Vietnamese.
@@ -127,7 +128,7 @@ impl SaleRuleResponse {
                 response.online_only = Some(*online_only);
                 response.no_display = Some(*no_display);
             }
-            Require::Picture => {}
+            Require::Picture | Require::AgeDeclaration | Require::NoCash => {}
             Require::OneOf { groups } => response.groups = groups.clone(),
         }
         Ok(response)

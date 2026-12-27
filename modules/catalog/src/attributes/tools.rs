@@ -13,14 +13,15 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::definitions::{AttributeService, Kind, NewAttribute};
-use super::http::AttributeResponse;
+use super::definitions::{AttributeEdits, AttributeService, Kind, NewAttribute};
+use super::http::{AttributeChoiceRequest, AttributeResponse, choices};
 use super::values::AttributeChanges;
 use crate::options::Names;
 use crate::permissions::{CATALOG_MANAGE, CATALOG_READ, CATALOG_WRITE, CATALOG_WRITE_OWN};
 use crate::products::ProductService;
 use crate::products_edit::Edit;
-use crate::tools::{IdInput, edit_tool, invalid};
+use crate::tools::{IdInput, edit_tool, expected, invalid};
+use crate::tools_manage::delete_tool;
 
 /// Which attributes to list.
 #[derive(Debug, Deserialize, Validate, Schema)]
@@ -57,6 +58,30 @@ pub(crate) struct CreateAttributeInput {
     filterable: Option<bool>,
     /// Unit of the organization tree. Omitted: the only unit where you may manage attributes.
     org_id: Option<Uuid>,
+}
+
+/// Changes to an attribute; omitted fields stay as they are. Its code and kind cannot change.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdateAttributeInput {
+    /// Id of the attribute.
+    id: Uuid,
+    /// The `version` you read (`get_attribute`), or `*`.
+    version: String,
+    /// Name by language (`{"en": "Material"}`). Replaces the names of every language.
+    names: Option<BTreeMap<String, String>>,
+    /// Unit by language. Replaces the units of every language; `{}` removes them.
+    units: Option<BTreeMap<String, String>>,
+    /// Replaces the whole list, in display order: send the `code` of every choice you keep. A choice some product has cannot be
+    /// removed (`catalog.attribute_choice_in_use`).
+    #[schema(inline)]
+    choices: Option<Vec<AttributeChoiceRequest>>,
+    /// `true`: buyers can filter products by it. Not for the kinds `text` and `date`.
+    filterable: Option<bool>,
+    /// `false`: buyers do not see it.
+    visible: Option<bool>,
+    /// 0 to 1000000.
+    sort_order: Option<i32>,
 }
 
 /// New values of attributes of a product or variant.
@@ -98,7 +123,8 @@ fn new_attribute(input: CreateAttributeInput) -> Result<NewAttribute, Error> {
 }
 
 pub(crate) fn definitions(service: &Arc<AttributeService>) -> Vec<Tool> {
-    let (list, get, create) = (service.clone(), service.clone(), service.clone());
+    let (list, get, create, update) =
+        (service.clone(), service.clone(), service.clone(), service.clone());
     vec![
         Tool::new(
             "list_attributes",
@@ -141,6 +167,38 @@ pub(crate) fn definitions(service: &Arc<AttributeService>) -> Vec<Tool> {
                         service.create(&tenant, &principal, new_attribute(input)?).await?;
                     Ok::<_, Error>(AttributeResponse::from(full))
                 }
+            },
+        )
+        .requires(CATALOG_MANAGE),
+        Tool::new(
+            "update_attribute",
+            "Change the names, units, choices, position or visibility of an attribute. Products on sale show the change at \
+             once. Send the `version` you read. Returns the attribute with its new `version`.",
+            move |tenant: TenantContext, principal: Principal, input: UpdateAttributeInput| {
+                let service = update.clone();
+                async move {
+                    let (id, expected) = (input.id, expected(&input.version)?);
+                    let edits = AttributeEdits {
+                        names: input.names,
+                        units: input.units,
+                        choices: input.choices.map(choices),
+                        filterable: input.filterable,
+                        visible: input.visible,
+                        sort_order: input.sort_order,
+                    };
+                    let full = service.update(&tenant, &principal, id, edits, expected).await?;
+                    Ok::<_, Error>(AttributeResponse::from(full))
+                }
+            },
+        )
+        .idempotent()
+        .requires(CATALOG_MANAGE),
+        delete_tool(
+            service,
+            "delete_attribute",
+            "Delete an attribute for good. No product may have a value of it. Send the `version` you read.",
+            |service: Arc<AttributeService>, tenant, principal: Principal, id, expected| async move {
+                service.delete(&tenant, &principal, id, expected).await
             },
         )
         .requires(CATALOG_MANAGE),

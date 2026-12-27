@@ -22,6 +22,7 @@ mod m0025_measures;
 mod m0026_sale_notice;
 mod m0027_find;
 mod m0028_drop_export;
+mod m0029_stock;
 
 use autoxide_kernel::migration::Migration;
 
@@ -73,5 +74,7 @@ pub(crate) fn all() -> Vec<Box<dyn Migration>> {
         Box::new(m0027_find::Migration),
         // File xuất chuyển sang khung của core.
         Box::new(m0028_drop_export::Migration),
+        // Lọc hàng còn / hết.
+        Box::new(m0029_stock::Migration),
     ]
 }

@@ -1,4 +1,4 @@
-//! Tool MCP của giấy tờ. Agent xem, nhập bản nháp; xác nhận, thôi dùng là việc của người nên không có tool.
+//! Tool MCP của giấy tờ. Agent xem, nhập, sửa, xoá (chờ duyệt) bản nháp; xác nhận, thôi dùng là việc của người nên không có tool.
 
 use std::sync::Arc;
 
@@ -13,8 +13,12 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::http::DocumentResponse;
-use super::service::{DocumentFilter, DocumentService, NewDocument};
+use super::service::{DocumentEdits, DocumentFilter, DocumentService, NewDocument};
 use crate::permissions::{CATALOG_DOCUMENTS_READ, CATALOG_DOCUMENTS_WRITE};
+use crate::products_dto::patch;
+use crate::products_edit::Patch;
+use crate::tools::expected;
+use crate::tools_manage::delete_tool;
 
 /// Which documents to list.
 #[derive(Debug, Deserialize, Validate, Schema)]
@@ -59,8 +63,42 @@ pub(crate) struct DraftDocumentInput {
     org_id: Option<Uuid>,
 }
 
+/// Changes to a document; omitted fields stay as they are.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdateDocumentInput {
+    /// Id of the document.
+    id: Uuid,
+    /// The `version` you read (`list_product_documents`), or `*`.
+    version: String,
+    number: Option<String>,
+    /// Who issued it.
+    issuer: Option<String>,
+    /// Whom it was issued to.
+    holder: Option<String>,
+    /// `2026-01-31`; `null` removes it.
+    #[serde(default, deserialize_with = "patch")]
+    #[schema(value_type = Option<Date>)]
+    issued_on: Patch<Date>,
+    /// Last day it is valid, `2026-12-31`; `null`: it states none.
+    #[serde(default, deserialize_with = "patch")]
+    #[schema(value_type = Option<Date>)]
+    expires_on: Patch<Date>,
+    /// A PDF, PNG, JPEG or WebP file of `files` you may see, that is not public; `null` removes it.
+    #[serde(default, deserialize_with = "patch")]
+    #[schema(value_type = Option<Uuid>)]
+    file_id: Patch<Uuid>,
+    note: Option<String>,
+    /// Products it also covers.
+    #[serde(default)]
+    add_product_ids: Vec<Uuid>,
+    /// Products it no longer covers. One on sale cannot be removed from a confirmed document.
+    #[serde(default)]
+    remove_product_ids: Vec<Uuid>,
+}
+
 pub(super) fn all(service: &Arc<DocumentService>) -> Vec<Tool> {
-    let (list, draft) = (service.clone(), service.clone());
+    let (list, draft, update) = (service.clone(), service.clone(), service.clone());
     vec![
         Tool::new(
             "list_product_documents",
@@ -105,6 +143,40 @@ pub(super) fn all(service: &Arc<DocumentService>) -> Vec<Tool> {
                     let full = service.create(&tenant, &principal, new).await?;
                     Ok::<_, Error>(DocumentResponse::from(full))
                 }
+            },
+        )
+        .requires(CATALOG_DOCUMENTS_WRITE),
+        Tool::new(
+            "update_document",
+            "Change a draft document of products (`list_product_documents`): once it is confirmed, only a person changes it \
+             (`catalog.person_required`). Send the `version` you read. Returns the document with its new `version`.",
+            move |tenant: TenantContext, principal: Principal, input: UpdateDocumentInput| {
+                let service = update.clone();
+                async move {
+                    let (id, expected) = (input.id, expected(&input.version)?);
+                    let edits = DocumentEdits {
+                        number: input.number,
+                        issuer: input.issuer,
+                        holder: input.holder,
+                        issued_on: input.issued_on,
+                        expires_on: input.expires_on,
+                        file_id: input.file_id,
+                        note: input.note,
+                        add_product_ids: input.add_product_ids,
+                        remove_product_ids: input.remove_product_ids,
+                    };
+                    let full = service.update(&tenant, &principal, id, edits, expected).await?;
+                    Ok::<_, Error>(DocumentResponse::from(full))
+                }
+            },
+        )
+        .requires(CATALOG_DOCUMENTS_WRITE),
+        delete_tool(
+            service,
+            "delete_document",
+            "Delete a document nobody has confirmed, for good. Send the `version` you read.",
+            |service: Arc<DocumentService>, tenant, principal: Principal, id, expected| async move {
+                service.delete(&tenant, &principal, id, expected).await
             },
         )
         .requires(CATALOG_DOCUMENTS_WRITE),

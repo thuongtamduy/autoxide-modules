@@ -28,6 +28,7 @@ use uuid::Uuid;
 use super::prompt::{Parts, Verdict};
 use super::provider::{Failure, Halt};
 use super::settings::{Asked, lock, same_settings, tomorrow};
+use crate::check::From;
 use crate::entity::{AiCheck, AiSettings};
 use crate::ids;
 use crate::registry::{Known, is_not_enabled};
@@ -185,14 +186,24 @@ impl ModerationService {
         known: Known<'_>,
         records: &HashMap<Uuid, ContentRecord>,
         rows: &HashMap<Uuid, AiCheck>,
+        from: From,
     ) -> Result<(), Error> {
         let Some(settings) = self.ai_settings(tenant).await? else { return Ok(()) };
         if !(settings.texts || settings.pictures) || super::prompt::groups(known)?.is_empty() {
             return Ok(());
         }
-        // Bản riêng: bên gọi còn so `records` với lần nạp sau.
-        let mut records = records.clone();
-        self.only_shown_pictures(tenant, &settings, &mut records).await?;
+        // Chưa hỏi `files` ảnh nào công khai: nó trả lời từ bản sao có thể trễ, mà ở đây câu trả lời quyết việc xếp hàng. Ảnh vừa công khai xong đã
+        // lưu bản ghi thì phải chờ tới lượt quét hằng ngày. Cứ xếp; lúc xem ([`look`](Self::look), sau [`SETTLE`]) mới hỏi, không có gì mới thì
+        // không gọi AI. Lượt AI vừa xem xong thì đã hỏi rồi: hỏi lại như nó, không thì bản ghi có ảnh chưa công khai xếp hàng lại mãi.
+        let mut asked = HashMap::new();
+        let records = match from {
+            From::Ai => {
+                asked.clone_from(records);
+                self.only_shown_pictures(tenant, &settings, &mut asked).await?;
+                &asked
+            }
+            From::Save => records,
+        };
         let (mut wanted, mut waiting) = (Vec::new(), false);
         for record in records.values().filter(|record| record.public) {
             let sent = known.outside(record);
@@ -363,6 +374,11 @@ impl ModerationService {
             }
             records => records?,
         };
+        // Dấu của việc đang chờ tính trên mọi ảnh, như lúc xếp hàng ([`queue_for_ai`](Self::queue_for_ai)).
+        let waiting = match records.get(&row.record_id) {
+            Some(record) => queued(settings, &Parts::of(known, &known.outside(record))?),
+            None => String::new(),
+        };
         self.only_shown_pictures(tenant, settings, &mut records).await?;
         let Some(record) = records.get(&row.record_id) else {
             return self.drop_row(tenant, &row).await;
@@ -372,7 +388,7 @@ impl ModerationService {
         let fresh = Fresh::of(settings, record, &parts, Some(&row));
         // Ghi lại đúng nội dung ĐANG xem, có thể mới hơn lúc xếp hàng: event so với nó. Không có gì phải xem thì để trống, như sau khi ghi kết quả,
         // để từ đây mọi thay đổi đều xếp hàng lại được.
-        let reading = if fresh.any() { queued(settings, &parts) } else { String::new() };
+        let reading = if fresh.any() { waiting } else { String::new() };
         if !self.reads(tenant, &row, reading).await? {
             return Ok(Then::Next);
         }
@@ -437,7 +453,7 @@ impl ModerationService {
                 return Ok(Then::Next);
             }
         }
-        self.check(tenant, known, &[row.record_id]).await?;
+        self.check_from(tenant, known, &[row.record_id], From::Ai).await?;
         // `check` vừa thấy chữ mới hơn thì đã đổi `stamp`: dòng ở lại hàng chờ.
         let transaction = tenant.db().begin_write().await?;
         let update = transaction.update::<AiCheck>().filter(mine(&row));

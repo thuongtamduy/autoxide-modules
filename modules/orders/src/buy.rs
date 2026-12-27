@@ -88,6 +88,7 @@ impl OrderService {
             wanted: &wanted,
             choices,
             by_hand: None,
+            in_person: false,
             locale,
             guesser,
             preview,
@@ -142,6 +143,7 @@ impl OrderService {
                 wanted: &wanted,
                 choices,
                 by_hand: None,
+                in_person: false,
                 locale,
                 guesser,
                 preview,
@@ -205,6 +207,7 @@ impl OrderService {
             staff_note,
         };
         let who = Who::staff(principal);
+        let in_person = modules_common::caller::own_session(principal).is_some();
         let typist = Typist::of(principal);
         let guesser = typist.guesser(None);
         let make = move || async move {
@@ -215,6 +218,7 @@ impl OrderService {
                 wanted: &input.lines,
                 choices,
                 by_hand: Some(&input.by_hand),
+                in_person,
                 locale: choices.locale.as_deref(),
                 guesser,
                 preview: false,

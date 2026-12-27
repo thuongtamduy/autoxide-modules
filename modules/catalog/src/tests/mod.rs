@@ -25,6 +25,7 @@ mod public_matrix;
 mod races;
 mod relocation;
 pub(crate) mod tools;
+mod tools_manage;
 mod trash;
 
 use autoxide_kernel::tenancy::{OrgId, OrgTree};

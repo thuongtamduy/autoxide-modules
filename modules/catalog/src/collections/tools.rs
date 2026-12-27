@@ -17,6 +17,7 @@ use super::rules::RulesInput;
 use super::service::{CollectionChanges, CollectionService, NewCollection, TextInput};
 use crate::permissions::{CATALOG_MANAGE, CATALOG_READ};
 use crate::tools::{IdInput, expected, invalid};
+use crate::tools_manage::delete_tool;
 
 /// Paging of a list.
 #[derive(Debug, Deserialize, Validate, Schema)]
@@ -92,6 +93,18 @@ pub(crate) struct UpdateCollectionInput {
     product_ids: Option<Vec<Uuid>>,
 }
 
+/// The products of a collection, chosen by hand.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SetCollectionProductsInput {
+    /// Id of the collection.
+    id: Uuid,
+    /// The `version` you read (`get_collection`), or `*`.
+    version: String,
+    /// At most 500, in display order. Replaces the whole list; an empty list removes them all.
+    product_ids: Vec<Uuid>,
+}
+
 fn new_collection(input: CreateCollectionInput) -> NewCollection {
     let rules = RulesInput {
         category_ids: input.category_ids,
@@ -148,7 +161,7 @@ fn changes(input: UpdateCollectionInput) -> Result<CollectionChanges, Error> {
 
 pub(crate) fn all(service: &Arc<CollectionService>) -> Vec<Tool> {
     let (list, get) = (service.clone(), service.clone());
-    let (create, update) = (service.clone(), service.clone());
+    let (create, update, products) = (service.clone(), service.clone(), service.clone());
     vec![
         Tool::new(
             "list_collections",
@@ -207,6 +220,34 @@ pub(crate) fn all(service: &Arc<CollectionService>) -> Vec<Tool> {
             },
         )
         .idempotent()
+        .requires(CATALOG_MANAGE),
+        Tool::new(
+            "set_collection_products",
+            "Replace the whole list of products of a collection chosen by hand. The website shows it at once. Send the `version` \
+             you read. Returns the collection with its new `version`.",
+            move |tenant: TenantContext, principal: Principal, input: SetCollectionProductsInput| {
+                let service = products.clone();
+                async move {
+                    let (id, expected) = (input.id, expected(&input.version)?);
+                    let changes = CollectionChanges {
+                        product_ids: Some(input.product_ids),
+                        ..CollectionChanges::default()
+                    };
+                    let full = service.update(&tenant, &principal, id, changes, expected).await?;
+                    Ok::<_, Error>(CollectionResponse::whole(full))
+                }
+            },
+        )
+        .idempotent()
+        .requires(CATALOG_MANAGE),
+        delete_tool(
+            service,
+            "delete_collection",
+            "Delete a collection for good. Its products stay; its address answers 410 from then on. Send the `version` you read.",
+            |service: Arc<CollectionService>, tenant, principal: Principal, id, expected| async move {
+                service.delete(&tenant, &principal, id, expected).await
+            },
+        )
         .requires(CATALOG_MANAGE),
     ]
 }

@@ -25,6 +25,7 @@ use crate::products_requests::{
     CreateProductRequest, PriceCurrencyQuery, PriceRequest, ProductListQuery, SetImagesRequest,
     UpdateProductRequest, UpdateVariantRequest, VariantRequest,
 };
+use crate::stock::StockChoice;
 use crate::text;
 
 pub(crate) fn routes(service: Arc<ProductService>) -> Routes {
@@ -95,6 +96,7 @@ async fn list_products(
         category_id: filter.category_id,
         tax_category: filter.tax_category,
         q: text::query(filter.q.as_deref())?,
+        stock: filter.stock.map(StockChoice::from),
     };
     Ok(service.list(&tenant, &principal, &filter, &request).await?.map(ProductSummary::from))
 }
@@ -352,10 +354,13 @@ async fn update_variant(
 /// Requires `catalog.write` (or `catalog.write_own` for a product you created yourself that has never been on sale) and the
 /// `If-Match` header. Only for a product that has never been on sale; otherwise turn the
 /// variant off (`active`).
+///
+/// An AI agent's call waits for a person to approve it.
 #[endpoint(
     delete,
     path = "/products/{id}/variants/{variant_id}",
     permission = ["catalog.write", "catalog.write_own"],
+    approval = "agent",
     params(("id" = Uuid, Path, description = "Id of the product."), ("variant_id" = Uuid, Path, description = "Id of the variant."), ("If-Match" = String, Header, description = "The `ETag` of the product you read (`*`: whatever the version). Missing: `428`; someone changed the product since: `412`.")),
     responses(
         (status = 200, description = "The product after the change.", body = Data<ProductResponse>, etag),

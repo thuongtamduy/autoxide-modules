@@ -141,7 +141,7 @@ fn real(statements: Vec<String>) -> Vec<String> {
     statements.into_iter().filter(|one| !helper(one)).collect()
 }
 
-const PUBLIC: [&str; 24] = [
+const PUBLIC: [&str; 26] = [
     "/products?locale=vi&limit=100",
     "/products?locale=vi&limit=100&sort=price",
     "/products?locale=vi&limit=100&site=a&sort=price",
@@ -149,6 +149,8 @@ const PUBLIC: [&str; 24] = [
     "/products?locale=vi&limit=100&attributes=size:24",
     "/products?locale=vi&limit=100&attributes=size:24&sort=price&price_max=900000",
     "/products?locale=vi&limit=100&count=true",
+    "/products?locale=vi&limit=100&in_stock=true",
+    "/products?locale=vi&limit=100&in_stock=true&sort=price",
     "/product-filters?locale=vi",
     "/product-filters?locale=vi&attributes=size:24",
     "/product-suggestions?locale=vi&q=ha",
@@ -168,10 +170,12 @@ const PUBLIC: [&str; 24] = [
     "/sitemap.xml",
 ];
 
-const ADMIN: [&str; 21] = [
+const ADMIN: [&str; 23] = [
     "/products?limit=100",
     "/products?limit=100&q=hang",
     "/products?limit=100&status=active",
+    "/products?limit=100&stock=in_stock",
+    "/products?limit=100&stock=out_of_stock",
     "/categories?limit=100",
     "/brands?limit=100",
     "/attributes?limit=100",
@@ -218,7 +222,7 @@ async fn measure(app: &TestApp) -> BTreeMap<String, Vec<String>> {
                 Some(figures) => {
                     let of = |one: &&Value| one["id"].as_str().unwrap().starts_with("catalog.");
                     let ours: Vec<&Value> = figures.iter().filter(of).collect();
-                    assert_eq!(ours.len(), 2, "{body}");
+                    assert_eq!(ours.len(), 3, "{body}");
                     assert!(ours.iter().all(|one| one["available"] == true), "{body}");
                 }
                 None => {

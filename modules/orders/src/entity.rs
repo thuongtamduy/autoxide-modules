@@ -185,7 +185,7 @@ pub(crate) struct Order {
     pub buyer_phone: Option<String>,
     pub locale: Option<String>,
 
-    /// Nơi giao; bỏ trống khi nhận tại cửa hàng hay không có gì phải giao.
+    /// Nơi giao. Nhận tại cửa hàng (`pickup`) thì bỏ trống, trừ hàng mà luật đòi địa chỉ của người mua: khi đó là địa chỉ họ khai.
     pub recipient_name: Option<String>,
     pub recipient_phone: Option<String>,
     pub country: Option<String>,
@@ -232,6 +232,8 @@ pub(crate) struct Order {
     pub pickup: bool,
     /// Người mua đã xác nhận đủ chừng này tuổi.
     pub confirmed_age: Option<i32>,
+    /// Có hàng không được nhận tiền mặt (rượu, bia bán trên mạng) lúc đặt.
+    pub no_cash: bool,
     /// Số ngày được trả vì đổi ý mà cửa hàng hứa lúc đặt: đổi cài đặt sau đó không lấy mất của người mua.
     pub return_days: i32,
 

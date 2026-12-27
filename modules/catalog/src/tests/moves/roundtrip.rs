@@ -191,6 +191,19 @@ pub(super) async fn fill(app: &TestApp, tree: &Tree) -> Full {
         on_sale(app, "ada", with(simple("Ấm", "AM"), json!({"org_id": unit(tree.a)}))).await;
     let paired = bundle("Bo rieng", &[&made, &kettle]).await;
     let mixed = bundle("Bo lai", &[&made, &common]).await;
+    // Kho của A và của gốc: còn, hết.
+    let tenant = app.tenant("acme").await.unwrap();
+    for (org, event, product) in
+        [(tree.a, "inventory.stock_back", &made), (tree.root, "inventory.stock_out", &common)]
+    {
+        let house = Uuid::now_v7();
+        let place =
+            json!({"id": house, "org_id": unit(org), "active": true, "serves": "units_below"});
+        let place = json!({"before": null, "after": place});
+        crate::stock::hear(&tenant, "inventory.warehouse_changed", place).await;
+        let told = json!({"org_id": unit(org), "warehouse_id": house, "variant_id": variant(product), "sequence": 1});
+        crate::stock::hear(&tenant, event, told).await;
+    }
     let related = json!({"similar": [common["id"], kettle["id"]], "goes_with": [paired["id"]]});
     ok(app, "PUT", &format!("{uri}/related"), Some(related)).await;
 

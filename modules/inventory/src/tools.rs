@@ -8,7 +8,7 @@ use std::sync::Arc;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::http::{Schema, Validate};
-use autoxide_kernel::mcp::{Deleted, PageInput, Tool};
+use autoxide_kernel::mcp::{Deleted, NoInput, PageInput, Tool};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Timestamp};
@@ -21,7 +21,7 @@ use crate::http::stock::{
     AvailabilityResponse, LedgerEntryResponse, LotResponse, StockResponse, availability,
     entry_filter, stock_filter,
 };
-use crate::http::warehouses::{CreateWarehouseRequest, WarehouseResponse};
+use crate::http::warehouses::{CreateWarehouseRequest, ReplayResponse, WarehouseResponse};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE};
 use crate::service::InventoryService;
 use crate::stock::{EntryFilter, LotFilter};
@@ -219,7 +219,22 @@ fn warehouses(service: &Arc<InventoryService>) -> Vec<Tool> {
     // Mỗi tool giữ một `Arc` riêng tới service (sao `Arc` chỉ tăng bộ đếm).
     let (list, get, create) = (service.clone(), service.clone(), service.clone());
     let (update, delete, to) = (service.clone(), service.clone(), service.clone());
+    let replay = service.clone();
     vec![
+        Tool::new(
+            "replay_stock",
+            "Tell the other modules again which warehouses there are and what they have, when product lists filtered by stock do not \
+             agree with the warehouses. It runs in the background, changes no stock and notifies nobody.",
+            move |tenant: TenantContext, principal: Principal, _: NoInput| {
+                let service = replay.clone();
+                async move {
+                    service.replay_stock(&tenant, &principal).await?;
+                    Ok::<_, Error>(ReplayResponse { queued: true })
+                }
+            },
+        )
+        .idempotent()
+        .requires(INVENTORY_MANAGE),
         Tool::new(
             "list_warehouses",
             "List the warehouses you may see, in the order orders take goods from them.",

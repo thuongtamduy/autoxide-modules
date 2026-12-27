@@ -738,6 +738,12 @@ async fn anh_chua_cong_khai_thi_khong_gui() {
         stage.wait(Duration::from_secs(31)).await;
         let calls = stage.robot.take();
         assert_eq!((calls.len(), calls[0].images), (1, 1));
+        // Xem xong là hết việc: ảnh chưa công khai không làm bản ghi tự xếp hàng lại.
+        for _ in 0..2 {
+            assert!(stage.checks().await.iter().all(|row| row.due_at.is_none()));
+            stage.wait(Duration::from_secs(31)).await;
+            assert!(stage.robot.take().is_empty());
+        }
         stage.drawer.1.lock().unwrap().clear();
         saved(&stage.tenant, id).await;
         stage.wait(Duration::from_secs(31)).await;

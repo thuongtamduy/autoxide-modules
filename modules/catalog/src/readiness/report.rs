@@ -59,13 +59,17 @@ impl Report {
         self.conditions.advice.iter().filter(open)
     }
 
-    /// Các điều đang áp dụng mà không cản việc bán: câu phải hiện, tuổi, số lượng.
+    /// Các điều đang áp dụng mà không cản việc bán: câu phải hiện, tuổi, cách trả tiền, số lượng.
     pub(crate) fn standing(&self) -> impl Iterator<Item = &Duty> {
         let today = self.conditions.today;
         self.conditions.duties.iter().filter(move |duty| {
             let kind = matches!(
                 duty.require,
-                Require::Statement { .. } | Require::MinAge { .. } | Require::MaxPerOrder { .. }
+                Require::Statement { .. }
+                    | Require::MinAge { .. }
+                    | Require::AgeDeclaration
+                    | Require::NoCash
+                    | Require::MaxPerOrder { .. }
             );
             kind && duty.applies_on(today)
         })

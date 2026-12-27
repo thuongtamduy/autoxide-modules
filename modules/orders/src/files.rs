@@ -20,7 +20,7 @@ const ROWS_MAX: i64 = 20_000;
 const BYTES_MAX: usize = 16 * 1024 * 1024;
 const BATCH: u64 = 200;
 
-const ORDER_COLUMNS: [&str; 33] = [
+const ORDER_COLUMNS: [&str; 34] = [
     "number",
     "placed_at",
     "status",
@@ -54,6 +54,7 @@ const ORDER_COLUMNS: [&str; 33] = [
     "delivered_at",
     "cancelled_at",
     "cancel_reason",
+    "pickup",
 ];
 const LINE_COLUMNS: [&str; 16] = [
     "number",
@@ -92,7 +93,7 @@ fn time(at: Option<Timestamp>) -> String {
     at.map(Timestamp::to_rfc3339).unwrap_or_default()
 }
 
-fn order_cells(row: &Order) -> [String; 33] {
+fn order_cells(row: &Order) -> [String; 34] {
     let text = |value: &Option<String>| value.clone().unwrap_or_default();
     [
         text(&row.number),
@@ -128,6 +129,7 @@ fn order_cells(row: &Order) -> [String; 33] {
         time(row.delivered_at),
         time(row.cancelled_at),
         text(&row.cancel_reason),
+        row.pickup.to_string(),
     ]
 }
 

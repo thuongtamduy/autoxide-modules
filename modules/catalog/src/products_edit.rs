@@ -45,7 +45,7 @@ use crate::seo::meta::Seo;
 use crate::seo::{self, edit::Alts};
 use crate::variants_facts::{self, FactChanges};
 use crate::variants_warranty::{self, WarrantyEdit};
-use crate::{codes, price_spans, products_check as check, scope, taxes, versions};
+use crate::{codes, price_spans, products_check as check, scope, stock, taxes, versions};
 
 /// Trường gửi lên để đổi: vắng là giữ, `Some(None)` là bỏ giá trị.
 pub(crate) type Patch<T> = Option<Option<T>>;
@@ -724,6 +724,7 @@ impl ProductService {
         values::drop_variant(work.transaction, full, variant_id).await?;
         bundles::drop_variant(work.transaction, full, variant_id).await?;
         digital::drop_variant(work.transaction, work.tenant, full, variant_id).await?;
+        stock::erase(work.transaction, &[variant_id]).await?;
         let change = Change::deleted(full.variant_snapshot(&gone));
         self.record(work, full, &VariantDeleted(change)).await
     }
