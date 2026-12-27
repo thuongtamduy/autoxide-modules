@@ -191,6 +191,7 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   `privacy`. Dọn rồi không lấy lại được: tên người lập đơn, lập phiếu kho, viết ghi chú, bình luận, giỏ hàng, hồ sơ khách gắn với tài khoản đó.
   - **Trước đêm đó, người vận hành phải chắc bảng tài khoản đủ.** Database chính từng khôi phục từ bản sao lưu cũ, hay từng chuyển tài khoản giữa hai hệ thống, thì phải có lại đủ tài khoản TRƯỚC khi job chạy; chưa chắc thì tắt module `privacy` tới khi xong.
   - Khôi phục database về sau cũng vậy: có lại tài khoản trước, rồi mới bật worker.
+- **Địa chỉ nhận tin của hãng vận chuyển đổi ở bản này** (27/12/2026): cửa hàng đã dán địa chỉ ở trang của hãng thì lấy lại ở `GET /shipping/carriers` và dán lại (vì sao: Module `shipping`, "Hãng vận chuyển").
 - **Module chỉ nêu ID chắc chắn là tài khoản:** cột do chính module ghi từ người đang gọi. Không nêu ID người ta gõ vào (tài khoản gắn với hồ sơ tác giả), hồ sơ khách không có tài khoản, thư đăng ký nhận tin của người vãng lai, người ký lệnh hạn chế theo luật (giữ làm bằng chứng). Nêu nhầm thì dữ liệu thật bị xoá trong đêm; quên nêu thì chỉ là dọn chậm.
   `menus` và `moderation` không giữ ID người nào.
 

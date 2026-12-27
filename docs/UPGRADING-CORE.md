@@ -16,7 +16,7 @@ hình — ghi chú nâng cấp nằm trong `CHANGELOG.md` của core.
 
 Để có thư viện dựng sẵn của mốc mới, trước khi bắt tay vào: chạy workflow `core-libs` với mốc đó (chừng 20 phút):
 `gh api -X POST repos/<chủ>/<repo>/actions/workflows/core-libs.yml/dispatches -f ref=main -f "inputs[tag]=v0.2.0"`.
-Đổi mốc xong (bước 1) thì `rm -rf target && scripts/core-libs.sh fetch`. Push nhánh `claude/core-*` đổi `Cargo.lock` cũng tự
+Mốc mới bỏ một feature hay một crate mà `main` còn khai thì workflow này hỏng: bỏ qua, gói sẽ có khi push nhánh `claude/core-*`. Đổi mốc xong (bước 1) thì `rm -rf target && scripts/core-libs.sh fetch`. Push nhánh `claude/core-*` đổi `Cargo.lock` cũng tự
 dựng gói.
 
 1. **Đổi mốc** (phần máy móc, giống nhau mọi phiên):
@@ -27,6 +27,7 @@ dựng gói.
 
    Script đổi mọi dòng `autoxide*`, lấy `Cargo.lock` của core ở mốc mới rồi `cargo update --workspace`, cài
    `cargo autoxide` đúng mốc, chép `CHANGELOG.md` của core vào `target/core-upgrade/` và in vị trí các mục cần đọc.
+   Mốc mới bỏ một feature mà `modules/*/Cargo.toml` còn bật thì `cargo update` trong script báo lỗi: đọc mục Breaking trước, gỡ feature đó rồi chạy lại script.
 2. **Đọc ghi chú:** mọi mục `### Upgrade notes` và `### Breaking (Rust)` của **mọi bản** từ sau mốc cũ tới mốc mới
    (không chỉ bản mới nhất). Ghi lại những điều chạm module này.
 3. **Luật của core:** `cargo autoxide check modules` — sửa từng vi phạm theo "how to fix".
