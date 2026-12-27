@@ -11,7 +11,7 @@ const LATE: &str = "orders_order_late_idx";
 
 impl Migration for Delivery {
     fn name(&self) -> &'static str {
-        "m0003_delivery"
+        "m0005_delivery"
     }
 
     fn up(&self, plan: &mut Plan) {
