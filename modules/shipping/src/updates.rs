@@ -64,7 +64,7 @@ pub(crate) struct UpdateFilter {
 
 impl ShippingService {
     /// Kiện mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` nói tới bằng mã này; khách đứng trước được tìm trước.
-    async fn parcel_booked(
+    pub(crate) async fn parcel_booked(
         &self,
         tenant: &TenantContext,
         carrier: &str,
@@ -180,12 +180,22 @@ impl ShippingService {
             let known =
                 find.filter(Update::TRACKING_KEY.eq(row.tracking_key.clone())).one().await?;
             if let Some(known) = known {
-                // Tin đang chờ mà nay có người gõ mã của nó: từ đây nó là tin của kiện này, làm chưa được thì lượt sau làm.
-                if let Some(parcel) = parcel_id.filter(|_| known.parcel_id.is_none()) {
+                // Tin đang chờ mà nay có kiện mang mã của nó: từ đây nó là tin của kiện này, làm chưa được thì lượt sau làm. Tin đã bỏ vì không ai biết mã mà hãng gửi lại thì cũng vậy: chưa ai
+                // từng làm theo nó. Tin đã làm, hay đã bị từ chối vì lẽ khác, thì để yên.
+                let waiting = known.state == update_state::WAITING;
+                let dropped = known.state == update_state::REFUSED
+                    && known.problem.as_deref() == Some(UNKNOWN);
+                let news = dropped || (waiting && known.parcel_id != parcel_id);
+                if let Some(parcel) = parcel_id.filter(|_| news) {
                     let update = transaction.update::<Update>();
-                    let update = update.set(Update::PARCEL_ID, Some(parcel));
-                    let update = update.set(Update::ORG_ID, row.org_id);
-                    update.filter(Update::ID.eq(known.id)).exec().await?;
+                    let update = update
+                        .set(Update::PARCEL_ID, Some(parcel))
+                        .set(Update::ORG_ID, row.org_id)
+                        .set(Update::STATE, update_state::WAITING.to_owned())
+                        .set(Update::PROBLEM, None)
+                        .set(Update::DONE_AT, None);
+                    let update = update.filter(Update::ID.eq(known.id));
+                    update.filter(Update::STATE.eq(known.state.clone())).exec().await?;
                     transaction.commit().await?;
                 }
                 return Ok(known.id);
@@ -229,11 +239,14 @@ impl ShippingService {
         if row.state != update_state::WAITING {
             return Ok(());
         }
-        let parcel = match (row.parcel_id, found) {
-            (Some(parcel), _) => Some(self.read_parcel(tenant, parcel).await?),
-            (None, Some(parcel)) => Some(parcel),
+        let bound = match row.parcel_id {
+            Some(parcel) if found.is_none() => self.still_of(tenant, &row, parcel).await?,
+            _ => None,
+        };
+        let parcel = match found.or(bound) {
+            Some(parcel) => Some(parcel),
             // Hãng vừa trả lời lệnh đặt: tin về mã đó đã tới trước. Mã người gõ thì phải hỏi mọi khách trước đã.
-            (None, None) => {
+            None => {
                 let (homes, code) = (homes_for(tenant, &row).await?, &row.tracking_key);
                 let given = Wanted::Given;
                 self.parcel_booked(tenant, &row.source, &homes, code, given).await?
@@ -251,6 +264,35 @@ impl ShippingService {
             Err(error) => return Err(error),
         };
         self.close_update(tenant, &row, Some(&parcel), state, problem.as_deref()).await
+    }
+
+    /// Kiện mà tin đang chờ này đã được gắn vào, nếu tin vẫn là của nó. Trong lúc chờ, người ta có thể đã sửa mã gõ nhầm, hay hãng đã nói mã đó là của kiện khác: tin theo MÃ, nên khi đó gỡ ra
+    /// để tìm lại từ đầu.
+    async fn still_of(
+        &self,
+        tenant: &TenantContext,
+        row: &Update,
+        parcel: Uuid,
+    ) -> Result<Option<Parcel>, Error> {
+        let parcel = self.read_parcel(tenant, parcel).await?;
+        // Dòng của file nhập nêu đích danh kiện, không phải nêu mã. Kiện đã huỷ thì nhả mã người gõ ra.
+        let holds = parcel.code_given || status_of(&parcel) != Status::Cancelled;
+        let named = parcel.tracking_key.as_deref() == Some(row.tracking_key.as_str());
+        if row.source == IMPORT || (named && holds && !parcel.code_lost) {
+            return Ok(Some(parcel));
+        }
+        let (parcel, root) = (parcel.id, scope::root(tenant));
+        let work = move || async move {
+            let transaction = tenant.db().begin_write().await?;
+            let update = transaction.update::<Update>();
+            let update = update.set(Update::PARCEL_ID, None).set(Update::ORG_ID, root);
+            let update = update.filter(Update::ID.eq(row.id));
+            let update = update.filter(Update::STATE.eq(update_state::WAITING.to_owned()));
+            update.filter(Update::PARCEL_ID.eq(Some(parcel))).exec().await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(work).await?;
+        Ok(None)
     }
 
     /// Việc của job với tin `id` đang chờ: làm theo nó, hay đưa nó tới khách đang giữ kiện (khách đó vừa hết tạm nghỉ, vừa hết chỉ đọc), hay thôi chờ.

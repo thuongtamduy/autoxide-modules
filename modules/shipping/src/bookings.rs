@@ -81,6 +81,11 @@ pub(crate) fn by_hand(parcel: &Parcel) -> bool {
     parcel.carrier.is_some() && parcel.booking == booking::BOOKED && !parcel.code_given
 }
 
+/// Lệnh đặt gần nhất đã đủ lâu để hãng làm xong: nay hãng nói không có vận đơn thì tin được.
+fn is_quiet(asked_at: Option<Timestamp>) -> bool {
+    asked_at.is_none_or(|at| at <= Timestamp::now() - STUCK)
+}
+
 fn booked_by_hand() -> Error {
     Error::conflict(
         "shipping.booked_by_hand",
@@ -216,8 +221,7 @@ impl ShippingService {
                 {
                     return self.booked(tenant, who, &asked, found).await;
                 }
-                let quiet = earlier.is_none_or(|at| at <= Timestamp::now() - STUCK);
-                self.booking_refused(tenant, who, &asked, error.code(), quiet).await?;
+                self.booking_refused(tenant, who, &asked, error.code(), is_quiet(earlier)).await?;
                 Err(error)
             }
             Err(error) => Err(error),
@@ -253,6 +257,8 @@ impl ShippingService {
     ) -> Result<Parcel, Error> {
         match self.look_up(tenant, carrier, seen).await? {
             Some(found) => self.booked(tenant, who, seen, found).await,
+            // Lệnh đặt vừa gửi có thể còn đang được làm: hỏi lại sau, đừng vội quên.
+            None if !is_quiet(seen.asked_at) => Ok(seen.clone()),
             // Hãng không biết kiện này: hàng đi đường khác, và người cần biết là hãng sẽ không báo gì.
             None => {
                 let code = Some(problems::NOT_BOOKED);
@@ -413,10 +419,8 @@ impl ShippingService {
         let find = find.filter(Parcel::CARRIER.eq(real.carrier.clone()));
         let find = find.filter(Parcel::BOOKED_IN.eq(real.booked_in));
         let find = find.filter(Parcel::CODE_GIVEN.eq(false)).order_asc(Parcel::ID).for_update();
+        // Cả kiện đã xong: nó không còn gì để vướng, nhưng tin của mã đó cũng không còn là của nó.
         for before in find.all().await? {
-            if is_over(&before) {
-                continue;
-            }
             let mut after = next(&before);
             after.code_lost = true;
             problems::compare(&mut after);
@@ -503,7 +507,8 @@ impl ShippingService {
             match before.booking.as_str() {
                 booking::REFUSED if status_of(&before) == Status::Waiting => {
                     // Tài khoản cũ có thể đang giữ một vận đơn chưa ai biết: đặt bằng tài khoản khác là thành hai.
-                    if may_be_booked(&before) {
+                    // Đã có mã của hãng (đặt lại hỏng, rồi tách sang đây) thì càng vậy.
+                    if may_be_booked(&before) || before.code_given {
                         self.carrier_of(tenant, &before)?;
                     }
                 }

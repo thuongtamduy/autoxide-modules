@@ -307,6 +307,11 @@ impl ShippingService {
             (None, _) => booking::NONE,
         };
         let key = input.tracking_code.as_deref().map(tracking_key);
+        if let (Some(carrier), Some(key)) = (&carrier, &key)
+            && self.given_elsewhere(tenant, carrier, key).await?
+        {
+            return Err(code_taken());
+        }
         let parcel = Parcel {
             id: Uuid::now_v7(),
             tenant_id: TenantKey::new(tenant.id()),
@@ -491,6 +496,26 @@ impl ShippingService {
         read.find::<History>().filter(History::PARCEL_ID.eq(id)).page(History::ID, page).await
     }
 
+    /// Mã sắp gõ vào kiện `id` không phải là của một kiện đã tách sang khách khác. Hỏi khách khác thì phải ở ngoài transaction.
+    async fn code_is_here(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+        key: &str,
+    ) -> Result<(), Error> {
+        let parcel = self.read_parcel(tenant, id).await?;
+        let read = tenant.db().read_latest();
+        let hidden = parcel_not_found;
+        UNIT.require_at(principal, &read, &SHIPPING_WRITE, parcel.org_id, hidden).await?;
+        let Some(carrier) = parcel.carrier.as_deref() else { return Ok(()) };
+        // Ô mã của form để nguyên thì không phải là gõ mã.
+        if parcel.tracking_key.as_deref() == Some(key) {
+            return Ok(());
+        }
+        if self.given_elsewhere(tenant, carrier, key).await? { Err(code_taken()) } else { Ok(()) }
+    }
+
     /// Sửa kiện. Hãng đã nhận đặt thì mã vận đơn và kích thước là của hãng, không sửa ở đây; kiện đã xong thì chỉ còn sửa ghi chú.
     pub(crate) async fn change_parcel(
         &self,
@@ -512,6 +537,9 @@ impl ShippingService {
         let asked = change.asked_minor;
         text::optional_range("carrier_cash_minor", asked, 0, text::AMOUNT_MAX, &mut problems);
         text::finish(problems)?;
+        if let Some(Some(code)) = tracking_code {
+            self.code_is_here(tenant, principal, id, &tracking_key(code)).await?;
+        }
         let who = &Who::staff(principal);
         let size = change.size;
         let work = move || async move {

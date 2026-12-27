@@ -29,7 +29,7 @@ const UPDATES_MAX: usize = 500;
 /// Mở khách ghi trong địa chỉ, và các khách dữ liệu của nó đã sang.
 pub(crate) const RECEIVE: CrossTenant = CrossTenant::new(
     "shipping.receive_updates",
-    "Open the tenant named by the address a carrier sends updates to, and those its parcels went to in a split or merge.",
+    "Open the tenant whose account at a carrier a parcel was booked with, and those its parcels went to in a split or merge.",
 );
 
 fn unknown() -> Error {
@@ -49,6 +49,11 @@ fn hex(bytes: &[u8]) -> String {
 fn unhex(text: &str) -> Option<Vec<u8>> {
     let pair = |at: usize| u8::from_str_radix(text.get(at..at + 2)?, 16).ok();
     (text.len() == 64).then(|| (0..64).step_by(2).map(pair).collect())?
+}
+
+/// Dạng token nêu khách `home`, như `link_token` viết; phần sau dấu chấm không ai đọc ở đây.
+fn home_token(home: Uuid) -> String {
+    format!("t{}.home", home.simple())
 }
 
 /// Kết quả đưa một mẻ tin đi các khách.
@@ -117,8 +122,7 @@ impl ShippingService {
             if spread.left.is_empty() {
                 return Ok(());
             }
-            // Dạng token nêu khách, như `link_token` viết; phần sau dấu chấm không ai đọc ở đây.
-            let token = format!("t{}.home", home.simple());
+            let token = home_token(*home);
             let link = self.directory.link_tenants(&RECEIVE, None, &token)?;
             let mut link = link.ok_or_else(unknown)?;
             while !spread.left.is_empty()
@@ -148,6 +152,29 @@ impl ShippingService {
             }
         }
         Ok(())
+    }
+
+    /// Mã `key` hãng đã trả cho một kiện nay ở khách khác, đặt bằng tài khoản của khách này trước khi tách. Người đang gõ nó vào một kiện ở đây là gõ nhầm. Chỉ hỏi được khách đang mở.
+    pub(crate) async fn given_elsewhere(
+        &self,
+        tenant: &TenantContext,
+        carrier: &str,
+        key: &str,
+    ) -> Result<bool, Error> {
+        let own = tenant.id();
+        let token = home_token(own.as_uuid());
+        let link = self.directory.link_tenants(&RECEIVE, None, &token)?;
+        let mut link = link.ok_or_else(unknown)?;
+        while let Some(other) = link.next().await? {
+            if other.id() == own {
+                continue;
+            }
+            let homes = [own.as_uuid()];
+            if self.parcel_booked(&other, carrier, &homes, key, Wanted::Given).await?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Nhận một tin nhắn của hãng. Trả số tin trong đó.
