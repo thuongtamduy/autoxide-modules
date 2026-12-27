@@ -19,6 +19,8 @@ use uuid::Uuid;
 use crate::api::{CarrierMessage, CarrierUpdate};
 use crate::entity::Account;
 use crate::service::ShippingService;
+use crate::text::tracking_key;
+use crate::updates::{EVENT_MAX, Wanted};
 
 const PURPOSE: &str = "shipping.webhook";
 /// Một request nêu nhiều hơn chừng này tin thì không phải là một tin nhắn, mà là một file.
@@ -78,6 +80,46 @@ impl ShippingService {
         Ok(false)
     }
 
+    /// Đưa các tin tới từng khách đang giữ kiện đặt bằng tài khoản của `homes`, theo dấu tách / gộp của từng tài khoản. Trả những tin chưa ai nhận.
+    async fn spread<'u>(
+        &self,
+        carrier: &str,
+        homes: &[Uuid],
+        mut left: Vec<&'u CarrierUpdate>,
+        wanted: Wanted,
+    ) -> Result<Vec<&'u CarrierUpdate>, Error> {
+        let mut asked: Vec<TenantId> = Vec::new();
+        for home in homes {
+            if left.is_empty() {
+                break;
+            }
+            // Dạng token nêu khách, như `link_token` viết; phần sau dấu chấm không ai đọc ở đây.
+            let token = format!("t{}.home", home.simple());
+            let link = self.directory.link_tenants(&RECEIVE, None, &token)?;
+            let mut link = link.ok_or_else(unknown)?;
+            while !left.is_empty()
+                && let Some(tenant) = link.next().await?
+            {
+                if asked.contains(&tenant.id()) {
+                    continue;
+                }
+                asked.push(tenant.id());
+                let mut still = Vec::new();
+                for update in left {
+                    if !self.receive(&tenant, carrier, homes, update, wanted).await? {
+                        still.push(update);
+                    }
+                }
+                left = still;
+            }
+            if !left.is_empty() {
+                // Có khách chưa hỏi được: hãng gửi lại cả tin nhắn, tin nào đã nhận thì lần sau không làm gì.
+                link.ensure_complete().map_err(|error| try_later(&error))?;
+            }
+        }
+        Ok(left)
+    }
+
     /// Nhận một tin nhắn của hãng. Trả số tin trong đó.
     pub(crate) async fn carrier_message(
         &self,
@@ -98,7 +140,7 @@ impl ShippingService {
         if keeper.as_ref().map(|tenant| tenant.id().as_uuid()) != Some(issuer) {
             // Khách ghi trong địa chỉ không mở được. Đang được dời, tách hay gộp thì 503 để hãng gửi lại. Đã gộp thì CHỈ khách đã nhận nó mới nắm tài khoản của nó: khách từng tách ra
             // từ nó thì không, dù cũng nằm trên đường đi của dữ liệu.
-            link.ensure_complete()?;
+            link.ensure_complete().map_err(|error| try_later(&error))?;
             link = follow()?;
             keeper = None;
             while let Some(tenant) = link.next().await? {
@@ -109,7 +151,7 @@ impl ShippingService {
             }
         }
         let Some(keeper) = keeper else {
-            link.ensure_complete()?;
+            link.ensure_complete().map_err(|error| try_later(&error))?;
             return Err(unknown());
         };
         let message = CarrierMessage { headers, body };
@@ -123,27 +165,20 @@ impl ShippingService {
         // Khách này nói được về mọi kiện đặt bằng tài khoản nó nắm: người vận hành có thể đã đổi địa chỉ ở trang của hãng sau khi gộp.
         let mut homes = vec![issuer];
         if keeper.id().as_uuid() == issuer {
-            homes.extend(homes_of(&keeper).await?);
+            let more = homes_of(&keeper).await?;
+            homes.extend(more.into_iter().filter(|home| *home != issuer));
         }
-        let mut left: Vec<&CarrierUpdate> = updates.iter().collect();
-        let mut link = follow()?;
-        while !left.is_empty()
-            && let Some(tenant) = link.next().await?
-        {
-            let mut still = Vec::new();
-            for update in left {
-                if !self.receive(&tenant, carrier, &homes, update, false).await? {
-                    still.push(update);
-                }
-            }
-            left = still;
+        let count = updates.len();
+        let mut left: Vec<&CarrierUpdate> = updates.iter().filter(|one| usable(one)).collect();
+        if left.len() < count {
+            tracing::error!(carrier, "a carrier sent updates without a usable id or code");
         }
-        if !left.is_empty() {
-            // Có khách chưa hỏi được: hãng gửi lại cả tin nhắn, tin nào đã nhận thì lần sau không làm gì.
-            link.ensure_complete()?;
+        // Tìm khắp nơi kiện có mã do hãng trả lời trước, rồi mới tới mã người gõ.
+        for wanted in [Wanted::Given, Wanted::Known] {
+            left = self.spread(carrier, &homes, left, wanted).await?;
         }
         for update in left {
-            self.receive(&keeper, carrier, &homes, update, true).await?;
+            self.receive(&keeper, carrier, &homes, update, Wanted::Any).await?;
         }
         Ok(updates.len())
     }
@@ -178,6 +213,34 @@ pub(crate) async fn remember_account(
         created_at: Timestamp::now(),
     };
     transaction.insert(row).exec().await.map(drop)
+}
+
+/// Tin có mã của nó và mã vận đơn, vừa cột.
+fn usable(said: &CarrierUpdate) -> bool {
+    let event = said.event_id.trim();
+    let named = !event.is_empty() && event.chars().count() <= EVENT_MAX;
+    named && !tracking_key(&said.tracking_code).is_empty()
+}
+
+/// Khách đang nghỉ, chỉ đọc hay đang được dời: hãng phải gửi lại sau. Nhiều hãng thôi gửi khi nhận 4xx, nên luôn là 503.
+pub(crate) fn try_later(error: &Error) -> Error {
+    tracing::warn!(code = error.code(), "a message of a carrier has to come again");
+    Error::unavailable(
+        "shipping.webhook_later",
+        "This shop cannot take messages now. Send it again later.",
+    )
+}
+
+/// Sau khi gộp, tài khoản của khách đã gộp là của CẢ khách nhận: đưa dòng của nó lên gốc, để sau này tách nút đó ra thì tài khoản ở lại.
+pub(crate) async fn raise_accounts(tenant: &TenantContext) -> Result<(), Error> {
+    let root = scope::root(tenant);
+    let work = move || async move {
+        let transaction = tenant.db().begin_write().await?;
+        let update = transaction.update::<Account>().set(Account::ORG_ID, root);
+        update.filter(Account::ORG_ID.ne(root)).exec().await?;
+        transaction.commit().await
+    };
+    tenant.db().write_with_retry(work).await
 }
 
 /// Một câu cho mọi cách sai: chữ ký, nội dung không đọc được. Nói rõ hơn thì giúp người đang dò.

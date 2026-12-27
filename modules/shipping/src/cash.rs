@@ -50,6 +50,7 @@ fn row_of(parcel: &Parcel, expected: i64, now: Timestamp) -> Cash {
         currency: parcel.currency.clone(),
         expected_minor: expected,
         collected_minor: None,
+        other_minor: None,
         collected_at: None,
         payment_id: None,
         problem: None,
@@ -70,6 +71,7 @@ async fn save(transaction: &TenantTx, after: &Cash) -> Result<(), Error> {
         .set(Cash::STATE, after.state.clone())
         .set(Cash::EXPECTED_MINOR, after.expected_minor)
         .set(Cash::COLLECTED_MINOR, after.collected_minor)
+        .set(Cash::OTHER_MINOR, after.other_minor)
         .set(Cash::COLLECTED_AT, after.collected_at)
         .set(Cash::PAYMENT_ID, after.payment_id)
         .set(Cash::PROBLEM, after.problem.clone())
@@ -210,12 +212,18 @@ impl ShippingService {
             let other = before.state == cash_state::REFUSED
                 && before.collected_minor != Some(collected)
                 && who.user_id.is_none();
+            after.other_minor = before.collected_minor.filter(|_| other);
             after.problem = other.then(|| REPORTED_TWICE.to_owned());
             after.odd = other || collected != before.expected_minor;
             (after.checked_at, after.checked_by, after.check_note) = (None, None, None);
         } else if before.collected_minor == Some(collected) {
             return Ok(());
+        } else if before.checked_at.is_some() && before.other_minor == Some(collected) {
+            // Người đối soát đã xem đúng chỗ lệch này rồi.
+            return Ok(());
         } else {
+            after.other_minor = Some(collected);
+            (after.checked_at, after.checked_by, after.check_note) = (None, None, None);
             after.problem = Some(REPORTED_TWICE.to_owned());
             after.odd = true;
         }

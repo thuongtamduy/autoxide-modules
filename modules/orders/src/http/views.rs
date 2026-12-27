@@ -563,6 +563,9 @@ pub(crate) struct FullOrderResponse {
     cancel_reason: Option<String>,
     /// The law wants the money that waits to be given back by this moment.
     refund_by: Option<Timestamp>,
+    /// The buyer was told, before they ordered, to get the goods between these days (in Vietnam). `null`: nothing was said.
+    promised_from: Option<Date>,
+    promised_by: Option<Date>,
     placed_at: Option<Timestamp>,
     confirmed_at: Option<Timestamp>,
     shipped_at: Option<Timestamp>,
@@ -613,6 +616,8 @@ pub(crate) fn staff_view(view: OrderView) -> Result<FullOrderResponse, Error> {
         expires_at: order.expires_at,
         cancel_reason: order.cancel_reason,
         refund_by,
+        promised_from: order.promised_from,
+        promised_by: order.promised_by,
         placed_at: order.placed_at,
         confirmed_at: order.confirmed_at,
         shipped_at: order.shipped_at,
@@ -676,6 +681,9 @@ pub(crate) struct MyOrderResponse {
     /// The shop has to give your money back by this moment.
     refund_by: Option<Timestamp>,
     steps: Vec<MyOrderStepResponse>,
+    /// You get the goods between these days (in Vietnam). `null`: nothing was said.
+    promised_from: Option<Date>,
+    promised_by: Option<Date>,
     placed_at: Option<Timestamp>,
     /// Whether you can cancel it now.
     can_cancel: bool,
@@ -748,6 +756,8 @@ pub(crate) fn my_view(view: OrderView, steps: Vec<History>) -> Result<MyOrderRes
                 MyOrderStepResponse { at: received.unwrap_or(step.created_at), action: step.action }
             })
             .collect(),
+        promised_from: order.promised_from,
+        promised_by: order.promised_by,
         placed_at: order.placed_at,
         return_windows,
     })

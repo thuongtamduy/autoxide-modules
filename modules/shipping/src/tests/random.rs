@@ -377,7 +377,8 @@ async fn check(chain: &Chain) -> BTreeMap<&'static str, Vec<String>> {
             match &parcel.problem {
                 // Hai chỗ vướng chỉ người gỡ được; cuối chuỗi họ đóng ([`close_all`]).
                 Some(code)
-                    if code == "shipping.still_at_carrier" && parcel.status == "cancelled" => {}
+                    if code == "shipping.carrier_disagrees"
+                        && (parcel.settled || parcel.status == "cancelled") => {}
                 Some(code)
                     if code == "shipping.order_cancelled"
                         && parcel.status == "delivered"
@@ -489,18 +490,21 @@ async fn with_problem(store: &Store) -> Vec<Value> {
 
 /// Kiện nào đã tới cuối đường mà còn vướng thì người đóng được, và nó hết vướng thật.
 async fn close_all(store: &Store) {
-    for (which, status) in
-        [("shipping.still_at_carrier", "cancelled"), ("shipping.order_cancelled", "delivered")]
-    {
-        let page = with_problem(store).await;
-        for parcel in page.iter().filter(|one| one["problem"] == which && one["status"] == status) {
-            let uri = format!("/shipping/parcels/{}/close", id(parcel));
-            ok(store, "boss", "POST", &uri, Some(json!({"note": "đã lo xong"}))).await;
-        }
+    let ends = |one: &Value| match one["problem"].as_str() {
+        Some("shipping.carrier_disagrees") => true,
+        Some("shipping.order_cancelled") => one["status"] == "delivered",
+        _ => false,
+    };
+    for parcel in with_problem(store).await.iter().filter(|one| ends(one)) {
+        let uri = format!("/shipping/parcels/{}/close", id(parcel));
+        ok(store, "boss", "POST", &uri, Some(json!({"note": "đã lo xong"}))).await;
     }
     pass(store, Duration::from_days(1)).await;
     let left = with_problem(store).await;
-    let over = |one: &&Value| ["delivered", "cancelled"].contains(&text(&one["status"]).as_str());
+    let over = |one: &&Value| {
+        one["settled"] == true
+            || ["delivered", "cancelled"].contains(&text(&one["status"]).as_str())
+    };
     assert_eq!(left.iter().filter(over).count(), 0, "{left:#?}");
 }
 

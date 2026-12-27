@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use autoxide_kernel::db::Queries as _;
+use autoxide_kernel::db::{Cond, Queries as _};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::tenancy::TenantContext;
@@ -14,7 +14,7 @@ use crate::api::{
     PartInfo, PaymentResult, Payments, RefundOutcome, ShipTo, ShippingRates,
 };
 use crate::balance;
-use crate::entity::{Order, Part, method, status};
+use crate::entity::{Order, Part, method, payment_status, status};
 use crate::errors::order_not_found;
 use crate::lifecycle::Carrier;
 use crate::notice::Teller;
@@ -93,6 +93,7 @@ fn info(order: Order, parts: Vec<Part>) -> Result<OrderInfo, Error> {
         shipped_at: order.shipped_at,
         delivered_at: order.delivered_at,
         ship_to,
+        address_changed_at: order.address_changed_at,
         parts: parts.into_iter().map(part).collect(),
     })
 }
@@ -164,8 +165,12 @@ impl Orders for Provided {
         after: Option<Uuid>,
     ) -> Result<Vec<OrderInfo>, Error> {
         let read = tenant.db().read_latest();
-        let here = [status::CONFIRMED, status::PREPARING].map(str::to_owned);
-        let find = read.find::<Order>().filter(Order::STATUS.is_in(here));
+        let open = [status::CONFIRMED, status::PREPARING, status::SHIPPED].map(str::to_owned);
+        let find = read.find::<Order>().filter(Order::STATUS.is_in(open));
+        // Đơn trả trước còn nợ thì cửa hàng đang chờ người mua, không phải ngược lại.
+        let paid = [payment_status::PAID, payment_status::PARTLY_REFUNDED].map(str::to_owned);
+        let cod = Order::PAYMENT_METHOD.eq(method::COD.to_owned());
+        let find = find.filter(Cond::any().with(cod).with(Order::PAYMENT_STATUS.is_in(paid)));
         let find = find.filter(Order::PROMISED_BY.lt(Some(today)));
         let find = find.filter(Order::LATE_TOLD_AT.is_null());
         let find = find.filter(Order::ID.gt(after.unwrap_or_else(Uuid::nil)));

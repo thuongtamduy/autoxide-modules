@@ -7,7 +7,7 @@
 //! Đứt ở đâu thì job làm tiếp từ nhịp 2 ([`ShippingService::finish`]). Đơn nói không thì tuỳ ai báo ([`Step::strict`]): nhân viên bấm nhầm thì kiện đứng yên và họ thấy lỗi; hãng báo
 //! thì đó là chuyện đã xảy ra, kiện vẫn chuyển và mang `problem` để có người xem.
 
-use autoxide_kernel::access::{Principal, ScopedPermission};
+use autoxide_kernel::access::{ActorKind, Principal, ScopedPermission};
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::{Error, ErrorKind, FieldError};
 use autoxide_kernel::event::{Actor, Change};
@@ -19,21 +19,22 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api::ParcelStatus as Status;
+use crate::bookings::may_be_booked;
 use crate::entity::{History, Parcel, booking, kind};
 use crate::errors::{busy, is_refusal, order_not_found, parcel_not_found, wrong_status};
 use crate::events::{
     ParcelChanged, ParcelCreated, ParcelMoved, ParcelProblem, ParcelSnapshot, parcel_subject,
 };
 use crate::permissions::{SHIPPING_CASH, SHIPPING_WRITE};
-use crate::problems::{self, STILL_AT_CARRIER};
+use crate::problems::{self, CARRIER_DISAGREES};
+use crate::said::{Said, check_said};
 use crate::service::{ShippingService, UNIT, Who, micros, next_version};
-use crate::steps::{self, Verdict, has_left, is_over, judge, status_of};
-use crate::text::{self, NOTE_MAX};
+use crate::steps::{Verdict, has_left, is_over, judge, status_of};
 
 /// Ý định dở quá chừng này thì lệnh đã ghi nó không còn chạy nữa.
 pub(crate) const STUCK: Duration = Duration::from_mins(2);
 /// Đồng hồ của người gửi có thể nhanh hơn máy chủ.
-const AHEAD: Duration = Duration::from_mins(5);
+pub(crate) const AHEAD: Duration = Duration::from_mins(5);
 /// Số vòng làm nốt việc dở của lệnh trước rồi mới tới lệnh này.
 const ROUNDS: usize = 4;
 
@@ -97,107 +98,12 @@ impl Step {
     }
 }
 
-/// Lệnh của nhân viên, như họ gõ.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Said {
-    pub status: String,
-    pub at: Option<Timestamp>,
-    pub reason: Option<String>,
-    pub note: Option<String>,
-    pub collected_minor: Option<i64>,
-    pub restock: Option<bool>,
-}
-
 /// Kết cục của một tin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Moved,
     Same,
     Late,
-}
-
-/// Kiểm một lệnh của nhân viên; file nhập dùng chung. `now`: lúc họ gửi.
-pub(crate) fn check_said(said: &Said, now: Timestamp) -> Result<Step, Error> {
-    let mut problems = Vec::new();
-    let allowed = [
-        Status::Ready,
-        Status::PickedUp,
-        Status::InTransit,
-        Status::Delivered,
-        Status::Failed,
-        Status::Returning,
-        Status::Returned,
-        Status::Lost,
-    ];
-    let to = Status::parse(&said.status).filter(|to| allowed.contains(to));
-    if to.is_none() {
-        let choices = allowed.map(Status::as_str);
-        text::choice("status", &said.status, &choices, &mut problems);
-    }
-    let to = to.unwrap_or(Status::Waiting);
-    let at = said.at.unwrap_or(now);
-    if at > now + AHEAD {
-        problems.push(FieldError::new("at", "future", "must not be in the future"));
-    }
-    let reason = said.reason.as_deref().map(str::trim).filter(|reason| !reason.is_empty());
-    match (to, reason) {
-        (Status::Failed, None) => problems.push(FieldError::new(
-            "reason",
-            "required",
-            "is required when a delivery failed",
-        )),
-        (Status::Failed, Some(reason)) => {
-            text::choice("reason", reason, steps::REASONS, &mut problems);
-        }
-        (_, Some(_)) => problems.push(FieldError::new(
-            "reason",
-            "only_failed",
-            "is only for a delivery that failed",
-        )),
-        (_, None) => {}
-    }
-    let note = text::note("note", said.note.as_deref(), NOTE_MAX, &mut problems);
-    text::optional_range(
-        "collected_minor",
-        said.collected_minor,
-        0,
-        text::AMOUNT_MAX,
-        &mut problems,
-    );
-    if said.collected_minor.is_some() && to != Status::Delivered {
-        problems.push(FieldError::new(
-            "collected_minor",
-            "only_delivered",
-            "is only for a parcel that was delivered",
-        ));
-    }
-    match (to, said.restock) {
-        (Status::Returned | Status::Lost, None) => problems.push(FieldError::new(
-            "restock",
-            "required",
-            "is required when the goods came back or are lost: whether they can be sold again",
-        )),
-        (Status::Lost, Some(true)) => problems.push(FieldError::new(
-            "restock",
-            "lost",
-            "must be `false`: goods that are lost cannot be sold again",
-        )),
-        (Status::Returned | Status::Lost, Some(_)) | (_, None) => {}
-        (_, Some(_)) => problems.push(FieldError::new(
-            "restock",
-            "only_returned",
-            "is only for goods that came back or are lost",
-        )),
-    }
-    text::finish(problems)?;
-    Ok(Step {
-        reason: reason.map(str::to_owned),
-        note,
-        collected_minor: said.collected_minor,
-        restock: said.restock,
-        strict: true,
-        ..Step::new(to, at.min(now))
-    })
 }
 
 /// Kiện `id`, đã khoá.
@@ -234,6 +140,7 @@ pub(crate) async fn save(transaction: &TenantTx, after: &Parcel) -> Result<(), E
         .set(Parcel::BOOKING, after.booking.clone())
         .set(Parcel::BOOKED_IN, after.booked_in)
         .set(Parcel::BOOKED_REF, after.booked_ref.clone())
+        .set(Parcel::CODE_GIVEN, after.code_given)
         .set(Parcel::BOOKING_AT, after.booking_at)
         .set(Parcel::STATUS, after.status.clone())
         .set(Parcel::STATUS_AT, after.status_at)
@@ -252,6 +159,10 @@ pub(crate) async fn save(transaction: &TenantTx, after: &Parcel) -> Result<(), E
         .set(Parcel::HEIGHT_MM, after.height_mm)
         .set(Parcel::CASH_MINOR, after.cash_minor)
         .set(Parcel::ASKED_MINOR, after.asked_minor)
+        .set(Parcel::ADDRESS_AT, after.address_at)
+        .set(Parcel::ASKED_ADDRESS_AT, after.asked_address_at)
+        .set(Parcel::PROVINCE_CODE, after.province_code.clone())
+        .set(Parcel::COMMUNE_CODE, after.commune_code.clone())
         .set(Parcel::EXPECTED_FROM, after.expected_from)
         .set(Parcel::EXPECTED_TO, after.expected_to)
         .set(Parcel::LATE_TOLD, after.late_told)
@@ -385,6 +296,13 @@ impl ShippingService {
         }
         if step.collected_minor.is_some() {
             principal.require_at(&read, &SHIPPING_CASH, at).await?;
+            // Tiền do agent ghi thì phải có người duyệt, và chỉ lệnh ghi tiền có bước duyệt đó.
+            if principal.actor_kind() == ActorKind::Agent {
+                return Err(Error::forbidden(
+                    "shipping.cash_needs_person",
+                    "An AI agent records the delivery without `collected_minor`, then the cash of the collection, which a person approves.",
+                ));
+            }
         }
         Ok(())
     }
@@ -461,10 +379,16 @@ impl ShippingService {
                     return Ok(Begun::Done(Box::new(before), Outcome::Late));
                 }
                 Verdict::Same if !settles => {
+                    let scans = matches!(to, Status::InTransit | Status::Returning);
+                    if scans && !step.strict {
+                        self.scanned(&transaction, tenant, who, &before, step).await?;
+                    }
                     // Tin nhắc lại, nhưng lần này có thể kèm số tiền đã thu.
                     if let Some(collected) = step.collected_minor {
                         let at = step.at;
                         self.report_cash(&transaction, tenant, who, &before, collected, at).await?;
+                    }
+                    if scans || step.collected_minor.is_some() {
                         transaction.commit().await?;
                     }
                     return Ok(Begun::Done(Box::new(before), Outcome::Same));
@@ -493,7 +417,28 @@ impl ShippingService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Hãng báo một điều sau khi kiện đã đóng. Kiện không đi nữa, nhưng tiền đã thu là tiền thật, và kiện đã huỷ mà hãng vẫn lấy hàng thì có người phải lo.
+    /// Hãng quét kiện ở một kho nữa: trạng thái vẫn thế, nhưng là một chặng của hành trình, và tin nào cũ hơn nó thì là tin tới muộn.
+    async fn scanned(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        who: &Who,
+        before: &Parcel,
+        step: &Step,
+    ) -> Result<(), Error> {
+        if told_before(transaction, before, step).await? {
+            return Ok(());
+        }
+        let newer = step.at > before.status_at;
+        if newer {
+            let after = Parcel { status_at: step.at, ..next(before) };
+            save(transaction, &after).await?;
+            self.parcel_events(transaction, tenant, who, Some(before), &after).await?;
+        }
+        self.note_step(transaction, who, before, step, newer).await
+    }
+
+    /// Hãng báo một điều sau khi kiện đã đóng. Kiện không đi nữa, nhưng tiền đã thu là tiền thật, và hãng nói khác điều đã ghi (lấy hàng của kiện đã huỷ, giao kiện đã ghi là về) thì có người phải lo.
     async fn told_after_end(
         &self,
         transaction: &TenantTx,
@@ -502,9 +447,17 @@ impl ShippingService {
         before: &Parcel,
         step: &Step,
     ) -> Result<(), Error> {
-        if status_of(before) == Status::Cancelled && has_left(step.status()) {
+        let (from, to) = (status_of(before), step.status());
+        let other = match from {
+            Status::Cancelled => has_left(to),
+            // `returning` là chặng trước của `returned`, chỉ tới muộn.
+            Status::Returned => !matches!(to, Status::Returned | Status::Returning),
+            Status::Lost => to != Status::Lost,
+            _ => false,
+        };
+        if other {
             let mut after = next(before);
-            problems::hold(&mut after, STILL_AT_CARRIER);
+            problems::hold(&mut after, CARRIER_DISAGREES);
             save(transaction, &after).await?;
             self.note_step(transaction, who, &after, step, false).await?;
             self.parcel_events(transaction, tenant, who, Some(before), &after).await?;
@@ -685,7 +638,10 @@ impl ShippingService {
         if seen.doing.is_some() {
             return self.finish(tenant, id).await;
         }
-        if seen.problem.is_none() || !has_left(status_of(&seen)) || seen.settled {
+        // Lượt đầu ngày không gỡ thay người điều chỉ là lời báo ("hãng không có vận đơn"); người bấm hay bước sau thì hết.
+        let told =
+            matches!(right, Right::System) && seen.problem.as_deref() == Some(problems::NOT_BOOKED);
+        if seen.problem.is_none() || !has_left(status_of(&seen)) || seen.settled || told {
             return Ok(seen);
         }
         let step = Step::new(status_of(&seen), seen.delivered_at.unwrap_or(seen.status_at));
@@ -728,14 +684,13 @@ pub(crate) fn delivered_at(parcel: &mut Parcel, at: Timestamp) {
     parcel.delivery_minutes = (parcel.kind != kind::PICKUP).then_some(minutes);
 }
 
-/// Hàng đã đi mà việc với hãng còn dở. Đang nhờ huỷ: lần huỷ đó coi như không được, vận đơn vẫn sống. Đang nhờ đặt: hãng có thể đã nhận mà câu trả lời mất, nên hỏi tiếp để biết mã; chưa hề
-/// hỏi, hay kiện đã xong, thì thôi.
+/// Hàng đã đi mà việc với hãng còn dở. Đang nhờ huỷ: lần huỷ đó coi như không được, vận đơn vẫn sống. Đang nhờ đặt: hãng có thể đã nhận mà câu trả lời mất, nên tìm tiếp để biết mã, kể cả khi đã giao (tiền và tin của hãng
+/// tìm kiện bằng mã); chưa hề hỏi thì thôi.
 fn booked_on_the_way(after: &mut Parcel) {
-    let asking = after.asked_minor.is_some() && !is_over(after);
-    let asking = asking && !matches!(status_of(after), Status::Returned | Status::Lost);
+    let asking = may_be_booked(after);
     let state = match after.booking.as_str() {
         booking::TO_CANCEL if after.tracking_code.is_some() => booking::BOOKED,
-        booking::TO_CANCEL | booking::TO_BOOK if asking => booking::TO_BOOK,
+        booking::TO_CANCEL | booking::TO_BOOK | booking::REFUSED if asking => booking::TO_BOOK,
         booking::TO_CANCEL | booking::TO_BOOK => booking::NONE,
         _ => return,
     };

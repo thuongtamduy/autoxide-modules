@@ -339,7 +339,7 @@ pub(super) fn steps(service: &Arc<ShippingService>) -> Vec<Tool> {
         .idempotent(),
         Tool::new(
             "close_parcel",
-            "Close a parcel that was delivered for a cancelled order, or taken by the carrier after it was cancelled, once somebody dealt with it. No status, stock or money changes.",
+            "Close a parcel that was delivered for a cancelled order, or that is over here while the carrier took or delivered it, once somebody dealt with it. No status, stock or money changes.",
             move |tenant: TenantContext, principal: Principal, input: CloseParcelInput| {
                 let service = close.clone();
                 async move {

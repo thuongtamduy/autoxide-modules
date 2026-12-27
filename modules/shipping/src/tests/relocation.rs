@@ -35,6 +35,7 @@ async fn world(test: &TestDatabase) -> World {
         .await
         .unwrap();
     app.clock().set(at("2026-12-20T03:00:00Z"));
+    born_earlier(&app).await;
     let acme = app.tenant("acme").await.unwrap();
     let tree = Tree::plant(&acme).await;
     let a = tree.a.as_uuid();

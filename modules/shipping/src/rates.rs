@@ -22,6 +22,7 @@ use crate::senders;
 use crate::service::ShippingService;
 use crate::services::offered;
 use crate::tariffs::{in_force, rates_of};
+use crate::text::AMOUNT_MAX;
 use crate::zones::{Area, areas_of};
 
 /// Người mua đang chờ: hãng trả lời chậm hơn chừng này thì lần này coi như không có cách giao đó.
@@ -222,10 +223,12 @@ impl ShippingService {
             });
         };
         match fees::fee(rate, ask.currency, grams, ask.goods_minor) {
-            Ok(fee_minor) => Ok(Priced { fee_minor, days: rate.min_days.zip(rate.max_days) }),
+            Ok(fee_minor) if fee_minor <= AMOUNT_MAX => {
+                Ok(Priced { fee_minor, days: rate.min_days.zip(rate.max_days) })
+            }
             // Nặng tới mức phí không còn viết được bằng một con số thật (hay nấc phí gõ nhầm): chỉ mất cách giao này.
-            Err(error) => {
-                tracing::warn!(service = %service.id, code = error.code(), "a delivery fee is too large");
+            _ => {
+                tracing::warn!(service = %service.id, "a delivery fee is too large");
                 Err(Refusal::TooHeavy)
             }
         }
@@ -255,7 +258,7 @@ impl ShippingService {
         };
         let answer = tokio::time::timeout(QUOTE_WAIT, carrier.quote(tenant, request)).await;
         match answer {
-            Ok(Ok(Some(quote))) if quote.fee_minor >= 0 => {
+            Ok(Ok(Some(quote))) if (0..=AMOUNT_MAX).contains(&quote.fee_minor) => {
                 // Số ngày vô lý của bộ nối thì coi như không nói, còn hơn hẹn người mua một điều sai.
                 let sound =
                     |(fewest, most): &(i32, i32)| (0..=*most).contains(fewest) && *most <= 90;
@@ -263,7 +266,7 @@ impl ShippingService {
             }
             Ok(Ok(None)) => Err(Refusal::NotThere),
             Ok(Ok(Some(_))) => {
-                tracing::warn!(carrier = name, "a carrier answered a negative delivery fee");
+                tracing::warn!(carrier = name, "a carrier answered a delivery fee that cannot be");
                 Err(Refusal::CarrierSilent)
             }
             Ok(Err(error)) => {

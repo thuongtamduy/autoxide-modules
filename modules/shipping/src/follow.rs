@@ -127,7 +127,7 @@ impl ShippingService {
                 self.put(tenant, parcel, &Step::new(Status::PickedUp, at)).await
             }
             "confirmed" | "preparing" | "shipped" if !is_over(parcel) => {
-                self.follow_cash(tenant, parcel.id, cash_of(order)).await
+                self.follow_open(tenant, order, parcel.id).await
             }
             _ => Ok(()),
         }
@@ -151,7 +151,17 @@ impl ShippingService {
 
     /// Đơn đã huỷ mà hàng của kiện còn ở ngoài.
     async fn off(&self, tenant: &TenantContext, id: Uuid) -> Result<(), Error> {
-        self.amend(tenant, id, |after| problems::hold(after, ORDER_CANCELLED)).await
+        // Xem lại trên bản đã khoá: trong lúc hỏi hãng, có người đã huỷ kiện, ghi hàng về hay đóng việc.
+        self.amend(tenant, id, |after| {
+            let status = status_of(after);
+            let done = after.settled
+                || status == Status::Cancelled
+                || (status == Status::Delivered && after.problem.is_none());
+            if !done {
+                problems::hold(after, ORDER_CANCELLED);
+            }
+        })
+        .await
     }
 
     /// Sửa kiện `id` theo đơn; không có gì đổi, hay một lệnh đang đi dở, thì thôi.
@@ -191,26 +201,42 @@ impl ShippingService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Số đơn còn nợ đổi trước khi giao: sửa số phải thu. Hãng đã được nhờ thu số cũ thì không sửa được từ đây, nên kiện mang `cash_changed`.
-    async fn follow_cash(&self, tenant: &TenantContext, id: Uuid, due: i64) -> Result<(), Error> {
+    /// Số đơn còn nợ, hay địa chỉ giao, đổi trước khi giao: kiện theo. Hãng đã nhận số cũ, địa chỉ cũ thì không sửa được từ đây, nên kiện vướng ([`problems`]).
+    async fn follow_open(
+        &self,
+        tenant: &TenantContext,
+        order: &OrderInfo,
+        id: Uuid,
+    ) -> Result<(), Error> {
         let who = &Who::system();
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_parcel(&transaction, id).await?;
-            if before.cash_minor == due || is_over(&before) || before.doing.is_some() {
+            if is_over(&before) || before.doing.is_some() {
                 return Ok(());
+            }
+            let mut after = next(&before);
+            if let Some(to) = &order.ship_to
+                && order.address_changed_at > before.address_at
+            {
+                after.address_at = order.address_changed_at;
+                after.province_code = Some(to.province_code.clone());
+                after.commune_code = Some(to.commune_code.clone());
             }
             // Đã có tiền của kiện này: đơn bớt nợ là vì chính nó.
             let cash = lock_of(&transaction, id).await?;
             let waits = [cash_state::OPEN, cash_state::VOID];
-            if cash.is_some_and(|cash| !waits.contains(&cash.state.as_str())) {
+            if cash.is_none_or(|cash| waits.contains(&cash.state.as_str())) {
+                after.cash_minor = cash_of(order);
+            }
+            if after == (Parcel { updated_at: after.updated_at, ..before.clone() }) {
                 return Ok(());
             }
-            let mut after = next(&before);
-            after.cash_minor = due;
-            problems::weigh_cash(&mut after);
+            problems::compare(&mut after);
             save(&transaction, &after).await?;
-            self.expect_cash(&transaction, tenant, who, &after).await?;
+            if after.cash_minor != before.cash_minor {
+                self.expect_cash(&transaction, tenant, who, &after).await?;
+            }
             self.parcel_events(&transaction, tenant, who, Some(&before), &after).await?;
             transaction.commit().await
         };

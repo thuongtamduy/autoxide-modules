@@ -117,6 +117,13 @@ impl Carrier for Slow {
     async fn book(&self, _: &TenantContext, _: BookRequest<'_>) -> Result<CarrierBooking, Error> {
         Err(never())
     }
+    async fn find(
+        &self,
+        _: &TenantContext,
+        _: BookingRef<'_>,
+    ) -> Result<Option<CarrierBooking>, Error> {
+        Ok(None)
+    }
     async fn cancel(&self, _: &TenantContext, _: BookingRef<'_>) -> Result<(), Error> {
         Err(never())
     }

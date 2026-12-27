@@ -263,6 +263,8 @@ pub(crate) struct Order {
     pub promised_by: Option<Date>,
     /// Đã báo người mua là trễ hẹn.
     pub late_told_at: Option<Timestamp>,
+    /// Lần cuối người nhận hay địa chỉ giao được sửa sau khi đặt; bên vận chuyển đã nhận địa chỉ trước đó thì đang cầm bản cũ.
+    pub address_changed_at: Option<Timestamp>,
     /// Lúc người mua nhận hàng; quyết mức thuế. Ghi muộn thì sớm hơn `delivery_recorded_at`.
     pub delivered_at: Option<Timestamp>,
     /// Lúc có người ghi là đã giao: từ đây người mua mới xin trả hàng được, nên hạn trả tính từ đây.

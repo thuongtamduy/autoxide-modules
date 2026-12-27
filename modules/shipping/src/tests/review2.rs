@@ -44,6 +44,7 @@ async fn world(test: &TestDatabase) -> World {
         .await
         .unwrap();
     app.clock().set(at("2026-12-20T03:00:00Z"));
+    born_earlier(&app).await;
     let acme = app.tenant("acme").await.unwrap();
     let tree = Tree::plant(&acme).await;
     World { app, acme, tree }
@@ -349,7 +350,8 @@ async fn tin_that_phai_duoc_bao_gui_lai() {
     .unwrap();
 }
 
-/// Vận đơn đã đặt bằng tài khoản cũ mà chưa kịp biết mã; tách rồi người làm ở khách mới tra được mã và gõ vào: tin của hãng tới địa chỉ cũ phải tới kiện.
+/// Vận đơn đã đặt bằng tài khoản cũ mà chưa kịp biết mã; tách rồi người ở khách mới gõ mã. Không ai ở đây kiểm được đó là mã của họ, nên tin tới địa chỉ cũ không vào kiện: nó chờ ở khách cũ, và người
+/// ghi trạng thái, tiền bằng tay.
 #[tokio::test]
 async fn go_ma_cua_tai_khoan_cu() {
     TestDatabase::run(async |test| {
@@ -369,7 +371,13 @@ async fn go_ma_cua_tai_khoan_cu() {
         app.clock().set(at("2026-12-20T09:00:00Z"));
         let said = news("1", &json!(code), "delivered", "2026-12-20T08:00:00Z", Some(125_000));
         assert_eq!(send(app, &old, world.acme.id(), &said).await.0.as_u16(), 200);
-        assert_eq!(world.seen("north", &parcel).await["status"], "delivered");
+        assert_eq!(world.seen("north", &parcel).await["status"], "waiting");
+        let (_, kept) = call(app, "boss", "GET", "/shipping/updates?state=waiting", None).await;
+        assert_eq!(kept["data"][0]["collected_minor"], 125_000, "{kept}");
+        let step = json!({"status": "delivered", "at": "2026-12-20T08:00:00Z", "collected_minor": 125_000});
+        ok(app, "north", "POST", &format!("{uri}/status"), Some(step)).await;
+        let north = app.tenant("north").await.unwrap();
+        assert_eq!(audit_tenant(app, &north).await, 1);
     })
     .await
     .unwrap();

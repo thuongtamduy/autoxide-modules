@@ -666,6 +666,13 @@ mod slow {
             self.gate.acquire().await.unwrap().forget();
             self.inner.book(tenant, parcel).await
         }
+        async fn find(
+            &self,
+            tenant: &TenantContext,
+            booking: BookingRef<'_>,
+        ) -> Result<Option<CarrierBooking>, Error> {
+            self.inner.find(tenant, booking).await
+        }
         async fn cancel(
             &self,
             tenant: &TenantContext,
@@ -841,7 +848,7 @@ async fn hang_van_giao_kien_da_huy() {
             let seen = store.seen(&parcel).await;
             assert_eq!(
                 (&seen["status"], &seen["problem"]),
-                (&json!("cancelled"), &json!("shipping.still_at_carrier"))
+                (&json!("cancelled"), &json!("shipping.carrier_disagrees"))
             );
             pass(&store, Duration::from_days(1)).await;
         }

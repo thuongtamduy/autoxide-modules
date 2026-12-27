@@ -321,6 +321,7 @@ impl OrderService {
                 after.commune_code = Some(to.commune_code.clone());
                 after.commune_name = Some(to.commune_name.clone());
                 after.address_line = Some(to.line.clone());
+                after.address_changed_at = Some(after.updated_at);
             }
             save(&transaction, &after).await?;
             let action = Action::Edited;

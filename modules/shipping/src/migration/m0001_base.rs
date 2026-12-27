@@ -39,7 +39,6 @@ const INDEXES: &[(&str, &str, &[&str])] = &[
     ("shipping_parcel", "shipping_parcel_tracking_idx", &["tenant_id", "tracking_key", "id"]),
     ("shipping_parcel", "shipping_parcel_number_idx", &["tenant_id", "order_number", "id"]),
     ("shipping_parcel", "shipping_parcel_created_idx", &["tenant_id", "created_at"]),
-    ("shipping_parcel", "shipping_parcel_closed_idx", &["tenant_id", "closed_at"]),
     ("shipping_parcel", "shipping_parcel_person_idx", &["tenant_id", "created_by"]),
     ("shipping_parcel_line", "shipping_parcel_line_idx", &["tenant_id", "parcel_id", "position"]),
     ("shipping_history", "shipping_history_list_idx", &["tenant_id", "parcel_id", "id"]),
@@ -127,6 +126,25 @@ impl Migration for Base {
                 "shipping_parcel_unsettled_idx",
                 &["tenant_id", "org_id", "id"],
                 "status IN ('returned', 'lost') AND NOT settled",
+            ),
+            // Lượt đầu ngày đi hết kiện đang mở, rồi kiện đã đóng mà còn vướng.
+            (
+                "shipping_parcel",
+                "shipping_parcel_open_idx",
+                &["tenant_id", "id"],
+                "closed_at IS NULL",
+            ),
+            (
+                "shipping_parcel",
+                "shipping_parcel_vexed_idx",
+                &["tenant_id", "id"],
+                "problem IS NOT NULL",
+            ),
+            (
+                "shipping_parcel",
+                "shipping_parcel_words_idx",
+                &["tenant_id", "closed_at"],
+                "closed_at IS NOT NULL AND cleaned_at IS NULL",
             ),
             (
                 "shipping_parcel",
@@ -291,6 +309,7 @@ fn parcel() -> Table {
         .column(schema::string_len("booking", 16))
         .column(schema::uuid_null("booked_in"))
         .column(schema::string_len_null("booked_ref", 100))
+        .column(schema::boolean("code_given"))
         .column(at("booking_at"))
         .column(schema::string_len("status", 16))
         .column(at("status_at"))
@@ -313,6 +332,8 @@ fn parcel() -> Table {
         .column(amount("goods_minor"))
         .column(amount("cash_minor"))
         .column(amount_null("asked_minor"))
+        .column(at_null("address_at"))
+        .column(at_null("asked_address_at"))
         .column(schema::date_null("expected_from"))
         .column(schema::date_null("expected_to"))
         .column(schema::date_null("late_told"))
@@ -383,6 +404,7 @@ fn cash() -> Table {
         .column(schema::string_len("currency", 3))
         .column(amount("expected_minor"))
         .column(amount_null("collected_minor"))
+        .column(amount_null("other_minor"))
         .column(at_null("collected_at"))
         .column(schema::uuid_null("payment_id"))
         .column(schema::string_len_null("problem", 100))

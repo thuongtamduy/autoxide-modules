@@ -236,6 +236,8 @@ pub(crate) struct Parcel {
     /// Khách thuê có tài khoản đã dùng để đặt vận đơn: sau khi tách hay gộp, chỉ địa chỉ nhận tin của khách đó được nói về kiện này.
     pub booked_in: Option<Uuid>,
     pub booked_ref: Option<String>,
+    /// Mã vận đơn do chính hãng trả lời; `false`: người gõ. Hai kiện cùng mã thì tin của hãng tới kiện có mã thật.
+    pub code_given: bool,
     pub booking_at: Timestamp,
 
     pub status: String,
@@ -266,6 +268,9 @@ pub(crate) struct Parcel {
     pub cash_minor: i64,
     /// Số hãng đã được nhờ thu, từ lúc lệnh đặt đầu tiên rời máy: hãng có thể đã nhận dù chưa trả lời. `None`: chưa nhờ, hay hãng đã từ chối.
     pub asked_minor: Option<i64>,
+    /// Địa chỉ giao ở đơn được sửa lần cuối lúc nào, và lúc nào thì là bản hãng đang cầm (`None` ở cả hai: chưa ai sửa). Không giữ địa chỉ ở đây.
+    pub address_at: Option<Timestamp>,
+    pub asked_address_at: Option<Timestamp>,
     /// Đã hẹn tới tay người mua trong khoảng này. Chốt lúc lập kiện: lời hẹn không tự lùi khi cửa hàng gửi muộn.
     pub expected_from: Option<Date>,
     pub expected_to: Option<Date>,
@@ -385,6 +390,8 @@ pub(crate) struct Cash {
     /// Khoản tiền đã ghi ở đơn (`orders`).
     pub payment_id: Option<Uuid>,
     pub problem: Option<String>,
+    /// Số khác mà hãng báo sau khi đã có một số.
+    pub other_minor: Option<i64>,
     /// Số thu khác số phải thu, chưa ghi được vào đơn, hay hãng báo hai số khác nhau; người xem xong thì thôi.
     pub odd: bool,
     pub checked_by: Option<Uuid>,

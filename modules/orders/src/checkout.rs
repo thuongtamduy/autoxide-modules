@@ -586,7 +586,7 @@ fn rows(
     };
     let contact = &purchase.contact;
     let to = purchase.address.as_ref();
-    // Lời hẹn đếm từ ngày đặt: đó là con số người mua thấy lúc bấm.
+    // Lời hẹn đếm từ ngày đặt. Chỉ tổng tiền được so với điều người mua đã thấy: số ngày đổi giữa lúc xem và lúc bấm mà phí không đổi thì hẹn theo số mới, và câu trả lời nêu nó.
     let days = purchase.shipping.as_ref().and_then(|rate| rate.days);
     let promised = |pick: fn((i32, i32)) -> i32| {
         days.and_then(|days| crate::law::today(now).checked_add_days(pick(days).into()))
@@ -668,6 +668,7 @@ fn rows(
         promised_from: promised(|(fewest, _)| fewest),
         promised_by: promised(|(_, most)| most),
         late_told_at: None,
+        address_changed_at: None,
         delivered_at: None,
         delivery_recorded_at: None,
         completed_at: None,

@@ -110,9 +110,9 @@ const STAFF_LATE: NotificationKind = kind(NotificationTemplate::new(
 ));
 const STAFF_UNPACKED: NotificationKind = kind(NotificationTemplate::new(
     "shipping.order_overdue",
-    "Order {number} is late and not packed",
-    "The buyer of order {number} should have the goods by now, and it has no parcel yet. The buyer was told; pack it, or cancel the order.",
-    "Order {number} is late and not packed",
+    "Order {number} is late",
+    "The buyer of order {number} should have the goods by now, and it has no parcel to follow. The buyer was told; pack it, or record the delivery when it was sent another way.",
+    "Order {number} is late",
 ));
 const STAFF_CASH: NotificationKind = kind(NotificationTemplate::new(
     "shipping.cash_odd",

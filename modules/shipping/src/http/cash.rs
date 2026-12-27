@@ -147,7 +147,7 @@ async fn get_collection(
 ///
 /// Requires `shipping.cash.write` at the unit that sells. For a courier of your own, or a carrier that does not report it. It becomes a payment of the
 /// order (`cod`). When the order does not take it, `state` is `refused` and `problem` says why: staff may have recorded the same cash in the order
-/// already. Again with the same amount: nothing more happens.
+/// already. Again with the same amount: nothing more happens, also when the payment was reversed in the order since: record it there.
 #[endpoint(
     post,
     path = "/collections/{id}/record",

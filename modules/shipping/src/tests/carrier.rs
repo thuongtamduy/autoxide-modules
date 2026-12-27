@@ -136,6 +136,17 @@ impl Carrier for FakeCarrier {
         Ok(CarrierBooking::new(code.clone()).with_reference(format!("ref-{code}")))
     }
 
+    async fn find(
+        &self,
+        _: &TenantContext,
+        booking: BookingRef<'_>,
+    ) -> Result<Option<CarrierBooking>, Error> {
+        self.does("find", |book| {
+            let known = book.bookings.get(&booking.parcel_id).filter(|(_, gone, _)| !gone);
+            known.map(|(code, ..)| CarrierBooking::new(code.clone()))
+        })
+    }
+
     async fn cancel(&self, _: &TenantContext, booking: BookingRef<'_>) -> Result<(), Error> {
         self.does("cancel", |book| {
             if let Some(known) = book.bookings.get_mut(&booking.parcel_id) {
@@ -233,6 +244,13 @@ fn ten_hang() {
             _: BookRequest<'_>,
         ) -> Result<CarrierBooking, Error> {
             Err(silent())
+        }
+        async fn find(
+            &self,
+            _: &TenantContext,
+            _: BookingRef<'_>,
+        ) -> Result<Option<CarrierBooking>, Error> {
+            Ok(None)
         }
         async fn cancel(&self, _: &TenantContext, _: BookingRef<'_>) -> Result<(), Error> {
             Ok(())

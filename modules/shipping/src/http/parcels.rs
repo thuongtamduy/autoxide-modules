@@ -20,9 +20,10 @@ use super::views::{FullParcelResponse, ParcelResponse, ParcelStepResponse};
 use crate::api::ParcelStatus;
 use crate::files::midnight;
 use crate::find::Stats;
-use crate::moves::{Right, Said};
+use crate::moves::Right;
 use crate::parcels::{NewParcel, ParcelChange, ParcelFilter, Size};
 use crate::permissions::{SHIPPING_LABELS, SHIPPING_READ, SHIPPING_WRITE};
+use crate::said::Said;
 use crate::service::{ShippingService, Who, day_of};
 use crate::text::{self, NOTE_MAX};
 
@@ -144,6 +145,8 @@ pub(crate) struct UpdateParcelRequest {
     /// What the connected carrier collects from the buyer now, after you changed it at the carrier: this module cannot change it there.
     #[schema(minimum = 0)]
     pub(crate) carrier_cash_minor: Option<i64>,
+    /// `true`: the carrier has the address the order has now, after you changed it at the carrier (`problem` was `shipping.address_changed`).
+    pub(crate) carrier_has_address: Option<bool>,
     /// At most 1000 characters; only staff sees it.
     pub(crate) note: Option<String>,
 }
@@ -160,6 +163,7 @@ impl From<UpdateParcelRequest> for ParcelChange {
                 height_mm: input.height_mm,
             },
             asked_minor: input.carrier_cash_minor,
+            address_told: input.carrier_has_address.unwrap_or(false),
             note: input.note.map(Some),
         }
     }
@@ -181,7 +185,8 @@ pub(crate) struct RecordParcelStatusRequest {
     pub(crate) reason: Option<String>,
     /// At most 1000 characters; only staff sees it.
     pub(crate) note: Option<String>,
-    /// For `delivered`: the cash collected from the buyer. It becomes a payment of the order. Needs `shipping.cash.write` too.
+    /// For `delivered`: the cash collected from the buyer. It becomes a payment of the order. Needs `shipping.cash.write` too. Not for AI agents:
+    /// they record it in the collection, where a person approves it.
     #[schema(minimum = 0)]
     pub(crate) collected_minor: Option<i64>,
     /// Required for `returned` and `lost`: whether the goods can be sold again. The order is then closed, and what the buyer paid has to be given back.
@@ -385,7 +390,7 @@ async fn get_parcel(
 /// Correct a parcel.
 ///
 /// Requires `shipping.write` at the unit that sells and the `If-Match` header. Once a connected carrier booked it, only
-/// `carrier_cash_minor` and the note can change.
+/// `carrier_cash_minor`, `carrier_has_address` and the note can change.
 #[endpoint(
     patch,
     path = "/parcels/{id}",
@@ -456,7 +461,7 @@ async fn list_parcel_history(
     request_body = RecordParcelStatusRequest,
     responses(
         (status = 200, description = "The parcel now.", body = Data<ParcelResponse>),
-        (status = 403, description = "The day is too long ago for you, or you may not record cash; code `permission_denied`.", body = Problem),
+        (status = 403, description = "The day is too long ago for you, or you may not record cash (`permission_denied`); an AI agent sent `collected_minor` (`shipping.cash_needs_person`).", body = Problem),
         (status = 404, description = "No parcel with this id; code `shipping.parcel_not_found`.", body = Problem),
         (status = 409, description = "Not possible from where it is (`shipping.wrong_status`), another step is being recorded (`shipping.parcel_busy`), its order was cancelled (`shipping.order_cancelled`), or an `orders.…` code: the order cannot follow.", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
@@ -559,7 +564,7 @@ async fn retry_parcel(
 /// Close a parcel that ended where its order did not.
 ///
 /// Requires `shipping.write` at the unit that sells. For a parcel that was delivered although its order was cancelled (`problem` is
-/// `shipping.order_cancelled`), or that the carrier took although it was cancelled here (`shipping.still_at_carrier`), once you dealt with it: the
+/// `shipping.order_cancelled`), or that is over here while the carrier took or delivered it (`shipping.carrier_disagrees`), once you dealt with it: the
 /// buyer keeps and pays the goods, or somebody brought them back. Only the `problem` goes away; correct the stock and the money yourself. For goods
 /// that came back you can record `returned` instead. Again: nothing more happens.
 #[endpoint(

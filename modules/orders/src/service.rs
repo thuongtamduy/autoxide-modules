@@ -163,6 +163,7 @@ pub(crate) async fn save(transaction: &TenantTx, after: &Order) -> Result<(), Er
         .set(Order::CONFIRMED_AT, after.confirmed_at)
         .set(Order::SHIPPED_AT, after.shipped_at)
         .set(Order::LEFT_AT, after.left_at)
+        .set(Order::ADDRESS_CHANGED_AT, after.address_changed_at)
         .set(Order::DELIVERED_AT, after.delivered_at)
         .set(Order::DELIVERY_RECORDED_AT, after.delivery_recorded_at)
         .set(Order::COMPLETED_AT, after.completed_at)

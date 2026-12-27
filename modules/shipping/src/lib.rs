@@ -32,6 +32,7 @@ mod problems;
 mod provided;
 mod rates;
 mod relocation;
+mod said;
 mod senders;
 mod service;
 mod services;
@@ -147,7 +148,7 @@ impl Module for ShippingModule {
 }
 
 /// Giữ gì, tới bao giờ (`docs/DECISIONS.md`, mục Module `shipping`).
-fn retention() -> [RetentionPolicy; 3] {
+fn retention() -> [RetentionPolicy; 4] {
     [
         RetentionPolicy::new(
             "shipping.doers",
@@ -161,6 +162,12 @@ fn retention() -> [RetentionPolicy; 3] {
             "Notes of staff about a parcel, which may mention its buyer: removed 90 days after the parcel is closed.",
             DataCategory::Basic,
             Keep::Days(people::WORDS_DAYS),
+        ),
+        RetentionPolicy::new(
+            "shipping.updates",
+            "What carriers and imported files said about parcels, with the account that imported it: deleted 60 days after it came.",
+            DataCategory::Basic,
+            Keep::Days(60),
         ),
         RetentionPolicy::new(
             "shipping.request_counters",

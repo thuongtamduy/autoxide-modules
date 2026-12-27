@@ -83,6 +83,7 @@ pub(crate) struct PublicDeliveryServiceResponse {
 /// A zone, and where it is.
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub(crate) struct PublicDeliveryZoneResponse {
+    pub id: Uuid,
     pub name: String,
     pub areas: Vec<PublicDeliveryAreaResponse>,
 }
@@ -101,7 +102,9 @@ pub(crate) struct PublicDeliveryAreaResponse {
 /// A line of the fees.
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub(crate) struct PublicDeliveryRateResponse {
-    /// `null`: everywhere no other line names.
+    /// One of `zones`; `null`: everywhere no other line names.
+    pub zone_id: Option<Uuid>,
+    /// Its name.
     pub zone: Option<String>,
     pub from_goods_minor: i64,
     pub up_to_grams: Option<i64>,
@@ -182,9 +185,14 @@ impl Front {
             };
             let zones = used.iter().filter_map(|zone| {
                 let areas = areas.get(zone)?.iter().map(place).collect();
-                Some(PublicDeliveryZoneResponse { name: names.get(zone)?.clone(), areas })
+                Some(PublicDeliveryZoneResponse {
+                    id: *zone,
+                    name: names.get(zone)?.clone(),
+                    areas,
+                })
             });
             let line = |rate: crate::entity::Rate| PublicDeliveryRateResponse {
+                zone_id: rate.zone_id,
                 zone: rate.zone_id.and_then(|zone| names.get(&zone).cloned()),
                 from_goods_minor: rate.from_goods_minor,
                 up_to_grams: rate.up_to_grams,
@@ -225,6 +233,8 @@ impl Front {
         let data = MyParcelsResponse {
             order_id: order.id,
             order_number: order.number,
+            promised_from: order.promised.map(|(first, _)| first),
+            promised_by: order.promised.map(|(_, last)| last),
             parcels: journeys.into_iter().map(Into::into).collect(),
         };
         Ok(NoStore(Data { data }))
@@ -329,7 +339,7 @@ async fn view_guest_parcels(
         (status = 200, description = "Received.", body = Data<CarrierMessageResponse>),
         (status = 403, description = "The signature is wrong or the message cannot be read; code `shipping.webhook_refused`.", body = Problem),
         (status = 404, description = "There is no such address; code `shipping.webhook_unknown`.", body = Problem),
-        (status = 503, description = "The shop is being moved right now; send it again later.", body = Problem),
+        (status = 503, description = "The shop is suspended, read-only or being moved (`shipping.webhook_later`); send it again later.", body = Problem),
     )
 )]
 async fn receive_carrier_message(

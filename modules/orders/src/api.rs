@@ -136,8 +136,8 @@ pub trait Orders: Send + Sync {
         message: BuyerMessage<'_>,
     ) -> Result<(), Error>;
 
-    /// Orders of the tenant the shop accepted whose goods are still in the shop although the buyer was told to have them by a day before `today`
-    /// ([`OrderInfo::promised`]), and nobody told the buyer yet: at most [`MAX_IDS`], after the id `after`, by id.
+    /// Orders of the tenant the shop accepted and that were not delivered although the buyer was told to have the goods by a day before `today`
+    /// ([`OrderInfo::promised`]), and nobody told the buyer yet. Not those the shop waits for the money of. At most [`MAX_IDS`], after the id `after`, by id.
     async fn overdue(
         &self,
         tenant: &TenantContext,
@@ -548,6 +548,8 @@ pub struct OrderInfo {
     /// When the buyer got the goods, not when somebody recorded it.
     pub delivered_at: Option<Timestamp>,
     pub ship_to: Option<ShipTo>,
+    /// The last time `ship_to` was corrected after the order was placed: whoever was given the address before that has the old one.
+    pub address_changed_at: Option<Timestamp>,
     /// One per thing sold and tax rate: bundles taken apart, the delivery fee last.
     pub parts: Vec<PartInfo>,
 }

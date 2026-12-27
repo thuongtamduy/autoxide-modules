@@ -14,7 +14,7 @@ use modules_common::scope;
 use uuid::Uuid;
 
 use crate::entity::{Rate, Zone};
-use crate::errors::zone_not_found;
+use crate::errors::{is_refusal, zone_not_found};
 use crate::events::{ZoneChanged, ZoneSnapshot};
 use crate::permissions::{SHIPPING_MANAGE, SHIPPING_READ};
 use crate::service::{ShippingService, UNIT, next_version};
@@ -141,7 +141,11 @@ impl ShippingService {
         let divided = areas.iter().filter(|area| area.commune_code.is_some());
         let divided: BTreeSet<&str> = divided.map(|area| area.province_code.as_str()).collect();
         for province in divided {
-            for unit in self.addresses.communes(COUNTRY, province, None).await? {
+            let units = match self.addresses.communes(COUNTRY, province, None).await {
+                Err(error) if is_refusal(&error) => continue,
+                other => other?,
+            };
+            for unit in units {
                 found.insert((province.to_owned(), unit.code), unit.name);
             }
         }

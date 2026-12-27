@@ -26,9 +26,10 @@ use crate::carriers::IMPORT;
 use crate::entity::{Parcel, Update, update_state};
 use crate::errors::parcel_not_found;
 use crate::jobs::WorkUpdates;
-use crate::moves::{Said, Step, check_said, lock_parcel};
+use crate::moves::{Step, lock_parcel};
 use crate::parcels::{ParcelFilter, coded};
 use crate::permissions::{SHIPPING_READ, SHIPPING_WRITE};
+use crate::said::{Said, check_said};
 use crate::service::{ShippingService, UNIT, Who, micros};
 use crate::steps::{Verdict, is_over, judge};
 
@@ -215,6 +216,11 @@ impl ImportHandler for UpdatesImport {
             collected_minor: row.integer("collected"),
             restock: row.boolean("restock"),
         };
+        // Mỗi lần giao hụt là một lần: không nêu lúc nào thì không phân biệt được lần mới với file cũ nhập lại.
+        if said.status == Status::Failed.as_str() && said.at.is_none() {
+            let wrong = FieldError::new("at", "required", "is required for a delivery that failed");
+            return Err(Error::validation(vec![wrong]));
+        }
         let mut step = check_said(&said, now).map_err(|error| column_names(&error))?;
         step.place = crate::text::foreign(row.text("place"), 200);
         let (tenant, principal) = (context.tenant(), context.principal());

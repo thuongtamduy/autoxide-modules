@@ -53,6 +53,8 @@ pub(crate) struct ParcelChange {
     pub size: Size,
     /// Số hãng nay thu, sau khi người ta sửa nó ở hãng.
     pub asked_minor: Option<i64>,
+    /// Họ cũng đã sửa địa chỉ ở hãng theo đơn.
+    pub address_told: bool,
     pub note: Option<Option<String>>,
 }
 
@@ -302,6 +304,7 @@ impl ShippingService {
             booked_in: carrier.as_ref().map(|_| tenant.id().as_uuid()),
             carrier,
             booked_ref: None,
+            code_given: false,
             booking_at: now,
             status: Status::Waiting.as_str().to_owned(),
             status_at: now,
@@ -325,10 +328,14 @@ impl ShippingService {
             cash_minor: cash_of(order),
             // Đặt ở trang của hãng bằng tay thì họ đã khai số đang nợ.
             asked_minor: (booking == booking::BOOKED).then(|| cash_of(order)),
+            address_at: order.address_changed_at,
+            asked_address_at: order.address_changed_at,
             expected_from: promised.map(|(first, _)| first),
             expected_to: promised.map(|(_, last)| last),
             // Người mua đã được báo trễ khi hàng còn chưa gói thì không báo lần nữa cho cùng lời hẹn.
-            late_told: promised.map(|(_, last)| last).filter(|_| order.late_told),
+            late_told: promised
+                .map(|(_, last)| last)
+                .filter(|_| order.late_told && order.promised.is_some()),
             note: input.note.clone(),
             cancel_note: None,
             picked_up_at: None,
@@ -388,13 +395,11 @@ impl ShippingService {
             Ok(parcel.id)
         };
         let id = tenant.db().write_with_retry(work).await.map_err(code_taken)?;
+        // Đặt trước, so với đơn sau: đơn đã được bấm giao ở màn đơn thì kiện đi ngay, mà vẫn cần vận đơn.
+        self.book_or_wait(tenant, who, id).await?;
         // Đơn có thể vừa bị huỷ, hay vừa được giao tay, giữa lúc đọc nó và lúc ghi kiện: event của nó đã qua mà chưa có kiện nào để nghe.
         if let Err(error) = self.follow_order(tenant, order.id).await {
             tracing::warn!(code = error.code(), "a new parcel is compared with its order later");
-        }
-        let made = self.read_parcel(tenant, id).await?;
-        if made.booking == booking::TO_BOOK {
-            self.book_or_wait(tenant, who, id).await?;
         }
         self.view_parcel(tenant, self.read_parcel(tenant, id).await?).await
     }
@@ -507,10 +512,12 @@ impl ShippingService {
             }
             if about_goods {
                 let free = [booking::NONE, booking::REFUSED, booking::ELSEWHERE];
+                // Mã người gõ thì người sửa lại được.
+                let typed = before.booking == booking::BOOKED && !before.code_given;
                 if is_over(&before) {
                     return Err(wrong_status(&before));
                 }
-                if !free.contains(&before.booking.as_str()) {
+                if !typed && !free.contains(&before.booking.as_str()) {
                     return Err(Error::conflict(
                         "shipping.parcel_booked",
                         "The carrier booked this parcel as it is. Cancel it and make a new one to change its size or tracking code.",
@@ -521,19 +528,22 @@ impl ShippingService {
                 }
                 rewrite(&mut after, carrier_name.as_ref(), tracking_code.as_ref(), size, tenant);
             }
-            if asked.is_some() {
+            if asked.is_some() || change.address_told {
                 if is_over(&before) {
                     return Err(wrong_status(&before));
                 }
                 if after.booking != booking::BOOKED {
                     return Err(Error::validation(vec![FieldError::new(
-                        "carrier_cash_minor",
+                        if asked.is_some() { "carrier_cash_minor" } else { "carrier_has_address" },
                         "not_booked",
                         "is only for a parcel booked with a connected carrier",
                     )]));
                 }
-                after.asked_minor = asked;
-                problems::weigh_cash(&mut after);
+                after.asked_minor = asked.or(after.asked_minor);
+                if change.address_told {
+                    after.asked_address_at = after.address_at;
+                }
+                problems::compare(&mut after);
             }
             save(&transaction, &after).await?;
             self.parcel_events(&transaction, tenant, who, Some(&before), &after).await?;
@@ -556,17 +566,22 @@ fn rewrite(
     if let Some(name) = carrier_name {
         after.carrier_name.clone_from(name);
     }
-    if let Some(code) = tracking_code {
+    // Gõ lại đúng mã đang có thì vẫn là vận đơn đó, của tài khoản đó.
+    let same = |code: &&Option<String>| code.as_deref().map(tracking_key) == after.tracking_key;
+    if let Some(code) = tracking_code.filter(|code| after.tracking_key.is_none() || !same(code)) {
         after.tracking_key = code.as_deref().map(tracking_key);
         after.tracking_code.clone_from(code);
-        // Người gõ mã của một vận đơn họ tự đặt ở hãng đã cắm vào: từ nay nghe tin của mã đó, bằng tài khoản của khách này. Kiện đang `elsewhere` thì vận đơn tra được là của tài khoản CŨ: tin về nó
-        // tới địa chỉ cũ, nên giữ nguyên tài khoản.
+        // Người gõ mã của một vận đơn họ tự đặt ở hãng đã cắm vào: từ nay nghe tin của mã đó, bằng tài khoản của khách NÀY. Cả khi kiện đang `elsewhere`: không ai ở đây kiểm được một mã của
+        // tài khoản khác, mà mã đó có thể là của khách khác cùng tách từ một chỗ.
+        after.code_given = false;
         if after.carrier.is_some() && code.is_some() {
-            if after.booking != booking::ELSEWHERE {
-                after.booked_in = Some(tenant.id().as_uuid());
-            }
+            after.booked_in = Some(tenant.id().as_uuid());
+            after.booked_ref = None;
             after.booking = booking::BOOKED.to_owned();
-            after.asked_minor = after.asked_minor.or(Some(after.cash_minor));
+            if after.asked_minor.is_none() {
+                after.asked_minor = Some(after.cash_minor);
+                after.asked_address_at = after.address_at;
+            }
             problems::settle(after, None);
         }
     }

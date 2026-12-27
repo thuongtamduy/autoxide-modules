@@ -4,6 +4,7 @@
 //! - `shipping.start_day`: so lại mọi kiện đang mở với đơn của nó, thử lại kiện đang vướng, báo hàng tới muộn, bỏ chữ tự do và tin cũ.
 //! - `shipping.work_updates`: ngay sau khi một file nhập được ghi.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use autoxide_kernel::db::{Cond, Queries as _};
@@ -26,6 +27,9 @@ use crate::steps::{is_over, status_of};
 pub(crate) const RECONCILE: &str = "shipping.reconcile";
 pub(crate) const START_DAY: &str = "shipping.start_day";
 const BATCH: u64 = 100;
+/// Một hãng im chừng này lần trong một lượt thì để lượt sau.
+const SILENT_MAX: usize = 3;
+const CARRIER_SILENT: &str = "shipping.carrier_unavailable";
 
 /// Làm theo các tin một file nhập vừa ghi.
 #[derive(Debug, Serialize, Deserialize)]
@@ -79,7 +83,11 @@ impl ShippingService {
                 later(self.finish(tenant, id).await.map(drop), id);
             }
         }
+        // Việc của riêng server làm trước việc phải chờ hãng.
+        self.record_all_cash(tenant, old).await?;
+        self.work_updates(tenant).await?;
         after = Uuid::nil();
+        let mut silent: HashMap<String, usize> = HashMap::new();
         loop {
             let open = || {
                 let states = [booking::TO_BOOK, booking::TO_CANCEL].map(str::to_owned);
@@ -89,11 +97,20 @@ impl ShippingService {
             let Some((last, _)) = rows.last() else { break };
             after = *last;
             for (id, _) in rows {
-                later(self.settle_booking(tenant, id).await, id);
+                let parcel = self.read_parcel(tenant, id).await?;
+                let count = silent.entry(parcel.carrier.unwrap_or_default()).or_default();
+                // Hãng đang treo thì thôi hỏi trong lượt này: hãng khác không phải đứng chờ.
+                if *count >= SILENT_MAX {
+                    continue;
+                }
+                let done = self.settle_booking(tenant, id).await;
+                if done.as_ref().is_err_and(|error| error.code() == CARRIER_SILENT) {
+                    *count += 1;
+                }
+                later(done, id);
             }
         }
-        self.record_all_cash(tenant, old).await?;
-        self.work_updates(tenant).await
+        Ok(())
     }
 
     async fn settle_booking(&self, tenant: &TenantContext, id: Uuid) -> Result<(), Error> {
@@ -141,13 +158,24 @@ impl ShippingService {
         tenant: &TenantContext,
         retry: bool,
     ) -> Result<(), Error> {
+        // Hai lượt riêng, mỗi lượt có index của nó.
+        self.compare_those(tenant, retry, || Cond::all().with(Parcel::CLOSED_AT.is_null())).await?;
+        let vexed = || {
+            let closed = Cond::all().with(Parcel::CLOSED_AT.is_not_null());
+            closed.with(Parcel::PROBLEM.is_not_null())
+        };
+        self.compare_those(tenant, retry, vexed).await
+    }
+
+    async fn compare_those(
+        &self,
+        tenant: &TenantContext,
+        retry: bool,
+        wanted: impl Fn() -> Cond<Parcel>,
+    ) -> Result<(), Error> {
         let mut after = Uuid::nil();
         loop {
-            let open = || {
-                let vexed = Parcel::PROBLEM.is_not_null();
-                Cond::any().with(Parcel::CLOSED_AT.is_null()).with(vexed)
-            };
-            let rows = self.parcels_after(tenant, after, open).await?;
+            let rows = self.parcels_after(tenant, after, &wanted).await?;
             let Some((last, _)) = rows.last() else { return Ok(()) };
             after = *last;
             for (id, order) in rows {
@@ -260,6 +288,7 @@ impl JobHandler for Reconcile {
 #[autoxide_kernel::async_trait]
 impl EventHandler for Reconcile {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
+        crate::webhooks::raise_accounts(&event.tenant).await?;
         self.0.reconcile(&event.tenant).await?;
         self.0.compare_all(&event.tenant, false).await
     }

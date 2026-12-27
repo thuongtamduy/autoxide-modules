@@ -125,7 +125,7 @@ impl ParcelStatus {
 /// the carrier's own idempotency reference, so that a parcel is never booked twice.
 ///
 /// Errors: a validation error or a conflict of your own means the carrier says no, and is shown to staff as it is; anything else (no answer, a
-/// server error) means nobody knows, and the call is repeated later.
+/// server error) means nobody knows, and the call is repeated later. A call is given up after 20 seconds.
 #[autoxide_kernel::async_trait]
 pub trait Carrier: Send + Sync {
     /// Its name, such as `ghn`: 1 to 32 lower-case letters, digits and `_`. Parcels keep it; never change it.
@@ -152,8 +152,16 @@ pub trait Carrier: Send + Sync {
         parcel: BookRequest<'_>,
     ) -> Result<CarrierBooking, Error>;
 
+    /// The booking you have for `booking.parcel_id`; `None`: there is none. Makes none. Asked when the answer of [`book`](Self::book) was lost and the
+    /// goods have left in the meantime: its updates and cash can only be matched by the tracking code.
+    async fn find(
+        &self,
+        tenant: &TenantContext,
+        booking: BookingRef<'_>,
+    ) -> Result<Option<CarrierBooking>, Error>;
+
     /// Cancels a booking before the parcel is picked up. Also when you never answered [`book`](Self::book): the reference is then missing, so look
-    /// it up by `parcel_id`; nothing booked under it: `Ok`. Already cancelled: `Ok`. Already picked up: a conflict of your own.
+    /// it up by `parcel_id`; nothing booked under it: `Ok`; it is then asked a second time a few minutes later, for a booking that was still on its way. Already cancelled: `Ok`. Already picked up: a conflict of your own.
     async fn cancel(&self, tenant: &TenantContext, booking: BookingRef<'_>) -> Result<(), Error>;
 
     /// The label to print. It is sent on to the person who asked and kept nowhere: it shows the name and address of the buyer.

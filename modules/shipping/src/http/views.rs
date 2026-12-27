@@ -254,6 +254,8 @@ pub(crate) struct CashCollectionResponse {
     /// The payment of the order it became.
     pub payment_id: Option<Uuid>,
     pub problem: Option<String>,
+    /// Another amount the carrier told after `collected_minor`.
+    pub also_told_minor: Option<i64>,
     /// Somebody has to compare it with the carrier: the amounts differ, two were reported, or it could not be recorded.
     pub odd: bool,
     pub checked_by: Option<Uuid>,
@@ -278,6 +280,7 @@ impl From<Cash> for CashCollectionResponse {
             expected_minor: row.expected_minor,
             collected_minor: row.collected_minor,
             collected_at: row.collected_at,
+            also_told_minor: row.other_minor,
             payment_id: row.payment_id,
             problem: row.problem,
             odd: row.odd,
@@ -294,6 +297,9 @@ impl From<Cash> for CashCollectionResponse {
 pub(crate) struct MyParcelsResponse {
     pub order_id: Uuid,
     pub order_number: String,
+    /// You get the goods between these days (in Vietnam), as you were told before you ordered. `null`: nothing was said.
+    pub promised_from: Option<Date>,
+    pub promised_by: Option<Date>,
     /// Empty: nothing was packed yet.
     pub parcels: Vec<MyParcelResponse>,
 }

@@ -98,7 +98,7 @@ async fn loi_dung_dong_dung_cot() {
         let expected = [
             "parcel not_found",
             "status choice",
-            "reason required",
+            "at required",
             "at future",
             "collected only_delivered",
             "restock required",

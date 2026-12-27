@@ -19,14 +19,25 @@ use crate::permissions::SHIPPING_READ;
 use crate::service::{CARRIER, ShippingService, Who, micros};
 use crate::steps::REASONS;
 use crate::text::{AMOUNT_MAX, foreign, tracking_key};
-use crate::webhooks::homes_of;
+use crate::webhooks::{homes_of, try_later};
 
 const PLACE_MAX: usize = 200;
-const EVENT_MAX: usize = 200;
+pub(crate) const EVENT_MAX: usize = 200;
 /// Tin về một mã chưa ai biết (hãng báo trước cả khi trả lời lệnh đặt) chờ chừng này rồi thôi.
 const UNKNOWN_DAYS: i64 = 3;
 /// Mã `problem` của một tin không kiện nào nhận.
 pub(crate) const UNKNOWN: &str = "shipping.tracking_code_unknown";
+
+/// Khách này nhận một tin khi nào.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wanted {
+    /// Có kiện mang mã đó do chính hãng trả lời.
+    Given,
+    /// Có kiện mang mã đó, kể cả người gõ.
+    Known,
+    /// Luôn giữ lại, chờ có kiện mang mã đó.
+    Any,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct UpdateFilter {
@@ -36,7 +47,7 @@ pub(crate) struct UpdateFilter {
 }
 
 impl ShippingService {
-    /// Kiện mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` nói tới bằng mã này; khách đứng trước được tìm trước.
+    /// Kiện có mã do hãng trả lời thắng kiện có mã người gõ. Kiện mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` nói tới bằng mã này; khách đứng trước được tìm trước.
     async fn parcel_booked(
         &self,
         tenant: &TenantContext,
@@ -49,28 +60,36 @@ impl ShippingService {
         let find = find.filter(Parcel::CARRIER.eq(Some(carrier.to_owned())));
         let wanted = homes.iter().copied().map(Some);
         let rows = find.filter(Parcel::BOOKED_IN.is_in(wanted)).all().await?;
-        let of = |home: &Uuid| rows.iter().find(|row| row.booked_in == Some(*home));
-        Ok(homes.iter().find_map(of).cloned())
+        let of = |given: bool| {
+            let mine = move |row: &&Parcel, home: &Uuid| {
+                row.booked_in == Some(*home) && row.code_given == given
+            };
+            homes.iter().find_map(|home| rows.iter().find(|row| mine(row, home)))
+        };
+        Ok(of(true).or_else(|| of(false)).cloned())
     }
 
-    /// Nhận tin `said` của hãng tại khách `tenant`. `homes`: những khách mà bên gửi nắm tài khoản, khách ghi trong địa chỉ đứng đầu. `false`: khách này không có kiện đó, và `keep` không đòi giữ lại chờ.
+    /// Nhận tin `said` của hãng tại khách `tenant`. `homes`: những khách mà bên gửi nắm tài khoản, khách ghi trong địa chỉ đứng đầu. `false`: ở đây không có kiện như `wanted` đòi.
     pub(crate) async fn receive(
         &self,
         tenant: &TenantContext,
         carrier: &str,
         homes: &[Uuid],
         said: &CarrierUpdate,
-        keep: bool,
+        wanted: Wanted,
     ) -> Result<bool, Error> {
         let key = tracking_key(&said.tracking_code);
         let event = said.event_id.trim();
-        if key.is_empty() || event.is_empty() || event.chars().count() > EVENT_MAX {
-            return Err(Error::internal("a carrier sent an update without a usable id or code"));
-        }
         let parcel = self.parcel_booked(tenant, carrier, homes, &key).await?;
-        if parcel.is_none() && !keep {
+        let mine = match wanted {
+            Wanted::Given => parcel.as_ref().is_some_and(|parcel| parcel.code_given),
+            Wanted::Known => parcel.is_some(),
+            Wanted::Any => true,
+        };
+        if !mine {
             return Ok(false);
         }
+        self.directory.ensure_writable(tenant).await.map_err(|error| try_later(&error))?;
         let now = Timestamp::now();
         // Giờ của hãng lệch về tương lai (hay ghi nhầm múi giờ) thì lấy lúc nhận: chuyện đã báo thì đã xảy ra.
         let happened_at = micros(said.at.min(now));

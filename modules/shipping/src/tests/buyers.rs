@@ -122,7 +122,7 @@ async fn trang_chinh_sach() {
         assert_eq!((&first["inspection"], &first["carrier"], &first["rates"][0]["zone"]), (&json!("look"), &Value::Null, &json!("Nội thành")));
         assert_eq!((minor(&first["rates"][0], "free_from_minor"), minor(&first["rates"][1], "fee_minor")), (500_000, 40_000));
         assert_eq!(page["data"][2]["carrier"], "Hãng Giả");
-        assert_eq!(first["zones"], json!([{"name": "Nội thành", "areas": [{"province_code": "01", "province_name": "Thanh pho Ha Noi", "commune_code": null, "commune_name": null}]}]));
+        assert_eq!(first["zones"], json!([{"id": zone, "name": "Nội thành", "areas": [{"province_code": "01", "province_name": "Thanh pho Ha Noi", "commune_code": null, "commune_name": null}]}]));
         let (_, one) = call(&store, "", "GET", "/shipping/public/services?limit=2", None).await;
         let cursor = text(&one["pagination"]["next_cursor"]);
         let (_, two) = call(&store, "", "GET", &format!("/shipping/public/services?limit=2&cursor={cursor}"), None).await;

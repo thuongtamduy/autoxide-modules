@@ -1,8 +1,8 @@
 //! `problem` của kiện: điều đang vướng, cần người xem. MỘT chỗ quyết định nó còn hay hết, vì nhiều nguồn cùng đặt vào một cột:
 //!
-//! - đơn đã huỷ mà hàng còn ở ngoài, hay kiện đã huỷ mà hãng còn giữ hàng: ở lại tới khi hàng về hay có người đóng việc, không lệnh nào khác xoá được;
+//! - đơn đã huỷ mà hàng còn ở ngoài, hay kiện đã đóng mà hãng nói khác: ở lại tới khi hàng về hay có người đóng việc, không lệnh nào khác xoá được;
 //! - lệnh vừa rồi bị từ chối (hãng, `orders`, `inventory`): hết khi lệnh đó, hay bước sau nó, làm được;
-//! - hãng đang thu hộ một số khác số đơn còn nợ: tính thẳng từ hai cột tiền của kiện, nên không bao giờ quên hay sót.
+//! - hãng đang cầm địa chỉ cũ, hay đang thu hộ một số khác số đơn còn nợ: tính thẳng từ các cột của kiện, nên không bao giờ quên hay sót.
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
@@ -21,10 +21,15 @@ use crate::text::{self, NOTE_MAX};
 
 /// Đơn đã huỷ mà hàng còn ở ngoài.
 pub(crate) const ORDER_CANCELLED: &str = "shipping.order_cancelled";
-/// Kiện đã huỷ ở đây mà hãng vẫn lấy, hay vẫn sẽ tới lấy hàng.
-pub(crate) const STILL_AT_CARRIER: &str = "shipping.still_at_carrier";
+/// Kiện đã đóng ở đây mà hãng nói khác: vẫn lấy (hay sẽ lấy) hàng của kiện đã huỷ, giao kiện đã ghi là về hay mất.
+pub(crate) const CARRIER_DISAGREES: &str = "shipping.carrier_disagrees";
+/// Hàng đã đi mà hãng nói không có vận đơn nào cho kiện: sẽ không có tin nào của hãng.
+pub(crate) const NOT_BOOKED: &str = "shipping.not_booked";
 /// Hãng đang thu hộ một số, mà đơn còn nợ một số khác.
 pub(crate) const CASH_CHANGED: &str = "shipping.cash_changed";
+
+/// Địa chỉ ở đơn đã sửa sau khi hãng nhận nó.
+pub(crate) const ADDRESS_CHANGED: &str = "shipping.address_changed";
 
 fn write(parcel: &mut Parcel, code: Option<&str>) {
     if parcel.problem.as_deref() != code {
@@ -37,15 +42,22 @@ fn write(parcel: &mut Parcel, code: Option<&str>) {
 fn stays(parcel: &Parcel) -> bool {
     match parcel.problem.as_deref() {
         Some(ORDER_CANCELLED) => !parcel.settled && status_of(parcel) != Status::Cancelled,
-        Some(STILL_AT_CARRIER) => true,
+        Some(CARRIER_DISAGREES) => true,
         _ => false,
     }
 }
 
-fn other_cash(parcel: &Parcel) -> bool {
-    let asked = parcel.asked_minor.is_some_and(|asked| asked != parcel.cash_minor);
+/// Điều hãng đang cầm mà đơn nay nói khác.
+fn stale(parcel: &Parcel) -> Option<&'static str> {
     let states = [booking::TO_BOOK, booking::BOOKED, booking::TO_CANCEL, booking::ELSEWHERE];
-    asked && states.contains(&parcel.booking.as_str()) && !is_over(parcel)
+    let asked = parcel.asked_minor.filter(|_| states.contains(&parcel.booking.as_str()))?;
+    if is_over(parcel) || matches!(status_of(parcel), Status::Returned | Status::Lost) {
+        None
+    } else if parcel.address_at != parcel.asked_address_at {
+        Some(ADDRESS_CHANGED)
+    } else {
+        (asked != parcel.cash_minor).then_some(CASH_CHANGED)
+    }
 }
 
 /// Lệnh vừa rồi trên `parcel` làm được (`None`) hay vướng mã `code`. Gọi SAU khi đã đổi các cột khác.
@@ -53,13 +65,13 @@ pub(crate) fn settle(parcel: &mut Parcel, code: Option<&str>) {
     if stays(parcel) {
         return;
     }
-    let cash = other_cash(parcel).then_some(CASH_CHANGED);
-    write(parcel, code.or(cash));
+    let code = code.or(stale(parcel));
+    write(parcel, code);
 }
 
-/// Số tiền vừa đổi: xem lại chỗ vướng về tiền, không đụng tới chỗ vướng khác.
-pub(crate) fn weigh_cash(parcel: &mut Parcel) {
-    if parcel.problem.is_none() || parcel.problem.as_deref() == Some(CASH_CHANGED) {
+/// Số tiền hay địa chỉ vừa đổi: xem lại chỗ vướng về chúng, không đụng tới chỗ vướng khác.
+pub(crate) fn compare(parcel: &mut Parcel) {
+    if matches!(parcel.problem.as_deref(), None | Some(ADDRESS_CHANGED | CASH_CHANGED)) {
         settle(parcel, None);
     }
 }
@@ -74,11 +86,11 @@ pub(crate) fn clear(parcel: &mut Parcel) {
     write(parcel, None);
 }
 
-/// Kiện đã tới cuối đường mà vẫn vướng điều không lệnh nào gỡ được: hàng đã giao cho một đơn đã huỷ, hay hãng lấy hàng của một kiện đã huỷ.
+/// Kiện đã tới cuối đường mà vẫn vướng điều không lệnh nào gỡ được: hàng đã giao cho một đơn đã huỷ, hay hãng nói khác về một kiện đã đóng.
 fn at_dead_end(parcel: &Parcel) -> bool {
     match parcel.problem.as_deref() {
         Some(ORDER_CANCELLED) => status_of(parcel) == Status::Delivered,
-        Some(STILL_AT_CARRIER) => status_of(parcel) == Status::Cancelled,
+        Some(CARRIER_DISAGREES) => status_of(parcel) == Status::Cancelled || parcel.settled,
         _ => false,
     }
 }

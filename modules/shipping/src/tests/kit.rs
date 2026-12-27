@@ -476,6 +476,17 @@ pub(crate) async fn pass(app: &TestApp, time: Duration) {
     drain(app).await;
 }
 
+/// Đồng hồ của test đứng trước ngày thật: khách dựng sẵn "sinh ra" sau mọi lượt theo lịch nên job theo lịch không bao giờ tới nó. Lùi ngày sinh lại.
+pub(crate) async fn born_earlier(app: &TestApp) {
+    use self::raw::SqlQueries as _;
+    let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+    let sql = write
+        .sql("UPDATE kernel_tenants SET created_at = :at")
+        .bind("at", at("2026-12-01T00:00:00Z"));
+    sql.execute().await.unwrap();
+    write.commit().await.unwrap();
+}
+
 /// Mọi bất biến của mọi kiện của khách, đối chiếu với đơn và tiền. Gọi khi không còn việc nào dở. Trả số kiện.
 ///
 /// - Một đơn không có hai kiện còn sống.
@@ -580,6 +591,7 @@ pub(crate) fn blank_parcel() -> Parcel {
         booking: booking::NONE.to_owned(),
         booked_in: None,
         booked_ref: None,
+        code_given: false,
         booking_at: at,
         status: "waiting".to_owned(),
         status_at: at,
@@ -602,6 +614,8 @@ pub(crate) fn blank_parcel() -> Parcel {
         goods_minor: 0,
         cash_minor: 0,
         asked_minor: None,
+        address_at: None,
+        asked_address_at: None,
         expected_from: None,
         expected_to: None,
         late_told: None,
@@ -639,4 +653,9 @@ impl Tree {
         write.commit().await.unwrap();
         Tree { root, a, b, a1 }
     }
+}
+
+#[cfg(test)]
+mod raw {
+    pub(super) use autoxide_kernel::unstable::db::SqlQueries;
 }
