@@ -281,8 +281,6 @@ impl ImportHandler for UpdatesImport {
                 id: Uuid::now_v7(),
                 tenant_id: TenantKey::new(tenant.id()),
                 org_id: row.org,
-                space: tenant.id().as_uuid(),
-                issuer: tenant.id().as_uuid(),
                 homes: String::new(),
                 source: IMPORT.to_owned(),
                 event_key: row.key,

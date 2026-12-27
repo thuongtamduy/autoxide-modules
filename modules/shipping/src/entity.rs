@@ -351,11 +351,7 @@ pub(crate) struct Update {
     pub tenant_id: TenantKey,
     /// Nút của kiện; nút gốc khi chưa biết kiện nào.
     pub org_id: Uuid,
-    /// Khách thuê đã ghi dòng này: hai khách tách từ một có thể mỗi bên giữ một bản của cùng một tin, và gộp lại vẫn được.
-    pub space: Uuid,
-    /// Khách thuê ghi trong địa chỉ đã nhận tin. Cùng `source`, `event_key`, `tracking_key` thì là cùng một tin, ở khách nào cũng vậy; hai địa chỉ thì có thể là hai tài khoản trùng số.
-    pub issuer: Uuid,
-    /// Các tài khoản mà chữ ký của tin nói được, LÚC nhận (`text::ids`), `issuer` đứng đầu: chỉ kiện đặt bằng chúng mới nghe tin này (`Parcel::booked_in`). Gộp thêm khách sau đó không làm nó rộng ra.
+    /// Các tài khoản ở hãng mà chữ ký của tin nói được, LÚC nhận (`text::ids`): chỉ kiện đặt bằng chúng mới nghe tin này (`Parcel::booked_in`). Gộp thêm khách sau đó không làm nó rộng ra.
     pub homes: String,
     /// Tên hãng, hay `import`.
     pub source: String,

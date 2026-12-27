@@ -65,11 +65,6 @@ const UNIQUE: &[(&str, &str, &[&str])] = &[
     ("shipping_tariff", "shipping_tariff_unique", &["tenant_id", "service_id", "starts_at"]),
     ("shipping_parcel", "shipping_parcel_unique", &["tenant_id", "order_id", "position"]),
     ("shipping_cash", "shipping_cash_unique", &["tenant_id", "parcel_id"]),
-    (
-        "shipping_update",
-        "shipping_update_unique",
-        &["tenant_id", "space", "issuer", "source", "event_key", "tracking_key"],
-    ),
 ];
 
 pub(crate) struct Base;
@@ -376,8 +371,6 @@ fn update() -> Table {
     made(
         table("shipping_update")
             .column(schema::uuid("org_id"))
-            .column(schema::uuid("space"))
-            .column(schema::uuid("issuer"))
             .column(schema::text("homes"))
             .column(schema::string_len("source", 32))
             .column(schema::string_len("event_key", 200))

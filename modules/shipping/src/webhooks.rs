@@ -20,14 +20,14 @@ use crate::api::{CarrierMessage, CarrierUpdate};
 use crate::entity::Account;
 use crate::service::ShippingService;
 use crate::text::tracking_key;
-use crate::updates::{EVENT_MAX, Taken, Voice, Wanted};
+use crate::updates::{Begun, EVENT_MAX, Taken, Voice, Wanted};
 
 const PURPOSE: &str = "shipping.webhook";
 /// Một request nêu nhiều hơn chừng này tin thì không phải là một tin nhắn, mà là một file.
 const UPDATES_MAX: usize = 500;
 
-/// Chờ các khách khác trả lời một câu hỏi phụ lúc người đang gõ mã.
-const ASK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Chờ các khách khác trả lời một câu hỏi phụ. Khách không trả lời kịp thì coi như đang tạm nghỉ.
+pub(crate) const ASK_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// Mở khách ghi trong địa chỉ, và các khách dữ liệu của nó đã sang.
 pub(crate) const RECEIVE: CrossTenant = CrossTenant::new(
@@ -71,6 +71,21 @@ pub(crate) struct Spread<'u> {
     pub done: Vec<Uuid>,
 }
 
+/// Ai đã bắt tay làm những tin nào.
+#[derive(Default)]
+struct Told<'u> {
+    rows: Vec<(&'u CarrierUpdate, Vec<Begun>)>,
+    /// Các dòng còn dở.
+    unfinished: Vec<(TenantContext, Uuid)>,
+}
+
+impl Told<'_> {
+    fn of(&self, said: &CarrierUpdate) -> &[Begun] {
+        let row = self.rows.iter().find(|(one, _)| std::ptr::eq(*one, said));
+        row.map_or(&[], |(_, begun)| begun)
+    }
+}
+
 impl ShippingService {
     /// Phần cuối của địa chỉ nhận tin, để dán vào trang của hãng.
     pub(crate) async fn webhook_path(
@@ -106,19 +121,86 @@ impl ShippingService {
         voice: Voice<'_>,
         left: Vec<&'u CarrierUpdate>,
     ) -> Result<Spread<'u>, Error> {
+        // Mã có thể đã sang kiện khác từ lúc tin được làm, nên hỏi trước khi tìm kiện. Khách nào không trả lời được thì bỏ qua: nó hỏng không phải là lý do để tin của khách khác đứng lại.
+        let mut told = Told::default();
+        let asked = tokio::time::timeout(ASK_WAIT, self.ask_begun(voice, &left, &mut told)).await;
+        let sure = match asked {
+            Ok(Ok(sure)) => sure,
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    code = error.code(),
+                    "a tenant did not say which updates it followed"
+                );
+                false
+            }
+            Err(_) => false,
+        };
+        for (tenant, row) in &told.unfinished {
+            if let Err(error) = self.work_on(tenant, *row).await {
+                tracing::warn!(code = error.code(), "an update of a parcel is worked on later");
+            }
+        }
         let mut spread = Spread { left, held: Vec::new(), blocked: false, done: Vec::new() };
-        self.spread_to(voice, None, &mut spread).await?;
         for wanted in Wanted::ALL {
-            self.spread_to(voice, Some(wanted), &mut spread).await?;
+            self.spread_to(voice, wanted, (&told, sure), &mut spread).await?;
+            // Không hãng nào trả mã đó cho tài khoản khác: tin đã làm thì là chính nó.
+            for update in std::mem::take(&mut spread.left) {
+                match told.of(update).iter().find(|begun| begun.is(None)) {
+                    Some(begun) => spread.done.push(begun.row),
+                    None => spread.left.push(update),
+                }
+            }
         }
         Ok(spread)
     }
 
-    /// Một mức của [`Self::spread`], theo dấu tách / gộp của từng tài khoản. `None`: chỉ hỏi ai đã bắt tay làm.
+    /// Hỏi mọi khách đang giữ kiện của `voice.homes` xem họ đã bắt tay làm tin nào. Trả: đã hỏi được hết chưa.
+    async fn ask_begun<'u>(
+        &self,
+        voice: Voice<'_>,
+        all: &[&'u CarrierUpdate],
+        told: &mut Told<'u>,
+    ) -> Result<bool, Error> {
+        told.rows = all.iter().map(|said| (*said, Vec::new())).collect();
+        let (mut asked, mut sure): (Vec<TenantId>, bool) = (Vec::new(), true);
+        for home in voice.homes {
+            let token = home_token(*home);
+            let link = self.directory.link_tenants(&RECEIVE, None, &token)?;
+            let mut link = link.ok_or_else(unknown)?;
+            while let Some(tenant) = link.next().await? {
+                if asked.contains(&tenant.id()) {
+                    continue;
+                }
+                asked.push(tenant.id());
+                for (said, rows) in &mut told.rows {
+                    let begun = match self.begun(&tenant, voice, said).await {
+                        Ok(begun) => begun,
+                        Err(error) => {
+                            let code = error.code();
+                            tracing::warn!(code, "a tenant did not say which updates it followed");
+                            sure = false;
+                            break;
+                        }
+                    };
+                    for (begun, waiting) in begun {
+                        if waiting {
+                            told.unfinished.push((tenant.clone(), begun.row));
+                        }
+                        rows.push(begun);
+                    }
+                }
+            }
+            sure &= link.ensure_complete().is_ok();
+        }
+        Ok(sure)
+    }
+
+    /// Một mức của [`Self::spread`], theo dấu tách / gộp của từng tài khoản.
     async fn spread_to(
         &self,
         voice: Voice<'_>,
-        wanted: Option<Wanted>,
+        wanted: Wanted,
+        (told, sure): (&Told<'_>, bool),
         spread: &mut Spread<'_>,
     ) -> Result<(), Error> {
         let mut asked: Vec<TenantId> = Vec::new();
@@ -137,14 +219,8 @@ impl ShippingService {
                 }
                 asked.push(tenant.id());
                 for update in std::mem::take(&mut spread.left) {
-                    let taken = match wanted {
-                        Some(wanted) => self.receive(&tenant, voice, update, wanted).await?,
-                        None => {
-                            let begun = self.begun(&tenant, voice, update).await?;
-                            begun.map_or(Taken::No, Taken::Done)
-                        }
-                    };
-                    match taken {
+                    let begun = (told.of(update), sure);
+                    match self.receive(&tenant, voice, update, wanted, begun).await? {
                         Taken::No => spread.left.push(update),
                         Taken::Held => spread.held.push(update),
                         Taken::Done(row) => spread.done.push(row),
@@ -273,7 +349,7 @@ impl ShippingService {
         if left.len() < count {
             tracing::error!(carrier, "a carrier sent updates without a usable id or code");
         }
-        let voice = Voice { carrier, issuer, homes: &homes, moved: false };
+        let voice = Voice { carrier, homes: &homes, moved: false };
         let spread = self.spread(voice, left).await?;
         // Chưa ai biết mã đó, hay khách giữ kiện đang không nhận được: giữ ở đây, job đưa đi sau.
         for update in spread.held.into_iter().chain(spread.left) {
