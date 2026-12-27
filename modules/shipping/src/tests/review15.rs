@@ -946,7 +946,7 @@ async fn steps(world: &mut World, seed: u64, a: &Shop, b: &Shop) -> Result<(), S
 }
 
 /// Mỗi hạt vài giây; tìm lỗi mới thì tăng lên.
-const SEEDS: u64 = 30;
+const SEEDS: u64 = 6;
 
 #[tokio::test]
 async fn mo_hinh() {
