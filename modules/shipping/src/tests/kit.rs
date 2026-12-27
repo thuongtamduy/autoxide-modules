@@ -515,6 +515,8 @@ pub(crate) async fn audit_tenant(app: &TestApp, tenant: &TenantContext) -> usize
                     assert_eq!(order.status, "cancelled", "{place}");
                 }
                 "returned" | "lost" => assert_eq!(order.status, "shipped", "{place}"),
+                // Đơn có thể đã giao bằng một kiện gói lại sau đó.
+                "cancelled" => {}
                 _ => assert!(order.delivered_at.is_none(), "{place}"),
             }
         }

@@ -89,8 +89,8 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 - **Cần gì:** một cách ổn định để module hỏi "khách này đang dùng được module tôi không" (nay chỉ có `unstable::entitlement::EntitlementsHandle::module_enabled`), hoặc core tự chặn phần đóng góp, phần cắm của module mà gói không có.
 - **Vì sao chung:** core chặn route, tool, event, job của module không có trong gói, nhưng không chặn được lời gọi qua trait từ module khác. Module nào cắm vào module khác cũng gặp; không có khái niệm ngành; không chạm database.
-- **Module dùng:** `promotions` (ngay: cắm giảm giá vào `orders`); `shipping` (cắm phí giao), `finance` (sau).
-- **Tạm thời trong module:** `promotions/src/service.rs`, hàm `serves`, dùng API thử nghiệm ở đúng một chỗ.
+- **Module dùng:** `promotions` (ngay: cắm giảm giá vào `orders`); `shipping` (ngay: cắm phí giao vào `orders`); `finance` (sau).
+- **Tạm thời trong module:** hàm `serves` ở `promotions/src/service.rs` và `shipping/src/service.rs`, mỗi module dùng API thử nghiệm ở đúng một chỗ.
 - **Ngày ghi / báo điều phối:** 27/12/2026
 
 ### Nhận webhook của nhà cung cấp ngoài, trong phần ổn định

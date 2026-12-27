@@ -22,7 +22,7 @@ orders = { path = "../orders" }
 autoxide-notifications.workspace = true
 # Tỉnh, xã của vùng giao và nơi gửi: `autoxide_address::api`.
 autoxide-address.workspace = true
-# `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
+# `unstable`: `unstable::content` (khai trường nào bộ quét nội dung được đọc) và `unstable::entitlement` (gói của khách có module này không); core chưa có bản ổn định (`docs/DECISIONS.md`).
 autoxide-kernel = { workspace = true, features = ["unstable"] }
 modules-common.workspace = true
 modules-money = { path = "../../modules-money" }

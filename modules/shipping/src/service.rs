@@ -14,6 +14,7 @@ use autoxide_kernel::public_url::PublicUrl;
 use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::{TenantContext, TenantDirectory};
 use autoxide_kernel::time::{Date, Duration, TimeZone, Timestamp};
+use autoxide_kernel::unstable::entitlement::EntitlementsHandle;
 use catalog::api::Catalog;
 use content::api::{Content, SiteChoice, SiteScope};
 use modules_common::{caller, scope};
@@ -39,6 +40,16 @@ pub(crate) struct ShippingService {
     pub(crate) directory: TenantDirectory,
     pub(crate) public_url: PublicUrl,
     pub(crate) carriers: Carriers,
+    /// Gói của khách có module này không.
+    pub(crate) plans: EntitlementsHandle,
+}
+
+impl ShippingService {
+    /// Khách `tenant` còn dùng module này không. Phần cắm vào `orders` không đi qua route của module nên core không chặn hộ: gói mất `shipping` thì cửa hàng không mở được trang nào để sửa phí
+    /// hay tắt cách giao, nên đơn mới quay về bảng phí ở `orders` mà họ còn sửa được.
+    pub(crate) async fn serves(&self, tenant: &TenantContext) -> Result<bool, Error> {
+        self.plans.module_enabled(tenant.id(), "shipping").await
+    }
 }
 
 /// Bên đang làm, để ghi vào kiện, lịch sử và event.

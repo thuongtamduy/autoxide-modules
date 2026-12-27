@@ -305,6 +305,9 @@ pub(crate) struct Fees(pub(crate) Arc<ShippingService>);
 impl ShippingRates for Fees {
     /// Nơi bán chưa có cách giao nào, kể cả cách đang tắt, thì `orders` dùng bảng phí của nó. Đã có mà tắt hết thì là không giao, không phải là quay về bảng cũ.
     async fn ready(&self, tenant: &TenantContext, org_id: OrgId) -> Result<bool, Error> {
+        if !self.0.serves(tenant).await? {
+            return Ok(false);
+        }
         let read = tenant.db().read_latest();
         let chain = scope::chain(&read, tenant, org_id.as_uuid()).await?;
         read.find::<Service>().filter(Service::ORG_ID.is_in(chain)).exists().await

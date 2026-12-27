@@ -118,6 +118,7 @@ impl Module for ShippingModule {
             directory: context.kernel()?,
             public_url: (*context.require::<PublicUrl>()?).clone(),
             carriers: carriers::Carriers::default(),
+            plans: context.kernel()?,
         });
         orders.plug_shipping(Arc::new(rates::Fees(service.clone())))?;
         let reconcile = Arc::new(Reconcile(service.clone()));

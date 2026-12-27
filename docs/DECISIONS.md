@@ -60,7 +60,7 @@ Module đã xong thì làm bù: thông báo trước, rồi nhập / xuất. B�
 - Thứ tìm được có một cột khoá tìm (`search_text`, `search_key` hay `search_folded`) (`word_key` của core) ghi cùng câu với tên, và chỉ mục chữ (`create_text_index`): gõ không dấu, đầu từ, khác thứ tự đều ra, như nhau trên hai database.
 - Mỗi số một câu đếm trên index: core cho mọi nguồn của một lần hỏi chung 300 ms.
 - `screen` là khoá màn của trang quản trị. Module không khai menu điều hướng (giao diện là repo riêng), nên giao diện phải có các màn: `menus.menus`; `engage.forms`, `engage.form_submissions`, `engage.comments`,
-  `engage.newsletter_lists`, `engage.newsletter_campaigns`, `engage.newsletter_subscribers`; `moderation.items`; `customers.customers`; `inventory.warehouses`, `inventory.stock`, `inventory.lots`; `orders.orders`; `promotions.programs`.
+  `engage.newsletter_lists`, `engage.newsletter_campaigns`, `engage.newsletter_subscribers`; `moderation.items`; `customers.customers`; `inventory.warehouses`, `inventory.stock`, `inventory.lots`; `orders.orders`; `promotions.programs`; `shipping.parcels`.
 
 **Thông báo dựng sẵn của core (từ 0.7.0) không trùng với module** (đối chiếu 25/12/2026): lượt nhập / xuất qua khung của core đã có `notifications.import_finished`, `notifications.export_finished` (và `_failed`) gửi người bấm, nên `catalog` và
 `moderation` không tự báo hai việc đó. `engage.campaigns_stopped` giữ dù máy chủ thư hỏng thì core cũng báo (`notifications.mail_server_failing`): tin của core cho người giữ cấu hình, để sửa máy chủ; tin của `engage` cho người gửi bản tin, để gửi tiếp hay huỷ đợt.
@@ -103,7 +103,7 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   (`migration_tests.rs`): schema phải đúng y bước trước, dòng và giá trị còn nguyên trừ thứ migration cố ý đổi. Bảng mới mà chưa có dữ liệu
   mẫu ở `fill` thì test đỏ. Lùi m0003 đưa mọi mục về nháp: bản trước không có bản đã đăng, để `published` thì nâng lại quản trị thấy
   "đang đăng" mà website 404 (chỉ sửa `down`, `up` và schema không đổi).
-- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ HAI chỗ: `unstable::entitlement` ở riêng `promotions` (lý do ở mục Module `promotions`, "Ai làm gì"), và `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
+- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ HAI chỗ: `unstable::entitlement` ở `promotions` và `shipping`, hai module cắm vào `orders` (lý do ở mục Module `promotions`, "Ai làm gì"), và `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
   của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả tám module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
   thử nghiệm khác: người xem lại phải giữ. Nâng core thì đọc kỹ phần này trước.
   Ngoài ra chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::storage::Storage` (kho file trong bộ nhớ), `unstable::config::ConfigSource` (đọc cấu hình giả),
@@ -267,6 +267,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
    `customers`: một tài khoản có hồ sơ ở cả hai bên cũng báo `unique`; xoá hồ sơ ở một bên trước. Hai bên cùng có một email hay số điện thoại thì không chặn (xem "GỘP: sau").
    `promotions`: hai bên cùng có một mã giảm giá thì báo `unique` ở `promotions_code`. Bỏ mã đó ở một bên (`DELETE /promotions/codes/{id}`, được cả khi chương trình đã đóng), rồi gộp; cần thì đặt mã khác.
 4. Như bước 6 của "TÁCH: trước", cho khách sắp gộp.
+5. `shipping`: xử lý hết kiện đang đặt, đang huỷ ở hãng, và xem lại bảng phí nếu khách sắp gộp còn dùng bảng của `orders` (mục "Người vận hành, trước khi tách / gộp" ở Module `shipping`).
 
 ### GỘP: sau
 
@@ -279,6 +280,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
    sản phẩm.
 5. `promotions`: hai khách cùng có chương trình ở nút gốc thì chương trình của khách vừa gộp chỉ áp dụng ở nút mà khách đó trở thành. Lượt của đơn đã huỷ ở khách kia tự trả trong vài phút.
 6. `customers`: người có ở cả hai bên thành hai hồ sơ nghi trùng. Lượt kiểm 07:30 sáng hôm sau đánh dấu và báo người gộp được; hồ sơ của khách nhận giữ email và số.
+7. `shipping`: đổi khoá ký hay địa chỉ nhận tin ở trang của hãng (mục "Sau khi gộp" ở Module `shipping`), và xem lại phí của các vùng hai bên cùng có.
 
 ### Link trong thư cũ
 
@@ -2890,6 +2892,7 @@ Do phiên thiết kế `shipping` chốt 26/12/2026 (phần 1). Việc để l�
 ### Cách giao và phí
 
 - **Cách giao** thuộc một nút, dùng được ở nút đó và các nút dưới. Nút dưới tự bật / tắt được cho mình; nút gần nhất có nói thắng. Ở chính nút của cách giao thì chỉ có một chỗ nói: `active` của nó.
+- **Gói của khách không có `shipping`:** đơn mới dùng bảng phí của `orders`, dù ở đây còn cách giao: cửa hàng không mở được trang nào ở đây để sửa phí. Kiện đã lập giữ nguyên; đơn đang có thì đi tiếp ở màn đơn.
 - **Nơi bán chưa có cách giao nào ở đây thì bảng phí đơn giản của `orders` (`/orders/shipping-methods`) vẫn dùng.** Lập cách đầu tiên (ở nút đó hay nút trên) là chuyển hẳn sang đây, kể cả khi tắt hết: tắt hết nghĩa là không giao, không phải là quay về bảng cũ.
 - **Vùng** là danh sách tỉnh, xã đang có hiệu lực. **Dòng phí** chọn theo thứ tự: vùng nêu địa chỉ rõ nhất (xã, rồi tỉnh, rồi dòng không nêu vùng) → mốc tiền hàng cao nhất đã đạt → khung cân nặng hẹp nhất vừa. Vùng rõ nhất thắng TRƯỚC: vùng xa có bảng riêng mà hàng quá nặng thì không giao, không rơi về giá chung rẻ hơn.
 - **Cân nặng** là số lớn hơn giữa cân thật và cân quy đổi theo thể tích (`volume_divisor`), cộng từ `catalog`. Hàng chưa có cân nặng tính 0 gam; `POST /shipping/quote` nêu tên các hàng đó.
