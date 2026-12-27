@@ -136,7 +136,7 @@ fn units_at(units: &Units, at: usize) -> i64 {
     units.iter().find(|one| one.0 == at).map_or(0, |one| one.1)
 }
 
-/// Mua X tặng Y. Món được giảm là món RẺ nhất theo giá bán trước các khoản giảm ở đây, lấy TRƯỚC (món tặng hẳn thì theo giá trị quà của luật, [`Item::gift_value`]: chọn theo thước khác với hạn mức thì chọn phải món không tặng được); hàng phải mua là những món đắt nhất trong số còn lại, nên không món nào vừa là hàng mua vừa là quà của chính nó.
+/// Mua X tặng Y. Món được giảm là món RẺ nhất theo giá mọi người đang trả ([`Item::public_price`], trước các khoản giảm ở đây), lấy TRƯỚC: hạn mức của luật đo từ đó, chọn theo thước khác thì chọn phải món không giảm được mấy; hàng phải mua là những món đắt nhất trong số còn lại, nên không món nào vừa là hàng mua vừa là quà của chính nó.
 fn buy_get(
     basket: &Basket,
     rule: &Rule,
@@ -183,14 +183,17 @@ fn buy_get(
             cheapest.push(at);
         }
     }
-    let listed = |at: usize| {
-        let item = &basket.items[at];
-        (if gift { item.gift_value() } else { item.amount }, item.quantity)
+    let listed = |at: usize| (basket.items[at].public_price(), basket.items[at].quantity);
+    // Mỗi món của dòng đã được các chương trình trước bớt bao nhiêu: tử, mẫu.
+    let cut = |at: usize| {
+        let (item, paid) = (&basket.items[at], i128::from(paid(at)));
+        let (amount, count) = (i128::from(item.amount), i128::from(item.quantity));
+        (amount * paid - i128::from(state.price[at]) * count, count * paid)
     };
     cheapest.sort_by(|a, b| {
         // Cùng giá bán thì lấy món còn nguyên giá.
-        let now = unit_price((state.price[*b], paid(*b)), (state.price[*a], paid(*a)));
-        unit_price(listed(*a), listed(*b)).then(now).then(a.cmp(b))
+        let ((one, of_one), (two, of_two)) = (cut(*a), cut(*b));
+        unit_price(listed(*a), listed(*b)).then((one * of_two).cmp(&(two * of_one))).then(a.cmp(b))
     });
     let free = |at: usize| if gift { givable(basket, state, at) } else { paid(at) };
     let reduced = pick(&cheapest, sets.saturating_mul(get), free);
@@ -257,7 +260,8 @@ fn free_goods(
     let mut market = 0;
     for (at, units) in &reduced {
         let item = &basket.items[*at];
-        let own = part(currency, item.gift_value(), (*units, item.quantity), RoundingMode::HalfUp)?;
+        let own =
+            part(currency, item.public_price(), (*units, item.quantity), RoundingMode::HalfUp)?;
         market = add(currency, [market, own])?;
     }
     let mut weights = vec![0; state.price.len()];

@@ -50,8 +50,8 @@ pub(crate) struct Item {
 }
 
 impl Item {
-    /// Giá trị của cả dòng khi đem tặng: giá mọi người đang trả ([`Self::market`]).
-    pub(crate) fn gift_value(&self) -> i64 {
+    /// Giá mọi người đang trả cho cả dòng ([`Self::market`]); cũng là giá trị của nó khi đem tặng.
+    pub(crate) fn public_price(&self) -> i64 {
         self.market.map_or(self.amount, |everyone| everyone.max(self.amount))
     }
 }

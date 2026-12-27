@@ -195,3 +195,75 @@ async fn chon_qua_theo_gia_moi_nguoi() {
         .unwrap();
     }
 }
+
+/// Hàng (giá lâu dài, giá hạng, đợt giảm chung), mỗi thứ một cái, với một chương trình mua X tặng / giảm Y. Trả số tiền giảm của Lan, của Minh.
+async fn off_each(
+    test: &TestDatabase,
+    goods: &[(i64, Option<i64>, Option<i64>)],
+    program: impl Fn(&[String]) -> Value,
+) -> Vec<i64> {
+    let (store, list, lan, minh) = shop(test).await;
+    let mut ids = Vec::new();
+    for (at, (public, _, _)) in goods.iter().enumerate() {
+        ids.push(store.goods(&format!("H{at}"), *public).await);
+    }
+    store.clock().advance(Duration::from_mins(5));
+    for (id, (_, tier, sale)) in ids.iter().zip(goods) {
+        let items = |amount: i64| json!([{"variant_id": id, "amount_minor": amount}]);
+        if let Some(tier) = tier {
+            let own = json!({"price_list_id": list, "tax_included": true, "items": items(*tier)});
+            sets(&store, own).await;
+        }
+        if let Some(sale) = sale {
+            sets(&store, json!({"ends_at": "2026-08-31T00:00:00Z", "items": items(*sale)})).await;
+        }
+    }
+    store.clock().advance(Duration::from_mins(5));
+    drain(&store).await;
+    store.runs(program(&ids)).await;
+    let lines: Vec<(&str, i64)> = ids.iter().map(|id| (id.as_str(), 1)).collect();
+    let mut found = Vec::new();
+    for (who, me) in [("lan", &lan), ("minh", &minh)] {
+        let tried = store.tries(&lines, json!({"customer_id": me})).await;
+        let order = store.buys(who, &lines, json!({})).await;
+        let off = minor(&store.seen(&order).await["amounts"], "discount_minor");
+        assert_eq!(minor(&tried, "discount_minor"), off, "{who}");
+        found.push(off);
+    }
+    found
+}
+
+/// "Món thứ hai giảm nửa giá" cũng chọn món rẻ nhất theo giá mọi người: món đang giảm chung mà rẻ nhất chỉ nhờ giá hạng thì gần như không còn chỗ giảm.
+#[tokio::test]
+async fn mon_thu_hai_giam_phan_tram() {
+    TestDatabase::run(async |test| {
+        let goods = [(200_000, Some(105_000), Some(110_000)), (106_000, None, None)];
+        let off = off_each(test, &goods, |_| {
+            let benefit =
+                json!({"kind": "buy_get", "percent": "50", "buy_quantity": 1, "get_quantity": 1});
+            json!({"title": "Món thứ hai nửa giá", "with_price_lists": true, "benefit": benefit})
+        });
+        assert_eq!(off.await, [53_000, 53_000]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Hai món quà cùng giá: giá hạng không làm món của Lan bị coi là đã giảm sẵn. Quà vượt hạn mức nên thành giảm giá: 60.000 đ còn 30.000 đ, và Lan đã được bớt 10.000 đ.
+#[tokio::test]
+async fn hai_mon_qua_cung_gia() {
+    TestDatabase::run(async |test| {
+        let goods =
+            [(100_000, None, None), (60_000, Some(50_000), None), (120_000, None, Some(60_000))];
+        let off = off_each(test, &goods, |ids| {
+            let of = |ids: &[String]| -> Vec<Value> {
+                ids.iter().map(|id| json!({"kind": "variant", "id": id})).collect()
+            };
+            let benefit = json!({"kind": "buy_get", "percent": null, "buy_quantity": 1, "get_quantity": 1});
+            json!({"title": "Tặng", "with_price_lists": true, "include": of(&ids[..1]), "gifts": of(&ids[1..]), "benefit": benefit})
+        });
+        assert_eq!(off.await, [20_000, 30_000]);
+    })
+    .await
+    .unwrap();
+}
