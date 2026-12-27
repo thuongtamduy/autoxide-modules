@@ -200,7 +200,7 @@ pub(crate) struct ParcelUpdateResponse {
     pub org_id: Uuid,
     /// Name of the carrier, or `import`.
     pub source: String,
-    /// `null`: no parcel has its tracking code yet.
+    /// `null`: no parcel has its tracking code yet, or it is not certain which one it is about (see `problem`).
     pub parcel_id: Option<Uuid>,
     pub tracking_code: String,
     /// `null`: it only told what was collected.

@@ -115,7 +115,7 @@ impl World {
         });
         let hook = hook_of(&self.app, &name).await;
         self.homes.push(Home { hook, held: new });
-        if place == 1 && self.at[0] == from {
+        if place == 1 && self.at[0] == from && !self.was[0] {
             self.at[0] = new;
         }
         self.at[place] = new;
@@ -362,7 +362,7 @@ async fn steps(world: &mut World, seed: u64) -> Result<(), String> {
 }
 
 /// Mỗi hạt vài giây; tìm lỗi mới thì mở rộng ra.
-const SEEDS: std::ops::Range<u64> = 400..406;
+const SEEDS: [u64; 6] = [400, 401, 402, 403, 506, 511];
 
 #[tokio::test]
 async fn mo_hinh_tai_khoan_trung() {

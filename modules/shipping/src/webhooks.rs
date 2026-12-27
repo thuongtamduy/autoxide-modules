@@ -21,7 +21,7 @@ use crate::entity::{Account, Parcel};
 use crate::jobs::FollowUpdates;
 use crate::service::{ShippingService, micros};
 use crate::text::tracking_key;
-use crate::updates::{Begun, EVENT_MAX, Taken, Voice, Wanted, covers, forgotten, note};
+use crate::updates::{Begun, EVENT_MAX, Taken, Voice, Wanted, covers, forgotten, is_past, note};
 
 /// Một request nêu nhiều hơn chừng này tin thì không phải là một tin nhắn, mà là một file.
 const UPDATES_MAX: usize = 500;
@@ -176,7 +176,8 @@ impl ShippingService {
         let mut found: Vec<(TenantContext, Parcel)> = Vec::new();
         for wanted in Wanted::ALL {
             // Mã do hãng trả thắng mã người gõ, trong một tài khoản. Nhiều tài khoản thì phải biết cả hai loại; kiện đã huỷ thì chỉ hỏi khi không còn ai khác.
-            if !found.is_empty() && (!several || wanted == Wanted::Gone) {
+            let going = found.iter().any(|(_, parcel)| !is_past(parcel));
+            if going && (!several || wanted == Wanted::Gone) {
                 break;
             }
             let guess = wanted != Wanted::Given;
@@ -186,8 +187,18 @@ impl ShippingService {
             let heard = self.seek(voice, wanted, said, &mut told, &mut found).await?;
             told.heard = told.heard.and(heard);
         }
+        // Kiện đã xong từ lâu không giành tin với kiện còn đi, ở khách nào hay của tài khoản nào cũng vậy. Chỉ còn những kiện như thế thì mỗi tài khoản lấy kiện mới nhất.
+        if found.iter().any(|(_, parcel)| !is_past(parcel)) {
+            found.retain(|(_, parcel)| !is_past(parcel));
+        } else {
+            found.sort_by_key(|(_, parcel)| (parcel.booked_in, std::cmp::Reverse(parcel.id)));
+            found.dedup_by_key(|(_, parcel)| parcel.booked_in);
+        }
         let sure = told.heard.enough(handed);
-        if !sure && (several || handed || found.is_empty()) {
+        // Chưa nghe đủ thì chỉ mã hãng trả của một kiện còn đi là chắc: câu hỏi cuối cùng cũng có thể là câu một khách không trả lời.
+        let certain = |parcel: &Parcel| parcel.code_given && !is_past(parcel);
+        let given = found.first().is_some_and(|(_, parcel)| certain(parcel));
+        if !sure && (several || handed || !given) {
             return Ok(Spread::Waits);
         }
         if let Some(begun) = told.begun.first() {
@@ -209,7 +220,10 @@ impl ShippingService {
             return Ok(Spread::Waits);
         }
         // Mã hãng trả thì kiện mang nó từ lúc biết câu trả lời, có thể rất lâu sau khi lập.
-        let known = if parcel.code_given { parcel.booking_at } else { parcel.created_at };
+        let known = match parcel.code_given {
+            true => parcel.code_at.unwrap_or(parcel.booking_at),
+            false => parcel.created_at,
+        };
         if !sure && said.at + CLOCKS_DIFFER < known {
             return Ok(Spread::Waits);
         }
@@ -335,7 +349,10 @@ impl ShippingService {
                 match self.hanging.ask(tenant.id(), find).await {
                     Some(parcels) => {
                         found.extend(parcels.into_iter().map(|parcel| (tenant.clone(), parcel)));
-                        if voice.homes.len() == 1 && wanted == Wanted::Given && !found.is_empty() {
+                        let sure = |(_, parcel): &(TenantContext, Parcel)| {
+                            wanted == Wanted::Given && !is_past(parcel)
+                        };
+                        if voice.homes.len() == 1 && found.iter().any(sure) {
                             return Ok(heard);
                         }
                     }
@@ -572,9 +589,14 @@ pub(crate) async fn raise_accounts(tenant: &TenantContext) -> Result<(), Error> 
     let root = scope::root(tenant);
     let work = move || async move {
         let transaction = tenant.db().begin_write().await?;
+        let now = Some(micros(Timestamp::now()));
         let update = transaction.update::<Account>().set(Account::ORG_ID, root);
-        let update = update.set(Account::JOINED_AT, Some(micros(Timestamp::now())));
+        let update = update.set(Account::JOINED_AT, now);
         update.filter(Account::ORG_ID.ne(root)).exec().await?;
+        // Gộp từ trước khi có cột: không biết lúc nào, nên tính từ bây giờ.
+        let update = transaction.update::<Account>().set(Account::JOINED_AT, now);
+        let update = update.filter(Account::JOINED_AT.is_null());
+        update.filter(Account::HOME.ne(tenant.id().as_uuid())).exec().await?;
         transaction.commit().await
     };
     tenant.db().write_with_retry(work).await

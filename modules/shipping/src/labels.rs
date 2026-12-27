@@ -168,20 +168,40 @@ impl ShippingService {
         parcel: &Parcel,
     ) -> Result<CarrierLabel, Error> {
         let carrier = self.carrier_of(tenant, parcel)?;
-        let asked = Timestamp::now();
-        let label = within(carrier.label(tenant, reference(parcel))).await.map_err(|error| {
-            if is_refusal(&error) {
-                return error;
+        let asked = micros(Timestamp::now());
+        let label = match within(carrier.label(tenant, reference(parcel))).await {
+            // Hãng nói không: bản giữ của lần trước cũng không còn dùng được. Hãng im thì chưa biết gì mới.
+            Err(error) if is_refusal(&error) => {
+                self.label_answered(tenant, parcel.id, asked).await?;
+                return Err(error);
             }
-            tracing::warn!(code = error.code(), "a carrier gave no label");
-            carrier_silent()
-        })?;
+            Err(error) => {
+                tracing::warn!(code = error.code(), "a carrier gave no label");
+                return Err(carrier_silent());
+            }
+            Ok(label) => label,
+        };
         let Some((_, ending)) = kind_of(label.content_type) else {
             return Err(Error::internal("a carrier answered a label of an unknown type"));
         };
-        // Từ đây mọi bản giữ của lệnh hỏi trước đều cũ, kể cả khi bản này không giữ được. Lệnh hỏi trước mà hãng trả lời sau thì không lùi mốc này.
-        let asked = micros(asked);
-        let id = parcel.id;
+        self.label_answered(tenant, parcel.id, asked).await?;
+        if !steady(parcel) {
+            return Ok(label);
+        }
+        let keep = self.labels.keep(tenant, parcel, &label, ending, asked);
+        if let Err(error) = in_time(keep).await {
+            tracing::warn!(code = error.code(), "a label is not kept for printing again");
+        }
+        Ok(label)
+    }
+
+    /// Hãng đã trả lời lệnh hỏi nhãn lúc `asked`: mọi bản giữ của lệnh hỏi trước đều cũ, kể cả khi bản này không giữ được. Lệnh hỏi trước mà hãng trả lời sau thì không lùi mốc này.
+    async fn label_answered(
+        &self,
+        tenant: &TenantContext,
+        id: Uuid,
+        asked: Timestamp,
+    ) -> Result<(), Error> {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let update = transaction.update::<Parcel>();
@@ -191,14 +211,6 @@ impl ShippingService {
             update.filter(Parcel::ID.eq(id)).filter(older).exec().await?;
             transaction.commit().await
         };
-        tenant.db().write_with_retry(work).await?;
-        if !steady(parcel) {
-            return Ok(label);
-        }
-        let keep = self.labels.keep(tenant, parcel, &label, ending, asked);
-        if let Err(error) = in_time(keep).await {
-            tracing::warn!(code = error.code(), "a label is not kept for printing again");
-        }
-        Ok(label)
+        tenant.db().write_with_retry(work).await
     }
 }

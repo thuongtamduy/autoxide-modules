@@ -652,6 +652,7 @@ pub(crate) fn blank_parcel() -> Parcel {
         closed_at: None,
         cleaned_at: None,
         label_asked_at: None,
+        code_at: None,
         created_by: None,
         created_by_kind: "system".to_owned(),
         created_at: at,

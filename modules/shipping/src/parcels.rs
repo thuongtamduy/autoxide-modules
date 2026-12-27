@@ -381,6 +381,7 @@ impl ShippingService {
             closed_at: None,
             cleaned_at: None,
             label_asked_at: None,
+            code_at: None,
             created_by: who.user_id,
             created_by_kind: who.kind.clone(),
             created_at: now,

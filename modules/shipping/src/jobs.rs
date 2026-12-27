@@ -353,6 +353,7 @@ impl JobHandler for StartDay {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         self.0.compare_all(tenant, true).await?;
         self.0.tell_late(tenant).await?;
+        crate::webhooks::raise_accounts(tenant).await?;
         self.0.tell_unpacked(tenant).await?;
         crate::people::forget_due(tenant).await
     }

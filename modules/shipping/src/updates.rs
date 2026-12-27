@@ -81,6 +81,12 @@ pub(crate) fn covers(homes: &[Uuid], wanted: &[Uuid]) -> bool {
     wanted.iter().all(|home| homes.contains(home))
 }
 
+/// Kiện đã xong quá lâu để hãng còn nói về nó: tin nào về nó mà tới lúc này thì sổ tin cũng không còn nhớ đã làm chưa.
+pub(crate) fn is_past(parcel: &Parcel) -> bool {
+    let old = Timestamp::now() - Duration::from_days(UPDATE_DAYS);
+    is_over(parcel) && parcel.closed_at.is_some_and(|at| at < old)
+}
+
 fn meet(one: &[Uuid], two: &[Uuid]) -> bool {
     one.iter().any(|home| two.contains(home))
 }
@@ -104,8 +110,8 @@ pub(crate) struct UpdateFilter {
 }
 
 impl ShippingService {
-    /// Các kiện ở khách `tenant` mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` có thể đang nói tới bằng mã này. Mã hãng trả: mỗi tài khoản một kiện, kiện còn đi trước kiện đã xong, vì hãng chỉ cấp lại một
-    /// mã khi nó đã xong. Mã người gõ thì không ai bảo đảm: mọi kiện đang mang nó, trừ kiện đã xong từ lâu.
+    /// Các kiện ở khách `tenant` mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` có thể đang nói tới bằng mã này, kiện còn đi trước, rồi tới kiện mới hơn. Mã hãng trả thì mỗi tài khoản một kiện, vì hãng chỉ cấp lại
+    /// một mã khi nó đã xong; mã người gõ thì không ai bảo đảm, nên trả hết.
     pub(crate) async fn parcels_booked(
         &self,
         tenant: &TenantContext,
@@ -131,12 +137,6 @@ impl ShippingService {
             let of = |home: &Uuid| rows.iter().find(|row| row.booked_in == Some(*home)).cloned();
             return Ok(homes.iter().filter_map(of).collect());
         }
-        let old = Timestamp::now() - Duration::from_days(UPDATE_DAYS);
-        let mut first = true;
-        rows.retain(|row| {
-            // Không còn kiện nào khác thì hãng nói về kiện xong gần nhất, dù đã lâu.
-            std::mem::take(&mut first) || !is_over(row) || row.closed_at.is_none_or(|at| at > old)
-        });
         Ok(rows)
     }
 
@@ -377,7 +377,7 @@ impl ShippingService {
                 update = update.set(Update::PARCEL_ID, Some(parcel.id));
                 update = update.set(Update::ORG_ID, parcel.org_id);
                 // Tin không đổi gì ở kiện thì tới đây mới gắn vào nó.
-                if let Some(account) = account_of(parcel) {
+                if let Some(account) = parcel.booked_in {
                     update = update.set(Update::HOMES, ids(&[account]));
                 }
             }
@@ -487,7 +487,11 @@ pub(crate) async fn note(
     known.retain(|known| {
         let homes = ids_of(&known.homes);
         // Chưa tìm kiện mà dòng đã làm chỉ nói về vài tài khoản của người ký: có thể tin này là của tài khoản còn lại, trùng số. Ghi một dòng chờ để tìm kiện rồi mới biết (`ShippingService::spread`).
-        let all = parcel.is_some() || rank(known) != Rank::Begun || covers(&homes, voice.homes);
+        let all = match (rank(known), parcel.and_then(|parcel| parcel.booked_in)) {
+            (Rank::Begun, Some(account)) => homes.contains(&account),
+            (Rank::Begun, None) => covers(&homes, voice.homes),
+            _ => true,
+        };
         all && meet(&homes, voice.homes) && same(&homes, parcel) && says(known, said)
     });
     let Some(known) = known.into_iter().min_by_key(|known| (rank(known), known.id)) else {
@@ -597,8 +601,8 @@ pub(crate) async fn claim(transaction: &TenantTx, id: Uuid, parcel: &Parcel) -> 
         let update = transaction.update::<Update>();
         let update = update.set(Update::PARCEL_ID, Some(parcel.id));
         let mut update = update.set(Update::ORG_ID, parcel.org_id);
-        // Mã do hãng trả thì đã rõ tin là của tài khoản nào: tin trùng số của tài khoản khác không phải là nó.
-        if let Some(account) = account_of(parcel) {
+        // Từ đây tin là của tài khoản đã đặt kiện này, dù mã do hãng trả hay người gõ: tin trùng số của tài khoản khác không phải là nó.
+        if let Some(account) = parcel.booked_in {
             update = update.set(Update::HOMES, ids(&[account]));
         }
         update.filter(Update::ID.eq(id)).exec().await?;

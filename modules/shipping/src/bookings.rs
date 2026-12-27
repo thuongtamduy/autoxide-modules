@@ -374,6 +374,9 @@ impl ShippingService {
             after.tracking_key = Some(key.clone());
             after.booked_ref.clone_from(own);
             after.code_given = true;
+            // Đặt lại mà hãng trả đúng mã cũ thì kiện vẫn mang nó từ lần trước.
+            let kept = before.code_given && before.tracking_key.as_ref() == Some(key);
+            after.code_at = before.code_at.filter(|_| kept).or(Some(after.updated_at));
             if after.asked_minor.is_none() {
                 (after.asked_minor, after.asked_address_at) =
                     (seen.asked_minor, seen.asked_address_at);

@@ -204,7 +204,7 @@ pub(crate) struct Account {
     pub org_id: Uuid,
     pub home: Uuid,
     pub created_at: Timestamp,
-    /// Tài khoản này theo một lượt gộp về đây lúc nào; `None`: của chính khách này, hay gộp từ trước khi có cột.
+    /// Tài khoản này theo một lượt gộp về đây lúc nào; `None`: của chính khách này, hay gộp từ trước khi có cột (lượt đầu ngày điền lúc đó).
     pub joined_at: Option<Timestamp>,
 }
 
@@ -299,6 +299,8 @@ pub(crate) struct Parcel {
     pub cleaned_at: Option<Timestamp>,
     /// Lần hỏi nhãn gần nhất mà hãng đã trả lời: chỉ bản giữ của đúng lần đó còn đúng (`labels.rs`).
     pub label_asked_at: Option<Timestamp>,
+    /// Kiện mang mã hãng trả từ lúc nào; `None`: mã người gõ, hay kiện có từ trước khi có cột.
+    pub code_at: Option<Timestamp>,
     pub created_by: Option<Uuid>,
     pub created_by_kind: String,
     pub created_at: Timestamp,
