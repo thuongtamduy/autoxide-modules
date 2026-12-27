@@ -44,6 +44,8 @@ tokio.workspace = true
 autoxide-notifications = { workspace = true, features = ["testing"] }
 customers = { path = "../customers" }
 inventory = { path = "../inventory" }
+# Chỉ test: khuyến mại phí giao thật trên phí của module này.
+promotions = { path = "../promotions" }
 
 [lints]
 workspace = true

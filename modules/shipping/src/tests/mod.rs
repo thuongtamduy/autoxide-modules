@@ -16,6 +16,7 @@ pub(crate) mod kit;
 mod moderation;
 mod no_cash;
 mod notices;
+mod offers;
 mod overview;
 mod parcels;
 mod people;

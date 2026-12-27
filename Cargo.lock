@@ -4634,6 +4634,7 @@ dependencies = [
  "modules-common",
  "modules-money",
  "orders",
+ "promotions",
  "serde",
  "serde_json",
  "sha2 0.11.3",
