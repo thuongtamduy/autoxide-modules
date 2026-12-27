@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::api::{Hold, HoldKey, HoldRequest, Piece, Quantity, ReturnRequest, Shortage};
 use crate::book::Who;
-use crate::entity::Reservation;
+use crate::entity::{Reservation, ReservationLine};
 use crate::errors::{hold_key_in_use, hold_not_found, not_enough};
 use crate::holds::asked_before;
 use crate::keys::{Key, REST, freed};
@@ -283,7 +283,11 @@ impl InventoryService {
         let target = scope::target(row.org_id);
         principal.require_write_at_unlocked(&read, &INVENTORY_WRITE, target).await?;
         // Món đơn đang có thì không xét lại: nó đã được hứa.
-        let kept = asked_before(&row.asked);
+        let mut kept = asked_before(&row.asked);
+        // Cả từng món của combo: khách có thể chỉ lấy một món trong đó.
+        let find = read.find::<ReservationLine>().filter(ReservationLine::RESERVATION_ID.eq(id));
+        let lines = find.select((ReservationLine::VARIANT_ID,)).all().await?;
+        kept.extend(lines.into_iter().map(|(id,)| id));
         let new = input.lines.iter().map(|line| line.variant_id).filter(|id| !kept.contains(id));
         let goods = self.goods(tenant, new).await?;
         goods.ensure_visible_at(self.catalog.as_ref(), tenant, principal, row.org_id).await?;

@@ -142,3 +142,35 @@ async fn nguoi_cua_nhanh_ban_hang_chung() {
         audit(&app).await;
     }).await.unwrap();
 }
+
+/// Đơn đang giữ một combo; sau khi dời nút khách chỉ lấy món trong combo: món đó đang giữ cho chính đơn này.
+#[tokio::test]
+async fn lay_rieng_mot_mon_cua_combo_dang_giu() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let tree = Tree::planned().plant(&tenant).await;
+        let house = warehouse(&app, "A1", json!({"org_id": tree.a1.as_uuid()})).await;
+        let (pan, lid) = (goods_at(&app, "CHAO", Some(tree.a), json!({})).await, goods_at(&app, "VUNG", Some(tree.a), json!({})).await);
+        let set = make(&app, "bundle", "BO", tree.a, json!([{"variant_id": pan, "quantity": 1}, {"variant_id": lid, "quantity": 1}])).await;
+        for one in [&pan, &lid] { post(&app, receipt(&house, one, 9)).await; }
+        let mut answers = Vec::new();
+        let mut holds = Vec::new();
+        for key in ["o1", "o2"] {
+            let body = json!({"key": key, "org_id": tree.a1.as_uuid(), "lines": [{"variant_id": set, "quantity": 1}]});
+            holds.push(id(&ok(&app, "ada", "POST", "/holds", Some(body)).await));
+        }
+        for (n, hold) in holds.iter().enumerate() {
+            if n == 1 {
+                let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+                OrgTree::move_subtree(&write, tenant.id(), tree.a1, tree.b, 8).await.unwrap();
+                write.commit().await.unwrap();
+            }
+            let body = json!({"lines": [{"variant_id": pan, "quantity": 1}]});
+            let (status, answer) = call(&app, "ada", "PUT", &format!("/inventory/holds/{hold}/lines"), "*", Some(body)).await;
+            answers.push((["trước khi dời", "sau khi dời"][n], status.as_u16(), answer["code"].clone()));
+        }
+        audit(&app).await;
+        assert!(answers.iter().all(|one| one.1 == 200), "{answers:?}");
+    }).await.unwrap();
+}
