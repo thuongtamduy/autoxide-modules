@@ -5,7 +5,7 @@ use autoxide_kernel::time::Duration;
 use super::*;
 
 /// Cửa hàng cho trả tới 100% bằng điểm; Lan ở hạng Vàng, Minh không, mỗi người 100.000 điểm. Trả (cửa hàng, bảng giá, Lan, Minh).
-async fn shop(test: &TestDatabase) -> (Store, String, String, String) {
+pub(super) async fn shop(test: &TestDatabase) -> (Store, String, String, String) {
     let extra = ["customers.loyalty.adjust", "customers.loyalty.manage"];
     let host: Vec<_> = everything().into_iter().chain(extra).collect();
     let store =
@@ -33,7 +33,7 @@ async fn shop(test: &TestDatabase) -> (Store, String, String, String) {
     (store, list, ids.pop().unwrap(), minh)
 }
 
-async fn sets(store: &Store, change: Value) {
+pub(super) async fn sets(store: &Store, change: Value) {
     ok(store, "boss", "POST", "/catalog/price-changes", Some(change)).await;
 }
 

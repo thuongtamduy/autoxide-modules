@@ -1,7 +1,12 @@
 //! Loại trừ hàng nằm trong combo, theo mọi cách nêu; và ngày đầu, ngày cuối của các đợt tập trung.
 use super::*;
 
-async fn set_of(store: &Store, sku: &str, price: i64, parts: &[&str]) -> (String, String) {
+pub(super) async fn set_of(
+    store: &Store,
+    sku: &str,
+    price: i64,
+    parts: &[&str],
+) -> (String, String) {
     let body = json!({"kind": "bundle", "translations": [{"locale": "vi", "name": sku}], "variants": [{"sku": sku, "price": {"amount_minor": price}}]});
     let made = ok(store, "boss", "POST", "/catalog/products", Some(body)).await;
     let set = id(&made["variants"][0]);

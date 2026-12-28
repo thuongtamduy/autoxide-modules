@@ -110,12 +110,11 @@ async fn returns(store: &Store, order: &Value, line: usize, count: i64) {
 /// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
 #[cfg(test)]
 mod kit {
+    use autoxide_kernel::tenancy::TenantContext;
     use autoxide_kernel::unstable::db::SqlQueries as _;
-    use autoxide_testkit::TestApp;
 
     /// Đổi tên một bảng của `customers`: mọi việc về điểm lỗi cho tới khi đổi lại.
-    pub(super) async fn renames(app: &TestApp, from: &str, to: &str) {
-        let tenant = app.default_tenant();
+    pub(super) async fn renames(tenant: &TenantContext, from: &str, to: &str) {
         let tenants = autoxide_testkit::all_tenants(tenant.database());
         let write = tenants.begin_write().await.unwrap();
         write.sql(&format!("ALTER TABLE {from} RENAME TO {to}")).execute().await.unwrap();
@@ -134,14 +133,14 @@ async fn diem_hong_khong_chan_thu_bao_don() {
         let mailer = store.api::<FakeMailer>().unwrap();
         mailer.clear();
         let order = buys(&store, "lan", &[(&pan, 1)], 0).await;
-        kit::renames(&store, "customers_points_order", "away").await;
+        kit::renames(&store.default_tenant(), "customers_points_order", "away").await;
         store.steps(&order, &["confirm", "ship", "deliver"]).await;
         store.pays(&order, owed(&store, &order).await).await;
         store.step(&order, "complete").await;
         drain(&store).await;
         let told = store.api::<FakeNotifier>().unwrap().sent().len();
         assert!(told >= 4, "{told}");
-        kit::renames(&store, "away", "customers_points_order").await;
+        kit::renames(&store.default_tenant(), "away", "customers_points_order").await;
         store.clock().advance(Duration::from_hours(1));
         drain(&store).await;
         assert_eq!(points(&store, "host", &lan).await, 50);

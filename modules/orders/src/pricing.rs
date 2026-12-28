@@ -209,7 +209,10 @@ impl OrderService {
                     && place.units.as_ref().is_none_or(|units| units.contains(&info.org_id))
             });
             let public = everyone.get(id).copied();
-            let mut price = prices.get(id).copied().or(public);
+            let rules = conditions.get(id);
+            let own = prices.get(id).copied();
+            let own = own.filter(|_| rules.is_some_and(|rules| buyer.has_own_price(&rules.groups)));
+            let mut price = own.or(public);
             // Giá của hạng hội viên là quyền lợi của một chương trình khuyến mại: giá trước khuyến mại là giá mọi người đang trả. Mọi hạn mức của luật đo từ đó, kể cả
             // khi đợt giảm chung rẻ hơn giá hạng: lúc đó `catalog` vẫn lấy giá hạng làm giá lâu dài của người này.
             if let (Some(own), Some(public)) = (&mut price, public.filter(|one| one.tax_included))
@@ -218,7 +221,6 @@ impl OrderService {
                 let usual = public.regular_minor.unwrap_or(public.amount_minor);
                 own.regular_minor = own.regular_minor.max(Some(usual.max(public.amount_minor)));
             }
-            let rules = conditions.get(id);
             let limit = rules.and_then(|rules| rules.max_per_order);
             let ordered = shown.and_then(|info| per_product.get(&info.product_id)).copied();
             let obstacle = match shown {

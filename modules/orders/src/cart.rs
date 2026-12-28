@@ -76,6 +76,11 @@ impl Buyer {
         self.customer.as_ref()?.price_list_id()
     }
 
+    /// Bảng giá đó dùng được cho hàng thuộc các nhóm này. Giá hạng hội viên là khuyến mại, nên rượu, thuốc lá… thì ai cũng trả giá chung.
+    pub(crate) fn has_own_price(&self, groups: &[String]) -> bool {
+        self.customer.as_ref().is_some_and(|customer| customer.price_list_for(groups).is_some())
+    }
+
     /// Bảng giá đó là quyền lợi của hạng hội viên.
     pub(crate) fn has_reward_prices(&self) -> bool {
         self.customer.as_ref().is_some_and(|customer| customer.reward_price_list_id().is_some())

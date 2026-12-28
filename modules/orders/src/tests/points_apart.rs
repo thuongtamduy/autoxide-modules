@@ -87,6 +87,7 @@ async fn dao_tien_qua_han_roi_tra() {
             .unwrap();
         let mut body = rules(&tomorrow.format("%Y-%m-%d").to_string());
         body["expiry_months"] = json!(1);
+        body["worse_reason"] = json!("Bất khả kháng");
         ok(&earth.app, "acme", "POST", "/customers/loyalty/versions", Some(body)).await;
         pass(&earth.app, Duration::from_days(1)).await;
         let ada = earth.member("Ada", earth.tree.a, 0).await;
@@ -110,6 +111,59 @@ async fn dao_tien_qua_han_roi_tra() {
         drain(&earth.app).await;
         let last = points(&earth.app, "acme", &ada).await;
         assert_eq!(last, 0, "{both} {one} {expired} {again}");
+    })
+    .await
+    .unwrap();
+}
+
+/// Lần báo điểm đầu hỏng nên việc báo lại còn chờ đúng lúc tách, rồi thêm một lần đúng lúc gộp; khách và đơn cùng bên hay khác bên.
+#[tokio::test]
+async fn bao_lai_diem_con_cho_luc_tach_va_gop() {
+    TestDatabase::run(async |test| {
+        const TABLE: &str = "customers_points_order";
+        let mut earth = earth(test).await;
+        let (root, a, a1) = (earth.tree.root, earth.tree.a, earth.tree.a1);
+        let mut cases = Vec::new();
+        for (home, unit) in [(a, a), (root, a), (a, root), (root, root)] {
+            let who = earth.member("Ada", home, 1_000).await;
+            let order = id(&earth.places(unit, &who, 2, 100).await);
+            cases.push((who, unit, order));
+        }
+        drain(&earth.app).await;
+        let acme = earth.app.tenant("acme").await.unwrap();
+        kit::renames(&acme, TABLE, "away").await;
+        for (_, _, order) in &cases {
+            let done = ["confirm", "ship", "deliver", "pay", "complete"];
+            earth.settle(order, "acme", &done).await;
+        }
+        drain(&earth.app).await;
+        kit::renames(&acme, "away", TABLE).await;
+        for (who, ..) in &cases {
+            assert_eq!(points(&earth.app, "acme", who).await, 900, "chưa được báo");
+        }
+        earth.split(a, "t0", "s0", &[a1]).await;
+        pass(&earth.app, Duration::from_hours(2)).await;
+        let north = earth.app.tenant("t0").await.unwrap();
+        for tenant in [&acme, &north] {
+            kit::renames(tenant, TABLE, "away").await;
+        }
+        for (_, unit, order) in &cases {
+            let seller = if *unit == a { "t0" } else { "acme" };
+            earth.settle(order, seller, &["return"]).await;
+        }
+        drain(&earth.app).await;
+        for tenant in [&acme, &north] {
+            kit::renames(tenant, "away", TABLE).await;
+        }
+        earth.unite("t0", "acme", root.as_uuid()).await;
+        pass(&earth.app, Duration::from_hours(2)).await;
+        let acme = earth.app.tenant("acme").await.unwrap();
+        for (who, _, order) in &cases {
+            let change = super::moving::worth(&acme, order, 100).await;
+            assert_ne!(change, 0);
+            assert_eq!(points(&earth.app, "acme", who).await, 1_000 + change);
+        }
+        audit_tenant(&earth.app, &acme).await;
     })
     .await
     .unwrap();

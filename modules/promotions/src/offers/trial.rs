@@ -1,6 +1,6 @@
 //! Nhân viên thử một giỏ hàng: chương trình nào áp dụng, theo thứ tự nào, bớt bao nhiêu, và mỗi chương trình không áp dụng thì vì sao. Thử được cả bản nháp trước khi bật.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::currency::Currency;
@@ -130,11 +130,26 @@ impl PromotionService {
         let mut prices: HashMap<Uuid, ListPrice> = HashMap::new();
         // Giá của hạng hội viên là quyền lợi của một chương trình khuyến mại: hạn mức đo từ giá mọi người đang trả, như `orders`.
         let mut usual: HashMap<Uuid, (i64, i64)> = HashMap::new();
-        let rewarded = buyer.is_some_and(|buyer| buyer.reward_price_list_id().is_some());
+        let rewarded = buyer.filter(|buyer| buyer.reward_price_list_id().is_some());
+        // Hàng luật không cho khuyến mại thì giá hạng không áp dụng: ai cũng trả giá chung.
+        let mut plain: BTreeSet<Uuid> = BTreeSet::new();
+        if let Some(buyer) = rewarded {
+            let conditions = self.catalog.sale_conditions(tenant, &ids, None).await?;
+            let known = conditions.iter().filter(|one| buyer.price_list_for(&one.groups).is_some());
+            let known: BTreeSet<Uuid> = known.map(|one| one.variant_id).collect();
+            plain.extend(ids.iter().filter(|id| !known.contains(id)));
+        }
+        let rewarded = rewarded.is_some();
         for (at, ids) in &groups {
             let mut query = PriceQuery::new(OrgId::from_uuid(*at), currency, ids);
             if rewarded {
                 let found = self.catalog.list_prices(tenant, query).await?;
+                prices.extend(
+                    found
+                        .iter()
+                        .filter(|price| plain.contains(&price.variant_id))
+                        .map(|price| (price.variant_id, *price)),
+                );
                 let found = found.into_iter().filter(|price| price.tax_included);
                 usual.extend(found.map(|price| {
                     let usual = price.regular_minor.unwrap_or(price.amount_minor);
@@ -145,7 +160,8 @@ impl PromotionService {
                 query = query.for_price_list(list);
             }
             let found = self.catalog.list_prices(tenant, query).await?;
-            prices.extend(found.into_iter().map(|price| (price.variant_id, price)));
+            let found = found.into_iter().filter(|price| !plain.contains(&price.variant_id));
+            prices.extend(found.map(|price| (price.variant_id, price)));
         }
         let mut lines = Vec::with_capacity(wanted.len());
         for (id, quantity) in wanted {

@@ -241,7 +241,7 @@ impl Earth {
 }
 
 /// Điểm mà đơn đáng làm đổi số dư: −đã dùng + trả lại + tích.
-async fn worth(tenant: &TenantContext, order: &str, spent: i64) -> i64 {
+pub(super) async fn worth(tenant: &TenantContext, order: &str, spent: i64) -> i64 {
     let read = tenant.db().read_latest();
     let row = read.find::<Order>().filter(Order::ID.eq(uuid(order))).one().await.unwrap().unwrap();
     let parts = read

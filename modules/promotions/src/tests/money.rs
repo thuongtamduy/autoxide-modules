@@ -1,7 +1,7 @@
 //! Tiền và hạn mức của luật qua đơn hàng thật: những chỗ từng tính sai, và những chỗ dễ sai.
 use super::*;
 
-async fn category(store: &Store, name: &str) -> String {
+pub(super) async fn category(store: &Store, name: &str) -> String {
     let body = json!({"translations": [{"locale": "vi", "name": name}]});
     id(&ok(store, "boss", "POST", "/catalog/categories", Some(body)).await)
 }
