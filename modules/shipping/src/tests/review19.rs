@@ -226,20 +226,22 @@ async fn gui_lai_rat_muon(test: &TestDatabase, days: i64) {
     assert_eq!(parcel["tracking_code"], "X1");
     store.tells(delivered()).await;
     pass(&store, Duration::from_mins(20)).await;
-    let sums = (paid(&store, "boss", &order).await, paid(&store, "boss", &second).await);
-    assert_eq!(
-        sums,
-        (125_000, 0),
-        "một tin, tiền ở hai đơn: {:?}",
-        rows(&store.default_tenant()).await
-    );
-    if days > 60 {
+    // Tin có tiền: nói ngay vì sao nó không được làm, báo cửa hàng sau một ngày, rồi mới đóng. Tiền không ghi lần nữa ở chặng nào.
+    for state in ["waiting", "refused"] {
+        let sums = (paid(&store, "boss", &order).await, paid(&store, "boss", &second).await);
         let kept = rows(&store.default_tenant()).await;
-        let old = |row: &(String, Option<Uuid>, Option<String>)| {
-            row.0 == "refused" && row.2.as_deref() == Some("shipping.update_too_old")
-        };
-        assert!(kept.iter().any(old), "người xem không thấy vì sao: {kept:?}");
+        assert_eq!(sums, (125_000, 0), "một tin, tiền ở hai đơn: {kept:?}");
+        if days > 60 {
+            let old = Some("shipping.update_too_old".to_owned());
+            assert_eq!(kept, [(state.to_owned(), None, old)], "người xem không thấy vì sao");
+        }
+        for _ in 0..3 {
+            pass(&store, Duration::from_days(1)).await;
+        }
     }
+    let sent = store.api::<FakeNotifier>().unwrap().sent();
+    let told = sent.iter().filter(|one| one.kind == "shipping.update_waiting").count();
+    assert_eq!(told, usize::from(days > 60), "báo đúng một lần, và chỉ khi có tin phải hỏi");
 }
 
 #[tokio::test]
