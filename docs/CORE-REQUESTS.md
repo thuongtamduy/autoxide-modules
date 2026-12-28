@@ -70,6 +70,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Số đo** (27/12/2026, SQLite, bản debug, 20 bài của `shipping` chạy một luồng): khi còn vòng thì cuối lượt 1,6 GB, 82 luồng, 223 file mở và còn tăng; gỡ vòng thì đứng ở 0,6 GB, 7 luồng, 20 file mở. Mỗi app bị giữ lại tốn chừng 50 MB.
 - **Ngày ghi / báo điều phối:** 27/12/2026
 
+### Đi theo dữ liệu qua hơn 32 khách, hay nói là đã dừng
+
+- **Cần gì:** `TenantDirectory::link_tenants` theo tối đa 32 khách từ một khách rồi dừng, và `LinkTenants::ensure_complete` vẫn trả `Ok`: nó chỉ nói về khách bị bỏ qua vì đang không phục vụ. Cần `ensure_complete` trả lỗi khi lượt đi bị cắt ở trần (đủ để người gọi biết mình chưa hỏi hết), và tốt hơn nữa là không có trần, hay đi tiếp được từ chỗ dừng.
+- **Vì sao chung:** module nào có link, địa chỉ nhận tin hay mã đưa ra ngoài cũng phải hỏi mọi khách mà dữ liệu đã sang trước khi kết luận "không ai có". Không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `shipping` (ngay: tưởng đã hỏi đủ thì tiền có thể vào nhầm đơn); `engage` (link trong thư).
+- **Tạm thời trong module:** ghi giới hạn cho người vận hành (`DECISIONS.md`, Module `shipping`, "Tách, gộp khách").
+- **Ngày ghi / báo điều phối:** 28/12/2026
+
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.

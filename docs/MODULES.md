@@ -131,10 +131,10 @@ từ ngoài vào (hãng, file) ghi vào `shipping_update` trước rồi mới l
 | --- | --- |
 | MCP | Có: mọi endpoint của nhân viên có tool cùng tên, cùng permission, cùng service. Không cần: nhãn (tên, địa chỉ người mua), phần của người mua và của hãng |
 | AI | Khai không quét (`moderation.rs`): ghi chú chỉ nhân viên đọc, chữ về cách giao do người quản lý viết |
-| Thông báo | Có (`notice.rs`): đang giao, giao hụt, sẵn sàng tới lấy, tới muộn cho người mua; giao hụt, hàng về, kiện vướng, trễ hẹn (kể cả đơn chưa gói), tiền thu hộ lệch cho cửa hàng. "Đã lấy", "đã giao": `orders` báo |
+| Thông báo | Có (`notice.rs`): đang giao, giao hụt, sẵn sàng tới lấy, tới muộn cho người mua; giao hụt, hàng về, kiện vướng, trễ hẹn (kể cả đơn chưa gói), tiền thu hộ lệch, tin của hãng chờ quá một ngày cho cửa hàng. "Đã lấy", "đã giao": `orders` báo |
 | Nhập / xuất file | Có, CSV qua khung của core: nhập trạng thái hàng loạt; xuất kiện có lọc. Bảng phí, vùng: không cần, đổi vài lần một năm |
 | Tìm kiếm chung | Có (`find.rs`): mã vận đơn hay số đơn gõ đủ. Cách giao, vùng: không cần, vài chục dòng |
-| Số liệu tổng quan | Có (`find.rs`): kiện chờ gửi, giao hụt, hàng về chờ xem, đang vướng; chi tiết ở `GET /shipping/stats` |
+| Số liệu tổng quan | Có (`find.rs`): kiện chờ gửi, giao hụt, hàng về chờ xem, đang vướng, tiền thu hộ lệch, tin của hãng chờ quá một ngày; chi tiết ở `GET /shipping/stats` |
 
 ## `moderation`
 
