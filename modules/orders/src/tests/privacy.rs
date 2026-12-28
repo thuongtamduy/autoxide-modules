@@ -232,6 +232,49 @@ async fn ho_so_mat_thi_don_nhap_ho_an_danh() {
     .unwrap();
 }
 
+/// Hai hồ sơ gộp làm một, `orders` chưa nhận được tin gộp (database trục trặc một lần) thì người đó đòi xoá dữ liệu. Lúc tin xoá tới, đơn còn mang ID của hồ sơ đã gộp; tin gộp tới sau phải bỏ liên hệ trên nó.
+#[tokio::test]
+async fn tin_gop_toi_sau_tin_xoa() {
+    use autoxide_kernel::unstable::db::SqlQueries as _;
+    let rename = async |app: &TestApp, from: &str, to: &str| {
+        let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+        write.sql(&format!("ALTER TABLE {from} RENAME TO {to}")).execute().await.unwrap();
+        write.commit().await.unwrap();
+    };
+    TestDatabase::run(async |test| {
+        let mut all = everything();
+        all.push("customers.merge");
+        let app = people(builder(test)).user("chief", 0xc41ef, &all).build().await.unwrap();
+        let store = stock_up(app).await;
+        let pan = store.goods("CHAO", 108_000, 20).await;
+        let mut both = Vec::new();
+        for email in ["cu@example.com", "moi@example.com"] {
+            let body = json!({"org_id": root(&store).as_uuid(), "name": "Ada Example", "email": email});
+            both.push(id(&ok(&store, "boss", "POST", "/customers", Some(body)).await));
+        }
+        let [gone, stays] = both.try_into().unwrap();
+        let own = json!({"key": "1", "org_id": root(&store).as_uuid(), "customer_id": gone, "phone": "0912345678",
+            "lines": [{"variant_id": pan, "quantity": 1}], "shipping_method": store.pickup, "payment_method": "cod"});
+        let order = ok(&store, "boss", "POST", "/orders", Some(own)).await;
+        store.step(&order, "cancel").await;
+        drain(&store).await;
+        let body = json!({"source_id": gone, "source_version": "*"});
+        ok(&store, "chief", "POST", &format!("/customers/{stays}/merge"), Some(body)).await;
+        // Tin gộp tới `orders` đúng lúc không đọc được hồ sơ: lần giao đó hỏng, core giao lại sau.
+        rename(&store, "customers_merged", "customers_merged_x").await;
+        store.deliver_events().await.unwrap();
+        rename(&store, "customers_merged_x", "customers_merged").await;
+        assert_eq!(row(&store, &order).await.customer_id, Some(uuid(&gone)));
+        erase(&store, &Subject::Email("moi@example.com".to_owned())).await;
+        store.deliver_events().await.unwrap();
+        pass(&store, Duration::from_days(1)).await;
+        let after = row(&store, &order).await;
+        assert_eq!((after.customer_id, after.buyer_email, after.buyer_phone), (None, None, None));
+    })
+    .await
+    .unwrap();
+}
+
 /// Chỗ đứng của một module mà module này khai là cần: có tên, không làm gì.
 struct Stub(&'static str);
 

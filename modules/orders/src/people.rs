@@ -278,13 +278,15 @@ impl EventHandler for Merged {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         let id =
             |name: &str| event.payload[name].as_str().and_then(|raw| Uuid::parse_str(raw).ok());
-        let (Some(gone), Some(stays)) = (id("merged_id"), id("customer_id")) else {
-            return Err(Error::internal("the event of merged customers has no ids"));
-        };
+        let gone = id("merged_id")
+            .ok_or_else(|| Error::internal("the event of merged customers has no ids"))?;
         let tenant = &event.tenant;
         // Hồ sơ ở lại có thể đã gộp tiếp vào hồ sơ khác mà event này tới muộn: hỏi hồ sơ cuối cùng.
         let last = self.0.customers.customers(tenant, &[gone]).await?;
-        let stays = last.get(&gone).map_or(stays, |customer| customer.id);
+        let Some(stays) = last.get(&gone).map(|customer| customer.id) else {
+            // Hồ sơ ở lại đã bị xoá mà event gộp này tới sau: tin xoá đã qua, lúc đó đơn còn mang ID cũ nên không ai bỏ liên hệ trên nó. Không còn biết là người đó đòi xoá hay cửa hàng xoá, nên làm như người đó đòi: thà đơn thiếu liên hệ còn hơn giữ dữ liệu đã bị đòi xoá.
+            return erase(tenant, || Order::CUSTOMER_ID.eq(Some(gone))).await;
+        };
         let attempt = || async move {
             let transaction = tenant.db().begin_write().await?;
             let update = transaction.update::<Order>().set(Order::CUSTOMER_ID, Some(stays));
