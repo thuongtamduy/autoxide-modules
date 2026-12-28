@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::book::{Book, Cost, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
 use crate::entity::{Count, CountLine, Lot, Stock, Warehouse, count_status, kind};
-use crate::errors::{count_not_found, refuse, text, warehouse_not_found};
+use crate::errors::{approvable, count_not_found, refuse, text, warehouse_not_found};
 use crate::events::{CountChanged, CountSnapshot};
 use crate::goods::Traits;
 use crate::movements::{
@@ -461,6 +461,7 @@ impl InventoryService {
         let seen = seen.ok_or_else(|| count_not_found(id))?;
         let hidden = || count_not_found(id);
         UNIT.require_at(principal, &read, &INVENTORY_ADJUST, seen.org_id, hidden).await?;
+        approvable(principal)?;
         let find = read.find::<CountLine>().filter(CountLine::COUNT_ID.eq(id));
         let lines = find.order_asc(CountLine::ID).all().await?;
         if seen.status == count_status::OPEN && lines.is_empty() {

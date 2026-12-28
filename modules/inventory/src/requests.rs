@@ -7,16 +7,99 @@ use autoxide_kernel::db::{Queries as _, TenantLatest, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::secret::sha256;
 use autoxide_kernel::time::Timestamp;
+use modules_money::Money;
+use serde::Serialize;
 use uuid::Uuid;
 
+use crate::costs::{CostInput, CostLine, NewCost};
 use crate::entity::{Request, Warehouse};
 use crate::keys::checked;
+use crate::movements::{LotInput, MovementInput, MovementLine};
+use crate::purchases::{PurchaseInput, PurchaseLineInput};
+use crate::transfers::{TransferInput, TransferLineInput};
 
 /// Lệnh nào.
 pub(crate) const MOVEMENT: &str = "movement";
 pub(crate) const TRANSFER: &str = "transfer";
 pub(crate) const PURCHASE: &str = "purchase";
 pub(crate) const COSTS: &str = "costs";
+
+/// Thứ một lệnh xin, dưới dạng chữ để so lệnh gọi lại với lệnh cũ. Chữ này đã băm vào database và sống lâu hơn một bản phát hành, nên nó là danh sách GIÁ TRỊ theo thứ tự cố định:
+/// đổi tên trường trong code không đổi nó. Mỗi `struct` được tháo hết từng trường, nên thêm trường mới thì ở đây không biên dịch tới khi có người quyết: thêm vào CUỐI, và chỉ khi nó
+/// có giá trị, để lệnh cũ gọi lại vẫn khớp. Có test giữ nguyên văn.
+pub(crate) trait Asked {
+    fn asked(&self) -> Result<String, Error>;
+}
+
+fn written(value: &impl Serialize) -> Result<String, Error> {
+    serde_json::to_string(value).map_err(Error::internal)
+}
+
+type LotText<'a> = (&'a str, Option<String>, Option<String>);
+
+fn lot_text(lot: &LotInput) -> LotText<'_> {
+    let LotInput { code, manufactured_on, expires_on } = lot;
+    (code, manufactured_on.map(|day| day.to_string()), expires_on.map(|day| day.to_string()))
+}
+
+fn money_text(money: Money) -> (i64, &'static str) {
+    (money.minor(), money.currency().code())
+}
+
+impl Asked for MovementInput {
+    fn asked(&self) -> Result<String, Error> {
+        let MovementInput { warehouse_id, kind, reason, reference, note, take_held, key: _, lines } =
+            self;
+        let lines = lines.iter().map(|line| {
+            let MovementLine { variant_id, quantity, lot, unit_cost, serials } = line;
+            (variant_id, quantity, lot.as_ref().map(lot_text), unit_cost.map(money_text), serials)
+        });
+        let lines: Vec<_> = lines.collect();
+        written(&(warehouse_id, kind, reason, reference, note, take_held, lines))
+    }
+}
+
+impl Asked for TransferInput {
+    fn asked(&self) -> Result<String, Error> {
+        let TransferInput { from_warehouse_id, to_warehouse_id, reference, note, lines } = self;
+        let lines = lines.iter().map(|line| {
+            let TransferLineInput { variant_id, quantity, lot, serials } = line;
+            (variant_id, quantity, lot, serials)
+        });
+        let lines: Vec<_> = lines.collect();
+        written(&(from_warehouse_id, to_warehouse_id, reference, note, lines))
+    }
+}
+
+impl Asked for PurchaseInput {
+    fn asked(&self) -> Result<String, Error> {
+        let PurchaseInput { supplier_id, currency, reference, note, expected_on, lines } = self;
+        let lines = lines.iter().map(|line| {
+            let PurchaseLineInput { variant_id, quantity, unit_cost_minor } = line;
+            (variant_id, quantity, unit_cost_minor)
+        });
+        let lines: Vec<_> = lines.collect();
+        let currency = currency.map(|currency| currency.code());
+        let day = expected_on.map(|day| day.to_string());
+        written(&(supplier_id, currency, reference, note, day, lines))
+    }
+}
+
+impl Asked for CostInput {
+    fn asked(&self) -> Result<String, Error> {
+        let CostInput { warehouse_id, reference, note, lines } = self;
+        let lines = lines.iter().map(|line| {
+            let CostLine { variant_id, lot, cost } = line;
+            let cost = match cost {
+                NewCost::Each(money) => ("each", money_text(*money)),
+                NewCost::Add(money) => ("add", money_text(*money)),
+            };
+            (variant_id, lot.as_ref().map(lot_text), cost)
+        });
+        let lines: Vec<_> = lines.collect();
+        written(&(warehouse_id, reference, note, lines))
+    }
+}
 
 /// Khoá đã kiểm và thứ lệnh xin, đã băm.
 #[derive(Debug, Clone)]
@@ -31,10 +114,10 @@ impl Once {
     pub(crate) fn new(
         command: &'static str,
         key: Option<&str>,
-        input: &impl std::fmt::Debug,
+        input: &impl Asked,
     ) -> Result<Once, Error> {
         let key = key.map(|key| checked(key.trim(), 100)).transpose()?;
-        Ok(Once { command, key, asked: sha256(&format!("{input:?}")) })
+        Ok(Once { command, key, asked: sha256(&input.asked()?) })
     }
 
     /// Phiếu mà lệnh này đã lập từ trước. Hỏi ngay sau khi biết người gọi được làm việc ở kho, TRƯỚC các kiểm khác: kho đến vừa tắt hay hàng vừa bị xoá khỏi
@@ -97,5 +180,90 @@ impl Once {
         let known = find.filter(Request::KEY.eq(key.clone())).one().await?;
         let known = known.ok_or_else(|| Error::internal("a claimed key vanished"))?;
         self.same(&known, key).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use autoxide_kernel::currency::Currency;
+    use autoxide_kernel::time::Date;
+
+    use super::*;
+
+    /// Đổi các chữ này là mọi khoá đã dùng ở bản trước thành 409 khi gọi lại.
+    #[test]
+    fn chu_da_bam_khong_doi() {
+        let id = Uuid::from_u128(1);
+        let day: Date = "2099-01-02".parse().unwrap();
+        let lot = LotInput { code: "L1".into(), manufactured_on: None, expires_on: Some(day) };
+        let vnd = |minor| Money::new(minor, Currency::VND);
+        let own = "00000000-0000-0000-0000-000000000001";
+        let movement = MovementInput {
+            warehouse_id: id,
+            kind: "receipt".into(),
+            reason: "purchase".into(),
+            reference: Some("HD-1".into()),
+            note: None,
+            take_held: false,
+            key: Some("k".into()),
+            lines: vec![MovementLine {
+                variant_id: id,
+                quantity: 3,
+                lot: Some(lot.clone()),
+                unit_cost: Some(vnd(5)),
+                serials: vec!["S".into()],
+            }],
+        };
+        assert_eq!(
+            movement.asked().unwrap(),
+            format!(
+                r#"["{own}","receipt","purchase","HD-1",null,false,[["{own}",3,["L1",null,"2099-01-02"],[5,"VND"],["S"]]]]"#
+            )
+        );
+        let transfer = TransferInput {
+            from_warehouse_id: id,
+            to_warehouse_id: id,
+            reference: None,
+            note: Some("n".into()),
+            lines: vec![TransferLineInput {
+                variant_id: id,
+                quantity: 2,
+                lot: Some("L1".into()),
+                serials: vec![],
+            }],
+        };
+        assert_eq!(
+            transfer.asked().unwrap(),
+            format!(r#"["{own}","{own}",null,"n",[["{own}",2,"L1",[]]]]"#)
+        );
+        let purchase = PurchaseInput {
+            supplier_id: Some(id),
+            currency: Some(Currency::VND),
+            reference: None,
+            note: None,
+            expected_on: Some(day),
+            lines: vec![PurchaseLineInput {
+                variant_id: id,
+                quantity: 2,
+                unit_cost_minor: Some(7),
+            }],
+        };
+        assert_eq!(
+            purchase.asked().unwrap(),
+            format!(r#"["{own}","VND",null,null,"2099-01-02",[["{own}",2,7]]]"#)
+        );
+        let cost = |cost| CostLine { variant_id: id, lot: None, cost };
+        let costs = CostInput {
+            warehouse_id: id,
+            reference: None,
+            note: None,
+            lines: vec![cost(NewCost::Each(vnd(5))), cost(NewCost::Add(vnd(-5)))],
+        };
+        assert_eq!(
+            costs.asked().unwrap(),
+            format!(
+                r#"["{own}",null,null,[["{own}",null,["each",[5,"VND"]]],["{own}",null,["add",[-5,"VND"]]]]]"#
+            )
+        );
     }
 }

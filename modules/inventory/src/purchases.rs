@@ -30,7 +30,7 @@ use crate::requests::{Once, PURCHASE};
 use crate::serials::{arrive, check_codes, lock_codes};
 use crate::service::{InventoryService, UNIT, house_for, next_version, share_houses, unchanged};
 use crate::suppliers::usable_supplier;
-use crate::worth::{Worth, wrong};
+use crate::worth::{LINE_COST_MAX, Worth, check_line_cost, within_line, wrong};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PurchaseLineInput {
@@ -101,7 +101,10 @@ fn check(input: PurchaseInput) -> Result<PurchaseInput, Error> {
     let mut seen = HashSet::new();
     for (at, line) in input.lines.iter().enumerate() {
         check_quantity(format!("lines.{at}.quantity"), line.quantity, &mut problems);
-        check_cost(&format!("lines.{at}.unit_cost_minor"), line.unit_cost_minor, &mut problems);
+        if let Some(minor) = line.unit_cost_minor {
+            let field = format!("lines.{at}.unit_cost_minor");
+            check_line_cost(&field, minor, line.quantity, &mut problems);
+        }
         if !seen.insert(line.variant_id) {
             let field = format!("lines.{at}.variant_id");
             problems.push(FieldError::new(field, "repeated", "must be named once"));
@@ -111,29 +114,25 @@ fn check(input: PurchaseInput) -> Result<PurchaseInput, Error> {
     Ok(PurchaseInput { reference, note, ..input })
 }
 
-fn check_cost(field: &str, minor: Option<i64>, problems: &mut Vec<FieldError>) {
-    if minor.is_some_and(|minor| minor < 0) {
-        problems.push(FieldError::new(field, "range", "must not be negative"));
-    }
-}
-
 fn check_arrival(input: Arrival) -> Result<Arrival, Error> {
     let mut problems = Vec::new();
     let reference = text("reference", input.reference, REFERENCE_MAX, &mut problems);
     let note = text("note", input.note, NOTE_MAX, &mut problems);
     check_line_count(input.lines.len(), &mut problems);
-    check_cost("extra_cost_minor", input.extra_cost_minor, &mut problems);
+    check_line_cost("extra_cost_minor", input.extra_cost_minor.unwrap_or(0), 1, &mut problems);
     let mut lines = Vec::new();
     for (at, line) in input.lines.into_iter().enumerate() {
         let field = format!("lines.{at}");
         check_quantity(format!("{field}.quantity"), line.quantity, &mut problems);
         let lot = check_lot(&format!("{field}.lot"), line.lot, &mut problems);
-        let (name, minor) = match line.cost {
-            Some(ArrivedCost::Each(minor)) => ("unit_cost_minor", Some(minor)),
-            Some(ArrivedCost::Total(minor)) => ("total_cost_minor", Some(minor)),
-            None => ("unit_cost_minor", None),
+        let cost = match line.cost {
+            Some(ArrivedCost::Each(minor)) => Some(("unit_cost_minor", minor, line.quantity)),
+            Some(ArrivedCost::Total(minor)) => Some(("total_cost_minor", minor, 1)),
+            None => None,
         };
-        check_cost(&format!("{field}.{name}"), minor, &mut problems);
+        if let Some((name, minor, times)) = cost {
+            check_line_cost(&format!("{field}.{name}"), minor, times, &mut problems);
+        }
         let serials = format!("{field}.serials");
         let serials = check_codes(&serials, &line.serials, line.quantity, &mut problems);
         lines.push(ArrivedLine { lot, serials, ..line });
@@ -165,7 +164,8 @@ pub(crate) async fn purchase_lines(
     Ok(lines)
 }
 
-/// Giá vốn của từng dòng hàng về, bằng tiền của cửa hàng, đã gồm phần chi phí mua về.
+/// Giá vốn của từng dòng hàng về, bằng tiền của cửa hàng, đã gồm phần chi phí mua về. Giá đã thoả thuận ở đơn thì người nhận hàng có thể không được xem: nó
+/// làm số tiền vượt trần thì dòng đó chưa biết giá, và lỗi chỉ nói về con số chính họ gửi.
 fn costs(
     row: &Purchase,
     known: &[PurchaseLine],
@@ -174,50 +174,70 @@ fn costs(
 ) -> Result<Vec<Option<Money>>, Error> {
     let one = |problem: FieldError| Error::validation(vec![problem]);
     let currency = currency_of(&row.currency)?;
-    let mut costs = Vec::new();
-    for line in &input.lines {
-        let agreed = known.iter().find(|known| known.id == line.line_id);
-        let agreed = agreed.and_then(|known| known.unit_cost_minor).map(ArrivedCost::Each);
-        costs.push(match line.cost.or(agreed) {
-            Some(ArrivedCost::Each(minor)) => {
-                Some(Money::new(minor, currency).times(line.quantity).map_err(wrong)?)
+    let agreed = |line: &ArrivedLine| {
+        let known = known.iter().find(|known| known.id == line.line_id);
+        known.and_then(|known| known.unit_cost_minor).map(ArrivedCost::Each)
+    };
+    let given: Vec<Option<ArrivedCost>> =
+        input.lines.iter().map(|line| line.cost.or_else(|| agreed(line))).collect();
+    let rate =
+        match input.exchange_rate {
+            Some(_) if currency == own => {
+                return Err(one(FieldError::new(
+                    "exchange_rate",
+                    "not_allowed",
+                    "must be left out: the purchase is in the currency of the shop",
+                )));
             }
-            Some(ArrivedCost::Total(minor)) => Some(Money::new(minor, currency)),
+            None if currency != own && given.iter().any(Option::is_some) => {
+                return Err(one(FieldError::new(
+                    "exchange_rate",
+                    "required",
+                    "must say what one unit of the purchase currency is worth",
+                )));
+            }
+            Some(rate) => Some(ExchangeRate::new(currency, own, rate).map_err(|_| {
+                one(FieldError::new("exchange_rate", "range", "must be more than 0"))
+            })?),
             None => None,
-        });
-    }
-    if currency != own && costs.iter().any(Option::is_some) {
-        let rate = input.exchange_rate.ok_or_else(|| {
-            one(FieldError::new(
-                "exchange_rate",
-                "required",
-                "must say what one unit of the purchase currency is worth",
-            ))
-        })?;
-        let rate = ExchangeRate::new(currency, own, rate)
-            .map_err(|_| one(FieldError::new("exchange_rate", "range", "must be more than 0")))?;
-        for cost in costs.iter_mut().flatten() {
-            *cost = rate.convert(*cost, RoundingMode::HalfUp).map_err(wrong)?;
-        }
-    } else if currency == own && input.exchange_rate.is_some() {
-        return Err(one(FieldError::new(
-            "exchange_rate",
-            "not_allowed",
-            "must be left out: the purchase is in the currency of the shop",
-        )));
-    }
+        };
     let extra = Money::new(input.extra_cost_minor.unwrap_or(0), own);
-    if extra.is_zero() {
-        return Ok(costs);
-    }
-    let priced: Option<Vec<Money>> = costs.iter().copied().collect();
-    let priced = priced.ok_or_else(|| {
-        one(FieldError::new(
+    if !extra.is_zero() && given.iter().any(Option::is_none) {
+        return Err(one(FieldError::new(
             "extra_cost_minor",
             "needs_costs",
             "can only be shared out when every line has a cost",
-        ))
-    })?;
+        )));
+    }
+    let mut costs = Vec::new();
+    for (line, given) in input.lines.iter().zip(&given) {
+        let cost = given.and_then(|cost| {
+            let cost = match cost {
+                ArrivedCost::Each(minor) => Money::new(minor, currency).times(line.quantity),
+                ArrivedCost::Total(minor) => Ok(Money::new(minor, currency)),
+            };
+            within_line(cost.and_then(|cost| match rate {
+                Some(rate) => rate.convert(cost, RoundingMode::HalfUp),
+                None => Ok(cost),
+            }))
+        });
+        if cost.is_none() && line.cost.is_some() {
+            return Err(one(FieldError::new(
+                "exchange_rate",
+                "range",
+                "must make every line cost at most {max}",
+            )
+            .with_param("max", LINE_COST_MAX)));
+        }
+        costs.push(cost);
+    }
+    if extra.is_zero() {
+        return Ok(costs);
+    }
+    // Một dòng vượt trần thì không biết chia chi phí ra sao: cả lần nhận chờ người khai giá.
+    let Some(priced) = costs.iter().copied().collect::<Option<Vec<Money>>>() else {
+        return Ok(vec![None; costs.len()]);
+    };
     // Chia theo giá trị; hàng cho không hết thì theo số lượng.
     let mut weights: Vec<i64> = priced.iter().map(|cost| cost.minor()).collect();
     if weights.iter().all(|weight| *weight == 0) {

@@ -110,7 +110,8 @@ pub(crate) struct ChangeHoldRequest {
     lines: Vec<HoldLineRequest>,
     /// Goods that are added come only from this warehouse. Give the one the hold was made with.
     warehouse_id: Option<Uuid>,
-    /// Whether goods that are added may come from several warehouses. Default `true`.
+    /// `false`: goods are added only from the warehouse that has all the rest of the hold, or nothing changes. Goods held already never move to another
+    /// warehouse. Default `true`: goods that are added may come from several.
     split: Option<bool>,
 }
 
@@ -390,11 +391,11 @@ async fn release_hold(
 /// unit that sells is not here any more: the order may have held its goods again under the same key there, and two holds with one key stop the two
 /// tenants from being merged. The hold keeps its lines and gets a key nobody can use, so its order no longer finds it, not even after the merge: do it only when a
 /// merge was refused because of the key. Goods that an `incomplete` hold still has at the other tenant come back with the merge; from then on they are let
-/// go or taken out here, by staff. Again: nothing more happens.
+/// go or taken out here, by staff. Again: nothing more happens. An AI agent's call waits for a person's approval.
 #[endpoint(
     post,
     path = "/holds/{id}/free-key",
-    permission = "inventory.manage",
+    permission = "inventory.manage", approval = "agent",
     params(("id" = Uuid, Path, description = "Id of the hold.")),
     responses(
         (status = 200, description = "The hold, with its new key.", body = Data<HoldResponse>),

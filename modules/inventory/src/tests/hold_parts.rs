@@ -261,3 +261,101 @@ async fn giao_phan_khi_lo_dau_da_mat() {
     .await
     .unwrap();
 }
+
+/// Bớt hàng thì không cần tìm kho: kho đang giữ có thể đã tắt.
+#[tokio::test]
+async fn bot_khi_kho_da_tat() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        post(&app, receipt(&house, &pan, 9)).await;
+        hold(&app, "orders:1", &[of(&pan, 5)]).await;
+        let off = json!({"code": "K1", "name": "x", "active": false, "priority": 1, "serves": "everyone", "allow_backorder": false});
+        ok(&app, "ada", "PUT", &format!("/warehouses/{house}"), Some(off)).await;
+        for (left, one_house, told) in [(4, true, false), (3, false, true), (2, true, true)] {
+            let lines = [of(&pan, left)];
+            let mut request = HoldRequest::new(named("orders:1"), root(&app), &lines);
+            request.split = !one_house;
+            request.warehouse_id = told.then(|| uuid(&house));
+            let answer = orders(&app).change(&app.default_tenant(), Actor::system(), request).await;
+            assert!(matches!(answer, Ok(Held::Held(_))), "{left}: {answer:?}");
+            assert_eq!(numbers(&app, &house, &pan).await.1, left);
+        }
+        // Thêm hàng thì vẫn phải có kho dùng được.
+        let Ok(Held::Short(_)) = change(&app, &[of(&pan, 3)]).await else { panic!("phải thiếu") };
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// "Mọi thứ từ một kho" tính cả phần đang giữ, không chỉ phần thêm.
+#[tokio::test]
+async fn doi_van_tu_mot_kho() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let far = warehouse(&app, "K2", json!({"priority": 2})).await;
+        let (pan, lid) = (goods(&app, "CHAO").await, goods(&app, "VUNG").await);
+        post(&app, receipt(&far, &pan, 5)).await;
+        post(&app, receipt(&far, &lid, 5)).await;
+        hold(&app, "orders:1", &[of(&pan, 1)]).await;
+        // Kho mở sau, được ưu tiên hơn, cũng có vung.
+        let near = warehouse(&app, "K1", json!({"priority": 1})).await;
+        post(&app, receipt(&near, &lid, 50)).await;
+        let whole = async |lines: &[Quantity]| {
+            let mut request = HoldRequest::new(named("orders:1"), root(&app), lines);
+            request.split = false;
+            orders(&app).change(&app.default_tenant(), Actor::system(), request).await.unwrap()
+        };
+        assert!(matches!(whole(&[of(&pan, 1), of(&lid, 2)]).await, Held::Held(_)));
+        assert_eq!((numbers(&app, &far, &lid).await.1, numbers(&app, &near, &lid).await.1), (2, 0));
+        // Kho đang giữ không đủ: nói thiếu, không lặng lẽ chia hai kho.
+        let Held::Short(short) = whole(&[of(&pan, 1), of(&lid, 9)]).await else {
+            panic!("phải thiếu")
+        };
+        assert_eq!((short.len(), short[0].available), (1, 3));
+        assert_eq!(numbers(&app, &near, &lid).await.1, 0);
+        // Cho chia thì kho kia giúp được.
+        assert!(matches!(change(&app, &[of(&pan, 1), of(&lid, 9)]).await, Ok(Held::Held(_))));
+        // Đang nằm ở hai kho rồi: thêm nữa mà đòi một kho thì không được, bớt thì được.
+        let Held::Short(_) = whole(&[of(&pan, 2), of(&lid, 9)]).await else {
+            panic!("phải thiếu")
+        };
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Gọi lại đúng lệnh đổi vừa xong thì ra câu trả lời cũ, dù lệnh đó đã khép lần giữ hay hàng vừa bị xoá khỏi `catalog`.
+#[tokio::test]
+async fn doi_roi_goi_lai() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let (house, pan) = (warehouse(&app, "K1", json!({})).await, goods(&app, "CHAO").await);
+        post(&app, receipt(&house, &pan, 9)).await;
+        hold(&app, "orders:1", &[of(&pan, 5)]).await;
+        part(&app, "p1", &[of(&pan, 2)]).await.unwrap();
+        for _ in 0..2 {
+            let Ok(Held::Held(done)) = change(&app, &[of(&pan, 2)]).await else {
+                panic!("phải được")
+            };
+            assert_eq!((done.status, done.is_incomplete()), (HoldStatus::Committed, false));
+        }
+        assert_eq!(change(&app, &[of(&pan, 3)]).await.map(drop), err("inventory.hold_closed"));
+        // Đã nhả thì không phải "vẫn giữ như đã đổi".
+        hold(&app, "orders:2", &[of(&pan, 3)]).await;
+        orders(&app)
+            .release(&app.default_tenant(), Actor::system(), named("orders:2"))
+            .await
+            .unwrap();
+        let lines = [of(&pan, 3)];
+        let request = HoldRequest::new(named("orders:2"), root(&app), &lines);
+        let again = orders(&app).change(&app.default_tenant(), Actor::system(), request).await;
+        assert_eq!(again.unwrap_err().code(), "inventory.hold_closed");
+        assert_eq!(numbers(&app, &house, &pan).await, (7, 0, 7));
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

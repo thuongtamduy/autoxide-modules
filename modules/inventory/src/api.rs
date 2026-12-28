@@ -110,8 +110,12 @@ pub trait Inventory: Send + Sync {
 
     /// Changes what is held under `request.key` to exactly `request.lines`, what already left counted: more is held, less is let go, all of
     /// it or nothing. `Ok(Held::Short)`: nothing changed, this is what is missing. Give the unit the hold was made for; the end of the
-    /// hold stays ([`HoldRequest::until`] is not looked at). Called again with the same lines, nothing more happens; from then on
-    /// [`hold`](Self::hold) under this key answers for the new lines.
+    /// hold stays ([`HoldRequest::until`] is not looked at). Called again with the same lines, nothing more happens and the answer is the same, also when
+    /// nothing is held any more because all of it left; from then on [`hold`](Self::hold) under this key answers for the new lines.
+    ///
+    /// Goods that are held already never move to another warehouse. With [`in_one_piece`](HoldRequest::in_one_piece), goods are added only from the warehouse
+    /// that has all the rest of the hold: `Held::Short` when it has too few, or when the hold is in several warehouses already. When goods are only let go,
+    /// no warehouse is looked for, so it works for one that was turned off.
     ///
     /// Errors: `inventory.hold_closed`, `inventory.hold_incomplete`, `inventory.part_already_left` (fewer than already left).
     async fn change(

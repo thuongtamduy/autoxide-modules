@@ -276,8 +276,12 @@ async fn so_rat_lon() {
         };
         bad("nhap", "/movements", "*", priced(&house, &pan, 4, i64::MAX)).await;
         bad("nhap to", "/movements", "*", priced(&house, &pan, 1_000_000_000, 9_000_000_000)).await;
-        post(&app, priced(&house, &pan, 3, 3_000_000_000_000_000)).await;
-        bad("vuot tran", "/movements", "*", priced(&house, &pan, 1, 1)).await;
+        post(&app, receipt(&house, &pan, 3)).await;
+        let full = json!({"unit_cost_minor": 3_000_000_000_000_000_i64});
+        ok(&app, "ada", "POST", "/costs", Some(setting(&house, &pan, full))).await;
+        // Lô đã đầy trần: hàng vẫn vào, cái mới chưa biết giá, giá cũ còn nguyên.
+        post(&app, priced(&house, &pan, 1, 1)).await;
+        assert_eq!(worth(&app, &house, &pan).await, (3, 9_000_000_000_000_000));
         for minor in [i64::MIN, i64::MAX, -1] {
             let add = json!({"warehouse_id": house, "currency": "VND", "lines": [{"variant_id": pan, "add_minor": minor}]});
             bad("cong gia", "/costs", "*", add).await;
@@ -293,6 +297,66 @@ async fn so_rat_lon() {
             }
             bad("ve hang", &format!("/purchases/{}/receive", id(&order)), order["version"].as_str().unwrap(), come).await;
         }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Câu trả lời cho người không xem được giá vốn giống hệt nhau, dù lô đang có giá bao nhiêu; giá của một dòng thì có trần của riêng nó.
+#[tokio::test]
+async fn tra_loi_khong_theo_gia_cua_lo() {
+    const FULL: i64 = 99_999_999_999_999;
+    TestDatabase::run(async |test| {
+        let app = builder(test)
+            .user("tho", 0x70, &["inventory.read", "inventory.write", "inventory.adjust"])
+            .build()
+            .await
+            .unwrap();
+        let from = warehouse(&app, "K1", json!({})).await;
+        let to = warehouse(&app, "K2", json!({})).await;
+        let (cheap, dear) = (goods(&app, "RE").await, goods(&app, "DAT").await);
+        // Hai lô y hệt nhau, trừ giá vốn: một bên gần như không, một bên sát trần của lô.
+        for (pan, unit) in [(&cheap, 1), (&dear, FULL)] {
+            post(&app, receipt(&from, pan, 90)).await;
+            let body = setting(&from, pan, json!({"unit_cost_minor": unit}));
+            ok(&app, "ada", "POST", "/costs", Some(body)).await;
+        }
+        let mut answers = Vec::new();
+        for (pan, agreed) in [(&cheap, 1), (&dear, FULL / 2)] {
+            let mut own = Vec::new();
+            let mut told = async |uri: &str, version: &str, body: Value| {
+                let (status, answer) =
+                    call(&app, "tho", "POST", &format!("/inventory{uri}"), version, Some(body)).await;
+                own.push((status.as_u16(), answer["code"].clone(), answer["errors"].clone()));
+                answer["data"].clone()
+            };
+            // Dòng thứ hai cố ý sai (hàng này không theo lô): không gì được ghi.
+            let mut two = priced(&from, pan, 1, FULL);
+            let wrong = json!({"variant_id": pan, "quantity": 1, "lot": {"code": "X"}});
+            two["lines"].as_array_mut().unwrap().push(wrong);
+            told("/movements", "*", two).await;
+            told("/movements", "*", priced(&from, pan, 1, FULL)).await;
+            told("/movements", "*", priced(&from, pan, 2, FULL)).await;
+            told("/movements", "*", priced(&from, pan, 1, FULL + 2)).await;
+            let found = json!({"warehouse_id": from, "reason": "found", "lines": [{"variant_id": pan, "quantity": 100}]});
+            told("/adjustments", "*", found).await;
+            // Đơn mua do người khác đặt, giá người nhận hàng không thấy.
+            let order = json!({"warehouse_id": from, "lines": [{"variant_id": pan, "quantity": 2, "unit_cost_minor": agreed}]});
+            let order = ok(&app, "ada", "POST", "/purchases", Some(order)).await;
+            let come = json!({"accept_more": true, "extra_cost_minor": 5, "lines": [{"line_id": order["lines"][0]["id"], "quantity": 1_000_000}]});
+            let version = order["version"].as_str().unwrap();
+            told(&format!("/purchases/{}/receive", id(&order)), version, come).await;
+            // Kho kia nhận thừa rất nhiều.
+            let sending = json!({"from_warehouse_id": from, "to_warehouse_id": to, "lines": [{"variant_id": pan, "quantity": 1}]});
+            let sent = told("/transfers", "*", sending).await;
+            let come = json!({"accept_extra": true, "lines": [{"line_id": sent["lines"][0]["id"], "received": 1_000_000}]});
+            told(&format!("/transfers/{}/receive", id(&sent)), "*", come).await;
+            answers.push(own);
+        }
+        assert_eq!(answers[0], answers[1]);
+        let codes: Vec<u16> = answers[0].iter().map(|one| one.0).collect();
+        assert_eq!(codes, [422, 201, 422, 422, 201, 200, 201, 200]);
         audit(&app).await;
     })
     .await

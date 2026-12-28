@@ -388,3 +388,64 @@ async fn goi_lai_phieu_chuyen_khi_kho_den_da_tat() {
         assert_eq!((again.0.is_success(), &again.1["data"]["id"]), (true, &sent["id"]), "{again:?}");
     }).await.unwrap();
 }
+
+/// Kho A đếm, rồi phiếu chuyển bị lệch (hay lập nhầm) được xử lý, rồi mới chốt phiếu kiểm: hai lần sửa có thể là cùng một chỗ lệch, nên phải đếm lại.
+#[tokio::test]
+async fn dem_roi_giai_quyet_roi_chot() {
+    TestDatabase::run(async |test| {
+        let way = Way::new(test).await;
+        let app = &way.app;
+        // (phiếu ghi gửi bao nhiêu, B nhận được bao nhiêu hay `None` là huỷ, lệnh giải quyết)
+        let mut real = 20;
+        for (sent, came, how) in [
+            (5, Some(7), json!({"deduct_extra": true})),
+            (6, Some(2), json!({"returned": 4})),
+            (3, None, json!({})),
+        ] {
+            let paper = way.send(sent).await;
+            // Hàng đã rời A đúng bằng số B nhận; huỷ là phiếu lập nhầm, hàng chưa hề đi.
+            real -= came.unwrap_or(0);
+            let own = format!("/transfers/{}", id(&paper));
+            if let Some(came) = came {
+                way.receive(&paper, came, json!({"accept_extra": came > sent})).await;
+            }
+            let start = json!({"warehouse_id": way.from});
+            let count =
+                format!("/counts/{}", id(&ok(app, "ada", "POST", "/counts", Some(start)).await));
+            let lines = Some(json!({"lines": [{"variant_id": way.pan, "counted": real}]}));
+            ok(app, "ada", "PUT", &format!("{count}/lines"), lines.clone()).await;
+            if came.is_some() {
+                let mut body = how;
+                if let Some(back) = body["returned"].as_i64() {
+                    body["returned"] =
+                        json!([{"line_id": paper["lines"][0]["id"], "quantity": back}]);
+                }
+                ok(app, "ada", "POST", &format!("{own}/settle"), Some(body)).await;
+            } else {
+                ok(app, "ada", "POST", &format!("{own}/cancel"), None).await;
+            }
+            assert_eq!(numbers(app, &way.from, &way.pan).await.0, real);
+            let post = format!("{count}/post");
+            let expected = (409, "inventory.corrected_since_counted");
+            refused(app, "ada", "POST", &post, Some(json!({})), expected).await;
+            assert_eq!(numbers(app, &way.from, &way.pan).await.0, real);
+            // Đếm lại đúng dòng đó thì chốt được, và không có gì để sửa nữa.
+            ok(app, "ada", "PUT", &format!("{count}/lines"), lines).await;
+            ok(app, "ada", "POST", &post, Some(json!({}))).await;
+            assert_eq!(numbers(app, &way.from, &way.pan).await.0, real);
+        }
+        // Gửi và nhận bình thường không phải là sửa sổ: vẫn bán, vẫn chuyển được trong lúc kiểm.
+        let start = json!({"warehouse_id": way.from});
+        let count =
+            format!("/counts/{}", id(&ok(app, "ada", "POST", "/counts", Some(start)).await));
+        let lines = Some(json!({"lines": [{"variant_id": way.pan, "counted": real - 1}]}));
+        ok(app, "ada", "PUT", &format!("{count}/lines"), lines).await;
+        let paper = way.send(2).await;
+        way.receive(&paper, 2, json!({})).await;
+        ok(app, "ada", "POST", &format!("{count}/post"), Some(json!({}))).await;
+        assert_eq!(numbers(app, &way.from, &way.pan).await.0, real - 3);
+        audit(app).await;
+    })
+    .await
+    .unwrap();
+}

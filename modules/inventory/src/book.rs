@@ -406,7 +406,7 @@ impl<'a> Book<'a> {
         (shelf.stock.on_hand, shelf.stock.reserved) = (total, held);
         shelf.stock.sequence += 1;
         if matches!(paper.kind, kind::COUNT | kind::ADJUSTMENT)
-            || reason::CORRECTIONS.contains(&paper.reason.as_str())
+            || reason::is_correction(&paper.reason)
         {
             lot.corrected = shelf.stock.sequence;
         }
@@ -674,8 +674,9 @@ fn move_cost(lot: &mut Lot, change: i64, cost: Cost) -> Result<Worth, Error> {
         Cost::Of(worth) => worth,
         Cost::Alike => before.alike(lot.on_hand, change)?,
     };
-    // Lô đang tính bằng thứ tiền khác (hai khách gộp lại): hàng vẫn vào, giá vốn chờ người khai (`costs.rs`). Phiếu nhập thì đã bị từ chối từ trước.
-    let Some(both) = before.plus(more)? else { return Ok(Worth::UNKNOWN) };
+    // Lô đang tính bằng thứ tiền khác (hai khách gộp lại; phiếu nhập thì đã bị từ chối từ trước), hay cộng vào thì vượt trần của lô: hàng vẫn vào, giá vốn chờ
+    // người khai (`costs.rs`). Không báo lỗi: người ghi hàng có thể là người không được xem giá.
+    let Some(both) = before.plus(more) else { return Ok(Worth::UNKNOWN) };
     write_worth(lot, both);
     Ok(more)
 }

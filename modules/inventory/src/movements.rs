@@ -17,13 +17,14 @@ use autoxide_kernel::db::Queries as _;
 
 use crate::book::{Book, Cost, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
 use crate::entity::{Lot, Movement, Warehouse, kind, serial_state};
-use crate::errors::{by_a_person, refuse, text};
+use crate::errors::{approvable, by_a_person, refuse, text};
 use crate::events::{MovementPosted, MovementSnapshot};
 use crate::goods::{Goods, Traits};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_WRITE};
 use crate::requests::{MOVEMENT, Once};
 use crate::serials::{arrive, check_codes, leave, lock_codes, take_named};
 use crate::service::{InventoryService, house_for};
+use crate::worth::check_line_cost;
 
 pub(crate) const LINES_MAX: usize = 200;
 pub(crate) const REFERENCE_MAX: usize = 100;
@@ -61,7 +62,16 @@ pub(crate) mod reason {
     pub(crate) const STOCK_COUNT: &str = "stock_count";
     pub(crate) const CUSTOMER_RETURN: &str = "customer_return";
     /// Lý do nói rằng SỔ sai so với hàng thật, dù ghi bằng phiếu nào: số đếm có từ trước đó không dùng được nữa (`Lot::corrected`).
-    pub(crate) const CORRECTIONS: [&str; 4] = [OPENING, "loss", "found", "correction"];
+    /// Giải quyết phần lệch của phiếu chuyển, hay huỷ phiếu, cũng vậy: hàng đã đi (hay vẫn nằm đó) từ trước lúc bấm.
+    pub(crate) const CORRECTIONS: [&str; 7] = [
+        OPENING,
+        "loss",
+        "found",
+        "correction",
+        TRANSFER_EXTRA,
+        TRANSFER_FOUND,
+        TRANSFER_CANCELLED,
+    ];
     /// Hàng về theo đơn mua.
     pub(crate) const PURCHASE: &str = "purchase";
     /// Hàng về nhiều hơn phiếu chuyển ghi, trừ bù ở kho đi.
@@ -348,12 +358,9 @@ fn check(input: MovementInput) -> Result<(MovementInput, &'static str), Error> {
                 "can only be given on a receipt",
             ));
         }
-        if line.unit_cost.is_some_and(Money::is_negative) {
-            problems.push(FieldError::new(
-                format!("{field}.unit_cost"),
-                "range",
-                "must not be negative",
-            ));
+        if let Some(cost) = line.unit_cost {
+            let field = format!("{field}.unit_cost");
+            check_line_cost(&field, cost.minor(), line.quantity, &mut problems);
         }
         let lot = check_lot(&format!("{field}.lot"), line.lot, &mut problems);
         let most = line.quantity.saturating_abs();
@@ -372,7 +379,7 @@ pub(crate) async fn movement_of(read: &TenantLatest<'_>, id: Uuid) -> Result<Mov
 }
 
 impl InventoryService {
-    /// Ghi một phiếu do người lập. `approved`: đi qua endpoint mà lệnh của agent phải chờ người duyệt. Trả phiếu; các dòng của nó đọc ở sổ theo `source_id`.
+    /// Ghi một phiếu do người lập. `approved`: đi qua endpoint mà lệnh của agent phải chờ người duyệt (và chỉ REST mới có bước đó). Trả phiếu; các dòng của nó đọc ở sổ theo `source_id`.
     pub(crate) async fn post_movement(
         &self,
         tenant: &TenantContext,
@@ -398,7 +405,9 @@ impl InventoryService {
             || input.take_held
             || UNPROVEN.contains(&input.reason.as_str())
             || input.lines.iter().any(|line| line.unit_cost.is_some());
-        if !approved && doubtful {
+        if approved {
+            approvable(principal)?;
+        } else if doubtful {
             by_a_person(principal)?;
         }
         // Hỏi hàng sau khi hỏi kho: kho không thấy được thì câu trả lời như nhau với mọi mã hàng.

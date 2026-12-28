@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::api::{Hold, HoldKey, HoldRequest, Piece, Quantity, ReturnRequest, Shortage};
 use crate::book::Who;
 use crate::entity::{Reservation, ReservationLine};
-use crate::errors::{hold_key_in_use, hold_not_found, not_enough};
+use crate::errors::{approvable, hold_key_in_use, hold_not_found, not_enough};
 use crate::goods::bundles;
 use crate::holds::asked_before;
 use crate::keys::{Key, REST, freed};
@@ -234,6 +234,7 @@ impl InventoryService {
     ) -> Result<Hold, Error> {
         // Trước khi tìm: người không đọc được kho nào thì có hay không có lần giữ này cũng nhận cùng câu trả lời.
         principal.may_attempt(&INVENTORY_READ)?;
+        approvable(principal)?;
         let row = self.hold_to_read(tenant, principal, id).await?;
         let read = tenant.db().read_latest();
         let units = left_behind(&read, tenant, &row).await?;

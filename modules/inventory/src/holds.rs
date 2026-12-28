@@ -556,7 +556,7 @@ impl InventoryService {
 
 /// Lần giữ `known` có đúng là thứ lệnh gọi lại đang xin không. Đã nhả hay hết hạn thì là lỗi, không phải "đã giữ": bên gọi không được tưởng hàng
 /// còn để dành cho mình.
-async fn same<D: Queries + Sync>(
+pub(crate) async fn same<D: Queries + Sync>(
     db: &D,
     known: Reservation,
     asked: &str,

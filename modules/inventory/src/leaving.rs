@@ -274,7 +274,7 @@ pub(crate) fn take_out(
     let mut add = |slot: Slot, lot_id: Uuid, quantity: i64, worth: Worth| {
         let own = gone.entry((slot, lot_id)).or_insert((0, Worth::UNKNOWN));
         // Hai phần của cùng một lô luôn cùng thứ tiền.
-        let both = own.1.plus(worth)?;
+        let both = own.1.plus(worth);
         *own = (own.0 + quantity, both.ok_or_else(|| Error::internal("a lot in two currencies"))?);
         Ok::<_, Error>(())
     };

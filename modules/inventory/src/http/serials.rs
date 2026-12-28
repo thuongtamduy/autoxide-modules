@@ -271,11 +271,11 @@ async fn register_serials(
 
 /// Remove serial numbers that were recorded by mistake.
 ///
-/// Requires `inventory.adjust` at the unit of the warehouse. The goods stay in stock, without a number.
+/// Requires `inventory.adjust` at the unit of the warehouse. The goods stay in stock, without a number. An AI agent's call waits for a person's approval.
 #[endpoint(
     post,
     path = "/serials/remove",
-    permission = "inventory.adjust",
+    permission = "inventory.adjust", approval = "agent",
     request_body = RemoveSerialsRequest,
     responses(
         (status = 200, description = "Removed.", body = Data<RemovedResponse>),

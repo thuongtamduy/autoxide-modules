@@ -278,12 +278,19 @@ async fn dem_mu_theo_khu() {
             }
             all
         };
-        // Số sổ (7319) trùng số đếm của vung, nên soát chênh lệch và chữ `expected`.
+        // Người gọi thấy chênh lệch nào ở các dòng. So trường, không tìm chuỗi con: ID ngẫu nhiên cũng có thể chứa con số đó.
+        let gaps = async |who: &str| {
+            let lines = listed(&app, who, &format!("{own}/lines")).await;
+            let mut gaps: Vec<_> = lines.iter().map(|line| line["difference"].as_i64()).collect();
+            gaps.sort_unstable();
+            gaps
+        };
         let seen = all("dem").await;
-        assert!(!seen.contains("-319") && seen.contains("\"expected\":null") && seen.contains("\"on_hand\":null"), "{seen}");
+        assert_eq!(gaps("dem").await, [None, None]);
+        assert!(seen.contains("\"expected\":null") && seen.contains("\"on_hand\":null"), "{seen}");
         assert!(!seen.contains("\"expected\":7319") && !seen.contains("\"on_hand\":7319"), "{seen}");
         assert!(all("bob").await.contains("\"expected\":null"));
-        assert!(all("ada").await.contains("-319"));
+        assert_eq!(gaps("ada").await, [Some(-319), Some(0)]);
         assert_eq!(listed(&app, "dem", &format!("{own}/sheet")).await.iter().filter(|row| row["counted"] == true).count(), 2);
         // Người đếm không chốt, không huỷ được, và không thấy gì khác của kho.
         for uri in ["post", "cancel"] {
@@ -303,7 +310,7 @@ async fn dem_mu_theo_khu() {
         let entries = listed(&app, "ada", &format!("/ledger?source_id={}", id(&made))).await;
         assert_eq!((entries.len(), &entries[0]["reason"], &entries[0]["on_hand_change"]), (1, &json!("loss"), &json!(-319)));
         // Chốt rồi thì người đếm xem được kết quả.
-        assert!(all("dem").await.contains("-319"));
+        assert_eq!(gaps("dem").await, [Some(-319), Some(0)]);
         audit(&app).await;
     })
     .await

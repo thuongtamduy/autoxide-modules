@@ -355,3 +355,32 @@ async fn xuat_co_loc_va_giau_gia() {
     .await
     .unwrap();
 }
+
+/// Đếm bằng file: phiếu chuyển bị lệch được giải quyết sau lúc xuất file thì số sổ trong file đã cũ.
+#[tokio::test]
+async fn giai_quyet_phieu_chuyen_sau_khi_xuat_file() {
+    TestDatabase::run(async |test| {
+        let (app, _) = world(test).await;
+        let from = warehouse(&app, "K1", json!({})).await;
+        let to = warehouse(&app, "K2", json!({})).await;
+        let pan = goods(&app, "CHAO").await;
+        post(&app, receipt(&from, &pan, 20)).await;
+        let lines = json!([{"variant_id": pan, "quantity": 5}]);
+        let sending = json!({"from_warehouse_id": from, "to_warehouse_id": to, "lines": lines});
+        let sent = ok(&app, "ada", "POST", "/transfers", Some(sending)).await;
+        let own = format!("/transfers/{}", id(&sent));
+        let more = json!({"accept_extra": true, "lines": [{"line_id": sent["lines"][0]["id"], "received": 7}]});
+        ok(&app, "ada", "POST", &format!("{own}/receive"), Some(more)).await;
+        let file = export(&app, "ada", "inventory.stock").await;
+        let head = file.lines().next().unwrap();
+        let line = file.lines().find(|line| line.starts_with("K1,CHAO")).unwrap();
+        let filled = format!("{head}\n{}\n", fill(line, "13"));
+        ok(&app, "ada", "POST", &format!("{own}/settle"), Some(json!({"deduct_extra": true}))).await;
+        let (written, errors) = import(&app, "ada", "inventory.stock_count", &filled, false).await;
+        assert_eq!((written, errors), (0, vec!["2 - inventory.corrected_since_counted".to_owned()]));
+        assert_eq!(numbers(&app, &from, &pan).await.0, 13);
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

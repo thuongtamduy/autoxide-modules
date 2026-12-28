@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use autoxide_kernel::config::Setting;
-use autoxide_kernel::db::{Cond, Queries as _, count};
+use autoxide_kernel::db::{Cond, Queries as _};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::job::{JobContext, JobHandler, Schedule};
 use autoxide_kernel::tenancy::TenantContext;
@@ -117,14 +117,12 @@ impl StartDay {
             let transaction = tenant.db().begin_write().await?;
             let mut units: BTreeMap<Uuid, Expiring> = BTreeMap::new();
             for told in [WARNED, GONE] {
-                let find = transaction.find::<Lot>().filter(new(told));
-                let rows = find.select((Lot::ORG_ID, count::<Lot>())).group_by(Lot::ORG_ID);
-                for (org_id, lots) in rows.all().await? {
-                    let unit = units.entry(org_id).or_default();
-                    if told == GONE { unit.expired = lots } else { unit.soon = lots }
-                }
+                // Đếm đúng những lô vừa đánh dấu, trong một câu: đếm trước rồi mới đánh dấu thì lô vừa nhập xen vào giữa bị coi là đã báo mà không ai được kể.
                 let update = transaction.update::<Lot>().set(Lot::TOLD, told);
-                update.filter(new(told)).exec().await?;
+                for lot in update.filter(new(told)).returning().await? {
+                    let unit = units.entry(lot.org_id).or_default();
+                    if told == GONE { unit.expired += 1 } else { unit.soon += 1 }
+                }
             }
             self.notices.lots_expiring(&transaction, tenant, day, units).await?;
             transaction.commit().await
@@ -142,11 +140,13 @@ impl StartDay {
         };
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
-            let find = transaction.find::<Purchase>().filter(late());
-            let rows = find.select((Purchase::ORG_ID, count::<Purchase>()));
-            let units = rows.group_by(Purchase::ORG_ID).all().await?;
+            // Như ở trên: đếm đúng những đơn vừa đánh dấu.
             let update = transaction.update::<Purchase>().set(Purchase::TOLD, true);
-            update.filter(late()).exec().await?;
+            let mut units: BTreeMap<Uuid, i64> = BTreeMap::new();
+            for order in update.filter(late()).returning().await? {
+                *units.entry(order.org_id).or_default() += 1;
+            }
+            let units = units.into_iter().collect();
             self.notices.purchases_late(&transaction, tenant, day, units).await?;
             transaction.commit().await
         };

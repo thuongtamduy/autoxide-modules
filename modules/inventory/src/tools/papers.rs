@@ -99,7 +99,8 @@ pub(crate) struct ChangeHoldInput {
     lines: Vec<HoldLineRequest>,
     /// Goods that are added come only from this warehouse. Give the one the hold was made with.
     warehouse_id: Option<Uuid>,
-    /// Whether goods that are added may come from several warehouses. Default `true`.
+    /// `false`: goods are added only from the warehouse that has all the rest of the hold, or nothing changes. Goods held already never move to another
+    /// warehouse. Default `true`: goods that are added may come from several.
     split: Option<bool>,
 }
 
@@ -284,7 +285,8 @@ pub(super) fn holds(service: &Arc<InventoryService>) -> Vec<Tool> {
         Tool::new(
             "free_hold_key",
             "Free the key of a hold whose order went to another tenant when a branch was split off, so that the two tenants can be merged. Only when \
-             the merge was refused because of the key: the order no longer finds the hold, and staff has to release or commit what it still holds.",
+             the merge was refused because of the key: the order no longer finds the hold, and staff has to release or commit what it still holds. \
+             Refused over MCP: send `POST /inventory/holds/{id}/free-key`, where a person approves what an agent asks for.",
             move |tenant: TenantContext, principal: Principal, input: IdInput| {
                 let service = free.clone();
                 async move {
@@ -294,7 +296,8 @@ pub(super) fn holds(service: &Arc<InventoryService>) -> Vec<Tool> {
             },
         )
         .requires(INVENTORY_MANAGE)
-        .idempotent(),
+        .idempotent()
+        .requires_approval_for_agent(),
         Tool::new(
             "commit_hold",
             "Take held goods out of the warehouse, when they are handed over.",
@@ -447,7 +450,7 @@ pub(super) fn transfers(service: &Arc<InventoryService>) -> Vec<Tool> {
         Tool::new(
             "settle_transfer",
             "Settle a transfer where less or more arrived than was sent: which missing goods were found and go back into stock, the others being lost. \
-             It cannot be undone.",
+             It cannot be undone. Refused over MCP: send `POST /inventory/transfers/{id}/settle`, where a person approves what an agent asks for.",
             move |tenant: TenantContext, principal: Principal, input: SettleTransferInput| {
                 let service = settle.clone();
                 async move {
@@ -577,7 +580,8 @@ pub(super) fn counts(service: &Arc<InventoryService>) -> Vec<Tool> {
         .or_requires(INVENTORY_ADJUST),
         Tool::new(
             "post_count",
-            "Post a stock count: the difference of every line goes into the ledger and cannot be taken back, only corrected.",
+            "Post a stock count: the difference of every line goes into the ledger and cannot be taken back, only corrected. \
+             Refused over MCP: send `POST /inventory/counts/{id}/post`, where a person approves what an agent asks for.",
             move |tenant: TenantContext, principal: Principal, input: PostCountInput| {
                 let service = post.clone();
                 async move {

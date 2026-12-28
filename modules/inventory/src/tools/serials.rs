@@ -135,7 +135,8 @@ pub(super) fn all(service: &Arc<InventoryService>) -> Vec<Tool> {
         .requires(INVENTORY_WRITE),
         Tool::new(
             "remove_serials",
-            "Remove serial numbers that were recorded by mistake. The goods stay in stock, without a number.",
+            "Remove serial numbers that were recorded by mistake. The goods stay in stock, without a number. Refused over MCP: send \
+             `POST /inventory/serials/remove`, where a person approves what an agent asks for.",
             move |tenant: TenantContext, principal: Principal, input: RemoveSerialsRequest| {
                 let service = remove.clone();
                 async move {
@@ -148,7 +149,8 @@ pub(super) fn all(service: &Arc<InventoryService>) -> Vec<Tool> {
             },
         )
         .requires(INVENTORY_ADJUST)
-        .destructive(),
+        .destructive()
+        .requires_approval_for_agent(),
         Tool::new(
             "pick_serials",
             "Pick the pieces that go with an order, by the id of its hold: they leave with the next goods taken out for it. Replaces what was picked in that \

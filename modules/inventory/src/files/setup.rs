@@ -22,6 +22,7 @@ use crate::permissions::{INVENTORY_COSTS_MANAGE, INVENTORY_PURCHASE, INVENTORY_W
 use crate::serials::{check_codes, lock_codes};
 use crate::service::InventoryService;
 use crate::suppliers::{self, SupplierInput};
+use crate::worth::check_line_cost;
 
 const WAREHOUSE: ImportColumn =
     ImportColumn::text("warehouse", "Code of the warehouse.").required().max_length(32);
@@ -149,9 +150,7 @@ impl ImportHandler for CostImport {
         let mut problems = Vec::new();
         let (lot, reference) = lot_cells(row, &mut problems);
         let minor = row.integer("unit_cost").unwrap_or_default();
-        if minor < 0 {
-            problems.push(FieldError::new("unit_cost", "range", "must not be negative"));
-        }
+        check_line_cost("unit_cost", minor, 1, &mut problems);
         let own = self.0.catalog.currency(context.tenant()).await?;
         let currency = Currency::parse(row.text("currency").unwrap_or_default()).ok();
         if currency.is_none() {

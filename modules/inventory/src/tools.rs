@@ -528,7 +528,7 @@ fn stock(service: &Arc<InventoryService>) -> Vec<Tool> {
         Tool::new(
             "adjust_stock",
             "Correct the stock by hand, with a reason and signed quantities. All lines or none. It cannot be changed afterwards, only corrected by another \
-             one: be sure of the numbers.",
+             one: be sure of the numbers. Refused over MCP: send `POST /inventory/adjustments`, where a person approves what an agent asks for.",
             move |tenant: TenantContext, principal: Principal, input: AdjustStockRequest| {
                 let service = adjust.clone();
                 async move {

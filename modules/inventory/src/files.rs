@@ -35,6 +35,7 @@ use crate::goods::{Goods, Traits};
 use crate::movements::{LotInput, MovementLine, REFERENCE_MAX, check_lot, check_quantity};
 use crate::permissions::INVENTORY_ADJUST;
 use crate::service::{InventoryService, UNIT, house_for, share_houses};
+use crate::worth::check_line_cost;
 
 const OPENING_COLUMNS: [ImportColumn; 9] = [
     ImportColumn::text("warehouse", "Code of the warehouse.").required().max_length(32),
@@ -310,9 +311,7 @@ impl ImportHandler for OpeningImport {
         let unit_cost = match (row.integer("unit_cost"), row.text("currency")) {
             (None, _) => None,
             (Some(minor), currency) => {
-                if minor < 0 {
-                    problems.push(FieldError::new("unit_cost", "range", "must not be negative"));
-                }
+                check_line_cost("unit_cost", minor, quantity, &mut problems);
                 let currency = Currency::parse(currency.unwrap_or_default()).ok();
                 if currency.is_none() {
                     problems.push(FieldError::new(

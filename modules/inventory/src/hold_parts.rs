@@ -13,7 +13,7 @@ use crate::api::{HoldRequest, Quantity, Shortage};
 use crate::book::{Book, Cost, Delta, Missing, Who};
 use crate::entity::{Request, Reservation, ReservationLine, Warehouse, hold_status, kind};
 use crate::goods;
-use crate::holds::{add_up, asked, closed, hold_paper, holding_houses, set_aside, slot_of};
+use crate::holds::{add_up, asked, closed, hold_paper, holding_houses, same, set_aside, slot_of};
 use crate::keys::{Key, checked};
 use crate::leaving::{chosen, promised_before, share, spoken_for};
 use crate::movements::reason;
@@ -202,10 +202,20 @@ impl InventoryService {
     ) -> Result<Result<Reservation, Vec<Shortage>>, Error> {
         let lines = add_up(request.lines)?;
         let asked = &asked(request.org_id.as_uuid(), request.warehouse_id, &lines)?;
+        // Như `hold_goods`: gọi lại lệnh vừa xong thì ra câu trả lời cũ, dù lần giữ đã xong hay hàng vừa bị xoá khỏi `catalog`.
+        let read = tenant.db().read_latest();
+        let known = read.find::<Reservation>().filter(key.filter()).one().await?;
+        if let Some(known) = known.filter(|known| known.asked == *asked) {
+            return same(&read, known, asked).await.map(Ok);
+        }
         let needs = &goods::needs(self.catalog.as_ref(), tenant, &lines).await?.stocked;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let Locked { row, stored, lines } = self.locked_hold(&transaction, key).await?;
+            if row.asked == *asked {
+                // Lệnh y hệt vừa xong trước.
+                return same(&transaction, row, asked).await.map(Ok);
+            }
             if row.status != hold_status::HELD {
                 return Err(closed(&row));
             }
@@ -213,9 +223,6 @@ impl InventoryService {
             if is_elsewhere(&row, &lines) {
                 // Một phần ở khách khác: không biết ở đó còn giữ gì, nên không tính được phải thêm bớt bao nhiêu.
                 return Err(incomplete(&row));
-            }
-            if row.asked == *asked {
-                return Ok(Ok(row));
             }
             let mut now: BTreeMap<Uuid, (i64, i64)> = BTreeMap::new();
             for line in &lines {
@@ -238,8 +245,13 @@ impl InventoryService {
                     change => drop(less.insert(variant_id, -change)),
                 }
             }
-            let houses =
-                holding_houses(&transaction, tenant, row.org_id, request.warehouse_id).await?;
+            // Chỉ bớt thì không cần kho nào bán được: kho đang giữ có thể đã tắt, hay thôi phục vụ nơi bán này.
+            let known = |id: Uuid| lines.iter().any(|line| line.warehouse_id == id);
+            let houses = if more.is_empty() && request.warehouse_id.is_none_or(known) {
+                Vec::new()
+            } else {
+                holding_houses(&transaction, tenant, row.org_id, request.warehouse_id).await?
+            };
             // Khoá một lần mọi dòng tồn sẽ đụng tới, kể cả ở kho nay không còn phục vụ nơi bán này: ở đó chỉ nhả.
             let own = lines.iter().map(|line| line.warehouse_id);
             let own = share_houses(&transaction, own.collect::<BTreeSet<_>>()).await?;
@@ -273,11 +285,19 @@ impl InventoryService {
             // Bớt hàng thì chiếc nào thôi đi là việc của người lấy hàng: chọn lại từ đầu.
             let serials = serials.iter().filter(|serial| less.contains_key(&serial.variant_id));
             unpick(&transaction, serials.map(|serial| serial.id)).await?;
-            match set_aside(&mut book, &row, &houses, &more, request.split)? {
-                Ok(lines) => transaction.insert_many(lines).exec().await.map(drop)?,
-                Err(short) => {
-                    transaction.rollback().await?;
-                    return Ok(Err(short));
+            if !more.is_empty() {
+                // Mọi thứ từ một kho: tính cả phần còn giữ và phần đã đi, nên chỉ kho đó được thêm.
+                let own = lines_of(&transaction, row.id).await?;
+                let whole =
+                    |house: &Warehouse| own.iter().all(|line| line.warehouse_id == house.id);
+                let houses: Vec<Warehouse> =
+                    houses.into_iter().filter(|house| request.split || whole(house)).collect();
+                match set_aside(&mut book, &row, &houses, &more, request.split)? {
+                    Ok(lines) => transaction.insert_many(lines).exec().await.map(drop)?,
+                    Err(short) => {
+                        transaction.rollback().await?;
+                        return Ok(Err(short));
+                    }
                 }
             }
             spread_parts(&transaction, &row).await?;

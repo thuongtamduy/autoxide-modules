@@ -262,7 +262,7 @@ impl InventoryService {
                     let own = gone.entry((line.variant_id, part.lot_id));
                     let own = own.or_insert((0, Worth::UNKNOWN));
                     // Cùng một lô thì luôn cùng thứ tiền.
-                    let worth = own.1.plus(part.worth)?;
+                    let worth = own.1.plus(part.worth);
                     let worth = worth.ok_or_else(|| Error::internal("a lot in two currencies"))?;
                     *own = (own.0 + part.quantity, worth);
                 }
@@ -377,7 +377,7 @@ impl InventoryService {
                         line.sent_cost_currency.as_deref(),
                     )?;
                     let more = at_start.alike(line.quantity, extra)?;
-                    let all = worth.plus(more)?.unwrap_or(worth);
+                    let all = worth.plus(more).unwrap_or(worth);
                     book.apply(slot, lot_id, Delta::on_hand(count), &paper, Cost::Of(all))?;
                     let named = input.lines.iter().find(|one| one.line_id == line.id);
                     let named = named.map(|one| one.serials.as_slice()).unwrap_or_default();

@@ -7,11 +7,13 @@
 //! Có hàng chưa biết giá (nhập mà không ghi giá, có từ trước khi có cột này) thì chúng ra TRƯỚC, và không ai đoán giá cho chúng.
 
 use autoxide_kernel::currency::Currency;
-use autoxide_kernel::error::Error;
+use autoxide_kernel::error::{Error, FieldError};
 use modules_money::{Money, MoneyError, Ratio, RoundingMode};
 
 /// Trần giá vốn của một lô: vẫn dưới 2^53, để JSON không làm tròn.
 pub(crate) const COST_MAX: i64 = 9_000_000_000_000_000;
+/// Trần giá vốn của MỘT dòng người ta ghi (đơn giá × số lượng, hay chi phí mua về). Kiểm trên chính con số trong lệnh, trước khi đọc kho.
+pub(crate) const LINE_COST_MAX: i64 = 100_000_000_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Worth {
@@ -34,6 +36,28 @@ pub(crate) fn wrong(error: MoneyError) -> Error {
         MoneyError::Overflow => cost_too_large(),
         other => Error::internal(format!("cost: {}", other.code())),
     }
+}
+
+/// `quantity` cái giá `unit` mỗi cái ghi ở `field` có hợp lệ không.
+pub(crate) fn check_line_cost(
+    field: &str,
+    unit: i64,
+    quantity: i64,
+    problems: &mut Vec<FieldError>,
+) {
+    if unit < 0 {
+        problems.push(FieldError::new(field, "range", "must not be negative"));
+    } else if unit.checked_mul(quantity.max(1)).is_none_or(|all| all > LINE_COST_MAX) {
+        problems.push(
+            FieldError::new(field, "range", "must make the line cost at most {max}")
+                .with_param("max", LINE_COST_MAX),
+        );
+    }
+}
+
+/// Tiền của một dòng mà vượt trần thì coi như chưa biết giá: con số đó không do người đang gọi nêu ra, nên không báo lỗi cho họ.
+pub(crate) fn within_line(cost: Result<Money, MoneyError>) -> Option<Money> {
+    cost.ok().filter(|cost| (0..=LINE_COST_MAX).contains(&cost.minor()))
 }
 
 impl Worth {
@@ -82,16 +106,16 @@ impl Worth {
         self.currency().map(|currency| currency.code().to_owned())
     }
 
-    /// Gộp hai nhóm; `None`: hai thứ tiền khác nhau, không cộng được.
-    pub(crate) fn plus(self, other: Worth) -> Result<Option<Worth>, Error> {
+    /// Gộp hai nhóm; `None`: không cộng được, vì hai thứ tiền khác nhau hay vì tổng vượt trần của lô.
+    pub(crate) fn plus(self, other: Worth) -> Option<Worth> {
         let (Some(own), Some(more)) = (self.cost, other.cost) else {
-            return Ok(Some(if self.cost.is_some() { self } else { other }));
+            return Some(if self.cost.is_some() { self } else { other });
         };
         if own.currency() != more.currency() {
-            return Ok(None);
+            return None;
         }
-        let costed = self.costed.checked_add(other.costed).ok_or_else(cost_too_large)?;
-        Worth::new(costed, own.plus(more).map_err(wrong)?).map(Some)
+        let costed = self.costed.checked_add(other.costed)?;
+        Worth::new(costed, own.plus(more).ok()?).ok()
     }
 
     /// Lấy `part` cái ra khỏi nhóm có `all` cái: (phần đi, phần ở lại). Cái chưa biết giá đi trước.
@@ -108,13 +132,13 @@ impl Worth {
         Ok((Worth::new(gone, share(0))?, Worth::new(kept, share(1))?))
     }
 
-    /// `quantity` cái nữa giống hệt nhóm có `all` cái này: giá bình quân của nó, khi cả nhóm đã biết giá.
+    /// `quantity` cái nữa giống hệt nhóm có `all` cái này: giá bình quân của nó, khi cả nhóm đã biết giá. Nhiều tới mức vượt trần của một dòng thì chưa biết giá.
     pub(crate) fn alike(self, all: i64, quantity: i64) -> Result<Worth, Error> {
         match self.cost {
             Some(cost) if self.costed == all => {
                 let ratio = Ratio::new(quantity, all).map_err(wrong)?;
-                let more = cost.times_ratio(ratio, RoundingMode::HalfUp).map_err(wrong)?;
-                Worth::new(quantity, more)
+                let more = within_line(cost.times_ratio(ratio, RoundingMode::HalfUp));
+                more.map_or(Ok(Worth::UNKNOWN), |more| Worth::new(quantity, more))
             }
             _ => Ok(Worth::UNKNOWN),
         }
@@ -163,7 +187,7 @@ mod tests {
                         assert_eq!(gone.minor() + kept.minor(), own.minor());
                         assert!(gone.costed() <= part && kept.costed() <= all - part);
                         assert!(gone.minor() >= 0 && kept.minor() >= 0);
-                        assert_eq!(gone.plus(kept).unwrap(), Some(own));
+                        assert_eq!(gone.plus(kept), Some(own));
                     }
                 }
             }
@@ -174,16 +198,21 @@ mod tests {
     fn binh_quan_va_hai_thu_tien() {
         let own = Worth::each(10, dong(10_000)).unwrap();
         let more = Worth::each(5, dong(13_000)).unwrap();
-        let both = own.plus(more).unwrap().unwrap();
+        let both = own.plus(more).unwrap();
         assert_eq!((both.costed(), both.minor()), (15, 165_000));
         assert_eq!(both.average().unwrap(), Some(dong(11_000)));
         assert_eq!(both.alike(15, 2).unwrap(), Worth::each(2, dong(11_000)).unwrap());
         // Còn cái chưa biết giá thì không suy ra giá của cái mới tìm thấy.
         assert_eq!(both.alike(16, 2).unwrap(), Worth::UNKNOWN);
         let dollars = Worth::each(1, Money::new(100, Currency::USD)).unwrap();
-        assert_eq!(both.plus(dollars).unwrap(), None);
-        assert_eq!(Worth::UNKNOWN.plus(both).unwrap(), Some(both));
+        assert_eq!(both.plus(dollars), None);
+        assert_eq!(Worth::UNKNOWN.plus(both), Some(both));
         assert!(Worth::each(1_000_000_000, dong(i64::MAX / 2)).is_err());
         assert!(Worth::new(1, dong(COST_MAX + 1)).is_err());
+        // Vượt trần: không cộng được, hay chưa biết giá; không phải lỗi, để câu trả lời không theo giá của lô.
+        let full = Worth::new(3, dong(COST_MAX)).unwrap();
+        assert_eq!(full.plus(more), None);
+        assert_eq!(full.alike(3, 1).unwrap(), Worth::UNKNOWN);
+        assert_eq!(both.alike(15, i64::MAX).unwrap(), Worth::UNKNOWN);
     }
 }
