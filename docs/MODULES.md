@@ -70,13 +70,15 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 | --- | --- |
 | MCP | Có: mọi việc quản trị. Cố ý không có tool: nhập / xuất file, và phần của chính người mua (`/customers/me`). Điểm, hạng, quy tắc: lệnh của AI agent chờ người duyệt |
 | AI | Quét chữ của chương trình khách hàng thường xuyên (`moderation.rs`). Hồ sơ khách khai không quét: dữ liệu cá nhân không gửi ra ngoài, và không ra trang nào (`DECISIONS.md`) |
-| Thông báo | Có (`duplicates.rs`): hồ sơ mới nghi trùng, mỗi sáng một tin; cho người mua (`loyalty/notice.rs`): lên, xuống hạng, điểm sắp hết hạn. Trang giao diện phải có nêu ở `DECISIONS.md` |
+| Thông báo | Có (`duplicates.rs`): hồ sơ mới nghi trùng, mỗi sáng một tin; cho người mua (`loyalty/notice.rs`): lên hạng, được nhân viên đặt hạng, xuống hạng, điểm sắp hết hạn. Trang giao diện phải có nêu ở `DECISIONS.md` |
 | Nhập / xuất file | Có, CSV ngay trong request: nhập chạy thử, lỗi theo dòng, chỉ thêm; xuất lọc được, máy chủ không giữ bản nào. Nhóm, nhãn, địa chỉ, ghi chú: không cần, vài chục dòng hay là dữ liệu đọc từng người. Hội viên, sổ điểm: xuất qua khung của core (exporter `customers.members`, `customers.points`); số dư điểm mang sang: nhập trong request |
 | Tìm kiếm chung | Có (`find.rs`): khách, chỉ khi gõ trọn một email hay số điện thoại. Theo tên: `POST /customers/search` |
 | Số liệu tổng quan | Có (`figures.rs`): hồ sơ nghi trùng, khách mới trong 7 ngày, hội viên |
 
 - **Mọi lệnh đổi dòng con của một khách khoá dòng khách trước** (`service.rs`), và email, số điện thoại chỉ ghi qua `contacts::hold`: đi đường khác là hỏng chống trùng.
 - **Điểm chỉ đổi qua một cửa (`loyalty/book.rs`):** dòng sổ, việc đã xảy ra và túi điểm ghi cùng transaction. Số dư phải tính lại được từ các việc (`loyalty/purse.rs`): thêm loại thay đổi mới thì thêm vào `Fact` và `events_of`. Thêm lệnh mới thì gọi `Book`; test mới gọi `audit` ở cuối. Tin về đơn thì tính lại số đáng có (`loyalty/orders.rs::due`), đừng cộng trừ theo từng event.
+- **Việc hằng ngày của chương trình chia chặng** (`loyalty/rounds.rs`): mỗi chặng một job, một người lỗi thì tách ra làm riêng. Đừng viết vòng lặp qua mọi hội viên trong một job.
+- **Số giấy tờ tuỳ thân** chỉ đọc, ghi qua `loyalty/joining.rs`; đổi ID khách thì phải mã hoá lại, và cột mã hoá khai ở `relocation.rs` (`sealed`).
 - Thêm cột chứa dữ liệu của một người thì thêm vào `people.rs` (xuất, xoá) và `merge.rs`. Phần `/me` không bao giờ trả nhóm, nhãn, trạng thái, ghi chú, dấu nghi trùng. Kiểm độc lập trước khi push.
 
 ## `inventory`

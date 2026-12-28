@@ -89,7 +89,7 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 - **Cần gì:** một cách ổn định để module hỏi "khách này đang dùng được module tôi không" (nay chỉ có `unstable::entitlement::EntitlementsHandle::module_enabled`), hoặc core tự chặn phần đóng góp, phần cắm của module mà gói không có.
 - **Vì sao chung:** core chặn route, tool, event, job của module không có trong gói, nhưng không chặn được lời gọi qua trait từ module khác. Module nào cắm vào module khác cũng gặp; không có khái niệm ngành; không chạm database.
-- **Module dùng:** `promotions` (ngay: cắm giảm giá vào `orders`); `shipping` (ngay: cắm phí giao vào `orders`); `finance` (sau).
+- **Module dùng:** `promotions` (ngay: cắm giảm giá vào `orders`); `shipping` (ngay: cắm phí giao vào `orders`); `orders` và `customers` (ngay: `orders` gọi phần điểm của `customers`, và cắm phần trả lời về đơn vào đó); `finance` (sau).
 - **Tạm thời trong module:** hàm `serves` ở `promotions/src/service.rs` và `shipping/src/service.rs`, mỗi module dùng API thử nghiệm ở đúng một chỗ.
 - **Ngày ghi / báo điều phối:** 27/12/2026
 
@@ -140,3 +140,12 @@ Chưa đủ điều kiện, ghi lại để khi có module thứ hai thì xét l
 - **Module dùng:** `content` (ngay, trong `terms.rs`), `catalog` (có thể, sau).
 - **Tạm thời trong module:** `content` tự giữ bảng `content_term*`; khi `catalog` bắt đầu thì xét có đưa lên core hay chép.
 - **Ngày ghi / báo điều phối:** 21/12/2026
+
+### Hỏi một tài khoản có còn ở khách thuê này không
+
+- **Cần gì:** trait ổn định trong kernel, vd `access::Accounts::known(tenant, &[UserId]) -> HashSet<UserId>`: tài khoản nào còn là người dùng của khách thuê này. `autoxide_auth::api::Users::find` trả lời được nhưng crate đó không thuộc phần ổn định; `access::AccountVerification` trả
+  `None` cho cả "chưa có số điện thoại" lẫn "không có tài khoản" nên không phân biệt được.
+- **Vì sao chung:** module nào giữ ID tài khoản cũng gặp sau khi tách khách thuê: dòng dữ liệu đi, tài khoản ở lại. Không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `customers` (ngay: cho gộp hai hồ sơ khi tài khoản cũ đã ở lại khách kia; xoá theo email tới được hồ sơ của tài khoản không còn ở đây); `content` (sau: tác giả gắn tài khoản).
+- **Tạm thời trong module:** nhân viên tự kiểm rồi gỡ tài khoản khỏi hồ sơ (`DELETE /customers/{id}/account`), quyền riêng.
+- **Ngày ghi / báo điều phối:** 28/12/2026
