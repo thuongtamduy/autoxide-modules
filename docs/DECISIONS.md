@@ -312,6 +312,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 5. `shipping`: xử lý hết kiện đang đặt, đang huỷ ở hãng, và xem lại bảng phí nếu khách sắp gộp còn dùng bảng của `orders` (mục "Người vận hành, trước khi tách / gộp" ở Module `shipping`).
 6. `inventory`: hai bên cùng có một mã kho thì báo `unique` ở `inventory_warehouse`; đổi mã ở một bên rồi gộp. Gộp nhánh dưới trước nhánh trên (ngược mục 1) thì nhà cung cấp dùng chung rơi về nút dưới, các
    kho khác không chọn được nó nữa: lập lại nhà cung cấp ở nút trên.
+7. `catalog`: khách nhận đã xoá sớm nguyên văn của một lệnh ẩn theo yêu cầu (`GET /catalog/restrictions`, `content_erased_at`) mà khách sắp gộp còn giữ bản chép của lệnh đó: xoá ở khách sắp gộp trước, không thì nguyên văn quay lại.
 
 ### GỘP: sau
 
@@ -2199,6 +2200,7 @@ Căn cứ, nguồn, thời hạn 6 / 24 / 48 giờ, luật nhập liệu và h�
   nhận ID mới, nên khi gộp về, lệnh mà bên này chưa gỡ còn hiệu lực ở nhánh đó dù bên kia đã gỡ. Nhánh đã tách đi thì lệnh của nó trên thứ ở lại nằm yên trong sổ, mang một nút không
   còn trong cây: KHÔNG gắn chúng vào nút khác khi dọn nút lạc (`autoxide tenant stray-units`), không thì thứ đó bị ẩn ở nơi không ai ra lệnh. Lượt tách phải xử lý xong event
   trước khi gộp lại (core đợi; event hỏng hẳn thì sửa trước). `origin_id` nối các bản của một lệnh nên tách rồi gộp nhiều lần không nhân đôi sổ.
+  Việc xoá sớm nguyên văn (`erase`) làm trên TỪNG lệnh, của từng khách: bản chép ở khách kia là sổ của khách đó, có khi còn phải giữ làm chứng cứ, nên không tự xoá theo. Trước khi gộp thì xoá ở cả hai bên; quên thì nguyên văn theo bản của nhánh về lại sổ, xoá lần nữa ở đó.
 - **Dữ liệu cá nhân trong sổ:** căn cứ, số văn bản, ghi chú không xoá sớm được, nên không ghi thông tin của người khiếu nại vào đó (mô tả trường trong API nói rõ).
 - **Lùi m0024** (mất sổ): sản phẩm đang bị ẩn về lại bản nháp, danh mục đang bị ẩn thành không hiện, để bản cũ không cho chúng hiện lại; xuất sổ ra trước.
 
@@ -2286,6 +2288,7 @@ Căn cứ, nguồn, thời hạn 6 / 24 / 48 giờ, luật nhập liệu và h�
   tách, một lượt gộp, một lần dời nút để lại; việc nào cũng đọc tình trạng lúc này, chạy lại không đổi gì.
 - **Tách hay gộp không cần biết:** nơi áp dụng của lệnh ẩn được sửa theo từng dòng (nút ghi trong dòng còn thuộc cây của khách này không), nên job làm bù và lượt nghe event dùng chung một hàm.
 - **Không hở trong lúc chờ:** lệnh ẩn "mọi website" mang nút của khách cũ được coi là áp dụng cho cả khách nhờ cờ ghi trong dòng; lệnh của chính nhánh hay của một nút trên nó thì nằm ở nút gốc của khách mới. Vì vậy trang trả 451 ngay từ yêu cầu đầu tiên, dù lệnh đặt ở độ sâu nào (có test mọi độ sâu, có và không có module trong gói).
+  Khách chưa từng bật module mà gộp về, kể cả dưới một nút khác, thì lệnh của nó vẫn theo về nhánh đó (`relocation/merging.rs`).
 - **Giới hạn:** tin tồn kho lỡ trong lúc tắt không hỏi lại được từ đây (`catalog` không gọi `inventory`): sau khi bật lại thì gọi `POST /inventory/replay`.
 
 ### Khi có dòng hỏng hay lệnh chen nhau (28/12/2026)

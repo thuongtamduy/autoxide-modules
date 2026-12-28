@@ -55,25 +55,31 @@ fn changed(step: &str, before: &Seen, after: &Seen) -> Vec<String> {
         .collect()
 }
 
+async fn planned(test: &TestDatabase, plans: &FakePlans) -> (TestApp, Tree) {
+    let app = TestApp::builder(test)
+        .plans(plans)
+        .tenant("acme")
+        .placement("spare")
+        .principal_in("acme", "ada", boss())
+        .publish_users()
+        .module(content::module())
+        .setting("APP_CATALOG_LAW_PACK", "none")
+        .setting("AUTOXIDE_TENANCY_CACHE_SECONDS", CACHE_SECONDS)
+        .module(crate::module())
+        .build()
+        .await
+        .unwrap();
+    let acme = app.tenant("acme").await.unwrap();
+    let tree = Tree::planned(root_of(acme.id())).plant(&app, Some("acme")).await;
+    (app, tree)
+}
+
 /// Tách A1, A rồi P (nút trên của A), mỗi lần gộp về chỗ cũ. `without`: gói của khách mới chưa có `catalog` lúc tách, thêm vào sau.
 async fn there_and_back(without: bool) {
     TestDatabase::run(async |test| {
         let plans = FakePlans::default();
-        let app = TestApp::builder(test)
-            .plans(&plans)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "ada", boss())
-            .publish_users()
-            .module(content::module())
-            .setting("APP_CATALOG_LAW_PACK", "none")
-            .setting("AUTOXIDE_TENANCY_CACHE_SECONDS", CACHE_SECONDS)
-            .module(crate::module())
-            .build()
-            .await
-            .unwrap();
+        let (app, tree) = planned(test, &plans).await;
         let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned(root_of(acme.id())).plant(&app, Some("acme")).await;
         let above = nest(&app, &tree).await;
         let units =
             [("gốc", tree.root), ("P", above), ("A", tree.a), ("A1", tree.a1), ("B", tree.b)];
@@ -176,6 +182,44 @@ async fn lenh_an_o_moi_do_sau_qua_tach_gop() {
 #[tokio::test]
 async fn lenh_an_o_moi_do_sau_khi_goi_thieu_module() {
     there_and_back(true).await;
+}
+
+/// Nhánh gộp về dưới một nút KHÁC, không còn nằm dưới nút giữa đang giữ lệnh: danh mục vẫn ẩn ở website của nhánh, dù gói của khách mới có module hay không.
+#[tokio::test]
+async fn gop_ve_duoi_nut_khac_van_an() {
+    TestDatabase::run(async |test| {
+        let plans = FakePlans::default();
+        let (app, tree) = planned(test, &plans).await;
+        let above = nest(&app, &tree).await;
+        tree.websites(&app, "ada").await;
+        for (name, site, unit, without) in
+            [("Có", "a1", tree.a1, false), ("Thiếu", "a", tree.a, true)]
+        {
+            let shelf = category_at(&app, "ada", name, tree.root.as_uuid(), None).await;
+            let mut body = at(simple(name, site), unit);
+            body["category_ids"] = json!([shelf]);
+            on_sale(&app, "ada", body).await;
+            restrict(&app, &format!("/categories/{shelf}"), at(complaint(), above)).await;
+            settle(&app).await;
+            let slug = crate::text::slug_from(name).unwrap();
+            let shown = async |step: &str| {
+                let uri = format!("/categories/{slug}?locale=vi&site={site}");
+                assert_eq!(page(&app, "acme", &uri).await.0, 451, "{name}, {step}");
+            };
+            shown("đầu").await;
+            if without {
+                plans.set_modules(TenantId::from_uuid(unit.as_uuid()), &["content"]);
+            }
+            app.split_tenant("acme", unit, &format!("t-{site}"), "spare").await.unwrap();
+            settle(&app).await;
+            app.merge_tenant(&format!("t-{site}"), "acme", tree.b).await.unwrap();
+            shown("vừa gộp").await;
+            settle(&app).await;
+            shown("đã gộp").await;
+        }
+    })
+    .await
+    .unwrap();
 }
 
 /// Lệnh đặt ở nút giữa, nhìn từ trang công khai và từ người của khách mới: ẩn ngay từ yêu cầu đầu tiên, họ đọc và gỡ được nó, khách cũ không đổi.

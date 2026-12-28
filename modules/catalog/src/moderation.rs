@@ -519,7 +519,8 @@ async fn collections(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<Content
     Ok(records.collect())
 }
 
-/// Thuộc tính, và từng lựa chọn của nó, chỉ hiện ở website khi có hàng đang bán, không bị ẩn, mang nó.
+/// Thuộc tính, và từng lựa chọn của nó, chỉ hiện ở website khi có hàng đang bán, không bị ẩn, mang nó. Giá trị riêng của một biến thể đang tắt thì không hiện. Hàng
+/// đã ngừng bán tính là không công khai, như chính sản phẩm đó ([`products`]).
 async fn attributes(
     tenant: &TenantContext,
     shop: &Shop,
@@ -535,7 +536,9 @@ async fn attributes(
             selling = selling.filter(open);
         }
         let find = read.find::<AttributeValue>().filter(AttributeValue::ATTRIBUTE_ID.is_in(of));
+        let off = read.sub(Variant::ID).filter(Variant::ACTIVE.eq(false));
         find.filter(AttributeValue::PRODUCT_ID.exists_in(selling, Product::ID))
+            .filter(!AttributeValue::OWNER_ID.exists_in(off, Variant::ID))
     };
     let shown = rows.iter().filter(|row| row.visible).map(|row| row.id).collect();
     let used = on_sale(shown).select((AttributeValue::ATTRIBUTE_ID,));

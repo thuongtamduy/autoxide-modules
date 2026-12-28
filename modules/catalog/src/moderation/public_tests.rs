@@ -242,6 +242,49 @@ async fn lua_chon_chi_cua_hang_dang_an() {
     .unwrap();
 }
 
+/// Lựa chọn mà chỉ một biến thể đang tắt mang thì website không hiện.
+#[tokio::test]
+async fn lua_chon_chi_cua_bien_the_dang_tat() {
+    TestDatabase::run(async |test| {
+        let world =
+            World::before_tobacco_ban_with(test, |builder| builder.module(::moderation::module()))
+                .await;
+        let app = &world.app;
+        let choices = json!([{"code": "gang", "names": {"vi": "Gang"}}, {"code": "thep", "names": {"vi": "Thép"}}]);
+        let body = json!({"kind": "choices", "code": "chat", "names": {"vi": "Chất liệu"}, "visible": true, "choices": choices});
+        let attribute = id(&ok(app, "POST", "/attributes", Some(body)).await);
+        let shelf = world.grouped("Đồ bếp", &["label-other"]).await;
+        let size = |code: &str| json!({"code": code, "names": {"vi": code}});
+        let variant = |code: &str| json!({"sku": format!("NOI-{code}"), "options": {"co": code}, "price": {"amount_minor": 1000}});
+        let body = json!({"kind": "physical", "translations": [{"locale": "vi", "name": "Nồi"}], "category_ids": [shelf],
+            "options": [{"code": "co", "names": {"vi": "Cỡ"}, "values": [size("a"), size("b")]}],
+            "variants": [variant("a"), variant("b")]});
+        let made = ok(app, "POST", "/products", Some(body)).await;
+        let lacking = world.blocked(&made).await;
+        let label = lacking
+            .iter()
+            .filter_map(|one| one.strip_prefix("attributes.")?.split([':', '|']).next());
+        world.fill(&made, &label.collect::<Vec<_>>()).await;
+        let uri = |n: usize| format!("/products/{}/variants/{}", id(&made), id(&made["variants"][n]));
+        for (n, choice) in [(0, "gang"), (1, "thep")] {
+            let values = Some(json!({"values": {"chat": [choice]}}));
+            ok(app, "PATCH", &format!("{}/attributes", uri(n)), values).await;
+        }
+        world.open(&made).await;
+        let shown = async || {
+            let texts = load(app, "catalog.attribute", &attribute).await.texts.into_iter();
+            let mut texts: Vec<_> = texts.map(|text| (text.text, text.public)).collect();
+            texts.sort();
+            texts
+        };
+        assert_eq!(shown().await, pairs(&[("Chất liệu", true), ("Gang", true), ("Thép", true)]));
+        ok(app, "PATCH", &uri(1), Some(json!({"active": false}))).await;
+        assert_eq!(shown().await, pairs(&[("Chất liệu", true), ("Gang", true), ("Thép", false)]));
+    })
+    .await
+    .unwrap();
+}
+
 /// Chữ → công khai hay không, của trường `field`.
 async fn told(app: &TestApp, product: &str, field: &str) -> Vec<(String, bool)> {
     let texts = load(app, "catalog.product", product).await.texts.into_iter();

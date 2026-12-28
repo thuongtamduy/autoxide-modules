@@ -4,6 +4,7 @@
 //!
 //! - **Nhóm hàng, quy tắc bán** ([`keep_conditions`]): chèn lại bản của nhánh vừa về với ID mới, cùng transaction chép dòng của core, nên
 //!   không lúc nào hàng của nhánh bán mà thiếu điều kiện. Chỉ thêm điều kiện cho chính nhánh đó.
+//! - **Lệnh ẩn vì lý do pháp lý** ([`keep_orders`]): như trên. Dòng còn trùng ID là khi khách bị gộp chưa từng có module này trong gói (`rehome` cấp ID mới).
 //! - **Danh mục, thương hiệu, thuộc tính**: không chèn lại được (địa chỉ, mã là duy nhất trong cả khách, và nhiều nơi giữ ID của chúng), nên bản chạy thử
 //!   báo trước cho người vận hành (`docs/DECISIONS.md`, "GỘP: trước").
 
@@ -20,6 +21,7 @@ use uuid::Uuid;
 
 use crate::attributes::entity::Attribute;
 use crate::entity::{Brand, Category};
+use crate::restrictions::entity::{Restriction, RestrictionContent, TargetKind};
 use crate::rules::entity::{CategoryGroup, Rule};
 
 /// Số ID mỗi câu truy vấn.
@@ -104,6 +106,72 @@ pub(super) async fn keep_conditions(
         );
     }
     Ok(())
+}
+
+/// Chèn lại lệnh ẩn còn hiệu lực ở nhánh vừa về, khi dòng cùng ID mà khách nhận đang giữ không ẩn gì ở nhánh đó: đã gỡ, hay đặt ở một nút mà nhánh không
+/// còn nằm dưới (nhánh gộp về chỗ khác). Chỉ ẩn ở chính nhánh; `rehome` sửa nốt cờ `whole`.
+pub(super) async fn keep_orders(
+    context: &RelocationContext,
+    receiving: &TenantTx,
+) -> Result<(), Error> {
+    if !context.target_has_module("catalog").await? {
+        return Ok(());
+    }
+    let source = context.source_latest();
+    let find = source.find::<Restriction>().filter(Restriction::LIFTED_AT.is_null());
+    let find = find.filter(Restriction::TARGET_KIND.eq(TargetKind::Category.as_str().to_owned()));
+    let sent = find.order_asc(Restriction::ID).all().await?;
+    let mut held: HashMap<Uuid, Restriction> = HashMap::new();
+    for chunk in sent.chunks(CHUNK) {
+        let ids = chunk.iter().map(|row| row.id);
+        let find = receiving.find::<Restriction>().filter(Restriction::ID.is_in(ids));
+        held.extend(find.all().await?.into_iter().map(|row| (row.id, row)));
+    }
+    if held.is_empty() {
+        return Ok(());
+    }
+    let above = above(receiving, context).await?;
+    let root = context.merged_root();
+    let mut kept = 0_usize;
+    for row in sent {
+        // Dòng vừa sang trọn vẹn thì chính nó nằm ở khách nhận.
+        let Some(other) = held.get(&row.id).filter(|other| !same_place(other, &row)) else {
+            continue;
+        };
+        // Lệnh "mọi website" có thể còn mang nút của khách cũ. Lệnh khác ở ngoài cây của khách bị gộp là của một nhánh khác.
+        let unit = if row.whole { root } else { OrgId::from_uuid(row.org_id) };
+        let over = OrgTree::ancestors_of(&source, context.source_tenant(), &[unit]).await?;
+        let over: HashSet<Uuid> = over.into_iter().map(|(_, one)| one.as_uuid()).collect();
+        if over.is_empty() {
+            continue;
+        }
+        let hides = other.whole || above.contains(&other.org_id) || over.contains(&other.org_id);
+        if other.lifted_at.is_none() && hides {
+            continue;
+        }
+        let find = source.find::<RestrictionContent>();
+        let content = find.filter(RestrictionContent::ID.eq(row.id)).one().await?;
+        let id = Uuid::now_v7();
+        let tenant_id = TenantKey::new(context.target_tenant());
+        let row = Restriction { id, tenant_id, org_id: unit.as_uuid(), whole: false, ..row };
+        receiving.insert(row).exec().await?;
+        receiving
+            .update::<RestrictionContent>()
+            .set(RestrictionContent::CONTENT, content.and_then(|one| one.content))
+            .filter(RestrictionContent::ID.eq(id))
+            .exec()
+            .await?;
+        kept += 1;
+    }
+    if kept > 0 {
+        tracing::info!(count = kept, "legal restrictions of the merged tenant kept under new ids");
+    }
+    Ok(())
+}
+
+/// Hai dòng cùng ID nói cùng một điều.
+fn same_place(one: &Restriction, other: &Restriction) -> bool {
+    (one.org_id, one.whole, one.lifted_at) == (other.org_id, other.whole, other.lifted_at)
 }
 
 /// Nút mà khách bị gộp nằm dưới, và mọi nút trên nó.

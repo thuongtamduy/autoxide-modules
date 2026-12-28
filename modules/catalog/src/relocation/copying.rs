@@ -31,7 +31,8 @@ impl RelocationCheck for WhileCopying {
         context: &RelocationContext,
         receiving: &TenantTx,
     ) -> Result<(), Error> {
-        merging::keep_conditions(context, receiving).await
+        merging::keep_conditions(context, receiving).await?;
+        merging::keep_orders(context, receiving).await
     }
 
     async fn complete_split(
