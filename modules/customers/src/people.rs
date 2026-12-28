@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::contacts::SelfTyped;
 use crate::entity::{Address, Customer, CustomerLabel, Group, Label, Merged, Note};
 use crate::events::{CustomerDeleted, CustomerUpdated, customer_subject};
+use crate::merge::merged_into;
 use crate::service::{delete_rows, save_profile};
 use crate::text::Profile;
 
@@ -149,10 +150,15 @@ impl People {
         customers: &[Customer],
     ) -> Result<(), Error> {
         let ids: Vec<Uuid> = customers.iter().map(|customer| customer.id).collect();
+        let mut merged = merged_into(transaction, &ids).await?;
         delete_rows(transaction, &ids).await?;
         for customer in customers {
-            let event =
-                CustomerDeleted { org_id: customer.org_id, customer_id: customer.id, erased: true };
+            let event = CustomerDeleted {
+                org_id: customer.org_id,
+                customer_id: customer.id,
+                erased: true,
+                merged_ids: merged.remove(&customer.id).unwrap_or_default(),
+            };
             self.tell(transaction, tenant, customer.id, &event).await?;
         }
         Ok(())

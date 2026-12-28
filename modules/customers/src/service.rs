@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::contacts::{self, SelfTyped};
 use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, source, status};
 use crate::events::{self, CustomerCreated, CustomerDeleted, CustomerUpdated};
+use crate::merge::merged_into;
 use crate::permissions::{CUSTOMERS_DELETE, CUSTOMERS_READ, CUSTOMERS_WRITE};
 use crate::scope;
 use crate::settings::Settings;
@@ -335,11 +336,13 @@ impl CustomerService {
             let transaction = tenant.db().begin_write().await?;
             let customer =
                 lock_for_write(&transaction, principal, &CUSTOMERS_DELETE, id, expected).await?;
+            let mut merged = merged_into(&transaction, &[customer.id]).await?;
             delete_rows(&transaction, &[customer.id]).await?;
             let event = CustomerDeleted {
                 org_id: customer.org_id,
                 customer_id: customer.id,
                 erased: false,
+                merged_ids: merged.remove(&customer.id).unwrap_or_default(),
             };
             self.record(&transaction, tenant, Actor::from(principal), id, &event).await?;
             transaction.commit().await

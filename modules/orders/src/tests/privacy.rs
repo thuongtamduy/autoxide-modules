@@ -1,10 +1,12 @@
 //! Dữ liệu cá nhân trong đơn: xuất, xoá theo tài khoản, email, số điện thoại, hồ sơ; phần luật buộc giữ thì giữ tới hạn rồi tự bỏ; con số của đơn không bao giờ đổi.
 
+use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler as _};
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{Subject, USER_DELETED};
 
+use super::splitting::{self, entered, world};
 use super::*;
 use crate::entity::{Cart, History};
 use crate::people::People;
@@ -232,15 +234,17 @@ async fn ho_so_mat_thi_don_nhap_ho_an_danh() {
     .unwrap();
 }
 
+/// Đổi tên một bảng: từ lúc này mọi lệnh đọc nó đều hỏng.
+async fn rename(app: &TestApp, from: &str, to: &str) {
+    use autoxide_kernel::unstable::db::SqlQueries as _;
+    let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+    write.sql(&format!("ALTER TABLE {from} RENAME TO {to}")).execute().await.unwrap();
+    write.commit().await.unwrap();
+}
+
 /// Hai hồ sơ gộp làm một, `orders` chưa nhận được tin gộp (database trục trặc một lần) thì người đó đòi xoá dữ liệu. Lúc tin xoá tới, đơn còn mang ID của hồ sơ đã gộp; tin gộp tới sau phải bỏ liên hệ trên nó.
 #[tokio::test]
 async fn tin_gop_toi_sau_tin_xoa() {
-    use autoxide_kernel::unstable::db::SqlQueries as _;
-    let rename = async |app: &TestApp, from: &str, to: &str| {
-        let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
-        write.sql(&format!("ALTER TABLE {from} RENAME TO {to}")).execute().await.unwrap();
-        write.commit().await.unwrap();
-    };
     TestDatabase::run(async |test| {
         let mut all = everything();
         all.push("customers.merge");
@@ -270,6 +274,75 @@ async fn tin_gop_toi_sau_tin_xoa() {
         pass(&store, Duration::from_days(1)).await;
         let after = row(&store, &order).await;
         assert_eq!((after.customer_id, after.buyer_email, after.buyer_phone), (None, None, None));
+    })
+    .await
+    .unwrap();
+}
+
+fn chief() -> Principal {
+    let all = everything().into_iter().chain([
+        "customers.merge",
+        "kernel.jobs.read",
+        "kernel.jobs.manage",
+    ]);
+    Principal::new(Uuid::from_u128(BOSS), all.map(str::to_owned))
+}
+
+async fn person(app: &TestApp, org: Uuid, name: &str) -> String {
+    let body =
+        json!({"org_id": org, "name": "Ada Example", "email": format!("{name}@example.com")});
+    id(&ok(app, "chief", "POST", "/customers", Some(body)).await)
+}
+
+async fn merge_people(app: &TestApp, gone: &str, stays: &str) {
+    let body = json!({"source_id": gone, "source_version": "*"});
+    ok(app, "chief", "POST", &format!("/customers/{stays}/merge"), Some(body)).await;
+}
+
+/// Tin gộp hỏng hẳn (hết lượt thử). Sau đó nhánh giữ hồ sơ tách ra; hồ sơ vẫn sống, không ai đòi xoá gì. Người vận hành bấm giao lại tin hỏng.
+#[tokio::test]
+async fn tin_hong_giao_lai_sau_khi_tach() {
+    TestDatabase::run(async |test| {
+        let world = world(test, true).await;
+        world.users().set("chief", chief().in_tenant(world.acme.id()));
+        let (a, b) = (world.tree.a.as_uuid(), world.tree.b.as_uuid());
+        let (gone, stays) = (person(&world, a, "cu").await, person(&world, a, "moi").await);
+        let own = json!({"customer_id": gone, "note": "GHICHU"});
+        let order =
+            ok(&world, "chief", "POST", "/orders", Some(entered("1", b, &world.pan, own))).await;
+        ok(
+            &world,
+            "chief",
+            "POST",
+            &format!("/orders/{}/cancel", id(&order)),
+            Some(json!({"reason": "buyer_asked"})),
+        )
+        .await;
+        drain(&world).await;
+        merge_people(&world, &gone, &stays).await;
+        rename(&world, "customers_merged", "customers_merged_x").await;
+        for _ in 0..14 {
+            world.deliver_events().await.unwrap();
+            world.clock().advance(Duration::from_hours(12));
+        }
+        rename(&world, "customers_merged_x", "customers_merged").await;
+        let (_, dead) = call(&world, "chief", "GET", "/kernel/dead-letter/events", None).await;
+        assert_eq!(dead["data"].as_array().unwrap().len(), 1, "{dead}");
+        let north = world.split_tenant("acme", world.tree.a, "acme-a", "spare").await.unwrap();
+        world.users().set("north", chief().in_tenant(north.id()));
+        drain(&world).await;
+        ok(&world, "north", "GET", &format!("/customers/{stays}"), None).await;
+        let before = splitting::row(&world.acme, &order).await.unwrap();
+        assert!(before.buyer_email.is_some() && before.buyer_phone.is_some());
+        let uri = format!("/kernel/dead-letter/events/{}/retry", id(&dead["data"][0]));
+        ok(&world, "chief", "POST", &uri, None).await;
+        drain(&world).await;
+        let after = splitting::row(&world.acme, &order).await.unwrap();
+        assert_eq!(
+            (after.buyer_email, after.buyer_phone, after.note, after.erased_at.is_some()),
+            (before.buyer_email, before.buyer_phone, before.note, false),
+            "hồ sơ còn sống ở nhánh mà liên hệ trên đơn mất"
+        );
     })
     .await
     .unwrap();

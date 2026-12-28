@@ -4,6 +4,8 @@
 //! email ở hồ sơ người mua tự tạo là tự gõ, ai cũng gõ được email của người khác rồi chờ nhân viên gộp. Vì vậy gộp một hồ sơ có tài khoản với một
 //! hồ sơ không có thì người gộp phải nói rõ đã kiểm (`account_verified`).
 
+use std::collections::HashMap;
+
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
@@ -196,6 +198,20 @@ async fn join(
         .exec()
         .await?;
     Ok(Customer { user_id, group_id, profile_updated_at: seen, ..saved })
+}
+
+/// Các hồ sơ từng gộp vào mỗi hồ sơ trong `ids`. Đọc trước khi xoá hồ sơ: dấu gộp mất cùng nó.
+pub(crate) async fn merged_into(
+    transaction: &TenantTx,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<Uuid>>, Error> {
+    let find = transaction.find::<Merged>();
+    let find = find.filter(Merged::CUSTOMER_ID.is_in(ids.iter().copied()));
+    let mut merged: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+    for row in find.order_asc(Merged::ID).all().await? {
+        merged.entry(row.customer_id).or_default().push(row.id);
+    }
+    Ok(merged)
 }
 
 /// Hai hồ sơ khác nhóm thì gộp là đổi nhóm, tức đổi giá, của một trong hai, dù gộp chiều nào: đòi đúng quyền như lúc đưa khách vào, ra khỏi nhóm.

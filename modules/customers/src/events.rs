@@ -58,6 +58,8 @@ event!(
         customer_id: Uuid,
         /// The person asked for their data to be erased, or deleted their account; `false`: staff deleted the record.
         erased: bool,
+        /// Customers merged into this one before. Records elsewhere may still name them: `customers.customer_merged` can arrive after this event.
+        merged_ids: Vec<Uuid>,
     }
 );
 event!(
