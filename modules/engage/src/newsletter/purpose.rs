@@ -138,8 +138,8 @@ impl NewsletterService {
         let (Some(purpose), Some(consents)) = (self.purpose(tenant).await?, &self.consents) else {
             return Ok(());
         };
-        // Đăng ký từ trước khi khách nối mục đích, hay thông báo đã đổi trong lúc chờ: người đó chưa đọc bản đang dùng.
-        if row.notice_version != Some(purpose.notice.version) {
+        // Đăng ký từ trước khi khách nối mục đích, hay từ một khách khác, hay thông báo đã đổi trong lúc chờ: người đó chưa đọc bản đang dùng.
+        if !row.read_notice(tenant.id().as_uuid(), purpose.notice.version) {
             return Err(notice_changed());
         }
         let find = read.find::<Subscriber>().filter(Subscriber::ID.eq(row.subscriber_id));

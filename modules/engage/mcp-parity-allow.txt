@@ -14,6 +14,7 @@ rest-only POST /api/v1/engage/form-submissions/by-email/search # theo email: đ�
 rest-only POST /api/v1/engage/form-submissions/by-email/delete # theo email: địa chỉ nằm lại trong lịch sử của agent, đúng thứ người ta vừa đòi xoá
 rest-only POST /api/v1/engage/newsletter/data/export # theo email: địa chỉ nằm lại trong lịch sử của agent, đúng thứ người ta vừa đòi xoá
 rest-only POST /api/v1/engage/newsletter/data/erase # theo email: địa chỉ nằm lại trong lịch sử của agent, đúng thứ người ta vừa đòi xoá
+rest-only POST /api/v1/engage/newsletter/blocked/search # theo email: địa chỉ nằm lại trong lịch sử của agent; tool danh sách đi hết theo trang
 rest-only POST /api/v1/engage/newsletter/lists/{id}/import # người nhập chịu trách nhiệm về bằng chứng đồng ý
 rest-only POST /api/v1/engage/newsletter/lists/{id}/import-file # người nhập chịu trách nhiệm về bằng chứng đồng ý
 

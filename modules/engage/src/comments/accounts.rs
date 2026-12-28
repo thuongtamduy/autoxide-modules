@@ -79,15 +79,34 @@ impl Comments {
         }
         let day = Duration::from_days(1);
         limits::check(tenant, &format!("comments.name:{user}"), RENAMES_PER_DAY, day).await?;
-        let transaction = tenant.db().begin_write().await?;
+        let mut transaction = tenant.db().begin_write().await?;
         let account = lock_account(&transaction, tenant, user).await?;
-        // Tài khoản vừa bị xoá mà phiên cũ còn chạy dở: không ghi lại tên của họ.
         if account.forgotten_at.is_some() {
-            return Err(verification_required());
+            transaction.rollback().await?;
+            // Tài khoản vừa bị xoá mà phiên cũ còn chạy dở thì không ghi lại tên của họ. Còn số điện thoại thì tài khoản còn sống (`auth` xoá hai thứ cùng
+            // lúc, và hỏi SAU khi thấy dấu): dấu là của tài khoản cùng ID ở khách kia trước khi hai khách gộp lại.
+            if !self.phone_verified(tenant, user).await? {
+                return Err(verification_required());
+            }
+            transaction = tenant.db().begin_write().await?;
+            let again = lock_account(&transaction, tenant, user).await?;
+            if again.forgotten_at.is_some() && again.updated_at != account.updated_at {
+                return Err(verification_required());
+            }
+            // Lệnh chặn chưa ai gỡ thì lại không có ngày kết thúc: dấu cũ đã tính hạn giữ cho nó.
+            transaction
+                .update::<Block>()
+                .set(Block::ENDED_AT, None)
+                .filter(Block::USER_ID.eq(user))
+                .filter(Block::UNTIL.is_null())
+                .filter(Block::LIFTED_AT.is_null())
+                .exec()
+                .await?;
         }
         transaction
             .update::<Account>()
             .set(Account::DISPLAY_NAME, Some(name))
+            .set(Account::FORGOTTEN_AT, None)
             .set(Account::UPDATED_AT, Timestamp::now())
             .filter(Account::USER_ID.eq(user))
             .exec()

@@ -95,6 +95,9 @@ struct Agreed {
     /// Dòng chờ ghi trước bản này không có trường này.
     #[serde(default)]
     notice_version: Option<i32>,
+    /// Khách có thông báo đó: dòng chờ có thể sang khách khác trước khi job chạy.
+    #[serde(default)]
+    notice_tenant_id: Option<Uuid>,
 }
 
 /// Xử lý dòng chờ `request_id`. Chỉ mang ID: hàng đợi job không giữ email.
@@ -248,6 +251,7 @@ impl NewsletterService {
                 consent_version: list.consent_version,
                 consent_text: list.consent_text.clone(),
                 notice_version: input.notice_version,
+                notice_tenant_id: input.notice_version.map(|_| tenant.id().as_uuid()),
             })
             .collect();
         let id = Uuid::now_v7();
@@ -496,6 +500,7 @@ impl NewsletterService {
                 transaction
                     .update::<Subscription>()
                     .set(Subscription::NOTICE_VERSION, None)
+                    .set(Subscription::NOTICE_TENANT_ID, None)
                     .filter(Subscription::ID.eq(row.id))
                     .exec()
                     .await?;
@@ -668,6 +673,7 @@ async fn ask(
                 .set(Subscription::CONSENT_TEXT, Some(agreed.consent_text.clone()))
                 .set(Subscription::CONSENT_VERSION, Some(agreed.consent_version))
                 .set(Subscription::NOTICE_VERSION, notice_version)
+                .set(Subscription::NOTICE_TENANT_ID, agreed.notice_tenant_id)
                 .set(Subscription::SOURCE, request.source.clone())
                 .set(Subscription::REQUESTED_AT, Some(request.requested_at))
                 .set(Subscription::UPDATED_AT, now)
@@ -688,6 +694,7 @@ async fn ask(
                 consent_text: Some(agreed.consent_text.clone()),
                 consent_version: Some(agreed.consent_version),
                 notice_version: agreed.notice_version,
+                notice_tenant_id: agreed.notice_tenant_id,
                 source: request.source.clone(),
                 requested_at: Some(request.requested_at),
                 confirmed_at: None,

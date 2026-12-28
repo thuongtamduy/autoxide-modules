@@ -9,6 +9,7 @@ engage.delete_newsletter_campaign DELETE /api/v1/engage/newsletter/campaigns/{id
 engage.delete_newsletter_list DELETE /api/v1/engage/newsletter/lists/{id}
 engage.delete_newsletter_subscriber DELETE /api/v1/engage/newsletter/subscribers/{id}
 engage.find_newsletter_subscribers GET /api/v1/engage/newsletter/subscribers
+engage.find_newsletter_subscribers POST /api/v1/engage/newsletter/subscribers/search
 engage.get_form_submission GET /api/v1/engage/form-submissions/{id}
 engage.get_newsletter_campaign GET /api/v1/engage/newsletter/campaigns/{id}
 engage.get_newsletter_list GET /api/v1/engage/newsletter/lists/{id}

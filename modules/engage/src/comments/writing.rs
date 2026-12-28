@@ -88,6 +88,8 @@ impl Comments {
             reply_to_id: input.reply_to_id,
             author_id: Some(user),
             author_name: name,
+            author_forgotten_at: None,
+            withdrawn_at: None,
             body,
             status: state.to_owned(),
             listed: state == status::PUBLISHED,
@@ -234,7 +236,7 @@ impl Comments {
         principal: Option<&Principal>,
         before: &Comment,
     ) -> Result<(), Error> {
-        withdraw_comment(transaction, tenant, principal, before).await?;
+        withdraw_comment(transaction, tenant, principal, before, None).await?;
         let event = CommentDeleted(Change::deleted(CommentSnapshot::from(before)));
         self.record(
             transaction,
@@ -279,7 +281,9 @@ impl Comments {
         if !self.phone_verified(tenant, user).await? {
             return Err(verification_required());
         }
-        shown_name(account.as_ref()).map(drop)
+        // `auth` xoá số cùng lúc với tài khoản. Còn số thì tài khoản còn sống, và dấu "đã xoá" là của tài khoản cùng ID ở khách khác (hai khách vừa
+        // gộp): đặt lại tên là gỡ được (`accounts.rs`).
+        shown_name(account.filter(|account| account.forgotten_at.is_none()).as_ref()).map(drop)
     }
 
     async fn count_post(&self, tenant: &TenantContext, user: Uuid) -> Result<(), Error> {
@@ -288,26 +292,31 @@ impl Comments {
     }
 }
 
-/// Phần chỉ cần database của khách (dùng cả khi module tắt).
+/// Phần chỉ cần database của khách (dùng cả khi module tắt). `forgotten_at`: vì tài khoản của người viết đã bị xoá.
 pub(super) async fn withdraw_comment(
     transaction: &TenantTx,
     tenant: &TenantContext,
     principal: Option<&Principal>,
     before: &Comment,
+    forgotten_at: Option<Timestamp>,
 ) -> Result<(), Error> {
     let now = Timestamp::now();
     let entry = Entry {
-        action: "deleted_by_author",
+        action: BY_AUTHOR,
         from: Some(&before.status),
         to: Some(status::DELETED),
         ..Entry::default()
     };
     // Nhật ký ghi theo dòng CŨ: sau đó chữ và người viết có thể đã bỏ.
     log(transaction, tenant, principal, before, entry).await?;
-    let mut after = Comment { updated_at: now, ..before.clone() };
+    let mut after =
+        Comment { author_forgotten_at: forgotten_at, updated_at: now, ..before.clone() };
     after.withdraw(now);
     service::save(transaction, before, after).await.map(drop)
 }
+
+/// Dòng nhật ký khi người viết tự xoá, hay (máy ghi) khi tài khoản của họ bị xoá.
+pub(super) const BY_AUTHOR: &str = "deleted_by_author";
 
 fn checked_body(raw: &str) -> Result<String, Error> {
     let mut problems: Vec<FieldError> = Vec::new();

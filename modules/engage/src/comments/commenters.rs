@@ -12,10 +12,12 @@ use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration, Timestamp};
 use uuid::Uuid;
 
+use super::accounts::lock_account;
 use super::entity::{Account, Action, Block, Comment, status};
 use super::events::{self, CommentBlockSnapshot, CommenterBlocked, CommenterUnblocked};
 use super::moderation::REASON_MAX;
 use super::service::{Comments, actor_kind};
+use super::writing::BY_AUTHOR;
 use super::{law, scope, text};
 use crate::permissions::{COMMENTS_MANAGE, COMMENTS_READ};
 
@@ -161,16 +163,14 @@ impl Comments {
         // Không đòi nút đang mở: khoá người vi phạm có hạn luật đặt (`scope::duty`). Đích là nút người gọi nêu nên ngoài
         // phạm vi thì 403, không phải 404.
         principal.require_at(&transaction, &COMMENTS_MANAGE, scope::target(org_id)).await?;
-        // Khoá tài khoản: hai người cùng chặn thì người sau thấy lệnh của người trước; bài đang gửi thì chờ hoặc bị chặn.
-        // Không tạo dòng mới: tài khoản đã xoá thì không còn ai để chặn, và dòng dựng lại sẽ làm nó trông như còn đó.
-        transaction
-            .find::<Account>()
-            .filter(Account::USER_ID.eq(user))
-            .filter(Account::FORGOTTEN_AT.is_null())
-            .for_update()
-            .one()
-            .await?
-            .ok_or_else(|| commenter_not_found(user))?;
+        // Khoá tài khoản: hai người cùng chặn thì người sau thấy lệnh của người trước; bài đang gửi thì chờ hoặc bị chặn. Khách vừa tách chưa có dòng
+        // nào cho người viết đã sang cùng bình luận của họ: tạo ở đây. Từ chối thì transaction huỷ, không dòng nào được dựng lại.
+        let known =
+            transaction.find::<Account>().filter(Account::USER_ID.eq(user)).exists().await?;
+        let account = lock_account(&transaction, tenant, user).await?;
+        if account.forgotten_at.is_some() || !known {
+            ensure_not_forgotten(&transaction, user, account.forgotten_at.is_some()).await?;
+        }
         let standing = transaction
             .find::<Block>()
             .filter(Block::USER_ID.eq(user))
@@ -302,6 +302,29 @@ async fn ensure_seen<H: Handle<Access = InTenant>>(
         return Ok(());
     }
     Err(commenter_not_found(user))
+}
+
+/// Tài khoản đã xoá thì không còn ai để chặn. Sổ tài khoản không đủ để biết: khách vừa tách không có dòng nào của người còn sống, khách vừa gộp có thể
+/// giữ dấu "đã xoá" (`marked`) của tài khoản cùng ID ở khách kia, và dấu tự hết sau 30 ngày. Bình luận thì mang dấu của chính nó.
+async fn ensure_not_forgotten(
+    transaction: &TenantTx,
+    user: Uuid,
+    marked: bool,
+) -> Result<(), Error> {
+    let theirs = || transaction.find::<Comment>().filter(Comment::AUTHOR_ID.eq(Some(user)));
+    if theirs().filter(Comment::AUTHOR_FORGOTTEN_AT.is_null()).exists().await? {
+        return Ok(());
+    }
+    let forgotten = marked
+        || theirs().exists().await?
+        || transaction
+            .find::<Action>()
+            .filter(Action::USER_ID.eq(Some(user)))
+            .filter(Action::ACTION.eq(BY_AUTHOR.to_owned()))
+            .filter(Action::ACTOR_KIND.eq("system".to_owned()))
+            .exists()
+            .await?;
+    if forgotten { Err(commenter_not_found(user)) } else { Ok(()) }
 }
 
 fn commenter_not_found(user: Uuid) -> Error {

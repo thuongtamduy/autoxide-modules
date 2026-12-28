@@ -78,6 +78,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** ghi giới hạn cho người vận hành (`DECISIONS.md`, Module `shipping`, "Tách, gộp khách").
 - **Ngày ghi / báo điều phối:** 28/12/2026
 
+### Bản chép của lệnh ở nút trên có ID riêng ở mỗi khách
+
+- **Cần gì:** dòng khai `binding_below` được chép sang khách vừa tách với ID suy ra từ (ID gốc, khách nhận), kèm một cách biết dòng gốc của nó; hay lượt gộp nhận ra hai dòng cùng ID nhưng KHÁC nút là hai lệnh, và giữ cả hai. Gộp về đúng khách cũ vẫn là một dòng như nay.
+- **Vì sao chung:** module nào có lệnh đặt ở nút trên mà ràng buộc nút dưới cũng khai `binding_below`; không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `engage` (ngay: lệnh chặn người bình luận); `promotions`, `catalog` (sau: quy tắc, nhóm hàng đặt ở nút trên).
+- **Tạm thời trong module:** người vận hành đặt lại lệnh ở nhánh gộp sau (`DECISIONS.md`, "GỘP: trước" mục 7).
+- **Ngày ghi / báo điều phối:** 28/12/2026
+
 ### Câu lỗi của tool MCP chỉ nêu tên trường
 
 - **Cần gì:** khi thân lệnh của một tool không đọc được (sai kiểu), câu lỗi nêu trường và kiểu cần có, như lỗi của REST theo từng trường, chứ không chép giá trị đã gửi.

@@ -98,8 +98,9 @@ impl Module for EngageModule {
         let mailer = mail::mailer(context)?;
         switches::start(context)?;
         self.forms.start(context, &mailer)?;
-        self.newsletter.start(context, &mailer)?;
-        self.comments.start(context, &mailer)?;
+        let arrived = self.newsletter.start(context, &mailer)?;
+        let comments = self.comments.start(context, &mailer)?;
+        reconcile::start(context, comments, arrived)?;
         notice::start(context)?;
         find::start(context)?;
         figures::start(context)?;

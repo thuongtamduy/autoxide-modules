@@ -122,19 +122,26 @@ impl NewsletterService {
         sent_at: Timestamp,
     ) -> Result<(), Error> {
         let (others, mut complete) = self.also_sender(here, token, sent_at).await;
-        for tenant in &others {
+        for (tenant, sent) in &others {
             // Mỗi khách có thể ở một database: một database hỏng không được chặn lời từ chối ở các khách sau.
-            complete = complete.and(self.refuse_in(tenant, person).await);
+            complete = complete.and(self.refuse_in(tenant, person, *sent).await);
         }
         // Còn khách chưa ghi được: người đó bấm lại sau, những khách đã ghi thì không ghi thêm gì.
         complete
     }
 
-    async fn refuse_in(&self, tenant: &TenantContext, person: &Subscriber) -> Result<(), Error> {
+    /// `sent`: thư họ trả lời là do khách `tenant` gửi.
+    async fn refuse_in(
+        &self,
+        tenant: &TenantContext,
+        person: &Subscriber,
+        sent: bool,
+    ) -> Result<(), Error> {
         let everything = &PreferenceChanges { refuse_everything: true, ..Default::default() };
         let hashes = AddressKeys::load(&self.secret, tenant).await?.hash(&person.email)?;
         let sender = self.sender_or_site(tenant).await?;
-        let refusal = &Refusal::by_reader(&person.email, hashes, "preferences", &sender);
+        let refusal = Refusal::by_reader(&person.email, hashes, "preferences", &sender);
+        let refusal = &Refusal { answers_our_mail: sent, ..refusal };
         tenant
             .db()
             .write_with_retry(|| self.leave_by_choice(tenant, person, refusal, everything))

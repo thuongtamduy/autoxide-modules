@@ -1,7 +1,7 @@
 //! Dữ liệu cá nhân của phần bình luận: xuất theo tài khoản, xoá khi tài khoản bị xoá (đăng ký chung ở `people.rs`), dọn theo
 //! hạn lưu. Mọi thứ ở đây chỉ cần database nên chạy cả khi module bị tắt (`Module::dormant`).
 
-use autoxide_kernel::db::Queries as _;
+use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::job::{JobContext, JobHandler};
 use autoxide_kernel::privacy::{DataCategory, Keep, PeoplePage, RetentionPolicy, Subject};
@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::accounts::lock_account;
 use super::entity::{Account, Action, Block, Comment, Report, status};
 use super::law;
-use super::service::lock_thread;
+use super::service::{lock_thread, save};
 use super::writing::withdraw_comment;
 use crate::people::PersonPart;
 
@@ -146,7 +146,10 @@ impl PersonPart for CommentPerson {
             .filter(Block::ENDED_AT.is_null())
             .exec()
             .await?;
-        // Người báo: việc vẫn phải xử lý, chỉ bỏ dấu người báo.
+        transaction.commit().await?;
+        // Người báo: việc vẫn phải xử lý, chỉ bỏ dấu người báo. Transaction riêng: người duyệt khoá báo vi phạm rồi mới tới tài khoản, giữ cả hai ở đây theo
+        // thứ tự ngược lại thì kẹt nhau khi người này báo chính bình luận của mình.
+        let transaction = tenant.db().begin_write().await?;
         transaction
             .update::<Report>()
             .set(Report::REPORTER_ID, None)
@@ -155,22 +158,19 @@ impl PersonPart for CommentPerson {
             .await?;
         transaction.commit().await?;
         let mut withdrawn = 0_u64;
-        let mut after = Uuid::nil();
-        loop {
-            let next = tenant
-                .db()
-                .read_latest()
-                .find::<Comment>()
-                .filter(Comment::AUTHOR_ID.eq(Some(user)))
-                .filter(Comment::STATUS.ne(status::REMOVED.to_owned()))
-                .filter(Comment::STATUS.ne(status::DELETED.to_owned()))
-                .filter(Comment::ID.gt(after))
-                .order_asc(Comment::ID)
-                .limit(1)
-                .one()
-                .await?;
-            let Some(comment) = next else { break };
-            after = comment.id;
+        // Mọi bình luận chưa mang dấu, kể cả bản đã gỡ: người duyệt khôi phục nó sau này thì dấu nói là không đăng lại. Khôi phục cùng lúc thì hoặc xong
+        // trước, vòng này thấy bản vừa hiện; hoặc xong sau, và thấy dấu.
+        while let Some(comment) = tenant
+            .db()
+            .read_latest()
+            .find::<Comment>()
+            .filter(Comment::AUTHOR_ID.eq(Some(user)))
+            .filter(Comment::AUTHOR_FORGOTTEN_AT.is_null())
+            .order_asc(Comment::ID)
+            .limit(1)
+            .one()
+            .await?
+        {
             // Mỗi bình luận một transaction ngắn, khoá luồng của nó như mọi lệnh ghi khác.
             let transaction = tenant.db().begin_write().await?;
             lock_thread(&transaction, comment.entry_id).await?;
@@ -182,11 +182,10 @@ impl PersonPart for CommentPerson {
                 .await?;
             if let Some(current) = current
                 && current.author_id == Some(user)
-                && !current.is(status::REMOVED)
-                && !current.is(status::DELETED)
+                && current.author_forgotten_at.is_none()
             {
-                withdraw_comment(&transaction, tenant, None, &current).await?;
-                withdrawn += 1;
+                forget_author(&transaction, tenant, &current, now).await?;
+                withdrawn += u64::from(!current.is(status::REMOVED));
             }
             transaction.commit().await?;
         }
@@ -196,9 +195,7 @@ impl PersonPart for CommentPerson {
 
     async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
         let read = tenant.db().read_latest();
-        let comments = read.find::<Comment>();
-        let comments = comments.filter(Comment::STATUS.ne(status::REMOVED.to_owned()));
-        let comments = comments.filter(Comment::STATUS.ne(status::DELETED.to_owned()));
+        let comments = read.find::<Comment>().filter(Comment::AUTHOR_FORGOTTEN_AT.is_null());
         let accounts = read.find::<Account>().filter(Account::FORGOTTEN_AT.is_null());
         let blocks = read.find::<Block>().filter(Block::ENDED_AT.is_null());
         Ok(page.merge([
@@ -217,6 +214,21 @@ impl PersonPart for CommentPerson {
     async fn forget_subject(&self, _: &TenantContext, _: &Subject) -> Result<(), Error> {
         Ok(())
     }
+}
+
+/// Đánh dấu người viết của `before` (đã khoá) đã xoá tài khoản lúc `now`; bản còn hiện, đang chờ hay bị từ chối thì xoá theo.
+async fn forget_author(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+    before: &Comment,
+    now: Timestamp,
+) -> Result<(), Error> {
+    if !before.is(status::REMOVED) && !before.is(status::DELETED) {
+        return withdraw_comment(transaction, tenant, None, before, Some(now)).await;
+    }
+    // Luật bắt giữ, hay còn việc đang xử lý: chữ ở lại.
+    let after = Comment { author_forgotten_at: Some(now), updated_at: now, ..before.clone() };
+    save(transaction, before, after).await.map(drop)
 }
 
 /// Dọn theo hạn lưu, mọi khách trong một database. Chạy lại vô hại.

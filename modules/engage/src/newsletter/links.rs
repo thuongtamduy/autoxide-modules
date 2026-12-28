@@ -66,23 +66,28 @@ impl NewsletterService {
     /// Các khách khác `here` mà lời từ chối MỌI bản tin gửi từ link `token` cũng phải tới: khách đã gửi thư đó, và các khách có dữ
     /// liệu của nó lúc gửi thư (`sent_at`). Khách tách ra TRƯỚC khi thư được gửi thì không liên quan tới người gửi thư. Kèm lỗi khi có khách
     /// chưa hỏi được: bên gọi ghi hết các khách hỏi được rồi mới trả lỗi, để một khách bị ngừng không chặn lời từ chối ở khách khác.
+    /// Mỗi khách kèm: thư đó có phải do chính khách này gửi không.
     pub(super) async fn also_sender(
         &self,
         here: &TenantContext,
         token: &str,
         sent_at: Timestamp,
-    ) -> (Vec<TenantContext>, Result<(), Error>) {
+    ) -> (Vec<(TenantContext, bool)>, Result<(), Error>) {
         let mut others = Vec::new();
         let link = match self.directory.link_tenants(&LINK, None, token) {
             Ok(Some(link)) => link,
             Ok(None) => return (others, Ok(())),
             Err(error) => return (others, Err(error)),
         };
+        let sender = link.issued_by();
         let mut link = link.issued_at(sent_at);
         loop {
             match link.next().await {
                 Ok(Some(tenant)) if tenant.id() == here.id() => {}
-                Ok(Some(tenant)) => others.push(tenant),
+                Ok(Some(tenant)) => {
+                    let sent = tenant.id() == sender;
+                    others.push((tenant, sent));
+                }
                 Ok(None) => return (others, link.ensure_complete()),
                 Err(error) => return (others, Err(error)),
             }

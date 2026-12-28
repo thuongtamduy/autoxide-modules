@@ -6,7 +6,7 @@ use autoxide_testkit::{branch_leak_check, leak_check, tool};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::newsletter::{ALL, API, Site, with_mailer};
+use super::newsletter::{ADA, ALL, API, Site, with_mailer};
 use super::*;
 
 async fn made(app: &TestApp, uri: &str, who: &str, body: Value) -> Value {
@@ -217,6 +217,50 @@ async fn mcp_cung_ket_qua_voi_rest() {
         let filter = format!("{API}/subscribers?status=subscribed&list_id={}", made["id"].as_str().unwrap());
         let none = site.app.get(&filter).token("boss").send().await.unwrap();
         assert_eq!(none.json()["data"], json!([]), "{}", none.text());
+    })
+    .await
+    .unwrap();
+}
+
+/// Tìm theo email đi trong thân request; để trên địa chỉ URL thì bị từ chối, vì URL vào nhật ký của máy chủ web. Tìm trong nút của người gọi.
+#[tokio::test]
+async fn tim_theo_email_khong_de_email_tren_url() {
+    TestDatabase::run(async |test| {
+        let site = Site::new(test).await;
+        site.list("weekly").await;
+        for email in [ADA, "adam@example.com", "bob@example.com"] {
+            site.join(email, &["weekly"]).await;
+            site.done(&format!("{API}/blocked"), json!({"email": email})).await;
+        }
+        let emails = async |path: &str, body: Value| {
+            let answer = site.post(&format!("{API}/{path}"), Some("boss"), body).await;
+            assert_eq!(answer.status_code(), StatusCode::OK, "{}", answer.text());
+            let mut found: Vec<String> = (answer.json()["data"].as_array().unwrap().iter())
+                .map(|row| row["email"].as_str().unwrap().to_owned())
+                .collect();
+            found.sort();
+            found
+        };
+        let (part, whole) = (json!({"email": "ada"}), json!({"email": " ADA@example.com"}));
+        assert_eq!(emails("subscribers/search", part.clone()).await, [ADA, "adam@example.com"]);
+        assert_eq!(emails("subscribers/search?limit=1&order=asc", part).await, [ADA]);
+        let gone = json!({"email": "ada", "status": "pending"});
+        assert_eq!(emails("subscribers/search", gone).await, Vec::<String>::new());
+        assert_eq!(emails("blocked/search", whole).await, [ADA]);
+        for path in ["subscribers", "blocked"] {
+            let search = format!("{API}/{path}/search");
+            assert_eq!(
+                site.post(&search, None, json!({"email": ADA})).await.status_code(),
+                StatusCode::UNAUTHORIZED
+            );
+            let uri = format!("{API}/{path}?email={ADA}");
+            let answer = site.app.get(&uri).token("boss").send().await.unwrap();
+            assert_eq!(answer.status_code(), StatusCode::BAD_REQUEST, "{}", answer.text());
+        }
+        let wrong = site
+            .post(&format!("{API}/blocked/search"), Some("boss"), json!({"email": "ada"}))
+            .await;
+        assert_eq!(wrong.json()["errors"][0]["field"], "email");
     })
     .await
     .unwrap();

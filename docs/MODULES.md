@@ -44,9 +44,10 @@ PostgreSQL ở `ci.yml`, khai `src/moderation.rs` và thêm vào `server/tests/m
 - **Website phải sửa:** form và ô đăng ký bản tin gửi kèm `form_token` (và `challenge` khi máy chủ bật câu đố) cho người chưa đăng nhập, mỗi lần gửi một token
   mới (400 `engage.form_token_used`); trang huỷ đăng ký xử lý 404. **Khi nâng máy chủ:** đặt `AUTOXIDE_HTTP_PUBLIC_URL` (`https`) thay `APP_ENGAGE_API_URL`, dừng
   hết bản cũ rồi mới `migrate up`.
+- **Trang quản trị phải sửa** (28/12/2026): tìm người đăng ký, dòng không gửi theo email thì gọi `POST …/subscribers/search`, `POST …/blocked/search`; `?email=` trên `GET` bị từ chối (400).
 
 `locales/vi.json` giữ thứ tự khoá, câu trùng với câu của core phải dịch y như core; `ERRORS.md` mỗi phần một mục. Kernel chỉ nhận MỘT
-`PersonalData` và MỘT `SubjectData` mỗi module: mỗi phần viết `PersonPart` (theo tài khoản và theo email / số điện thoại), `people.rs` đăng ký chung. Kiểm email, số điện thoại: `modules_common::contact`. Migration `m0001`–`m0007` đã
+`PersonalData` và MỘT `SubjectData` mỗi module: mỗi phần viết `PersonPart` (theo tài khoản và theo email / số điện thoại), `people.rs` đăng ký chung. Kiểm email, số điện thoại: `modules_common::contact`. Migration `m0001`–`m0008` đã
 lên `main` nên không sửa nữa: thêm file mới. Chạm nội dung người lạ hay dữ liệu cá nhân thì kiểm độc lập trước khi push.
 
 ## `catalog`

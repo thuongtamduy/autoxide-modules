@@ -73,6 +73,8 @@ pub(crate) struct Subscription {
     pub consent_version: Option<i32>,
     /// Phiên bản thông báo quyền riêng tư (module `privacy`) người đó đã đọc, khi khách nối bản tin với một mục đích.
     pub notice_version: Option<i32>,
+    /// Khách có thông báo đó. Đăng ký đi sang khách khác (tách, gộp) thì "phiên bản 1" ở đấy là một thông báo khác.
+    pub notice_tenant_id: Option<Uuid>,
     pub source: Option<String>,
     pub requested_at: Option<Timestamp>,
     pub confirmed_at: Option<Timestamp>,
@@ -82,6 +84,11 @@ pub(crate) struct Subscription {
 }
 
 impl Subscription {
+    /// Người đó đã đọc đúng bản `version` của thông báo ở khách `tenant`.
+    pub(crate) fn read_notice(&self, tenant: Uuid, version: i32) -> bool {
+        self.notice_version == Some(version) && self.notice_tenant_id == Some(tenant)
+    }
+
     /// Đang chờ người đó bấm link của lần hỏi gần nhất. Người ĐANG nhận cũng có thể được hỏi lại (đồng ý trong sổ chung của `privacy`
     /// không còn hiệu lực, `signup.rs`): lần hỏi mới hơn lần xác nhận cuối là chưa trả lời. Link đã bấm rồi thì không hỏi gì nữa.
     pub(crate) fn awaits_answer(&self) -> bool {
@@ -213,6 +220,8 @@ pub(crate) struct Campaign {
     pub scheduled_at: Option<Timestamp>,
     /// Tăng mỗi lần gửi, hẹn, tiếp tục, bỏ hẹn: job của lượt cũ thấy khác số thì dừng.
     pub run: i32,
+    /// Khách đã xếp lượt này. Lượt gửi không theo đợt sang khách khác (`relocation.rs`): khác khách đang giữ đợt thì không có job nào chạy nó.
+    pub run_tenant_id: Option<Uuid>,
     /// Ảnh chụp quyền của người hẹn (JSON của `PrincipalSnapshot`), chỉ khi `scheduled`.
     pub requested_by: Option<String>,
     pub error_code: Option<String>,

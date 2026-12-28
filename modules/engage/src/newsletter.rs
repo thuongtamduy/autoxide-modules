@@ -62,6 +62,7 @@ use crate::people::PersonPart;
 use crate::switches::Switches;
 
 pub(crate) use self::cleanup::{CLEANUP, Cleanup};
+pub(crate) use self::homes::Arrived;
 #[cfg(test)]
 pub(crate) use self::{homes::Home, privacy::AccountPart};
 pub(crate) use self::{purpose::WithdrawConsent, sending::RunCampaign, signup::ProcessSignup};
@@ -135,12 +136,12 @@ impl Section {
         Ok(())
     }
 
-    /// Dựng service, đăng ký route, tool MCP, job, event nghe.
+    /// Dựng service, đăng ký route, tool MCP, job, event nghe. Trả phần làm bù cho job đối chiếu (`reconcile.rs`).
     pub(crate) fn start(
         &mut self,
         context: &mut StartContext<'_>,
         mailer: &SharedMailer,
-    ) -> Result<(), Error> {
+    ) -> Result<Arc<Arrived>, Error> {
         let secret = context.require::<SecretKey>()?;
         self.secret = Some(secret.clone());
         let store = context.require::<dyn TenantSettings>()?;
@@ -185,13 +186,15 @@ impl Section {
             context.subscribe(Subscription::optional(event, refused).allowed_while_read_only())?;
         }
         // Dữ liệu vừa tới khách này khi tách / gộp: dừng đợt gửi, bỏ dữ liệu cá nhân thừa.
-        let arrived = Arc::new(homes::Arrived(service.clone()));
-        context.subscribe(Subscription::new(homes::FINISHED, arrived).allowed_while_read_only())?;
+        let arrived = Arc::new(Arrived(service.clone()));
+        let finished = Subscription::new(homes::FINISHED, arrived.clone());
+        context.subscribe(finished.allowed_while_read_only())?;
         context.contribute::<dyn MailRecheck>(Arc::new(sending::Wanted(service.clone())))?;
         context.job(sending::RunCampaignJob::registration(service.clone()))?;
         context.job(signup::ProcessSignupJob::registration(service.clone()))?;
         context.job(purpose::WithdrawConsentJob::registration(service))?;
-        context.job(JobRegistration::new(CLEANUP, Arc::new(Cleanup)))
+        context.job(JobRegistration::new(CLEANUP, Arc::new(Cleanup)))?;
+        Ok(arrived)
     }
 
     /// Module bị tắt: vẫn dọn theo hạn lưu (dữ liệu theo tài khoản: [`Self::person_part`]).
