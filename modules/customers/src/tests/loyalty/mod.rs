@@ -244,6 +244,19 @@ impl Club {
         points: i64,
     ) -> Result<Uuid, Error> {
         let offer = self.price(customer, points, lines, false).await?;
+        let purchase = self.opens(customer, lines, offer).await?;
+        let id = purchase.id;
+        self.orders.set(&self.here, purchase);
+        Ok(id)
+    }
+
+    /// Lấy điểm cho một lần đặt đã xin giá là `offer`. Lần đặt chưa thành đơn: `orders` chưa biết tới nó.
+    pub(super) async fn opens(
+        &self,
+        customer: Uuid,
+        lines: &[Goods],
+        offer: Option<PointsOffer>,
+    ) -> Result<Purchase, Error> {
         let used = offer.filter(|offer| offer.used > 0);
         let id = Uuid::now_v7();
         let parts = lines.iter().enumerate().map(|(at, (amount, _, groups))| {
@@ -258,8 +271,7 @@ impl Club {
         let spent =
             used.map(|offer| PointsSpent { points: offer.used, amount_minor: offer.used_minor });
         self.loyalty().open_order(&self.here, &purchase, spent).await?;
-        self.orders.set(&self.here, purchase);
-        Ok(id)
+        Ok(purchase)
     }
 
     /// `orders` nói đơn vừa đổi.

@@ -138,7 +138,7 @@ impl Reader {
         today: Date,
     ) -> Result<HashMap<Uuid, CustomerTier>, Error> {
         let live = || members.values().filter(|one| one.left_at.is_none() && one.tier_id.is_some());
-        // Gói không có module này thì không ai xét lại hạng nữa: coi như không có hạng.
+        // Gói không có module này thì lượt xét hạng hằng ngày không chạy, không ai xem hay sửa được hạng: coi như không có hạng.
         if live().next().is_none() || !self.plan.holds(tenant).await? {
             return Ok(HashMap::new());
         }

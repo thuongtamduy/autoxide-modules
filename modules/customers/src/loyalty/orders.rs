@@ -554,7 +554,7 @@ impl CustomerService {
 
 /// Gói của khách thuê có module này không.
 ///
-/// Gói bỏ module thì core chặn route và việc hằng ngày của nó: không ai xem, sửa được điểm, không ai xét lại hạng. Nhưng core không chặn module khác hỏi thẳng qua `api`, nên hai câu trả lời đem lại quyền lợi MỚI (điểm bớt được bao nhiêu,
+/// Gói bỏ module thì core chặn route và việc hằng ngày của nó: không ai xem, sửa được điểm, hạng quá hạn giữ thì không xuống. Nhưng core không chặn module khác hỏi thẳng qua `api`, nên hai câu trả lời đem lại quyền lợi MỚI (điểm bớt được bao nhiêu,
 /// khách đang ở hạng nào) phải tự hỏi gói. Việc của đơn đã đặt (lấy điểm đã hứa, trả điểm, ghi sổ) thì không hỏi: gói đổi giữa chừng không được làm mất điểm của ai.
 #[derive(Clone)]
 pub(crate) struct Plan(Later<dyn Loyalty>);

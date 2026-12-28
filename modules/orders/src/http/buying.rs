@@ -303,7 +303,7 @@ pub(crate) struct QuoteResponse {
     currency: String,
     lines: Vec<CartLineResponse>,
     discounts: Vec<QuoteDiscountResponse>,
-    /// The points of the signed-in buyer; `null`: they take part in no loyalty programme here.
+    /// The points of the signed-in buyer; `null`: they take part in no loyalty programme here, or the shop offers none now.
     #[schema(inline)]
     points: Option<QuotePointsResponse>,
     /// Codes of the request that give nothing. An order with one of them is refused: take them out.
