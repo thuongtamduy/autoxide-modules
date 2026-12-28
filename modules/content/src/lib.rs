@@ -66,6 +66,7 @@ mod restrictions_events;
 mod restrictions_hold;
 mod restrictions_http;
 mod restrictions_images;
+mod restrictions_view;
 mod review;
 mod review_http;
 mod revisions;
@@ -91,6 +92,7 @@ mod sitemap_terms;
 mod sitemap_terms_tests;
 mod sites;
 mod slug;
+mod split_mark;
 mod terms;
 mod terms_check;
 mod terms_http;
@@ -189,6 +191,8 @@ mod relocation_tests;
 mod restrictions_hold_tests;
 #[cfg(test)]
 mod restrictions_public_tests;
+#[cfg(test)]
+mod restrictions_sites_tests;
 #[cfg(test)]
 mod restrictions_tests;
 #[cfg(test)]
@@ -325,6 +329,7 @@ impl Module for ContentModule {
                 RecordInfo::of::<authors::Author>(),
                 RecordInfo::of::<authors::EntryAuthor>(),
                 RecordInfo::of::<authors_erased::ErasedAuthor>(),
+                RecordInfo::of::<split_mark::SplitMark>(),
                 RecordInfo::of::<terms_model::Term>(),
                 RecordInfo::of::<terms_model::TermText>(),
                 RecordInfo::of::<terms_model::TermName>(),

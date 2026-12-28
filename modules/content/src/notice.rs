@@ -42,7 +42,7 @@ pub(crate) const FAILURES: Duration = Duration::from_mins(10);
 /// Chờ thêm sau khi hết khoảng: việc ghi giờ trước khi commit.
 const GRACE: Duration = Duration::from_mins(1);
 
-/// Khách vừa tách ra nhìn lại chừng này ([`after_split`]): đủ một khoảng dài nhất đang chờ cộng thời gian chép dữ liệu.
+/// Khách vừa tách ra nhìn lại chừng này trước lúc tách ([`after_split`]): đủ một khoảng dài nhất đang chờ cộng thời gian chép dữ liệu.
 const BEFORE_SPLIT: Duration = Duration::from_hours(3);
 
 const CHANNELS: &[Channel] = &[Channel::InApp, Channel::Email];
@@ -172,19 +172,20 @@ pub(crate) async fn schedule_failed(
     Ok(())
 }
 
-/// Khách `tenant` vừa tách ra. Lượt báo đang chờ ở khách cũ ở lại đó và không thấy bài của nhánh nữa, nên khách mới xếp lại cho việc còn dở:
-/// bài gửi duyệt và lịch hỏng trong [`BEFORE_SPLIT`] vừa qua, và bài mất chuyên mục vì dời nút trước lúc tách. Việc khách cũ đã báo ngay
+/// Khách `tenant` tách ra lúc `split_at`. Lượt báo đang chờ ở khách cũ ở lại đó và không thấy bài của nhánh nữa, nên khách mới xếp lại cho việc còn dở:
+/// bài gửi duyệt và lịch hỏng từ [`BEFORE_SPLIT`] trước lúc tách tới giờ (module có thể bật lại nhiều ngày sau), và bài mất chuyên mục vì dời nút trước lúc tách. Việc khách cũ đã báo ngay
 /// trước lúc tách thì được nhắc lại: thừa một tin còn hơn sót.
 pub(crate) async fn after_split(
     transaction: &TenantTx,
     tenant: &TenantContext,
+    split_at: Timestamp,
 ) -> Result<(), Error> {
     let now = Timestamp::now();
     for (what, length, key) in
         [(What::Reviews, REVIEWS, "reviews"), (What::Failures, FAILURES, "failures")]
     {
         let current = Span::around(now, length);
-        let span = Span { from: current.from - BEFORE_SPLIT, to: current.to };
+        let span = Span { from: split_at.min(current.from) - BEFORE_SPLIT, to: current.to };
         let units = match what {
             What::Reviews => reviews(transaction, span).await?,
             What::Failures => failures(transaction, span).await?,

@@ -4,7 +4,8 @@
 //!
 //! Hồ sơ mà người quản lý xoá tay (`DELETE /authors/{id}`) không vào sổ: đó là dọn nội dung, không phải yêu cầu của người trong hồ sơ. Người đó
 //! đòi xoá SAU khi hồ sơ đã bị xoá tay thì có vào: yêu cầu xoá ghi ID nó nhận được dù khách không còn hồ sơ. Sổ vì vậy có thể có ID của một
-//! liên hệ chưa từng là tác giả; đó là một số ngẫu nhiên không dẫn tới gì.
+//! liên hệ chưa từng là tác giả; đó là một số ngẫu nhiên không dẫn tới gì. Tài khoản bị xoá thì chỉ ghi các hồ sơ khách còn giữ, không ghi ID
+//! tài khoản: lượt tách chép tài khoản sang khách mới với cùng ID, người đó có thể vẫn đang làm việc ở nhánh.
 
 use autoxide_kernel::db::{Record, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;

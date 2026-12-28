@@ -14,11 +14,14 @@ use std::collections::HashSet;
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Change;
+use autoxide_kernel::tenancy::TenantContext;
 use uuid::Uuid;
 
+use crate::addresses::Mounts;
 use crate::canonical::{self, Addresses};
 use crate::redirects::{self, AUTO, Redirect, RedirectDeleted};
 use crate::redirects_auto::{self, AddressMove, Owner, Writer};
+use crate::restrictions_hold;
 use crate::terms_model::{EntryTerm, Term, TermText};
 use crate::terms_read::{live_posts, subtree};
 
@@ -52,7 +55,32 @@ pub(crate) async fn texts_changed(
             None => removed.push(old),
         }
     }
+    let added = after.iter().filter(|new| before.iter().all(|old| old.locale != new.locale));
+    arrived(transaction, writer.tenant, writer.mounts, term, added).await?;
     taken_down(transaction, writer, term, &removed, &live).await
+}
+
+/// Chữ `added` vừa được thêm cho `term` (chuyên mục mới, ngôn ngữ mới): không chuyển hướng nào phải ghi, nhưng địa chỉ mới, kể cả dưới tiền tố từng
+/// dùng, không được là của mục đang bị ẩn vì lý do pháp lý.
+pub(crate) async fn arrived(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+    mounts: &Mounts,
+    term: &Term,
+    added: impl Iterator<Item = &TermText>,
+) -> Result<(), Error> {
+    for text in added {
+        let new = AddressMove {
+            owner: Owner::Term(term.id),
+            org_id: term.org_id,
+            old: None,
+            new: Some(format!("/{}", text.slug)),
+            shown: false,
+        };
+        let (kind, locale) = (&term.kind, &text.locale);
+        restrictions_hold::ensure_moves(transaction, tenant, mounts, kind, locale, &[&new]).await?;
+    }
+    Ok(())
 }
 
 /// Các chữ `removed` của `term` vừa bị bỏ. `live`: ngôn ngữ mà trang của nó đang hiện TRƯỚC khi bỏ ([`live_locales`]).

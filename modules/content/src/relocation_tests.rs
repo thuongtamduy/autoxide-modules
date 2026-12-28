@@ -239,7 +239,7 @@ impl Website {
 }
 
 /// Bảng của module có dữ liệu cấp khách, trừ hàng đợi.
-const TABLES: [&str; 17] = [
+const TABLES: [&str; 18] = [
     "content_entry",
     "content_published",
     "content_seo",
@@ -253,6 +253,7 @@ const TABLES: [&str; 17] = [
     "content_term_seo",
     "content_author",
     "content_author_erased",
+    "content_split",
     "content_redirect",
     "content_placement",
     "content_banner",

@@ -35,6 +35,8 @@ pub(crate) fn relocation() -> Relocation {
         .shared_from_above("content_author", &[("content_entry_author", "author_id")])
         // Sổ hồ sơ đã xoá: tách thì hai bên cùng nhớ, gộp thì sổ của khách bị gộp sang theo.
         .copy_on_split(&["content_author_erased"])
+        // Dấu của chính lượt tách (`split_mark.rs`): khách mới có dấu của mình, không nhận của ai.
+        .ephemeral(&["content_split"])
         // Phần của một mục: đi đúng lúc mục đi, không bao giờ tách rời.
         .follow("content_published", "entry_id", "content_entry")
         .follow("content_seo", "entry_id", "content_entry")

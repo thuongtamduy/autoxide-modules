@@ -228,7 +228,8 @@ impl Sheets {
             (None, Err(problems)) => return Err(Error::validation(problems.clone())),
         };
         let row = NewRow { kind: line.kind, parent, org };
-        self.terms.create_in(transaction, tenant, principal, row, texts).await?;
+        let mounts = around.addresses.mounts();
+        self.terms.create_in(transaction, tenant, principal, row, texts, mounts).await?;
         Ok(())
     }
 }

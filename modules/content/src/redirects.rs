@@ -279,7 +279,7 @@ impl RedirectService {
         let transaction = tenant.db().begin_write().await?;
         principal.require_write_at(&transaction, &CONTENT_MANAGE, scope::target(org)).await?;
         lock(&transaction, tenant).await?;
-        self.ensure_not_held(&transaction, principal, &mounts, &redirect).await?;
+        self.ensure_not_held(&transaction, tenant, principal, &mounts, &redirect).await?;
         // Tay thắng tự động: chuyển hướng tự động đang ở nguồn này bị thay (trước khi kiểm chuỗi, để nó không tính).
         self.replace_auto(&transaction, tenant, principal, &redirect).await?;
         redirects_chain::check(&transaction, &redirect, &mounts).await?;
@@ -468,7 +468,7 @@ impl RedirectService {
             return Ok(before);
         }
         restrictions::keep_redirect(&transaction, &before).await?;
-        self.ensure_not_held(&transaction, principal, &mounts, &merged).await?;
+        self.ensure_not_held(&transaction, tenant, principal, &mounts, &merged).await?;
         self.replace_auto(&transaction, tenant, principal, &merged).await?;
         redirects_chain::check(&transaction, &merged, &mounts).await?;
         let mut update = transaction
@@ -537,13 +537,16 @@ impl RedirectService {
     async fn ensure_not_held(
         &self,
         transaction: &TenantTx,
+        tenant: &TenantContext,
         principal: &Principal,
         mounts: &Mounts,
         row: &Redirect,
     ) -> Result<(), Error> {
         let addresses = mounts.full(&row.scope, &row.from_path);
         let wanted = addresses.into_iter().map(|address| (address, None)).collect();
-        restrictions_hold::ensure_free(transaction, principal, mounts, &row.locale, &wanted).await
+        restrictions_hold::ensure_free(transaction, principal, mounts, &row.locale, &wanted)
+            .await?;
+        restrictions_hold::ensure_redirect(transaction, tenant, mounts, row).await
     }
 
     /// Chuyển hướng tay `row` sắp ghi: xoá chuyển hướng TỰ ĐỘNG khác đang ở cùng nguồn (cùng ngôn ngữ, phạm vi), kèm

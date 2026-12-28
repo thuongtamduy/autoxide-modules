@@ -286,16 +286,33 @@ pub(crate) fn part(prefix: &str, path: &str) -> Option<String> {
 /// Mọi tiền tố đang dùng ở các website của khách. Kiểm lúc GHI (chuyển hướng, địa chỉ của mục đang bị ẩn, slug của trang) xét
 /// hết các website một lần: địa chỉ là chung cả khách, và người ghi thường không biết website nào sẽ hỏi.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Mounts(Vec<Prefixes>);
+pub(crate) struct Mounts {
+    /// Mỗi bộ tiền tố một lần.
+    all: Vec<Prefixes>,
+    websites: Vec<Mounted>,
+}
+
+/// Quy ước địa chỉ của một website, hay của cả khách khi không nêu website nào (`key`, `org` đều `None`).
+#[derive(Debug, Clone)]
+pub(crate) struct Mounted {
+    pub key: Option<String>,
+    pub org: Option<Uuid>,
+    pub address: Address,
+}
 
 impl Mounts {
+    /// Cả khách trước, rồi từng website khai trong `content.sites`.
+    pub(crate) fn websites(&self) -> &[Mounted] {
+        &self.websites
+    }
+
     /// Các tiền tố của phạm vi `scope`, mỗi cái một lần. Địa chỉ của website không có tiền tố.
     fn of<'a>(&'a self, scope: &str) -> Vec<&'a str> {
         if !PREFIXED.contains(&scope) {
             return vec![""];
         }
         let mut found: Vec<&str> = Vec::new();
-        for prefixes in &self.0 {
+        for prefixes in &self.all {
             let prefix = prefixes.of(scope);
             if !found.contains(&prefix) {
                 found.push(prefix);
@@ -339,7 +356,7 @@ impl Mounts {
 
     /// Có website nào đặt bài viết ngay ở gốc không.
     pub(crate) fn posts_at_root(&self) -> bool {
-        self.0.iter().any(|prefixes| prefixes.post.is_empty())
+        self.all.iter().any(|prefixes| prefixes.post.is_empty())
     }
 }
 
@@ -534,7 +551,13 @@ pub(crate) fn mounts_of(base: &Address, declared: &[Declared]) -> Mounts {
             all.push(site.address.prefixes.clone());
         }
     }
-    Mounts(all)
+    let whole = Mounted { key: None, org: None, address: base.clone() };
+    let declared = declared.iter().map(|site| Mounted {
+        key: Some(site.key.clone()),
+        org: Some(site.entry.org_id),
+        address: site.address.clone(),
+    });
+    Mounts { all, websites: std::iter::once(whole).chain(declared).collect() }
 }
 
 /// Quy ước của một website đặt riêng `own` và `languages`, trên quy ước `base` của khách. Tiền tố xét với mọi ngôn ngữ của
@@ -642,7 +665,7 @@ mod tests {
     #[test]
     fn nhieu_website_nhieu_tien_to() {
         let other = Prefixes { post: String::new(), ..Prefixes::default() };
-        let mounts = Mounts(vec![Prefixes::default(), other]);
+        let mounts = Mounts { all: vec![Prefixes::default(), other], websites: Vec::new() };
         assert_eq!(mounts.full(POSTS, "/a"), ["/bai-viet/a", "/a"]);
         assert_eq!(mounts.full(TAGS, "/a"), ["/the/a"]);
         assert_eq!(mounts.full(SITE, "/a"), ["/a"]);

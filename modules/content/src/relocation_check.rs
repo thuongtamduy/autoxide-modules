@@ -33,6 +33,7 @@ use crate::entity::EntryListing;
 use crate::notice;
 use crate::redirects::{AUTO, Redirect};
 use crate::relocation_images::{self, SettleMerged};
+use crate::split_mark;
 use crate::terms;
 use crate::terms_model::{EntryTerm, MAX_DEPTH, Term, TermText};
 use crate::terms_seo::TermSeoRow;
@@ -447,6 +448,7 @@ impl RelocationCheck for SharedRows {
         context: &RelocationContext,
         created: &TenantTx,
     ) -> Result<(), Error> {
+        split_mark::put(created, context.target_tenant()).await?;
         copy_old_addresses(context, created).await
     }
 }
@@ -468,7 +470,7 @@ impl EventHandler for AfterSplit {
 }
 
 /// Loại job làm bù (`Manifest::after_missed_events`): khách mới mà gói chưa có module này thì không nhận được [`FINISHED`]; bật lại thì
-/// core xếp job này. Không có dòng treo nào thì nó không đổi gì.
+/// core xếp job này. Khách chưa từng tách mà tắt rồi bật lại module cũng chạy nó: không có dòng treo, không có dấu vừa tách, nên không đổi gì.
 pub(crate) const CATCH_UP: &str = "content.tidy_after_split";
 
 #[autoxide_kernel::async_trait]
@@ -483,7 +485,9 @@ async fn tidy(tenant: &TenantContext) -> Result<(), Error> {
     let transaction = tenant.db().begin_write().await?;
     terms::lock_tree(&transaction, tenant).await?;
     drop_dangling(&transaction).await?;
-    notice::after_split(&transaction, tenant).await?;
+    if let Some(split_at) = split_mark::take(&transaction).await? {
+        notice::after_split(&transaction, tenant, split_at).await?;
+    }
     transaction.commit().await
 }
 

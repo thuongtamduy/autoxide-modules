@@ -18,9 +18,11 @@ use uuid::Uuid;
 
 use crate::authors::EntryAuthor;
 use crate::authors_erased::ErasedAuthor;
+use crate::moved_units::{OnMoved, UNIT_MOVED};
 use crate::org_tests::{call, made};
 use crate::people::People;
-use crate::relocation_tests::{World, boss, term};
+use crate::relocation_check::{AfterSplit, FINISHED};
+use crate::relocation_tests::{World, boss, draft, term};
 use crate::support_tests::{RelocationInput, RelocationKind, TenantRelocations};
 use crate::terms_model::EntryTerm;
 
@@ -230,4 +232,95 @@ async fn doi_nut_trong_nhanh_roi_tach_ngay_thi_khach_moi_bao() {
     })
     .await
     .unwrap();
+}
+
+fn kinds(notifier: &FakeNotifier) -> Vec<String> {
+    let mut all: Vec<String> = notifier.sent().iter().map(|one| one.kind.to_string()).collect();
+    all.sort();
+    all
+}
+
+async fn pass(world: &World, hours: u32) {
+    for _ in 0..hours * 3 {
+        world.app.clock().advance(Duration::from_mins(20));
+        world.settle().await;
+    }
+}
+
+async fn ask_review(world: &World, org: OrgId, slug: &str) {
+    let post = draft(&world.app, "boss", org.as_uuid(), "post", slug).await;
+    let uri = format!("/entries/{post}/request-review");
+    let (status, body) = call(&world.app, "POST", &uri, "boss", None).await;
+    assert!(status.is_success(), "{body}");
+}
+
+/// Khách chưa từng tách mà tắt rồi bật lại module: job làm bù chạy, nhưng tin đã báo thì không báo lại.
+#[tokio::test]
+async fn tat_roi_bat_module_khong_bao_lai() {
+    TestDatabase::run(async |test| {
+        let notifier = Arc::new(FakeNotifier::new());
+        let mine = notifier.clone();
+        let plans = FakePlans::default();
+        let builder = TestApp::builder(test).plans(&plans).provide::<dyn Notifier>(mine);
+        let world = World::build(builder).await;
+        let news = term(&world.app, "boss", world.north.as_uuid(), "category", "bac", None).await;
+        world.post("boss", world.shop, "bai", &[&news], &[]).await;
+        world.move_unit(world.shop, world.south).await;
+        let acme = world.tenant("acme").await;
+        let at =
+            |parent: OrgId| json!({"org_id": world.shop.as_uuid(), "parent_id": parent.as_uuid()});
+        let change = json!({"before": at(world.north), "after": at(world.south)});
+        let moved = Delivered::new(acme.clone(), "organizations", UNIT_MOVED, change);
+        OnMoved.handle(&moved).await.unwrap();
+        ask_review(&world, world.south, "cho").await;
+        pass(&world, 2).await;
+        let before = kinds(&notifier);
+        assert_eq!(before, ["content.links_lost", "content.reviews_waiting"]);
+        // Event của bài này tới lúc module đã tắt, nên bật lại thì core xếp job làm bù.
+        world.post("boss", world.south, "nua", &[], &[]).await;
+        plans.set_modules(acme.id(), &[]);
+        world.settle().await;
+        plans.set_modules(acme.id(), &["content"]);
+        pass(&world, 3).await;
+        assert_eq!(kinds(&notifier), before);
+        // Kể cả khi job làm bù được gọi thẳng.
+        AfterSplit
+            .handle(&Delivered::new(acme, "kernel", FINISHED, json!({"kind": "split"})))
+            .await
+            .unwrap();
+        pass(&world, 2).await;
+        assert_eq!(kinds(&notifier), before);
+    })
+    .await
+    .unwrap();
+}
+
+/// Module tắt lúc tách: bật lại sau một giờ hay sau hai ngày thì bài đang chờ duyệt vẫn được báo, đúng một lần, kể cả khi event được giao lại.
+#[tokio::test]
+async fn tat_luc_tach_bat_lai_muon_van_bao_mot_lan() {
+    for wait in [0_u32, 1, 48] {
+        TestDatabase::run(async |test| {
+            let notifier = Arc::new(FakeNotifier::new());
+            let mine = notifier.clone();
+            let plans = FakePlans::default();
+            let builder = TestApp::builder(test).plans(&plans).provide::<dyn Notifier>(mine);
+            let world = World::build(builder).await;
+            ask_review(&world, world.north, "cho").await;
+            let id = TenantId::from_uuid(world.north.as_uuid());
+            if wait > 0 {
+                plans.set_modules(id, &[]);
+            }
+            let north = world.split().await;
+            pass(&world, wait).await;
+            plans.set_modules(id, &["content"]);
+            pass(&world, 3).await;
+            assert_eq!(kinds(&notifier), ["content.reviews_waiting"], "chờ {wait} giờ");
+            let again = Delivered::new(north, "kernel", FINISHED, json!({"kind": "split"}));
+            AfterSplit.handle(&again).await.unwrap();
+            pass(&world, 2).await;
+            assert_eq!(kinds(&notifier).len(), 1, "giao lại event, chờ {wait} giờ");
+        })
+        .await
+        .unwrap();
+    }
 }

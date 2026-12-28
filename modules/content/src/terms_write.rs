@@ -12,6 +12,7 @@ use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
 use uuid::Uuid;
 
+use crate::addresses::Mounts;
 use crate::ai_label::{self, AiLabel, LiveEdit};
 use crate::canonical::Addresses;
 use crate::config::Locales;
@@ -34,7 +35,7 @@ pub(crate) struct NewRow {
 }
 
 impl TermService {
-    /// Tạo term với chữ `texts` đã kiểm (`check_texts`, `ensure_enabled`).
+    /// Tạo term với chữ `texts` đã kiểm (`check_texts`, `ensure_enabled`). `mounts`: đọc trước transaction.
     pub(crate) async fn create_in(
         &self,
         transaction: &TenantTx,
@@ -42,6 +43,7 @@ impl TermService {
         principal: &Principal,
         row: NewRow,
         texts: Vec<CheckedText>,
+        mounts: &Mounts,
     ) -> Result<TermWithTexts, Error> {
         let now = Timestamp::now();
         let term = Term {
@@ -68,6 +70,7 @@ impl TermService {
         transaction.insert(term.clone()).exec().await?;
         let texts = label_texts(transaction, principal, &term, texts).await?;
         let rows = insert_texts(transaction, tenant, &term, texts, &[]).await?;
+        terms_moved::arrived(transaction, tenant, mounts, &term, rows.iter()).await?;
         let created = TermWithTexts { term, texts: rows };
         let event = TermCreated(Change::created(snapshot(&created)));
         self.outbox()
