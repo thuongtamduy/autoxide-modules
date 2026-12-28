@@ -2,17 +2,21 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use autoxide_kernel::currency::Currency;
 use autoxide_kernel::error::Error;
+use autoxide_kernel::tenancy::OrgId;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Date;
 use catalog::api::MAX_IDS;
-use modules_money::{RuleBook, TaxTreatment};
+use inventory::api::StockQuery;
+use modules_money::{Money, RoundingMode, RuleBook, TaxTreatment, Taxed};
 use uuid::Uuid;
 
 use super::Line;
 use crate::engine::Item;
 use crate::law;
 use crate::service::PromotionService;
+use crate::sums;
 
 /// Mức thuế, chỉ để chia đồng lẻ như `orders` chia. Chưa biết thì như không chịu thuế, cũng như ở đó.
 fn tax(category: Option<&str>, day: Date) -> TaxTreatment {
@@ -23,10 +27,11 @@ fn tax(category: Option<&str>, day: Date) -> TaxTreatment {
 }
 
 impl PromotionService {
-    /// Hàng của giỏ. `young`: các nhóm hàng không được khuyến mại cho riêng người mua này. `with_parts`: kèm những gì combo chứa, để xét hàng bị loại trừ.
+    /// Hàng của giỏ bán ở nút `org`. `young`: các nhóm hàng không được khuyến mại cho riêng người mua này. `with_parts`: kèm những gì combo chứa, để xét hàng bị loại trừ.
     pub(super) async fn items(
         &self,
         tenant: &TenantContext,
+        org: Uuid,
         lines: &[Line],
         young: &[String],
         with_parts: bool,
@@ -38,7 +43,8 @@ impl PromotionService {
             false => HashMap::new(),
         };
         let variants = lines.iter().map(|line| line.variant_id);
-        let banned = self.not_promotable(tenant, variants, young, day).await?;
+        let mut banned = self.not_promotable(tenant, variants.clone(), young, day).await?;
+        banned.extend(self.declared_variants(tenant, org, variants, day).await?.into_keys());
         let items = lines.iter().map(|line| {
             let mut own = tags.get(&line.product_id).cloned().unwrap_or_default();
             own.insert(line.variant_id);
@@ -49,6 +55,7 @@ impl PromotionService {
                 amount: line.amount,
                 normal: line.before.map_or(line.amount, |before| before.max(line.amount)),
                 market: line.everyone,
+                cost: None,
                 from_price_list: line.from_price_list,
                 tax: tax(line.tax_category.as_deref(), day),
                 // Hàng vừa bị xoá thì không biết nó là gì: không khuyến mại.
@@ -59,6 +66,36 @@ impl PromotionService {
             }
         });
         Ok(items.collect())
+    }
+
+    /// Điền giá vốn vào `items`, theo hàng đang có ở các kho mà nút `org` bán. Không có module `inventory`, gói của khách không gồm nó, hay kho không biết giá vốn của món nào thì món đó giữ
+    /// nguyên `None`.
+    ///
+    /// Giá vốn của kho không gồm thuế được khấu trừ, còn luật nói giá "phải thanh toán để mua": cộng thuế theo thuế suất của chính món đó, làm tròn lên.
+    pub(super) async fn put_costs(
+        &self,
+        tenant: &TenantContext,
+        org: Uuid,
+        currency: Currency,
+        items: &mut [Item],
+    ) -> Result<(), Error> {
+        let Some(inventory) = self.inventory.for_tenant(tenant).await? else { return Ok(()) };
+        let ids: BTreeSet<Uuid> = items.iter().map(|item| item.variant_id).collect();
+        let ids: Vec<Uuid> = ids.into_iter().collect();
+        let mut costs = HashMap::new();
+        for ids in ids.chunks(inventory::api::MAX_IDS) {
+            let query = StockQuery::new(OrgId::from_uuid(org), ids);
+            let found = inventory.unit_costs(tenant, query).await?.into_iter();
+            let found = found.filter(|cost| cost.currency == currency);
+            costs.extend(found.map(|cost| (cost.variant_id, cost.amount_minor)));
+        }
+        for item in items {
+            let Some(each) = costs.get(&item.variant_id) else { continue };
+            let net = Money::new(sums::times(currency, *each, item.quantity)?, currency);
+            let paid = Taxed::from_net(net, item.tax.rate(), RoundingMode::Up);
+            item.cost = Some(paid.map_err(sums::unexpected)?.gross().minor());
+        }
+        Ok(())
     }
 
     /// Mọi thứ một chương trình có thể nêu để nói tới từng sản phẩm: chính nó, danh mục (kể cả danh mục cha), thương hiệu.

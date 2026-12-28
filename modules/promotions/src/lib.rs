@@ -31,6 +31,7 @@ mod programs;
 mod provided;
 mod reading;
 mod relocation;
+mod restricted;
 mod service;
 mod settings;
 mod sums;
@@ -122,6 +123,7 @@ impl Module for PromotionsModule {
             content: context.require::<dyn content::api::Content>()?,
             customers: context.require::<dyn customers::api::Customers>()?,
             orders: context.require::<dyn Orders>()?,
+            inventory: context.later::<dyn inventory::api::Inventory>(),
             outbox: context.kernel()?,
             jobs: context.kernel()?,
             guesses: Guesses::new()?,

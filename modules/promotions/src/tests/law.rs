@@ -215,9 +215,16 @@ async fn hang_khong_duoc_khuyen_mai() {
         let banned = service.not_promotable(&store.default_tenant(), ids, &[], day).await.unwrap();
         assert_eq!(banned.into_iter().collect::<Vec<_>>(), [uuid(&bottle)]);
         for (kind, target) in [("product", &wine), ("variant", &bottle)] {
-            let named = draft(&store, json!({"include": [{"kind": kind, "id": target}]})).await;
-            assert_eq!(activate(&store, &named).await, ["goods_not_promotable"], "{kind}");
+            let body = json!({"program": plan(json!({"include": [{"kind": kind, "id": target}]}))});
+            let answer = refused(&store, "boss", "POST", PROGRAMS, Some(body), (422, "validation_failed")).await;
+            assert_eq!(problems(&answer), ["include.0.id:goods_not_promotable"], "{kind}");
         }
+        // Soạn khi danh mục chưa được xếp nhóm, xếp rồi mới bật: vẫn bị chặn.
+        ok(&store, "boss", "PUT", &format!("/catalog/categories/{category}/rule-groups"), Some(json!({"groups": []}))).await;
+        let named = draft(&store, json!({"include": [{"kind": "product", "id": wine}]})).await;
+        let groups = json!({"groups": ["label-07"]});
+        ok(&store, "boss", "PUT", &format!("/catalog/categories/{category}/rule-groups"), Some(groups)).await;
+        assert_eq!(activate(&store, &named).await, ["goods_not_promotable"]);
         // Loại nó ra, hay chỉ nhắm cả danh mục, thì bật được.
         let without = draft(&store, json!({"include": [{"kind": "category", "id": category}], "exclude": [{"kind": "product", "id": wine}]})).await;
         assert_eq!(activate(&store, &without).await, Vec::<String>::new());

@@ -5,12 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
+use autoxide_kernel::time::Timestamp;
 use catalog::api::{MAX_IDS, PageKind, PageRef};
 use uuid::Uuid;
 
 use super::Target;
 use super::input::ProgramInput;
-use crate::service::PromotionService;
+use crate::service::{PromotionService, day_of};
 
 /// Ngôn ngữ để hỏi hàng nào đang hiện; hàng người soạn đọc được bằng quyền của họ thì ngôn ngữ nào cũng được.
 const LOCALE: &str = "vi";
@@ -37,6 +38,52 @@ impl PromotionService {
         if new.is_empty() {
             return Ok(());
         }
+        let known = self.known_targets(tenant, principal, org, &new).await?;
+        let mut problems = Vec::new();
+        for (field, targets) in lists {
+            for (at, target) in targets.iter().enumerate() {
+                if new.contains(target) && !known.contains(target) {
+                    problems.push(
+                        FieldError::new(
+                            format!("{field}.{at}.id"),
+                            "not_found",
+                            "is not a {kind} this unit can sell",
+                        )
+                        .with_param("kind", target.kind.clone()),
+                    );
+                }
+            }
+        }
+        crate::text::finish(problems)?;
+        // Hàng luật cấm khuyến mại thì không soạn được luôn, không đợi tới lúc bật. Thứ đã loại ra thì không tính là nêu.
+        let day = day_of(Timestamp::now().max(input.starts_at));
+        let named = lists.iter().filter(|(field, _)| *field != "exclude");
+        let named = named.flat_map(|(_, targets)| targets.iter());
+        let named: BTreeSet<&Target> =
+            named.filter(|one| new.contains(one) && !input.exclude.contains(one)).collect();
+        let banned = self.banned_targets(tenant, org, &named, day).await?;
+        let mut problems = Vec::new();
+        for (field, targets) in lists.iter().filter(|(field, _)| *field != "exclude") {
+            for (at, target) in targets.iter().enumerate() {
+                if let Some(basis) = banned.get(target) {
+                    let field = format!("{field}.{at}.id");
+                    let text = "may not be promoted by law ({article})";
+                    let problem = FieldError::new(field, "goods_not_promotable", text);
+                    problems.push(problem.with_param("article", basis.article.clone()));
+                }
+            }
+        }
+        crate::text::finish(problems)
+    }
+
+    /// Những thứ trong `new` có thật và người gọi được thấy ở nút `org`.
+    pub(crate) async fn known_targets(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        org: Uuid,
+        new: &BTreeSet<&Target>,
+    ) -> Result<BTreeSet<Target>, Error> {
         let mut known: BTreeSet<Target> = BTreeSet::new();
         // Biến thể thì hỏi sản phẩm của nó: được thấy sản phẩm là được nhắm tới biến thể.
         let variants: Vec<Uuid> =
@@ -66,21 +113,6 @@ impl PromotionService {
                 known.insert(Target { kind: "variant".to_owned(), id: variant });
             }
         }
-        let mut problems = Vec::new();
-        for (field, targets) in lists {
-            for (at, target) in targets.iter().enumerate() {
-                if new.contains(target) && !known.contains(target) {
-                    problems.push(
-                        FieldError::new(
-                            format!("{field}.{at}.id"),
-                            "not_found",
-                            "is not a {kind} this unit can sell",
-                        )
-                        .with_param("kind", target.kind.clone()),
-                    );
-                }
-            }
-        }
-        crate::text::finish(problems)
+        Ok(known)
     }
 }

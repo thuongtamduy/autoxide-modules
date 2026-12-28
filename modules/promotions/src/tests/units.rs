@@ -22,6 +22,7 @@ fn item(n: u128, count: i64, amount: i64) -> Item {
         amount,
         normal: amount,
         market: None,
+        cost: None,
         from_price_list: false,
         tax: TaxTreatment::NotSubject,
         tags: BTreeSet::from([key(n), key(100 + n)]),
@@ -55,6 +56,7 @@ fn rule(n: u128, benefit: Benefit) -> Rule {
         budget_left: None,
         legal_cap: Some(5_000),
         cut_cap: Some(5_000),
+        cost_cap: None,
         enforce: true,
         closed: None,
     }

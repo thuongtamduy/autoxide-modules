@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::engine::{self, Basket, Rule, Step};
 use crate::entity::Program;
+use crate::law;
 use crate::offers::load::Opened;
 use crate::service::{PromotionService, day_of};
 use crate::settings::Sharing;
@@ -103,7 +104,11 @@ impl PromotionService {
         let with_parts = !codes.is_empty() || found.programs.iter().any(excluding);
         let customer = self.buyer_of(tenant, buyer).await?;
         let young: &[String] = customer.as_ref().map_or(&[], |one| &one.no_promotion_groups);
-        let items = self.items(tenant, lines, young, with_parts, day).await?;
+        let mut items = self.items(tenant, org, lines, young, with_parts, day).await?;
+        let by_cost = |one: &load::Opened| one.program.exemption == law::GIFT_AT_COST;
+        if self.config.law && (!codes.is_empty() || found.programs.iter().any(by_cost)) {
+            self.put_costs(tenant, org, currency, &mut items).await?;
+        }
         let mut basket = Basket::new(currency, policy, items);
         let Sharing { max_percent, max_codes } = found.sharing;
         (basket.order_cap, basket.max_codes) = (max_percent, max_codes);

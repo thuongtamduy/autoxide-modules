@@ -220,6 +220,12 @@ impl PromotionService {
                 false => Ok(None),
             };
             let (legal_cap, cut_cap) = (cap(Form::of(&benefit))?, cap(Form::PriceCut)?);
+            // Khai theo giá vốn: luật bỏ trần theo giá bán, còn trần thường thì đo trên giá vốn.
+            let at_cost = benefit.is_gift() && legal_cap.is_none() && cut_cap.is_some();
+            let cost_cap = match at_cost {
+                true => Some(law::plain_cap(Form::Gift, day)?.0),
+                false => None,
+            };
             let open = code.as_ref().map_or(program.listed, |(_, row)| shown(row));
             let rule = Rule {
                 id: program.id,
@@ -239,6 +245,7 @@ impl PromotionService {
                 budget_left: program.budget_minor.map(|most| (most - program.used_minor).max(0)),
                 legal_cap,
                 cut_cap,
+                cost_cap,
                 enforce: self.config.enforce,
                 closed,
                 title: program.title,

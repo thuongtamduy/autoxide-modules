@@ -18,6 +18,8 @@ catalog = { path = "../catalog" }
 content = { path = "../content" }
 # Chỉ dùng `customers::api`: nhóm của khách.
 customers = { path = "../customers" }
+# Chỉ dùng `inventory::api`: giá vốn của món tặng, khi gói của khách có module đó.
+inventory = { path = "../inventory" }
 # Chỉ dùng `orders::api`: cắm phần giảm giá vào, và hỏi đơn đang ở đâu.
 orders = { path = "../orders" }
 # `api::Notifier` của module `notifications` (core): báo cửa hàng. Dùng "nếu có".
@@ -35,7 +37,6 @@ uuid.workspace = true
 # `unstable` (chỉ test): kho file trong bộ nhớ, tách / gộp khách, xuất và xoá dữ liệu của một người (`docs/DECISIONS.md`).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 autoxide-address.workspace = true
-inventory = { path = "../inventory" }
 tokio.workspace = true
 
 [lints]

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{AcceptedBy, Executor, Queries, Tenant, TenantKey, TenantTx};
-use autoxide_kernel::error::Error;
+use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
 use autoxide_kernel::time::Timestamp;
@@ -18,6 +18,8 @@ use uuid::Uuid;
 use crate::entity::Settings;
 use crate::events::SettingsChanged;
 use crate::permissions::{PROMOTIONS_MANAGE, PROMOTIONS_READ};
+use crate::programs::Target;
+use crate::restricted::{self, Restricted};
 use crate::service::{PromotionService, next_version, unchanged};
 use crate::text;
 
@@ -54,6 +56,8 @@ pub(crate) struct SettingsInput {
     pub max_percent: Option<String>,
     pub max_codes: Option<i32>,
     pub seller: Seller,
+    /// `None`: bên gọi không nói gì, giữ như cũ.
+    pub restricted: Option<Vec<Restricted>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +66,8 @@ pub(crate) struct SettingsView {
     pub own: Option<Settings>,
     pub sharing: Sharing,
     pub seller: Seller,
+    /// Lời khai của nút và mọi nút trên, cộng lại.
+    pub restricted: Vec<Restricted>,
 }
 
 impl SettingsView {
@@ -88,20 +94,21 @@ where
 }
 
 /// Phần nút `org` đang đặt, gộp mọi dòng của nó.
-fn own_of(near: &[Settings], org: Uuid) -> Option<Settings> {
+fn own_of(near: &[Settings], org: Uuid) -> Result<Option<Settings>, Error> {
     let own: Vec<Settings> = near.iter().filter(|row| row.org_id == org).cloned().collect();
-    let first = own.first()?.clone();
+    let Some(first) = own.first().cloned() else { return Ok(None) };
     let seller = seller_in(&own);
-    Some(Settings {
+    Ok(Some(Settings {
         max_percent: own.iter().find_map(|row| row.max_percent),
         max_codes: own.iter().find_map(|row| row.max_codes),
         seller_name: seller.name,
         seller_address: seller.address,
         seller_phone: seller.phone,
         area: seller.area,
+        restricted_goods: restricted::to_text(&restricted::all_in(&own)?)?,
         updated_at: own.iter().map(|row| row.updated_at).max().unwrap_or(first.updated_at),
         ..first
-    })
+    }))
 }
 
 fn sharing_in(near: &[Settings]) -> Sharing {
@@ -167,6 +174,9 @@ fn check(input: SettingsInput) -> Result<(SettingsInput, Option<i32>), Error> {
         phone: text::optional("seller_phone", of.phone.as_deref(), 32, found),
         area: text::optional("area", of.area.as_deref(), 200, found),
     };
+    if let Some(all) = &input.restricted {
+        restricted::check(all, found)?;
+    }
     text::finish(problems)?;
     Ok((SettingsInput { seller, ..input }, percent))
 }
@@ -182,8 +192,9 @@ impl PromotionService {
         Tenant: AcceptedBy<D::Access>,
     {
         let near = near(db, &scope::chain(db, tenant, org).await?).await?;
-        let own = own_of(&near, org);
-        Ok(SettingsView { org_id: org, own, sharing: sharing_in(&near), seller: seller_in(&near) })
+        let restricted = restricted::all_in(&near)?;
+        let (sharing, seller) = (sharing_in(&near), seller_in(&near));
+        Ok(SettingsView { org_id: org, own: own_of(&near, org)?, sharing, seller, restricted })
     }
 
     pub(crate) async fn settings_of(
@@ -207,6 +218,7 @@ impl PromotionService {
         expected: Option<Timestamp>,
     ) -> Result<SettingsView, Error> {
         let (input, percent) = &check(input)?;
+        self.check_restricted(tenant, principal, org, input).await?;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             principal
@@ -222,6 +234,10 @@ impl PromotionService {
             let chain = scope::chain(&transaction, tenant, org).await?;
             let above = near(&transaction, chain.get(1..).unwrap_or_default()).await?;
             unchanged(expected, current)?;
+            let restricted = match &input.restricted {
+                Some(all) => restricted::to_text(all)?,
+                None => restricted::to_text(&restricted::all_in(&rows)?)?,
+            };
             let after = Settings {
                 // Dòng của chính nút thì giữ ID, để gộp về không thành hai dòng. Chỉ có bản chép thì ID mới: mang ID của nút trên cũ thì lúc gộp về nó bị coi là chính dòng đó và mất.
                 id: rows
@@ -241,6 +257,7 @@ impl PromotionService {
                 seller_address: input.seller.address.clone(),
                 seller_phone: input.seller.phone.clone(),
                 area: input.seller.area.clone(),
+                restricted_goods: restricted,
                 updated_at: next_version(current),
             };
             transaction.delete::<Settings>().filter(Settings::ORG_ID.eq(org)).exec().await?;
@@ -258,6 +275,36 @@ impl PromotionService {
             Ok(view)
         };
         tenant.db().write_with_retry(work).await
+    }
+
+    /// Thứ mới khai phải có thật và người khai thấy được nó; thứ đã khai từ trước thì giữ được, dù nay không còn.
+    async fn check_restricted(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        org: Uuid,
+        input: &SettingsInput,
+    ) -> Result<(), Error> {
+        let Some(all) = input.restricted.as_ref().filter(|all| !all.is_empty()) else {
+            return Ok(());
+        };
+        let read = tenant.db().read_latest();
+        principal.require_at(&read, &PROMOTIONS_MANAGE, scope::target(org)).await?;
+        let rows = read.find::<Settings>().filter(Settings::ORG_ID.eq(org)).all().await?;
+        let before = restricted::all_in(&rows)?;
+        let before: BTreeSet<&Target> = before.iter().map(|one| &one.target).collect();
+        let new = all.iter().map(|one| &one.target).filter(|one| !before.contains(one)).collect();
+        let known = self.known_targets(tenant, principal, org, &new).await?;
+        let mut problems = Vec::new();
+        for (at, one) in all.iter().enumerate() {
+            if new.contains(&one.target) && !known.contains(&one.target) {
+                let field = format!("restricted_goods.{at}.id");
+                let problem =
+                    FieldError::new(field, "not_found", "is not a {kind} this unit can sell");
+                problems.push(problem.with_param("kind", one.target.kind.clone()));
+            }
+        }
+        text::finish(problems)
     }
 
     /// Sau tách, gộp, và mỗi ngày: bỏ bản chép không còn cần, và đánh lại `level` theo cây hiện giờ (nút có thể đã dời).
@@ -315,7 +362,7 @@ async fn settle(
     let copied = |row: &Settings| row.home_id != org;
     if chain.len() > 1 && rows.iter().any(copied) {
         let (copies, own): (Vec<Settings>, Vec<Settings>) = rows.iter().cloned().partition(copied);
-        let Some(copy) = own_of(&copies, org) else { return Ok(()) };
+        let Some(copy) = own_of(&copies, org)? else { return Ok(()) };
         let own = own.first();
         // Chính nút đã đặt thì theo nút; nút trên có đặt thì để trống cho nó; không ai đặt thì giữ bản chép.
         fn keep<T: Clone>(
@@ -329,6 +376,11 @@ async fn settle(
                 false => of(copy),
             })
         }
+        // Lời khai hàng cấm thì cộng: bỏ phần bản chép mà nút trên thật nay đang nói.
+        let said = restricted::all_in(&above)?;
+        let mut goods = restricted::all_in(&copies)?;
+        goods.retain(|one| !said.contains(one));
+        goods.extend(restricted::all_in(own)?);
         let kept = Settings {
             id: own.map_or_else(Uuid::now_v7, |row| row.id),
             home_id: org,
@@ -338,6 +390,7 @@ async fn settle(
             seller_address: keep(own, &above, &copy, |row| row.seller_address.clone()),
             seller_phone: keep(own, &above, &copy, |row| row.seller_phone.clone()),
             area: keep(own, &above, &copy, |row| row.area.clone()),
+            restricted_goods: restricted::to_text(&goods)?,
             updated_at: next_version(
                 rows.iter().map(|row| row.updated_at).max().unwrap_or(copy.updated_at),
             ),

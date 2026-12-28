@@ -100,6 +100,7 @@ async fn settings_while_settling() {
                         seller_address: None,
                         seller_phone: None,
                         area: None,
+                        restricted_goods: "[]".to_owned(),
                         updated_at: at(OPENING),
                     })
                     .exec()

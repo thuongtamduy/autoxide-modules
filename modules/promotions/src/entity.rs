@@ -304,6 +304,8 @@ pub(crate) struct Settings {
     pub seller_address: Option<String>,
     pub seller_phone: Option<String>,
     pub area: Option<String>,
+    /// Hàng luật cấm khuyến mại do cửa hàng khai, JSON của `restricted::Restricted`.
+    pub restricted_goods: String,
     pub updated_at: Timestamp,
 }
 

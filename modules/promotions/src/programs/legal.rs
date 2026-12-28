@@ -215,7 +215,7 @@ impl PromotionService {
         Ok(found)
     }
 
-    /// Một sản phẩm hay biến thể nêu đích danh mà luật không cho khuyến mại. Danh mục, thương hiệu thì không xét ở đây: hàng cấm trong đó tự bị bỏ qua lúc tính.
+    /// Thứ nêu đích danh mà luật không cho khuyến mại ([`Self::banned_targets`]).
     async fn banned_target(
         &self,
         tenant: &TenantContext,
@@ -225,31 +225,9 @@ impl PromotionService {
         let excluded: BTreeSet<Target> =
             from_json::<Vec<Target>>(&program.exclude)?.into_iter().collect();
         let named = targets_of(program)?;
-        let named = named.iter().filter(|one| !excluded.contains(one));
-        let (mut products, mut variants) = (Vec::new(), BTreeSet::new());
-        for target in named {
-            match target.kind.as_str() {
-                "product" => products.push(target.id),
-                "variant" => {
-                    variants.insert(target.id);
-                }
-                _ => {}
-            }
-        }
-        for ids in products.chunks(catalog::api::MAX_IDS) {
-            let found = self.catalog.products(tenant, ids).await?;
-            // Nhóm hàng là của sản phẩm, nên một biến thể là đủ.
-            variants.extend(found.iter().filter_map(|info| info.variant_ids.first()));
-        }
-        let variants: Vec<Uuid> = variants.into_iter().collect();
-        for ids in variants.chunks(catalog::api::MAX_IDS) {
-            for one in self.catalog.sale_conditions(tenant, ids, None).await? {
-                if let Some(basis) = law::ban_of(&one.groups, day)? {
-                    return Ok(Some(basis));
-                }
-            }
-        }
-        Ok(None)
+        let named = named.iter().filter(|one| !excluded.contains(one)).collect();
+        let found = self.banned_targets(tenant, program.org_id, &named, day).await?;
+        Ok(found.into_values().next())
     }
 
     pub(crate) async fn check_program(

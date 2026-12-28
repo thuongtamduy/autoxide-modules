@@ -22,6 +22,7 @@ fn item(n: u128, quantity: i64, unit: i64) -> Item {
         amount: unit * quantity,
         normal: unit * quantity,
         market: None,
+        cost: None,
         from_price_list: false,
         tax: TaxTreatment::NotSubject,
         tags: set(&[n, 1_000 + n]),
@@ -54,6 +55,7 @@ fn rule(n: u128, benefit: Benefit) -> Rule {
         budget_left: None,
         legal_cap: Some(5_000),
         cut_cap: Some(5_000),
+        cost_cap: None,
         enforce: true,
         closed: None,
     }
@@ -621,4 +623,54 @@ fn exempt_gift_order() {
     let one = [plain(1), exempt(2)];
     let two = [exempt(1), plain(2)];
     assert_eq!(total(&all, &one), total(&all, &two), "{}\n{}", say(&all, &one), say(&all, &two));
+}
+
+/// Quà khai theo giá vốn mà kho biết giá vốn: món nào tặng hẳn thì tổng của số nhỏ hơn giữa giá vốn và giá bán không quá trần trên hàng phải mua; và quà bị hạ thì số tiền không đổi khi giá vốn
+/// đổi, nên không ai suy ra được nó.
+#[test]
+fn law_at_cost() {
+    let mut d = Dice(31);
+    let (mut whole, mut cut) = (0, 0);
+    for _ in 0..30_000 {
+        let n = u128::try_from(d.to(2, 5)).unwrap();
+        let items: Vec<Item> = (1..=n)
+            .map(|i| {
+                let q = d.to(1, 5);
+                let mut one = item(i, q, d.to(10_000, 300_000));
+                one.cost = (!d.one_in(4)).then(|| d.to(0, 400_000));
+                one
+            })
+            .collect();
+        let mut one = Rule { cut_cap: Some(5_000), ..rule(1, give(d.to(1, 3), d.to(1, 2))) };
+        (one.legal_cap, one.cost_cap) = (None, Some(5_000));
+        one.include = d.some(n, 2);
+        one.gifts = d.some(n, 3);
+        let b = basket(items.clone());
+        let Some((_, step)) = cuts(&b, std::slice::from_ref(&one)).into_iter().next() else {
+            continue;
+        };
+        let part = |of: i64, at: usize, units: i64| {
+            i128::from(of) * i128::from(units) / i128::from(b.items[at].quantity)
+        };
+        let normal: i128 =
+            step.bought.iter().map(|(at, units)| part(b.items[*at].normal, *at, *units)).sum();
+        if !step.given.is_empty() {
+            whole += 1;
+            let worth = |(at, units): &(usize, i64)| {
+                let item = &b.items[*at];
+                item.cost.map_or(0, |cost| part(cost.min(item.amount), *at, *units))
+            };
+            let worth: i128 = step.given.iter().map(worth).sum();
+            assert!((worth - 5) * 2 <= normal, "{worth} on {normal}\n{}", say(&b, &[one]));
+        } else {
+            cut += 1;
+            let mut dearer = items;
+            for item in &mut dearer {
+                item.cost = item.cost.map(|cost| cost.saturating_mul(3) + 1);
+            }
+            let again = cuts(&basket(dearer), std::slice::from_ref(&one));
+            assert_eq!(again[0].1, step, "{}", say(&b, &[one]));
+        }
+    }
+    assert!(whole > 1_000 && cut > 1_000, "{whole} {cut}");
 }

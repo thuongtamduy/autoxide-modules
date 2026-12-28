@@ -117,11 +117,22 @@ struct Procedure {
 /// Nhóm hàng không được khuyến mại, cũng không được dùng để khuyến mại.
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Banned {
+    code: String,
     groups: Vec<String>,
     #[serde(flatten)]
     span: Span,
     #[serde(flatten)]
     pub basis: Basis,
+}
+
+/// Loại hàng, dịch vụ không được khuyến mại mà không nhóm hàng nào của `catalog` nói tới: cửa hàng khai món nào thuộc loại đó (`restricted.rs`).
+#[derive(Debug, Clone, Deserialize)]
+struct Kind {
+    code: String,
+    #[serde(flatten)]
+    span: Span,
+    #[serde(flatten)]
+    basis: Basis,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -140,11 +151,14 @@ pub(crate) struct Pack {
     pub periods: Vec<Period>,
     procedures: Vec<Procedure>,
     pub banned: Vec<Banned>,
+    declared: Vec<Kind>,
     pub duties: Duties,
 }
 
 /// Không khai trường hợp nào.
 pub(crate) const NO_EXEMPTION: &str = "none";
+/// Quà khai theo giá vốn. Phép tính biết trường hợp này: kho biết giá vốn thì kiểm luôn lời khai (`offers/goods.rs`).
+pub(crate) const GIFT_AT_COST: &str = "gift_at_cost";
 
 pub(crate) fn pack() -> Result<&'static Pack, Error> {
     static PACK: OnceLock<Result<Pack, String>> = OnceLock::new();
@@ -196,6 +210,31 @@ pub(crate) fn banned_groups(day: Date) -> Result<BTreeSet<&'static str>, Error> 
     Ok(open.flat_map(|one| &one.groups).map(String::as_str).collect())
 }
 
+/// Mọi loại hàng cấm khuyến mại, theo mã. Cả loại mà nhóm hàng đã nói được: cửa hàng chưa xếp nhóm cho danh mục của mình vẫn khai được.
+fn kinds() -> Result<impl Iterator<Item = (&'static str, &'static Span, &'static Basis)>, Error> {
+    let pack = pack()?;
+    let grouped = pack.banned.iter().map(|one| (one.code.as_str(), &one.span, &one.basis));
+    Ok(grouped.chain(pack.declared.iter().map(|one| (one.code.as_str(), &one.span, &one.basis))))
+}
+
+pub(crate) fn ban_codes() -> Result<Vec<&'static str>, Error> {
+    Ok(kinds()?.map(|(code, ..)| code).collect())
+}
+
+/// Các loại đang bị cấm vào ngày `day`, và căn cứ.
+pub(crate) fn bans(day: Date) -> Result<Vec<(&'static str, &'static Basis)>, Error> {
+    let day = text(day);
+    Ok(kinds()?
+        .filter(|(_, span, _)| span.has(&day))
+        .map(|(code, _, basis)| (code, basis))
+        .collect())
+}
+
+/// Căn cứ cấm loại `code` vào ngày `day`; `None`: ngày đó không cấm.
+pub(crate) fn ban(code: &str, day: Date) -> Result<Option<&'static Basis>, Error> {
+    Ok(bans(day)?.into_iter().find(|(one, _)| *one == code).map(|(_, basis)| basis))
+}
+
 /// Vì sao hàng thuộc các nhóm `groups` không được khuyến mại.
 pub(crate) fn ban_of(groups: &[String], day: Date) -> Result<Option<&'static Basis>, Error> {
     let day = text(day);
@@ -219,6 +258,20 @@ mod tests {
 
     fn day(text: &str) -> Date {
         Date::parse_from_str(text, "%Y-%m-%d").unwrap()
+    }
+
+    /// Bia từ 15 độ chỉ bị cấm từ ngày Luật 44/2019/QH14 có hiệu lực; mỗi loại một mã.
+    #[test]
+    fn loai_hang_cam_theo_ngay() {
+        let codes = |on: &str| -> Vec<&str> {
+            bans(day(on)).unwrap().into_iter().map(|(code, _)| code).collect()
+        };
+        assert!(!codes("2019-12-31").contains(&"strong_beer"));
+        assert!(codes("2020-01-01").contains(&"strong_beer"));
+        assert_eq!(codes("2006-01-01"), ["prohibited_goods", "not_allowed_on_market"]);
+        assert_eq!(ban("lottery", day("2018-07-14")).unwrap(), None);
+        let all = ban_codes().unwrap();
+        assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
     }
 
     #[test]

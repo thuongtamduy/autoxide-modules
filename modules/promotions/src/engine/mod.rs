@@ -39,6 +39,8 @@ pub(crate) struct Item {
     pub normal: i64,
     /// Giá mọi người đang trả cho cả dòng, khi người mua này có giá riêng của hạng hội viên: giá trị của món quà theo luật.
     pub market: Option<i64>,
+    /// Giá cửa hàng đã trả để có cả dòng, gồm thuế; `None`: chưa hỏi, hay không biết. Bí mật kinh doanh: không con số nào tính từ nó được ra khỏi phép tính.
+    pub cost: Option<i64>,
     /// Giá sỉ của một nhóm khách. Giá của hạng hội viên thì không: nó là quyền lợi, không thay cho khuyến mại.
     pub from_price_list: bool,
     pub tax: TaxTreatment,
@@ -184,6 +186,8 @@ pub(crate) struct Rule {
     pub legal_cap: Option<i32>,
     /// Trần giảm GIÁ của luật cho chương trình này. Khác `legal_cap` chỉ khi chương trình là quà: quà bị hạ xuống, không còn tặng hẳn, thì là giảm giá của món đó.
     pub cut_cap: Option<i32>,
+    /// Trần của luật cho quà khai theo giá vốn: so với giá vốn của những món biết giá vốn ([`Item::cost`]). `None`: chương trình không khai như vậy.
+    pub cost_cap: Option<i32>,
     /// `false`: vượt trần của luật thì chỉ ghi lại, không hạ xuống.
     pub enforce: bool,
     /// Người mua này không được dùng, hay đã hết lượt.
@@ -204,8 +208,8 @@ impl Rule {
         (!self.is_on_lines(), self.priority, self.id)
     }
 
-    /// Quà khai theo giá vốn: luật vẫn chặn ở 50% giá hàng phải mua, chỉ là cửa hàng tự lo vì module không biết giá vốn. Nên các dòng hàng của chương trình này không mang thêm quà nào
-    /// khác: cộng lại có quá hay không thì không ai nói được.
+    /// Quà khai theo giá vốn: luật vẫn chặn ở 50% giá hàng phải mua. Món nào biết giá vốn thì phép tính kiểm ([`Rule::cost_cap`]), món chưa biết thì cửa hàng tự lo. Các dòng hàng của
+    /// chương trình này không mang thêm quà nào khác: cộng lại có quá hay không thì không phải lúc nào cũng nói được, và phần còn chỗ sẽ làm lộ giá vốn.
     fn is_at_cost(&self) -> bool {
         self.enforce && self.says_at_cost()
     }

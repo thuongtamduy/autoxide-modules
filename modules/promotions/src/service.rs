@@ -9,10 +9,12 @@ use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Outbox;
 use autoxide_kernel::job::JobQueue;
+use autoxide_kernel::module::Later;
 use autoxide_kernel::time::{Date, Duration, TimeZone, Timestamp};
 use catalog::api::Catalog;
 use content::api::Content;
 use customers::api::Customers;
+use inventory::api::Inventory;
 use modules_common::{caller, scope};
 use orders::api::Orders;
 use uuid::Uuid;
@@ -31,6 +33,8 @@ pub(crate) struct PromotionService {
     pub(crate) content: Arc<dyn Content>,
     pub(crate) customers: Arc<dyn Customers>,
     pub(crate) orders: Arc<dyn Orders>,
+    /// Giá vốn của món tặng. `Later`: không có module đó, hay gói của khách không gồm nó, thì coi như không biết giá vốn.
+    pub(crate) inventory: Later<dyn Inventory>,
     pub(crate) outbox: Outbox,
     pub(crate) jobs: JobQueue,
     pub(crate) guesses: Guesses,

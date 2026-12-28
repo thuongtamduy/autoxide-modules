@@ -47,6 +47,13 @@
     {"code": "medicine", "groups": ["label-12", "medicine-otc", "medicine-prescription", "medicine-controlled", "medicine-restricted", "vaccine"], "from": "2018-07-15", "to": null, "source": "nd-81-2018", "article": "Điều 5 khoản 1", "names": {"vi": "Thuốc. Thuốc không kê đơn cũng chặn: Điều 5 đã bỏ nhưng nghị định xử phạt vẫn phạt", "en": "Medicines. Those without prescription too: Article 5 no longer bans them, but the decree on fines still does"}},
     {"code": "prohibited_goods", "groups": ["banned-narcotics", "banned-chemicals", "banned-wildlife", "banned-human-parts", "banned-firecrackers", "banned-national-treasures", "banned-n2o"], "from": "2006-01-01", "to": null, "source": "luat-thuong-mai", "article": "Điều 100 khoản 1, 2", "names": {"vi": "Hàng cấm kinh doanh", "en": "Goods that may not be traded"}}
   ],
+  "declared": [
+    {"code": "strong_beer", "from": "2020-01-01", "to": null, "source": "luat-thuong-mai", "article": "Điều 100 khoản 4 (sửa bởi Luật 44/2019/QH14)", "names": {"vi": "Bia từ 15 độ cồn trở lên", "en": "Beer of 15 degrees or more"}},
+    {"code": "lottery", "from": "2018-07-15", "to": null, "source": "nd-81-2018", "article": "Điều 5 khoản 1", "names": {"vi": "Vé xổ số", "en": "Lottery tickets"}},
+    {"code": "public_healthcare", "from": "2018-07-15", "to": null, "source": "nd-81-2018", "article": "Điều 5 khoản 1", "names": {"vi": "Dịch vụ khám bệnh, chữa bệnh của cơ sở y tế công lập", "en": "Medical services of public health establishments"}},
+    {"code": "public_education", "from": "2018-07-15", "to": null, "source": "nd-81-2018", "article": "Điều 5 khoản 1", "names": {"vi": "Dịch vụ giáo dục của cơ sở công lập, cơ sở giáo dục nghề nghiệp công lập", "en": "Teaching services of public schools and public vocational schools"}},
+    {"code": "not_allowed_on_market", "from": "2006-01-01", "to": null, "source": "luat-thuong-mai", "article": "Điều 100 khoản 1, 2", "names": {"vi": "Hàng hoá, dịch vụ cấm kinh doanh, hạn chế kinh doanh, chưa được phép lưu thông hay cung ứng", "en": "Goods and services that are banned, restricted, or not yet allowed on the market"}}
+  ],
   "duties": {
     "disclosure": {"source": "luat-thuong-mai", "article": "Điều 97", "names": {"vi": "Phải công khai tên, địa chỉ, số điện thoại của thương nhân và địa bàn khuyến mại", "en": "The name, address and phone number of the seller and the area of the promotion must be made public"}},
     "limits": {"source": "nd-81-2018", "article": "Điều 22 khoản 2", "names": {"vi": "Giới hạn lượt hay ngân sách chỉ dừng được chương trình sớm khi đã công bố: hãy cho hiện công khai hay ghi vào thể lệ", "en": "A limit on uses or money may end a promotion early only when it was announced: list the promotion or write it into the terms"}},

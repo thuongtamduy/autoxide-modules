@@ -296,9 +296,37 @@ fn free_goods(
         } else if market > most {
             over = less(currency, market, most)?;
         }
+    } else if let Some(cap) = rule.cost_cap {
+        // Khai theo giá vốn mà giá vốn thật cũng quá trần: lời khai không đúng, nên về cách thường, theo giá đang bán. Con số nói ra (phần còn được bớt, phần vượt) đều tính từ giá đang bán,
+        // không từ giá vốn: người đọc chỉ biết là quá hạn mức.
+        let most = at_most(currency, add(currency, weights.iter().copied())?, cap)?;
+        if declared_worth(basket, &reduced)? > most {
+            if rule.enforce {
+                for share in &mut shares {
+                    *share = part(currency, *share, (most, market), RoundingMode::Down)?;
+                }
+                (lowered, charged) = (true, most);
+            } else {
+                over = less(currency, market, most)?;
+            }
+        }
     }
     let gift = split(currency, charged, &weights)?;
     Ok((shares, Set { bought, reduced, gift: Some(gift), lowered, over }))
+}
+
+/// Giá trị của quà khai theo giá vốn: mỗi món lấy số nhỏ hơn giữa giá vốn và giá đang bán (Thông tư 39/2025 Điều 3 khoản 3 cho chọn). Món không biết giá vốn thì tính 0, vì cửa
+/// hàng đã tự khai: tổng này không bao giờ lớn hơn số thật, nên vượt trần thì chắc chắn là vượt.
+fn declared_worth(basket: &Basket, reduced: &Units) -> Result<i64, Error> {
+    let mut worth = 0;
+    for (at, units) in reduced {
+        let item = &basket.items[*at];
+        let Some(cost) = item.cost else { continue };
+        let own = cost.min(item.public_price());
+        let own = part(basket.currency, own, (*units, item.quantity), RoundingMode::HalfUp)?;
+        worth = add(basket.currency, [worth, own])?;
+    }
+    Ok(worth)
 }
 
 /// Món chỉ được giảm `percent`, vẫn thu tiền: là giảm GIÁ của chính món đó.

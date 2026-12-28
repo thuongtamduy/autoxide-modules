@@ -8,13 +8,18 @@ use autoxide_kernel::http::{Path, Routes, Schema, State, ValidJson, Validate, en
 use autoxide_kernel::response::{Data, Problem};
 use autoxide_kernel::routes;
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version::{IfMatch, Tagged};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::version_string;
+use super::views::BasisResponse;
+use crate::law;
 use crate::permissions::{PROMOTIONS_MANAGE, PROMOTIONS_READ};
-use crate::service::PromotionService;
+use crate::programs::Target;
+use crate::restricted::{self, Restricted};
+use crate::service::{PromotionService, day_of};
 use crate::settings::{Seller, SettingsInput, SettingsView};
 use crate::text::percent_text;
 
@@ -42,6 +47,37 @@ pub(crate) struct OwnPromotionSettings {
     /// Where promotions hold, such as the whole country or the stores of a city.
     #[schema(example = "Toàn quốc")]
     area: Option<String>,
+    /// Goods and services the law lets nobody promote, which their categories do not tell by themselves. They get no discount, are given to nobody, and earn no gift,
+    /// here and in every unit below; a bundle with one of them neither. At most 500. Omitted: what was declared stays; `[]` takes it all back.
+    #[schema(inline, max_items = 500)]
+    restricted_goods: Option<Vec<RestrictedGoods>>,
+}
+
+/// Goods or services the shop says belong to a kind nobody may promote.
+#[derive(Debug, Serialize, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RestrictedGoods {
+    /// Which kind: a `code` of `restricted_kinds`.
+    #[schema(example = "lottery")]
+    reason: String,
+    /// `product`, `variant`, `category` (with everything below it) or `brand`.
+    #[schema(example = "category")]
+    kind: String,
+    id: Uuid,
+}
+
+impl From<Restricted> for RestrictedGoods {
+    fn from(one: Restricted) -> Self {
+        RestrictedGoods { reason: one.reason, kind: one.target.kind, id: one.target.id }
+    }
+}
+
+/// A kind of goods or services the law lets nobody promote.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct RestrictedKind {
+    #[schema(example = "lottery")]
+    code: String,
+    basis: BasisResponse,
 }
 
 impl From<OwnPromotionSettings> for SettingsInput {
@@ -55,6 +91,13 @@ impl From<OwnPromotionSettings> for SettingsInput {
                 phone: input.seller_phone,
                 area: input.area,
             },
+            restricted: input.restricted_goods.map(|all| {
+                let one = |one: RestrictedGoods| Restricted {
+                    reason: one.reason,
+                    target: Target { kind: one.kind, id: one.id },
+                };
+                all.into_iter().map(one).collect()
+            }),
         }
     }
 }
@@ -68,6 +111,8 @@ pub(crate) struct EffectivePromotionSettings {
     seller_address: Option<String>,
     seller_phone: Option<String>,
     area: Option<String>,
+    /// What this unit and every unit above it declared, all together.
+    restricted_goods: Vec<RestrictedGoods>,
 }
 
 /// How a unit combines promotions, and who runs them.
@@ -78,13 +123,24 @@ pub(crate) struct PromotionSettingsResponse {
     own: OwnPromotionSettings,
     /// What holds here.
     effective: EffectivePromotionSettings,
+    /// The kinds `restricted_goods` may name today; empty on a server that does not follow Vietnamese law.
+    restricted_kinds: Vec<RestrictedKind>,
     /// Version of `own`: the `ETag` of the REST responses, without quotes.
     version: String,
 }
 
-impl From<SettingsView> for PromotionSettingsResponse {
-    fn from(view: SettingsView) -> Self {
+impl PromotionSettingsResponse {
+    pub(crate) fn of(service: &PromotionService, view: SettingsView) -> Result<Self, Error> {
         let version = version_string(view.version());
+        let listed = |all: Vec<Restricted>| all.into_iter().map(Into::into).collect();
+        let kinds = match service.config.law {
+            true => law::bans(day_of(Timestamp::now()))?,
+            false => Vec::new(),
+        };
+        let kinds = kinds.into_iter().map(|(code, basis)| {
+            Ok(RestrictedKind { code: code.to_owned(), basis: BasisResponse::of(basis)? })
+        });
+        let goods = view.own.as_ref().map_or(Ok(Vec::new()), |row| restricted::all_in([row]))?;
         let own = view.own.map(|row| OwnPromotionSettings {
             max_percent: row.max_percent.map(percent_text),
             max_codes: row.max_codes,
@@ -92,10 +148,14 @@ impl From<SettingsView> for PromotionSettingsResponse {
             seller_address: row.seller_address,
             seller_phone: row.seller_phone,
             area: row.area,
+            restricted_goods: Some(listed(goods)),
         });
-        PromotionSettingsResponse {
+        Ok(PromotionSettingsResponse {
             org_id: view.org_id,
-            own: own.unwrap_or_default(),
+            own: own.unwrap_or_else(|| OwnPromotionSettings {
+                restricted_goods: Some(Vec::new()),
+                ..OwnPromotionSettings::default()
+            }),
             effective: EffectivePromotionSettings {
                 max_percent: view.sharing.max_percent.map(percent_text),
                 max_codes: i64::try_from(view.sharing.max_codes).unwrap_or(i64::MAX),
@@ -103,9 +163,11 @@ impl From<SettingsView> for PromotionSettingsResponse {
                 seller_address: view.seller.address,
                 seller_phone: view.seller.phone,
                 area: view.seller.area,
+                restricted_goods: listed(view.restricted),
             },
+            restricted_kinds: kinds.collect::<Result<_, Error>>()?,
             version,
-        }
+        })
     }
 }
 
@@ -129,12 +191,13 @@ async fn get_promotion_settings(
 ) -> Result<Tagged<PromotionSettingsResponse>, Error> {
     principal.may_attempt(&PROMOTIONS_READ)?;
     let view = service.settings_of(&tenant, &principal, org).await?;
-    Ok(Tagged { version: view.version(), data: view.into() })
+    let version = view.version();
+    Ok(Tagged { version, data: PromotionSettingsResponse::of(&service, view)? })
 }
 
 /// Set how a unit combines promotions.
 ///
-/// Requires `promotions.manage` at the unit and the `If-Match` header. Replaces everything the unit set; what is omitted follows the unit above. Counts for new orders. An
+/// Requires `promotions.manage` at the unit and the `If-Match` header. Replaces everything the unit set; what is omitted follows the unit above, except `restricted_goods`, which then stays as it is. Counts for new orders. An
 /// AI agent's call waits for a person's approval.
 #[endpoint(
     put,
@@ -160,5 +223,6 @@ async fn set_promotion_settings(
     principal.may_attempt(&PROMOTIONS_MANAGE)?;
     let expected = if_match.required()?;
     let view = service.save_settings(&tenant, &principal, org, input.into(), expected).await?;
-    Ok(Tagged { version: view.version(), data: view.into() })
+    let version = view.version();
+    Ok(Tagged { version, data: PromotionSettingsResponse::of(&service, view)? })
 }

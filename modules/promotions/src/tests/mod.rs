@@ -11,6 +11,7 @@ mod buyers;
 mod buying;
 mod claims;
 mod codes;
+mod costs;
 mod crumbs;
 mod doors;
 mod engine;
@@ -42,6 +43,7 @@ mod programs;
 mod races;
 mod recount;
 mod relocation;
+mod restricted;
 mod rights;
 mod sets;
 mod settling;
@@ -88,7 +90,7 @@ const ALL: [&str; 6] = [
     "promotions.manage",
 ];
 /// Quyền ở module khác để dựng hàng, kho, khách, đơn.
-const SHOP: [&str; 24] = [
+const SHOP: [&str; 25] = [
     "catalog.manage",
     "catalog.read",
     "catalog.write",
@@ -97,6 +99,7 @@ const SHOP: [&str; 24] = [
     "inventory.read",
     "inventory.write",
     "inventory.manage",
+    "inventory.costs.manage",
     "customers.read",
     "customers.write",
     "customers.groups.manage",
@@ -198,8 +201,13 @@ async fn store(test: &TestDatabase) -> Store {
 
 /// Dựng kho, cách giao, cài đặt trên một app đã có `boss`.
 async fn stock_up(app: TestApp) -> Store {
-    app.clock().set(at(OPENING));
     let root = root(&app).as_uuid();
+    stock_up_at(app, root).await
+}
+
+/// Như trên, `root` là nút gốc của khách mà `boss` đang ở.
+async fn stock_up_at(app: TestApp, root: Uuid) -> Store {
+    app.clock().set(at(OPENING));
     let body = json!({"code": "K1", "name": "Kho 1", "org_id": root});
     let house = id(&ok(&app, "boss", "POST", "/inventory/warehouses", Some(body)).await);
     let method = |name: &str, fee: i64, pickup: bool| {

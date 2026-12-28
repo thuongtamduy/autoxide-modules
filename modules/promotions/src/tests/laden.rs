@@ -23,6 +23,7 @@ fn item(n: u128, quantity: i64, unit: i64, normal: i64) -> Item {
         amount: unit * quantity,
         normal: normal * quantity,
         market: None,
+        cost: None,
         from_price_list: false,
         tax: TaxTreatment::NotSubject,
         tags: set(&[n, 500 + n]),
@@ -55,6 +56,7 @@ fn rule(n: u128, benefit: Benefit) -> Rule {
         budget_left: None,
         legal_cap: Some(5_000),
         cut_cap: Some(5_000),
+        cost_cap: None,
         enforce: true,
         closed: None,
     }

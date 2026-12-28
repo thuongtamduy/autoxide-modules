@@ -326,7 +326,7 @@ pub(super) fn reports(service: &Arc<PromotionService>) -> Vec<Tool> {
                     let service = service.clone();
                     async move {
                         let view = service.settings_of(&tenant, &principal, input.org_id).await?;
-                        Ok::<PromotionSettingsResponse, Error>(view.into())
+                        PromotionSettingsResponse::of(&service, view)
                     }
                 }
             },
@@ -343,7 +343,7 @@ pub(super) fn reports(service: &Arc<PromotionService>) -> Vec<Tool> {
                         let expected = expected(&input.version)?;
                         let (org, own) = (input.org_id, input.own.into());
                         let view = service.save_settings(&tenant, &principal, org, own, expected).await?;
-                        Ok::<PromotionSettingsResponse, Error>(view.into())
+                        PromotionSettingsResponse::of(&service, view)
                     }
                 }
             },

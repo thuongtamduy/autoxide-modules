@@ -24,6 +24,7 @@ fn cut(
             amount: *amount,
             normal: *normal,
             market: None,
+            cost: None,
             from_price_list: false,
             tax: TaxTreatment::NotSubject,
             tags: BTreeSet::from([id]),
@@ -52,6 +53,7 @@ fn cut(
         budget_left: None,
         legal_cap: Some(5000),
         cut_cap: Some(5000),
+        cost_cap: None,
         enforce,
         closed: None,
     };

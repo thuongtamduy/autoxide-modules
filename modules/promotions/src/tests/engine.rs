@@ -24,6 +24,7 @@ fn item(number: u128, count: i64, amount: i64) -> Item {
         amount,
         normal: amount,
         market: None,
+        cost: None,
         from_price_list: false,
         tax: TaxTreatment::NotSubject,
         tags: BTreeSet::from([key(number), key(100 + number)]),
@@ -59,6 +60,7 @@ fn rule(number: u128, benefit: Benefit) -> Rule {
         budget_left: None,
         legal_cap: None,
         cut_cap: None,
+        cost_cap: None,
         enforce: true,
         closed: None,
     }
@@ -634,6 +636,7 @@ fn random_rule(dice: &mut Dice, number: u128) -> Rule {
         // Thường 50%; đợt khuyến mại tập trung 100%; thực phẩm tươi sống thì không có trần.
         legal_cap: cap,
         cut_cap: cap,
+        cost_cap: None,
         enforce: !dice.one_in(5),
         ..rule(number, benefit)
     }
