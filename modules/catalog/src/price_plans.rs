@@ -9,6 +9,7 @@
 //! Giá đặt riêng không thuộc khối sản phẩm: cửa hàng đổi giá của mình không đổi phiên bản của sản phẩm chung.
 
 mod changes;
+mod checks;
 pub(crate) mod compare_at;
 mod dto;
 pub(crate) mod entity;
@@ -19,6 +20,7 @@ pub(crate) mod ledger;
 mod lists;
 pub(crate) mod priority;
 pub(crate) mod resolve;
+mod settle;
 mod tools;
 
 #[cfg(test)]
