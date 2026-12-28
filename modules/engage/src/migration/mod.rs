@@ -8,6 +8,7 @@ mod m0005_core_contracts;
 mod m0006_relocation;
 mod m0007_shared_keys;
 mod m0008_find_and_figures;
+mod m0009_arrivals;
 
 use autoxide_kernel::migration::Migration;
 
@@ -21,5 +22,6 @@ pub(crate) fn all() -> Vec<Box<dyn Migration>> {
         Box::new(m0006_relocation::Migration),
         Box::new(m0007_shared_keys::Migration),
         Box::new(m0008_find_and_figures::Migration),
+        Box::new(m0009_arrivals::Migration),
     ]
 }

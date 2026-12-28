@@ -18,37 +18,45 @@ use crate::newsletter::entity::{
     Blocked, Campaign, Consent, Delivery, List, Subscriber, Subscription,
 };
 
-const BOB: &str = "bob@example.com";
-const EVE: &str = "eve@example.com";
-const HAN: &str = "han@example.com";
-const SHARED: &str = "api.example.com";
+pub(super) const BOB: &str = "bob@example.com";
+pub(super) const EVE: &str = "eve@example.com";
+pub(super) const HAN: &str = "han@example.com";
+pub(super) const SHARED: &str = "api.example.com";
 
-fn boss() -> Principal {
+pub(super) fn boss() -> Principal {
     let own = [super::comments::ALL.as_slice(), &super::newsletter::ALL, &super::forms::ALL];
     let names = own.concat().into_iter().map(str::to_owned);
     Principal::new(Uuid::from_u128(BOSS), names)
 }
 
-fn reader(user: u128) -> Principal {
+pub(super) fn reader(user: u128) -> Principal {
     Principal::new(Uuid::from_u128(user), Vec::<String>::new())
 }
 
 /// Khách `acme`: gốc → Bắc, Nam. Khách `other` ở database riêng. `boss` / `other` quản trị, `lan` / `minh` là người đọc của `acme`,
 /// `lan-other` là chính tài khoản của `lan` ở khách kia (như sau một lần tách).
-struct World {
-    app: TestApp,
-    mailer: Arc<FakeMailer>,
-    root: OrgId,
-    north: Uuid,
-    south: Uuid,
+pub(super) struct World {
+    pub(super) app: TestApp,
+    pub(super) mailer: Arc<FakeMailer>,
+    pub(super) root: OrgId,
+    pub(super) north: Uuid,
+    pub(super) south: Uuid,
     /// Nút dưới Bắc.
     shop: Uuid,
 }
 
 impl World {
-    async fn new(test: &TestDatabase) -> World {
+    pub(super) async fn new(test: &TestDatabase) -> World {
+        World::with(test, |builder| builder).await
+    }
+
+    /// Như [`Self::new`]; `more` thêm thứ mà bài test cần vào app.
+    pub(super) async fn with<'t>(
+        test: &'t TestDatabase,
+        more: impl FnOnce(TestAppBuilder<'t>) -> TestAppBuilder<'t>,
+    ) -> World {
         let mailer = Arc::new(FakeMailer::new());
-        let app = with_mail(test, mailer.clone())
+        let app = more(with_mail(test, mailer.clone()))
             .setting("AUTOXIDE_HTTP_CLIENT_IP_HEADER", "X-Forwarded-For")
             .setting("AUTOXIDE_HTTP_TRUSTED_PROXY_COUNT", "1")
             .user("ops", 9, &["kernel.tenants.read", "kernel.tenants.manage"])
@@ -92,7 +100,7 @@ impl World {
     }
 
     /// Mọi cài đặt bản tin cần có của khách `who`; cài đặt không đi theo khi tách / gộp.
-    async fn sender(&self, who: &str) {
+    pub(super) async fn sender(&self, who: &str) {
         for (name, value) in [
             ("engage.link.newsletter_confirm", "https://api.example.com/ok?token={token}"),
             ("engage.link.newsletter_preferences", "https://api.example.com/me?token={token}"),
@@ -105,11 +113,11 @@ impl World {
         }
     }
 
-    async fn tenant(&self, slug: &str) -> TenantContext {
+    pub(super) async fn tenant(&self, slug: &str) -> TenantContext {
         self.app.tenant(slug).await.unwrap()
     }
 
-    async fn split(&self) -> TenantContext {
+    pub(super) async fn split(&self) -> TenantContext {
         let north = OrgId::from_uuid(self.north);
         let moved = self.app.split_tenant("acme", north, "acme-north", "spare").await.unwrap();
         self.app.users().set("north", boss().in_tenant(moved.id()));
@@ -117,21 +125,21 @@ impl World {
         moved
     }
 
-    async fn work(&self) {
+    pub(super) async fn work(&self) {
         while self.app.run_jobs().await.unwrap() > 0 {}
     }
 
-    async fn post(&self, who: &str, uri: &str, body: Value) -> Value {
+    pub(super) async fn post(&self, who: &str, uri: &str, body: Value) -> Value {
         ok(&self.app, "POST", uri.strip_prefix("/api/v1").unwrap(), who, Some(body)).await
     }
 
-    async fn list(&self, who: &str, org: Option<Uuid>, key: &str) -> Uuid {
+    pub(super) async fn list(&self, who: &str, org: Option<Uuid>, key: &str) -> Uuid {
         let body = json!({"key": key, "name": key, "locale": "vi", "public": true, "consent_text": "Đồng ý.", "org_id": org});
         self.post(who, &format!("{API}/lists"), body).await["id"].as_str().unwrap().parse().unwrap()
     }
 
     /// Đăng ký `email` vào `key` ở khách của `who`; trả token trong thư xác nhận.
-    async fn ask(&self, who: &str, email: &str, key: &str) -> String {
+    pub(super) async fn ask(&self, who: &str, email: &str, key: &str) -> String {
         self.mailer.clear();
         let lists = json!([{"key": key, "consent": true, "consent_version": 1}]);
         self.post(who, &format!("{PUBLIC}/subscribe"), json!({"email": email, "lists": lists}))
@@ -140,24 +148,24 @@ impl World {
         token_in(&self.mailer.last().unwrap())
     }
 
-    async fn join(&self, who: &str, email: &str, key: &str) {
+    pub(super) async fn join(&self, who: &str, email: &str, key: &str) {
         let token = self.ask(who, email, key).await;
         assert_eq!(self.open(SHARED, "confirm", &token).await, StatusCode::OK);
     }
 
     /// Mở link `what` trong thư ở địa chỉ `host`, không đăng nhập.
-    async fn open(&self, host: &str, what: &str, token: &str) -> StatusCode {
+    pub(super) async fn open(&self, host: &str, what: &str, token: &str) -> StatusCode {
         self.request(what, token).host(host).send().await.unwrap().status_code()
     }
 
     /// Như [`Self::open`], do trình duyệt đang ở trang web `https://<site>` gọi tới địa chỉ chung của API.
-    async fn open_on(&self, site: &str, what: &str, token: &str) -> StatusCode {
+    pub(super) async fn open_on(&self, site: &str, what: &str, token: &str) -> StatusCode {
         let request = self.request(what, token).host(SHARED);
         let origin = format!("https://{site}");
         request.header("origin", &origin).send().await.unwrap().status_code()
     }
 
-    fn request(&self, what: &str, token: &str) -> autoxide_testkit::TestRequest<'_> {
+    pub(super) fn request(&self, what: &str, token: &str) -> autoxide_testkit::TestRequest<'_> {
         match what {
             "confirm" => self.app.post(&format!("{PUBLIC}/confirm")).json(json!({"token": token})),
             "preferences" => self.app.get(&format!("{PUBLIC}/preferences?token={token}")),
@@ -166,7 +174,7 @@ impl World {
     }
 
     /// Gửi một đợt tới `list`; trả token huỷ một chạm trong thư tới `email`.
-    async fn campaign(&self, who: &str, list: Uuid, email: &str) -> String {
+    pub(super) async fn campaign(&self, who: &str, list: Uuid, email: &str) -> String {
         self.mailer.clear();
         let draft = self.draft(who, list).await;
         self.post(who, &format!("{API}/campaigns/{draft}/send"), json!({})).await;
@@ -176,13 +184,13 @@ impl World {
         link.split_once("token=").unwrap().1.trim_end_matches('>').to_owned()
     }
 
-    async fn draft(&self, who: &str, list: Uuid) -> String {
+    pub(super) async fn draft(&self, who: &str, list: Uuid) -> String {
         let body = json!({"list_id": list, "subject": "Tin", "body_text": "Hàng mới."});
         id(&self.post(who, &format!("{API}/campaigns"), body).await)
     }
 
     /// Nhập `emails` vào `list`; trả (thêm, đang nhận sẵn, bị từ chối).
-    async fn import(&self, who: &str, list: Uuid, emails: &[&str]) -> (i64, i64, i64) {
+    pub(super) async fn import(&self, who: &str, list: Uuid, emails: &[&str]) -> (i64, i64, i64) {
         let people: Vec<Value> = emails.iter().map(|email| json!({"email": email})).collect();
         let body = json!({"consent_source": "Phiếu giấy", "consent_text": "Đồng ý.", "consented_at": "2026-12-01T00:00:00Z", "subscribers": people});
         let done = self.post(who, &format!("{API}/lists/{list}/import"), body).await;
@@ -190,7 +198,7 @@ impl World {
         (number("added"), number("already_subscribed"), number("refused"))
     }
 
-    async fn status(&self, slug: &str, email: &str, list: Uuid) -> Option<String> {
+    pub(super) async fn status(&self, slug: &str, email: &str, list: Uuid) -> Option<String> {
         let tenant = self.tenant(slug).await;
         let person =
             rows::<Subscriber>(&tenant).await.into_iter().find(|row| row.email == email)?;
@@ -199,18 +207,18 @@ impl World {
         all.pop().map(|row| row.status)
     }
 
-    async fn refuse_all(&self, who: &str, email: &str) {
+    pub(super) async fn refuse_all(&self, who: &str, email: &str) {
         let body = json!({"email": email, "channel": "phone"});
         self.post(who, &format!("{API}/refusals"), body).await;
     }
 
-    async fn erase(&self, who: &str, email: &str) {
+    pub(super) async fn erase(&self, who: &str, email: &str) {
         self.post(who, &format!("{API}/data/erase"), json!({"email": email})).await;
     }
 }
 
 /// Mọi dòng của khách `tenant`, theo ID.
-async fn rows<R>(tenant: &TenantContext) -> Vec<R>
+pub(super) async fn rows<R>(tenant: &TenantContext) -> Vec<R>
 where
     R: HasId + Record,
     R::Scope: AcceptedBy<InTenant>,

@@ -35,9 +35,11 @@ pub(crate) fn routes(service: Arc<NewsletterService>) -> Routes {
     let duties =
         routes![record_refusal, block_address, delete_subscriber, erase_address, export_address]
             .allowed_while_read_only();
+    // Chỉ đọc, là `POST` để email không nằm trong địa chỉ.
+    let searches = routes![search_subscribers, search_blocked].allowed_while_read_only();
     let others =
         routes![import_subscribers, list_subscribers, list_blocked, unblock_address, list_consents];
-    duties.merge(others).with_state(service)
+    duties.merge(searches).merge(others).with_state(service)
 }
 
 // ---- người đăng ký -----------------------------------------------------------------------------------------------
@@ -131,12 +133,10 @@ async fn import_subscribers(
     Ok(Data { data: outcome.into() })
 }
 
-/// Filters of the subscriber list.
+/// Filters of the subscriber list. To find people by address, use `POST /newsletter/subscribers/search`.
 #[derive(Debug, Deserialize, Params)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SubscriberQuery {
-    /// Part of the address.
-    email: Option<String>,
     /// Only people with a subscription to this list.
     list_id: Option<Uuid>,
     /// Only people with a subscription in this state: `pending`, `subscribed` or `unsubscribed`.
@@ -212,8 +212,50 @@ async fn list_subscribers(
 ) -> Result<NoStore<Page<SubscriberResponse>>, Error> {
     principal.may_attempt(&NEWSLETTER_READ)?;
     let page = PageRequest::try_from(PageQuery::new(query.limit, query.cursor, query.order))?;
+    let filter = SubscriberFilter { email: None, list_id: query.list_id, status: query.status };
+    let found = service.list_subscribers(&tenant, &principal, filter, &page).await?;
+    Ok(NoStore(found.map(SubscriberResponse::from)))
+}
+
+/// Which subscribers to find.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SubscriberSearchRequest {
+    /// Part of the address.
+    #[schema(example = "ada@example.com")]
+    pub email: String,
+    /// Only people with a subscription to this list.
+    pub list_id: Option<Uuid>,
+    /// Only people with a subscription in this state: `pending`, `subscribed` or `unsubscribed`.
+    pub status: Option<String>,
+}
+
+/// Find subscribers by address.
+///
+/// Requires `engage.newsletter.read` (personal data). Same answer as `GET /newsletter/subscribers`; the address is sent
+/// in the body because URLs are written to access logs.
+#[endpoint(
+    post,
+    path = "/newsletter/subscribers/search",
+    permission = "engage.newsletter.read",
+    params(PageQuery),
+    request_body = SubscriberSearchRequest,
+    responses(
+        (status = 200, description = "One page of subscribers.", body = Page<SubscriberResponse>),
+        (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn search_subscribers(
+    State(service): State<Arc<NewsletterService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Query(page): Query<PageQuery>,
+    ValidJson(input): ValidJson<SubscriberSearchRequest>,
+) -> Result<NoStore<Page<SubscriberResponse>>, Error> {
+    principal.may_attempt(&NEWSLETTER_READ)?;
+    let page = PageRequest::try_from(page)?;
     let filter =
-        SubscriberFilter { email: query.email, list_id: query.list_id, status: query.status };
+        SubscriberFilter { email: Some(input.email), list_id: input.list_id, status: input.status };
     let found = service.list_subscribers(&tenant, &principal, filter, &page).await?;
     Ok(NoStore(found.map(SubscriberResponse::from)))
 }
@@ -341,17 +383,6 @@ async fn record_refusal(
 
 // ---- danh sách không gửi -----------------------------------------------------------------------------------------
 
-/// Filters of the do-not-send list.
-#[derive(Debug, Deserialize, Params)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct BlockedQuery {
-    /// The whole address.
-    email: Option<String>,
-    limit: Option<String>,
-    cursor: Option<String>,
-    order: Option<String>,
-}
-
 /// An address that receives no newsletter, whatever its subscriptions.
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub(crate) struct BlockedResponse {
@@ -394,12 +425,12 @@ pub(crate) struct BlockRequest {
 
 /// List the addresses that receive no newsletter.
 ///
-/// Requires `engage.newsletter.read` (personal data).
+/// Requires `engage.newsletter.read` (personal data). To look up one address, use `POST /newsletter/blocked/search`.
 #[endpoint(
     get,
     path = "/newsletter/blocked",
     permission = "engage.newsletter.read",
-    params(BlockedQuery),
+    params(PageQuery),
     responses(
         (status = 200, description = "One page of addresses.", body = Page<BlockedResponse>),
         (status = 422, description = "A parameter is invalid; see `errors`.", body = Problem),
@@ -409,11 +440,48 @@ async fn list_blocked(
     State(service): State<Arc<NewsletterService>>,
     tenant: TenantContext,
     principal: Principal,
-    Query(query): Query<BlockedQuery>,
+    Query(page): Query<PageQuery>,
 ) -> Result<NoStore<Page<BlockedResponse>>, Error> {
     principal.may_attempt(&NEWSLETTER_READ)?;
-    let page = PageRequest::try_from(PageQuery::new(query.limit, query.cursor, query.order))?;
-    let found = service.list_blocked(&tenant, &principal, query.email, &page).await?;
+    let page = PageRequest::try_from(page)?;
+    let found = service.list_blocked(&tenant, &principal, None, &page).await?;
+    Ok(NoStore(found.map(BlockedResponse::from)))
+}
+
+/// The address to look up in the do-not-send list.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BlockedSearchRequest {
+    /// The whole address.
+    #[schema(example = "ada@example.com")]
+    pub email: String,
+}
+
+/// Look up an address in the do-not-send list.
+///
+/// Requires `engage.newsletter.read` (personal data). Also finds entries that no longer show their address. The address
+/// is sent in the body because URLs are written to access logs.
+#[endpoint(
+    post,
+    path = "/newsletter/blocked/search",
+    permission = "engage.newsletter.read",
+    params(PageQuery),
+    request_body = BlockedSearchRequest,
+    responses(
+        (status = 200, description = "One page of entries, one per unit and reason.", body = Page<BlockedResponse>),
+        (status = 422, description = "The address or a paging parameter is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn search_blocked(
+    State(service): State<Arc<NewsletterService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Query(page): Query<PageQuery>,
+    ValidJson(input): ValidJson<BlockedSearchRequest>,
+) -> Result<NoStore<Page<BlockedResponse>>, Error> {
+    principal.may_attempt(&NEWSLETTER_READ)?;
+    let page = PageRequest::try_from(page)?;
+    let found = service.list_blocked(&tenant, &principal, Some(input.email), &page).await?;
     Ok(NoStore(found.map(BlockedResponse::from)))
 }
 

@@ -2,7 +2,7 @@
 
 use std::time::Duration as StdDuration;
 
-use autoxide_kernel::db::{AllTenantsTx, Queries as _, max};
+use autoxide_kernel::db::{AllTenantsTx, Cond, Queries as _, max};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::job::{JobContext, JobHandler, Schedule};
 use autoxide_kernel::tenancy::CrossTenant;
@@ -10,8 +10,10 @@ use autoxide_kernel::time::{Duration, Timestamp};
 use uuid::Uuid;
 
 use super::entity::{
-    Consent, Delivery, PENDING, Request, SUBSCRIBED, Subscriber, Subscription, UNSUBSCRIBED,
+    Blocked, Consent, Delivery, PENDING, Request, SUBSCRIBED, Subscriber, Subscription,
+    UNSUBSCRIBED,
 };
+use super::homes::copied;
 use super::settings::{PROOF_KEPT, REQUEST_KEPT, UNCONFIRMED_KEPT};
 
 pub(crate) const CLEANUP: &str = "engage.cleanup_newsletter";
@@ -19,7 +21,7 @@ pub(crate) const CLEANUP: &str = "engage.cleanup_newsletter";
 /// Lý do job rời bộ lọc khách: kernel chỉ nhận lý do khai trong manifest.
 pub(crate) const SWEEP: CrossTenant = CrossTenant::new(
     "engage.cleanup_newsletter",
-    "Delete newsletter data past its retention period, of every tenant.",
+    "Delete newsletter data past its retention period, and addresses copied with a do-not-send entry, of every tenant.",
 );
 
 pub(crate) fn schedule() -> Schedule {
@@ -60,6 +62,22 @@ impl JobHandler for Cleanup {
             .delete::<Subscriber>()
             .filter(Subscriber::UPDATED_AT.lt(before(Duration::from_days(1))?))
             .filter(!Subscriber::ID.exists_in(in_use, Subscription::SUBSCRIBER_ID))
+            .exec()
+            .await?;
+        transaction.commit().await?;
+
+        // Bản chép của một dòng không gửi chỉ giữ HMAC. Bình thường `homes.rs` bỏ email ngay sau khi tách; gói của khách mới chưa có module này thì event đó
+        // không tới, và ở đây là chỗ duy nhất còn chạy.
+        let transaction = everyone.begin_write().await?;
+        transaction
+            .update::<Blocked>()
+            .set(Blocked::EMAIL, None)
+            .set(Blocked::NOTE, None)
+            .set(Blocked::CREATED_BY, None)
+            .filter(copied())
+            .filter(
+                Cond::any().with(Blocked::EMAIL.is_not_null()).with(Blocked::NOTE.is_not_null()),
+            )
             .exec()
             .await?;
         transaction.commit().await?;

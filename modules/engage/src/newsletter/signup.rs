@@ -31,6 +31,7 @@ use super::entity::{Blocked, List, PENDING, Request, SUBSCRIBED, Subscriber, Sub
 use super::events;
 use super::homes::FOREIGN_NOTICE;
 use super::leave::REFUSED_ALL;
+use super::purpose::NoticeRead;
 use super::rules::{
     NAME_MAX, SOURCE_MAX, confirm_page_missing, disabled, finish, link_invalid, locale,
     optional_line,
@@ -83,7 +84,7 @@ pub(crate) struct Accepted {
     pub name: Option<String>,
     pub locale: String,
     pub source: Option<String>,
-    pub notice_version: Option<i32>,
+    pub notice: Option<NoticeRead>,
 }
 
 /// Danh sách trong dòng chờ, kèm đúng chữ người xem đã đồng ý.
@@ -92,9 +93,12 @@ struct Agreed {
     list_id: Uuid,
     consent_version: i32,
     consent_text: String,
-    /// Dòng chờ ghi trước bản này không có trường này.
+    /// Phiên bản thông báo, như bản trước ghi vào dòng chờ: còn nó mà không có `notice` là đọc một thông báo không rõ của mục đích nào.
     #[serde(default)]
     notice_version: Option<i32>,
+    /// Kèm khách có thông báo đó: dòng chờ có thể sang khách khác trước khi job chạy.
+    #[serde(default)]
+    notice: Option<NoticeRead>,
 }
 
 /// Xử lý dòng chờ `request_id`. Chỉ mang ID: hàng đợi job không giữ email.
@@ -123,7 +127,7 @@ impl NewsletterService {
         let source = optional_line(input.source.as_deref(), "source", SOURCE_MAX, &mut problems);
         let wanted = input.locale.as_deref().map(|raw| locale(raw, "locale", &mut problems));
         let lists = self.agreed_lists(tenant, &input.lists, &mut problems).await?;
-        let notice_version = self.read_notice(tenant, input.notice_version, &mut problems).await?;
+        let notice = self.read_notice(tenant, input.notice_version, &mut problems).await?;
         finish(problems)?;
         let (Some(email), Some(first)) = (email, lists.first()) else {
             return Err(Error::internal("a valid sign-up has an address and a list"));
@@ -146,7 +150,8 @@ impl NewsletterService {
             Verdict::Accept | Verdict::Quarantine { .. } => {}
         }
         let locale = wanted.unwrap_or_else(|| first.locale.clone());
-        let accepted = Accepted { email, name, locale, source, notice_version };
+        let notice_version = notice.as_ref().map(|notice| notice.version);
+        let accepted = Accepted { email, name, locale, source, notice };
         // Lần gửi này là gì, để phân biệt bấm hai lần với một lần gửi khác dùng lại token. Băm có khoá: bảng token không giữ email.
         let person = AddressKeys::load(&self.secret, tenant).await?.hash(&accepted.email)?.current;
         let chosen: Vec<String> = lists.iter().map(|list| list.id.to_string()).collect();
@@ -247,7 +252,8 @@ impl NewsletterService {
                 list_id: list.id,
                 consent_version: list.consent_version,
                 consent_text: list.consent_text.clone(),
-                notice_version: input.notice_version,
+                notice_version: input.notice.as_ref().map(|notice| notice.version),
+                notice: input.notice.clone(),
             })
             .collect();
         let id = Uuid::now_v7();
@@ -496,6 +502,8 @@ impl NewsletterService {
                 transaction
                     .update::<Subscription>()
                     .set(Subscription::NOTICE_VERSION, None)
+                    .set(Subscription::NOTICE_TENANT_ID, None)
+                    .set(Subscription::NOTICE_PURPOSE, None)
                     .filter(Subscription::ID.eq(row.id))
                     .exec()
                     .await?;
@@ -651,6 +659,8 @@ async fn ask(
         .one()
         .await?;
     let request = question.request;
+    let notice_tenant_id = agreed.notice.as_ref().map(|notice| notice.tenant_id);
+    let notice_purpose = agreed.notice.as_ref().map(|notice| notice.purpose.clone());
     match existing {
         Some(row) => {
             // Đang nhận nhờ đồng ý qua một mục đích mà khách nay không nối: hỏi lại, vì lúc gửi họ bị bỏ qua (`sending.rs`). Giữ dấu đó
@@ -668,6 +678,8 @@ async fn ask(
                 .set(Subscription::CONSENT_TEXT, Some(agreed.consent_text.clone()))
                 .set(Subscription::CONSENT_VERSION, Some(agreed.consent_version))
                 .set(Subscription::NOTICE_VERSION, notice_version)
+                .set(Subscription::NOTICE_TENANT_ID, notice_tenant_id)
+                .set(Subscription::NOTICE_PURPOSE, notice_purpose)
                 .set(Subscription::SOURCE, request.source.clone())
                 .set(Subscription::REQUESTED_AT, Some(request.requested_at))
                 .set(Subscription::UPDATED_AT, now)
@@ -688,6 +700,8 @@ async fn ask(
                 consent_text: Some(agreed.consent_text.clone()),
                 consent_version: Some(agreed.consent_version),
                 notice_version: agreed.notice_version,
+                notice_tenant_id,
+                notice_purpose,
                 source: request.source.clone(),
                 requested_at: Some(request.requested_at),
                 confirmed_at: None,

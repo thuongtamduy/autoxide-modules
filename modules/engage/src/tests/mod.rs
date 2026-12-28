@@ -7,6 +7,7 @@
 mod base;
 mod comments;
 mod comments_events;
+mod comments_forgotten;
 mod comments_moderation;
 mod comments_orgs;
 mod comments_privacy;
@@ -33,8 +34,11 @@ mod newsletter_units;
 mod notices;
 mod plan;
 mod relocation;
+mod relocation_comments;
+mod relocation_newsletter;
 mod subjects;
 mod upgrade;
+mod upgrade_arrivals;
 
 use std::sync::Arc;
 
