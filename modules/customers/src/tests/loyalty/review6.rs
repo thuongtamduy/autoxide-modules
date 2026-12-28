@@ -6,7 +6,6 @@ use super::merging::merge;
 use super::moving::world;
 use super::review5::{MAIL, detaches, erases, exported, next, promised};
 use super::*;
-use crate::api::Customers;
 use crate::contacts::release;
 use crate::loyalty::balances::received;
 
@@ -240,7 +239,8 @@ async fn gop_hai_ngay_sinh() {
             let seen = club.seen(ada).await["adult"].clone();
             assert_eq!(seen, adult, "{kept} {gone} {take}");
             // `promotions` hỏi: hàng nào không được khuyến mại cho người này.
-            let known = crate::reader::Reader.customers(&club.here, &[ada]).await.unwrap();
+            let known = club.app.api::<dyn crate::api::Customers>().unwrap();
+            let known = known.customers(&club.here, &[ada]).await.unwrap();
             let beer: &[&str] = if adult { &[] } else { &["beer"] };
             assert_eq!(known[&ada].no_promotion_groups, beer);
         })

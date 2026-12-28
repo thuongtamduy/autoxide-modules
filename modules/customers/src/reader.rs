@@ -16,9 +16,12 @@ use crate::law::today;
 use crate::loyalty::entity::Member;
 use crate::loyalty::joining::known_minor;
 use crate::loyalty::law;
+use crate::loyalty::orders::Plan;
 use crate::loyalty::program::rules_on;
 
-pub(crate) struct Reader;
+pub(crate) struct Reader {
+    pub plan: Plan,
+}
 
 #[autoxide_kernel::async_trait]
 impl Customers for Reader {
@@ -37,7 +40,7 @@ impl Customers for Reader {
             gone.into_iter().map(|row| (row.id, row.customer_id)).collect();
         let kept = |id: &Uuid| now.get(id).copied().unwrap_or(*id);
         let rows = read.find::<Customer>().filter(Customer::ID.is_in(ids.iter().map(kept)));
-        let known = with_groups(tenant, rows.all().await?).await?;
+        let known = self.with_groups(tenant, rows.all().await?).await?;
         let found = ids.iter().filter_map(|id| Some((*id, known.get(&kept(id))?.clone())));
         Ok(found.collect())
     }
@@ -50,7 +53,7 @@ impl Customers for Reader {
         let read = tenant.db().read_latest();
         let own = read.find::<Customer>().filter(Customer::USER_ID.eq(Some(user_id)));
         let own = own.one().await?.into_iter().collect();
-        Ok(with_groups(tenant, own).await?.into_values().next())
+        Ok(self.with_groups(tenant, own).await?.into_values().next())
     }
 
     async fn address(
@@ -82,74 +85,79 @@ impl Customers for Reader {
     }
 }
 
-async fn with_groups(
-    tenant: &TenantContext,
-    rows: Vec<Customer>,
-) -> Result<HashMap<Uuid, api::Customer>, Error> {
-    let read = tenant.db().read_latest();
-    let groups = rows.iter().filter_map(|row| row.group_id);
-    let groups = read.find::<Group>().filter(Group::ID.is_in(groups)).all().await?;
-    let groups: HashMap<Uuid, CustomerGroup> = groups
-        .into_iter()
-        .map(|group| {
-            let price_list_id = group.price_list_id;
-            (group.id, CustomerGroup { id: group.id, name: group.name, price_list_id })
-        })
-        .collect();
-    let today = today();
-    let members = read.find::<Member>();
-    let members = members.filter(Member::CUSTOMER_ID.is_in(rows.iter().map(|row| row.id)));
-    let members: HashMap<Uuid, Member> =
-        members.all().await?.into_iter().map(|one| (one.customer_id, one)).collect();
-    let tiers = tiers(tenant, &members, today).await?;
-    let adults_only: Vec<String> =
-        law::adults_only(today)?.into_iter().map(str::to_owned).collect();
-    let mut shown = HashMap::with_capacity(rows.len());
-    for row in rows {
-        let young = known_minor(row.birth_date, members.get(&row.id), today)?;
-        let customer = api::Customer {
-            id: row.id,
-            org_id: OrgId::from_uuid(row.org_id),
-            user_id: row.user_id,
-            name: row.name,
-            email: row.email,
-            phone: row.phone,
-            locale: row.locale,
-            blocked: row.status == status::BLOCKED,
-            group: row.group_id.and_then(|id| groups.get(&id).cloned()),
-            tier: tiers.get(&row.id).cloned(),
-            no_promotion_groups: if young { adults_only.clone() } else { Vec::new() },
-        };
-        shown.insert(row.id, customer);
+impl Reader {
+    async fn with_groups(
+        &self,
+        tenant: &TenantContext,
+        rows: Vec<Customer>,
+    ) -> Result<HashMap<Uuid, api::Customer>, Error> {
+        let read = tenant.db().read_latest();
+        let groups = rows.iter().filter_map(|row| row.group_id);
+        let groups = read.find::<Group>().filter(Group::ID.is_in(groups)).all().await?;
+        let groups: HashMap<Uuid, CustomerGroup> = groups
+            .into_iter()
+            .map(|group| {
+                let price_list_id = group.price_list_id;
+                (group.id, CustomerGroup { id: group.id, name: group.name, price_list_id })
+            })
+            .collect();
+        let today = today();
+        let members = read.find::<Member>();
+        let members = members.filter(Member::CUSTOMER_ID.is_in(rows.iter().map(|row| row.id)));
+        let members: HashMap<Uuid, Member> =
+            members.all().await?.into_iter().map(|one| (one.customer_id, one)).collect();
+        let tiers = self.tiers(tenant, &members, today).await?;
+        let adults_only: Vec<String> =
+            law::adults_only(today)?.into_iter().map(str::to_owned).collect();
+        let mut shown = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let young = known_minor(row.birth_date, members.get(&row.id), today)?;
+            let customer = api::Customer {
+                id: row.id,
+                org_id: OrgId::from_uuid(row.org_id),
+                user_id: row.user_id,
+                name: row.name,
+                email: row.email,
+                phone: row.phone,
+                locale: row.locale,
+                blocked: row.status == status::BLOCKED,
+                group: row.group_id.and_then(|id| groups.get(&id).cloned()),
+                tier: tiers.get(&row.id).cloned(),
+                no_promotion_groups: if young { adults_only.clone() } else { Vec::new() },
+            };
+            shown.insert(row.id, customer);
+        }
+        Ok(shown)
     }
-    Ok(shown)
-}
 
-/// Hạng của từng khách theo quy tắc hôm nay. Khách không phải hội viên thì vắng mặt.
-async fn tiers(
-    tenant: &TenantContext,
-    members: &HashMap<Uuid, Member>,
-    today: Date,
-) -> Result<HashMap<Uuid, CustomerTier>, Error> {
-    let live = || members.values().filter(|one| one.left_at.is_none() && one.tier_id.is_some());
-    if live().next().is_none() {
-        return Ok(HashMap::new());
+    /// Hạng của từng khách theo quy tắc hôm nay. Khách không phải hội viên thì vắng mặt.
+    async fn tiers(
+        &self,
+        tenant: &TenantContext,
+        members: &HashMap<Uuid, Member>,
+        today: Date,
+    ) -> Result<HashMap<Uuid, CustomerTier>, Error> {
+        let live = || members.values().filter(|one| one.left_at.is_none() && one.tier_id.is_some());
+        // Gói không có module này thì không ai xét lại hạng nữa: coi như không có hạng.
+        if live().next().is_none() || !self.plan.holds(tenant).await? {
+            return Ok(HashMap::new());
+        }
+        let read = tenant.db().read_latest();
+        let Some(rules) = rules_on(&read, today).await? else { return Ok(HashMap::new()) };
+        let mut named = HashMap::new();
+        for member in live() {
+            let Some(tier) = rules.tier(member.tier_id) else { continue };
+            let banned = law::banned_groups(today, member.is_adult(today))?;
+            let shown = CustomerTier {
+                id: tier.tier_id,
+                name: tier.name.clone(),
+                rank: tier.rank,
+                // Giá của hạng là quyền lợi của chương trình: chương trình ngừng thì hết.
+                price_list_id: tier.price_list_id.filter(|_| rules.open_on(today)),
+                full_price_groups: banned.into_iter().map(str::to_owned).collect(),
+            };
+            named.insert(member.customer_id, shown);
+        }
+        Ok(named)
     }
-    let read = tenant.db().read_latest();
-    let Some(rules) = rules_on(&read, today).await? else { return Ok(HashMap::new()) };
-    let mut named = HashMap::new();
-    for member in live() {
-        let Some(tier) = rules.tier(member.tier_id) else { continue };
-        let banned = law::banned_groups(today, member.is_adult(today))?;
-        let shown = CustomerTier {
-            id: tier.tier_id,
-            name: tier.name.clone(),
-            rank: tier.rank,
-            // Giá của hạng là quyền lợi của chương trình: chương trình ngừng thì hết.
-            price_list_id: tier.price_list_id.filter(|_| rules.open_on(today)),
-            full_price_groups: banned.into_iter().map(str::to_owned).collect(),
-        };
-        named.insert(member.customer_id, shown);
-    }
-    Ok(named)
 }

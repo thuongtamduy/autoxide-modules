@@ -2394,6 +2394,13 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 
 **Gộp hồ sơ** chỉ cần `customers.merge`, không đòi thêm quyền sửa điểm: gộp không sinh ra điểm nào (tổng giữ nguyên, có dòng sổ), người giữ quyền này vốn đã đổi được chủ của cả hồ sơ, và phải tự xác nhận đã kiểm đúng người. Điểm cộng lại, nợ bù vào, đơn và lịch sử theo sang, giữ hạng cao hơn rồi xét lại trên chi tiêu cộng của cả hai. Khoá của lệnh điều chỉnh, của file nhập đi theo, nên gửi lại vẫn không cộng hai lần. Đơn đặt trước lúc gộp mà không có trong sổ (người đặt lúc đó chưa tham gia, hay đã rời) thì không tính, kể cả khi đi lại mọi đơn sau này.
 
+**Gói của khách thuê bỏ `customers`** (28/12/2026): người mua không dùng được điểm hay giá hạng cho đơn mới, vì lúc đó cửa hàng không mở được trang nào để xem hay sửa điểm, và việc hằng ngày (hết hạn điểm, xét hạng) không chạy.
+
+- Không chào điểm, đặt đơn có điểm thì 409 `customers.points_not_usable`; hạng coi như không có, nên không còn giá hạng (ở `orders` lẫn phần tính thử của `promotions`). Nhóm khách và bảng giá của nhóm giữ nguyên.
+- Đơn đã đặt thì làm tới cùng: trả điểm khi huỷ, trừ và tích điểm khi xong. Điểm còn trong sổ; gói có lại module thì dùng tiếp.
+- Hội viên mua hàng trong lúc đó vẫn được ghi đơn để tích điểm: thể lệ đã công bố với họ còn hiệu lực, và điểm chỉ dùng được khi gói có lại module. Muốn dừng tích thì cho chương trình kết thúc trước khi đổi gói.
+- `customers` tự hỏi gói ở đúng hai câu trả lời đó (`loyalty::orders::Plan`), không để từng bên gọi phải nhớ: hồ sơ khách (`by_account`, `customers`) và điểm nằm chung một câu trả lời với thứ vẫn phải trả lời như tên, chặn bán, tuổi.
+
 **Tách / gộp khách thuê:** điểm, hạng đi theo KHÁCH, không theo đơn.
 
 - Quy tắc được chép sang bên mới, từ đó mỗi bên sửa bản của mình. Khi gộp, chương trình của khách thuê NHẬN ở lại; điểm sang nguyên số, nguyên giá trị; hạng xét lại theo quy tắc ở đó.

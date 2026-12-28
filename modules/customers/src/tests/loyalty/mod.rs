@@ -12,6 +12,7 @@ mod notices;
 mod orders;
 mod papers;
 mod people;
+mod plans;
 mod program;
 mod races;
 mod random;

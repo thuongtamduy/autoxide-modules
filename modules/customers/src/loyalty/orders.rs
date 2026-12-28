@@ -12,6 +12,7 @@ use std::sync::Arc;
 use autoxide_kernel::db::{AcceptedBy, Handle, Queries as _, Tenant, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
+use autoxide_kernel::module::{Later, StartContext};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Duration, Timestamp};
 use uuid::Uuid;
@@ -236,7 +237,9 @@ impl CustomerService {
         let find = read.find::<Member>();
         let member = find.filter(Member::CUSTOMER_ID.eq(id)).one().await?;
         let today = today();
-        let rules = rules_on(&read, today).await?;
+        // Gói của khách thuê không còn module này thì như không có chương trình.
+        let rules =
+            if self.plan.holds(tenant).await? { rules_on(&read, today).await? } else { None };
         let member = member.filter(|member| member.left_at.is_none());
         let (Some(member), Some(rules)) = (member, rules) else {
             return if query.wanted > 0 && !query.preview { Err(not_usable(0)) } else { Ok(None) };
@@ -546,6 +549,24 @@ impl CustomerService {
         let delete = transaction.delete::<Mark>();
         delete.filter(Mark::CREATED_AT.lte(Timestamp::now() - MARK_KEPT)).exec().await?;
         transaction.commit().await
+    }
+}
+
+/// Gói của khách thuê có module này không.
+///
+/// Gói bỏ module thì core chặn route và việc hằng ngày của nó: không ai xem, sửa được điểm, không ai xét lại hạng. Nhưng core không chặn module khác hỏi thẳng qua `api`, nên hai câu trả lời đem lại quyền lợi MỚI (điểm bớt được bao nhiêu,
+/// khách đang ở hạng nào) phải tự hỏi gói. Việc của đơn đã đặt (lấy điểm đã hứa, trả điểm, ghi sổ) thì không hỏi: gói đổi giữa chừng không được làm mất điểm của ai.
+#[derive(Clone)]
+pub(crate) struct Plan(Later<dyn Loyalty>);
+
+impl Plan {
+    // Hỏi tay cầm tới chính phần module này đưa ra: core biết nó là của module nào và gói nào có module đó.
+    pub(crate) fn new(context: &mut StartContext<'_>) -> Plan {
+        Plan(context.later())
+    }
+
+    pub(crate) async fn holds(&self, tenant: &TenantContext) -> Result<bool, Error> {
+        Ok(self.0.for_tenant(tenant).await?.is_some())
     }
 }
 

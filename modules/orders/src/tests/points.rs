@@ -566,3 +566,5 @@ fn vietnam_day() -> String {
 mod apart;
 #[path = "points_moving.rs"]
 mod moving;
+#[path = "points_plans.rs"]
+mod plans;
