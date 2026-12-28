@@ -20,6 +20,7 @@ use crate::entity::{Code, Program, Use, UsedOrder, use_status};
 use crate::errors::offer_changed;
 use crate::events::{ProgramUsedUp, program_subject};
 use crate::offers::load::{counted, had_first, of_buyer, per_buyer, switched_off, usable};
+use crate::people::move_customer;
 use crate::programs::is_live;
 use crate::service::PromotionService;
 
@@ -133,15 +134,12 @@ impl PromotionService {
             return Ok(());
         }
         // Hồ sơ vừa được gộp vào hồ sơ khác thì lượt tính cho hồ sơ ở lại; event gộp có thể đã tới trước đơn này.
-        let customer = match uses.customer_id {
-            Some(id) => {
-                let known = self.customers.customers(tenant, &[id]).await?.remove(&id);
-                Some(known.map_or(id, |customer| customer.id))
-            }
+        let known = match uses.customer_id {
+            Some(id) => self.customer_now(tenant, id).await?,
             None => None,
         };
         let mut uses = uses;
-        uses.customer_id = customer;
+        uses.customer_id = known.or(uses.customer_id);
         let uses = &uses;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
@@ -217,7 +215,29 @@ impl PromotionService {
             transaction.insert_many(rows).exec().await?;
             transaction.commit().await
         };
-        tenant.db().write_with_retry(work).await
+        tenant.db().write_with_retry(work).await?;
+        // Lượt đã ghi: lỗi từ đây không được làm hỏng đơn, và lượt khớp hằng tuần vẫn chữa.
+        if let Some(known) = known
+            && let Err(error) = self.follow_customer(tenant, known).await
+        {
+            tracing::warn!(%order, %error, "could not check the customer of an order again");
+        }
+        Ok(())
+    }
+
+    /// Hồ sơ mà `id` đang trỏ tới: chính nó, hay hồ sơ nó đã gộp vào. `None`: không có hồ sơ đó.
+    async fn customer_now(&self, tenant: &TenantContext, id: Uuid) -> Result<Option<Uuid>, Error> {
+        let found = self.customers.customers(tenant, &[id]).await?;
+        Ok(found.get(&id).map(|customer| customer.id))
+    }
+
+    /// Hồ sơ `known` bị gộp hay xoá đúng lúc lượt đang được ghi thì event có thể đã tới TRƯỚC khi lượt có trong sổ, và không tới lần nữa. Hỏi lại sau khi ghi: đổi trước lúc hỏi thì thấy ở
+    /// đây, đổi sau lúc hỏi thì event tới sau, khi lượt đã có.
+    async fn follow_customer(&self, tenant: &TenantContext, known: Uuid) -> Result<(), Error> {
+        match self.customer_now(tenant, known).await? {
+            Some(now) if now == known => Ok(()),
+            now => move_customer(tenant, &[known], now, false).await,
+        }
     }
 
     /// Thêm một lượt vào `program` đã khoá, nếu còn.
