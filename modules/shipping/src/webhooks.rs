@@ -20,11 +20,11 @@ use crate::api::{Carrier, CarrierUpdate, MessageCheck, ParcelStatus as Status};
 use crate::entity::{Account, Parcel};
 use crate::jobs::FollowUpdates;
 use crate::service::{ShippingService, micros};
-use crate::steps::{is_over, status_of};
+use crate::steps::status_of;
 use crate::text::tracking_key;
 use crate::updates::{
-    Begun, EVENT_MAX, Source, Taken, Voice, Wanted, code_since, covers, forgotten, is_past,
-    line_of, note, shared,
+    Begun, EVENT_MAX, Source, Taken, Voice, Wanted, code_since, covers, forgotten, is_past, note,
+    shared,
 };
 
 /// Một request nêu nhiều hơn chừng này tin thì không phải là một tin nhắn, mà là một file.
@@ -81,6 +81,9 @@ const LEFT_DAYS: i64 = 180;
 
 /// Đồng hồ của hãng chậm hơn máy chủ nhiều nhất chừng này.
 const CLOCKS_DIFFER: Duration = Duration::from_mins(10);
+
+/// Giờ trong tin sớm hơn chuyện thật nhiều nhất chừng này: có hãng chỉ báo ngày, có bộ nối đọc nhầm múi giờ.
+const TOLD_BY_DAY: Duration = Duration::from_hours(24);
 
 /// Mở khách ghi trong địa chỉ, và các khách dữ liệu của nó đã sang.
 pub(crate) const RECEIVE: CrossTenant = CrossTenant::new(
@@ -208,13 +211,9 @@ impl ShippingService {
         if found.iter().any(|(_, parcel)| !is_past(parcel, said)) {
             found.retain(|(_, parcel)| !is_past(parcel, said));
         }
-        // Một tài khoản thì chỉ một kiện đang giữ mã hãng trả.
-        let given = found.iter().map(|(_, one)| one).filter(|one| one.code_given);
-        let given: Vec<_> = given.map(|one| (one.booked_in, line_of(one))).collect();
-        found.retain(|(_, one)| {
-            let same = given.iter().filter(|(account, _)| *account == one.booked_in);
-            !one.code_given || same.map(|(_, line)| *line).max() == Some(line_of(one))
-        });
+        if !one_for_each_account(&mut found, said) {
+            return Ok(Spread::Waits);
+        }
         let sure = told.heard.enough(handed);
         // Chưa nghe đủ thì chỉ mã hãng trả là chắc: câu hỏi cuối cùng cũng có thể là câu một khách không trả lời. Kiện đã huỷ hay đã xong từ lâu thì không: hãng có thể đã cấp lại mã cho kiện của khách đang im lặng đó.
         let certain = |parcel: &Parcel| {
@@ -345,7 +344,7 @@ impl ShippingService {
         Ok(Heard { every: false, recent: recent && link.ensure_complete().is_ok() })
     }
 
-    /// Thêm vào `found` mọi kiện ở mức `wanted`, theo dấu tách / gộp của từng tài khoản. Khách trong `silent` thì không hỏi nữa. Một tài khoản thì hãng không trả cùng mã cho hai kiện đang đi, nên gặp kiện CÒN ĐI mang mã hãng trả là dừng; kiện đã xong, đã huỷ thì mã có thể đã được cấp lại.
+    /// Thêm vào `found` mọi kiện ở mức `wanted`, theo dấu tách / gộp của từng tài khoản. Khách trong `silent` thì không hỏi nữa. Gặp kiện mang mã hãng trả vẫn hỏi tiếp: hãng có thể đã cấp lại mã đó, kể cả khi sổ ở đây ghi là kiện còn đi (mất tin "đã giao").
     async fn seek(
         &self,
         voice: Voice<'_>,
@@ -372,12 +371,6 @@ impl ShippingService {
                 match self.hanging.ask(tenant.id(), find).await {
                     Some(parcels) => {
                         found.extend(parcels.into_iter().map(|parcel| (tenant.clone(), parcel)));
-                        let sure = |(_, parcel): &(TenantContext, Parcel)| {
-                            wanted == Wanted::Given && !is_over(parcel)
-                        };
-                        if voice.homes.len() == 1 && found.iter().any(sure) {
-                            return Ok(heard);
-                        }
                     }
                     // Khách này hỏng thì cũng như đang tạm nghỉ: vẫn hỏi các khách khác.
                     None => told.silent.push(tenant.id()),
@@ -471,28 +464,27 @@ impl Receiver {
         Ok(updates)
     }
 
-    /// Có tin nào nói về một kiện ở khách này, đặt bằng tài khoản của `homes`.
-    async fn about_us(
-        &self,
-        tenant: &TenantContext,
-        homes: &[Uuid],
-        updates: &[CarrierUpdate],
-    ) -> Result<bool, Error> {
-        let carrier = self.carrier.name();
-        for said in updates {
-            let key = &tracking_key(&said.tracking_code);
-            for wanted in Wanted::ALL {
-                if !self
-                    .service
-                    .parcels_booked(tenant, carrier, homes, key, wanted)
-                    .await?
-                    .is_empty()
-                {
+    /// Có tin nào nói về một kiện đặt bằng tài khoản của `homes`, ở khách này hay ở nhánh đã tách tiếp khỏi nó. Có khách chưa trả lời thì coi như có: tin chờ ở đây, và người xem thấy nó.
+    async fn about_us(&self, homes: &[Uuid], updates: &[CarrierUpdate]) -> Result<bool, Error> {
+        let keys: Vec<String> =
+            updates.iter().map(|said| tracking_key(&said.tracking_code)).collect();
+        let ask = async {
+            for home in homes {
+                let token = home_token(*home);
+                let mut link = self.service.trail(&token)?;
+                while let Some(other) = link.next().await? {
+                    let find = self.service.parcels_of(&other, self.carrier.name(), homes, &keys);
+                    if self.service.hanging.ask(other.id(), find).await.unwrap_or(true) {
+                        return Ok(true);
+                    }
+                }
+                if link.ensure_complete().is_err() {
                     return Ok(true);
                 }
             }
-        }
-        Ok(false)
+            Ok(false)
+        };
+        tokio::time::timeout(ASK_WAIT, ask).await.unwrap_or(Ok(true))
     }
 }
 
@@ -532,7 +524,7 @@ impl InboundReceiver for Receiver {
         // Địa chỉ của khách mà khách này từng tách ra khỏi, và chữ ký là của khách này: chỉ nhận khi đúng là nói về kiện của khách này (người vận hành dán địa chỉ cũ cho tài khoản mới). Không thì từ chối để hãng gửi lại
         // và người vận hành thấy: nhận rồi thì tin nằm ở đây mà không kiện nào nghe.
         let known = issuer == tenant.id().as_uuid() || rows.iter().any(|row| row.home == issuer);
-        if !known && !self.about_us(tenant, &homes, &updates).await? {
+        if !known && !self.about_us(&homes, &updates).await? {
             return Ok(InboundCheck::Refused);
         }
         homes.sort_unstable();
@@ -591,6 +583,30 @@ fn spoken_for(tenant: &TenantContext, issuer: TenantId, accounts: &[Account]) ->
     let mut homes = vec![own];
     homes.extend(accounts.iter().map(|row| row.home).filter(|home| *home != own));
     homes
+}
+
+/// Hãng cấp lại mã sau khi vận đơn trước đã xong, nên một tài khoản có thể có nhiều kiện mang cùng mã. Giờ của chuyện trong tin nói nó là của kiện nào: kiện nhận mã sau cùng tính tới lúc đó. Trạng thái của kiện thì không
+/// nói được gì, vì chính tin "đã giao" của kiện cũ có thể đã mất. Giữ lại trong `found` một kiện cho mỗi tài khoản.
+///
+/// `false`: có tài khoản mà giờ không đủ rõ để chọn. Chuyện xảy ra chưa tới [`TOLD_BY_DAY`] trước khi kiện nhận mã thì có thể là của kiện trước, hay của chính kiện đó mà hãng chỉ báo ngày hay báo nhầm múi giờ.
+fn one_for_each_account(found: &mut Vec<(TenantContext, Parcel)>, said: &CarrierUpdate) -> bool {
+    let mut accounts: HashMap<Option<Uuid>, Vec<(Timestamp, Uuid)>> = HashMap::new();
+    for (_, one) in found.iter().filter(|(_, one)| one.code_given) {
+        accounts.entry(one.booked_in).or_default().push((code_since(one), one.id));
+    }
+    let mut dropped: Vec<Uuid> = Vec::new();
+    for mut line in accounts.into_values().filter(|line| line.len() > 1) {
+        line.sort_unstable();
+        line.reverse();
+        let near = line.iter().position(|(since, _)| said.at + TOLD_BY_DAY >= *since);
+        let Some(chosen) = near.filter(|near| said.at + CLOCKS_DIFFER >= line[*near].0) else {
+            return false;
+        };
+        line.remove(chosen);
+        dropped.extend(line.into_iter().map(|(_, id)| id));
+    }
+    found.retain(|(_, one)| !dropped.contains(&one.id));
+    true
 }
 
 /// Các khách mà `tenant` nắm tài khoản ở hãng: chính nó, và những khách đã gộp vào nó.

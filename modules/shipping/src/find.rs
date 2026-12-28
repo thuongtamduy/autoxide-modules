@@ -133,7 +133,7 @@ impl FigureSource for OddCash {
     }
 }
 
-/// Tin của hãng chưa biết của kiện nào, đã chờ quá một ngày.
+/// Tin của hãng chưa biết của kiện nào (có tiền, nếu là mã không ai có), đã chờ quá một ngày.
 struct Undecided;
 
 #[autoxide_kernel::async_trait]

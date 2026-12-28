@@ -98,7 +98,6 @@ impl ShippingService {
         // Việc của riêng server làm trước việc phải chờ hãng.
         self.record_all_cash(tenant, old).await?;
         self.work_updates(tenant).await?;
-        self.tell_undecided(tenant).await?;
         self.settle_bookings(tenant, old).await
     }
 
@@ -343,7 +342,10 @@ pub(crate) struct Reconcile(pub(crate) Arc<ShippingService>);
 impl JobHandler for Reconcile {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
-        self.0.reconcile(tenant).await
+        let done = self.0.reconcile(tenant).await;
+        // Không làm trong `reconcile`: việc sau tách / gộp cũng gọi nó lúc khách còn chỉ đọc, khi đó tin báo không tới ai mà vẫn bị đánh dấu là đã báo.
+        self.0.tell_undecided(tenant).await?;
+        done
     }
 }
 

@@ -395,7 +395,8 @@ pub struct CarrierUpdate {
     pub status: Option<ParcelStatus>,
     /// When it happened, not when it was sent: the day of a delivery decides its tax rates. Except for a delivery, an update older than what is known
     /// goes to the journey and changes nothing. A carrier that only tells the day: the end of that day (a time to come counts as now), never its start,
-    /// which may be before the parcel was made. Older than 58 days: a person has to decide.
+    /// which may be before the parcel was made. Older than 58 days: a person has to decide. When the carrier gave one code to two parcels, one after
+    /// the other, this time tells which of them the update is about.
     pub at: Timestamp,
     /// Why a delivery failed: one of the reasons of `POST /api/v1/shipping/parcels/{id}/status`; anything else becomes `other`.
     pub reason: Option<String>,

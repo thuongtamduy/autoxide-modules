@@ -8,7 +8,7 @@ use crate::api::CarrierUpdate;
 use crate::entity::{Parcel, Update};
 use crate::moves::lock_parcel;
 use crate::service::ShippingService;
-use crate::updates::{Source, Taken, Voice, claim, note};
+use crate::updates::{Source, Taken, Voice, claim, note, note_there};
 
 fn cash_of(id: &str, code: &str, sum: i64) -> Value {
     json!([{"id": id, "code": code, "status": null, "at": "2026-12-20T08:00:00Z", "collected": sum}])
@@ -132,7 +132,7 @@ async fn dung_giua_hai_khach() {
                 let write = race.north.db().begin_write().await.unwrap();
                 let homes = &[race.acme.id().as_uuid()];
                 let voice = Voice { carrier: "fake", homes };
-                note(&write, &race.north, voice, &race.said, Some(&wrong)).await.unwrap();
+                note_there(&write, &race.north, voice, &race.said, &wrong).await.unwrap();
                 write.commit().await.unwrap();
             })
             .await;

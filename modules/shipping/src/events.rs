@@ -113,7 +113,7 @@ pub(crate) struct UpdateUndecided {
     pub org_id: Uuid,
     /// Name of the connected carrier.
     pub carrier: String,
-    /// `shipping.update_undecided` or `shipping.update_handed_over`.
+    /// `shipping.update_undecided`, `shipping.update_handed_over`, or `shipping.tracking_code_unknown` for collected cash of a code no parcel has.
     pub problem: Option<String>,
     /// The carrier also told of collected cash, which no order has yet.
     pub cash: bool,

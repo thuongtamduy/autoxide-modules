@@ -95,11 +95,6 @@ fn accounts_of(parcel: &Parcel) -> Vec<Uuid> {
     typed.map_or_else(|| parcel.booked_in.into_iter().collect(), ids_of)
 }
 
-/// Trong MỘT tài khoản, hãng chỉ cấp lại một mã khi vận đơn trước đã xong hay đã huỷ: tin là của kiện còn đi, rồi của kiện nhận mã sau cùng. Lớn hơn thì đứng trước.
-pub(crate) fn line_of(parcel: &Parcel) -> (bool, Timestamp, Uuid) {
-    (!is_over(parcel), code_since(parcel), parcel.id)
-}
-
 /// Kiện mang mã hãng trả từ lúc nào: lúc biết câu trả lời, có thể rất lâu sau khi lập.
 pub(crate) fn code_since(parcel: &Parcel) -> Timestamp {
     parcel.code_at.unwrap_or(parcel.booking_at)
@@ -148,8 +143,7 @@ pub(crate) struct UpdateFilter {
 }
 
 impl ShippingService {
-    /// Các kiện ở khách `tenant` mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` có thể đang nói tới bằng mã này, kiện còn đi trước, rồi tới kiện mới hơn. Mã hãng trả thì mỗi tài khoản một kiện, vì hãng chỉ cấp lại
-    /// một mã khi nó đã xong; mã người gõ thì không ai bảo đảm, nên trả hết.
+    /// Các kiện ở khách `tenant` mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` có thể đang nói tới bằng mã này, kiện còn đi trước, rồi tới kiện mới hơn.
     pub(crate) async fn parcels_booked(
         &self,
         tenant: &TenantContext,
@@ -171,13 +165,24 @@ impl ShippingService {
             let gone = wanted == Wanted::Gone;
             rows.retain(|row| (status_of(row) == Status::Cancelled) == gone);
         }
-        if wanted == Wanted::Given {
-            rows.sort_by_key(|row| std::cmp::Reverse(line_of(row)));
-            let of = |home: &Uuid| rows.iter().find(|row| row.booked_in == Some(*home)).cloned();
-            return Ok(homes.iter().filter_map(of).collect());
-        }
         rows.sort_by_key(|row| std::cmp::Reverse((!is_over(row), row.id)));
         Ok(rows)
+    }
+
+    /// Khách `tenant` có kiện nào đặt bằng tài khoản của `homes` mang một trong các mã `keys`.
+    pub(crate) async fn parcels_of(
+        &self,
+        tenant: &TenantContext,
+        carrier: &str,
+        homes: &[Uuid],
+        keys: &[String],
+    ) -> Result<bool, Error> {
+        let read = tenant.db().read_latest();
+        let keys = keys.iter().map(|key| Some(key.clone()));
+        let find = read.find::<Parcel>().filter(Parcel::TRACKING_KEY.is_in(keys));
+        let find = find.filter(Parcel::CARRIER.eq(Some(carrier.to_owned())));
+        let rows = find.filter(Parcel::CODE_LOST.eq(false)).all().await?;
+        Ok(rows.iter().any(|row| !shared(homes, row).is_empty()))
     }
 
     /// Các dòng của chính tin này mà khách `tenant` đã bắt tay làm cho kiện của họ, và dòng nào còn dở (máy chủ dừng giữa chừng).
@@ -225,7 +230,10 @@ impl ShippingService {
             if here && !waits(&transaction, from.row).await? {
                 return Ok(from.row);
             }
-            let id = note(&transaction, tenant, voice, said, Some(parcel)).await?;
+            let id = match here {
+                true => note(&transaction, tenant, voice, said, Some(parcel)).await?,
+                false => note_there(&transaction, tenant, voice, said, parcel).await?,
+            };
             transaction.commit().await?;
             Ok(id)
         };
@@ -336,8 +344,10 @@ impl ShippingService {
         if days == 0 || row.created_at < Timestamp::now() - Duration::from_days(days) {
             return self.close_update(tenant, &row, None, update_state::REFUSED, Some(why)).await;
         }
-        // Mọi khách đã trả lời, chỉ là chưa ai có mã đó: lý do cũ không còn đúng.
-        let now = (why != UNKNOWN).then_some(why);
+        // Mọi khách đã trả lời, chỉ là chưa ai có mã đó: lý do cũ không còn đúng. Tin có tiền mà mãi không ai có mã thì phần lớn là người gõ nhầm mã: nói ra trước khi bỏ nó, để cửa hàng còn kịp sửa.
+        let shown = row.collected_minor.is_some_and(|sum| sum > 0)
+            && row.created_at < Timestamp::now() - UNDECIDED_SHOWN;
+        let now = (why != UNKNOWN || shown).then_some(why);
         if row.problem.as_deref() != now {
             let was = &row.problem;
             let work = move || async move {
@@ -561,6 +571,21 @@ async fn take_back(from: Source<'_>, tenant: &TenantContext, id: Uuid) -> Result
         transaction.commit().await
     };
     tenant.db().write_with_retry(work).await
+}
+
+/// [`note`] ở một khách khác khách đang nắm tin. Máy chủ dừng trước khi dòng gốc đóng thì dòng này là một bản thừa mà không ai biết: đánh dấu ngay, để sau này nó chỉ được làm khi mọi khách trả lời là chưa ai làm tin đó.
+pub(crate) async fn note_there(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+    voice: Voice<'_>,
+    said: &CarrierUpdate,
+    parcel: &Parcel,
+) -> Result<Uuid, Error> {
+    let id = note(transaction, tenant, voice, said, Some(parcel)).await?;
+    let update = transaction.update::<Update>();
+    let update = update.set(Update::PROBLEM, Some(HANDED_OVER.to_owned()));
+    update.filter(unclaimed(id)).exec().await?;
+    Ok(id)
 }
 
 /// Ghi lại tin `said` ở khách `tenant`, trong transaction đang mở. `parcel`: kiện vừa tìm thấy cho nó, đã khoá; `None`: khách nắm tài khoản vừa nhận tin, chưa tìm kiện. Đã có dòng cho chính tin này thì trả dòng đó, và dòng nào
