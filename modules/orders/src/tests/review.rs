@@ -15,7 +15,6 @@ use crate::api::{
     Orders, PaymentOutcome, PaymentRequest, PaymentResult, PaymentStart, Payments, RefundOutcome,
     RefundRequest,
 };
-use crate::stock::keeps_right;
 
 type Command = (&'static str, &'static str, String, Option<Value>);
 
@@ -245,33 +244,6 @@ async fn gia_han_song_song_voi_tra_tien() {
         }
         assert_eq!(wrong, [], "kho sẽ tự nhả hàng của đơn đã trả đủ");
         audit(&store).await;
-    })
-    .await
-    .unwrap();
-}
-
-/// Lệnh gia hạn cũ tới kho SAU lệnh trả tiền, lúc lệnh kia đã gọi kho xong mà chưa kịp ghi `held`: nó phải tự đưa kho về hạn của đơn lúc này, vì không ai gọi lại nữa.
-#[tokio::test]
-async fn gia_han_toi_kho_muon() {
-    TestDatabase::run(async |test| {
-        let store = store(test).await;
-        let pan = store.goods("CHAO", 108_000, 9).await;
-        let (order, _) = store.guest_buys(&[(&pan, 1)], json!({})).await;
-        let order_of = row(&store, &order).await;
-        let old = Some(at("2026-12-24T03:00:00Z"));
-        let now =
-            |stock: &str| Order { stock: stock.to_owned(), expires_at: None, ..order_of.clone() };
-        for (stock, done) in [
-            (stock::TO_KEEP, false),
-            (stock::HELD, false),
-            (stock::RELEASED, true),
-            (stock::COMMITTED, true),
-        ] {
-            let now = now(stock);
-            assert_eq!(keeps_right(&now, now.hold_attempt, old), done, "{stock}");
-            assert!(keeps_right(&now, now.hold_attempt, None), "{stock}");
-            assert!(keeps_right(&now, now.hold_attempt - 1, old), "{stock}");
-        }
     })
     .await
     .unwrap();

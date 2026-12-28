@@ -47,7 +47,7 @@ fn held_until(expires_at: Option<Timestamp>) -> Timestamp {
 
 /// Kho vừa nhận hạn `applied` cho lần giữ `attempt`: so với đơn `now`, đọc SAU đó, thì không phải gọi kho nữa. Đơn đã nhả hay đã trừ thì hạn không còn nghĩa gì. Đơn đang
 /// `to_keep` thì vẫn phải so: lệnh mang hạn mới có thể đã gọi kho xong TRƯỚC ta và chỉ còn ghi `held`, nên không ai gọi lại nữa.
-pub(crate) fn keeps_right(now: &Order, attempt: i32, applied: Option<Timestamp>) -> bool {
+fn keeps_right(now: &Order, attempt: i32, applied: Option<Timestamp>) -> bool {
     let holds = [stock::HELD, stock::TO_KEEP].contains(&now.stock.as_str());
     !holds || now.hold_attempt != attempt || now.expires_at == applied
 }
@@ -202,8 +202,7 @@ impl OrderService {
                         Ok(_) => {
                             if !self.stock_moved(tenant, &order, stock::HELD, attempt).await? {
                                 // Hạn vừa đổi trong lúc gia hạn: lệnh này có thể tới kho SAU lệnh mang hạn mới và ghi đè nó.
-                                self.keep_as_now(tenant, who, id, attempt, order.expires_at)
-                                    .await?;
+                                self.keep_as_now(tenant, id, attempt, order.expires_at).await?;
                             }
                         }
                         // Kho đã tự nhả trước khi đơn kịp gia hạn: giữ lại bằng khoá mới.
@@ -274,25 +273,21 @@ impl OrderService {
         Ok(())
     }
 
-    /// Kho đang giữ theo hạn đơn `applied` vì lệnh của ta: đưa nó về hạn mà đơn ghi LÚC NÀY, tới khi hai bên khớp. Mọi lệnh đổi hạn đều ghi đơn trước rồi mới gọi kho, nên ai gọi kho sau cùng
-    /// cũng đọc thấy hạn mới nhất.
-    async fn keep_as_now(
+    /// Kho đang giữ theo hạn đơn `applied` vì lệnh của ta, mà đơn đã đổi trong lúc đó: đơn ghi hạn khác thì đưa nó về `to_keep` cho vòng lặp của `settle_stock` gọi kho lại. Ghi ý định
+    /// TRƯỚC rồi mới gọi: kho lỗi hay máy chủ dừng lúc sửa thì job còn thấy việc dở. Mọi lệnh đổi hạn đều ghi đơn trước rồi mới gọi kho, nên ai gọi kho sau cùng cũng đọc thấy hạn mới nhất.
+    pub(crate) async fn keep_as_now(
         &self,
         tenant: &TenantContext,
-        who: &Who,
         id: Uuid,
         attempt: i32,
-        mut applied: Option<Timestamp>,
+        applied: Option<Timestamp>,
     ) -> Result<(), Error> {
         for _ in 0..STEPS {
             let Some(now) = self.read_order(tenant, id).await? else { return Ok(()) };
-            if keeps_right(&now, attempt, applied) {
+            if keeps_right(&now, attempt, applied)
+                || self.stock_moved(tenant, &now, stock::TO_KEEP, attempt).await?
+            {
                 return Ok(());
-            }
-            let (key, until) = (hold_id(id, attempt), Some(held_until(now.expires_at)));
-            match self.inventory.keep(tenant, who.actor, HoldKey::new(MODULE, &key), until).await {
-                Err(error) if !is_gone(&error) => return Err(error),
-                _ => applied = now.expires_at,
             }
         }
         Ok(())

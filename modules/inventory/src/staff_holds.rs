@@ -18,6 +18,7 @@ use crate::api::{Hold, HoldKey, HoldRequest, Piece, Quantity, ReturnRequest, Sho
 use crate::book::Who;
 use crate::entity::{Reservation, ReservationLine};
 use crate::errors::{hold_key_in_use, hold_not_found, not_enough};
+use crate::goods::bundles;
 use crate::holds::asked_before;
 use crate::keys::{Key, REST, freed};
 use crate::permissions::{INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE};
@@ -282,9 +283,12 @@ impl InventoryService {
         // Giữ thêm hàng là bán thêm: nút bán đang khoá thì không, như lúc lập.
         let target = scope::target(row.org_id);
         principal.require_write_at_unlocked(&read, &INVENTORY_WRITE, target).await?;
-        // Món đơn đang có thì không xét lại: nó đã được hứa.
+        // Món đơn đang có thì không xét lại, lấy thêm cũng vậy: đơn đã bán món đó.
         let mut kept = asked_before(&row.asked);
-        // Cả từng món của combo: khách có thể chỉ lấy một món trong đó.
+        // Cả từng món của combo: khách có thể chỉ lấy một món trong đó. Hỏi danh mục vì dịch vụ, hàng số không có dòng giữ; đọc cả dòng giữ vì combo có thể đã đổi món.
+        let asked: Vec<Uuid> = kept.iter().copied().collect();
+        let combos = bundles(self.catalog.as_ref(), tenant, &asked).await?;
+        kept.extend(combos.into_values().flatten().map(|(id, _)| id));
         let find = read.find::<ReservationLine>().filter(ReservationLine::RESERVATION_ID.eq(id));
         let lines = find.select((ReservationLine::VARIANT_ID,)).all().await?;
         kept.extend(lines.into_iter().map(|(id,)| id));

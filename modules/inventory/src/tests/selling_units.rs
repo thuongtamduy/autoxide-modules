@@ -152,7 +152,8 @@ async fn lay_rieng_mot_mon_cua_combo_dang_giu() {
         let tree = Tree::planned().plant(&tenant).await;
         let house = warehouse(&app, "A1", json!({"org_id": tree.a1.as_uuid()})).await;
         let (pan, lid) = (goods_at(&app, "CHAO", Some(tree.a), json!({})).await, goods_at(&app, "VUNG", Some(tree.a), json!({})).await);
-        let set = make(&app, "bundle", "BO", tree.a, json!([{"variant_id": pan, "quantity": 1}, {"variant_id": lid, "quantity": 1}])).await;
+        let fit = make(&app, "service", "LAP", tree.a, Value::Null).await;
+        let set = make(&app, "bundle", "BO", tree.a, json!([{"variant_id": pan, "quantity": 1}, {"variant_id": lid, "quantity": 1}, {"variant_id": fit, "quantity": 1}])).await;
         for one in [&pan, &lid] { post(&app, receipt(&house, one, 9)).await; }
         let mut answers = Vec::new();
         let mut holds = Vec::new();
@@ -166,7 +167,8 @@ async fn lay_rieng_mot_mon_cua_combo_dang_giu() {
                 OrgTree::move_subtree(&write, tenant.id(), tree.a1, tree.b, 8).await.unwrap();
                 write.commit().await.unwrap();
             }
-            let body = json!({"lines": [{"variant_id": pan, "quantity": 1}]});
+            // Dịch vụ trong combo không có gì để giữ, nên không có dòng giữ nào nhắc tới nó.
+            let body = json!({"lines": [{"variant_id": pan, "quantity": 1}, {"variant_id": fit, "quantity": 1}]});
             let (status, answer) = call(&app, "ada", "PUT", &format!("/inventory/holds/{hold}/lines"), "*", Some(body)).await;
             answers.push((["trước khi dời", "sau khi dời"][n], status.as_u16(), answer["code"].clone()));
         }
