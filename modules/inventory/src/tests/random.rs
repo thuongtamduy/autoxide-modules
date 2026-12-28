@@ -243,10 +243,15 @@ async fn step(app: &TestApp, world: &World, rng: &mut Rng, tag: &str) -> (String
             };
             let own = format!("/transfers/{}", paper.id);
             if paper.discrepancy {
-                let body = json!({"deduct_extra": false, "returned": [{"line_id": line.id, "quantity": some, "serials": codes}]});
+                let body = json!({"deduct_extra": false, "despite_correction": rng.below(2) == 0, "returned": [{"line_id": line.id, "quantity": some, "serials": codes}]});
                 ("giai quyet", "POST", format!("{own}/settle"), body)
             } else if rng.below(5) == 0 {
-                ("huy phieu", "POST", format!("{own}/cancel"), Value::Null)
+                (
+                    "huy phieu",
+                    "POST",
+                    format!("{own}/cancel"),
+                    json!({"despite_correction": rng.below(2) == 0}),
+                )
             } else {
                 let body = json!({"more_coming": rng.below(3) > 0, "lines": [{"line_id": line.id, "received": some, "serials": codes}]});
                 let version = crate::http::version(paper.updated_at);
@@ -433,7 +438,9 @@ async fn ngau_nhien_lan_luot() {
         for row in papers {
             let own = format!("/transfers/{}", row.id);
             if row.status == "in_transit" {
-                ok(&app, "ada", "POST", &format!("{own}/cancel"), None).await;
+                // Kho có thể đã được điều chỉnh sau lúc gửi; phiếu này chưa ai tính vào đó.
+                let sure = Some(json!({"despite_correction": true}));
+                ok(&app, "ada", "POST", &format!("{own}/cancel"), sure).await;
             }
             let now = ok(&app, "ada", "GET", &own, None).await;
             if now["discrepancy"] == true {

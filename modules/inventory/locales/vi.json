@@ -48,6 +48,8 @@
   "field:must have 1 to {max} lines": "phải có 1 tới {max} dòng",
   "field:must have at most {max} ids": "có tối đa {max} ID",
   "field:must have at most {max} serial numbers": "chỉ được có tối đa {max} số sê-ri",
+  "field:must make every line cost at most {max}": "phải để tiền của mỗi dòng không quá {max}",
+  "field:must make the line cost at most {max}": "phải để tiền của dòng không quá {max}",
   "field:must name at least one": "phải nêu ít nhất một",
   "field:must name each lot once": "mỗi lô chỉ được nêu một lần",
   "field:must name each variant and lot once": "mỗi biến thể và lô chỉ được nêu một lần",
