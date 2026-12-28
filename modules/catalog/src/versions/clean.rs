@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 use super::entity::{DocumentHolder, Version};
 use super::law::kept_since;
-use super::snapshot::ProductVersionLabel;
 use crate::restrictions::entity::RestrictionContent;
 
 pub(crate) const CLEAN: &str = "catalog.clean_versions";
@@ -21,7 +20,8 @@ pub(crate) const CLEAN: &str = "catalog.clean_versions";
 /// Lý do job rời bộ lọc khách: kernel chỉ nhận lý do khai trong manifest.
 pub(crate) const SWEEP: CrossTenant = CrossTenant::new(
     "catalog.clean_versions",
-    "Delete the old published versions of products and categories past their retention period, of every tenant.",
+    "Delete the old published versions of products and categories past their retention period, and the names on licences that \
+     only they cited, of every tenant.",
 );
 
 /// Số dòng mỗi transaction: mỗi dòng có thể mang mô tả của nhiều ngôn ngữ.
@@ -42,14 +42,13 @@ impl JobHandler for Clean {
             let transaction = everyone.begin_write().await?;
             let ended = Version::SHOWN_TO.lt(Some(label));
             let old = transaction.find::<Version>().filter(ended).order_asc(Version::SHOWN_TO);
-            let old = old.limit(BATCH).all().await?;
+            let old = old.limit(BATCH).select((Version::ID,)).all().await?;
             if old.is_empty() {
+                transaction.rollback().await?;
                 break;
             }
-            let ids: Vec<Uuid> = old.iter().map(|row| row.id).collect();
+            let ids: Vec<Uuid> = old.into_iter().map(|(id,)| id).collect();
             transaction.delete::<Version>().filter(Version::ID.is_in(ids)).exec().await?;
-            let named: BTreeSet<Uuid> = old.iter().flat_map(holders_in).collect();
-            forget_holders(&transaction, named).await?;
             transaction.commit().await?;
         }
         loop {
@@ -66,8 +65,9 @@ impl JobHandler for Clean {
             update.filter(Version::ID.is_in(old)).exec().await?;
             transaction.commit().await?;
         }
-        // Tên còn sót: bản trỏ tới nó đã theo một nhánh sang khách khác, nên không lượt xoá bản nào ở trên gặp nó. Chỉ xét tên cũ hơn hạn giữ (ID mang
-        // giờ tạo), tên còn ai trỏ tới thì ở lại.
+        // Tên người đứng tên giấy tờ CHỈ bị dọn ở đây, và chỉ khi nó cũ hơn hạn giữ (ID mang giờ tạo) mà không còn ai trỏ tới. Xoá bản cuối cùng hay chứng cứ
+        // cuối cùng nhắc tới một tên chưa đủ để bỏ tên đó: hàng của một nhánh đã tách, có khi nằm ở database khác nên không hỏi được từ đây, còn
+        // trỏ tới nó, và gộp về thì cần lại nó.
         let mut after = Uuid::nil();
         loop {
             let transaction = everyone.begin_write().await?;
@@ -89,14 +89,8 @@ fn made_before(id: Uuid, at: Timestamp) -> bool {
     made.and_then(|made| i64::try_from(made).ok()).is_some_and(|made| made < at.as_unix_seconds())
 }
 
-/// Các dòng tên người đứng tên giấy tờ mà bản `row` trỏ tới. JSON hỏng thì coi như không có: tên ở lại, không mất nhầm.
-fn holders_in(row: &Version) -> Vec<Uuid> {
-    let label = serde_json::from_str::<ProductVersionLabel>(&row.label).unwrap_or_default();
-    label.holders().collect()
-}
-
 /// Bỏ các tên `holders` không bản đã đăng hay chứng cứ của lệnh ẩn nào còn trỏ tới.
-pub(crate) async fn forget_holders<A: Access>(
+async fn forget_holders<A: Access>(
     transaction: &Tx<A>,
     holders: BTreeSet<Uuid>,
 ) -> Result<(), Error>

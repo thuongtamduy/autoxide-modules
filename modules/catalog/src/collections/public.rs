@@ -3,7 +3,7 @@
 //! Sản phẩm của một bộ đọc bằng chính danh sách công khai (`public_list.rs`): cùng luật "đang bán", cùng bộ lọc giá và thuộc tính, cùng thứ tự
 //! mới nhất hay theo giá. Riêng thứ tự người bán tự xếp của bộ chọn tay là của bộ, đọc ở đây.
 
-use autoxide_kernel::db::{Cond, Queries as _, TenantRead};
+use autoxide_kernel::db::{AcceptedBy, Cond, Queries, Tenant, TenantRead};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::pagination::{Page, PageQuery, PageRequest, Pagination};
 use autoxide_kernel::tenancy::TenantContext;
@@ -75,11 +75,14 @@ pub(crate) async fn shown(
 }
 
 /// Các bộ đang hiện trong `ids`, với chữ ở ngôn ngữ đang hỏi. Hai câu truy vấn.
-pub(crate) async fn live_among(
-    read: &TenantRead<'_>,
+pub(crate) async fn live_among<D: Queries + Sync>(
+    read: &D,
     view: &View,
     ids: impl IntoIterator<Item = Uuid>,
-) -> Result<Vec<(Collection, CollectionText)>, Error> {
+) -> Result<Vec<(Collection, CollectionText)>, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     let find = read.find::<Collection>().filter(live(view, Timestamp::now()));
     let rows = find.filter(Collection::ID.is_in(ids)).all().await?;
     let mut texts = texts_of(read, rows.iter().map(|row| row.id)).await?;

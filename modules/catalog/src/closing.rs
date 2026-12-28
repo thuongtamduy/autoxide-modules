@@ -162,7 +162,7 @@ async fn product_state(
         None => State::Gone,
         Some(product)
             if is_closed(&product)
-                || is_hidden(&read, id).await?
+                || is_hidden(&read, tenant.id(), id).await?
                 || !banned(tenant, shops).await?.among(&read, [id]).await?.is_empty() =>
         {
             State::Closed
@@ -193,7 +193,7 @@ async fn category_state(
     let open = path.is_some_and(|path| path.iter().all(|row| row.visible));
     let banned = banned(tenant, shops).await?.categories;
     let hidden = known.keys().any(|id| banned.contains(id))
-        || any_hidden(&read, known.keys().copied()).await?;
+        || any_hidden(&read, tenant.id(), known.keys().copied()).await?;
     Ok(if open && !hidden { State::Open } else { State::Closed })
 }
 
@@ -208,7 +208,7 @@ async fn taken_down(
     let visible = tree::path(&known, id).is_some_and(|path| path.iter().all(|row| row.visible));
     let banned = banned(tenant, shops).await?.categories;
     let hidden = known.keys().any(|id| banned.contains(id));
-    Ok(visible && (hidden || any_hidden(&read, known.into_keys()).await?))
+    Ok(visible && (hidden || any_hidden(&read, tenant.id(), known.into_keys()).await?))
 }
 
 pub(crate) async fn product_pictures(

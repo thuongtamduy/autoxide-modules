@@ -144,3 +144,109 @@ async fn trang_cong_khai_khong_giau_duoc_noi_dung_nhan() {
     .await
     .unwrap();
 }
+
+/// Ghi tên mọi event nghe được.
+#[derive(Clone, Default)]
+struct Ear(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+#[autoxide_kernel::async_trait]
+impl autoxide_kernel::event::EventHandler for Ear {
+    async fn handle(
+        &self,
+        event: &autoxide_kernel::event::Delivered,
+    ) -> Result<(), autoxide_kernel::error::Error> {
+        self.0.lock().unwrap().push(event.name.clone());
+        Ok(())
+    }
+}
+
+impl autoxide_kernel::module::Module for Ear {
+    fn manifest(&self) -> autoxide_kernel::module::Manifest {
+        autoxide_kernel::module::Manifest::new("ear", "Listens.")
+    }
+
+    fn start(
+        &mut self,
+        context: &mut autoxide_kernel::module::StartContext<'_>,
+    ) -> Result<(), autoxide_kernel::error::Error> {
+        use autoxide_kernel::event::Subscription;
+        context.subscribe(Subscription::new(Subscription::ALL, std::sync::Arc::new(self.clone())))
+    }
+}
+
+/// Xếp danh mục vào nhóm mà luật cấm trưng bày thì trang của nó đóng ngay: phải có một event trong `PUBLIC_PAGE_EVENTS`, không thì menu giữ link cũ
+/// tới khi bộ nhớ đệm hết hạn.
+#[tokio::test]
+async fn cam_trung_bay_thi_ben_giu_ban_chep_duoc_bao() {
+    TestDatabase::run(async |test| {
+        use crate::api::{Catalog, PUBLIC_PAGE_EVENTS, PageKind, PageRef};
+        let ear = Ear::default();
+        let world = World::before_tobacco_ban_with(test, |app| app.module(ear.clone())).await;
+        let app = &world.app;
+        let shelf = world.grouped("Kệ", &["label-other"]).await;
+        world.go(tobacco_banned());
+        let page = PageRef { kind: PageKind::Category, id: shelf.parse().unwrap() };
+        let shown = async || {
+            let catalog = app.api::<dyn Catalog>().unwrap();
+            let site = content::api::SiteChoice::Tenant;
+            let tenant = app.default_tenant();
+            catalog.public_pages(&tenant, site, "vi", &[page]).await.unwrap().len()
+        };
+        let told = async || {
+            while app.deliver_events().await.unwrap() > 0 {}
+            let names = std::mem::take(&mut *ear.0.lock().unwrap());
+            names.iter().any(|name| PUBLIC_PAGE_EVENTS.contains(&name.as_str()))
+        };
+        told().await;
+        assert_eq!(shown().await, 1);
+        let uri = format!("/categories/{shelf}/rule-groups");
+        for (group, count) in [("label-08", 0), ("label-other", 1)] {
+            ok(app, "PUT", &uri, Some(json!({"groups": [group]}))).await;
+            assert_eq!(shown().await, count, "{group}");
+            assert!(told().await, "{group}");
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// Địa chỉ cũ của hàng, của danh mục mà luật cấm trưng bày trả 451 như của thứ có lệnh ẩn: thứ khác không chiếm được nó.
+#[tokio::test]
+async fn dia_chi_cu_cua_thu_bi_cam_trung_bay_khong_bi_chiem() {
+    TestDatabase::run(async |test| {
+        let world = World::before_tobacco_ban(test).await;
+        let app = &world.app;
+        let shelf = world.grouped("Kệ", &["label-08"]).await;
+        let made = world.draft("Bao", &[&shelf]).await;
+        let lacking = world.blocked(&made).await;
+        let codes = lacking.iter().filter_map(|one| one.strip_prefix("attributes."));
+        let codes = codes.filter_map(|one| one.split([':', '|']).next()).collect::<Vec<_>>();
+        world.fill(&made, &codes).await;
+        world.open(&made).await;
+        let renamed = |name: &str, slug: &str| {
+            Some(json!({"translations": [{"locale": "vi", "name": name, "slug": slug}]}))
+        };
+        ok(app, "PATCH", &format!("/products/{}", id(&made)), renamed("Bao", "bao-moi")).await;
+        ok(app, "PATCH", &format!("/categories/{shelf}"), renamed("Kệ", "ke-moi")).await;
+        let status = async |uri: &str| crate::tests::public(app, uri).await.0.as_u16();
+        // Trước ngày cấm: địa chỉ cũ chỉ chuyển hướng, ai cũng lấy được.
+        let usual = world.grouped("Thường", &["label-other"]).await;
+        let free = world.draft("Thử", &[&usual]).await;
+        ok(app, "PATCH", &format!("/products/{}", id(&free)), renamed("Thử", "bao")).await;
+        ok(app, "PATCH", &format!("/products/{}", id(&free)), renamed("Thử", "thu")).await;
+        world.go(tobacco_banned());
+        assert_eq!(status("/products/bao?locale=vi").await, 451);
+        assert_eq!(status("/categories/ke?locale=vi").await, 451);
+        let taker = world.draft("Khác", &[&usual]).await;
+        let uri = format!("/products/{}", id(&taker));
+        ok(app, "PATCH", &uri, renamed("Khác", "bao")).await;
+        let reserved = (409, "catalog.address_reserved");
+        refused(app, "POST", &format!("{uri}/put-on-sale"), None, reserved).await;
+        refused(app, "POST", "/categories", renamed("Khác", "ke"), reserved).await;
+        assert_eq!(status("/products/bao?locale=vi").await, 451);
+        ok(app, "PATCH", &uri, renamed("Khác", "khac")).await;
+        ok(app, "POST", &format!("{uri}/put-on-sale"), None).await;
+    })
+    .await
+    .unwrap();
+}

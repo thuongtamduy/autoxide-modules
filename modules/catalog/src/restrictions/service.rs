@@ -33,7 +33,6 @@ use crate::permissions::{
 };
 use crate::products::{self, ProductFull, assemble_one};
 use crate::seo::former;
-use crate::versions::clean::forget_holders;
 use crate::versions::snapshot::{
     self, CategoryVersionContent, ProductVersionContent, ProductVersionLabel,
 };
@@ -83,12 +82,6 @@ pub(crate) struct Evidence {
     pub label: Option<ProductVersionLabel>,
     pub product: Option<ProductVersionContent>,
     pub category: Option<CategoryVersionContent>,
-}
-
-/// Các dòng tên người đứng tên giấy tờ mà chứng cứ `json` trỏ tới. JSON hỏng thì coi như không có.
-pub(super) fn holders_in_evidence(json: &str) -> Vec<Uuid> {
-    let evidence = serde_json::from_str::<Evidence>(json).unwrap_or_default();
-    evidence.label.iter().flat_map(ProductVersionLabel::holders).collect()
 }
 
 /// Dòng bị ẩn, đã khoá.
@@ -298,7 +291,7 @@ impl RestrictionService {
             }
         }
         queue_files(&transaction, tenant, target).await?;
-        let still_hidden = whole || is_hidden(&transaction, target.id()).await?;
+        let still_hidden = whole || is_hidden(&transaction, tenant.id(), target.id()).await?;
         transaction.commit().await?;
         tracing::info!(restriction_id = %row.id, target = %target.id(), kind = target.kind().as_str(), source = %row.source, whole, "hidden for legal reasons");
         let visible_images =
@@ -346,7 +339,7 @@ impl RestrictionService {
             .returning()
             .await?;
         let row = row.into_iter().next().ok_or_else(hidden)?;
-        let still_hidden = is_hidden(&transaction, target.id()).await?;
+        let still_hidden = is_hidden(&transaction, tenant.id(), target.id()).await?;
         let snapshot = RestrictionSnapshot::of(&row, from_json(&row.slugs)?, still_hidden);
         match target {
             Target::Product(_) => {
@@ -366,7 +359,8 @@ impl RestrictionService {
     }
 
     /// Xoá hẳn nguyên văn (và tên, slug) giữ trong lệnh `id`, trước hạn: người bị xâm phạm đòi huỷ bỏ, hay chủ dữ liệu cá nhân đòi xoá. Chỉ
-    /// sau khi đã gỡ ẩn: trước đó là chứng cứ. Đã xoá rồi thì không đổi gì.
+    /// sau khi đã gỡ ẩn: trước đó là chứng cứ. Đã xoá rồi thì không đổi gì. Tên người đứng tên giấy tờ mà chứng cứ trỏ tới nằm ở bảng riêng, có khi hàng
+    /// của một nhánh đã tách còn cần: `VersionService::erase_holder` xoá theo yêu cầu, job dọn xoá khi hết hạn.
     pub(crate) async fn erase_content(
         &self,
         tenant: &TenantContext,
@@ -387,19 +381,12 @@ impl RestrictionService {
         if row.lifted_at.is_none() {
             return Err(still_active(id));
         }
-        let find = transaction.find::<RestrictionContent>().filter(RestrictionContent::ID.eq(id));
-        let kept = find.one().await?.and_then(|row| row.content);
         transaction
             .update::<RestrictionContent>()
             .set(RestrictionContent::CONTENT, None)
             .filter(RestrictionContent::ID.eq(id))
             .exec()
             .await?;
-        forget_holders(
-            &transaction,
-            kept.iter().flat_map(|json| holders_in_evidence(json)).collect(),
-        )
-        .await?;
         let kind = caller::kind(principal).as_str().to_owned();
         let after = transaction
             .update::<Restriction>()

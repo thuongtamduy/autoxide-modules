@@ -1,6 +1,7 @@
 //! Gợi ý khi gõ: có trần, đúng website, đúng giá.
 
 use super::*;
+use autoxide_kernel::db::Queries as _;
 
 #[tokio::test]
 async fn goi_y_co_tran() {
@@ -34,6 +35,38 @@ async fn goi_y_co_tran() {
         };
         let (one, many) = (cost("ao9").await, cost("ao").await);
         assert!(many <= one + 2, "{one} {many}");
+    })
+    .await
+    .unwrap();
+}
+
+/// Hãng đang bán đứng sau rất nhiều hãng khớp chữ mà chưa bán gì (hơn một lô) vẫn ra.
+#[tokio::test]
+async fn hang_dang_ban_dung_sau_nhieu_hang_chua_ban() {
+    TestDatabase::run(async |test| {
+        use crate::entity::Brand;
+        let app = app(test).await;
+        let sold = json!({"name": "Hãng Zét"});
+        let sold = ok(&app, "POST", "/brands", Some(sold)).await["id"].clone();
+        let mut body = simple("Áo", "AO");
+        body["brand_id"] = sold.clone();
+        on_sale(&app, "ada", body).await;
+        let tenant = app.default_tenant();
+        let sold: uuid::Uuid = sold.as_str().unwrap().parse().unwrap();
+        let read = tenant.db().read_latest();
+        let first = read.find::<Brand>().filter(Brand::ID.eq(sold)).one().await.unwrap().unwrap();
+        let rows = (0..230).map(|number| Brand {
+            id: uuid::Uuid::now_v7(),
+            // Tên trùng nhau từng nhóm: ranh giới của lô rơi giữa các tên bằng nhau.
+            name: format!("Hãng A{}", number / 50),
+            name_folded: format!("hang a{}", number / 50),
+            slug: format!("hang-a-{number}"),
+            ..first.clone()
+        });
+        let write = tenant.db().begin_write().await.unwrap();
+        write.insert_many(rows.collect::<Vec<_>>()).exec().await.unwrap();
+        write.commit().await.unwrap();
+        assert_eq!(suggested(&app, "hãng", "").await.1, ["Hãng Zét"]);
     })
     .await
     .unwrap();

@@ -445,15 +445,12 @@ async fn random_walk(seed: u64, steps: usize) -> (usize, usize) {
     tried.into_inner().unwrap()
 }
 
-/// Chạy nhiều hơn: `CONTENT_WALK=2,3,4:200` (hạt giống, số bước).
+/// Đổi `restrictions_view.rs` hay `public_resolve.rs` thì chạy tay một lượt dài hơn: thêm hạt giống, tăng số bước.
 #[tokio::test]
 async fn viec_ngau_nhien_giu_451() {
-    let walk = std::env::var("CONTENT_WALK").unwrap_or_else(|_| "1,8:60".to_owned());
-    let (seeds, steps) = walk.split_once(':').unwrap();
     let mut total = (0, 0);
-    for seed in seeds.split(',') {
-        let tried = random_walk(seed.parse().unwrap(), steps.parse().unwrap()).await;
-        println!("hạt {seed}: {tried:?}");
+    for seed in [1, 8] {
+        let tried = random_walk(seed, 60).await;
         total = (total.0 + tried.0, total.1 + tried.1);
     }
     assert!(total.0 > 0 && total.1 > 0, "không thử được gì: {total:?}");

@@ -245,3 +245,55 @@ async fn do_hang_nhap_cua_nut_tren() {
     .await
     .unwrap();
 }
+
+/// Combo của chi nhánh trỏ tới biến thể của hàng NHÁP ở nút trên: câu trả lời giống hệt câu cho một ID không có thật, và không nói SKU. Món đã nằm sẵn
+/// trong combo thì sửa số lượng vẫn được.
+#[tokio::test]
+async fn combo_khong_do_duoc_hang_nhap_cua_nut_tren() {
+    TestDatabase::run(async |test| {
+        let world = World::new(test).await;
+        let app = &world.app;
+        let draft = ok(app, "POST", "/products", Some(simple("Chưa ra mắt", "SKU-KIN"))).await;
+        let sold = on_sale(app, "ada", simple("Chung", "CHUNG")).await;
+        let own = format!("/products/{}", id(&draft));
+        assert_eq!(send(app, "north", "GET", &own, "*", None).await.0, StatusCode::NOT_FOUND);
+        let bundle = |name: &str, sku: &str| {
+            let mut body = simple(name, sku);
+            body["kind"] = json!("bundle");
+            Some(body)
+        };
+        let slot = |combo: &Value| {
+            format!("/products/{}/variants/{}/components", id(combo), id(&combo["variants"][0]))
+        };
+        let with = |ids: &[&Value], quantity: i32| {
+            let rows = ids.iter().map(|id| json!({"variant_id": id, "quantity": quantity}));
+            Some(json!({"components": rows.collect::<Vec<_>>()}))
+        };
+        let (kin, chung) = (&draft["variants"][0]["id"], &sold["variants"][0]["id"]);
+        let made = ok_as(app, "north", "POST", "/products", bundle("Bộ", "BO")).await;
+        let set = async |components: Option<Value>| {
+            let (status, answer) = send(app, "north", "PUT", &slot(&made), "*", components).await;
+            assert!(!answer.to_string().contains("SKU-KIN"), "{answer}");
+            let wrong = if status.is_success() { Vec::new() } else { problems(&answer) };
+            (status, wrong)
+        };
+        let missing = set(with(&[&json!(Uuid::now_v7())], 1)).await;
+        assert_eq!(missing.1, ["components.variant_id:not_found"]);
+        assert_eq!(set(with(&[kin], 1)).await, missing);
+        assert_eq!(set(with(&[chung, kin], 1)).await.0, missing.0);
+        assert_eq!(set(with(&[chung], 1)).await.0, StatusCode::OK);
+        // Hàng nháp mà là combo cũng không được báo khác đi.
+        let hidden = ok(app, "POST", "/products", bundle("Bộ kín", "BO-KIN")).await;
+        assert_eq!(set(with(&[&hidden["variants"][0]["id"]], 1)).await, missing);
+
+        // Người ở nút gốc đặt món nháp vào combo của chi nhánh; người chi nhánh vẫn sửa được phần còn lại.
+        ok(app, "PUT", &slot(&made), with(&[kin, chung], 1)).await;
+        let (status, answer) =
+            send(app, "north", "PUT", &slot(&made), "*", with(&[kin, chung], 2)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(set(with(&[chung], 2)).await.0, StatusCode::OK);
+        assert_eq!(set(with(&[kin, chung], 2)).await, missing, "bỏ ra rồi thì như chưa từng có");
+    })
+    .await
+    .unwrap();
+}

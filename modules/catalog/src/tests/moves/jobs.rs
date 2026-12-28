@@ -204,3 +204,80 @@ async fn moi_loai_job_da_khai() {
     .await
     .unwrap();
 }
+
+/// Như trên ở khách vừa tách: nó chỉ có một chuỗi job tự nối tiếp, không có job xếp sẵn cho từng mốc giờ.
+#[tokio::test]
+async fn khach_vua_tach_van_ghi_so_gia_sau_mot_dot_hong() {
+    TestDatabase::run(async |test| {
+        let (app, tree) = acme(test).await;
+        let made = on_sale(&app, "ada", at(simple("Hàng", "HA"), tree.a)).await;
+        for (hours, amount) in [(1, 91_000), (40, 92_000)] {
+            let item = json!({"variant_id": made["variants"][0]["id"], "amount_minor": amount});
+            let starts = app.clock().now() + Duration::from_hours(hours);
+            let change = json!({"items": [item], "starts_at": starts});
+            ok(&app, "POST", "/price-changes", Some(change)).await;
+        }
+        settle(&app).await;
+        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
+        settle(&app).await;
+        app.users().set("north", boss().in_tenant(north.id()));
+        let target = kit::uuid(id(&made).parse().unwrap(), sqlite(&app));
+        kit::schema(north.database(), &format!("CREATE UNIQUE INDEX broken ON catalog_price_history (product_id) WHERE product_id = {target}")).await;
+        // Hỏng lâu hơn mọi lượt thử lại của core, nhưng hết hỏng trước lần đổi giá thứ hai.
+        exhaust(&app).await;
+        exhaust(&app).await;
+        kit::schema(north.database(), "DROP INDEX broken").await;
+        for _ in 0..30 {
+            app.clock().advance(Duration::from_hours(1));
+            settle(&app).await;
+        }
+        let uri = format!("/price-history?limit=100&product_id={}", id(&made));
+        let lines = crate::tests::ok_as(&app, "north", "GET", &uri, None).await;
+        let booked: Vec<i64> =
+            lines.as_array().unwrap().iter().filter_map(|one| one["amount_minor"].as_i64()).collect();
+        assert!(booked.contains(&91_000) && booked.contains(&92_000), "{booked:?}");
+    })
+    .await
+    .unwrap();
+}
+
+/// Giá hẹn giờ của một hàng không ghi sổ được: giá của các hàng sau vẫn vào sổ, đợt sau của chúng vẫn được hẹn, và job báo lỗi chứ không im.
+#[tokio::test]
+async fn mot_dong_hong_khong_chan_viec_ghi_so_gia() {
+    TestDatabase::run(async |test| {
+        let (app, _) = acme(test).await;
+        let made = three(&app, json!({}), false).await;
+        let starts = |hours: i64| app.clock().now() + Duration::from_hours(hours);
+        for (one, minute) in made.iter().zip(0..) {
+            for (hours, amount) in [(1, 91_000), (30, 92_000)] {
+                let item = json!({"variant_id": one["variants"][0]["id"], "amount_minor": amount});
+                let at = starts(hours) + Duration::from_mins(minute);
+                ok(&app, "POST", "/price-changes", Some(json!({"items": [item], "starts_at": at})))
+                    .await;
+            }
+        }
+        let target = kit::uuid(id(&made[0]).parse().unwrap(), sqlite(&app));
+        // Sổ của hàng này đã có một dòng: từ đây nó từ chối mọi dòng mới.
+        kit::schema(app.database(), &format!("CREATE UNIQUE INDEX broken ON catalog_price_history (product_id) WHERE product_id = {target}")).await;
+        app.clock().advance(Duration::from_hours(2));
+        let booked = async |one: &Value| {
+            let uri = format!("/price-history?limit=100&product_id={}", id(one));
+            let lines = ok(&app, "GET", &uri, None).await;
+            let lines = lines.as_array().unwrap().iter();
+            lines.filter(|line| [91_000, 92_000].map(Value::from).contains(&line["amount_minor"])).count()
+        };
+        exhaust(&app).await;
+        assert_eq!((booked(&made[1]).await, booked(&made[2]).await), (1, 1));
+        app.clock().advance(Duration::from_hours(30));
+        exhaust(&app).await;
+        assert_eq!((booked(&made[1]).await, booked(&made[2]).await), (2, 2), "đợt sau");
+        assert_eq!(booked(&made[0]).await, 0);
+        // Ghi lại được thì tự ghi bù, dù mọi lượt thử lại đã hết từ lâu.
+        kit::schema(app.database(), "DROP INDEX broken").await;
+        app.clock().advance(Duration::from_hours(6));
+        settle(&app).await;
+        assert_eq!(booked(&made[0]).await, 2);
+    })
+    .await
+    .unwrap();
+}

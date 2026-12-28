@@ -272,6 +272,11 @@ async fn fill(app: &TestApp) {
     made(app, "/placements", WHO, json!({"key": "home.hero", "name": "Đầu trang"})).await;
     let banner = json!({"locale": "vi", "title": "Khuyến mãi", "link_url": "/khuyen-mai"});
     made(app, "/placements/home.hero/banners", WHO, banner).await;
+    // Khách vừa tách ra mà việc dọn chưa chạy.
+    let tenant = app.default_tenant();
+    let transaction = tenant.db().begin_write().await.unwrap();
+    crate::split_mark::put(&transaction, tenant.id()).await.unwrap();
+    transaction.commit().await.unwrap();
 }
 
 /// Lùi từng migration từ mới nhất về database trống, mỗi bước lùi – nâng – lùi (đầu file).

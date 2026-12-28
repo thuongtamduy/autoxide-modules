@@ -85,13 +85,6 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
-impl ProductVersionLabel {
-    /// ID các dòng [`DocumentHolder`] mà giấy tờ trong nhãn trỏ tới.
-    pub(crate) fn holders(&self) -> impl Iterator<Item = Uuid> {
-        self.documents.iter().filter_map(|one| one.holder_id)
-    }
-}
-
 /// The texts of a page in one language.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Schema)]
 pub(crate) struct CatalogVersionTexts {

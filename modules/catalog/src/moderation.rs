@@ -270,7 +270,7 @@ impl ContentSource for Declared {
             CATEGORY => categories(tenant, &shop, ids, pictures).await?,
             BRAND => brands(tenant, ids, pictures).await?,
             COLLECTION => collections(tenant, ids).await?,
-            ATTRIBUTE => attributes(tenant, ids).await?,
+            ATTRIBUTE => attributes(tenant, &shop, ids).await?,
             _ => Vec::new(),
         };
         // Website chỉ phục vụ các ngôn ngữ đang bật; chữ của ngôn ngữ đã tắt vẫn còn trong database.
@@ -519,15 +519,26 @@ async fn collections(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<Content
     Ok(records.collect())
 }
 
-/// Thuộc tính, và từng lựa chọn của nó, chỉ hiện ở website khi có hàng đang bán mang nó.
-async fn attributes(tenant: &TenantContext, ids: &[Uuid]) -> Result<Vec<ContentRecord>, Error> {
+/// Thuộc tính, và từng lựa chọn của nó, chỉ hiện ở website khi có hàng đang bán, không bị ẩn, mang nó. Giá trị riêng của một biến thể đang tắt thì không hiện. Hàng
+/// đã ngừng bán tính là không công khai, như chính sản phẩm đó ([`products`]).
+async fn attributes(
+    tenant: &TenantContext,
+    shop: &Shop,
+    ids: &[Uuid],
+) -> Result<Vec<ContentRecord>, Error> {
     let read = tenant.db().read_latest();
     let rows = read.find::<Attribute>().filter(Attribute::ID.is_in(ids.iter().copied()));
     let rows = rows.all().await?;
+    let hidden = hidden(tenant, shop).await?;
     let on_sale = |of: Vec<Uuid>| {
-        let selling = read.sub(Product::ID).filter(Product::STATUS.eq("active".to_owned()));
+        let mut selling = read.sub(Product::ID).filter(Product::STATUS.eq("active".to_owned()));
+        if let Some(open) = hidden.open_products(&read) {
+            selling = selling.filter(open);
+        }
         let find = read.find::<AttributeValue>().filter(AttributeValue::ATTRIBUTE_ID.is_in(of));
+        let off = read.sub(Variant::ID).filter(Variant::ACTIVE.eq(false));
         find.filter(AttributeValue::PRODUCT_ID.exists_in(selling, Product::ID))
+            .filter(!AttributeValue::OWNER_ID.exists_in(off, Variant::ID))
     };
     let shown = rows.iter().filter(|row| row.visible).map(|row| row.id).collect();
     let used = on_sale(shown).select((AttributeValue::ATTRIBUTE_ID,));

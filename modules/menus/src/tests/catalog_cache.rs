@@ -342,3 +342,35 @@ async fn m0006_lui_va_nang() {
     .await
     .unwrap();
 }
+
+/// Danh mục vừa được xếp vào nhóm hàng mà luật cấm trưng bày: menu thôi dẫn tới nó ngay, không đợi bộ nhớ đệm hết hạn; xếp lại đúng nhóm thì hiện lại.
+#[tokio::test]
+async fn danh_muc_bi_cam_trung_bay_thi_roi_menu_ngay() {
+    TestDatabase::run(async |test| {
+        // Thuốc lá: website thôi trưng bày từ 24/12/2026.
+        test.clock().set(Timestamp::from_utc(2027, 2, 1, 2, 0, 0).unwrap());
+        let all: Vec<&str> = EDITOR.into_iter().chain(SHOP).collect();
+        let app = TestApp::builder(test)
+            .setting("APP_MENUS_PUBLIC_CACHE_SECONDS", "3600")
+            .user("ada", ADA, &all)
+            .module(content::module())
+            .module(crate::module())
+            .module(::catalog::module())
+            .build()
+            .await
+            .unwrap();
+        let shelf = json!({"translations": both("Kệ")});
+        let shelf = id(&ok(&app, "POST", "/catalog/categories", shelf).await);
+        let header = menu(&app, "vi").await;
+        point(&app, &header, "category", &shelf).await;
+        deliver(&app).await;
+        let uri = format!("/catalog/categories/{shelf}/rule-groups");
+        for (group, count) in [("label-other", 1), ("label-08", 0), ("label-other", 1)] {
+            ok(&app, "PUT", &uri, json!({"groups": [group]})).await;
+            deliver(&app).await;
+            assert_eq!(shown(&app, "locale=vi").await.0.len(), count, "{group}");
+        }
+    })
+    .await
+    .unwrap();
+}

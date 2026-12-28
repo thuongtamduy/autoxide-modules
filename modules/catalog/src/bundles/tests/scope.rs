@@ -167,11 +167,38 @@ async fn doi_nhanh_thi_mon_ngoai_tam_voi_nhu_da_mat() {
             let listed = list.contains(&"Bộ".to_owned());
             (sellable, listed, page.to_string().contains(marker), own["sku"].clone())
         };
+        // Website của cả khách không ở nút nào, nên chỉ biết món đã ra ngoài tầm với qua bảng giá theo khoảng giờ.
+        let whole = async || {
+            let list = public_names(&app, "/products?locale=vi").await;
+            let (_, page) = crate::tests::public(&app, "/products/bo?locale=vi").await;
+            (list.contains(&"Bộ".to_owned()), page["data"]["sale_status"].clone())
+        };
         assert_eq!(state().await, (true, true, true, json!("MON-A")));
+        assert_eq!(whole().await, (true, json!("on_sale")));
         let write = autoxide_testkit::all_tenants(tenant.database()).begin_write().await.unwrap();
         OrgTree::move_subtree(&write, tenant.id(), tree.a1, tree.b, 8).await.unwrap();
         write.commit().await.unwrap();
         assert_eq!(state().await, (false, false, false, Value::Null));
+        crate::search::tests::unit_moved(&app, &tenant).await;
+        assert_eq!(state().await, (false, false, false, Value::Null));
+        assert_eq!(whole().await, (false, json!("unavailable")));
+        // Thay bằng món dùng được ở chỗ mới thì mọi website bán lại; đặt lại món cũ thì không được.
+        let other =
+            on_sale(&app, "ada", at(simple("Món chung", "MON-C"), tree.root).unwrap()).await;
+        ok(&app, "PUT", &slot(&made), parts(&[(first(&other), 1)])).await;
+        assert_eq!(state().await, (true, true, false, json!("MON-C")));
+        assert_eq!(whole().await, (true, json!("on_sale")));
+        let (status, _) =
+            send(&app, "ada", "PUT", &slot(&made), "*", parts(&[(first(&part), 1)])).await;
+        assert_eq!(status.as_u16(), 422);
+        // Dời về thì đặt lại được món cũ.
+        let write = autoxide_testkit::all_tenants(tenant.database()).begin_write().await.unwrap();
+        OrgTree::move_subtree(&write, tenant.id(), tree.a1, tree.a, 8).await.unwrap();
+        write.commit().await.unwrap();
+        crate::search::tests::unit_moved(&app, &tenant).await;
+        ok(&app, "PUT", &slot(&made), parts(&[(first(&part), 1)])).await;
+        assert_eq!(state().await, (true, true, true, json!("MON-A")));
+        assert_eq!(whole().await, (true, json!("on_sale")));
     })
     .await
     .unwrap();
