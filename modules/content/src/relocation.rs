@@ -55,7 +55,7 @@ pub(crate) fn relocation() -> Relocation {
         .follow_jobs(RunSchedule::KIND, "schedule_id", "content_schedule")
         .follow_jobs(PruneRevisions::KIND, "entry_id", "content_entry")
         .follow_jobs(SettleFiles::KIND, "entry_id", "content_entry")
-        // Lượt báo gộp của khách cũ ở lại: khách mới tự báo từ việc tiếp theo.
+        // Lượt báo gộp của khách cũ ở lại; khách mới tự xếp lượt của mình cho việc còn dở (`notice::after_split`).
         .stay_jobs(&[TellPublishers::KIND, TellScheduler::KIND, TellMoved::KIND])
         // Việc nốt của một lượt gộp ở khách đã nhận.
         .stay_jobs(&[SettleMerged::KIND])

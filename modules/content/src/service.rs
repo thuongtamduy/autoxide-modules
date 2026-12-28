@@ -319,14 +319,15 @@ impl EntryService {
         page: &PageRequest,
     ) -> Result<Page<EntryListing>, Error> {
         // Phạm vi `content.read` của người gọi (nút + nhánh): index `(tenant_id, org_id, id)`.
-        let scope = principal.scope(&CONTENT_READ, EntryListing::ORG_ID, NO_OWNER)?;
+        let scope = || principal.scope(&CONTENT_READ, EntryListing::ORG_ID, NO_OWNER);
         // `read()` trả một handle tạm; giữ nó trong biến để `find` (mượn handle) sống đủ lâu — luật mượn của Rust.
         let read = tenant.db().read();
         // `EntryListing`: không đọc cột `body`.
-        let mut find = read.find::<EntryListing>().filter(scope);
+        let mut find = read.find::<EntryListing>().filter(scope()?);
         match filter.org_id {
             _ if filter.lost_links => {
-                find = find.filter(moved_units::filter(&read, tenant, filter.org_id).await?);
+                find =
+                    find.filter(moved_units::filter(&read, tenant, filter.org_id, &scope).await?);
             }
             Some(org) => find = find.filter(EntryListing::ORG_ID.eq(org)),
             None => {}

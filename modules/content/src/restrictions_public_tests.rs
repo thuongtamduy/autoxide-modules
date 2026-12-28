@@ -351,7 +351,11 @@ async fn khong_gi_thay_duoc_451() {
             assert_eq!(problem["code"], "content.path_is_prefix");
         }
         for action in ["unpublish", "archive"] {
-            refused("POST", &format!("/entries/{post}/{action}"), None).await;
+            let uri = format!("/entries/{post}/{action}");
+            let (status, problem) = call(&app, "POST", &uri, "ada", None).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+            assert_eq!(problem["code"], "content.restricted_address_used");
+            assert!(problem["detail"].as_str().unwrap().contains(&here), "{problem}");
         }
         for path in ["/blog/dia-chi-cu", &here] {
             assert_eq!(resolve(&app, path).await.0.as_u16(), 451, "{path}");

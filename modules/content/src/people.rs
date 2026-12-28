@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::ai_label::EntryAi;
 use crate::authors::{self, Author};
+use crate::authors_erased;
 use crate::entity::{Entry, EntryListing};
 use crate::held_files::HeldFiles;
 use crate::restrictions::Restriction;
@@ -278,16 +279,18 @@ impl SubjectData for People {
         let Subject::Contact(id) = subject else { return Ok(()) };
         let read = tenant.db().read_latest();
         let found = read.find::<Author>().filter(Author::ID.eq(*id)).all().await?;
-        if found.is_empty() {
-            return Ok(());
-        }
         self.drop_photos(tenant, &found).await?;
         let transaction = tenant.db().begin_write().await?;
         // Khoá: lệnh xoá tay cùng hồ sơ chạy song song thì bên sau thấy không còn gì, không phát event lần hai.
         let author =
             transaction.find::<Author>().filter(Author::ID.eq(*id)).for_update().all().await?;
         authors::erase(&transaction, tenant, self.outbox.as_ref(), &author).await?;
+        // Kể cả khi không thấy hồ sơ: người quản lý có thể đã xoá tay nó trước khi người đó đòi, mà một nhánh đã tách còn giữ bản chép.
+        authors_erased::remember(&transaction, tenant.id(), [*id]).await?;
         transaction.commit().await?;
+        if author.is_empty() {
+            return Ok(());
+        }
         tracing::info!(author_id = %id, "content author erased on request");
         self.report_photos(tenant, &author).await;
         Ok(())

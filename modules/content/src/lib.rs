@@ -178,9 +178,15 @@ mod redirects_scope_tests;
 #[cfg(test)]
 mod redirects_tests;
 #[cfg(test)]
+mod relocation_images_tests;
+#[cfg(test)]
+mod relocation_rounds_tests;
+#[cfg(test)]
 mod relocation_shared_tests;
 #[cfg(test)]
 mod relocation_tests;
+#[cfg(test)]
+mod restrictions_hold_tests;
 #[cfg(test)]
 mod restrictions_public_tests;
 #[cfg(test)]

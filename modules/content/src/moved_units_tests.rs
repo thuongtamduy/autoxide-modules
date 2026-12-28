@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use autoxide_kernel::access::Scope;
 use autoxide_kernel::event::Delivered;
 use autoxide_kernel::tenancy::{OrgId, OrgTree};
 use autoxide_kernel::time::Timestamp;
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::moved_units::{OnMoved, UNIT_MOVED};
-use crate::org_tests::{app_with, call, id, made, publish};
+use crate::org_tests::{ALL, app_with, call, id, made, publish};
 use crate::relocation_tests::{draft, put, term};
 use crate::schedules_tests::later;
 
@@ -117,6 +118,70 @@ async fn doi_nut_thi_bao_nguoi_dang_bai() {
             (shown().await, lost(&app, "boss", root).await.len()),
             (2, 0),
             "dời về: hiện lại"
+        );
+    })
+    .await
+    .unwrap();
+}
+
+/// Cây: gốc → A → u0..uN; gốc → B. Mỗi nút u có một bài gắn chuyên mục của A. Dời từng... dời cả cụm: các nút u sang B.
+async fn many(test: &TestDatabase, units: usize) -> (TestApp, Vec<OrgId>, OrgId) {
+    let unit = || OrgId::from_uuid(Uuid::now_v7());
+    let (a, b) = (unit(), unit());
+    let leaves: Vec<OrgId> = (0..units).map(|_| unit()).collect();
+    let last = *leaves.last().unwrap();
+    let grants: Vec<_> = ALL.iter().map(|name| (*name, Scope::Subtree)).collect();
+    let app = TestApp::builder(test)
+        .user("boss", 4, &ALL)
+        .member("last", 5, last, &grants)
+        .publish_users()
+        .module(crate::module())
+        .build()
+        .await
+        .unwrap();
+    let tenant = app.default_tenant().id();
+    let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+    let root = OrgTree::insert_root(&write, tenant).await.unwrap();
+    for one in [a, b] {
+        OrgTree::insert(&write, tenant, one, root, 8).await.unwrap();
+    }
+    for one in &leaves {
+        OrgTree::insert(&write, tenant, *one, a, 8).await.unwrap();
+    }
+    write.commit().await.unwrap();
+    let news = term(&app, "boss", a.as_uuid(), "category", "cua-a", None).await;
+    for (at, one) in leaves.iter().enumerate() {
+        let post = draft(&app, "boss", one.as_uuid(), "post", &format!("bai-{at}")).await;
+        put(&app, "boss", &format!("/entries/{post}/terms"), json!({"term_ids": [news]})).await;
+    }
+    let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+    for one in &leaves {
+        OrgTree::move_subtree(&write, tenant, *one, b, 8).await.unwrap();
+    }
+    write.commit().await.unwrap();
+    (app, leaves, b)
+}
+
+/// Người chỉ có quyền ở nút thứ 105: danh sách `lost_links` của nút cha phải có bài của họ.
+#[tokio::test]
+async fn nhieu_nut_mat_lien_ket() {
+    TestDatabase::run(async |test| {
+        let (app, leaves, b) = many(test, 105).await;
+        let of = async |who: &str, unit: OrgId| {
+            let uri =
+                format!("/entries?lost_links=true&limit=100&count=true&org_id={}", unit.as_uuid());
+            let (status, page) = call(&app, "GET", &uri, who, None).await;
+            assert_eq!(status, StatusCode::OK, "{page}");
+            (page["data"].as_array().unwrap().len(), page["pagination"]["total"].clone())
+        };
+        let last = *leaves.last().unwrap();
+        assert_eq!(of("last", last).await, (1, json!(1)), "đối chứng: hỏi đúng nút");
+        let narrow = of("last", b).await;
+        let whole = of("boss", b).await;
+        assert_eq!(
+            (narrow, whole),
+            ((1, json!(1)), (100, json!(105))),
+            "(người của nút cuối, người của cả khách)"
         );
     })
     .await

@@ -21,6 +21,7 @@
   "content.parent_not_translated": "Trang cha `{parent_id}` chưa có bản dịch `{locale}`; hãy dịch trang cha trước.",
   "content.path_has_redirect": "Người quản trị đã đặt chuyển hướng từ `{path}`; hãy xoá hay sửa chuyển hướng đó trước khi đăng mục vào địa chỉ này.",
   "content.old_path_reserved": "Mục sẽ rời địa chỉ `{path}`, nơi một website khác của khách đang đặt chuyển hướng, nên người đọc của mục sẽ gặp \"không tìm thấy\" thay vì được dẫn sang địa chỉ mới. Hãy giữ địa chỉ, hoặc nhờ người biên tập của cả khách xoá chuyển hướng đó trước.",
+  "content.restricted_address_used": "Nội dung ở địa chỉ `{path}` đang bị ẩn vì lý do pháp lý, và thay đổi này sẽ để một thứ khác của khách hiện ra ở đó. Hãy đổi địa chỉ hay xoá thứ kia trước.",
   "content.path_reserved": "Một website khác của khách đang dùng địa chỉ `{path}`; hãy chọn slug khác, hoặc nhờ người biên tập của cả khách.",
   "content.path_is_prefix": "Địa chỉ `{path}` thuộc về `{prefix}`, nơi một website của khách đặt bài viết, chuyên mục hay thẻ; hãy chọn slug khác.",
   "content.path_in_module": "Địa chỉ `{path}` thuộc về `{prefix}`, nơi module `{module}` đặt trang của nó trên một website của khách: hãy chọn slug khác, hoặc đổi tiền tố đó trong cài đặt của `{module}` trước.",

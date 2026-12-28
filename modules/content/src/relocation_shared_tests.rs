@@ -24,7 +24,7 @@ const NEWS: &str = "/public/terms/category/tin?locale=vi";
 
 impl World {
     /// Bài `slug` ở nút `org`, gắn các chuyên mục `terms` và tác giả `authors`, đã đăng.
-    async fn post(
+    pub(crate) async fn post(
         &self,
         who: &str,
         org: OrgId,
@@ -40,39 +40,39 @@ impl World {
         post
     }
 
-    async fn author(&self, who: &str, org: OrgId, slug: &str) -> String {
+    pub(crate) async fn author(&self, who: &str, org: OrgId, slug: &str) -> String {
         let body =
             json!({"name": format!("Tác giả {slug}"), "slug": slug, "org_id": org.as_uuid()});
         id(&made(&self.app, "/authors", who, body).await)
     }
 
     /// Người trong hồ sơ `author` đòi xoá dữ liệu ở khách `slug`.
-    async fn erase(&self, slug: &str, author: &str) {
+    pub(crate) async fn erase(&self, slug: &str, author: &str) {
         let person = Subject::Contact(author.parse().unwrap());
         let people = crate::people::People::offline();
         people.erase(&self.tenant(slug).await, &person).await.unwrap();
     }
 
-    async fn image(&self, who: &str, name: &str) -> String {
+    pub(crate) async fn image(&self, who: &str, name: &str) -> String {
         let bytes = crate::images_tests::picture(600, 400);
         let file = crate::seo_tests::upload(&self.app, who, name, "image/png", &bytes).await;
         crate::images_tests::set_public(&self.app, who, &file, true).await;
         file
     }
 
-    async fn opens(&self, url: &Value) -> bool {
+    pub(crate) async fn opens(&self, url: &Value) -> bool {
         let answer = self.app.get(url.as_str().unwrap()).send().await.unwrap();
         answer.status_code() == StatusCode::OK
     }
 
-    async fn settle(&self) {
+    pub(crate) async fn settle(&self) {
         deliver(&self.app).await;
         while self.app.run_jobs().await.unwrap() > 0 {}
         deliver(&self.app).await;
     }
 
     /// Dời nút trong cây tổ chức của `acme`, như module tổ chức của core.
-    async fn move_unit(&self, unit: OrgId, under: OrgId) {
+    pub(crate) async fn move_unit(&self, unit: OrgId, under: OrgId) {
         let acme = self.tenant("acme").await;
         let write = autoxide_testkit::all_tenants(acme.database()).begin_write().await.unwrap();
         OrgTree::move_subtree(&write, acme.id(), unit, under, 8).await.unwrap();
@@ -80,13 +80,13 @@ impl World {
     }
 
     /// Gộp khách `from` vào dưới nút `under` của `into`; `Err`: câu của kế hoạch không cho chạy.
-    async fn merge(&self, from: &str, into: &str, under: OrgId) -> Result<(), String> {
+    pub(crate) async fn merge(&self, from: &str, into: &str, under: OrgId) -> Result<(), String> {
         let merged = self.app.merge_tenant(from, into, under).await;
         merged.map(drop).map_err(|error| error.to_string())
     }
 
     /// Slug các bài trên trang chuyên mục `slug`.
-    async fn listed(&self, who: &str, slug: &str) -> Vec<String> {
+    pub(crate) async fn listed(&self, who: &str, slug: &str) -> Vec<String> {
         let page = self.get(who, &format!("/public/terms/category/{slug}?locale=vi")).await;
         let rows = page["data"]["entries"].as_array().unwrap();
         let mut slugs: Vec<String> =

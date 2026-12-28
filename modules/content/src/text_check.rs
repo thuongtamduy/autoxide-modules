@@ -8,8 +8,17 @@ use crate::redirects_check::is_invisible;
 
 /// Ghép hai biểu tượng thành một (gia đình, nghề nghiệp).
 const JOINER: char = '\u{200D}';
-/// Vẽ ký tự trước nó thành biểu tượng màu (`❤` thành `❤️`).
-const EMOJI_STYLE: char = '\u{FE0F}';
+/// Vẽ ký tự trước nó thành biểu tượng màu (`❤` thành `❤️`), hay thành nét đen (`☎︎`).
+const STYLES: [char; 2] = ['\u{FE0F}', '\u{FE0E}'];
+/// Khung phím của `1️⃣`, luôn đứng sau số và ký tự kiểu.
+const KEYCAP: char = '\u{20E3}';
+/// Cờ Anh, Scotland, Wales: `🏴` kèm chữ viết bằng ký tự ẩn. Chỉ đúng ba chuỗi này: dãy ẩn khác là chỗ giấu chữ.
+const FLAG: char = '🏴';
+const REGIONS: [&str; 3] = [
+    "\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+    "\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+    "\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}",
+];
 
 /// `lines`: chữ nhiều dòng.
 pub(crate) fn reject_invisible(
@@ -19,10 +28,11 @@ pub(crate) fn reject_invisible(
     problems: &mut Vec<FieldError>,
 ) {
     let mut before = ' ';
-    for c in text.chars() {
+    let mut rest = text.chars();
+    while let Some(c) = rest.next() {
         let control = c.is_control() && !(lines && matches!(c, '\n' | '\r' | '\t'));
         let separator = matches!(c, '\u{2028}' | '\u{2029}');
-        if control || separator || (is_invisible(c) && !in_emoji(before, c)) {
+        if control || separator || (is_invisible(c) && !in_emoji(before, c, rest.clone().next())) {
             let field = field.to_owned();
             problems.push(if lines {
                 FieldError::new(
@@ -40,17 +50,22 @@ pub(crate) fn reject_invisible(
             return;
         }
         before = c;
+        if c == FLAG
+            && let Some(after) = REGIONS.iter().find_map(|one| rest.as_str().strip_prefix(one))
+        {
+            rest = after.chars();
+        }
     }
 }
 
-/// `c` là phần của một biểu tượng: đứng ngay sau một biểu tượng, không sau chữ, khoảng trắng hay dấu câu thường.
-fn in_emoji(before: char, c: char) -> bool {
-    match c {
-        // `1️⃣`, `#️⃣` là số và dấu thường kèm ký tự này.
-        EMOJI_STYLE => symbol(before) || matches!(before, '0'..='9' | '#' | '*'),
-        JOINER => symbol(before) || before == EMOJI_STYLE,
-        _ => false,
+/// `c` là phần của một biểu tượng: đứng ngay sau một biểu tượng, không sau chữ, khoảng trắng hay dấu câu thường; ký tự ghép thì phải có biểu
+/// tượng nữa ở ngay sau (`after`).
+fn in_emoji(before: char, c: char, after: Option<char>) -> bool {
+    if c == JOINER {
+        return (symbol(before) || STYLES.contains(&before)) && after.is_some_and(symbol);
     }
+    let key = matches!(before, '0'..='9' | '#' | '*') && after == Some(KEYCAP);
+    STYLES.contains(&c) && (symbol(before) || key)
 }
 
 fn symbol(c: char) -> bool {
@@ -83,6 +98,15 @@ mod tests {
             " \u{200D}",
             "❤\u{FE0F}\u{FE0F}",
             "👨\u{200D}\u{200D}👩",
+            "SĐT 09\u{FE0F}12\u{FE0F}34",
+            "Bếp ™\u{200D}Việt",
+            "Quà ❤\u{200D}",
+            "Tin \u{2800}\u{2800}",
+            "a\u{17B4}b",
+            "a\u{180B}b",
+            // Chữ giấu sau lá cờ, và lá cờ thiếu ký tự kết.
+            "🏴\u{E0073}\u{E0065}\u{E0078}\u{E007F}",
+            "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}",
         ] {
             assert_eq!(codes(text, false), ["format"], "{text:?}");
             assert_eq!(codes(text, true), ["format"], "{text:?}");
@@ -95,6 +119,8 @@ mod tests {
             "Phở bò Hà Nội – 50% “ngon”",
             "Pho\u{31B}\u{309}",
             "",
+            "Gọi ☎\u{FE0E} ngay, quay lại ↩\u{FE0E}",
+            "Cờ 🇻🇳 🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F} 👩🏽\u{200D}💻",
             "1\u{FE0F}\u{20E3} ❤\u{FE0F} 👨\u{200D}👩\u{200D}👧 ❤\u{FE0F}\u{200D}🔥 👍🏽",
         ] {
             assert!(codes(text, false).is_empty(), "{text:?}");

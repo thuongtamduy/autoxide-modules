@@ -14,13 +14,13 @@
 use std::sync::Arc;
 
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::db::{Queries as _, TenantTx};
+use autoxide_kernel::db::{AcceptedBy, Queries, Tenant, TenantTx};
 use autoxide_kernel::error::{Error, ErrorKind};
 use autoxide_kernel::job::{
     EnqueueOptions, Job, JobContext, JobHandler, JobQueue, JobRegistration,
 };
 use autoxide_kernel::module::StartContext;
-use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::tenancy::{TenantContext, root_of};
 use autoxide_kernel::time::{Duration, Timestamp};
 use autoxide_notifications::api::{
     Category, Channel, HolderUnits, MAX_UNITS, Notification, NotificationKind,
@@ -41,6 +41,9 @@ const REVIEWS: Duration = Duration::from_hours(1);
 pub(crate) const FAILURES: Duration = Duration::from_mins(10);
 /// Chờ thêm sau khi hết khoảng: việc ghi giờ trước khi commit.
 const GRACE: Duration = Duration::from_mins(1);
+
+/// Khách vừa tách ra nhìn lại chừng này ([`after_split`]): đủ một khoảng dài nhất đang chờ cộng thời gian chép dữ liệu.
+const BEFORE_SPLIT: Duration = Duration::from_hours(3);
 
 const CHANNELS: &[Channel] = &[Channel::InApp, Channel::Email];
 /// Trang quản trị mở từ thông báo. Giao diện phải có hai trang này; chúng đọc `GET /reviews` và `GET /schedules?status=failed`.
@@ -169,6 +172,33 @@ pub(crate) async fn schedule_failed(
     Ok(())
 }
 
+/// Khách `tenant` vừa tách ra. Lượt báo đang chờ ở khách cũ ở lại đó và không thấy bài của nhánh nữa, nên khách mới xếp lại cho việc còn dở:
+/// bài gửi duyệt và lịch hỏng trong [`BEFORE_SPLIT`] vừa qua, và bài mất chuyên mục vì dời nút trước lúc tách. Việc khách cũ đã báo ngay
+/// trước lúc tách thì được nhắc lại: thừa một tin còn hơn sót.
+pub(crate) async fn after_split(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+) -> Result<(), Error> {
+    let now = Timestamp::now();
+    for (what, length, key) in
+        [(What::Reviews, REVIEWS, "reviews"), (What::Failures, FAILURES, "failures")]
+    {
+        let current = Span::around(now, length);
+        let span = Span { from: current.from - BEFORE_SPLIT, to: current.to };
+        let units = match what {
+            What::Reviews => reviews(transaction, span).await?,
+            What::Failures => failures(transaction, span).await?,
+        };
+        if !units.is_empty() {
+            // Khoá của khoảng hiện tại: việc mới trong khoảng này không xếp thêm lượt nữa, lượt này nói luôn cho nó.
+            let options = current.options(key);
+            queue().enqueue(transaction, tenant, &TellPublishers { what, span }, options).await?;
+        }
+    }
+    let root = root_of(tenant.id()).as_uuid();
+    crate::moved_units::queue(transaction, tenant, root).await
+}
+
 fn queue() -> JobQueue {
     JobQueue::new("content")
 }
@@ -199,8 +229,8 @@ impl JobHandler for ToPublishers {
         let TellPublishers { what, span } =
             serde_json::from_value(job.payload.clone()).map_err(Error::internal)?;
         let units = match what {
-            What::Reviews => reviews(tenant, span).await?,
-            What::Failures => failures(tenant, span).await?,
+            What::Reviews => reviews(&tenant.db().read_latest(), span).await?,
+            What::Failures => failures(&tenant.db().read_latest(), span).await?,
         };
         // Đã duyệt, rút hay xoá hết trong lúc chờ: không có gì để báo.
         if units.is_empty() {
@@ -295,8 +325,10 @@ async fn send(
 }
 
 /// Nút có mục gửi duyệt trong `span` mà vẫn đang chờ.
-async fn reviews(tenant: &TenantContext, span: Span) -> Result<Vec<Uuid>, Error> {
-    let read = tenant.db().read_latest();
+async fn reviews<D: Queries>(read: &D, span: Span) -> Result<Vec<Uuid>, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     let find = read.find::<EntryAi>().filter(EntryAi::REVIEW_PENDING.eq(true));
     let find = find.filter(EntryAi::REVIEW_REQUESTED_AT.gte(Some(span.from)));
     let find = find.filter(EntryAi::REVIEW_REQUESTED_AT.lt(Some(span.to)));
@@ -306,8 +338,10 @@ async fn reviews(tenant: &TenantContext, span: Span) -> Result<Vec<Uuid>, Error>
 }
 
 /// Nút có lịch hỏng trong `span`.
-async fn failures(tenant: &TenantContext, span: Span) -> Result<Vec<Uuid>, Error> {
-    let read = tenant.db().read_latest();
+async fn failures<D: Queries>(read: &D, span: Span) -> Result<Vec<Uuid>, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     let find = read.find::<Schedule>().filter(Schedule::STATUS.eq(FAILED.to_owned()));
     let find = find.filter(Schedule::FINISHED_AT.gte(Some(span.from)));
     let find = find.filter(Schedule::FINISHED_AT.lt(Some(span.to)));

@@ -9,13 +9,14 @@
 //! - **Chuyên mục, tác giả hai bên cùng có mà ở khách nhận lại thuộc một nút bên cạnh** (hai nhánh cùng gốc lần lượt gộp vào một khách thứ ba):
 //!   đưa lên nút chung gần nhất, không thì bài vừa sang mất chuyên mục.
 //! - **Cây chuyên mục quá sâu** sau khi ghép hai cây: từ chối, nêu chuyên mục phải dời.
-//! - Tách: dòng nối tới chuyên mục, tác giả không sang (nút từng dời chỗ trong cây tổ chức) thì bỏ; địa chỉ cũ của chuyên mục được chép thì chép theo.
+//! - Tách: dòng nối tới chuyên mục, tác giả không sang (nút từng dời chỗ trong cây tổ chức) thì bỏ; địa chỉ cũ của chuyên mục được chép thì chép
+//!   theo; tin báo đang chờ ở khách cũ thì xếp lại ở khách mới (`notice::after_split`).
 //!
 //! `RelocationCheck` còn ở hạng thử nghiệm của core (`docs/CORE-REQUESTS.md`): không có cách ổn định nào để một dòng ở lại khi gộp.
 
 use std::collections::{HashMap, HashSet};
 
-use autoxide_kernel::db::{Queries as _, TenantKey, TenantLatest, TenantTx};
+use autoxide_kernel::db::{Queries as _, TenantKey, TenantLatest, TenantTx, count};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
 use autoxide_kernel::job::{JobContext, JobHandler};
@@ -28,8 +29,10 @@ use uuid::Uuid;
 
 use crate::authors::{Author, EntryAuthor};
 use crate::authors_erased::ErasedAuthor;
+use crate::entity::EntryListing;
+use crate::notice;
 use crate::redirects::{AUTO, Redirect};
-use crate::relocation_images;
+use crate::relocation_images::{self, SettleMerged};
 use crate::terms;
 use crate::terms_model::{EntryTerm, MAX_DEPTH, Term, TermText};
 use crate::terms_seo::TermSeoRow;
@@ -86,6 +89,12 @@ impl Both {
         sorted(self.coming.keys().filter(|id| self.here.contains_key(id)).copied())
     }
 
+    /// Hồ sơ tác giả hai bên cùng có.
+    fn shared_authors(&self) -> Vec<Uuid> {
+        let coming = self.authors_coming.keys();
+        sorted(coming.filter(|id| self.authors_here.contains_key(id)).copied())
+    }
+
     /// Hồ sơ đang tới mà khách nhận đã xoá theo yêu cầu. Khách nhận đang có lại hồ sơ đó thì không tính: chính nó đã nhận.
     async fn refused(&self, context: &RelocationContext) -> Result<Vec<Uuid>, Error> {
         let target = context.target_latest();
@@ -94,6 +103,16 @@ impl Both {
             self.authors_coming.contains_key(id) && !self.authors_here.contains_key(id)
         })))
     }
+}
+
+/// Ảnh của các hồ sơ `authors` ở khách bị gộp.
+async fn photos(
+    context: &RelocationContext,
+    authors: &[Uuid],
+) -> Result<Vec<(Uuid, Option<Uuid>)>, Error> {
+    let source = context.source_latest();
+    let find = source.find::<Author>().filter(Author::ID.is_in(authors.iter().copied()));
+    find.select((Author::ID, Author::PHOTO_FILE_ID)).all().await
 }
 
 /// Thứ tự cố định: kế hoạch và lúc chép phải trả lời như nhau.
@@ -208,19 +227,31 @@ async fn term_redirects(read: &TenantLatest<'_>) -> Result<Vec<Redirect>, Error>
     find.filter(Redirect::SOURCE.eq(AUTO.to_owned())).order_asc(Redirect::ID).all().await
 }
 
-/// Địa chỉ cũ của chuyên mục / thẻ ở khách bị gộp mà không sang: chuyên mục đó là của khách nhận, hay khách nhận đã dùng đúng địa chỉ ấy.
-async fn old_addresses(context: &RelocationContext, both: &Both) -> Result<Vec<Uuid>, Error> {
-    let taken: HashSet<(String, String, String)> = term_redirects(&context.target_latest())
+/// Địa chỉ cũ của chuyên mục / thẻ ở khách bị gộp mà không sang.
+struct OldAddresses {
+    stay: Vec<Uuid>,
+    /// Trong đó, số địa chỉ của chuyên mục SANG được: khách nhận từng dùng đúng địa chỉ ấy cho một chuyên mục khác, và mỗi địa chỉ chỉ dẫn tới một nơi.
+    taken: usize,
+}
+
+async fn old_addresses(context: &RelocationContext, both: &Both) -> Result<OldAddresses, Error> {
+    let used: HashSet<(String, String, String)> = term_redirects(&context.target_latest())
         .await?
         .into_iter()
         .map(|row| (row.locale, row.scope, row.from_path))
         .collect();
-    let rows = term_redirects(&context.source_latest()).await?.into_iter();
-    let stays = rows.filter(|row| {
-        row.term_id.is_some_and(|term| both.here.contains_key(&term))
-            || taken.contains(&(row.locale.clone(), row.scope.clone(), row.from_path.clone()))
-    });
-    Ok(sorted(stays.map(|row| row.id)))
+    let mut all = OldAddresses { stay: Vec::new(), taken: 0 };
+    for row in term_redirects(&context.source_latest()).await? {
+        // Chuyên mục hai bên cùng có thì địa chỉ cũ là của khách nhận, trọn vẹn.
+        let shared = row.term_id.is_some_and(|term| both.here.contains_key(&term));
+        let taken = !shared && used.contains(&(row.locale, row.scope, row.from_path));
+        if shared || taken {
+            all.stay.push(row.id);
+        }
+        all.taken += usize::from(taken);
+    }
+    all.stay.sort_unstable();
+    Ok(all)
 }
 
 #[autoxide_kernel::async_trait]
@@ -298,16 +329,28 @@ impl RelocationCheck for SharedRows {
                 ),
             );
         }
+        let old = old_addresses(context, &both).await?;
+        if old.taken > 0 {
+            narrowed = narrowed.warn(
+                "content_redirect",
+                "content.merge_old_addresses_dropped",
+                format!(
+                    "{} former address(es) of categories or tags do not come: a category of the receiving tenant once \
+                     had the same address, and an address leads to one place only. Readers who kept those links reach \
+                     the category of the receiving tenant, or nothing on a website that does not show it.",
+                    old.taken
+                ),
+            );
+        }
         Ok(narrowed
             .leave_out("content_author", "id", refused.iter().copied())
             .leave_out("content_entry_author", "author_id", refused)
             .leave_out("content_term_text", "term_id", shared.iter().copied())
             .leave_out("content_term_seo", "term_id", shared)
-            .leave_out("content_redirect", "id", old_addresses(context, &both).await?))
+            .leave_out("content_redirect", "id", old.stay))
     }
 
-    /// Trong transaction chép. Khách nhận không bị đóng băng: chuyên mục vừa đổi nút hay vừa xoá giữa lúc đọc và lúc ghi thì câu ghi theo ID
-    /// chỉ chạm dòng còn đó.
+    /// Trong transaction chép. Core đóng băng cả hai khách trong lượt gộp, nên thứ đọc ở đây là thứ kế hoạch đã đọc.
     async fn complete_merge(
         &self,
         context: &RelocationContext,
@@ -352,7 +395,12 @@ impl RelocationCheck for SharedRows {
         // Liên kết file tới theo ID của bản ghi, kể cả ảnh của hồ sơ và SEO vừa bị bỏ lại.
         match context.receiving_tenant() {
             Some(tenant) => {
-                relocation_images::queue(receiving, tenant, refused, both.shared()).await
+                let images = SettleMerged {
+                    erased: photos(context, &refused).await?,
+                    authors: both.shared_authors(),
+                    terms: both.shared(),
+                };
+                relocation_images::queue(receiving, tenant, images).await
             }
             None => Ok(()),
         }
@@ -363,14 +411,23 @@ impl RelocationCheck for SharedRows {
         context: &RelocationContext,
     ) -> Result<Vec<RelocationWarning>, Error> {
         let source = context.source_latest();
-        let links = source.find::<EntryTerm>().select((EntryTerm::ENTRY_ID, EntryTerm::TERM_ID));
-        let lost = |links: Vec<(Uuid, Uuid)>| {
-            links.iter().filter(|(entry, to)| context.moved(*entry) && !context.moved(*to)).count()
+        // Đếm theo từng chuyên mục, tác giả: khách có thể có hàng triệu dòng nối.
+        let top = [context.org()];
+        let branch = OrgTree::descendants(&source, context.source_tenant(), &top).await?;
+        let branch: Vec<Uuid> = branch.into_iter().map(|unit| unit.as_uuid()).collect();
+        let posts = || {
+            let posts = source.sub(EntryListing::ID);
+            posts.filter(EntryListing::ORG_ID.is_in(branch.iter().copied()))
         };
-        let terms = lost(links.all().await?);
-        let links =
-            source.find::<EntryAuthor>().select((EntryAuthor::ENTRY_ID, EntryAuthor::AUTHOR_ID));
-        let authors = lost(links.all().await?);
+        let left = |ties: Vec<(Uuid, i64)>| -> i64 {
+            ties.iter().filter(|(to, _)| !context.moved(*to)).map(|(_, ties)| ties).sum()
+        };
+        let ties = source.find::<EntryTerm>().filter(EntryTerm::ENTRY_ID.in_sub(posts()));
+        let ties = ties.select((EntryTerm::TERM_ID, count())).group_by(EntryTerm::TERM_ID);
+        let terms = left(ties.all().await?);
+        let ties = source.find::<EntryAuthor>().filter(EntryAuthor::ENTRY_ID.in_sub(posts()));
+        let ties = ties.select((EntryAuthor::AUTHOR_ID, count())).group_by(EntryAuthor::AUTHOR_ID);
+        let authors = left(ties.all().await?);
         if terms + authors == 0 {
             return Ok(Vec::new());
         }
@@ -426,6 +483,7 @@ async fn tidy(tenant: &TenantContext) -> Result<(), Error> {
     let transaction = tenant.db().begin_write().await?;
     terms::lock_tree(&transaction, tenant).await?;
     drop_dangling(&transaction).await?;
+    notice::after_split(&transaction, tenant).await?;
     transaction.commit().await
 }
 

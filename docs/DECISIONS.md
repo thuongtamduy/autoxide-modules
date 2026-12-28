@@ -302,6 +302,8 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
    `content`, đọc cảnh báo của bản chạy thử: `content.merge_shared_terms_kept` là số bản dịch, SEO mà khách sắp gộp đã thêm hay đổi ở chuyên mục dùng chung và sẽ KHÔNG sang, chép tay thứ còn cần sang khách nhận;
    `content.merge_shared_rows_lifted` là số chuyên mục, tác giả sẽ lên nút chung (xem "GỘP: sau"); `content.merge_erased_authors_left_out` là số hồ sơ khách nhận đã xoá theo yêu cầu nên không sang;
    `content.merge_erased_authors_kept` là số hồ sơ khách sắp gộp đã xoá theo yêu cầu mà khách nhận còn giữ: hỏi lại yêu cầu đó có gửi cho cả hai không, có thì xoá ở khách nhận.
+   `content.merge_old_addresses_dropped` là số địa chỉ cũ của chuyên mục sẽ không sang vì khách nhận từng dùng đúng địa chỉ ấy cho một chuyên mục khác (mỗi địa chỉ chỉ dẫn tới một nơi).
+   Gộp không kiểm địa chỉ của bài đang bị ẩn vì lý do pháp lý: hai bên có bài bị ẩn thì mở lại địa chỉ của chúng sau khi gộp, phải vẫn là 451.
    Từ chối với `content.merge_terms_too_deep`: ghép hai cây lại thì có chuyên mục sâu quá 5 cấp; dời nó lên cao hơn ở một bên rồi gộp.
 2. Website của khách NHẬN: khai trong `content.sites` của khách nhận và cho website gửi `site`, hay gắn tên miền với nút. Phải làm TRƯỚC, vì website không
    nêu `site` hiện nội dung của CẢ khách, tức cả bài đã đăng vừa gộp vào. Bản nháp không hiện ở đâu.
@@ -625,7 +627,8 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
 - **Tách / gộp khách** (`relocation.rs`; việc người vận hành và cái gì đi ở mục "Tách / gộp khách"): mục, chuyển hướng, vị trí, tiền tố từng dùng, sổ
   lệnh ẩn đi theo nút; phần của mục (kể cả hai bảng nối) theo mục; chữ, SEO của chuyên mục theo chuyên mục; ba dòng khoá ở lại, khách mới tự tạo.
   - **Hồ sơ tác giả đã xoá theo yêu cầu không trở lại (28/12/2026):** hai đường xoá theo yêu cầu (của người trong hồ sơ, hay của tài khoản liên kết) ghi ID vào sổ `content_author_erased` (m0033); lượt gộp bỏ lại hồ sơ có trong sổ cùng dòng nối của nó, ảnh thì đóng sau đó. Sổ chỉ có ID ngẫu nhiên và lúc xoá,
-    không giữ gì về người đó, nên giữ không hạn. Xoá tay (`DELETE /authors/{id}`) không phải yêu cầu của người trong hồ sơ nên không ghi. Khách bị gộp mang sổ của mình theo; khách nhận đang giữ hồ sơ có trong sổ đó thì không tự xoá (bài của họ đang dùng), bản chạy thử nhắc.
+    không giữ gì về người đó, nên giữ không hạn. Xoá tay (`DELETE /authors/{id}`) không phải yêu cầu của người trong hồ sơ nên không ghi; người đó đòi xoá sau khi hồ sơ đã bị xoá tay thì vẫn ghi ID nhận được, nên sổ có thể có ID của một liên hệ chưa từng là tác giả. Khách bị gộp mang sổ của mình theo; khách nhận đang giữ hồ sơ có trong sổ đó thì không tự xoá (bài của họ đang dùng), bản chạy thử nhắc.
+    Ảnh của hồ sơ bị bỏ lại được đóng đích danh như lúc chính người đó đòi xoá: bài khác còn đặt ảnh ấy, hay người khác tải nó lên, thì cũng thôi mở được. Ảnh thừa của hồ sơ hai bên cùng có thì chỉ đóng khi không nơi nào khác dùng.
     Mỗi khách trả lời yêu cầu gửi tới mình: xoá ở khách cũ không xoá bản chép ở khách đã tách ra.
   - **Chuyên mục, thẻ hai khách cùng giữ (28/12/2026):** gộp giữ trọn bản của khách nhận (`relocation_check.rs`), không ghép chữ hai bên: ghép thì trang của khách nhận có thêm ngôn ngữ và SEO mà không ai ở đó duyệt. Bản chạy thử báo số dòng không sang.
   - **Hai nhánh cùng gốc gộp vào một khách thứ ba (28/12/2026):** nhánh sang sau dùng lại bản nhánh trước đem tới (cùng ID), nên bản đó được đưa lên nút chung gần nhất. Chọn vậy thay vì từ chối: từ chối thì người vận hành phải gộp cả hai về khách cũ trước, mà khách cũ có thể không còn.
@@ -635,8 +638,9 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   - Khách nhận đã xoá hẳn một chuyên mục (địa chỉ cũ trả 410) mà khách kia còn thì chuyên mục trở lại cùng bài dùng nó, ở địa chỉ hiện tại; địa chỉ cũ vẫn 410.
 - **Dời nút trong cây tổ chức (`moved_units.rs`, 28/12/2026):** bài của nút dời đi thôi hiện chuyên mục, tác giả ở nhánh cũ (website chỉ thấy thứ ở nút của nó và nút trên). Dòng nối được GIỮ, dời về thì hiện lại. Không tự đưa chuyên mục lên nút chung: người quản lý nhánh cũ sẽ mất quyền sửa thứ của mình.
   - Người giữ `content.publish` ở nút có bài bị vậy nhận MỘT tin `content.links_lost` (xếp 10 phút, để dời nhầm rồi dời về thì không ai nhận gì), mở danh sách `GET /entries?lost_links=true&org_id=<nút>` (tool đọc danh sách mục cùng tham số). Bộ lọc này bắt buộc có `org_id` và gồm cả nút dưới, khác `org_id` đứng một mình.
+    Các nút thấy cùng một bộ chuyên mục, tác giả được hỏi chung một câu; một lượt nêu tối đa 100 nhóm như vậy trong phạm vi người gọi đọc được, sửa xong thì các nhóm sau hiện ra. Khách chỉ đặt chuyên mục, tác giả ở nút gốc thì không tốn câu nào trên bài.
   - Tin KHÔNG nói về chuyên mục có cha ở nhánh cũ: trang của nó vẫn mở, chỉ không nằm dưới cha.
-  - Tách một nút đã dời như vậy: thứ của nhánh cũ ở lại, nên khách mới bỏ các dòng nối không còn trỏ đâu và đưa chuyên mục mất cha lên cấp một (khi event báo tách xong, hay khi module được bật lại nếu lúc tách nó đang tắt). Vì thế gộp về không gắn lại chúng.
+  - Tách một nút đã dời như vậy: thứ của nhánh cũ ở lại, nên khách mới bỏ các dòng nối không còn trỏ đâu (bản chạy thử báo số lượng) và đưa chuyên mục mất cha lên cấp một (khi event báo tách xong, hay khi module được bật lại nếu lúc tách nó đang tắt). Vì thế gộp về không gắn lại chúng.
   - Sổ lệnh ẩn theo nút chứ không theo mục: nó phải còn đủ hạn luật định cả khi mục đã xoá. Bài đang bị ẩn vẫn 451 ở khách mới.
   - Khoá chính (khách, id) ở chuyên mục, chữ, SEO của nó và tác giả (m0031): bản chép giữ nguyên `id`, nên hai nhánh dùng chung một chuyên mục tách được vào cùng một
     database.
@@ -862,7 +866,9 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   - **Đang ẩn thì không** đăng, xoá, chuyển nút, dịch, phát link xem trước (409 `content.entry_restricted`). Sửa nháp, gỡ, lưu trữ, chuyển trang
     được: không đưa nội dung trở lại. Lịch đăng đang chờ bị huỷ, lịch gỡ giữ nguyên. Địa chỉ đang đăng và các địa chỉ cũ của mục đang ẩn
     bị giữ (`restrictions_hold.rs`, so theo địa chỉ đầy đủ, qua cả trang, bài viết và hai phạm vi chuyển hướng): không đăng mục khác, không đặt / sửa / xoá chuyển
-    hướng ở đó được, và chính mục đó không rời đi nếu làm lộ một chuyển hướng tay đang bị nó che. Chuyển hướng tay đặt ở địa chỉ cũ từ TRƯỚC lúc ẩn vẫn thắng. Không chặn được việc chép chữ sang một bài mới ở địa chỉ khác.
+    hướng ở đó được, và chính mục đó không rời đi nếu làm lộ thứ đang bị nó che: bài viết cùng địa chỉ, chuyển hướng tay, chuyển hướng tự động của trang khác
+    (409 `content.restricted_address_used`; đổi địa chỉ hay xoá thứ kia trước). Đổi tiền tố website mà để thứ khác hiện ra ở địa chỉ của mục đang ẩn cũng bị từ chối với mã đó. Bị từ chối thì bài vẫn trả 451, không hiện ra.
+    Người vận hành đổi tiền tố bằng biến môi trường, hay gộp hai khách, thì không qua hai kiểm này. Chuyển hướng tay đặt ở địa chỉ cũ từ TRƯỚC lúc ẩn vẫn thắng. Không chặn được việc chép chữ sang một bài mới ở địa chỉ khác.
   - **Khắc phục:** `lift-and-publish` gỡ ẩn và đăng bản nháp đã sửa trong một transaction, nên bản vi phạm không hiện lại. Tách endpoint với `lift` vì
     đăng là biên tập thường, không được chạy khi khách chỉ đọc.
   - **Quyền:** `content.restrictions.manage` (ẩn) tách khỏi `content.publish`; `content.restrictions.lift` (gỡ ẩn, xoá bản gốc) là quyền riêng, mức rủi ro cao. Đọc sổ:
@@ -905,7 +911,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
 - **Thông báo** (`notice.rs`, 24/12/2026; qua `notifications` "nếu có", hộp thư ứng dụng và email): `content.reviews_waiting` (bài chờ duyệt) `content.schedules_failed` (lịch đăng / gỡ không chạy được) và `content.links_lost` (mục "Dời nút"). Không nêu tiêu đề, không nêu số lượng.
   - **Gộp không cần bảng:** việc đầu tiên trong một khung (1 giờ với bài chờ duyệt, 10 phút với lịch hỏng) xếp một job chạy một phút sau khi hết khung; khoá của job là khung đó nên tối đa một lượt báo mỗi khung mỗi loại. Nhịp một giờ: (chủ dự án, 24/12/2026)
   - **Người nhận:** người giữ `content.publish` với tới một nút có việc, mỗi người một tin dù bao nhiêu nút. Ai lúc hẹn không giữ `content.publish` (chỉ có `publish_own`) thì nhận tin riêng khi lịch của mình hỏng.
-  - Vẫn báo khi gói của khách chỉ đọc. Tách khách: lượt báo đang chờ ở lại khách cũ.
+  - Vẫn báo khi gói của khách chỉ đọc. Tách khách: lượt báo đang chờ ở lại khách cũ và không thấy bài của nhánh nữa, nên khách mới tự xếp lại một lượt cho bài gửi duyệt, lịch hỏng trong 3 giờ vừa qua và bài đang mất chuyên mục vì dời nút. Việc khách cũ vừa báo xong thì được nhắc lần nữa: thừa một tin còn hơn sót.
   - **Trang quản trị phải có** `/content/reviews`, `/content/schedules?status=failed` và `/content/entries?lost_links=true&org_id=<nút>`.
 - **Nhập / xuất CSV** (`sheets.rs`, 24/12/2026): nhập bằng `POST /entries/import`, `POST /terms/import` và hai tool MCP; xuất bằng khung của core, exporter `content.entries`, `content.terms`.
   - Không dùng khung nhập của core (lý do và điều kiện chuyển sang: mục "Sáu thứ phủ đủ"). **Một transaction cho cả file,** tối đa 500 dòng và 10 MiB; có dòng sai thì không ghi gì, lỗi `lines.<dòng>.<cột>`, tối đa 100 lỗi. Chạy thử là ghi thật rồi bỏ.
@@ -1013,7 +1019,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   như SEO, lần đăng sau giữ lại. Gỡ theo event của module. Bài có trước bản này: ảnh được giữ từ lần sửa
   thân bài hay đăng lại kế tiếp (chưa phát hành nên không có bước gắn bù).
 - **Chữ hiển thị** (tiêu đề, tóm tắt, tên và mô tả chuyên mục / thẻ, tên và giới thiệu tác giả; `text_check.rs`, 28/12/2026) từ chối ký tự điều khiển và ký tự vô hình / đảo chiều, cùng danh sách với SEO, banner. Tóm tắt, mô tả, giới thiệu được xuống dòng. Biểu tượng cảm xúc
-  ghép từ nhiều ký tự (`❤️`, `👨‍👩‍👧`) vẫn nhận. Chữ đã lưu từ trước vẫn hiện như cũ, chỉ bị hỏi khi sửa đúng ô đó hay tạo bản dịch từ nó. Link trong thân bài từ chối thêm các ký tự đó và phần `người dùng@` trước tên miền, thứ làm người đọc tưởng đang tới một trang khác. Chữ
+  ghép từ nhiều ký tự (`❤️`, `👨‍👩‍👧`) vẫn nhận khi đúng thứ tự của chúng; ký tự ẩn trong lá cờ chỉ nhận ba lá có thật (Anh, Scotland, Wales), vì dãy khác giấu được chữ. Chữ nổi Braille trống (`U+2800`) bị chặn. Chữ đã lưu từ trước vẫn hiện như cũ, chỉ bị hỏi khi sửa đúng ô đó hay tạo bản dịch từ nó. Link trong thân bài từ chối thêm các ký tự đó và phần `người dùng@` trước tên miền, thứ làm người đọc tưởng đang tới một trang khác. Chữ
   trong thân bài thì không chặn: chữ nhiều ngôn ngữ và dán từ nơi khác cần chúng.
 - Thân bài cần mảng tới 20000 phần tử, nên request tạo / sửa mục nâng giới hạn mảng của core (mặc định 1000) lên 20000
   (`#[validate(max_items)]`).
