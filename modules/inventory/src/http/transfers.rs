@@ -112,7 +112,7 @@ pub(crate) struct ReceiveTransferRequest {
     pub(crate) lines: Option<Vec<ReceivedLineRequest>>,
     /// `true`: the rest is still on its way, and the transfer stays open; then give the exact version, not `*`, so that a delivery sent twice comes in once. Default `false`: what is missing now is a discrepancy.
     pub(crate) more_coming: Option<bool>,
-    /// `true`: also take in more than was sent; that is a discrepancy too. Default `false`. An AI agent may not send it.
+    /// `true`: also take in more than was sent; that is a discrepancy too. Default `false`. An AI agent, or a call over MCP, may not send it.
     pub(crate) accept_extra: Option<bool>,
 }
 
@@ -149,12 +149,25 @@ pub(crate) struct FoundLineRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SettleTransferRequest {
     /// Missing goods that turned up at the warehouse they left and go back into its stock. All others that are missing are lost.
-    /// Do not name goods that a stock count posted since then already found on the shelf: they are in the stock and would come in twice.
+    /// Do not name goods that a stock count posted since then already found on the shelf: they are in the stock and would come in twice
+    /// (`inventory.corrected_since_sent` asks about that).
     #[schema(inline, max_items = 200)]
     pub(crate) returned: Option<Vec<FoundLineRequest>>,
     /// Whether to take what arrived too many out of the stock of the warehouse it left. `false`: that stock was corrected already, for example by a stock count, or the other warehouse counted
     /// wrong and corrects its own. Required when more arrived than was sent.
     pub(crate) deduct_extra: Option<bool>,
+    /// `true`: the stock of the warehouse the goods left was corrected after they were sent (by a stock count, for example), and that correction did NOT cover
+    /// the goods named here. Default `false`: such a correction is answered with `inventory.corrected_since_sent`.
+    pub(crate) despite_correction: Option<bool>,
+}
+
+/// How to take goods back.
+#[derive(Debug, Default, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CancelTransferRequest {
+    /// `true`: the stock of the warehouse the goods left was corrected after they were sent (by a stock count, for example), and that correction did NOT cover
+    /// these goods. Default `false`: such a correction is answered with `inventory.corrected_since_sent`. An AI agent, or a call over MCP, may not send it.
+    pub(crate) despite_correction: Option<bool>,
 }
 
 impl From<SettleTransferRequest> for Settling {
@@ -164,7 +177,11 @@ impl From<SettleTransferRequest> for Settling {
             quantity: line.quantity,
             serials: line.serials.unwrap_or_default(),
         });
-        Settling { returned: returned.collect(), deduct_extra: input.deduct_extra }
+        Settling {
+            returned: returned.collect(),
+            deduct_extra: input.deduct_extra,
+            despite_correction: input.despite_correction.unwrap_or(false),
+        }
     }
 }
 
@@ -335,7 +352,7 @@ async fn list_transfers(
 
 /// Send goods to another warehouse.
 ///
-/// Requires `inventory.write` at the warehouse they leave. They leave its stock at once and are in no warehouse until someone at the other end
+/// Requires `inventory.write` at the warehouse they leave. Send them here before they are gone when a stock count is running, or they leave the stock twice. They leave its stock at once and are in no warehouse until someone at the other end
 /// receives them. Retry safely with a `key`, or with an `Idempotency-Key` header.
 #[endpoint(
     post,
@@ -390,7 +407,8 @@ async fn get_transfer(
 /// Receive goods from another warehouse.
 ///
 /// Requires `inventory.write` at the warehouse they go to and the `If-Match` header. In one go, or in several with `more_coming`. When less or more arrived
-/// than was sent, the transfer is `received` with a `discrepancy` until the warehouse the goods left settles it.
+/// than was sent, the transfer is `received` with a `discrepancy` until the warehouse the goods left settles it. Receive what has arrived BEFORE you count it
+/// in a stock count, or it comes in twice.
 #[endpoint(
     post,
     path = "/transfers/{id}/receive",
@@ -428,18 +446,23 @@ async fn receive_transfer(
 ///
 /// Requires `inventory.write` at the warehouse they left and the `If-Match` header. What has not arrived returns to the lots it
 /// came from; when some was received already, the transfer is `received` with that part.
-/// Do not cancel when a stock count posted since then already found the goods on the shelf: they would be in the stock twice. Have the transfer received with 0 of them instead, and settle it without naming them as returned.
+/// When a stock count posted since then already found the goods on the shelf, do not cancel (`inventory.corrected_since_sent` asks about that): they would be in
+/// the stock twice. Have the transfer received with 0 of them instead, and settle it without naming them as returned. An AI agent, or a call over MCP,
+/// may only cancel a transfer of which nothing was received; for the rest of another one it lets the warehouse receive and settle it.
 /// A stock count that is still open asks to count these goods again.
 #[endpoint(
     post,
     path = "/transfers/{id}/cancel",
     permission = "inventory.write",
+    request_body(content = Option<CancelTransferRequest>, description = "Optional."),
     params(("id" = Uuid, Path, description = "Id of the transfer."), ("If-Match" = String, Header, description = "The `version` you read (`*`: whatever the version). Missing: `428`; it changed since: `412`.")),
     responses(
         (status = 200, description = "The transfer.", body = Data<TransferResponse>, etag),
         (status = 404, description = "No transfer with this id; code `inventory.transfer_not_found`.", body = Problem),
-        (status = 409, description = "It was already received or cancelled; code `inventory.transfer_closed`.", body = Problem),
+        (status = 403, description = "An AI agent, or a call over MCP, takes back the rest of a transfer that was received in part, or sends `despite_correction`; code `inventory.needs_a_person`.", body = Problem),
+        (status = 409, description = "It was already received or cancelled (`inventory.transfer_closed`); the stock of the goods was corrected after they were sent (`inventory.corrected_since_sent`).", body = Problem),
         (status = 412, description = "The transfer changed since you read it; code `precondition_failed`.", body = Problem),
+        (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
         (status = 428, description = "`If-Match` is missing; code `precondition_required`.", body = Problem),
     )
 )]
@@ -449,10 +472,12 @@ async fn cancel_transfer(
     principal: Principal,
     Path(id): Path<Uuid>,
     if_match: IfMatch,
+    input: Option<ValidJson<CancelTransferRequest>>,
 ) -> Result<Tagged<TransferResponse>, Error> {
     principal.may_attempt(&INVENTORY_WRITE)?;
     let expected = if_match.required()?;
-    let row = service.cancel_transfer(&tenant, &principal, id, expected).await?;
+    let despite = input.and_then(|ValidJson(input)| input.despite_correction).unwrap_or(false);
+    let row = service.cancel_transfer(&tenant, &principal, id, despite, expected).await?;
     Ok(Tagged { version: row.updated_at, data: response(&service, &tenant, row).await? })
 }
 
@@ -471,7 +496,7 @@ async fn cancel_transfer(
     responses(
         (status = 200, description = "The transfer.", body = Data<TransferResponse>, etag),
         (status = 404, description = "No transfer with this id; code `inventory.transfer_not_found`.", body = Problem),
-        (status = 409, description = "Nothing waits to be settled (`inventory.nothing_to_settle`); there are fewer goods than arrived too many (`inventory.not_on_hand`), or they are held for orders (`inventory.held_for_orders`); one of them has a serial number, so correct that stock by hand (`inventory.serials_required`).", body = Problem),
+        (status = 409, description = "Nothing waits to be settled (`inventory.nothing_to_settle`); there are fewer goods than arrived too many (`inventory.not_on_hand`), or they are held for orders (`inventory.held_for_orders`); one of them has a serial number, so correct that stock by hand (`inventory.serials_required`); the stock of the goods was corrected after they were sent (`inventory.corrected_since_sent`).", body = Problem),
         (status = 412, description = "The transfer changed since you read it; code `precondition_failed`.", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
         (status = 428, description = "`If-Match` is missing; code `precondition_required`.", body = Problem),

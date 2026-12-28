@@ -336,3 +336,42 @@ async fn qua_mcp_thi_khong_ai_tu_duyet() {
     .await
     .unwrap();
 }
+
+/// Huỷ phần còn lại của phiếu đã nhận một phần là nói phần đó đi đâu, như giải quyết chênh lệch: agent và MCP không tự làm được. Phiếu chưa nhận gì thì được.
+#[tokio::test]
+async fn agent_khong_huy_phieu_da_nhan_mot_phan() {
+    TestDatabase::run(async |test| {
+        let all = everything().into_iter().map(str::to_owned);
+        let agent = Principal::new(Uuid::from_u128(0xa9), all).with_actor_kind(ActorKind::Agent);
+        let app = builder(test).principal("agent", agent).build().await.unwrap();
+        let (from, to) =
+            (warehouse(&app, "K1", json!({})).await, warehouse(&app, "K2", json!({})).await);
+        let pan = goods(&app, "CHAO").await;
+        post(&app, receipt(&from, &pan, 10)).await;
+        let body = json!({"from_warehouse_id": from, "to_warehouse_id": to, "lines": [{"variant_id": pan, "quantity": 5}]});
+        let (whole, part) = (
+            ok(&app, "ada", "POST", "/transfers", Some(body.clone())).await,
+            ok(&app, "ada", "POST", "/transfers", Some(body)).await,
+        );
+        let one = json!({"lines": [{"line_id": part["lines"][0]["id"], "received": 1}]});
+        part_came(&app, "agent", &id(&part), one).await;
+        let refusal = (403, "inventory.needs_a_person");
+        let cancel = |sent: &Value| format!("/transfers/{}/cancel", id(sent));
+        refused(&app, "agent", "POST", &cancel(&part), None, refusal).await;
+        let sure = Some(json!({"despite_correction": true}));
+        refused(&app, "agent", "POST", &cancel(&whole), sure, refusal).await;
+        let client = app.mcp("ada").await.unwrap();
+        let (error, answer) =
+            ask(&client, "cancel_transfer", json!({"id": part["id"], "version": "*"})).await;
+        assert!(error && answer.to_string().contains(refusal.1), "{answer}");
+        client.cancel().await.unwrap();
+        assert_eq!(numbers(&app, &from, &pan).await.0, 0);
+
+        ok(&app, "agent", "POST", &cancel(&whole), None).await;
+        ok(&app, "ada", "POST", &cancel(&part), None).await;
+        assert_eq!(numbers(&app, &from, &pan).await.0, 9);
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

@@ -205,8 +205,19 @@ impl InventoryService {
         // Như `hold_goods`: gọi lại lệnh vừa xong thì ra câu trả lời cũ, dù lần giữ đã xong hay hàng vừa bị xoá khỏi `catalog`.
         let read = tenant.db().read_latest();
         let known = read.find::<Reservation>().filter(key.filter()).one().await?;
-        if let Some(known) = known.filter(|known| known.asked == *asked) {
-            return same(&read, known, asked).await.map(Ok);
+        if known.is_some_and(|known| known.asked == *asked) {
+            // Đọc lần giữ và các dòng của nó cùng lúc, đã khoá: lệnh đổi khác chen vào giữa thì hai thứ lệch nhau.
+            let again = move || async move {
+                let transaction = tenant.db().begin_write().await?;
+                let Locked { row, .. } = self.locked_hold(&transaction, key).await?;
+                if row.asked != *asked {
+                    return Ok(None);
+                }
+                same(&transaction, row, asked).await.map(Some)
+            };
+            if let Some(row) = tenant.db().write_with_retry(again).await? {
+                return Ok(Ok(row));
+            }
         }
         let needs = &goods::needs(self.catalog.as_ref(), tenant, &lines).await?.stocked;
         let work = move || async move {

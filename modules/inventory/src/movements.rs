@@ -62,16 +62,11 @@ pub(crate) mod reason {
     pub(crate) const STOCK_COUNT: &str = "stock_count";
     pub(crate) const CUSTOMER_RETURN: &str = "customer_return";
     /// Lý do nói rằng SỔ sai so với hàng thật, dù ghi bằng phiếu nào: số đếm có từ trước đó không dùng được nữa (`Lot::corrected`).
-    /// Giải quyết phần lệch của phiếu chuyển, hay huỷ phiếu, cũng vậy: hàng đã đi (hay vẫn nằm đó) từ trước lúc bấm.
-    pub(crate) const CORRECTIONS: [&str; 7] = [
-        OPENING,
-        "loss",
-        "found",
-        "correction",
-        TRANSFER_EXTRA,
-        TRANSFER_FOUND,
-        TRANSFER_CANCELLED,
-    ];
+    pub(crate) const CORRECTIONS: [&str; 4] = [OPENING, "loss", "found", "correction"];
+    /// Không phải sửa sổ, nhưng cũng ghi SAU việc nó kể: hàng vỡ, hết hạn đã bỏ khỏi kệ, hàng của phiếu chuyển đã đi hay vẫn nằm đó, từ trước lúc bấm. Người đếm ở
+    /// giữa hai lúc đã thấy số thật, nên số đếm đó cũng không dùng được nữa.
+    const LATE: [&str; 6] =
+        ["damage", "expired", "other", TRANSFER_EXTRA, TRANSFER_FOUND, TRANSFER_CANCELLED];
     /// Hàng về theo đơn mua.
     pub(crate) const PURCHASE: &str = "purchase";
     /// Hàng về nhiều hơn phiếu chuyển ghi, trừ bù ở kho đi.
@@ -83,6 +78,11 @@ pub(crate) mod reason {
 
     pub(crate) fn is_correction(reason: &str) -> bool {
         CORRECTIONS.contains(&reason)
+    }
+
+    /// Dòng sổ lý do `reason` làm số đếm có từ trước nó không dùng được nữa.
+    pub(crate) fn spoils_counts(reason: &str) -> bool {
+        is_correction(reason) || LATE.contains(&reason)
     }
 }
 
@@ -267,7 +267,7 @@ pub(crate) fn check_currency(
     book: &Book<'_>,
     slot: Slot,
     lot: Option<&LotInput>,
-    cost: Money,
+    given: Currency,
     own: Currency,
     field: &str,
 ) -> Result<(), Error> {
@@ -277,7 +277,7 @@ pub(crate) fn check_currency(
         None => None,
     };
     let expected = kept.unwrap_or(own);
-    if cost.currency() == expected {
+    if given == expected {
         return Ok(());
     }
     Err(Error::validation(vec![
@@ -526,7 +526,7 @@ impl InventoryService {
                 let fields = LotFields { lot: &lot_field, expires_on: &day };
                 if let Some(cost) = line.unit_cost {
                     let field = format!("lines.{at}.unit_cost.currency");
-                    check_currency(&book, slot, lot, cost, currency, &field)?;
+                    check_currency(&book, slot, lot, cost.currency(), currency, &field)?;
                 }
                 let lot_id = incoming(&mut book, slot, info, lot, fields)?;
                 let change = Delta::on_hand(line.quantity);
@@ -616,7 +616,7 @@ impl InventoryService {
         }
         let lot = line.lot.as_ref();
         if let Some(cost) = line.unit_cost {
-            check_currency(&book, slot, lot, cost, currency, "currency")?;
+            check_currency(&book, slot, lot, cost.currency(), currency, "currency")?;
         }
         let input = MovementInput::made(house.id, kind::RECEIPT, reason::OPENING, reference);
         let movement = movement(tenant, &who, house, kind::RECEIPT, &input);

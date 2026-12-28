@@ -179,7 +179,7 @@ impl InventoryService {
             if kept || money.currency() != currency {
                 let field = format!("lines.{at}.currency");
                 let lot = line.lot.as_ref();
-                check_currency(&book, slot, lot, money, currency, &field)?;
+                check_currency(&book, slot, lot, money.currency(), currency, &field)?;
             }
             let before = book.worth(slot, id)?;
             let worth = worth_after(line.variant_id, on_hand, before, line.cost)?;

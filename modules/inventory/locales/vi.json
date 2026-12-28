@@ -63,6 +63,7 @@
   "field:only {available} can be sold": "chỉ còn bán được {available}",
   "inventory.bundle_empty": "Combo `{id}` chưa có món nào nên không có gì để giữ.",
   "inventory.corrected_since_counted": "Tồn của `{sku}` (lô `{lot}`) đã được sửa sau lúc đếm; hãy đếm lại.",
+  "inventory.corrected_since_sent": "Tồn của biến thể `{variant_id}` (lô `{lot}`) đã được sửa sau khi gửi phiếu chuyển, có thể lần sửa đó đã gồm số hàng này. Nếu không phải, hãy gửi lại kèm `despite_correction`.",
   "inventory.cost_below_zero": "Giá vốn của biến thể `{variant_id}` sẽ thành số âm.",
   "inventory.cost_too_large": "Giá vốn của số hàng này sẽ lớn hơn mức hệ thống này ghi được.",
   "inventory.cost_unknown": "Lô này của biến thể `{variant_id}` còn hàng chưa biết giá vốn nên chưa cộng thêm chi phí được. Hãy nêu đơn giá trước.",

@@ -16,6 +16,7 @@ use modules_common::scope;
 use uuid::Uuid;
 
 use crate::book::{Book, Cost, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
+use crate::covered::{Way, refuse_covered};
 use crate::entity::{
     Serial, Transfer, TransferLine, Warehouse, kind, serial_state, transfer_status,
 };
@@ -408,20 +409,31 @@ impl InventoryService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Huỷ phiếu đang đi đường: mọi thứ CHƯA nhận về đúng lô ở kho đi.
+    /// Huỷ phiếu đang đi đường: mọi thứ CHƯA nhận về đúng lô ở kho đi. Đã nhận một phần thì đây là nói phần còn lại đi đâu, như giải quyết chênh lệch: phải là
+    /// người. `despite_correction`: như ở [`Settling`](crate::settle::Settling), cũng phải là người nói.
     pub(crate) async fn cancel_transfer(
         &self,
         tenant: &TenantContext,
         principal: &Principal,
         id: Uuid,
+        despite_correction: bool,
         expected: Option<Timestamp>,
     ) -> Result<Transfer, Error> {
+        if despite_correction {
+            by_a_person(principal)?;
+        }
         let who = Who::of(principal);
         let who = &who;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let (row, lines) = self.transfer_to_close(&transaction, principal, id, false).await?;
             unchanged(expected, row.updated_at)?;
+            // Bấm nhận một chuyến không có cái nào thì vẫn là chưa nhận gì.
+            let nothing = |line: &TransferLine| line.received.unwrap_or(0) == 0 && line.extra == 0;
+            let untouched = lines.iter().all(nothing);
+            if !untouched {
+                by_a_person(principal)?;
+            }
             let find = transaction.find::<Warehouse>();
             let house = find.filter(Warehouse::ID.eq(row.from_warehouse_id)).for_share().one();
             let house = house.await?.ok_or_else(|| warehouse_not_found(row.from_warehouse_id))?;
@@ -438,14 +450,14 @@ impl InventoryService {
             )
             .await?;
             let paper = paper(kind::TRANSFER_IN, reason::TRANSFER_CANCELLED, &row);
-            // Bấm nhận một chuyến không có cái nào thì vẫn là chưa nhận gì.
-            let nothing = |line: &TransferLine| line.received.unwrap_or(0) == 0 && line.extra == 0;
-            let untouched = lines.iter().all(nothing);
             let mut after = Vec::new();
             for line in lines {
                 let back = line.missing();
                 if back > 0 {
                     let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };
+                    if !despite_correction {
+                        refuse_covered(&transaction, &book, slot, &line, Way::Back).await?;
+                    }
                     let cost = Cost::Of(worth_of(&line)?);
                     book.apply(slot, line.lot_id, Delta::on_hand(back), &paper, cost)?;
                 }

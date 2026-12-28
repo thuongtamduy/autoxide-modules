@@ -436,12 +436,12 @@ pub(super) fn transfers(service: &Arc<InventoryService>) -> Vec<Tool> {
         Tool::new(
             "cancel_transfer",
             "Take back goods that are on their way to another warehouse. Not when a stock count posted since then already found them on the shelf: \
-             they would be in the stock twice.",
+             they would be in the stock twice. Refused when some of them were received: receive the rest and let a person settle it.",
             move |tenant: TenantContext, principal: Principal, input: VersionedInput| {
                 let service = cancel.clone();
                 async move {
                     let expected = expected(&input.version)?;
-                    let row = service.cancel_transfer(&tenant, &principal, input.id, expected);
+                    let row = service.cancel_transfer(&tenant, &principal, input.id, false, expected);
                     let row = row.await?;
                     response(&service, &tenant, row).await
                 }
@@ -459,6 +459,7 @@ pub(super) fn transfers(service: &Arc<InventoryService>) -> Vec<Tool> {
                     let input = SettleTransferRequest {
                         returned: input.returned,
                         deduct_extra: input.deduct_extra,
+                        despite_correction: None,
                     };
                     let input = input.into();
                     let row = service.settle_transfer(&tenant, &principal, id, input, expected);
@@ -552,7 +553,8 @@ pub(super) fn counts(service: &Arc<InventoryService>) -> Vec<Tool> {
         .read_only(),
         Tool::new(
             "start_count",
-            "Start a stock count in a warehouse, or at one place in it. Goods can be sold and received meanwhile.",
+            "Start a stock count in a warehouse, or at one place in it. Goods can be sold and received meanwhile. Count also what was taken off the shelf for an order \
+             that has not left; and write down what came in or left before the count, or it is counted twice.",
             move |tenant: TenantContext, principal: Principal, input: StartCountRequest| {
                 let service = start.clone();
                 async move {

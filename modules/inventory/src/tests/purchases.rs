@@ -329,3 +329,64 @@ async fn sua_don_da_ve_thua() {
     .await
     .unwrap();
 }
+
+/// Tỷ giá gõ nhầm làm đơn giá của đơn vượt trần một dòng: người xem được giá vốn nhận lỗi, người không xem được thì hàng vẫn vào và chưa biết giá.
+#[tokio::test]
+async fn ty_gia_go_nham() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let house = warehouse(&app, "K1", json!({})).await;
+        let (pan, lid) = (goods(&app, "CHAO").await, goods(&app, "VUNG").await);
+        let order = json!({"warehouse_id": house, "currency": "USD", "lines": [
+            {"variant_id": pan, "quantity": 1_000, "unit_cost_minor": 500_000},
+            {"variant_id": lid, "quantity": 1, "unit_cost_minor": 10}]});
+        let order = ok(&app, "ada", "POST", "/purchases", Some(order)).await;
+        let uri = format!("/inventory/purchases/{}/receive", id(&order));
+        let version = order["version"].as_str().unwrap();
+        let come = json!({"exchange_rate": "2600000000", "extra_cost_minor": 700_000, "lines": [
+            {"line_id": order["lines"][0]["id"], "quantity": 1_000},
+            {"line_id": order["lines"][1]["id"], "quantity": 1}]});
+        let (_, answer) = call(&app, "ada", "POST", &uri, version, Some(come.clone())).await;
+        assert_eq!(problems(&answer), ["exchange_rate:range"], "{answer}");
+        assert!(listed(&app, "ada", "/ledger").await.is_empty());
+        let (status, answer) = call(&app, "kim", "POST", &uri, version, Some(come)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        for (variant, quantity) in [(&pan, 1_000), (&lid, 1)] {
+            let row = stock(&app, &house, variant).await;
+            assert_eq!((&row["on_hand"], &row["cost"]), (&json!(quantity), &Value::Null), "{row}");
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Lô đang tính giá bằng tiền khác (hai khách khác tiền vừa gộp): câu trả lời cho người không xem được giá là một, dù đơn giá của đơn là bao nhiêu.
+#[tokio::test]
+async fn lo_khac_tien_tra_loi_nhu_nhau() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let house = warehouse(&app, "K1", json!({})).await;
+        let mut answers = Vec::new();
+        for (sku, agreed) in [("RE", 1_i64), ("DAT", 99_000_000_000)] {
+            let pan = goods(&app, sku).await;
+            post(&app, priced(&house, &pan, 1, 100)).await;
+            let write = app.default_tenant().db().begin_write().await.unwrap();
+            let euro = write.update::<Lot>().set(Lot::COST_CURRENCY, Some("EUR".to_owned()));
+            euro.filter(Lot::VARIANT_ID.eq(uuid(&pan))).exec().await.unwrap();
+            write.commit().await.unwrap();
+            let order = json!({"warehouse_id": house, "currency": "USD", "lines": [
+                {"variant_id": pan, "quantity": 1_000, "unit_cost_minor": agreed}]});
+            let order = ok(&app, "ada", "POST", "/purchases", Some(order)).await;
+            let uri = format!("/inventory/purchases/{}/receive", id(&order));
+            let version = order["version"].as_str().unwrap();
+            let come = json!({"exchange_rate": "26000", "lines": [{"line_id": order["lines"][0]["id"], "quantity": 1_000}]});
+            let (status, answer) = call(&app, "kim", "POST", &uri, version, Some(come)).await;
+            answers.push((status.as_u16(), answer["errors"].clone()));
+        }
+        assert_eq!(answers[0], answers[1]);
+        assert_eq!(answers[0].0, 422);
+    })
+    .await
+    .unwrap();
+}

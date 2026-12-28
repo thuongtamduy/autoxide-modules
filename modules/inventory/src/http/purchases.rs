@@ -21,10 +21,11 @@ use uuid::Uuid;
 use super::{LotRequest, choice, exact, version};
 use crate::entity::{Purchase, purchase_status};
 use crate::goods::{Goods, GoodsName};
+use crate::landed::ArrivedCost;
 use crate::permissions::{INVENTORY_PURCHASE, INVENTORY_READ, INVENTORY_WRITE};
 use crate::purchases::{
-    Arrival, ArrivedCost, ArrivedLine, PurchaseFilter, PurchaseInput, PurchaseLineInput,
-    purchase_lines, suppliers_of,
+    Arrival, ArrivedLine, PurchaseFilter, PurchaseInput, PurchaseLineInput, purchase_lines,
+    suppliers_of,
 };
 use crate::service::InventoryService;
 
@@ -528,7 +529,8 @@ async fn close_purchase(
 /// Take in goods of a purchase.
 ///
 /// Requires `inventory.write` at the unit of the warehouse and the `If-Match` header with the exact version, so that the same delivery sent twice comes in once.
-/// Call it once for each delivery; the last one makes the purchase `received`.
+/// Call it once for each delivery; the last one makes the purchase `received`. Receive what has arrived before you count it in a stock count, or it comes in twice.
+/// When a price of the purchase you may not read makes a line cost more than this system takes, the goods come in and their cost, with `extra_cost_minor`, is unknown until it is set.
 #[endpoint(
     post,
     path = "/purchases/{id}/receive",

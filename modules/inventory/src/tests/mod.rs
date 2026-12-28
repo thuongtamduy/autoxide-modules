@@ -32,6 +32,7 @@ mod selling_units;
 mod serials;
 mod serials_and_lots;
 mod settings;
+mod settle_then_count;
 mod settling;
 mod tables;
 mod tools;

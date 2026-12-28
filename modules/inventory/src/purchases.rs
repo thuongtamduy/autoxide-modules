@@ -13,7 +13,7 @@ use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Timestamp};
 use modules_common::scope;
-use modules_money::{ExchangeRate, Money, Ratio, RoundingMode};
+use modules_money::Ratio;
 use uuid::Uuid;
 
 use crate::book::{Book, Cost, Delta, Missing, Paper, Slot, Who};
@@ -21,6 +21,7 @@ use crate::entity::{Movement, Purchase, PurchaseLine, Supplier, Warehouse, kind,
 use crate::errors::{by_a_person, purchase_not_found, refuse, text};
 use crate::events::{PurchaseChanged, PurchaseSnapshot};
 use crate::goods::Goods;
+use crate::landed::{ArrivedCost, Landed, landed};
 use crate::movements::{
     LotFields, LotInput, MovementInput, NOTE_MAX, REFERENCE_MAX, check_currency, check_line_count,
     check_lot, check_quantity, incoming, movement, reason,
@@ -30,7 +31,7 @@ use crate::requests::{Once, PURCHASE};
 use crate::serials::{arrive, check_codes, lock_codes};
 use crate::service::{InventoryService, UNIT, house_for, next_version, share_houses, unchanged};
 use crate::suppliers::usable_supplier;
-use crate::worth::{LINE_COST_MAX, Worth, check_line_cost, within_line, wrong};
+use crate::worth::{Worth, check_line_cost};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PurchaseLineInput {
@@ -59,14 +60,6 @@ pub(crate) struct ArrivedLine {
     pub lot: Option<LotInput>,
     pub cost: Option<ArrivedCost>,
     pub serials: Vec<String>,
-}
-
-/// Tiền hàng ghi trên hoá đơn, theo tiền của đơn mua.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ArrivedCost {
-    Each(i64),
-    /// Cả dòng: 3 cái 100.000 đồng thì đơn giá không tròn, tổng thì đúng.
-    Total(i64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,7 +134,7 @@ fn check_arrival(input: Arrival) -> Result<Arrival, Error> {
     Ok(Arrival { reference, note, lines, ..input })
 }
 
-fn currency_of(code: &str) -> Result<Currency, Error> {
+pub(crate) fn currency_of(code: &str) -> Result<Currency, Error> {
     Currency::parse(code).map_err(|_| Error::internal("a purchase in an unknown currency"))
 }
 
@@ -162,90 +155,6 @@ pub(crate) async fn purchase_lines(
         lines.entry(line.purchase_id).or_default().push(line);
     }
     Ok(lines)
-}
-
-/// Giá vốn của từng dòng hàng về, bằng tiền của cửa hàng, đã gồm phần chi phí mua về. Giá đã thoả thuận ở đơn thì người nhận hàng có thể không được xem: nó
-/// làm số tiền vượt trần thì dòng đó chưa biết giá, và lỗi chỉ nói về con số chính họ gửi.
-fn costs(
-    row: &Purchase,
-    known: &[PurchaseLine],
-    input: &Arrival,
-    own: Currency,
-) -> Result<Vec<Option<Money>>, Error> {
-    let one = |problem: FieldError| Error::validation(vec![problem]);
-    let currency = currency_of(&row.currency)?;
-    let agreed = |line: &ArrivedLine| {
-        let known = known.iter().find(|known| known.id == line.line_id);
-        known.and_then(|known| known.unit_cost_minor).map(ArrivedCost::Each)
-    };
-    let given: Vec<Option<ArrivedCost>> =
-        input.lines.iter().map(|line| line.cost.or_else(|| agreed(line))).collect();
-    let rate =
-        match input.exchange_rate {
-            Some(_) if currency == own => {
-                return Err(one(FieldError::new(
-                    "exchange_rate",
-                    "not_allowed",
-                    "must be left out: the purchase is in the currency of the shop",
-                )));
-            }
-            None if currency != own && given.iter().any(Option::is_some) => {
-                return Err(one(FieldError::new(
-                    "exchange_rate",
-                    "required",
-                    "must say what one unit of the purchase currency is worth",
-                )));
-            }
-            Some(rate) => Some(ExchangeRate::new(currency, own, rate).map_err(|_| {
-                one(FieldError::new("exchange_rate", "range", "must be more than 0"))
-            })?),
-            None => None,
-        };
-    let extra = Money::new(input.extra_cost_minor.unwrap_or(0), own);
-    if !extra.is_zero() && given.iter().any(Option::is_none) {
-        return Err(one(FieldError::new(
-            "extra_cost_minor",
-            "needs_costs",
-            "can only be shared out when every line has a cost",
-        )));
-    }
-    let mut costs = Vec::new();
-    for (line, given) in input.lines.iter().zip(&given) {
-        let cost = given.and_then(|cost| {
-            let cost = match cost {
-                ArrivedCost::Each(minor) => Money::new(minor, currency).times(line.quantity),
-                ArrivedCost::Total(minor) => Ok(Money::new(minor, currency)),
-            };
-            within_line(cost.and_then(|cost| match rate {
-                Some(rate) => rate.convert(cost, RoundingMode::HalfUp),
-                None => Ok(cost),
-            }))
-        });
-        if cost.is_none() && line.cost.is_some() {
-            return Err(one(FieldError::new(
-                "exchange_rate",
-                "range",
-                "must make every line cost at most {max}",
-            )
-            .with_param("max", LINE_COST_MAX)));
-        }
-        costs.push(cost);
-    }
-    if extra.is_zero() {
-        return Ok(costs);
-    }
-    // Một dòng vượt trần thì không biết chia chi phí ra sao: cả lần nhận chờ người khai giá.
-    let Some(priced) = costs.iter().copied().collect::<Option<Vec<Money>>>() else {
-        return Ok(vec![None; costs.len()]);
-    };
-    // Chia theo giá trị; hàng cho không hết thì theo số lượng.
-    let mut weights: Vec<i64> = priced.iter().map(|cost| cost.minor()).collect();
-    if weights.iter().all(|weight| *weight == 0) {
-        weights = input.lines.iter().map(|line| line.quantity).collect();
-    }
-    let shares = extra.allocate(&weights).map_err(wrong)?;
-    let full = priced.into_iter().zip(shares);
-    full.map(|(cost, share)| cost.plus(share).map(Some).map_err(wrong)).collect()
 }
 
 impl InventoryService {
@@ -519,6 +428,7 @@ impl InventoryService {
         let come = known.iter().filter(|line| input.lines.iter().any(|one| one.line_id == line.id));
         let goods = self.goods(tenant, come.map(|line| line.variant_id)).await?;
         goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, row.org_id).await?;
+        let sees = !self.units_with_costs(tenant, principal, [row.org_id]).await?.is_empty();
         let (input, goods, who) = (&input, &goods, &Who::of(principal));
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
@@ -528,8 +438,20 @@ impl InventoryService {
             let lines = arrived(lines, input)?;
             let houses = share_houses(&transaction, [before.warehouse_id]).await?;
             let house = houses.first().ok_or_else(|| purchase_not_found(id))?;
+            let costs = landed(&before, &lines, input, currency, sees)?;
             let movement = self
-                .put_in(&transaction, tenant, who, goods, house, &before, &lines, input, currency)
+                .put_in(
+                    &transaction,
+                    tenant,
+                    who,
+                    goods,
+                    house,
+                    &before,
+                    &lines,
+                    input,
+                    &costs,
+                    currency,
+                )
                 .await?;
             for line in &lines {
                 let update = transaction
@@ -561,9 +483,9 @@ impl InventoryService {
         row: &Purchase,
         lines: &[PurchaseLine],
         input: &Arrival,
+        costs: &[Landed],
         currency: Currency,
     ) -> Result<Movement, Error> {
-        let costs = costs(row, lines, input, currency)?;
         let reference = input.reference.clone().or_else(|| row.reference.clone());
         let made = MovementInput {
             note: input.note.clone(),
@@ -597,12 +519,12 @@ impl InventoryService {
                 (format!("lines.{at}.lot"), format!("lines.{at}.lot.expires_on"));
             let fields = LotFields { lot: &lot_field, expires_on: &day };
             let lot = line.lot.as_ref();
-            if let Some(cost) = cost {
+            if cost.priced {
                 let field = format!("lines.{at}.unit_cost_minor");
-                check_currency(&book, slot, lot, cost, currency, &field)?;
+                check_currency(&book, slot, lot, currency, currency, &field)?;
             }
             let lot_id = incoming(&mut book, slot, &goods.stocked(variant_id)?, lot, fields)?;
-            let cost = match cost {
+            let cost = match cost.cost {
                 Some(cost) => Cost::Of(Worth::new(line.quantity, cost)?),
                 None => Cost::Unknown,
             };

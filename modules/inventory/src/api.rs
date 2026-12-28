@@ -115,7 +115,7 @@ pub trait Inventory: Send + Sync {
     ///
     /// Goods that are held already never move to another warehouse. With [`in_one_piece`](HoldRequest::in_one_piece), goods are added only from the warehouse
     /// that has all the rest of the hold: `Held::Short` when it has too few, or when the hold is in several warehouses already. When goods are only let go,
-    /// no warehouse is looked for, so it works for one that was turned off.
+    /// no warehouse is looked for, so it works for one that was turned off, unless [`warehouse_id`](HoldRequest::warehouse_id) names one the hold is not in.
     ///
     /// Errors: `inventory.hold_closed`, `inventory.hold_incomplete`, `inventory.part_already_left` (fewer than already left).
     async fn change(

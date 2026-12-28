@@ -291,7 +291,9 @@ async fn list_counts(
 /// Start a stock count.
 ///
 /// Requires `inventory.count` or `inventory.adjust` at the unit of the warehouse. Goods can be sold and received while you count. Count everything that is in the
-/// warehouse, also what was already taken off the shelf for an order that has not left.
+/// warehouse, also what was already taken off the shelf for an order that has not left. First write down what came in and what left: goods that are counted before
+/// their receipt, purchase or transfer is posted are added a second time by it, and goods that left before the count but are posted after it leave twice.
+/// The system cannot tell that from goods that moved after the count.
 #[endpoint(
     post,
     path = "/counts",

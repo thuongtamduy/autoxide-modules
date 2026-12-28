@@ -406,7 +406,7 @@ impl<'a> Book<'a> {
         (shelf.stock.on_hand, shelf.stock.reserved) = (total, held);
         shelf.stock.sequence += 1;
         if matches!(paper.kind, kind::COUNT | kind::ADJUSTMENT)
-            || reason::is_correction(&paper.reason)
+            || reason::spoils_counts(&paper.reason)
         {
             lot.corrected = shelf.stock.sequence;
         }

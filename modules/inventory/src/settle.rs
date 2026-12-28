@@ -14,6 +14,7 @@ use modules_common::scope;
 use uuid::Uuid;
 
 use crate::book::{Book, Cost, Delta, Missing, Slot, Who};
+use crate::covered::{Way, refuse_covered};
 use crate::entity::{
     Serial, Transfer, TransferLine, Warehouse, kind, serial_state, transfer_status,
 };
@@ -39,6 +40,8 @@ pub(crate) struct Settling {
     /// Trừ phần thừa ở kho đi. `false`: kho đi đã tự sửa sổ (kiểm kê), hay kho đến đếm nhầm và sẽ tự sửa.
     /// `None`: người gọi chưa nói, mà phiếu có phần thừa thì phải nói.
     pub deduct_extra: Option<bool>,
+    /// Kho đi đã sửa sổ sau lúc gửi, và lần sửa đó KHÔNG gồm hàng nói ở đây (`covered.rs`).
+    pub despite_correction: bool,
 }
 
 fn check(input: Settling) -> Result<Settling, Error> {
@@ -161,11 +164,17 @@ impl InventoryService {
                 let back = one.map_or(0, |one| one.quantity);
                 let (worth, rest) = worth_of(&line)?.take(missing, back)?;
                 if back > 0 {
+                    if !input.despite_correction {
+                        refuse_covered(&transaction, &book, slot, &line, Way::Back).await?;
+                    }
                     let paper = paper(kind::TRANSFER_IN, reason::TRANSFER_FOUND, &row);
                     let cost = Cost::Of(worth);
                     book.apply(slot, line.lot_id, Delta::on_hand(back), &paper, cost)?;
                 }
                 if line.extra > 0 && input.deduct_extra == Some(true) {
+                    if !input.despite_correction {
+                        refuse_covered(&transaction, &book, slot, &line, Way::Out).await?;
+                    }
                     let paper = paper(kind::TRANSFER_OUT, reason::TRANSFER_EXTRA, &row);
                     book.take(slot, Some(line.lot_id), line.extra, false, &paper)?;
                 }
