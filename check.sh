@@ -12,18 +12,45 @@
 # Chỉ lint + test một crate (khi sửa một module): CHECK_PACKAGE=content ./check.sh
 #
 # Chỉ chạy một phần: CHECK_STEPS="format rules lint build sqlite postgres" (bỏ trống = tất cả). CI chia các bước này
-# cho nhiều job chạy song song (.github/workflows/ci.yml), lệnh của từng bước chỉ ghi ở file này.
-# CHECK_EXCLUDE="engage menus" bỏ các crate đó (CI chia test PostgreSQL làm hai nửa). Dùng `--exclude` chứ không `-p`:
-# `server` phụ thuộc mọi module, còn nó trong phạm vi thì feature hợp nhất như cả workspace, không phải dựng lại.
+# cho nhiều job chạy song song (.github/workflows/ci.yml), lệnh của từng bước chỉ ghi ở file này. CI dùng thêm:
+#   CHECK_PACKAGES="orders server"  nhiều crate thay vì cả workspace
+#   CHECK_TEST_RUNNER=nextest       test bằng cargo-nextest (mỗi test một tiến trình, nhiều file test chạy cùng lúc) thay
+#                                   cho `cargo test`; doc test vẫn do `cargo test --doc` chạy khi phạm vi có `server`
+#   CHECK_PARTITION=slice:1/2       (cần nextest) chỉ chạy một lát test, để chia một crate lớn cho nhiều máy
 set -euo pipefail
 cd "$(dirname "$0")"
 
-if [ -n "${CHECK_PACKAGE:-}" ]; then
-  SCOPE=(-p "$CHECK_PACKAGE")
+PACKAGES=${CHECK_PACKAGES:-${CHECK_PACKAGE:-}}
+if [ -n "$PACKAGES" ]; then
+  SCOPE=()
+  for package in $PACKAGES; do SCOPE+=(-p "$package"); done
 else
   SCOPE=(--workspace)
-  for package in ${CHECK_EXCLUDE:-}; do SCOPE+=(--exclude "$package"); done
 fi
+
+RUNNER=${CHECK_TEST_RUNNER:-cargo}
+case "$RUNNER" in
+  cargo | nextest) ;;
+  *) echo "error: CHECK_TEST_RUNNER: cargo or nextest, not \`$RUNNER\`" >&2; exit 1 ;;
+esac
+# Lát mà chạy bằng `cargo test` thì mỗi máy chạy trọn bộ mà tưởng đã chia.
+if [ -n "${CHECK_PARTITION:-}" ] && [ "$RUNNER" != nextest ]; then
+  echo "error: CHECK_PARTITION needs CHECK_TEST_RUNNER=nextest" >&2
+  exit 1
+fi
+
+# run_tests [số test chạy cùng lúc]
+run_tests() {
+  if [ "$RUNNER" = cargo ]; then
+    cargo test "${SCOPE[@]}" ${1:+-- --test-threads="$1"}
+    return
+  fi
+  cargo nextest run "${SCOPE[@]}" ${CHECK_PARTITION:+--partition "$CHECK_PARTITION"} ${1:+--test-threads "$1"}
+  # nextest không chạy doc test. Chỉ phạm vi có `server` chạy (mọi module đã được dựng thường cho nó), một lần cả repo.
+  case " ${PACKAGES:-server} " in
+    *" server "*) cargo test --workspace --doc ;;
+  esac
+}
 
 ALL_STEPS="format rules lint build sqlite postgres"
 STEPS=${CHECK_STEPS:-$ALL_STEPS}
@@ -71,16 +98,20 @@ if want build; then
 fi
 if want sqlite; then
   echo "== tests on SQLite"
-  env -u TEST_DATABASE_URL cargo test "${SCOPE[@]}"
+  (unset TEST_DATABASE_URL; run_tests)
 fi
 if want postgres; then
   if [ -n "${POSTGRES_URL:-}" ]; then
     echo "== tests on PostgreSQL"
     # Every test creates a database of its own: keep the number of tests running at once below the
     # connection limit of the server.
-    TEST_DATABASE_URL="$POSTGRES_URL" cargo test "${SCOPE[@]}" -- --test-threads="${POSTGRES_TEST_THREADS:-4}"
+    (export TEST_DATABASE_URL="$POSTGRES_URL"; run_tests "${POSTGRES_TEST_THREADS:-4}")
   else
     echo "== tests on PostgreSQL: skipped (set POSTGRES_URL to run them)"
   fi
 fi
-if [ -n "${CHECK_STEPS:-}${CHECK_EXCLUDE:-}" ]; then echo "checks passed: $STEPS${CHECK_EXCLUDE:+ (without $CHECK_EXCLUDE)}"; else echo "all checks passed"; fi
+if [ -n "${CHECK_STEPS:-}${CHECK_PACKAGES:-}" ]; then
+  echo "checks passed: $STEPS${CHECK_PACKAGES:+ (only $CHECK_PACKAGES)}${CHECK_PARTITION:+ ($CHECK_PARTITION)}"
+else
+  echo "all checks passed"
+fi

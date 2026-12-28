@@ -1,7 +1,8 @@
 # CI: `check.sh` — định dạng, luật của core (`cargo autoxide check`), clippy, build, test trên SQLite và PostgreSQL.
-# Ba phần chạy song song, mỗi phần gọi `check.sh` với `CHECK_STEPS` / `CHECK_EXCLUDE` riêng (lệnh chỉ ghi ở `check.sh`);
-# một phần đỏ thì hai phần kia bị huỷ. Job `ci-ok` gom kết quả: tên cố định, dùng làm check bắt buộc.
-# Đỡ chờ: cache build giữa các lần chạy, huỷ lần chạy cũ khi có commit mới, commit chỉ sửa tài
+# Job `plan` chọn crate phải test (scripts/ci-plan.py): `main`, PR và chạy tay với `full=true` thì mọi crate; chạy tay ở
+# nhánh khác thì chỉ crate bị đụng và crate dùng nó. Job `lint` luôn kiểm cả repo; job `test` chia shard chạy song song,
+# mỗi shard một database, chạy bằng cargo-nextest (lệnh chỉ ghi ở `check.sh`). Job `ci-ok` gom kết quả: tên cố định,
+# dùng làm check bắt buộc. Đỡ chờ: cache build giữa các lần chạy, huỷ lần chạy cũ khi có commit mới, commit chỉ sửa tài
 # liệu thì không dựng và không test. Số đo ở docs/DECISIONS.md, mục Cách làm.
 name: ci
 
@@ -10,6 +11,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      full:
+        description: Run every test, not only the crates touched since the last green run.
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -32,84 +39,53 @@ jobs:
       contents: read
       actions: read
     outputs:
-      code: ${{ steps.diff.outputs.code }}
+      code: ${{ steps.plan.outputs.code }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - id: diff
+      - run: scripts/ci-plan.py --self-test
+      - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           BRANCH: ${{ github.ref_name }}
+          FULL: ${{ inputs.full }}
         run: |
-          code=true
-          base=""
-          if [ "$EVENT" = pull_request ]; then
-            # Đang đứng ở merge commit của PR: cha thứ nhất là nhánh đích, diff ra mọi thay đổi của cả PR.
-            base=$(git rev-parse -q --verify 'HEAD^1' || true)
+          # Lần XANH gần nhất của nhánh, không phải commit ngay trước: commit trước có thể đang đỏ, hay lần chạy của nó bị
+          # huỷ vì commit này — khi đó code của nó chưa được kiểm. Mỗi lần xanh đã kiểm hết thứ đổi từ lần xanh trước nó.
+          green=""
+          if [ "$EVENT" != pull_request ]; then
+            green=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$BRANCH&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty') || green=""
+            if [ -n "$green" ] && ! git merge-base --is-ancestor "$green" HEAD; then green=""; fi
+          fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "$BRANCH" != main ] && [ "$FULL" != true ]; then
+            # Nhánh chưa xanh lần nào, hay không đổi gì từ lần xanh: xét cả nhánh so với chỗ tách khỏi `main`.
+            base=$green
+            if [ -z "$base" ] || git diff --quiet "$base" HEAD; then base=$(git merge-base origin/main HEAD || true); fi
+            scripts/ci-plan.py --base "$base" --files >>"$GITHUB_OUTPUT"
           else
-            # So với lần XANH gần nhất của nhánh, không phải commit ngay trước: commit trước có thể đang đỏ, hay lần
-            # chạy của nó bị huỷ vì commit này — khi đó code của nó chưa được kiểm.
-            base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$BRANCH&event=push&status=success&per_page=1" \
-              --jq '.workflow_runs[0].head_sha // empty') || base=""
+            # Chạy đủ; riêng push / PR chỉ đổi tài liệu thì bỏ.
+            skip=()
+            if [ "$EVENT" = push ]; then skip=(--docs-only-skips --since "$green"); fi
+            # Đang đứng ở merge commit của PR: cha thứ nhất là nhánh đích, diff ra mọi thay đổi của cả PR.
+            if [ "$EVENT" = pull_request ]; then skip=(--docs-only-skips --since "$(git rev-parse -q --verify 'HEAD^1' || true)"); fi
+            scripts/ci-plan.py --all "${skip[@]}" >>"$GITHUB_OUTPUT"
           fi
-          if [ -n "$base" ] && git merge-base --is-ancestor "$base" HEAD; then
-            # `--no-renames`: chuyển một file code vào `docs/` vẫn hiện dòng xoá ở chỗ cũ.
-            changed=$(git diff --name-only --no-renames "$base" HEAD)
-            if [ -n "$changed" ] && ! grep -qvE '^(docs/|[^/]+\.md$)' <<<"$changed"; then code=false; fi
-          fi
-          echo "base=${base:-none} code=$code"
-          echo "code=$code" >>"$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
 
-  check:
+  lint:
     needs: plan
     if: needs.plan.outputs.code == 'true'
-    name: check (${{ matrix.part }})
     runs-on: ubuntu-24.04
     # Lần chạy đầu sau khi nâng core dựng lại mọi thư viện có tối ưu, không có cache: lâu gấp vài lần bình thường.
-    timeout-minutes: 130
-    strategy:
-      # Một phần đỏ thì huỷ các phần còn lại, khỏi tốn phút.
-      fail-fast: true
-      matrix:
-        include:
-          # Mọi thứ trừ PostgreSQL; lint chạy trước nên lỗi lint vẫn báo sớm.
-          - part: lint-sqlite
-            steps: format rules lint build sqlite
-            cache: full-o1
-            save: true
-          # Test PostgreSQL là phần chậm nhất, chia đôi: `catalog` và `shipping` một bên, mọi thứ khác một bên. Hai dòng `exclude` KHÔNG
-          # được có tên chung: nhờ vậy gộp lại là đủ mọi crate. Module mới mà chưa xếp thì chạy ở CẢ HAI (thừa thời gian, không
-          # sót): thêm tên nó vào `exclude` của `postgres-catalog` ngay khi tạo module.
-          - part: postgres-catalog
-            steps: postgres
-            exclude: content customers engage inventory menus moderation orders promotions
-            cache: test-o1
-            save: true
-          # Dựng đúng những thứ phần `postgres-catalog` dựng: dùng chung cache, chỉ một bên ghi.
-          - part: postgres-rest
-            steps: postgres
-            exclude: catalog shipping
-            cache: test-o1
-            save: false
-    services:
-      # `image` rỗng thì GitHub không khởi động service: chỉ các phần `postgres-*` có database.
-      postgres:
-        image: ${{ startsWith(matrix.part, 'postgres') && 'postgres:19-alpine' || '' }}
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s --health-timeout 5s --health-retries 30
+    timeout-minutes: 90
     env:
-      CHECK_STEPS: ${{ matrix.steps }}
-      CHECK_EXCLUDE: ${{ matrix.exclude }}
+      CHECK_STEPS: format rules lint build
       # `check.sh` báo lỗi thay vì bỏ qua khi thiếu `cargo autoxide`.
       REQUIRE_AUTOXIDE_CHECK: "1"
-      # Database chỉ sống trong job này: mật khẩu không bảo vệ gì.
-      POSTGRES_URL: ${{ startsWith(matrix.part, 'postgres') && 'postgres://postgres:postgres@127.0.0.1:5432/postgres' || '' }}
     steps:
       # Image của runner còn 12–16 GB trống, lần chạy đầu sau khi nâng core cần gần hết chỗ đó (hết đĩa thì linker chết
       # giữa chừng). Xoá bộ công cụ không dùng để thêm ~22 GB; xoá mất 1–2 phút nên chạy nền, các bước sau làm tiếp.
@@ -124,19 +100,73 @@ jobs:
       # nâng core. Máy của phiên chỉ bật khi tải được gói dựng sẵn (`scripts/core-libs.sh`). Đo ở docs/DECISIONS.md.
       - name: Optimize the libraries
         run: printf '[profile.dev.package."*"]\nopt-level = 1\n' >>"${CARGO_HOME:-$HOME/.cargo}/config.toml"
-      # Cache `target/` và `~/.cargo` (cả binary `cargo-autoxide`). Chỉ nhánh `main` ghi cache; PR đọc cache của `main`.
+      # Cache `target/` và `~/.cargo` (cả binary `cargo-autoxide`). Chỉ nhánh `main` ghi cache; nhánh khác đọc cache của `main`.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: ${{ matrix.cache }}
-          save-if: ${{ matrix.save && github.ref == 'refs/heads/main' }}
+          shared-key: full-o1
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Luật của core, đúng mốc core đang ghim (đọc từ Cargo.toml qua scripts/core-ref.sh — ghim một chỗ). Đã có
       # trong cache thì cargo bỏ qua.
-      - if: matrix.part == 'lint-sqlite'
-        run: cargo install --locked --git https://github.com/thuongtamduy/autoxide $(scripts/core-ref.sh) autoxide-cli
+      - run: cargo install --locked --git https://github.com/thuongtamduy/autoxide $(scripts/core-ref.sh) autoxide-cli
+      - run: ./check.sh
+      - run: df -h /
+        if: always()
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
+    name: test (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      # Một shard đỏ thì huỷ các shard còn lại, khỏi tốn phút.
+      fail-fast: true
+      # Tên shard, database, crate, lát: scripts/ci-plan.py.
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    services:
+      # `image` rỗng thì GitHub không khởi động service: chỉ các shard PostgreSQL có database.
+      postgres:
+        image: ${{ matrix.db == 'postgres' && 'postgres:19-alpine' || '' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      CHECK_STEPS: ${{ matrix.db }}
+      CHECK_PACKAGES: ${{ matrix.packages }}
+      CHECK_PARTITION: ${{ matrix.partition }}
+      CHECK_TEST_RUNNER: nextest
+      # Database chỉ sống trong job này: mật khẩu không bảo vệ gì.
+      POSTGRES_URL: ${{ matrix.db == 'postgres' && 'postgres://postgres:postgres@127.0.0.1:5432/postgres' || '' }}
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          nohup sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - name: Optimize the libraries
+        run: printf '[profile.dev.package."*"]\nopt-level = 1\n' >>"${CARGO_HOME:-$HOME/.cargo}/config.toml"
+      # Mọi shard dùng chung một cache; chỉ `sqlite-rest` ghi (nó dựng nhiều nhất: có `server`, tức mọi module).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test-o1
+          save-if: ${{ matrix.name == 'sqlite-rest' && github.ref == 'refs/heads/main' }}
+      # Bản ghim, kiểm mã băm: đổi phiên bản thì đổi cả hai dòng.
+      - name: Install cargo-nextest
+        env:
+          VERSION: "0.9.154"
+          SHA256: 4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/nextest.tar.gz" "https://get.nexte.st/$VERSION/linux"
+          echo "$SHA256  $RUNNER_TEMP/nextest.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/nextest.tar.gz" -C "${CARGO_HOME:-$HOME/.cargo}/bin"
       # Database của CI bỏ đi sau job: không cần bền khi mất điện (bỏ chờ ghi đĩa; không đổi cách chạy câu lệnh hay giữ
       # ràng buộc). `max_connections` mặc định 100 quá sát: 4 test chạy cùng lúc đã dùng 95–99 kết nối, và đổi nó thì
       # phải khởi động lại database.
-      - if: startsWith(matrix.part, 'postgres')
+      - if: matrix.db == 'postgres'
         name: Tune the throwaway PostgreSQL
         run: |
           psql "$POSTGRES_URL" -v ON_ERROR_STOP=1 \
@@ -154,7 +184,7 @@ jobs:
   # Một tên cố định để đặt làm check bắt buộc. `always()`: job bị bỏ qua được GitHub tính là đạt, nên nó phải chạy cả
   # khi phần trước đỏ hay bị huỷ.
   ci-ok:
-    needs: [plan, check]
+    needs: [plan, lint, test]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -162,8 +192,13 @@ jobs:
       - env:
           PLAN: ${{ needs.plan.result }}
           CODE: ${{ needs.plan.outputs.code }}
-          CHECK: ${{ needs.check.result }}
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
         run: |
-          echo "plan=$PLAN code=$CODE check=$CHECK"
+          echo "plan=$PLAN code=$CODE lint=$LINT test=$TEST"
           [ "$PLAN" = success ] || exit 1
-          if [ "$CODE" = false ]; then [ "$CHECK" = skipped ]; else [ "$CHECK" = success ]; fi
+          if [ "$CODE" = false ]; then
+            [ "$LINT" = skipped ] && [ "$TEST" = skipped ]
+          else
+            [ "$LINT" = success ] && [ "$TEST" = success ]
+          fi

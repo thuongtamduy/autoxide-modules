@@ -131,23 +131,34 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   không phụ thuộc tên chương trình nên đổi tên không phải đổi cấu hình.
 - Crate module đặt tên đúng tên module (`content`, `menus`…), không tiền tố: không phát hành lên
   crates.io.
-- **CI chia ba phần chạy song song** (chủ dự án duyệt; `.github/workflows/ci.yml`):
-  `lint-sqlite` (định dạng, luật core, clippy, build, test SQLite), `postgres-catalog`, `postgres-rest` (test PostgreSQL
-  chia đôi bằng `--exclude`). Job `ci-ok` là tên cố định để đặt làm check bắt buộc; một phần đỏ thì matrix `fail-fast`
-  huỷ phần còn lại. Lệnh vẫn chỉ ghi ở `check.sh`: CI chọn phần bằng `CHECK_STEPS` / `CHECK_EXCLUDE`, trên máy không
-  đặt gì thì chạy trọn bộ như cũ.
-  - Hai dòng `exclude` không được có tên crate chung (gộp lại mới đủ). Module mới tự chạy ở cả hai nửa tới khi được
-    xếp vào một bên. Dùng `--exclude` chứ không `-p`: `server` còn trong phạm vi thì tính năng thư viện như cả workspace.
+- **CI chia shard song song và ở nhánh chỉ test crate bị đụng** (chủ dự án duyệt, 28/12/2026; `.github/workflows/ci.yml`).
+  Trước đó một lượt mất 61–80 phút, lần đầu sau khi nâng core 99 phút, nên sửa một dòng cũng phải chờ chừng ấy.
+  - Ba loại job: `plan` chọn crate và shard (`scripts/ci-plan.py`); `lint` (định dạng, luật core, clippy, build) luôn kiểm
+    cả repo; `test (<shard>)` mỗi shard một database, tám shard khi chạy đủ. Job `ci-ok` là tên cố định để đặt làm check
+    bắt buộc. Một shard đỏ thì các shard khác bị huỷ (`fail-fast`). Lệnh vẫn chỉ ghi ở `check.sh`: CI chọn bằng
+    `CHECK_STEPS`, `CHECK_PACKAGES`, `CHECK_TEST_RUNNER`, `CHECK_PARTITION`; trên máy không đặt gì thì chạy trọn bộ như cũ.
+  - **Khi nào chạy đủ:** push `main`, PR, chạy tay trên `main`, và chạy tay với `full=true`
+    (`gh api -X POST repos/<chủ>/<repo>/actions/workflows/ci.yml/dispatches -f ref=<nhánh> -f 'inputs[full]=true'`).
+    Chạy tay không kèm gì ở nhánh khác thì theo phạm vi đụng.
+  - **Phạm vi đụng:** xét file đổi từ lần CI xanh gần nhất của nhánh (mỗi lần xanh đã kiểm hết thứ đổi từ lần xanh
+    trước nó); chưa xanh lần nào, hay không đổi gì từ đó, thì từ chỗ nhánh tách khỏi `main`. Crate có file đổi, mọi
+    crate dùng nó (trực tiếp hay gián tiếp), và crate dùng một trong số đó chỉ ở `[dev-dependencies]` thì được test; vì
+    vậy `server` luôn được test. Đổi `modules-money/`, `modules-common/`, `server/` hay bất cứ thứ gì ngoài
+    `modules/<tên>/` và tài liệu (`Cargo.toml`, `Cargo.lock`, workflow, script, `check.sh`, `.cargo/`…) thì chạy hết.
+  - **Shard** ghi ở bảng `SHARDS` của `scripts/ci-plan.py`: PostgreSQL có `shipping` chia ba lát, `promotions` +
+    `inventory`, `orders`; SQLite có `shipping` + `orders`; mọi crate còn lại vào `sqlite-rest` / `postgres-rest`. Module mới tự vào `-rest`. Script dừng nếu có crate bị bỏ sót hay chạy hai lần. Shard nào lâu
+    quá thì tách crate khỏi `-rest` hay thêm lát.
+  - **Test bằng `cargo nextest`** (bản ghim, kiểm mã băm, chỉ CI cài): mỗi test một tiến trình, nhiều file test chạy
+    cùng lúc, và chia được một crate cho nhiều máy. Nó không chạy doc test nên `check.sh` gọi thêm `cargo test --doc` ở
+    shard có `server`. Trên máy vẫn là `cargo test`.
   - Database PostgreSQL của CI tắt `fsync`, `synchronous_commit`, `full_page_writes` và đặt `max_connections = 300`.
-    Giữ 4 luồng test: đo trên máy 4 nhân, 4 luồng đã dùng 95–99 trên 100 kết nối và có test đỏ vì hết kết nối; 8 luồng
-    không nhanh hơn. Chạy tay trên máy gặp "too many clients" / "Connection pool timed out" thì nâng `max_connections`.
-  - Commit chỉ đổi `docs/**` hay `*.md` ở gốc repo thì bỏ dựng và test (`*.md` trong `modules/` vẫn chạy đủ). So với
-    lần xanh gần nhất của nhánh, không phải commit ngay trước, để code của lần chạy đỏ hay bị huỷ không lọt.
-  - Cache: `full` (phần `lint-sqlite`, khoảng 0,9 GB) và `test` (hai phần PostgreSQL dùng chung, khoảng 0,6 GB, chỉ
-    `postgres-catalog` ghi); trước là một cache 2,3 GB.
-  - **Chia lại 24/12/2026:** `catalog` lớn nhất (26 phút test trên Postgres) mà chưa được xếp nên chạy ở cả hai nửa; nay `postgres-catalog` là
-    `catalog`, `postgres-rest` là phần còn lại. Tạo module mới thì xếp nó vào một nửa trong cùng nhánh.
-  - **Chia lại 27/12/2026:** `shipping` (33 phút test trên Postgres) sang `postgres-catalog`, vì `postgres-rest` đã 89 phút trên hạn 100 khi không có cache của core mới; mỗi nửa nay khoảng một giờ. Hạn của job 100 → 130 phút: lần đầu sau khi nâng core, `lint-sqlite` không có cache mất tới 92 phút.
+    Giữ 4 test cùng lúc: đo trên máy 4 nhân, 4 đã dùng 95–99 trên 100 kết nối và có test đỏ vì hết kết nối; 8 không
+    nhanh hơn. Chạy tay trên máy gặp "too many clients" / "Connection pool timed out" thì nâng `max_connections`.
+  - Commit chỉ đổi `docs/**` hay `*.md` ở gốc repo thì bỏ dựng và test (`*.md` trong `modules/` vẫn chạy).
+  - Cache: `full` (job `lint`) và `test` (mọi shard dùng chung, chỉ `sqlite-rest` ghi); chỉ `main` ghi. Lần đầu sau
+    khi nâng core không có cache nên mọi job tự dựng core.
+  - Một lượt đủ có 9 job chạy cùng lúc (`lint` và tám shard). GitHub gói miễn phí cho khoảng 20 job cùng lúc (theo tài
+    liệu GitHub, chưa kiểm trên tài khoản này), nên lượt đủ thứ ba chạy song song sẽ phải xếp hàng.
   - **CI dựng thư viện với `opt-level = 1`**; máy của phiên chỉ khi có gói dựng sẵn (dưới), không thì giữ 0. Đo trên máy 4 nhân, 38 test của `catalog`: SQLite 39 → 19 giây, Postgres
     75 → 39 giây; đổi lại lần dựng đầu khoảng 18 → 27 phút và mỗi lần sửa dựng lại 19 → 24 giây. Chỉ tối ưu thư viện ngoài core: 23 và 46 giây. Chỉ tối ưu
     khoảng mười thư viện JSON hay dùng: không nhanh hơn (37 và 76 giây).
@@ -168,18 +179,19 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
     Không có gói hay tải hỏng thì cargo dựng như thường. Khi có gói, `~/.cargo/config.toml` của phiên cũng bật `opt-level = 1` cho thư viện, vì gói dựng
     như vậy. Đo trên máy 4 nhân: `cargo check -p menus --all-targets` lần đầu 12 → 3 phút. Không đặt trong setup script của môi trường: nó chỉ
     được lưu khi xong trong khoảng 5 phút.
-  - **Số đo** (runner 2 nhân; máy này với máy kia lệch nhau tới khoảng 1,4 lần):
+  - **Số đo** (28/12/2026, runner 4 nhân; máy này với máy kia lệch nhau rõ: cùng một shard có lượt chạy test 11 phút,
+    có lượt 23 phút). Thời gian chờ cả lượt:
 
-    | | Thời gian chờ | Phút tính tiền |
+    | | Trước (ba job) | Sau |
     |---|---|---|
-    | Một job, cache trúng hẳn (run 51337922590) | 24 phút | 25 |
-    | Một job, cache trúng một phần (run 51306613100) | 36 phút | 37 |
-    | Chia ba, cache trúng hẳn (run 51374881972) | 13,4 phút | 35 |
+    | Chạy đủ, cache của `main` còn nguyên | 61–80 phút | 25,6 phút (run 52342222882) |
+    | Chạy đủ, lần đầu sau khi nâng core (cache của core cũ) | 98,9 phút (run 52323272545) | 43,2 phút (run 52325568844, trước khi cân lại shard) |
+    | Nhánh chỉ đụng `menus` | như chạy đủ | 12 phút (run 52347140656) |
+    | Nhánh chỉ đụng `orders` | như chạy đủ | 31,2 phút (run 52349351346) |
 
-    Lần đo chia ba dùng cách chia `engage` / còn lại (13,1 và 6,4 phút); sau đó đổi sang `content` / còn lại cho cân,
-    ước khoảng 12 phút, chưa đo. (Số trong bảng đo khi chưa có `catalog`.) Một job trước đây: khoảng 4 phút chuẩn bị (xoá đĩa 1,5–2, cache 2), luật core 0,5,
-    clippy 1, build 1,2, dựng test 2,6, chạy test SQLite 4,3, PostgreSQL 10. Lần chạy không có cache (sau khi nâng
-    core) tốn nhiều phút hơn trước vì mỗi phần tự dựng core: phần chậm nhất tới 34 phút, tổng khoảng 74 phút.
+    Khi có cache, một shard mất 3,5–8 phút dựng và 10–23 phút chạy test; `lint` mất 8–12 phút (luật của core 5–6 phút)
+    nên lượt đụng ít crate không xuống dưới mức đó. Số test chạy đủ không đổi: mỗi database 2822 đạt và 1 bỏ qua, như
+    `cargo test` trên cùng mã (run 52323272545).
 - **Nhịp làm** (chủ dự án, 23/12/2026): gom nhiều việc rồi mới phát hành core một lần (phát hành thưa hơn). Kiểm độc
   lập chỉ cho phần chạm quyền, tiền / thuế / chứng từ, dữ liệu cá nhân, cách ly khách, migration xoá dữ liệu (thay
   danh sách ở mục Gate của `CLAUDE.md`). Các việc không chung file chạy song song.
