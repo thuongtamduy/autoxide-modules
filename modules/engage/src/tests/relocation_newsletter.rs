@@ -208,7 +208,12 @@ async fn thong_bao_da_doc_la_cua_khach_cu() {
         // Trang xác nhận bị bỏ trong lúc chờ: job hỏng, hẹn chạy lại, và đi theo dòng chờ sang khách mới.
         ok(&world.app, "DELETE", "/kernel/settings/engage.link.newsletter_confirm", "boss", None)
             .await;
-        world.work().await;
+        // Core tách sau khi mọi job tới hạn đã chạy, và hẹn chạy lại xa gấp đôi sau mỗi lần hỏng: hỏng 8 lần thì lần sau cách ít nhất hai phút, máy chậm mấy
+        // cũng không tới hạn trong lúc tách.
+        for _ in 0..8 {
+            world.app.clock().advance(Duration::from_mins(3));
+            world.work().await;
+        }
         let new = TenantId::from_uuid(world.north);
         plans.set_modules(new, &["content"]);
         let moved = world.split().await;
