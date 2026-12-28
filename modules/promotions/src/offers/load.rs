@@ -9,6 +9,7 @@ use autoxide_kernel::db::{AcceptedBy, Cond, Queries, Tenant, count};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Timestamp};
+use customers::api::Customer;
 use modules_common::scope;
 use uuid::Uuid;
 
@@ -166,19 +167,13 @@ impl PromotionService {
         &self,
         tenant: &TenantContext,
         buyer: Buyer,
+        groups: &[Uuid],
         opened: Vec<Opened>,
         typed: bool,
         day: Date,
     ) -> Result<Vec<Judged>, Error> {
         // Có gõ mã thì hỏi như nhau dù mã mở được gì: số câu hỏi database không được nói mã nào có thật.
         let used = self.uses_of(tenant, buyer, &opened, typed).await?;
-        let wants = |raw: &str| from_json::<BTreeSet<Uuid>>(raw).map(|all| !all.is_empty());
-        let grouped = opened.iter().map(|one| wants(&one.program.group_ids));
-        let grouped = grouped.collect::<Result<Vec<bool>, Error>>()?.contains(&true);
-        let groups = match typed || grouped {
-            true => self.groups_of(tenant, buyer).await?,
-            false => Vec::new(),
-        };
         let mut rules = Vec::with_capacity(opened.len());
         for Opened { program, codes } in opened {
             // Mỗi chương trình một mã mỗi đơn: mã đầu tiên còn dùng được. Mã đã chết đứng trước không được che mã sống đứng sau, và cũng không được trả lời khác mã không có.
@@ -254,13 +249,14 @@ impl PromotionService {
         Ok(rules)
     }
 
-    /// Nhóm khách của người mua, và hạng của họ trong chương trình khách hàng thường xuyên: hai loại ID không bao giờ trùng nhau, nên điều kiện nhận cả hai ở cùng một chỗ.
-    async fn groups_of(&self, tenant: &TenantContext, buyer: Buyer) -> Result<Vec<Uuid>, Error> {
-        let Some(id) = buyer.customer_id else { return Ok(Vec::new()) };
-        let customer = self.customers.customers(tenant, &[id]).await?.remove(&id);
-        let Some(customer) = customer else { return Ok(Vec::new()) };
-        let (group, tier) = (customer.group.map(|one| one.id), customer.tier.map(|one| one.id));
-        Ok(group.into_iter().chain(tier).collect())
+    /// Hồ sơ của người mua. Luôn hỏi: nhóm, hạng quyết chương trình nào dành cho họ, và tuổi quyết hàng nào không được khuyến mại.
+    pub(super) async fn buyer_of(
+        &self,
+        tenant: &TenantContext,
+        buyer: Buyer,
+    ) -> Result<Option<Customer>, Error> {
+        let Some(id) = buyer.customer_id else { return Ok(None) };
+        Ok(self.customers.customers(tenant, &[id]).await?.remove(&id))
     }
 
     /// Lượt người mua này đã dùng: theo chương trình, và theo mã.
@@ -334,6 +330,13 @@ pub(crate) fn usable(code: &Code, now: Timestamp) -> bool {
 
 fn full(most: Option<i64>, used: i64) -> bool {
     most.is_some_and(|most| used >= most)
+}
+
+/// Nhóm khách của người mua, và hạng của họ trong chương trình khách hàng thường xuyên: hai loại ID không bao giờ trùng nhau, nên điều kiện nhận cả hai ở cùng một chỗ.
+pub(super) fn groups_of(customer: Option<&Customer>) -> Vec<Uuid> {
+    let group = customer.and_then(|one| one.group.as_ref()).map(|one| one.id);
+    let tier = customer.and_then(|one| one.tier.as_ref()).map(|one| one.id);
+    group.into_iter().chain(tier).collect()
 }
 
 /// Giới hạn mỗi người mà không biết là ai thì phải đăng nhập.

@@ -157,7 +157,7 @@ async fn hang_cam_moi_duong() {
         let service = service(&store);
         let day = crate::service::day_of(Timestamp::now());
         let ids = [uuid(&wine), uuid(&cup), uuid(&set_v)];
-        let banned = service.not_promotable(&store.default_tenant(), ids, day).await.unwrap();
+        let banned = service.not_promotable(&store.default_tenant(), ids, &[], day).await.unwrap();
         assert!(banned.contains(&uuid(&wine)) && banned.contains(&uuid(&set_v)) && !banned.contains(&uuid(&cup)), "{banned:?}");
         // Nêu combo có rượu, hay rượu làm quà: không bật được.
         for change in [json!({"include": [{"kind": "variant", "id": set_v}]}),

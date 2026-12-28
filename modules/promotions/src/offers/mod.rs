@@ -101,7 +101,9 @@ impl PromotionService {
         // Có gõ mã thì luôn hỏi: số câu hỏi database không được nói mã nào có thật.
         let excluding = |one: &load::Opened| one.program.exclude != "[]";
         let with_parts = !codes.is_empty() || found.programs.iter().any(excluding);
-        let items = self.items(tenant, lines, with_parts, day).await?;
+        let customer = self.buyer_of(tenant, buyer).await?;
+        let young: &[String] = customer.as_ref().map_or(&[], |one| &one.no_promotion_groups);
+        let items = self.items(tenant, lines, young, with_parts, day).await?;
         let mut basket = Basket::new(currency, policy, items);
         let Sharing { max_percent, max_codes } = found.sharing;
         (basket.order_cap, basket.max_codes) = (max_percent, max_codes);
@@ -112,7 +114,9 @@ impl PromotionService {
             open: Vec::new(),
             spare: Vec::new(),
         };
-        for one in self.rules(tenant, buyer, found.programs, !codes.is_empty(), day).await? {
+        let groups = load::groups_of(customer.as_ref());
+        let typed = !codes.is_empty();
+        for one in self.rules(tenant, buyer, &groups, found.programs, typed, day).await? {
             ready.rules.push(one.rule);
             ready.open.push(one.open);
             ready.spare.push(one.spare);

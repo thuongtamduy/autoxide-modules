@@ -212,7 +212,7 @@ async fn hang_khong_duoc_khuyen_mai() {
         let service = service(&store);
         let day = crate::service::day_of(Timestamp::now());
         let ids = [uuid(&bottle), uuid(&pan)];
-        let banned = service.not_promotable(&store.default_tenant(), ids, day).await.unwrap();
+        let banned = service.not_promotable(&store.default_tenant(), ids, &[], day).await.unwrap();
         assert_eq!(banned.into_iter().collect::<Vec<_>>(), [uuid(&bottle)]);
         for (kind, target) in [("product", &wine), ("variant", &bottle)] {
             let named = draft(&store, json!({"include": [{"kind": kind, "id": target}]})).await;

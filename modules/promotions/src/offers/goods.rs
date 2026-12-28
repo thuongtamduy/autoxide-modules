@@ -23,11 +23,12 @@ fn tax(category: Option<&str>, day: Date) -> TaxTreatment {
 }
 
 impl PromotionService {
-    /// Hàng của giỏ. `with_parts`: kèm những gì combo chứa, để xét hàng bị loại trừ.
+    /// Hàng của giỏ. `young`: các nhóm hàng không được khuyến mại cho riêng người mua này. `with_parts`: kèm những gì combo chứa, để xét hàng bị loại trừ.
     pub(super) async fn items(
         &self,
         tenant: &TenantContext,
         lines: &[Line],
+        young: &[String],
         with_parts: bool,
         day: Date,
     ) -> Result<Vec<Item>, Error> {
@@ -36,8 +37,8 @@ impl PromotionService {
             true => self.inside(tenant, lines.iter().map(|line| line.variant_id)).await?,
             false => HashMap::new(),
         };
-        let banned = self.not_promotable(tenant, lines.iter().map(|line| line.variant_id), day);
-        let banned = banned.await?;
+        let variants = lines.iter().map(|line| line.variant_id);
+        let banned = self.not_promotable(tenant, variants, young, day).await?;
         let items = lines.iter().map(|line| {
             let mut own = tags.get(&line.product_id).cloned().unwrap_or_default();
             own.insert(line.variant_id);
@@ -113,18 +114,20 @@ impl PromotionService {
         Ok(sets.iter().map(|set| (set.variant_id, of_set(set))).collect())
     }
 
-    /// Biến thể mà luật không cho khuyến mại vào ngày `day`; combo có một món như vậy cũng thế.
+    /// Biến thể mà luật không cho khuyến mại vào ngày `day` (`young`: thêm các nhóm này, vì người mua chưa đủ tuổi); combo có một món như vậy cũng thế.
     pub(crate) async fn not_promotable(
         &self,
         tenant: &TenantContext,
         variants: impl IntoIterator<Item = Uuid>,
+        young: &[String],
         day: Date,
     ) -> Result<BTreeSet<Uuid>, Error> {
         let mut found = BTreeSet::new();
         if !self.config.law {
             return Ok(found);
         }
-        let groups = law::banned_groups(day)?;
+        let mut groups = law::banned_groups(day)?;
+        groups.extend(young.iter().map(String::as_str));
         let ids: BTreeSet<Uuid> = variants.into_iter().collect();
         let ids: Vec<Uuid> = ids.into_iter().collect();
         for ids in ids.chunks(MAX_IDS) {

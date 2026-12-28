@@ -61,3 +61,47 @@ async fn hang_cam_khong_co_gia_hang() {
     .await
     .unwrap();
 }
+
+/// Bia với người đã biết là chưa đủ 18: không chương trình nào giảm, dù nhắm vào hạng của họ hay cho mọi người, và bia cũng không là quà. Chưa biết tuổi, hay đủ tuổi, thì vẫn giảm.
+#[tokio::test]
+async fn bia_khong_giam_cho_nguoi_chua_du_tuoi() {
+    for (gift, tiered) in [(false, false), (false, true), (true, true)] {
+        TestDatabase::run(async |test| {
+            let (store, _, lan, _) = shop(test).await;
+            let beer = ruled(&store, "BIA", "beer").await;
+            let cup = store.goods("COC", 100_000).await;
+            store.clock().advance(Duration::from_mins(5));
+            drain(&store).await;
+            let club = ok(&store, "host", "GET", "/customers/public/loyalty", None).await;
+            let mut program = json!({"title": "Giảm"});
+            if tiered {
+                program["group_ids"] = json!([club["tiers"][0]["tier_id"]]);
+            }
+            if gift {
+                program["benefit"] = json!({"kind": "buy_get", "percent": null, "buy_quantity": 1, "get_quantity": 1});
+                program["include"] = json!([{"kind": "variant", "id": cup}]);
+                program["gifts"] = json!([{"kind": "variant", "id": beer}]);
+            }
+            store.runs(program).await;
+            store.fills("lan", &[(&beer, 1), (&cup, 1)]).await;
+            let wanted = [(beer.as_str(), 1), (cup.as_str(), 1)];
+            // Quà nguyên một món 100.000 trên giỏ 200.000: `priced` chia đều phần giảm trong hạn mức của từng món.
+            let cuts = if gift { [0, 50_000] } else { [10_000, 20_000] };
+            for (birth, cut) in ["2009-01-01", "1990-01-01"].into_iter().zip(cuts) {
+                let age = json!({"agreed": true, "birth_date": birth});
+                let uri = format!("/customers/{lan}/membership");
+                ok(&store, "host", "POST", &uri, Some(age)).await;
+                let tried = store.tries(&wanted, json!({"customer_id": lan})).await;
+                assert_eq!(minor(&tried, "discount_minor"), cut, "{birth} {tried}");
+                let quote = store.quote("lan", None, json!({})).await;
+                assert_eq!(minor(&quote, "discount_minor"), cut, "{birth} {quote}");
+            }
+            if !tiered {
+                let tried = store.tries(&wanted, json!({})).await;
+                assert_eq!(minor(&tried, "discount_minor"), 20_000, "không biết là ai");
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
