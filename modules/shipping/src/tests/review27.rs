@@ -92,6 +92,24 @@ async fn tin_co_truoc_khi_lap_kien() {
     }
 }
 
+/// Hàng gửi ở trang của hãng, hai ngày sau người ta mới lập kiện và gõ mã: tiền hãng đã báo trước đó vẫn là của kiện này.
+#[tokio::test]
+async fn lap_kien_sau_khi_hang_di() {
+    TestDatabase::run(async |test| {
+        let (app, acme, tree) = acme(test).await;
+        let b = shop(&app, tree.b.as_uuid(), "B").await;
+        let hook = hook_of(&app, "boss").await;
+        let said = cash_at("1", "X1", 125_000, now(&app).await);
+        assert_eq!(send(&app, &hook, acme.id(), &said).await.0.as_u16(), 200);
+        pass(&app, Duration::from_days(2)).await;
+        let (order, _) = packed(&app, "boss", &b, Some("X1")).await;
+        pass(&app, Duration::from_mins(20)).await;
+        assert_eq!(paid(&app, "boss", &order).await, 125_000, "{:?}", rows(&acme).await);
+    })
+    .await
+    .unwrap();
+}
+
 /// Tin tới đúng lúc người ta đang bấm một bước của kiện ở `north`, và `far`, một nhánh không liên quan, đang nghỉ. Tin đã sang `north` chắc chắn, nên bước kia xong thì làm luôn, không chờ `far`.
 #[tokio::test]
 async fn kien_ban_thi_khong_cho_nhanh_khac() {
