@@ -2397,9 +2397,9 @@ Người mua tham gia thì tích điểm từ đơn đã hoàn tất, dùng đi�
 **Gói của khách thuê bỏ `customers`** (28/12/2026): người mua không dùng được điểm hay giá hạng cho đơn mới, vì lúc đó cửa hàng không mở được trang nào để xem hay sửa điểm, và việc hằng ngày (hết hạn điểm, xét hạng) không chạy.
 
 - Không chào điểm, đặt đơn có điểm thì 409 `customers.points_not_usable`; người mua coi như không có hạng: không giá hạng (ở `orders` lẫn phần tính thử của `promotions`), và chương trình khuyến mại nhắm vào hạng cũng không nhận ra họ. Nhóm khách, bảng giá của nhóm, chặn bán, tuổi giữ nguyên.
-- Đơn đã đặt thì làm tới cùng: lần đặt đã xin giá thì vẫn lấy được điểm, huỷ hay trả hàng thì điểm về, xong thì tích. Điểm còn trong sổ, gói có lại module thì dùng tiếp, **nhưng hạn của điểm vẫn chạy** và lúc đó không có tin báo sắp hết hạn: người vận hành phải để cửa hàng báo hội viên dùng điểm TRƯỚC khi đổi gói (NĐ 81/2018 Điều 22). Không tự dời hạn: module không biết gói đổi lúc nào.
+- Đơn đã đặt thì làm tới cùng: lần đặt đang dở, đã được nhận điểm, thì vẫn lấy được điểm (mới xem trước mà chưa bấm đặt thì không), huỷ hay trả hàng thì điểm về, xong thì tích. Điểm còn trong sổ, gói có lại module thì dùng tiếp, **nhưng hạn của điểm vẫn chạy** và lúc đó không có tin báo sắp hết hạn: người vận hành phải để cửa hàng báo hội viên dùng điểm TRƯỚC khi đổi gói (NĐ 81/2018 Điều 22). Không tự dời hạn: module đã ra khỏi gói thì không được giao tin nào về gói nữa.
 - Hội viên mua hàng trong lúc đó vẫn được ghi đơn để tích điểm, theo cả hệ số của hạng họ đang giữ: thể lệ đã công bố với họ còn hiệu lực, và điểm chỉ dùng được khi gói có lại module. Muốn dừng tích thì cho chương trình kết thúc trước khi đổi gói.
-- Gói vừa có lại thì hạng đã quá hạn giữ còn được hưởng tới khi lượt xét hằng ngày bị hoãn chạy lại (core mặc định thử lại sau một giờ).
+- Gói vừa có lại thì hạng đã quá hạn giữ còn được hưởng tới lượt đầu ngày kế tiếp, có thể gần một ngày: core không xếp lượt hằng ngày cho khách thuê mà gói không có module, nên không có lượt nào để chạy bù ngay.
 - `customers` tự hỏi gói ở đúng hai câu trả lời đó (`loyalty::orders::Plan`), không để từng bên gọi phải nhớ: hồ sơ khách (`by_account`, `customers`) và điểm nằm chung một câu trả lời với thứ vẫn phải trả lời như tên, chặn bán, tuổi.
 
 **Tách / gộp khách thuê:** điểm, hạng đi theo KHÁCH, không theo đơn.
