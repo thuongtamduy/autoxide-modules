@@ -18,7 +18,7 @@ use crate::moves::{Outcome, Right, Step, lock_parcel};
 use crate::people::UPDATE_DAYS;
 use crate::permissions::SHIPPING_READ;
 use crate::service::{CARRIER, ShippingService, Who, micros};
-use crate::steps::{REASONS, is_over, status_of};
+use crate::steps::{REASONS, is_over};
 use crate::text::{AMOUNT_MAX, foreign, ids, ids_of, tracking_key};
 use crate::webhooks::{ASK_WAIT, Spread};
 
@@ -143,48 +143,6 @@ pub(crate) struct UpdateFilter {
 }
 
 impl ShippingService {
-    /// Các kiện ở khách `tenant` mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` có thể đang nói tới bằng mã này, kiện còn đi trước, rồi tới kiện mới hơn.
-    pub(crate) async fn parcels_booked(
-        &self,
-        tenant: &TenantContext,
-        carrier: &str,
-        homes: &[Uuid],
-        key: &str,
-        wanted: Wanted,
-    ) -> Result<Vec<Parcel>, Error> {
-        let read = tenant.db().read_latest();
-        let find = read.find::<Parcel>().filter(Parcel::TRACKING_KEY.eq(Some(key.to_owned())));
-        let find = find.filter(Parcel::CARRIER.eq(Some(carrier.to_owned())));
-        let find = find.filter(Parcel::CODE_GIVEN.eq(wanted == Wanted::Given));
-        // Hãng đã nói mã đó là của kiện khác, có thể đang ở một khách không hỏi được lúc này.
-        let find = find.filter(Parcel::CODE_LOST.eq(false));
-        // Cùng một mã chỉ có vài kiện, nên tài khoản thì lọc ở đây.
-        let mut rows = find.all().await?;
-        rows.retain(|row| !shared(homes, row).is_empty());
-        if wanted != Wanted::Given {
-            let gone = wanted == Wanted::Gone;
-            rows.retain(|row| (status_of(row) == Status::Cancelled) == gone);
-        }
-        rows.sort_by_key(|row| std::cmp::Reverse((!is_over(row), row.id)));
-        Ok(rows)
-    }
-
-    /// Khách `tenant` có kiện nào đặt bằng tài khoản của `homes` mang một trong các mã `keys`.
-    pub(crate) async fn parcels_of(
-        &self,
-        tenant: &TenantContext,
-        carrier: &str,
-        homes: &[Uuid],
-        keys: &[String],
-    ) -> Result<bool, Error> {
-        let read = tenant.db().read_latest();
-        let keys = keys.iter().map(|key| Some(key.clone()));
-        let find = read.find::<Parcel>().filter(Parcel::TRACKING_KEY.is_in(keys));
-        let find = find.filter(Parcel::CARRIER.eq(Some(carrier.to_owned())));
-        let rows = find.filter(Parcel::CODE_LOST.eq(false)).all().await?;
-        Ok(rows.iter().any(|row| !shared(homes, row).is_empty()))
-    }
-
     /// Các dòng của chính tin này mà khách `tenant` đã bắt tay làm cho kiện của họ, và dòng nào còn dở (máy chủ dừng giữa chừng).
     pub(crate) async fn begun(
         &self,
@@ -228,19 +186,22 @@ impl ShippingService {
             lock_message(&transaction, &name_of(voice.carrier, said)).await?;
             // Lượt khác đã xong dòng này: ghi nữa là mở lại một tin đã đi rồi.
             if here && !waits(&transaction, from.row).await? {
-                return Ok(from.row);
+                return Ok((from.row, false));
             }
-            let id = match here {
-                true => note(&transaction, tenant, voice, said, Some(parcel)).await?,
+            let noted = match here {
+                true => (note(&transaction, tenant, voice, said, Some(parcel)).await?, false),
                 false => note_there(&transaction, tenant, voice, said, parcel).await?,
             };
             transaction.commit().await?;
-            Ok(id)
+            Ok(noted)
         };
-        let id = tenant.db().write_with_retry(work).await?;
+        let (id, marked) = tenant.db().write_with_retry(work).await?;
         if !here && !hand_over(from, voice.carrier, said).await? {
             take_back(from, tenant, id).await?;
             return Ok(Taken::Held);
+        }
+        if marked {
+            settle(tenant, id).await?;
         }
         // Đã ghi lại rồi nên hỏng ở đây thì job làm tiếp.
         if let Err(error) = self.work_for(tenant, id, Some(parcel.clone())).await {
@@ -341,12 +302,14 @@ impl ShippingService {
         };
         // Bỏ rồi vẫn phải nhớ là từng đưa sang khách khác: hãng gửi lại thì luật "chờ đủ mọi khách" còn nguyên. Tin quá cũ thì gửi lại vẫn là quá cũ, không cần nhớ.
         let why = if handed && why != TOO_OLD { HANDED_OVER } else { why };
-        if days == 0 || row.created_at < Timestamp::now() - Duration::from_days(days) {
+        // Tin có tiền thì chỉ bỏ sau khi cửa hàng đã được báo: khách nghỉ hay máy chủ dừng lâu hơn hạn chờ thì lượt đầu tiên không được bỏ nó trong im lặng.
+        let cash = row.collected_minor.is_some_and(|sum| sum > 0);
+        let expired = days == 0 || row.created_at < Timestamp::now() - Duration::from_days(days);
+        if expired && (!cash || row.told_at.is_some()) {
             return self.close_update(tenant, &row, None, update_state::REFUSED, Some(why)).await;
         }
         // Mọi khách đã trả lời, chỉ là chưa ai có mã đó: lý do cũ không còn đúng. Tin có tiền mà mãi không ai có mã thì phần lớn là người gõ nhầm mã: nói ra trước khi bỏ nó, để cửa hàng còn kịp sửa.
-        let shown = row.collected_minor.is_some_and(|sum| sum > 0)
-            && row.created_at < Timestamp::now() - UNDECIDED_SHOWN;
+        let shown = cash && row.created_at < Timestamp::now() - UNDECIDED_SHOWN;
         let now = (why != UNKNOWN || shown).then_some(why);
         if row.problem.as_deref() != now {
             let was = &row.problem;
@@ -573,19 +536,30 @@ async fn take_back(from: Source<'_>, tenant: &TenantContext, id: Uuid) -> Result
     tenant.db().write_with_retry(work).await
 }
 
-/// [`note`] ở một khách khác khách đang nắm tin. Máy chủ dừng trước khi dòng gốc đóng thì dòng này là một bản thừa mà không ai biết: đánh dấu ngay, để sau này nó chỉ được làm khi mọi khách trả lời là chưa ai làm tin đó.
+/// [`note`] ở một khách khác khách đang nắm tin. Máy chủ dừng trước khi dòng gốc đóng thì dòng này là một bản thừa mà không ai biết: đánh dấu ngay, để sau này nó chỉ được làm khi mọi khách trả lời là chưa ai làm tin đó. Trả kèm `true` khi dấu là do lần này đặt.
 pub(crate) async fn note_there(
     transaction: &TenantTx,
     tenant: &TenantContext,
     voice: Voice<'_>,
     said: &CarrierUpdate,
     parcel: &Parcel,
-) -> Result<Uuid, Error> {
+) -> Result<(Uuid, bool), Error> {
     let id = note(transaction, tenant, voice, said, Some(parcel)).await?;
-    let update = transaction.update::<Update>();
-    let update = update.set(Update::PROBLEM, Some(HANDED_OVER.to_owned()));
-    update.filter(unclaimed(id)).exec().await?;
-    Ok(id)
+    let handed = Some(HANDED_OVER.to_owned());
+    let update = transaction.update::<Update>().set(Update::PROBLEM, handed.clone());
+    let fresh = Cond::any().with(Update::PROBLEM.is_null()).with(Update::PROBLEM.ne(handed));
+    Ok((id, update.filter(unclaimed(id)).filter(fresh).exec().await? == 1))
+}
+
+/// Đã giành được dòng gốc nên tin chắc chắn là của dòng `id`: bỏ dấu mà [`note_there`] vừa đặt. Còn dấu thì một nhánh không liên quan đang nghỉ cũng giữ tin lại, khi kiện bận đúng lúc này và job phải làm nốt.
+async fn settle(tenant: &TenantContext, id: Uuid) -> Result<(), Error> {
+    let work = move || async move {
+        let transaction = tenant.db().begin_write().await?;
+        let update = transaction.update::<Update>().set(Update::PROBLEM, None);
+        update.filter(unclaimed(id)).exec().await?;
+        transaction.commit().await
+    };
+    tenant.db().write_with_retry(work).await
 }
 
 /// Ghi lại tin `said` ở khách `tenant`, trong transaction đang mở. `parcel`: kiện vừa tìm thấy cho nó, đã khoá; `None`: khách nắm tài khoản vừa nhận tin, chưa tìm kiện. Đã có dòng cho chính tin này thì trả dòng đó, và dòng nào

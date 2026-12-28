@@ -6,15 +6,15 @@ use crate::api::CarrierUpdate;
 use crate::entity::Parcel;
 use crate::updates::{Voice, note, note_there};
 
-async fn now(app: &TestApp) -> Timestamp {
+pub(super) async fn now(app: &TestApp) -> Timestamp {
     app.clock().run(async { Timestamp::now() }).await
 }
 
-fn cash_at(id: &str, code: &str, sum: i64, at: Timestamp) -> Value {
+pub(super) fn cash_at(id: &str, code: &str, sum: i64, at: Timestamp) -> Value {
     json!([{"id": id, "code": code, "status": null, "at": at, "collected": sum}])
 }
 
-async fn set_status(app: &TestApp, who: &str, parcel: &Value, status: &str) {
+pub(super) async fn set_status(app: &TestApp, who: &str, parcel: &Value, status: &str) {
     let uri = format!("/shipping/parcels/{}/status", id(parcel));
     ok(app, who, "POST", &uri, Some(json!({"status": status}))).await;
     drain(app).await;

@@ -471,7 +471,7 @@ async fn sua_ma_truoc_khi_gan() {
     .unwrap();
 }
 
-/// Sổ tin giữ 60 ngày: chuyện cũ hơn 58 ngày thì không còn biết đã làm chưa, nên không tự ghi tiền; mới hơn thì vẫn ghi.
+/// Sổ tin giữ 60 ngày: chuyện cũ hơn 58 ngày thì không còn biết đã làm chưa, nên không tự ghi tiền mà báo cửa hàng; mới hơn thì vẫn ghi.
 #[tokio::test]
 async fn chuyen_qua_cu_thi_khong_lam() {
     TestDatabase::run(async |test| {
@@ -490,6 +490,11 @@ async fn chuyen_qua_cu_thi_khong_lam() {
             assert_eq!(paid(&app, "boss", &order).await, sum, "{:?}", rows(&acme).await);
         }
         let old = Some("shipping.update_too_old".to_owned());
+        assert_eq!(rows(&acme).await[0], ("waiting".to_owned(), None, old.clone()));
+        // Có tiền thì chỉ bỏ sau khi cửa hàng đã được báo.
+        pass(&app, Duration::from_hours(25)).await;
+        assert_eq!(told(&app, "shipping.update_waiting"), 1);
+        pass(&app, Duration::from_mins(20)).await;
         assert_eq!(rows(&acme).await[0], ("refused".to_owned(), None, old));
     })
     .await

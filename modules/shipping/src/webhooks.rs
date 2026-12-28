@@ -20,7 +20,7 @@ use crate::api::{Carrier, CarrierUpdate, MessageCheck, ParcelStatus as Status};
 use crate::entity::{Account, Parcel};
 use crate::jobs::FollowUpdates;
 use crate::service::{ShippingService, micros};
-use crate::steps::status_of;
+use crate::steps::{is_over, status_of};
 use crate::text::tracking_key;
 use crate::updates::{
     Begun, EVENT_MAX, Source, Taken, Voice, Wanted, code_since, covers, forgotten, is_past, note,
@@ -247,7 +247,9 @@ impl ShippingService {
             true => code_since(parcel),
             false => parcel.created_at,
         };
-        if !sure && said.at + CLOCKS_DIFFER < known {
+        // Chuyện xảy ra trước cả khi kiện được lập thì không phải của nó, dù không thấy kiện nào khác: mã được cấp lại, mà kiện trước mang mã người gõ hay đã nhả mã ra.
+        let before = said.at + TOLD_BY_DAY < parcel.created_at;
+        if before || (!sure && said.at + CLOCKS_DIFFER < known) {
             return Ok(Spread::Waits);
         }
         if forgotten(said) {
@@ -263,6 +265,48 @@ impl ShippingService {
                 Spread::Waits
             }
         })
+    }
+
+    /// Các kiện ở khách `tenant` mà bên nắm tài khoản của các khách `homes` ở hãng `carrier` có thể đang nói tới bằng mã này, kiện còn đi trước, rồi tới kiện mới hơn.
+    pub(crate) async fn parcels_booked(
+        &self,
+        tenant: &TenantContext,
+        carrier: &str,
+        homes: &[Uuid],
+        key: &str,
+        wanted: Wanted,
+    ) -> Result<Vec<Parcel>, Error> {
+        let read = tenant.db().read_latest();
+        let find = read.find::<Parcel>().filter(Parcel::TRACKING_KEY.eq(Some(key.to_owned())));
+        let find = find.filter(Parcel::CARRIER.eq(Some(carrier.to_owned())));
+        let find = find.filter(Parcel::CODE_GIVEN.eq(wanted == Wanted::Given));
+        // Hãng đã nói mã đó là của kiện khác, có thể đang ở một khách không hỏi được lúc này.
+        let find = find.filter(Parcel::CODE_LOST.eq(false));
+        // Cùng một mã chỉ có vài kiện, nên tài khoản thì lọc ở đây.
+        let mut rows = find.all().await?;
+        rows.retain(|row| !shared(homes, row).is_empty());
+        if wanted != Wanted::Given {
+            let gone = wanted == Wanted::Gone;
+            rows.retain(|row| (status_of(row) == Status::Cancelled) == gone);
+        }
+        rows.sort_by_key(|row| std::cmp::Reverse((!is_over(row), row.id)));
+        Ok(rows)
+    }
+
+    /// Khách `tenant` có kiện nào đặt bằng tài khoản của `homes` mang một trong các mã `keys`.
+    pub(crate) async fn parcels_of(
+        &self,
+        tenant: &TenantContext,
+        carrier: &str,
+        homes: &[Uuid],
+        keys: &[String],
+    ) -> Result<bool, Error> {
+        let read = tenant.db().read_latest();
+        let keys = keys.iter().map(|key| Some(key.clone()));
+        let find = read.find::<Parcel>().filter(Parcel::TRACKING_KEY.is_in(keys));
+        let find = find.filter(Parcel::CARRIER.eq(Some(carrier.to_owned())));
+        let rows = find.filter(Parcel::CODE_LOST.eq(false)).all().await?;
+        Ok(rows.iter().any(|row| !shared(homes, row).is_empty()))
     }
 
     /// Hỏi mọi khách có thể đang giữ kiện của `voice.homes` xem họ đã bắt tay làm tin này chưa. Mỗi khách có hạn chờ riêng: khách này đứng thì vẫn hỏi khách sau, và câu trả lời nói rõ là chưa đủ.
@@ -588,22 +632,24 @@ fn spoken_for(tenant: &TenantContext, issuer: TenantId, accounts: &[Account]) ->
 /// Hãng cấp lại mã sau khi vận đơn trước đã xong, nên một tài khoản có thể có nhiều kiện mang cùng mã. Giờ của chuyện trong tin nói nó là của kiện nào: kiện nhận mã sau cùng tính tới lúc đó. Trạng thái của kiện thì không
 /// nói được gì, vì chính tin "đã giao" của kiện cũ có thể đã mất. Giữ lại trong `found` một kiện cho mỗi tài khoản.
 ///
-/// `false`: có tài khoản mà giờ không đủ rõ để chọn. Chuyện xảy ra chưa tới [`TOLD_BY_DAY`] trước khi kiện nhận mã thì có thể là của kiện trước, hay của chính kiện đó mà hãng chỉ báo ngày hay báo nhầm múi giờ.
+/// `false`: có tài khoản mà giờ không đủ rõ để chọn. Hãng cấp mã vào lúc nào đó từ khi lập kiện tới khi máy chủ biết mã, có thể cách nhau vài ngày nếu câu trả lời đặt bị mất: chuyện xảy ra trong khoảng đó là của kiện trước
+/// hay của kiện này thì không biết được. Trước lúc lập kiện chưa tới [`TOLD_BY_DAY`] cũng vậy: có thể là của kiện này mà hãng chỉ báo ngày hay báo nhầm múi giờ.
 fn one_for_each_account(found: &mut Vec<(TenantContext, Parcel)>, said: &CarrierUpdate) -> bool {
-    let mut accounts: HashMap<Option<Uuid>, Vec<(Timestamp, Uuid)>> = HashMap::new();
+    let mut accounts: HashMap<Option<Uuid>, Vec<(Timestamp, Timestamp, Uuid)>> = HashMap::new();
     for (_, one) in found.iter().filter(|(_, one)| one.code_given) {
-        accounts.entry(one.booked_in).or_default().push((code_since(one), one.id));
+        let line = (code_since(one), one.created_at, one.id);
+        accounts.entry(one.booked_in).or_default().push(line);
     }
     let mut dropped: Vec<Uuid> = Vec::new();
     for mut line in accounts.into_values().filter(|line| line.len() > 1) {
         line.sort_unstable();
         line.reverse();
-        let near = line.iter().position(|(since, _)| said.at + TOLD_BY_DAY >= *since);
+        let near = line.iter().position(|(_, made, _)| said.at + TOLD_BY_DAY >= *made);
         let Some(chosen) = near.filter(|near| said.at + CLOCKS_DIFFER >= line[*near].0) else {
             return false;
         };
         line.remove(chosen);
-        dropped.extend(line.into_iter().map(|(_, id)| id));
+        dropped.extend(line.into_iter().map(|(.., id)| id));
     }
     found.retain(|(_, one)| !dropped.contains(&one.id));
     true
