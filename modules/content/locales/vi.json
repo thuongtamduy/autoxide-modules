@@ -238,7 +238,7 @@
   "text:A redirect was created.": "Một chuyển hướng được tạo.",
   "text:A redirect was deleted.": "Một chuyển hướng bị xoá.",
   "text:A review request of a post or page was withdrawn or declined.": "Yêu cầu duyệt một bài viết hay trang đã được rút lại hoặc bị từ chối.",
-  "text:A schedule could not run at its time; `after.error_code` says why.": "Một lịch không chạy được đúng giờ; `after.error_code` cho biết lý do.",
+  "text:A schedule could not run at its time, or will not run because the account that made it was deleted; `after.error_code` says why.": "Một lịch không chạy được khi đến giờ, hoặc sẽ không chạy vì tài khoản đặt lịch đã bị xoá; `after.error_code` cho biết lý do.",
   "text:A waiting schedule was canceled, by hand or because the entry was published, taken down or archived by hand.": "Một lịch đang chờ bị huỷ, bằng tay hoặc vì mục được đăng, gỡ hay lưu trữ bằng tay.",
   "text:An address, often made from the title next to it, which is read: it has no accents, so words in it cannot be told apart.": "Địa chỉ, thường làm từ tiêu đề bên cạnh, mà tiêu đề đó đã được đọc: nó không có dấu nên không phân biệt được các từ.",
   "text:An archived post or page was brought back as a draft.": "Một bài viết hay trang đã lưu trữ được đưa về bản nháp.",

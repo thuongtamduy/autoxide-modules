@@ -23,11 +23,20 @@ pub(crate) fn reject_invisible(
         let control = c.is_control() && !(lines && matches!(c, '\n' | '\r' | '\t'));
         let separator = matches!(c, '\u{2028}' | '\u{2029}');
         if control || separator || (is_invisible(c) && !in_emoji(before, c)) {
-            let message = match lines {
-                true => "must not contain control characters or invisible characters",
-                false => "must not contain control characters, line breaks or invisible characters",
-            };
-            problems.push(FieldError::new(field.to_owned(), "format", message));
+            let field = field.to_owned();
+            problems.push(if lines {
+                FieldError::new(
+                    field,
+                    "format",
+                    "must not contain control characters or invisible characters",
+                )
+            } else {
+                FieldError::new(
+                    field,
+                    "format",
+                    "must not contain control characters, line breaks or invisible characters",
+                )
+            });
             return;
         }
         before = c;
