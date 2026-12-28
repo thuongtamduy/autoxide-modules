@@ -10,10 +10,11 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
-use crate::book::{Book, Cost, Delta, Slot, is_expired, owed, pick_free, pick_to_sell, today};
+use crate::book::{Book, Cost, Delta, Slot};
 use crate::entity::{Lot, Reservation, ReservationLine, Serial, hold_status, kind, serial_state};
 use crate::holds::{hold_paper, slot_of};
 use crate::movements::reason;
+use crate::sellable::{is_expired, owed, pick_free, pick_to_sell, today};
 use crate::worth::Worth;
 
 /// Thứ đã rời kho: bao nhiêu cái của lô nào, đáng bao nhiêu.

@@ -4,7 +4,7 @@
 //! A module crate shows two things to the outside: `pub mod api` (what other modules may use) and `pub fn module()`
 //! (for the server). Everything else stays private.
 //!
-//! Đọc theo thứ tự: `entity.rs` (bảng) → `worth.rs` (phép tính giá vốn) → `book.rs` (chỗ duy nhất ghi số tồn, giá vốn và sổ) → `serials.rs` (từng chiếc) → `standing.rs` (lần giữ đang ở
+//! Đọc theo thứ tự: `entity.rs` (bảng) → `worth.rs` (phép tính giá vốn) → `book.rs` (chỗ duy nhất ghi số tồn, giá vốn và sổ) → `sellable.rs` (lô nào bán được, lấy lô nào trước) → `serials.rs` (từng chiếc) → `standing.rs` (lần giữ đang ở
 //! đâu) → `holds.rs`, `hold_parts.rs`, `leaving.rs`, `movements.rs`, `purchases.rs`, `transfers.rs`, `settle.rs`, `counts.rs`, `costs.rs` (các lệnh dùng nó) → `availability.rs` (bán được bao nhiêu).
 
 pub mod api;
@@ -38,6 +38,7 @@ mod relocation;
 mod replay;
 mod requests;
 mod returns;
+mod sellable;
 mod serials;
 mod service;
 mod settle;

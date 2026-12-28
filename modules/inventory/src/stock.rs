@@ -13,12 +13,13 @@ use modules_common::scope;
 use uuid::Uuid;
 
 use crate::availability::{Unsellable, unsellable_of};
-use crate::book::{Book, Missing, TOTAL_MAX, Who, sell_until, today};
+use crate::book::{Book, Missing, TOTAL_MAX, Who};
 use crate::entity::{Entry, Lot, PurchaseLine, Stock, TransferLine, level};
 use crate::errors::refuse;
 use crate::events::{StockSettingsChanged, StockSettingsSnapshot};
 use crate::goods::{Goods, GoodsName};
 use crate::permissions::{INVENTORY_COSTS_READ, INVENTORY_MANAGE, INVENTORY_READ};
+use crate::sellable::{sell_until, today};
 use crate::service::{InventoryService, house_for, next_version, unchanged};
 use crate::worth::Worth;
 

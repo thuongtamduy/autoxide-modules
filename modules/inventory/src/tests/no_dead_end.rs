@@ -159,8 +159,8 @@ async fn song_con(from: u64, to: u64) {
                     let read = tenant.db().read_latest();
                     read.find::<Lot>().filter(Lot::WAREHOUSE_ID.eq(uuid(&house))).order_asc(Lot::ID).all().await.unwrap()
                 };
-                let day = book::today(Timestamp::now());
-                let good: i64 = lots.iter().filter(|lot| !book::is_expired(lot.sell_until, day)).map(|lot| lot.on_hand).sum();
+                let day = sellable::today(Timestamp::now());
+                let good: i64 = lots.iter().filter(|lot| !sellable::is_expired(lot.sell_until, day)).map(|lot| lot.on_hand).sum();
                 let lines = held_lines(&app).await;
                 let mine: i64 = lines.iter().filter(|line| line.reservation_id == own).map(|line| line.quantity).sum();
                 let others: i64 = lines.iter().filter(|line| line.reservation_id != own && line.warehouse_id == uuid(&house)).map(|line| line.quantity).sum();

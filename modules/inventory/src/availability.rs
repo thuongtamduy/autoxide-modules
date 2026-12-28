@@ -9,9 +9,9 @@ use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
 use crate::api::{Availability, MAX_IDS, Place, StockLevel, StockQuery};
-use crate::book::{available, is_expired, level_of, today, unsellable};
 use crate::entity::{Lot, Stock, Warehouse, level};
 use crate::goods::{Goods, bundles};
+use crate::sellable::{available, is_expired, level_of, today, unsellable};
 use crate::service::InventoryService;
 use crate::warehouses::usable;
 

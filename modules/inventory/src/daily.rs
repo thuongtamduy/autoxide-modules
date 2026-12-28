@@ -15,9 +15,10 @@ use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
-use crate::book::{Book, Who, today};
+use crate::book::{Book, Who};
 use crate::entity::{Lot, Purchase, Stock, level, purchase_status};
 use crate::notice::{Expiring, Notices};
+use crate::sellable::today;
 use crate::service::{InventoryService, skipped};
 
 /// Tên lịch, cũng là loại job.

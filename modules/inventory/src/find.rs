@@ -18,11 +18,11 @@ use autoxide_kernel::tenancy::CallerScope;
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
-use crate::book::today;
 use crate::entity::{
     Lot, Purchase, Serial, Stock, Supplier, Transfer, Warehouse, level, purchase_status,
 };
 use crate::permissions::INVENTORY_READ;
+use crate::sellable::today;
 use crate::serials::serial_code;
 
 const WAREHOUSES: TextSearch<Warehouse> = TextSearch::new(Warehouse::SEARCH_TEXT, Warehouse::ID);

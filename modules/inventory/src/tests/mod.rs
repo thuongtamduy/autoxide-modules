@@ -50,12 +50,12 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::api::{Held, Hold, HoldKey, HoldRequest, Inventory, Quantity};
-use crate::book;
 use crate::entity::{
     Entry, Lot, Purchase, PurchaseLine, ReservationLine, Serial, Stock, Transfer, TransferLine,
     hold_status, kind, purchase_status, serial_state, transfer_status,
 };
 use crate::reconcile::holds_adrift;
+use crate::sellable;
 
 /// Mọi quyền của module.
 const ALL: [&str; 8] = [
@@ -369,10 +369,12 @@ async fn audit_tenant(tenant: &TenantContext) -> usize {
             assert_eq!(lot.serials, pieces, "{place}");
             assert!(lot.serials <= lot.on_hand, "{place}");
         }
-        let expired: i64 =
-            own.iter().map(|lot| book::unsellable(lot, book::today(stock.updated_at))).sum();
-        let left = book::available(stock, expired);
-        assert_eq!(stock.level, book::level_of(left, stock.low_threshold), "{place}");
+        let expired: i64 = own
+            .iter()
+            .map(|lot| sellable::unsellable(lot, sellable::today(stock.updated_at)))
+            .sum();
+        let left = sellable::available(stock, expired);
+        assert_eq!(stock.level, sellable::level_of(left, stock.low_threshold), "{place}");
     }
     assert!(lots.is_empty() && ledger.is_empty(), "lô hay dòng sổ không thuộc dòng tồn nào");
     audit_holds(tenant).await;

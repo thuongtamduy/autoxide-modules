@@ -20,10 +20,10 @@ use uuid::Uuid;
 use super::{GoodsCost, UnitCost, choice, version};
 use crate::api::{Availability, StockQuery};
 use crate::availability::too_many;
-use crate::book::available;
 use crate::entity::{Lot, kind, level};
 use crate::goods::GoodsName;
 use crate::permissions::{INVENTORY_MANAGE, INVENTORY_READ};
+use crate::sellable::available;
 use crate::service::InventoryService;
 use crate::stock::{EntryFilter, EntryView, LotFilter, StockFilter, StockSettings, StockView};
 
