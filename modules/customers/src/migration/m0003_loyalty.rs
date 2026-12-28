@@ -71,6 +71,7 @@ fn program(plan: &mut Plan) {
             .column(schema::string_len("tier_basis", 16))
             .column(schema::integer("tier_months"))
             .column(schema::integer("tier_keep_months"))
+            .column(schema::text_null("worse_reason"))
             .column(schema::uuid_null("created_by"))
             .column(schema::string_len("created_by_kind", 16))
             .column(schema::timestamp_with_time_zone("created_at"))

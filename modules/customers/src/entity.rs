@@ -4,6 +4,7 @@ use autoxide_kernel::db::{Record, RecordInfo, TenantKey};
 use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
+use crate::contacts::SelfTyped;
 use crate::loyalty::entity::{
     Bucket, Entry, Fact, Mark, Member, PointsOrder, Program, Tier, TierChange, Version,
 };
@@ -39,11 +40,23 @@ pub(crate) struct Customer {
     pub search_text: String,
     /// Từ lúc nào email hay số điện thoại của hồ sơ này đang do hồ sơ KHÁC giữ (nghi trùng người). `None`: không nghi.
     pub duplicate_since: Option<Timestamp>,
+    /// Email này do chủ một tài khoản tự gõ, chưa ai kiểm, và tài khoản đó đã gỡ khỏi hồ sơ. Còn tài khoản thì không cần dấu: xem [`Customer::typed`].
+    pub email_unchecked: bool,
+    /// Như trên, cho số điện thoại.
+    pub phone_unchecked: bool,
     pub created_at: Timestamp,
     /// Phiên bản (`ETag`) của hồ sơ, phía nhân viên: đổi cả khi chỉ phần nội bộ đổi (nhóm, nhãn, trạng thái, dấu nghi trùng).
     pub updated_at: Timestamp,
     /// Phiên bản phía người mua: chỉ đổi khi thứ họ thấy đổi. Dùng chung một phiên bản thì họ đoán được cửa hàng vừa làm gì với mình.
     pub profile_updated_at: Timestamp,
+}
+
+impl Customer {
+    /// Email, số nào của hồ sơ này chỉ là lời tự khai. Có tài khoản thì coi như cả hai: không có dấu nào khác nói ai đã kiểm.
+    pub(crate) fn typed(&self) -> SelfTyped {
+        let own = self.user_id.is_some();
+        SelfTyped { email: own || self.email_unchecked, phone: own || self.phone_unchecked }
+    }
 }
 
 /// Ai đang giữ một email hay số điện thoại: khoá chính (khách thuê, loại, giá trị), nên hai lệnh ghi cùng lúc không cùng giữ được. Mỗi hồ sơ

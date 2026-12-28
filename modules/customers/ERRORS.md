@@ -42,6 +42,7 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | `until` | `date` | Not a day from today on, within 10 years. |
 | `agreed` | `required` | Must be `true`: the customer has read the terms and wants to take part. |
 | `identity_number` | `required` / `not_collected` / `format` | Needed to join while the tenant setting `customers.collect_identity_number` is on (the default); refused while it is off; not 6 to 20 letters and digits. |
+| `lines.N.customer` | `child` | The file would let this customer join, but by the date of birth of their profile they are under 16. Take the line out, or correct the profile. |
 | `ages_checked` | `required` | The file lets customers join: say that none of them is under the age in the message. |
 | `key` | `format` | Not 1 to 100 letters, digits, `-`, `_`, `.` or `:`. |
 | `lines.<n>.customer` | `not_found` / `not_a_member` / `repeated` / `not_checked` | No such customer where you may look; does not take part yet and `enrol` was not sent; also on an earlier line; the address or number was typed by the owner of an account and nobody checked it: name them by id. |
@@ -67,7 +68,7 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="customers.both_have_accounts"></a>`customers.both_have_accounts` | 409 | Both customers sign in with their own account, so they cannot be merged. | When one account is not used here any more, detach it (`DELETE /customers/{id}/account`), then merge. |
 | <a id="customers.no_account"></a>`customers.no_account` | 409 | No account signs in to this customer, so none can be detached. | Nothing to do: merge the records. |
 | <a id="customers.loyalty_would_be_lost"></a>`customers.loyalty_would_be_lost` | 409 | The customer has points (or owes some), a tier, spending that counts for one, or an unfinished order; deleting the record loses it. | Merge two records of one person instead. To delete it all the same, send `lose_loyalty: true`. |
-| <a id="customers.account_not_verified"></a>`customers.account_not_verified` | 409 | The merge would let an account see the other record, and nobody said it is the same person. | Check with the customer, then send `account_verified: true`. |
+| <a id="customers.account_not_verified"></a>`customers.account_not_verified` | 409 | The merge would let an account see the other record, or one of the two belonged to an account that was detached and has an email or phone only that person typed; and nobody said it is the same person. | Check with the customer, then send `account_verified: true`. |
 | <a id="customers.marks_out_of_reach"></a>`customers.marks_out_of_reach` | 409 | The customer that would go has a group or label of a unit that is not above the unit of the one that stays, so it cannot be kept. | Merge the other way round, or take the group and labels off first. |
 | <a id="customers.import_conflict"></a>`customers.import_conflict` | 409 | Others kept adding or changing the same people during the import. | Send the file again: people already added are left out. |
 | <a id="customers.export_too_large"></a>`customers.export_too_large` | 409 | More than 20000 customers, or 8 MiB, in one file. | Export in parts with `from` and `to`. |
@@ -77,6 +78,7 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="customers.no_loyalty_program"></a>`customers.no_loyalty_program` | 409 | No rules are in force today, or the programme has ended and takes nobody in. | Write rules: `POST /api/v1/customers/loyalty/versions`. |
 | <a id="customers.loyalty_version_not_found"></a>`customers.loyalty_version_not_found` | 404 | There are no such rules. | List the rules again. |
 | <a id="customers.loyalty_version_started"></a>`customers.loyalty_version_started` | 409 | These rules are in force, or were: members rely on them. | Write new rules for a later day. |
+| <a id="customers.loyalty_next_rules_worse"></a>`customers.loyalty_next_rules_worse` | 409 | After this change, the rules that start on `day` would take away something the rules before them promise to members, and they do not say why the law allows it. | Change those rules first, or send them again with `worse_reason`. |
 | <a id="customers.loyalty_day_taken"></a>`customers.loyalty_day_taken` | 409 | Other rules start on that day. | Change those, or take another day. |
 | <a id="customers.too_many_loyalty_versions"></a>`customers.too_many_loyalty_versions` | 409 | 20 sets of rules already wait for their first day. | Delete one that did not start. |
 | <a id="customers.not_enough_points"></a>`customers.not_enough_points` | 409 | You take more points than the customer has. | Read the balance again and take less. |

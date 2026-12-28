@@ -44,12 +44,13 @@ pub(crate) const FIELDS: &[ContentField] = &[
         ],
     ),
     ContentField::never(
-        "The record of a legal duty: who runs the programme, and where.",
+        "The record of a legal duty: who runs the programme, where, and why a change was allowed.",
         &[
             "LoyaltyVersionRequest.area",
             "LoyaltyVersionRequest.seller_address",
             "LoyaltyVersionRequest.seller_name",
             "LoyaltyVersionRequest.seller_phone",
+            "LoyaltyVersionRequest.worse_reason",
         ],
     ),
     ContentField::never(

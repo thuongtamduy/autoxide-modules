@@ -117,6 +117,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** `moderation` hỏi `public_files` ngay trước lúc gửi, nên ảnh vừa thôi công khai trong khoảng trễ của bản sao vẫn có thể đi.
 - **Ngày ghi / báo điều phối:** 26/12/2026
 
+### Câu lỗi của tool MCP chỉ nêu tên trường
+
+- **Cần gì:** khi thân lệnh của một tool không đọc được (sai kiểu), câu lỗi nêu trường và kiểu cần có, như lỗi của REST theo từng trường, chứ không chép giá trị đã gửi.
+- **Vì sao chung:** module nào nhận dữ liệu cá nhân hay khoá qua tool cũng cần: câu lỗi đi vào hội thoại và nhật ký của ứng dụng gọi.
+- **Module dùng:** `customers` (ngày sinh, số giấy tờ lúc tham gia), `orders`, `shipping` (tên, điện thoại người nhận).
+- **Tạm thời trong module:** không có; giá trị chỉ quay về đúng bên đã gửi nó.
+- **Ngày ghi / báo điều phối:** 28/12/2026
+
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.

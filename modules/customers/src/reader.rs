@@ -13,6 +13,7 @@ use crate::api::{
 use crate::entity::{Address, Customer, Group, Merged, status};
 use crate::law::today;
 use crate::loyalty::entity::Member;
+use crate::loyalty::law;
 use crate::loyalty::program::rules_on;
 
 pub(crate) struct Reader;
@@ -125,12 +126,21 @@ async fn tiers(
     if members.is_empty() {
         return Ok(HashMap::new());
     }
-    let Some(rules) = rules_on(&read, today()).await? else { return Ok(HashMap::new()) };
-    let named = members.into_iter().filter_map(|member| {
-        let tier = rules.tier(member.tier_id)?;
-        let (name, price_list_id) = (tier.name.clone(), tier.price_list_id);
-        let shown = CustomerTier { id: tier.tier_id, name, rank: tier.rank, price_list_id };
-        Some((member.customer_id, shown))
-    });
-    Ok(named.collect())
+    let today = today();
+    let Some(rules) = rules_on(&read, today).await? else { return Ok(HashMap::new()) };
+    let mut named = HashMap::new();
+    for member in members {
+        let Some(tier) = rules.tier(member.tier_id) else { continue };
+        let banned = law::banned_groups(today, member.is_adult(today))?;
+        let shown = CustomerTier {
+            id: tier.tier_id,
+            name: tier.name.clone(),
+            rank: tier.rank,
+            // Giá của hạng là quyền lợi của chương trình: chương trình ngừng thì hết.
+            price_list_id: tier.price_list_id.filter(|_| rules.open_on(today)),
+            full_price_groups: banned.into_iter().map(str::to_owned).collect(),
+        };
+        named.insert(member.customer_id, shown);
+    }
+    Ok(named)
 }

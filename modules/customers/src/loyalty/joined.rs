@@ -74,7 +74,15 @@ impl CustomerService {
                 (resealed(sealer, tenant.id(), &theirs, target.id)?, theirs.identity_end.clone())
             }
         };
+        // Chưa quy tắc nào chạy (vừa gộp khách thuê, quy tắc bên nhận bắt đầu ngày sau) thì chưa so được hạng nào cao hơn: giữ hạng đặt tay của đích, không có thì của nguồn,
+        // để lượt xét ở ngày quy tắc chạy còn thấy nó. Hạng tự đạt thì lượt đó đo lại từ chi tiêu.
+        let given = match (&rules, own.given_tier) {
+            (None, None) => (theirs.given_tier, theirs.given_until),
+            _ => (own.given_tier, own.given_until),
+        };
         let merged = Member {
+            given_tier: given.0,
+            given_until: given.1,
             joined_at: own.joined_at.min(theirs.joined_at),
             // Người đã rời mà mua hàng thì đơn đó không tính, và cũng không có trong sổ.
             counts_from: match own.left_at.is_none() && theirs.left_at.is_none() {

@@ -19,6 +19,7 @@ use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, status};
 use crate::events::CustomerMerged;
 use crate::groups::{self, hold_group};
 use crate::labels::{LABELS_MAX, hold_labels, too_many_labels};
+use crate::loyalty::joining::follow_birth_date;
 use crate::notes::{NOTES_MAX, too_many_notes};
 use crate::permissions::{CUSTOMERS_MERGE, GROUPS_MANAGE};
 use crate::scope;
@@ -90,6 +91,7 @@ impl CustomerService {
             let actor = Actor::from(principal);
             self.merge_members(&transaction, tenant, &actor, source.id, &kept, sealer).await?;
             let merged = join(&transaction, tenant, principal, &source, &kept, input).await?;
+            follow_birth_date(&transaction, merged.id, merged.birth_date, false).await?;
             let event = CustomerMerged {
                 org_id: merged.org_id,
                 customer_id: merged.id,
@@ -122,14 +124,14 @@ async fn join(
                  customer first.",
             ));
         }
-        (None, None) => {}
         _ if input.account_verified => {}
+        (None, None) if ![source, target].iter().any(|one| one.typed().any()) => {}
         _ => {
             return Err(Error::conflict(
                 "customers.account_not_verified",
-                "One of the two belongs to an account, which will then see the name, contacts and addresses of the other. Its \
-                 email and phone were typed by that person and nobody checked them. Make sure it is the same person, then send \
-                 `account_verified: true`.",
+                "One of the two belongs to an account, which will then see the name, contacts and addresses of the other, or belonged \
+                 to one that was detached. Its email and phone were typed by that person and nobody checked them. Make sure it is \
+                 the same person, then send `account_verified: true`.",
             ));
         }
     }

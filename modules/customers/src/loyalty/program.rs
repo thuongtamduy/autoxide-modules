@@ -18,7 +18,7 @@ use modules_common::scope;
 use uuid::Uuid;
 
 use super::entity::{Program, Tier, Version, basis};
-use super::{law, plan};
+use super::{law, plan, promises};
 use crate::events::{LoyaltyChanged, version_subject};
 use crate::law::today;
 use crate::permissions::LOYALTY_MANAGE;
@@ -28,6 +28,7 @@ use crate::text::{self, finish, next_version};
 pub(crate) const NAME_MAX: usize = 200;
 const TERMS_MAX: usize = 20_000;
 const BENEFITS_MAX: usize = 2_000;
+const REASON_MAX: usize = 1_000;
 const TIER_NAME_MAX: usize = 100;
 /// Số hạng tối đa.
 pub(crate) const TIERS_MAX: usize = 10;
@@ -97,6 +98,7 @@ pub(crate) struct VersionInput {
     pub tier_basis: String,
     pub tier_months: i32,
     pub tier_keep_months: i32,
+    pub worse_reason: Option<String>,
     pub tiers: Vec<TierInput>,
 }
 
@@ -180,6 +182,8 @@ impl VersionInput {
         }
         range("tier_months", self.tier_months.into(), 1, MONTHS_MAX.into(), problems);
         range("tier_keep_months", self.tier_keep_months.into(), 0, MONTHS_MAX.into(), problems);
+        let why = self.worse_reason.as_deref();
+        self.worse_reason = optional("worse_reason", why, REASON_MAX, problems);
         self.check_tiers(problems);
         if problems.is_empty() {
             self.check_law(problems)?;
@@ -272,7 +276,10 @@ where
     Ok(Some(Rules { version, tiers }))
 }
 
-async fn tiers_of<D>(db: &D, versions: &[Uuid]) -> Result<HashMap<Uuid, Vec<Tier>>, Error>
+pub(super) async fn tiers_of<D>(
+    db: &D,
+    versions: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<Tier>>, Error>
 where
     D: Handle,
     Tenant: AcceptedBy<D::Access>,
@@ -381,11 +388,12 @@ impl CustomerService {
                 updated_at: now,
                 ..row(&input)
             };
-            let tiers = write_tiers(&transaction, tenant, id, &input.tiers).await?;
-            transaction.insert(version.clone()).exec().await?;
-            self.tell_version(&transaction, tenant, principal, &version, "created").await?;
+            let rules = Rules { version, tiers: tier_rows(tenant, id, &input.tiers)? };
+            let rules = self.write_rules(&transaction, today, rules).await?;
+            let version = &rules.version;
+            self.tell_version(&transaction, tenant, principal, version, "created").await?;
             transaction.commit().await?;
-            Ok(Rules { version, tiers })
+            Ok(rules)
         };
         tenant.db().write_with_retry(attempt).await
     }
@@ -404,7 +412,8 @@ impl CustomerService {
             let transaction = tenant.db().begin_write().await?;
             begin(&transaction, tenant, principal).await?;
             let before = planned(&transaction, id, expected).await?;
-            let input = input.clone().check(today(), false)?;
+            let today = today();
+            let input = input.clone().check(today, false)?;
             day_is_free(&transaction, input.starts_on, Some(id)).await?;
             known_tiers(&transaction, &input.tiers).await?;
             let version = Version {
@@ -417,14 +426,12 @@ impl CustomerService {
                 updated_at: next_version(before.updated_at),
                 ..row(&input)
             };
-            // Chưa ai dùng tới nó: thay cả dòng thì không sót cột nào.
-            transaction.delete::<Version>().filter(Version::ID.eq(id)).exec().await?;
-            transaction.delete::<Tier>().filter(Tier::VERSION_ID.eq(id)).exec().await?;
-            let tiers = write_tiers(&transaction, tenant, id, &input.tiers).await?;
-            transaction.insert(version.clone()).exec().await?;
-            self.tell_version(&transaction, tenant, principal, &version, "updated").await?;
+            let rules = Rules { version, tiers: tier_rows(tenant, id, &input.tiers)? };
+            let rules = self.write_rules(&transaction, today, rules).await?;
+            let version = &rules.version;
+            self.tell_version(&transaction, tenant, principal, version, "updated").await?;
             transaction.commit().await?;
-            Ok(Rules { version, tiers })
+            Ok(rules)
         };
         tenant.db().write_with_retry(attempt).await
     }
@@ -441,6 +448,7 @@ impl CustomerService {
             let transaction = tenant.db().begin_write().await?;
             begin(&transaction, tenant, principal).await?;
             let version = planned(&transaction, id, expected).await?;
+            promises::keep(&transaction, today(), id, None).await?;
             transaction.delete::<Version>().filter(Version::ID.eq(id)).exec().await?;
             transaction.delete::<Tier>().filter(Tier::VERSION_ID.eq(id)).exec().await?;
             // Bộ cuối cùng: bỏ cả chương trình. Để lại dòng trống thì lúc gộp khách thuê nó thắng chương trình thật của bên kia.
@@ -455,6 +463,24 @@ impl CustomerService {
             transaction.commit().await
         };
         tenant.db().write_with_retry(attempt).await
+    }
+
+    /// Ghi một bộ quy tắc, mới hay thay bộ cùng ID, sau khi biết nó và các bộ quanh nó giữ lời với hội viên.
+    async fn write_rules(
+        &self,
+        transaction: &TenantTx,
+        today: Date,
+        rules: Rules,
+    ) -> Result<Rules, Error> {
+        let id = rules.version.id;
+        let rules = promises::keep(transaction, today, id, Some(rules)).await?;
+        let rules = rules.ok_or_else(|| Error::internal("the new loyalty rules are missing"))?;
+        // Chưa ai dùng tới bộ cũ: thay cả dòng thì không sót cột nào.
+        transaction.delete::<Version>().filter(Version::ID.eq(id)).exec().await?;
+        transaction.delete::<Tier>().filter(Tier::VERSION_ID.eq(id)).exec().await?;
+        transaction.insert_many(rules.tiers.clone()).exec().await?;
+        transaction.insert(rules.version.clone()).exec().await?;
+        Ok(rules)
     }
 
     async fn tell_version(
@@ -535,6 +561,7 @@ fn row(input: &VersionInput) -> Version {
         tier_basis: input.tier_basis.clone(),
         tier_months: input.tier_months,
         tier_keep_months: input.tier_keep_months,
+        worse_reason: input.worse_reason.clone(),
         created_by: None,
         created_by_kind: String::new(),
         created_at: nobody,
@@ -558,8 +585,7 @@ async fn known_tiers(transaction: &TenantTx, input: &[TierInput]) -> Result<(), 
     finish(problems.collect())
 }
 
-async fn write_tiers(
-    transaction: &TenantTx,
+fn tier_rows(
     tenant: &TenantContext,
     version: Uuid,
     input: &[TierInput],
@@ -581,6 +607,5 @@ async fn write_tiers(
             benefits_en: tier.benefits_en.clone(),
         });
     }
-    transaction.insert_many(tiers.clone()).exec().await?;
     Ok(tiers)
 }

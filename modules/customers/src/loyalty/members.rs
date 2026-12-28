@@ -56,10 +56,15 @@ impl Membership {
         self.rules.as_ref()?.tier(self.member.tier_id)
     }
 
-    /// Hạng kế trên hạng đang giữ.
+    /// Hạng kế trên hạng đang giữ, khi chương trình còn chạy.
     pub(crate) fn next_tier(&self) -> Option<&Tier> {
         let rank = self.tier().map_or(0, |tier| tier.rank);
-        self.rules.as_ref()?.tiers.iter().find(|tier| tier.rank > rank)
+        self.rules
+            .as_ref()
+            .filter(|rules| rules.open_on(today()))?
+            .tiers
+            .iter()
+            .find(|tier| tier.rank > rank)
     }
 }
 
@@ -253,7 +258,8 @@ impl CustomerService {
             left_at: Some(Timestamp::now()),
             identity_number: None,
             identity_end: None,
-            adult_on: None,
+            // Chưa đủ tuổi thì nhớ tới ngày đủ tuổi (`forget_ages`): không thì rời rồi vào lại là khai được tuổi khác.
+            adult_on: member.adult_on.filter(|day| *day > today),
             updated_at: next_version(member.updated_at),
             ..member
         };

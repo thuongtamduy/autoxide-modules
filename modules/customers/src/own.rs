@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::addresses::{self, AddressChanges};
 use crate::contacts::{self, SelfTyped};
 use crate::entity::{Address, Customer, source};
+use crate::loyalty::joining::follow_birth_date;
 use crate::service::{CustomerService, new_customer, save_profile};
 use crate::text::{Profile, ProfileInput, finish};
 
@@ -81,6 +82,9 @@ impl CustomerService {
                     let (after, _) =
                         save_profile(&transaction, tenant, &before, &profile, status, typed)
                             .await?;
+                    if before.birth_date != after.birth_date {
+                        follow_birth_date(&transaction, after.id, after.birth_date, false).await?;
+                    }
                     self.record_updated(&transaction, tenant, actor, &after, fields).await?;
                     after
                 }

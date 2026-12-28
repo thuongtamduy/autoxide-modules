@@ -11,13 +11,14 @@ use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::{Error, ErrorKind, FieldError};
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Date;
 use modules_common::caller;
 use modules_common::csv::{Problem, Table};
 use uuid::Uuid;
 
 use super::book::Note;
 use super::entity::{Entry, Member, kind};
-use super::joining::Newcomer;
+use super::joining::{Newcomer, adult_on};
 use super::law;
 use super::members::{checked_key, entry_of_key, no_program, not_a_member};
 use super::program::rules_on;
@@ -231,6 +232,28 @@ impl CustomerService {
             );
             problems.push(problem.with_param("age", law::age(law::CHILD, today())?));
         }
+        if input.enrol {
+            // `join` cũng từ chối người chưa đủ tuổi, nhưng lúc đó các lô trước đã được cộng.
+            let age = law::age(law::CHILD, today())?;
+            for some in joining.chunks(LOOKED) {
+                let find = read.find::<Customer>();
+                let find = find.filter(Customer::ID.is_in(some.iter().map(|one| one.id)));
+                let find = find.select((Customer::ID, Customer::BIRTH_DATE));
+                let born: HashMap<Uuid, Option<Date>> = find.all().await?.into_iter().collect();
+                for one in some {
+                    let Some(born) = born.get(&one.id).copied().flatten() else { continue };
+                    if adult_on(born, today()).is_err_and(|no| no.kind() == ErrorKind::Validation) {
+                        let field = format!("lines.{}.customer", one.line);
+                        let problem = FieldError::new(
+                            field,
+                            "child",
+                            "is under {age} by the date of birth of the profile, so may not join",
+                        );
+                        problems.push(problem.with_param("age", age));
+                    }
+                }
+            }
+        }
         problems.truncate(ERRORS_MAX);
         finish(problems)?;
         // Chương trình đã ngừng thì không nhận người mới: nói trước khi cộng cho bất cứ ai.
@@ -363,9 +386,11 @@ impl BalancesOutcome {
     }
 }
 
-/// Lỗi vì chính khách đó hay nút của họ vừa đổi, không phải vì máy chủ hỏng.
+/// Lỗi vì chính khách đó hay nút của họ vừa đổi (kể cả ngày sinh vừa sửa thành chưa đủ tuổi), không phải vì máy chủ hỏng.
 fn of_one_customer(error: &Error) -> bool {
-    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::Conflict | ErrorKind::Forbidden)
+    let theirs =
+        [ErrorKind::NotFound, ErrorKind::Conflict, ErrorKind::Forbidden, ErrorKind::Validation];
+    theirs.contains(&error.kind())
 }
 
 fn unreadable(problem: Problem) -> Error {

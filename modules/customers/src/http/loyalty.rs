@@ -115,6 +115,9 @@ pub(crate) struct LoyaltyVersionRequest {
     pub(crate) tier_months: Option<i32>,
     /// A tier is kept at least until the end of the month so many months later. Default 12.
     pub(crate) tier_keep_months: Option<i32>,
+    /// Needed only when these rules take away something the rules before them promised: they end sooner, points are harder to earn or use, a tier is gone. The law
+    /// protects who joined already, so say why it allows this (an event nobody could prevent, an order of an authority), at most 1000 characters. Staff see it; buyers do not.
+    pub(crate) worse_reason: Option<String>,
     /// At most 10.
     #[schema(inline)]
     pub(crate) tiers: Option<Vec<LoyaltyTierRequest>>,
@@ -158,6 +161,7 @@ impl From<LoyaltyVersionRequest> for VersionInput {
             tier_basis: input.tier_basis.unwrap_or_else(|| "spend".to_owned()),
             tier_months: input.tier_months.unwrap_or(12),
             tier_keep_months: input.tier_keep_months.unwrap_or(12),
+            worse_reason: input.worse_reason,
             tiers: input.tiers.unwrap_or_default().into_iter().map(TierInput::from).collect(),
         }
     }
@@ -223,6 +227,8 @@ pub(crate) struct LoyaltyVersionResponse {
     tier_basis: String,
     tier_months: i32,
     tier_keep_months: i32,
+    /// Why the law allowed these rules to take away something promised before; `null`: they take nothing away.
+    worse_reason: Option<String>,
     tiers: Vec<LoyaltyTierResponse>,
     created_by: Option<Uuid>,
     created_at: Timestamp,
@@ -257,6 +263,7 @@ impl From<Rules> for LoyaltyVersionResponse {
             tier_basis: row.tier_basis,
             tier_months: row.tier_months,
             tier_keep_months: row.tier_keep_months,
+            worse_reason: row.worse_reason,
             tiers: tiers.iter().map(LoyaltyTierResponse::from).collect(),
             created_by: row.created_by,
             created_at: row.created_at,
@@ -461,7 +468,7 @@ async fn list_loyalty_versions(
 ///
 /// Requires `customers.loyalty.manage` at the root unit: the programme is one for all units. From their first day on the rules replace the ones before and cannot be changed:
 /// members rely on them. Points already earned keep their value and their last day; orders already placed keep the rules of their day. Refused when points would give
-/// back more than the law allows. Retry safely with an `Idempotency-Key` header. An AI agent's call waits for a person's approval.
+/// back more than the law allows, and when the rules take away something the rules before promised (`worse` in `errors`) without a `worse_reason`. Retry safely with an `Idempotency-Key` header. An AI agent's call waits for a person's approval.
 #[endpoint(
     post,
     path = "/loyalty/versions",
@@ -470,7 +477,7 @@ async fn list_loyalty_versions(
     responses(
         (status = 201, description = "Written.", body = Data<LoyaltyVersionResponse>),
         (status = 403, description = "Missing permission `customers.loyalty.manage` (`permission_denied`), or not at the root unit (`org_out_of_scope`).", body = Problem),
-        (status = 409, description = "Other rules start on that day (`customers.loyalty_day_taken`), or too many wait for theirs (`customers.too_many_loyalty_versions`).", body = Problem),
+        (status = 409, description = "Other rules start on that day (`customers.loyalty_day_taken`), too many wait for theirs (`customers.too_many_loyalty_versions`), or the rules after these would then take away something promised (`customers.loyalty_next_rules_worse`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]
@@ -522,7 +529,7 @@ async fn get_loyalty_version(
     responses(
         (status = 200, description = "The rules after the change.", body = Data<LoyaltyVersionResponse>, etag),
         (status = 404, description = "Nothing with this id; code `customers.loyalty_version_not_found`.", body = Problem),
-        (status = 409, description = "They already hold (`customers.loyalty_version_started`), or others start on that day (`customers.loyalty_day_taken`).", body = Problem),
+        (status = 409, description = "They already hold (`customers.loyalty_version_started`), others start on that day (`customers.loyalty_day_taken`), or the rules after these would then take away something promised (`customers.loyalty_next_rules_worse`).", body = Problem),
         (status = 412, description = "They changed since you read them; code `precondition_failed`.", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
         (status = 428, description = "`If-Match` is missing; code `precondition_required`.", body = Problem),
@@ -553,7 +560,7 @@ async fn update_loyalty_version(
     responses(
         (status = 204, description = "Deleted."),
         (status = 404, description = "Nothing with this id; code `customers.loyalty_version_not_found`.", body = Problem),
-        (status = 409, description = "They already hold; code `customers.loyalty_version_started`.", body = Problem),
+        (status = 409, description = "They already hold (`customers.loyalty_version_started`), or the rules after them would then take away something promised (`customers.loyalty_next_rules_worse`).", body = Problem),
         (status = 412, description = "They changed since you read them; code `precondition_failed`.", body = Problem),
         (status = 428, description = "`If-Match` is missing; code `precondition_required`.", body = Problem),
     )

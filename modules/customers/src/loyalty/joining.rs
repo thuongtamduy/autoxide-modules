@@ -132,7 +132,7 @@ fn grown(born: Date, years: i32) -> Option<Date> {
 }
 
 /// Từ ngày nào người sinh `born` đủ tuổi mua rượu, bia; chưa đủ tuổi tham gia thì từ chối.
-fn adult_on(born: Date, today: Date) -> Result<Date, Error> {
+pub(super) fn adult_on(born: Date, today: Date) -> Result<Date, Error> {
     let problem = if born > today || born.year() < 1900 {
         FieldError::new("birth_date", "date", "must be a past date written `YYYY-MM-DD`")
     } else {
@@ -154,7 +154,46 @@ fn adult_on(born: Date, today: Date) -> Result<Date, Error> {
     Err(Error::validation(vec![problem]))
 }
 
+/// Hai lời khai về một người, mỗi lời là ngày họ đủ tuổi mua rượu, bia: tin lời nói họ nhỏ tuổi hơn. Cả hai cùng nói đã đủ tuổi thì giữ `known`.
+pub(super) fn younger(known: Option<Date>, told: Option<Date>, today: Date) -> Option<Date> {
+    match (known, told) {
+        (Some(known), Some(told)) if known.max(told) > today => Some(known.max(told)),
+        (known, told) => known.or(told),
+    }
+}
+
+/// Ngày sinh ở hồ sơ `customer` (dòng đã khoá) vừa đổi thành `born`: tuổi của hội viên đổi theo. `sure`: nhân viên ghi, tin đúng ngày đó; không thì chỉ tin khi nó nói người này
+/// nhỏ tuổi hơn điều đã biết. Hồ sơ không nhận ngày sinh của trẻ em nên ở đây không phải xét.
+pub(crate) async fn follow_birth_date(
+    transaction: &TenantTx,
+    customer: Uuid,
+    born: Option<Date>,
+    sure: bool,
+) -> Result<(), Error> {
+    let Some(born) = born else { return Ok(()) };
+    let Some(member) = member_of(transaction, customer).await? else { return Ok(()) };
+    let today = today();
+    let adult = grown(born, law::age(ADULT, today)?).map(|day| day.max(today));
+    let adult = if sure { adult } else { younger(member.adult_on, adult, today) };
+    // Người đã rời chỉ được nhớ là CHƯA đủ tuổi.
+    let adult = adult.filter(|day| member.left_at.is_none() || *day > today);
+    if adult == member.adult_on {
+        return Ok(());
+    }
+    let after = Member { adult_on: adult, updated_at: next_version(member.updated_at), ..member };
+    replace_member(transaction, &after).await
+}
+
 impl CustomerService {
+    /// Người đã rời mà nay đủ tuổi: quên tuổi của họ.
+    pub(crate) async fn forget_ages(&self, tenant: &TenantContext) -> Result<(), Error> {
+        let transaction = tenant.db().begin_write().await?;
+        let update = transaction.update::<Member>().set(Member::ADULT_ON, None);
+        let update = update.filter(Member::LEFT_AT.is_not_null());
+        update.filter(Member::ADULT_ON.lte(Some(today()))).exec().await?;
+        transaction.commit().await
+    }
+
     /// Người mới tham gia có phải đưa số giấy tờ không, và phải đủ bao nhiêu tuổi: để trang web hỏi đúng.
     pub(crate) async fn joining_needs(&self, tenant: &TenantContext) -> Result<(bool, i32), Error> {
         Ok((self.settings.identity_number(tenant).await?, law::age(CHILD, today())?))
@@ -234,9 +273,13 @@ impl CustomerService {
     ) -> Result<(), Error> {
         let known = member_of(transaction, customer.id).await?;
         let (now, today) = (Timestamp::now(), today());
-        // Ngày sinh đã có ở hồ sơ thì không hỏi lại.
-        let born = newcomer.birth_date.or(customer.birth_date);
+        // Nhân viên gửi ngày sinh thì tin đúng ngày đó. Người mua gửi thì ngày ở hồ sơ, hay tuổi khai lần trước (kể cả trước khi rời), mà nhỏ hơn thì tin bên nhỏ hơn. Ngày
+        // sinh đã có ở hồ sơ thì không hỏi lại.
+        let told = newcomer.birth_date.filter(|_| newcomer.via == source::STAFF);
+        let born = told.or(newcomer.birth_date.max(customer.birth_date));
         let adult = born.map(|born| adult_on(born, today)).transpose()?;
+        let before = known.as_ref().and_then(|member| member.adult_on);
+        let adult = if told.is_some() { adult } else { younger(before, adult, today) };
         let paper = newcomer.identity.as_ref();
         let paper = paper.map(|paper| paper.sealed(tenant.id(), customer.id)).transpose()?;
         let (identity_number, identity_end) = paper.unzip();
@@ -245,10 +288,7 @@ impl CustomerService {
             if identity_number.is_some() {
                 (after.identity_number, after.identity_end) = (identity_number, identity_end);
             }
-            // Người mua không tự đổi được tuổi đã khai; nhân viên sửa được.
-            if adult.is_some() && (member.adult_on.is_none() || newcomer.via == source::STAFF) {
-                after.adult_on = adult;
-            }
+            after.adult_on = adult;
             return if after == *member {
                 Ok(())
             } else {

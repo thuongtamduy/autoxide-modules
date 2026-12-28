@@ -19,6 +19,7 @@ mod review;
 mod review2;
 mod review3;
 mod review4;
+mod review5;
 mod rights;
 mod rounds;
 mod tiers;
@@ -131,6 +132,8 @@ pub(super) fn rules(change: Value) -> Value {
         "earn_per_minor": 10_000,
         "point_value_minor": 100,
         "expiry_months": 12,
+        // Các test khác đổi quy tắc tuỳ ý; bộ kiểm "không lấy bớt điều đã hứa" có test riêng (`review5.rs`).
+        "worse_reason": "Cơ quan nhà nước yêu cầu",
         "tiers": [
             {"name": "Bạc", "threshold": 1_000_000},
             {"name": "Vàng", "threshold": 5_000_000, "earn_percent": 200, "benefits": "Tích gấp đôi",

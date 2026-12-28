@@ -8,6 +8,8 @@
 //!   Ada thật, chỉ tìm ra hồ sơ của người lạ và ghi địa chỉ nhà Ada vào đó. Nhân viên ghi thì hồ sơ của nhân viên giữ, hồ sơ kia thành nghi trùng;
 //! - gộp hai khách thuê có chung người mua: bản của khách nhận giữ, hồ sơ kia thành nghi trùng, lượt gộp không bị chặn.
 
+use std::collections::BTreeSet;
+
 use autoxide_kernel::db::{Cond, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
@@ -40,6 +42,10 @@ impl SelfTyped {
     pub(crate) const YES: Self = SelfTyped { email: true, phone: true };
     /// Nhân viên gõ, hay đã kiểm.
     pub(crate) const NO: Self = SelfTyped { email: false, phone: false };
+
+    pub(crate) fn any(self) -> bool {
+        self.email || self.phone
+    }
 
     fn of(self, kind: &str) -> bool {
         if kind == EMAIL { self.email } else { self.phone }
@@ -140,6 +146,16 @@ pub(crate) async fn suspect(transaction: &TenantTx, customers: &[Uuid]) -> Resul
             .await?;
     }
     Ok(())
+}
+
+/// Loại nào hồ sơ `customer` (dòng đã khoá) đang giữ mà nhân viên đã ghi hay kiểm.
+pub(crate) async fn checked(
+    transaction: &TenantTx,
+    customer: Uuid,
+) -> Result<BTreeSet<String>, Error> {
+    let held = transaction.find::<Contact>().filter(Contact::CUSTOMER_ID.eq(customer));
+    let held = held.filter(Contact::SELF_TYPED.eq(false)).all().await?;
+    Ok(held.into_iter().map(|row| row.kind).collect())
 }
 
 /// Nhả mọi thứ hồ sơ `customer` đang giữ.

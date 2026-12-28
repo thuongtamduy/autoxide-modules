@@ -102,10 +102,22 @@ pub struct Customer {
 }
 
 impl Customer {
-    /// The price list of `catalog` they buy from: the one of their group, else the one of their tier.
+    /// The price list of `catalog` they buy from: the one of their group, else the one of their tier. Not for every item:
+    /// [`price_list_for`](Self::price_list_for).
     pub fn price_list_id(&self) -> Option<Uuid> {
         let group = self.group.as_ref().and_then(|group| group.price_list_id);
         group.or_else(|| self.tier.as_ref()?.price_list_id)
+    }
+
+    /// [`Customer::price_list_id`] for goods of these groups (`catalog::api::SaleConditions::groups`; of a bundle, those of everything in it). `None`: this customer pays
+    /// what everyone pays for them. A group of customers buys at its own prices whatever the goods; the prices of a tier are a promotion, and
+    /// the law allows none on some goods.
+    pub fn price_list_for(&self, groups: &[String]) -> Option<Uuid> {
+        let reward = self.reward_price_list_id().is_some();
+        let tier = self.tier.as_ref().filter(|_| reward);
+        let full = tier
+            .is_some_and(|tier| groups.iter().any(|group| tier.full_price_groups.contains(group)));
+        self.price_list_id().filter(|_| !full)
     }
 
     /// [`Customer::price_list_id`], when it comes from their tier: those prices are a benefit of the loyalty programme, so a promotion. Whoever
@@ -125,8 +137,10 @@ pub struct CustomerTier {
     pub name: String,
     /// 1 is the lowest.
     pub rank: i32,
-    /// As for [`CustomerGroup::price_list_id`]. The one of the group comes first: [`Customer::price_list_id`].
+    /// As for [`CustomerGroup::price_list_id`]. The one of the group comes first: [`Customer::price_list_id`]. `None` also when the programme has ended.
     pub price_list_id: Option<Uuid>,
+    /// Groups of goods this customer buys at the price for everyone, today and at their age: the law allows no promotion on them. In alphabetical order.
+    pub full_price_groups: Vec<String>,
 }
 
 /// The group of a customer.

@@ -107,7 +107,7 @@ impl SubjectData for People {
         }
         Ok(json!({
             "profiles": profiles,
-            // Hồ sơ của một tài khoản ghi email hay số này: chưa chắc là của người đang hỏi.
+            // Hồ sơ mà chủ tài khoản (có khi đã gỡ) tự ghi email hay số này: chưa chắc là của người đang hỏi.
             "named_in_accounts": named_in,
             // Địa chỉ nhận hàng mang số này trong sổ của khách khác.
             "recipient_of": received,
@@ -155,7 +155,7 @@ impl People {
         Ok(())
     }
 
-    /// Gỡ đúng email hay số của `subject` khỏi hồ sơ của một tài khoản.
+    /// Gỡ đúng email hay số của `subject` khỏi hồ sơ mà nó chỉ là lời tự khai.
     async fn forget_contact(
         &self,
         transaction: &TenantTx,
@@ -226,9 +226,14 @@ impl People {
     }
 }
 
-/// Hồ sơ này là chính người trong yêu cầu: không gắn tài khoản, hay được nêu bằng ID.
+/// Hồ sơ này là chính người trong yêu cầu: được nêu bằng ID, hay email, số trong đó không phải lời tự khai của chủ một tài khoản. Ai cũng gõ được email của người khác
+/// vào hồ sơ của mình; gỡ tài khoản đi không làm email ấy thành của người gõ, nên người có email thật không được đọc hay xoá cả hồ sơ.
 fn whole_person(customer: &Customer, subject: &Subject) -> bool {
-    customer.user_id.is_none() || matches!(subject, Subject::Contact(_))
+    match subject {
+        Subject::Email(_) => !customer.typed().email,
+        Subject::Phone(_) => !customer.typed().phone,
+        _ => true,
+    }
 }
 
 fn field(subject: &Subject) -> &'static str {

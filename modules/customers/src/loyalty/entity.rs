@@ -51,6 +51,8 @@ pub(crate) struct Version {
     pub tier_months: i32,
     /// Đã lên hạng thì giữ ít nhất chừng này tháng.
     pub tier_keep_months: i32,
+    /// Vì sao luật cho phép bộ này lấy bớt điều bộ trước đã hứa (`promises.rs`); `None`: nó không lấy bớt gì.
+    pub worse_reason: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_by_kind: String,
     pub created_at: Timestamp,
@@ -102,7 +104,7 @@ pub(crate) struct Member {
     pub identity_number: Option<String>,
     /// Bốn ký tự cuối của số đó, để hiện mà không phải giải mã.
     pub identity_end: Option<String>,
-    /// Từ ngày này thì đủ tuổi mua rượu, bia; `None`: chưa hỏi tuổi. Người đã đủ tuổi lúc hỏi thì là ngày hỏi, không phải ngày sinh nhật.
+    /// Từ ngày này thì đủ tuổi mua rượu, bia; `None`: chưa hỏi tuổi. Người đã đủ tuổi lúc hỏi thì là ngày hỏi, không phải ngày sinh nhật. Người đã rời thì chỉ còn khi chưa đủ tuổi.
     pub adult_on: Option<Date>,
     /// Tổng mọi ngăn điểm; âm: đã tiêu điểm của đơn sau đó trả lại.
     pub points: i64,

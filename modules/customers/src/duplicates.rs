@@ -21,7 +21,7 @@ use autoxide_notifications::api::{
 use modules_common::parts::Parts;
 use uuid::Uuid;
 
-use crate::contacts::{self, SelfTyped};
+use crate::contacts;
 use crate::entity::{Contact, Customer};
 use crate::law;
 use crate::permissions::CUSTOMERS_MERGE;
@@ -111,8 +111,7 @@ async fn settle(tenant: &TenantContext, ids: &[(Uuid,)]) -> Result<(), Error> {
     for row in rows.for_update().order_asc(Customer::ID).all().await? {
         let (email, phone) = (row.email.as_ref(), row.phone.as_ref());
         // Hồ sơ có tài khoản mà không giữ email của mình: coi như tự gõ, vì không còn dấu nào nói ai đã kiểm.
-        let typed = if row.user_id.is_some() { SelfTyped::YES } else { SelfTyped::NO };
-        let taken = contacts::hold(&transaction, tenant, row.id, email, phone, typed).await?;
+        let taken = contacts::hold(&transaction, tenant, row.id, email, phone, row.typed()).await?;
         let duplicate = !taken.is_empty();
         if duplicate == row.duplicate_since.is_some() {
             continue;

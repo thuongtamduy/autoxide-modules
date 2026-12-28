@@ -95,6 +95,7 @@ impl JobHandler for StartDay {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         self.0.drop_marks(tenant).await?;
+        self.0.forget_ages(tenant).await?;
         self.0.plan_day(tenant).await
     }
 }

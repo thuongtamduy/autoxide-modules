@@ -27,6 +27,7 @@ use crate::contacts::{self, SelfTyped};
 use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, source, status};
 use crate::events::{self, CustomerCreated, CustomerDeleted, CustomerUpdated};
 use crate::loyalty::entity::{Bucket, Entry, Fact, Member, PointsOrder, TierChange};
+use crate::loyalty::joining::follow_birth_date;
 use crate::loyalty::stake::nothing_to_lose;
 use crate::permissions::{CUSTOMERS_DELETE, CUSTOMERS_READ, CUSTOMERS_WRITE};
 use crate::scope;
@@ -281,10 +282,12 @@ impl CustomerService {
                 return shown.pop().ok_or_else(|| not_found(id));
             }
             // Người mua tự gõ email, nhân viên chỉ sửa tên thì email ấy vẫn chưa ai kiểm.
-            let kept = |field: &str| {
-                before.user_id.is_some() && !fields.iter().any(|changed| changed == field)
+            let kept = |field: &str| !fields.iter().any(|changed| changed == field);
+            let typed = before.typed();
+            let typed = SelfTyped {
+                email: typed.email && kept(contacts::EMAIL),
+                phone: typed.phone && kept(contacts::PHONE),
             };
-            let typed = SelfTyped { email: kept(contacts::EMAIL), phone: kept(contacts::PHONE) };
             let (after, taken) =
                 save_profile(&transaction, tenant, &before, &profile, status, typed).await?;
             // Chỉ chặn điều lệnh này làm: email vốn đã trùng từ trước thì không cản việc sửa tên.
@@ -292,6 +295,9 @@ impl CustomerService {
                 taken.into_iter().filter(|kind| fields.iter().any(|field| field == kind)).collect();
             if !new.is_empty() {
                 return Err(contacts::taken(&new));
+            }
+            if before.birth_date != after.birth_date {
+                follow_birth_date(&transaction, id, after.birth_date, true).await?;
             }
             self.record_updated(&transaction, tenant, Actor::from(principal), &after, fields)
                 .await?;
@@ -401,6 +407,8 @@ pub(crate) fn new_customer(
         source: source.to_owned(),
         source_note: None,
         duplicate_since: None,
+        email_unchecked: false,
+        phone_unchecked: false,
         created_at: now,
         updated_at: now,
         profile_updated_at: now,
@@ -436,6 +444,8 @@ pub(crate) async fn save_profile(
         .set(Customer::STATUS, status)
         .set(Customer::SEARCH_TEXT, search_text(profile))
         .set(Customer::DUPLICATE_SINCE, duplicate)
+        .set(Customer::EMAIL_UNCHECKED, before.email_unchecked && typed.email && email.is_some())
+        .set(Customer::PHONE_UNCHECKED, before.phone_unchecked && typed.phone && phone.is_some())
         .set(Customer::UPDATED_AT, now)
         .set(Customer::PROFILE_UPDATED_AT, seen)
         .filter(Customer::ID.eq(before.id))

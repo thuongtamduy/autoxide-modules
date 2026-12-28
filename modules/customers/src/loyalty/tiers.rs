@@ -128,7 +128,12 @@ impl CustomerService {
         let tiers = &rules.tiers;
         let measured = measure(transaction, customer.id, rules, today).await?;
         let keep = rules.version.tier_keep_months;
-        let review = |held: Standing| review(tiers, held, measured, today, keep);
+        // Chương trình đã ngừng thì không ai lên hạng nữa: chỉ xét có giữ được hạng đang có không.
+        let review = |held: Standing| {
+            let most = rules.tier(held.tier).map_or(-1, |tier| tier.threshold);
+            let counts = if rules.open_on(today) { measured } else { measured.min(most) };
+            review(tiers, held, counts, today, keep)
+        };
         let mut earned = review(member.earned());
         let known = still_given(tiers, member.given(), today);
         let given = match &why {
