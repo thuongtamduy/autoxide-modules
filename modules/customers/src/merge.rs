@@ -137,8 +137,8 @@ async fn join(
             return Err(Error::conflict(
                 "customers.account_not_verified",
                 "One of the two belongs to an account, which will then see the name, contacts and addresses of the other, or belonged \
-                 to one that was detached. Its email and phone were typed by that person and nobody checked them. Make sure it is \
-                 the same person, then send `account_verified: true`.",
+                 to one that was detached. Its email and phone were typed by that person, or written by an AI agent or another \
+                 system, and nobody checked them. Make sure it is the same person, then send `account_verified: true`.",
             ));
         }
     }

@@ -1,5 +1,5 @@
 {
-  "customers.account_not_verified": "Một trong hai hồ sơ thuộc về một tài khoản (gộp xong tài khoản đó sẽ thấy tên, liên hệ và địa chỉ của hồ sơ kia), hay từng thuộc về một tài khoản đã gỡ. Email và số điện thoại ở hồ sơ của tài khoản do người đó tự gõ, chưa ai kiểm. Hãy chắc chắn đó là cùng một người rồi gửi `account_verified: true`.",
+  "customers.account_not_verified": "Một trong hai hồ sơ thuộc về một tài khoản (gộp xong tài khoản đó sẽ thấy tên, liên hệ và địa chỉ của hồ sơ kia), hay từng thuộc về một tài khoản đã gỡ. Email và số điện thoại ở hồ sơ của tài khoản do người đó tự gõ, hay do AI agent, hệ thống khác ghi, chưa ai kiểm. Hãy chắc chắn đó là cùng một người rồi gửi `account_verified: true`.",
   "customers.address_not_found": "Khách này không có địa chỉ `{id}`.",
   "customers.both_have_accounts": "Cả hai khách đều đăng nhập bằng tài khoản riêng nên không gộp được. Nếu một tài khoản không còn dùng ở đây (người đó đã lập tài khoản mới, hay tài khoản ở lại khách thuê khác sau khi tách) thì gỡ nó khỏi hồ sơ trước.",
   "customers.no_account": "Không có tài khoản nào đăng nhập vào hồ sơ này nên không có gì để gỡ.",

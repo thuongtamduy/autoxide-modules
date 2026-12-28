@@ -334,9 +334,11 @@ pub(crate) struct UpdateCustomerRequest {
     pub locale: Option<String>,
     /// `active` or `blocked`.
     pub status: Option<String>,
-    /// `email`, `phone`: you made sure that it belongs to this person, so it leaves `unchecked`. An email or phone that a person changes here counts as checked
-    /// anyway; one that an AI agent or another system changes in the record of somebody who typed their own does not. From then on, whoever proves that this email or phone is theirs may be shown the whole record, and may have it erased. Needs `If-Match`
-    /// with the version you read. When another customer holds it: `409`. Only for a person: not for AI agents, service accounts or apps.
+    /// `email`, `phone`: you made sure that it belongs to this person, so it leaves `unchecked`. An email or phone that a person changes
+    /// here counts as checked anyway; one that an AI agent or another system changes does not when the record has or once had an account,
+    /// its own or that of a record merged into it. From then on, whoever proves that this email or phone is theirs may be shown the whole
+    /// record, and may have it erased. Needs `If-Match` with the version you read. When another customer holds it: `409`. Only for a
+    /// person: not for AI agents, service accounts or apps.
     #[serde(default)]
     pub checked: Vec<String>,
 }
