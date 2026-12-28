@@ -19,6 +19,8 @@ struct Real {
     id: Uuid,
     home: usize,
     code: String,
+    /// Những tài khoản mà máy biết nó có thể thuộc về: mã người gõ sau khi gộp thì là mọi tài khoản khách đó nắm.
+    maybe: Vec<usize>,
 }
 
 struct Said {
@@ -149,6 +151,11 @@ impl World {
         }
         self.log.push(format!("gộp {slug}"));
     }
+    /// Mọi tài khoản mà khách `holder` đang nắm.
+    fn spoken(&self, holder: usize) -> Vec<usize> {
+        let held = |home: &usize| self.homes[*home].held == holder;
+        (0..self.homes.len()).filter(held).collect()
+    }
     async fn pack(&mut self, place: usize, code: &str, given: bool) {
         let holder = self.at[place];
         if self.tenants[holder].open != "active"
@@ -164,7 +171,9 @@ impl World {
             packed(&self.app, &who, &self.shops[place], (!given).then_some(code)).await;
         assert_eq!(parcel["tracking_code"], code);
         self.log.push(format!("P{} {code} hãng={given} tk={holder} nơi={place}", self.reals.len()));
-        self.reals.push(Real { id: uuid(&id(&parcel)), home: holder, code: code.to_owned() });
+        let maybe = if given { vec![holder] } else { self.spoken(holder) };
+        let id = uuid(&id(&parcel));
+        self.reals.push(Real { id, home: holder, code: code.to_owned(), maybe });
     }
     /// Huỷ kiện có mã hãng trả; hãng vẫn có thể nói về nó sau đó, và nó vẫn là kiện của mã đó.
     async fn cancel(&mut self, which: usize) {
@@ -184,8 +193,12 @@ impl World {
         if self.tenants[held].open != "active" {
             return Ok(());
         }
-        let vague = self.reals.iter().any(|other| {
-            other.code == code && other.home != home && self.homes[other.home].held == held
+        // Địa chỉ của một khách đã gộp nói rõ tài khoản; địa chỉ của khách đang nắm thì có thể là của mọi tài khoản nó nắm.
+        let spoken = if home == held { self.spoken(held) } else { vec![home] };
+        let vague = self.reals.iter().enumerate().any(|(index, other)| {
+            index != real
+                && other.code == code
+                && other.maybe.iter().any(|one| spoken.contains(one))
         });
         self.said[which].vague |= vague;
         let (hook, signer) = (self.homes[home].hook.clone(), self.tenants[held].tenant.id());
@@ -362,7 +375,7 @@ async fn steps(world: &mut World, seed: u64) -> Result<(), String> {
 }
 
 /// Mỗi hạt vài giây; tìm lỗi mới thì mở rộng ra.
-const SEEDS: [u64; 6] = [400, 401, 402, 403, 506, 511];
+const SEEDS: [u64; 6] = [400, 402, 506, 618, 624, 629];
 
 #[tokio::test]
 async fn mo_hinh_tai_khoan_trung() {

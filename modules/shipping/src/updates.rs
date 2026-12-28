@@ -87,6 +87,25 @@ pub(crate) fn is_past(parcel: &Parcel, said: &CarrierUpdate) -> bool {
     is_over(parcel) && parcel.closed_at.is_some_and(|at| at < old)
 }
 
+/// Những tài khoản mà vận đơn của kiện có thể đặt bằng.
+fn accounts_of(parcel: &Parcel) -> Vec<Uuid> {
+    let typed = parcel.code_homes.as_deref().filter(|_| !parcel.code_given);
+    typed.map_or_else(|| parcel.booked_in.into_iter().collect(), ids_of)
+}
+
+/// Phần chung của các tài khoản một tin nói được với các tài khoản của kiện.
+pub(crate) fn shared(homes: &[Uuid], parcel: &Parcel) -> Vec<Uuid> {
+    let mut accounts = accounts_of(parcel);
+    accounts.retain(|account| homes.contains(account));
+    accounts
+}
+
+/// Các tài khoản mà tin `row` có thể là của chúng, khi nó đã tới `parcel`. `None`: không có gì để ghi lại (dòng của file nhập).
+fn told_by(row: &Update, parcel: &Parcel) -> Option<String> {
+    let homes = shared(&ids_of(&row.homes), parcel);
+    (!homes.is_empty()).then(|| ids(&homes))
+}
+
 fn meet(one: &[Uuid], two: &[Uuid]) -> bool {
     one.iter().any(|home| two.contains(home))
 }
@@ -126,8 +145,9 @@ impl ShippingService {
         let find = find.filter(Parcel::CODE_GIVEN.eq(wanted == Wanted::Given));
         // Hãng đã nói mã đó là của kiện khác, có thể đang ở một khách không hỏi được lúc này.
         let find = find.filter(Parcel::CODE_LOST.eq(false));
-        let accounts = homes.iter().copied().map(Some);
-        let mut rows = find.filter(Parcel::BOOKED_IN.is_in(accounts)).all().await?;
+        // Cùng một mã chỉ có vài kiện, nên tài khoản thì lọc ở đây.
+        let mut rows = find.all().await?;
+        rows.retain(|row| !shared(homes, row).is_empty());
         if wanted != Wanted::Given {
             let gone = wanted == Wanted::Gone;
             rows.retain(|row| (status_of(row) == Status::Cancelled) == gone);
@@ -377,8 +397,8 @@ impl ShippingService {
                 update = update.set(Update::PARCEL_ID, Some(parcel.id));
                 update = update.set(Update::ORG_ID, parcel.org_id);
                 // Tin không đổi gì ở kiện thì tới đây mới gắn vào nó.
-                if let Some(account) = parcel.booked_in {
-                    update = update.set(Update::HOMES, ids(&[account]));
+                if let Some(homes) = told_by(row, parcel) {
+                    update = update.set(Update::HOMES, homes);
                 }
             }
             let waiting = Update::STATE.eq(update_state::WAITING.to_owned());
@@ -487,10 +507,11 @@ pub(crate) async fn note(
     known.retain(|known| {
         let homes = ids_of(&known.homes);
         // Chưa tìm kiện mà dòng đã làm chỉ nói về vài tài khoản của người ký: có thể tin này là của tài khoản còn lại, trùng số. Ghi một dòng chờ để tìm kiện rồi mới biết (`ShippingService::spread`).
-        let all = match (rank(known), parcel.and_then(|parcel| parcel.booked_in)) {
-            (Rank::Begun, Some(account)) => homes.contains(&account),
+        let all = match (rank(known), parcel) {
+            (Rank::Begun, Some(parcel)) => covers(&homes, &shared(voice.homes, parcel)),
             (Rank::Begun, None) => covers(&homes, voice.homes),
-            _ => true,
+            // Dòng chờ nói được về nhiều tài khoản hơn thì có thể là tin giống hệt của tài khoản kia: tin tới địa chỉ nói rõ hơn có dòng riêng.
+            _ => covers(voice.homes, &homes),
         };
         all && meet(&homes, voice.homes) && same(&homes, parcel) && says(known, said)
     });
@@ -602,8 +623,8 @@ pub(crate) async fn claim(transaction: &TenantTx, id: Uuid, parcel: &Parcel) -> 
         let update = update.set(Update::PARCEL_ID, Some(parcel.id));
         let mut update = update.set(Update::ORG_ID, parcel.org_id);
         // Từ đây tin là của tài khoản đã đặt kiện này, dù mã do hãng trả hay người gõ: tin trùng số của tài khoản khác không phải là nó.
-        if let Some(account) = parcel.booked_in {
-            update = update.set(Update::HOMES, ids(&[account]));
+        if let Some(homes) = told_by(&row, parcel) {
+            update = update.set(Update::HOMES, homes);
         }
         update.filter(Update::ID.eq(id)).exec().await?;
     }

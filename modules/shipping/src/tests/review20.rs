@@ -89,7 +89,7 @@ async fn gui_lai_sau_khi_gop_khong_trung() {
     .unwrap();
 }
 
-/// Cả hai mã do hãng trả, hai tài khoản, cùng mã tin và nội dung. Tin của `acme` xong; gộp; tin của `north` tới: phải thành tiền ở kiện 2, hay nằm lại cho người thấy.
+/// Cả hai mã do hãng trả, hai tài khoản, cùng mã tin và nội dung. Tin của `acme` xong; gộp; tin của `north` tới: địa chỉ của `north` nói rõ nó là của kiện 2.
 #[tokio::test]
 async fn trung_hai_ma_hang_tra_cung_noi_dung() {
     TestDatabase::run(async |test| {
@@ -112,19 +112,15 @@ async fn trung_hai_ma_hang_tra_cung_noi_dung() {
         drain(&app).await;
         assert_eq!(send(&app, &theirs, acme.id(), &delivered()).await.0.as_u16(), 200);
         pass(&app, Duration::from_mins(20)).await;
-        let got = paid(&app, "boss", &two_order).await;
-        let kept = rows(&acme).await;
-        assert!(
-            got == 125_000 || kept.iter().any(|row| row.2.is_some()),
-            "hãng nhận 200, kiện 2 không có tiền, không dòng nào kêu: {kept:?}"
-        );
+        let sums = (paid(&app, "boss", &one_order).await, paid(&app, "boss", &two_order).await);
+        assert_eq!(sums, (125_000, 125_000), "{:?}", rows(&acme).await);
     })
     .await
     .unwrap();
 }
 
 /// Hai tài khoản trùng mã, hai kiện nay ở HAI khách (gộp `north` vào, rồi tách nút con A1 của nó ra). Mọi khách đều mở. Tin về kiện 2 không được ghi tiền vào kiện 1.
-/// `together`: đối chứng, chưa tách lại nên hai kiện ở chung một khách (chờ người xem).
+/// `together`: đối chứng, chưa tách lại nên hai kiện ở chung một khách.
 async fn hai_khach(test: &TestDatabase, together: bool, given: bool) {
     let (app, acme, tree) = acme(test).await;
     let a = shop(&app, tree.a1.as_uuid(), "A").await;
@@ -153,7 +149,7 @@ async fn hai_khach(test: &TestDatabase, together: bool, given: bool) {
     assert_eq!(send(&app, &theirs, acme.id(), &delivered()).await.0.as_u16(), 200);
     pass(&app, Duration::from_mins(20)).await;
     let sums = (paid(&app, "boss", &one_order).await, paid(&app, who, &two_order).await);
-    assert_eq!(sums.0, 0, "tiền của kiện 2 vào đơn của kiện 1: {sums:?} {:?}", rows(&acme).await);
+    assert_eq!(sums, (0, 125_000), "tiền của kiện 2 vào đơn của kiện 1: {:?}", rows(&acme).await);
 }
 
 #[tokio::test]
@@ -199,12 +195,8 @@ async fn nhanh_nghi(test: &TestDatabase, asleep: bool) {
     let during = rows(&acme).await;
     turn(&app, &far, "active").await;
     pass(&app, Duration::from_mins(20)).await;
-    let got = paid(&app, "far", &two_order).await;
-    let kept = rows(&acme).await;
-    assert!(
-        got == 125_000 || kept.iter().any(|row| row.2.is_some()),
-        "tin mất im lặng: lúc nghỉ {during:?}, nay {kept:?}"
-    );
+    let sums = (paid(&app, "boss", &one_order).await, paid(&app, "far", &two_order).await);
+    assert_eq!(sums, (125_000, 125_000), "lúc nghỉ {during:?}, nay {:?}", rows(&acme).await);
 }
 
 #[tokio::test]

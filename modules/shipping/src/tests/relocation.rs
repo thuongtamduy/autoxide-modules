@@ -372,7 +372,7 @@ async fn gop_ve() {
     .unwrap();
 }
 
-/// Hai tài khoản ở hai khách cho hai kiện CÙNG mã vận đơn, rồi gộp lại: tin không nói nó của tài khoản nào, nên không ghi vào kiện nào cả mà chờ người xem. Trước khi gộp thì mỗi tài khoản một kiện, không lẫn.
+/// Hai tài khoản ở hai khách cho hai kiện CÙNG mã vận đơn, rồi gộp lại: tin tới địa chỉ của khách nhận không nói nó của tài khoản nào, nên không ghi vào kiện nào cả mà chờ người xem; tới địa chỉ của khách đã gộp thì rõ. Trước khi gộp thì mỗi tài khoản một kiện, không lẫn.
 #[tokio::test]
 async fn cung_ma_o_hai_tai_khoan() {
     TestDatabase::run(async |test| {
@@ -420,10 +420,10 @@ async fn cung_ma_o_hai_tai_khoan() {
                 &world.seen("boss", &ours).await["status"],
                 &world.seen("boss", &theirs).await["status"]
             ),
-            (&json!("waiting"), &json!("waiting"))
+            (&json!("waiting"), &json!("failed"))
         );
         let (_, page) = call(app, "boss", "GET", "/shipping/updates?state=waiting", None).await;
-        assert_eq!(page["data"].as_array().unwrap().len(), 2, "{page}");
+        assert_eq!(page["data"].as_array().unwrap().len(), 1, "{page}");
         // Vận đơn của tài khoản cũ: không gọi hãng bằng tài khoản mới.
         let uri = format!("/shipping/parcels/{}/label", id(&theirs));
         refused(app, "boss", "GET", &uri, None, (409, "shipping.booked_elsewhere")).await;

@@ -21,7 +21,9 @@ use crate::entity::{Account, Parcel};
 use crate::jobs::FollowUpdates;
 use crate::service::{ShippingService, micros};
 use crate::text::tracking_key;
-use crate::updates::{Begun, EVENT_MAX, Taken, Voice, Wanted, covers, forgotten, is_past, note};
+use crate::updates::{
+    Begun, EVENT_MAX, Taken, Voice, Wanted, covers, forgotten, is_past, note, shared,
+};
 
 /// Một request nêu nhiều hơn chừng này tin thì không phải là một tin nhắn, mà là một file.
 const UPDATES_MAX: usize = 500;
@@ -115,6 +117,7 @@ struct Told {
     silent: Vec<TenantId>,
     /// Tài khoản đã gộp vào khách đang giữ tin này từ lâu ([`LEFT_DAYS`]).
     settled: Vec<Uuid>,
+    holder: Uuid,
     heard: Heard,
 }
 
@@ -212,18 +215,20 @@ impl ShippingService {
         }
         if let Some(begun) = told.begun.first() {
             // Tin này đã làm cho một tài khoản. Không kiện nào của tài khoản khác mang mã đó thì chính là nó; có thì có thể là tin giống hệt của tài khoản kia, và máy không biết được.
-            let ours = |account: Option<Uuid>| {
-                account.is_some_and(|one| told.begun.iter().any(|begun| begun.homes.contains(&one)))
-            };
-            return Ok(match found.iter().all(|(_, parcel)| ours(parcel.booked_in)) {
+            let done: Vec<Uuid> = told.begun.iter().flat_map(|one| one.homes.clone()).collect();
+            let ours = |parcel: &Parcel| covers(&done, &shared(voice.homes, parcel));
+            return Ok(match found.iter().all(|(_, parcel)| ours(parcel)) {
                 true => Spread::Done(begun.row),
                 false => Spread::Waits,
             });
         }
         let Some((tenant, parcel)) = found.first() else { return Ok(Spread::Nowhere) };
+        // Tiền của kiện nào thì vào đơn của kiện đó, nên chỉ hai ĐƠN mới là phải chọn. Mã hãng trả thắng mã người gõ khi mã gõ đó chỉ có thể là của cùng tài khoản.
         let differs = |other: &Parcel| {
-            other.booked_in != parcel.booked_in
-                || (!parcel.code_given && other.order_id != parcel.order_id)
+            let typo = parcel.code_given
+                && !other.code_given
+                && shared(voice.homes, other).iter().all(|one| Some(*one) == parcel.booked_in);
+            other.order_id != parcel.order_id && !typo
         };
         if found.iter().any(|(_, other)| differs(other)) {
             return Ok(Spread::Waits);
@@ -264,6 +269,7 @@ impl ShippingService {
         });
         let mut told = Told {
             settled,
+            holder: holder.id().as_uuid(),
             begun: Vec::new(),
             unfinished: Vec::new(),
             silent: Vec::new(),
@@ -317,12 +323,10 @@ impl ShippingService {
         if served && told.silent.is_empty() {
             return Ok(Heard::ALL);
         }
-        // Core bỏ được những nhánh tách từ lâu khỏi CHÍNH khách mà dấu này nêu, không bỏ được những nhánh tách sau khi nó đã gộp. Gộp đã lâu thì mọi thứ của nó tách đi gần đây đều đi từ khách nhận: hỏi theo dấu khách đó là đủ.
-        if told.settled.contains(&home) {
-            return Ok(Heard { every: false, recent: true });
-        }
+        // Core bỏ được những nhánh tách từ lâu khỏi CHÍNH khách mà dấu này nêu, không bỏ được những nhánh tách sau khi nó đã gộp. Gộp đã lâu thì mọi thứ của nó tách đi gần đây đều đi từ khách nhận: hỏi theo dấu khách đó.
+        let from = if told.settled.contains(&home) { told.holder } else { home };
         let left = Timestamp::now() - Duration::from_days(LEFT_DAYS);
-        let token = home_token(home);
+        let token = home_token(from);
         let mut link = self.trail(&token)?.issued_at(left);
         let mut recent = true;
         while let Some(tenant) = link.next().await? {
@@ -487,7 +491,9 @@ impl InboundReceiver for Receiver {
             ));
         }
         told.sort_unstable();
-        let mut homes = homes_of(tenant).await?;
+        let read = tenant.db().read_latest();
+        let rows = read.find::<Account>().order_asc(Account::ID).all().await?;
+        let mut homes = spoken_for(tenant, request.issued_by(), &rows);
         homes.sort_unstable();
         told.push(format!("{homes:?}"));
         Ok(InboundCheck::Delivery(sha256(&told.join("\n\n"))))
@@ -504,14 +510,8 @@ impl InboundReceiver for Receiver {
         updates.sort_by_cached_key(|said| {
             (said.event_id.trim().to_owned(), tracking_key(&said.tracking_code))
         });
-        // Khách này nói được về mọi kiện đặt bằng tài khoản nó nắm: người vận hành có thể đã đổi địa chỉ ở trang của hãng sau khi gộp.
-        let mut homes = vec![tenant.id().as_uuid()];
-        let rows = transaction.find::<Account>().order_asc(Account::ID).select((Account::HOME,));
-        for (home,) in rows.all().await? {
-            if !homes.contains(&home) {
-                homes.push(home);
-            }
-        }
+        let rows = transaction.find::<Account>().order_asc(Account::ID).all().await?;
+        let homes = spoken_for(tenant, request.issued_by(), &rows);
         let voice = Voice { carrier: self.carrier.name(), homes: &homes };
         let mut ids = Vec::with_capacity(updates.len());
         for said in &updates {
@@ -530,6 +530,28 @@ impl InboundReceiver for Receiver {
     }
 }
 
+/// Những tài khoản mà một tin gửi tới địa chỉ của `issuer` nói được, ở khách `tenant` đang nắm chúng (`accounts`).
+///
+/// - Địa chỉ của một khách ĐÃ GỘP vào đây: không ai dán nó cho tài khoản khác nữa (`GET /shipping/carriers` thôi đưa nó ra), nên chỉ là tài khoản của khách đó, và của những khách từng gộp vào nó trước. Chúng sang đây
+///   trong cùng một lượt gộp nên có cùng `joined_at`; không phân biệt được hơn thế thì gộp chung cả nhóm.
+/// - Địa chỉ của chính khách này: người vận hành có thể đã dán nó cho mọi tài khoản sau khi gộp, nên là mọi tài khoản nó nắm.
+fn spoken_for(tenant: &TenantContext, issuer: TenantId, accounts: &[Account]) -> Vec<Uuid> {
+    let (own, issuer) = (tenant.id().as_uuid(), issuer.as_uuid());
+    // Vừa gộp xong mà việc sau gộp chưa chạy (`raise_accounts`) thì dòng còn ở nút của khách bị gộp.
+    let came = |row: &Account| (row.org_id == scope::root(tenant)).then_some(row.joined_at);
+    let theirs = accounts.iter().find(|row| row.home == issuer && issuer != own);
+    if let Some(theirs) = theirs {
+        let along = accounts.iter().filter(|row| row.home != own);
+        let along = along.filter(|row| came(row) == came(theirs)).map(|row| row.home);
+        let mut homes = vec![issuer];
+        homes.extend(along.filter(|home| *home != issuer));
+        return homes;
+    }
+    let mut homes = vec![own];
+    homes.extend(accounts.iter().map(|row| row.home).filter(|home| *home != own));
+    homes
+}
+
 /// Các khách mà `tenant` nắm tài khoản ở hãng: chính nó, và những khách đã gộp vào nó.
 pub(crate) async fn homes_of(tenant: &TenantContext) -> Result<Vec<Uuid>, Error> {
     let read = tenant.db().read_latest();
@@ -537,12 +559,9 @@ pub(crate) async fn homes_of(tenant: &TenantContext) -> Result<Vec<Uuid>, Error>
     Ok(rows.into_iter().map(|(home,)| home).collect())
 }
 
-/// Những tài khoản trong `homes` đã gộp vào `holder` quá [`LEFT_DAYS`] ngày. Chỉ có nghĩa khi chính `holder` cũng ở trong `homes`: các nhánh tách sau đó được hỏi theo dấu của nó.
+/// Những tài khoản trong `homes` đã gộp vào `holder` quá [`LEFT_DAYS`] ngày.
 async fn joined_long_ago(holder: &TenantContext, homes: &[Uuid]) -> Result<Vec<Uuid>, Error> {
     let own = holder.id().as_uuid();
-    if !homes.contains(&own) {
-        return Ok(Vec::new());
-    }
     let left = Timestamp::now() - Duration::from_days(LEFT_DAYS);
     let read = holder.db().read_latest();
     let find = read.find::<Account>().filter(Account::JOINED_AT.lt(Some(left)));

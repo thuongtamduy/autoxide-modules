@@ -150,6 +150,7 @@ pub(crate) async fn save(transaction: &TenantTx, after: &Parcel) -> Result<(), E
         .set(Parcel::CODE_GIVEN, after.code_given)
         .set(Parcel::CODE_LOST, after.code_lost)
         .set(Parcel::CODE_AT, after.code_at)
+        .set(Parcel::CODE_HOMES, after.code_homes.clone())
         .set(Parcel::BOOKING_AT, after.booking_at)
         .set(Parcel::STATUS, after.status.clone())
         .set(Parcel::STATUS_AT, after.status_at)

@@ -301,6 +301,8 @@ pub(crate) struct Parcel {
     pub label_asked_at: Option<Timestamp>,
     /// Kiện mang mã hãng trả từ lúc nào; `None`: mã người gõ, hay kiện có từ trước khi có cột.
     pub code_at: Option<Timestamp>,
+    /// Mã người gõ ở khách nắm nhiều tài khoản (từng gộp khách): vận đơn có thể đặt bằng tài khoản nào trong đó cũng được (`text::ids`). `None`: chỉ có thể là `booked_in`.
+    pub code_homes: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_by_kind: String,
     pub created_at: Timestamp,

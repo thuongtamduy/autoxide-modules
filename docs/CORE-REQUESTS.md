@@ -70,15 +70,6 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Số đo** (27/12/2026, SQLite, bản debug, 20 bài của `shipping` chạy một luồng): khi còn vòng thì cuối lượt 1,6 GB, 82 luồng, 223 file mở và còn tăng; gỡ vòng thì đứng ở 0,6 GB, 7 luồng, 20 file mở. Mỗi app bị giữ lại tốn chừng 50 MB.
 - **Ngày ghi / báo điều phối:** 27/12/2026
 
-### Khách nào đã cấp địa chỉ nhận tin
-
-- **Cần gì:** `InboundReceiver::check` / `receive` (hay `InboundRequest`) cho biết khách đã CẤP địa chỉ đang được gọi, bên cạnh khách đang được hỏi.
-- **Vì sao chung:** sau khi tách, hai khách có thể dùng chung một tài khoản ở nhà cung cấp (cùng khoá ký), nên khách được hỏi trước nhận tin của khách kia mà không biết; module nào nhận tin theo tài khoản cũng cần phân biệt. Không thuộc ngành nào; không phụ
-  thuộc database.
-- **Module dùng:** `shipping` (ngay); cổng thanh toán (sau).
-- **Tạm thời trong module:** tin chờ ở khách đã nhận, rồi được đưa đi theo dấu tách / gộp của chính các tài khoản khách đó nắm.
-- **Ngày ghi / báo điều phối:** 27/12/2026
-
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.

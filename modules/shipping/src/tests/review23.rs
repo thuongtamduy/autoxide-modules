@@ -109,7 +109,7 @@ async fn hai_tai_khoan_cho_toi_khi_qua_han() {
         let (two_order, two) = packed(&app, "boss", &b, None).await;
         split(&app, "acme", tree.a, "north", "spare").await;
         drain(&app).await;
-        let theirs = hook_of(&app, "north").await;
+        let hook = hook_of(&app, "boss").await;
         next_code(&app, "X1");
         let (one_order, one) = packed(&app, "north", &a, None).await;
         assert_eq!((&one["tracking_code"], &two["tracking_code"]), (&json!("X1"), &json!("X1")));
@@ -120,7 +120,8 @@ async fn hai_tai_khoan_cho_toi_khi_qua_han() {
         hand_over(&app, "boss", &two).await;
         pass(&app, Duration::from_days(5)).await;
         let said = cash_news(&app, "1", "X1").await;
-        tell(&app, &theirs, &acme, &said).await;
+        // Tới địa chỉ của `acme`: người vận hành đã đổi nó ở trang của hãng, nên không biết là tài khoản nào.
+        tell(&app, &hook, &acme, &said).await;
         by_person(&app, "boss", &one).await;
         for _ in 0..13 {
             pass(&app, Duration::from_days(5)).await;

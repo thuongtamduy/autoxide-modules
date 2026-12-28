@@ -299,7 +299,7 @@ async fn so_tien_khong_doc_duoc_kem_trang_thai() {
 }
 
 /// Hai khách, hai tài khoản ở hãng. Kiện P của `acme` bị GÕ NHẦM mã X1; X1 là vận đơn thật của kiện Q ở `north` (cũng gõ tay, đúng). Gộp `north` vào `acme`. Tin về X1 tới địa chỉ của `north`.
-/// Không ai biết nó là của tài khoản nào, như khi cả hai mã do hãng trả: phải để người xem, không phải ghi tiền vào kiện đứng trước.
+/// Địa chỉ nói rõ nó là của tài khoản `north`: tiền vào Q, không vào P.
 async fn ma_go_o_hai_tai_khoan(test: &TestDatabase, merged: bool) {
     let (app, acme, tree) = acme(test).await;
     let a = shop(&app, tree.a.as_uuid(), "A").await;
@@ -322,7 +322,7 @@ async fn ma_go_o_hai_tai_khoan(test: &TestDatabase, merged: bool) {
     pass(&app, Duration::from_mins(20)).await;
     let sums = (paid(&app, "boss", &p_order).await, paid(&app, who, &q_order).await);
     let waits = rows(&acme).await;
-    assert_eq!(sums.0, 0, "tiền của Q vào đơn của P: {sums:?} {waits:?}");
+    assert_eq!(sums, (0, 125_000), "tiền của Q vào đơn của P: {waits:?}");
 }
 
 #[tokio::test]

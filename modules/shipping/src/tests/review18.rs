@@ -16,7 +16,7 @@ use crate::api::{
 };
 
 /// Hai tài khoản trùng mã vận đơn, mã tin VÀ nội dung. Tin của tài khoản `acme` đã làm ở kiện 1 (mã gõ). `north` gộp vào; tin của tài khoản `north` về kiện 2 (mã HÃNG TRẢ cho tài khoản `north`).
-/// `before`: tin thứ hai tới trước lượt gộp thì chữ ký còn nói rõ tài khoản, và nó được làm. Tới sau thì máy không phân biệt được nó với tin đầu được gửi lại (`review20.rs`), nên người xem.
+/// Địa chỉ của `north` nói rõ tin thứ hai là của tài khoản nào, dù tới trước (`before`) hay sau lượt gộp. Tới địa chỉ của `acme` thì không biết được (`review14.rs`, `trung_ca_hai`).
 async fn cung_noi_dung(test: &TestDatabase, before: bool) {
     let (app, acme, tree) = acme(test).await;
     let a = shop(&app, tree.a.as_uuid(), "A").await;
@@ -45,14 +45,8 @@ async fn cung_noi_dung(test: &TestDatabase, before: bool) {
     pass(&app, Duration::from_mins(20)).await;
     let got =
         (text(&see(&app, "boss", &two).await["status"]), paid(&app, "boss", &two_order).await);
-    let kept = rows(&acme).await;
-    if before {
-        assert_eq!(got, ("delivered".to_owned(), 125_000), "{kept:?}");
-    } else {
-        assert_eq!(got, ("waiting".to_owned(), 0), "{kept:?}");
-        let undecided = Some("shipping.update_undecided".to_owned());
-        assert!(kept.contains(&("waiting".to_owned(), None, undecided)), "{kept:?}");
-    }
+    assert_eq!(got, ("delivered".to_owned(), 125_000), "{:?}", rows(&acme).await);
+    assert_eq!(paid(&app, "boss", &one_order).await, 125_000);
 }
 
 #[tokio::test]

@@ -48,6 +48,12 @@ dựng gói.
 
 Điều người vận hành và người viết bộ nối phải biết khi lên mốc đó, ngoài ghi chú của core.
 
+### v0.9.1
+
+- **Trước khi nâng, khách có gói liệt kê module** (`modules` khác `["*"]`): thêm module gửi SMS, đẩy web, đẩy di động vào gói (`PATCH /api/v1/kernel/plans/{plan}`; `modules` thay cả danh sách). Thiếu thì sau khi nâng, xác nhận số điện thoại trả `503 auth.sms_unavailable`, còn thông báo qua kênh đó bị bỏ, sửa gói xong cũng không gửi lại.
+- **Bộ nối gọi `NewFile::uploaded_by`:** chỉ nêu người có tài khoản ở khách đó, trong test cũng vậy (`422 files.uploader_unknown`). Không module nào ở repo này nêu người gửi.
+- **Giữ chứng cứ và có bộ quét virus:** quét lại một lần ở từng khách (`POST /api/v1/files/scan`), lúc vắng. Gộp khách mà hai bên biết khác nhau về một file thì file đóng chờ quét lại (`409 files.scan_pending`, khoảng một giờ): ảnh của bài, sản phẩm, nhãn vận đơn có thể thiếu trong lúc đó.
+
 ### v0.9.0
 
 - **Trước đêm đầu tiên:** `docs/DECISIONS.md`, mục "Vận hành": job dọn dữ liệu của người đã mất tài khoản nay chạy qua mọi module. Từng tách khách thuê thì đọc cả phần nói về khách cũ: đừng xoá hẳn nó.

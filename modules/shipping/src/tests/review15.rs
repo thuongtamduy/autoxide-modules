@@ -257,7 +257,7 @@ async fn nhanh_hong_so_tin_ma_go() {
     TestDatabase::run(async |test| nhanh_hong(test, true, "shipping_update").await).await.unwrap();
 }
 
-/// `acme` (từng tách `north`) gộp vào `big`; `north` hỏng. Tin tới địa chỉ cũ về kiện của `big`, mã hãng trả. Chữ ký nay nói thay cho hai tài khoản nên phải nghe cả `north` rồi mới biết không ai khác mang mã đó.
+/// `acme` (từng tách `north`) gộp vào `big`; `north` hỏng. Tin tới địa chỉ cũ về kiện của `big`, mã hãng trả. Địa chỉ nói rõ tin là của tài khoản `acme`, nên không phải chờ ai. Tới địa chỉ của `big` thì phải nghe cả `north` rồi mới biết không ai khác mang mã đó.
 #[tokio::test]
 async fn nhanh_hong_sau_khi_gop() {
     TestDatabase::run(async |test| {
@@ -274,11 +274,17 @@ async fn nhanh_hong_sau_khi_gop() {
         drain(&app).await;
         app.clock().set(at("2026-12-20T09:00:00Z"));
         broken(&north, "shipping_parcel").await;
-        let (status, answer) = send(&app, &old, big.id(), &delivered()).await;
-        let got = (text(&see(&app, "big", &one).await["status"]), paid(&app, "big", &order).await);
-        assert_eq!((status.as_u16(), got), (200, ("waiting".to_owned(), 0)), "{answer}");
+        let new = hook_of(&app, "big").await;
+        let (status, answer) = send(&app, &new, big.id(), &delivered()).await;
+        let seen = async || {
+            (text(&see(&app, "big", &one).await["status"]), paid(&app, "big", &order).await)
+        };
+        assert_eq!((status.as_u16(), seen().await), (200, ("waiting".to_owned(), 0)), "{answer}");
         let kept = rows(&big).await;
         assert_eq!(kept[0].2.as_deref(), Some("shipping.update_undecided"), "{kept:?}");
+        let (status, answer) = send(&app, &old, big.id(), &delivered()).await;
+        let done = ("delivered".to_owned(), 125_000);
+        assert_eq!((status.as_u16(), seen().await), (200, done), "{answer}");
     })
     .await
     .unwrap();
@@ -650,7 +656,9 @@ impl World {
         all
     }
     async fn deliver(&mut self, index: usize, dice: &mut Dice, twice: bool) -> Result<(), String> {
-        let hook = if self.merged && dice.roll(2) == 0 { &self.new } else { &self.old };
+        // `G3` là mã hãng trả cho tài khoản của `big`: hãng không gửi nó tới địa chỉ của `acme`.
+        let theirs = self.sent[index].said[0]["code"] == "G3";
+        let hook = if self.merged && (theirs || dice.roll(2) == 0) { &self.new } else { &self.old };
         let signer = self.holder().1.id();
         let said = &self.sent[index].said;
         let mut answers = Vec::new();
@@ -709,7 +717,7 @@ impl World {
                 let find = read.find::<Parcel>().filter(Parcel::ID.eq(row.parcel_id));
                 let parcel = find.one().await.unwrap().unwrap();
                 let told = self.sent.iter().find(|told| told.name == name).unwrap();
-                if !told.allowed.contains(&parcel.booked_in.unwrap()) {
+                if crate::updates::shared(&told.allowed, &parcel).is_empty() {
                     return Err(format!("{name} nói về tài khoản khác"));
                 }
             }
@@ -936,7 +944,7 @@ async fn steps(world: &mut World, seed: u64, a: &Shop, b: &Shop) -> Result<(), S
         let mut holding: Vec<Uuid> = parcels
             .iter()
             .filter(|one| one.tracking_key.as_deref() == Some(&row.tracking_key) && !one.code_lost)
-            .filter_map(|one| one.booked_in.filter(|account| signed.contains(account)))
+            .flat_map(|one| crate::updates::shared(&signed, one))
             .collect();
         holding.sort();
         holding.dedup();
