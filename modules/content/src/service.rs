@@ -27,6 +27,7 @@ use crate::events;
 pub(crate) use crate::events::snapshot;
 use crate::held_files::HeldFiles;
 use crate::images::FilesApi;
+use crate::moved_units;
 use crate::permissions::CONTENT_READ;
 use crate::publish;
 use crate::revisions::{self, Save};
@@ -86,6 +87,8 @@ pub(crate) struct EntryFilter {
     pub q: Option<String>,
     /// Chỉ mục của đúng nút này (trong phạm vi đọc của người gọi).
     pub org_id: Option<Uuid>,
+    /// Chỉ mục mà website của nó không hiện một chuyên mục, thẻ hay tác giả đang gắn (`moved_units.rs`); ở `org_id` và các nút dưới.
+    pub lost_links: bool,
 }
 
 /// Thay đổi một mục: trường `None` giữ nguyên.
@@ -321,8 +324,12 @@ impl EntryService {
         let read = tenant.db().read();
         // `EntryListing`: không đọc cột `body`.
         let mut find = read.find::<EntryListing>().filter(scope);
-        if let Some(org) = filter.org_id {
-            find = find.filter(EntryListing::ORG_ID.eq(org));
+        match filter.org_id {
+            _ if filter.lost_links => {
+                find = find.filter(moved_units::filter(&read, tenant, filter.org_id).await?);
+            }
+            Some(org) => find = find.filter(EntryListing::ORG_ID.eq(org)),
+            None => {}
         }
         if let Some(kind) = filter.kind {
             // Index `(tenant_id, kind, id)` phục vụ; không lọc thì `(tenant_id, id)`.

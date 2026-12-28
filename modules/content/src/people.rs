@@ -21,7 +21,7 @@ use crate::authors::{self, Author};
 use crate::entity::{Entry, EntryListing};
 use crate::held_files::HeldFiles;
 use crate::restrictions::Restriction;
-use crate::revisions::Revision;
+use crate::revisions::{Revision, RevisionListing};
 use crate::schedules::Schedule;
 use crate::{ai_label, revisions, schedules, tree};
 
@@ -157,8 +157,8 @@ impl EventHandler for People {
 
 #[autoxide_kernel::async_trait]
 impl PersonalData for People {
-    /// Hồ sơ tác giả liên kết với tài khoản, mục người đó tạo, lịch họ hẹn, yêu cầu duyệt họ gửi, lệnh ẩn vì lý do pháp lý họ đặt / gỡ. Phiên bản chỉ mang id
-    /// người lưu của những mục đó nên không liệt kê (`docs/DECISIONS.md`).
+    /// Hồ sơ tác giả liên kết với tài khoản, mục người đó tạo, phiên bản họ lưu (kể cả ở mục người khác tạo), lịch họ hẹn, yêu cầu duyệt họ gửi, lệnh
+    /// ẩn vì lý do pháp lý họ đặt / gỡ.
     async fn export(&self, tenant: &TenantContext, user_id: Uuid) -> Result<Value, Error> {
         let read = tenant.db().read();
         let authors = read
@@ -175,6 +175,12 @@ impl PersonalData for People {
             .find::<EntryListing>()
             .filter(EntryListing::CREATED_BY.eq(Some(user_id)))
             .order_asc(EntryListing::ID)
+            .all()
+            .await?;
+        let revisions = read
+            .find::<RevisionListing>()
+            .filter(RevisionListing::CREATED_BY.eq(Some(user_id)))
+            .order_asc(RevisionListing::ID)
             .all()
             .await?;
         let schedules = read
@@ -209,6 +215,13 @@ impl PersonalData for People {
                 "title": entry.title,
                 "status": entry.status,
                 "created_at": entry.created_at,
+            })).collect::<Vec<_>>(),
+            // Việc người đó làm, không kèm nội dung: mục có thể của người khác.
+            "revisions": revisions.iter().map(|revision| json!({
+                "id": revision.id,
+                "entry_id": revision.entry_id,
+                "reason": revision.reason,
+                "created_at": revision.created_at,
             })).collect::<Vec<_>>(),
             "schedules": schedules.iter().map(|schedule| json!({
                 "id": schedule.id,

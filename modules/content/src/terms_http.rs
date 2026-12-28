@@ -135,13 +135,13 @@ pub(crate) struct TermTextRequest {
     /// Language code (BCP 47), e.g. `vi` or `en`.
     #[schema(example = "vi")]
     locale: String,
-    /// Name, 1 to 200 characters. Always required, also when you only change the slug or description of a language.
+    /// Name, 1 to 200 characters, no line breaks or invisible characters. Always required, also when you only change the slug or description of a language.
     #[schema(example = "Du lịch")]
     name: String,
     /// Lower-case letters a-z and digits joined by `-`. Omitted: made from the name without accents (when you edit a
     /// language that already exists: the slug stays).
     slug: Option<String>,
-    /// Description, at most 2000 characters (when you edit: omitted keeps it, an empty string clears it).
+    /// Description, at most 2000 characters, no invisible characters (when you edit: omitted keeps it, an empty string clears it).
     description: Option<String>,
     /// AI label of this language: `none`, `ai_assisted` or `ai_generated`. Omitted: it stays (`none` for a new
     /// language). Texts sent by an AI agent are always `ai_generated`; only a person with `content.publish` can lower

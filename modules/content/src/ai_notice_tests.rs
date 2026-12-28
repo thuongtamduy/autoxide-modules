@@ -59,7 +59,7 @@ async fn feed_mang_nhan_ai() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
         set(&app, "content.site_url", "https://example.com").await;
-        let poison = "]]><script>alert('x')</script> &amp; \"q\" \u{1}";
+        let poison = "]]><script>alert('x')</script> &amp; \"q\"";
         let body = json!({"kind": "post", "locale": "vi", "title": format!("AI {poison}"), "slug": "ai",
             "excerpt": format!("E {poison}")});
         let (status, created) = send(&app, "/api/v1/content/entries", body).await;

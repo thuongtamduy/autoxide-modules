@@ -343,9 +343,12 @@ async fn khong_gi_thay_duoc_451() {
         let taking = json!({"from_path": "/blog/dia-chi-cu", "to_url": "/khac"});
         refused("POST", "/redirects", Some(taking.clone())).await;
         refused("PATCH", &format!("/redirects/{other}"), Some(taking)).await;
-        // Trang `/blog/…` đứng trước bài viết khi tra địa chỉ.
+        // Trang `/blog/…` đứng trước bài viết khi tra địa chỉ: bản nháp có từ trước không đăng được vào tiền tố của bài viết.
         for page in &pages {
-            refused("POST", &format!("/entries/{page}/publish"), None).await;
+            let (status, problem) =
+                call(&app, "POST", &format!("/entries/{page}/publish"), "ada", None).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+            assert_eq!(problem["code"], "content.path_is_prefix");
         }
         for action in ["unpublish", "archive"] {
             refused("POST", &format!("/entries/{post}/{action}"), None).await;
@@ -360,6 +363,31 @@ async fn khong_gi_thay_duoc_451() {
         lift(&app, "ada", &restriction).await;
         made(&app, &format!("/entries/{post}/unpublish"), "ada", json!({})).await;
         assert_eq!(resolve(&app, &here).await.1["data"]["result"], "redirect");
+    })
+    .await
+    .unwrap();
+}
+
+/// Bài viết không có tiền tố thì địa chỉ của nó lẫn với địa chỉ của trang: trang không chiếm được địa chỉ cũ của bài đang bị ẩn.
+#[tokio::test]
+async fn trang_khong_chiem_dia_chi_bai_bi_an_o_goc() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        stored(&app, "ada", "content.post_prefix", "/").await;
+        let post = story(&app).await;
+        let page = id(&entry_at(&app, "ada", None, "page", "Trang", "dia-chi-cu").await);
+        let restriction = restrict(&app, "ada", &post).await;
+        let uri = format!("/entries/{page}/publish");
+        let (status, problem) = call(&app, "POST", &uri, "ada", None).await;
+        assert_eq!(
+            (status, &problem["code"]),
+            (StatusCode::CONFLICT, &json!("content.entry_restricted")),
+            "{problem}"
+        );
+        assert_eq!(resolve(&app, "/dia-chi-cu").await.0.as_u16(), 451);
+        lift(&app, "ada", &restriction).await;
+        publish(&app, "ada", &page).await;
+        assert_eq!(resolve(&app, "/dia-chi-cu").await.0, StatusCode::OK);
     })
     .await
     .unwrap();

@@ -42,11 +42,11 @@ pub(crate) struct AuthorVersion {
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateAuthorInput {
-    /// Display name, 1 to 200 characters.
+    /// Display name, 1 to 200 characters, no line breaks or invisible characters.
     name: String,
     /// Lower-case letters a-z and digits joined by `-`. Omitted: made from the name without accents.
     slug: Option<String>,
-    /// Short biography, at most 2000 characters.
+    /// Short biography, at most 2000 characters, no invisible characters.
     bio: Option<String>,
     /// Id of the photo in the `files` module.
     photo_file_id: Option<Uuid>,

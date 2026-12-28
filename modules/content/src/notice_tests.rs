@@ -72,7 +72,8 @@ async fn bai_cho_duyet_gop_mot_tin_moi_gio() {
     TestDatabase::run(async |test| {
         let notifier = Arc::new(FakeNotifier::new());
         let (app, tree) = app(test, &notifier).await;
-        assert_eq!(notifier.kinds(), ["content.reviews_waiting", "content.schedules_failed"]);
+        let kinds = ["content.reviews_waiting", "content.schedules_failed", "content.links_lost"];
+        assert_eq!(notifier.kinds(), kinds);
         let reviews =
             |sent: &[Notification]| units(sent, "content.reviews_waiting", "/content/reviews");
         for n in 0..3 {

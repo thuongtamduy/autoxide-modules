@@ -1,4 +1,5 @@
-//! Báo người có việc phải làm, qua module `notifications` của core ("nếu có"): bài chờ duyệt, lịch đăng / gỡ không chạy được.
+//! Báo người có việc phải làm, qua module `notifications` của core ("nếu có"): bài chờ duyệt, lịch đăng / gỡ không chạy được, bài mất
+//! chuyên mục vì dời nút (`moved_units.rs`).
 //!
 //! - **Gộp theo khoảng, không cần bảng:** việc đầu tiên trong một khoảng ([`REVIEWS`], [`FAILURES`]) xếp một job chạy lúc hết khoảng, cùng
 //!   transaction với việc đó; khoá duy nhất của job là khoảng nên việc sau trong khoảng không xếp thêm. Khoá còn giữ sau khi job xong
@@ -37,7 +38,7 @@ use crate::scope;
 /// Bài chờ duyệt: tối đa một tin mỗi giờ.
 const REVIEWS: Duration = Duration::from_hours(1);
 /// Lịch hỏng: báo sớm hơn, vì bài đáng ra đang trên website. Đủ để gộp các bài hẹn cùng giờ.
-const FAILURES: Duration = Duration::from_mins(10);
+pub(crate) const FAILURES: Duration = Duration::from_mins(10);
 /// Chờ thêm sau khi hết khoảng: việc ghi giờ trước khi commit.
 const GRACE: Duration = Duration::from_mins(1);
 
@@ -73,22 +74,36 @@ pub(crate) const SCHEDULES_FAILED: NotificationKind = NotificationKind::new(
 )
 .server_only();
 
+pub(crate) const LINKS_LOST: NotificationKind = NotificationKind::new(
+    Category::Transactional,
+    CHANNELS,
+    NotificationTemplate::new(
+        "content.links_lost",
+        "Posts no longer show some of their categories or authors",
+        "A unit was moved in the organization tree. Posts or pages there use categories, tags or authors of a unit that is \
+         no longer above theirs, so the website of their unit does not show them. Open the list, then choose other \
+         categories and authors. If the unit is moved back, they show again.",
+        "Posts no longer show some of their categories or authors",
+    ),
+)
+.server_only();
+
 /// Khoảng gộp `[from, to)` chứa một thời điểm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-struct Span {
+pub(crate) struct Span {
     from: Timestamp,
     to: Timestamp,
 }
 
 impl Span {
-    fn around(at: Timestamp, length: Duration) -> Span {
+    pub(crate) fn around(at: Timestamp, length: Duration) -> Span {
         let seconds = at.as_unix_seconds();
         let every = length.as_secs().max(1);
         let from = Timestamp::from_unix_seconds(seconds - seconds.rem_euclid(every)).unwrap_or(at);
         Span { from, to: from + length }
     }
 
-    fn options(self, what: &str) -> EnqueueOptions {
+    pub(crate) fn options(self, what: &str) -> EnqueueOptions {
         let key = format!("{what}:{}", self.from.as_unix_seconds());
         EnqueueOptions::default().run_at(self.to + GRACE).unique_key(key)
     }
@@ -158,17 +173,19 @@ fn queue() -> JobQueue {
     JobQueue::new("content")
 }
 
-/// Khai hai loại thông báo và hai job. Không có `notifications` thì job vẫn chạy và không làm gì.
+/// Khai các loại thông báo và job của chúng. Không có `notifications` thì job vẫn chạy và không làm gì.
 pub(crate) fn start(context: &mut StartContext<'_>) -> Result<(), Error> {
     let notifier = context.optional::<dyn Notifier>()?;
     if let Some(notifier) = &notifier {
         notifier.declare(REVIEWS_WAITING)?;
         notifier.declare(SCHEDULES_FAILED)?;
+        notifier.declare(LINKS_LOST)?;
     }
     // Chạy cả khi gói của khách chỉ đọc: bài vẫn đang chờ, lịch vẫn hỏng.
     let publishers = Arc::new(ToPublishers(notifier.clone()));
     let publishers = JobRegistration::new(TellPublishers::KIND, publishers);
     context.job(publishers.allowed_while_read_only())?;
+    crate::moved_units::start(context, notifier.clone())?;
     let scheduler = JobRegistration::new(TellScheduler::KIND, Arc::new(ToScheduler(notifier)));
     context.job(scheduler.allowed_while_read_only())
 }
@@ -193,26 +210,39 @@ impl JobHandler for ToPublishers {
             What::Reviews => (REVIEWS_WAITING, REVIEWS_PAGE),
             What::Failures => (SCHEDULES_FAILED, FAILURES_PAGE),
         };
-        let units =
-            modules_common::scope::standing(&tenant.db().read_latest(), tenant, units).await?;
-        let mut parts = Parts::new(&units, MAX_UNITS);
-        while let Some(part) = parts.next_part() {
-            let people =
-                part.items.iter().fold(HolderUnits::new(CONTENT_PUBLISH.name()), |all, unit| {
-                    all.unit(UnitShare::new(*unit))
-                });
-            let key = format!("{}:{}", job.id, part.name);
-            let people = Recipient::HoldersAcross(people);
-            let sent = send(notifier.as_ref(), tenant, key, kind, people, page).await?;
-            if sent == Sent::TooMany && !parts.halve(&part) {
-                tracing::warn!(
-                    kind = kind.key(),
-                    "too many people at one unit: a content notice was not sent"
-                );
-            }
-        }
-        Ok(())
+        tell(notifier.as_ref(), tenant, job.id, &units, kind, page).await
     }
+}
+
+/// Báo người giữ `content.publish` với tới một trong các nút `units`: mỗi người một tin dù bao nhiêu nút. `job`: job đang gửi, làm khoá chống
+/// gửi hai lần.
+pub(crate) async fn tell(
+    notifier: &dyn Notifier,
+    tenant: &TenantContext,
+    job: Uuid,
+    units: &[Uuid],
+    kind: NotificationKind,
+    page: &str,
+) -> Result<(), Error> {
+    let latest = tenant.db().read_latest();
+    let units = modules_common::scope::standing(&latest, tenant, units.iter().copied()).await?;
+    let mut parts = Parts::new(&units, MAX_UNITS);
+    while let Some(part) = parts.next_part() {
+        let people =
+            part.items.iter().fold(HolderUnits::new(CONTENT_PUBLISH.name()), |all, unit| {
+                all.unit(UnitShare::new(*unit))
+            });
+        let key = format!("{job}:{}", part.name);
+        let people = Recipient::HoldersAcross(people);
+        let sent = send(notifier, tenant, key, kind, people, page).await?;
+        if sent == Sent::TooMany && !parts.halve(&part) {
+            tracing::warn!(
+                kind = kind.key(),
+                "too many people at one unit: a content notice was not sent"
+            );
+        }
+    }
+    Ok(())
 }
 
 struct ToScheduler(Option<Arc<dyn Notifier>>);

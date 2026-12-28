@@ -7,6 +7,7 @@ use crate::body::{self, CheckedBody};
 use crate::config;
 use crate::service::{EXCERPT_MAX_LENGTH, EntryChanges, NewEntry, TITLE_MAX_LENGTH};
 use crate::slug;
+use crate::text_check::reject_invisible;
 
 /// Dữ liệu mục mới đã kiểm.
 pub(crate) struct CheckedNew {
@@ -101,6 +102,7 @@ fn check_title(title: &str, problems: &mut Vec<FieldError>) -> String {
             .with_param("title_max_length", TITLE_MAX_LENGTH),
         );
     }
+    reject_invisible("title", title, false, problems);
     title.to_owned()
 }
 
@@ -126,5 +128,6 @@ fn check_excerpt(excerpt: &str, problems: &mut Vec<FieldError>) -> String {
                 .with_param("excerpt_max_length", EXCERPT_MAX_LENGTH),
         );
     }
+    reject_invisible("excerpt", excerpt, true, problems);
     excerpt.to_owned()
 }

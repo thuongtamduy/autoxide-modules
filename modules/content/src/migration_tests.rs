@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 
 use autoxide_kernel::config::DatabaseBackend;
+use autoxide_kernel::privacy::{Subject, SubjectData as _};
 use autoxide_testkit::http::StatusCode;
 use autoxide_testkit::{SchemaSnapshot, TableSnapshot, TestApp, TestDatabase};
 use serde_json::{Value, json};
@@ -253,6 +254,10 @@ async fn fill(app: &TestApp) {
     let first = id(&made(app, "/authors", WHO, author).await);
     let second = id(&made(app, "/authors", WHO, json!({"name": "Người khác"})).await);
     put(app, &format!("/entries/{post}/authors"), json!({"author_ids": [second, first]})).await;
+    // Một hồ sơ xoá theo yêu cầu: chỉ còn trong sổ.
+    let gone = id(&made(app, "/authors", WHO, json!({"name": "Đòi xoá"})).await);
+    let gone = Subject::Contact(gone.parse().unwrap());
+    crate::people::People::offline().erase(&app.default_tenant(), &gone).await.unwrap();
     let seo = json!({"meta_title": "Tiêu đề tìm kiếm", "noindex": true});
     put(app, &format!("/entries/{post}/seo"), seo).await;
     let hidden = entry("post", "vi-pham", json!({})).await;

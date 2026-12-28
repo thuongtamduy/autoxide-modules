@@ -43,6 +43,10 @@ async fn xuat_du_thu_mot_tai_khoan_da_lam() {
             let when = json!({"action": "publish", "run_at": at(60)});
             made(&app, &format!("/entries/{post}/schedules"), who, when).await;
         }
+        // `ada` lưu một phiên bản của bài người khác: chỉ là việc của `ada`, tiêu đề bài đó thì không.
+        let other = json!({"kind": "post", "locale": "vi", "title": "Bài chung"});
+        let other = id(&made(&app, "/entries", "eve", other).await);
+        made(&app, &format!("/entries/{other}/revisions"), "ada", json!({})).await;
         let user = Uuid::from_u128(ADA);
         made(&app, "/authors", "eve", json!({"name": "Ada", "user_id": user})).await;
         let people = crate::people::People::offline();
@@ -58,7 +62,10 @@ async fn xuat_du_thu_mot_tai_khoan_da_lam() {
             assert_eq!(export[part][0][field], value, "{export}");
         }
         assert_eq!(export["review_requests"][0]["entry_id"], export["entries"][0]["id"]);
+        let saved = export["revisions"].as_array().unwrap();
+        assert!(saved.iter().any(|row| row["entry_id"] == json!(other)), "{export}");
         assert!(!export.to_string().contains("eve"), "{export}");
+        assert!(!export.to_string().contains("Bài chung"), "{export}");
     })
     .await
     .unwrap();

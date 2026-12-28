@@ -12,6 +12,8 @@ use autoxide_kernel::error::FieldError;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use crate::redirects_check::is_invisible;
+
 /// Kích thước tối đa của thân bài (byte JSON gọn). Request HTTP của core tối đa 1 MiB, nên còn chỗ cho các trường khác.
 pub(crate) const MAX_BYTES: usize = 512 * 1024;
 /// Độ sâu lồng tối đa của cây node (`doc` không tính). Cũng giữ đệ quy của bộ kiểm trong giới hạn.
@@ -613,13 +615,17 @@ fn link_schemes() -> String {
 
 /// Ký tự không bao giờ có trong địa chỉ được nhận: khoảng trắng (mọi loại Unicode) và ký tự điều khiển (trình duyệt bỏ
 /// tab / xuống dòng giữa chừng, nên `java\tscript:` thành `javascript:`), `\` (trình duyệt coi như `/`: `/\evil.com`
-/// là `//evil.com`), và `<>"'` cùng dấu huyền (phòng khi website dựng HTML bằng nối chuỗi).
+/// là `//evil.com`), và `<>"'` cùng dấu huyền (phòng khi website dựng HTML bằng nối chuỗi). Ký tự vô hình hay đảo chiều (U+202E) làm địa chỉ
+/// người đọc thấy khác địa chỉ sẽ mở.
 fn forbidden_in_url(c: char) -> bool {
-    c.is_whitespace() || c.is_control() || matches!(c, '\\' | '<' | '>' | '"' | '\'' | '`')
+    c.is_whitespace()
+        || c.is_control()
+        || is_invisible(c)
+        || matches!(c, '\\' | '<' | '>' | '"' | '\'' | '`')
 }
 
 /// Link an toàn: đường dẫn trong site (`/…`, không `//`), neo (`#…`), hay địa chỉ có scheme trong [`LINK_SCHEMES`]
-/// (`http` / `https` phải có host). Đường dẫn tương đối không có `/` (`trang.html`, `evil.com`) bị từ chối: không biết
+/// (`http` / `https` phải có host, không có `người dùng@` trước host: `https://bank.example@evil.example` mở `evil.example`). Đường dẫn tương đối không có `/` (`trang.html`, `evil.com`) bị từ chối: không biết
 /// trình duyệt sẽ hiểu là gì.
 pub(crate) fn safe_link(href: &str) -> bool {
     if href.is_empty() || href.len() > MAX_URL_LENGTH || href.chars().any(forbidden_in_url) {
@@ -644,7 +650,7 @@ pub(crate) fn safe_link(href: &str) -> bool {
         "http" | "https" => rest
             .strip_prefix("//")
             .and_then(|after| after.split(['/', '?', '#']).next())
-            .is_some_and(|authority| !authority.is_empty()),
+            .is_some_and(|authority| !authority.is_empty() && !authority.contains('@')),
         _ => !rest.is_empty(),
     }
 }

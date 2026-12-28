@@ -8,6 +8,7 @@ use crate::ai_label::AiLabel;
 use crate::config::is_locale;
 use crate::slug;
 use crate::terms_model::{DESCRIPTION_MAX_LENGTH, NAME_MAX_LENGTH, TEXTS_MAX, TermText, TextInput};
+use crate::text_check::reject_invisible;
 
 /// Bản dịch đã kiểm.
 #[derive(Clone)]
@@ -136,6 +137,7 @@ fn check_name(name: &str, problems: &mut Vec<FieldError>) -> String {
             .with_param("name_max_length", NAME_MAX_LENGTH),
         );
     }
+    reject_invisible("translations.name", name, false, problems);
     name.to_owned()
 }
 
@@ -165,6 +167,7 @@ fn check_description(description: &str, problems: &mut Vec<FieldError>) -> Strin
             .with_param("description_max_length", DESCRIPTION_MAX_LENGTH),
         );
     }
+    reject_invisible("translations.description", description, true, problems);
     description.to_owned()
 }
 
