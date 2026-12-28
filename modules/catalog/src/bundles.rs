@@ -22,6 +22,7 @@ mod tools;
 
 use std::collections::{BTreeSet, HashMap};
 
+use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{
     AcceptedBy, Cond, Executor, Queries, RecordInfo, Sub, Tenant, TenantRead, TenantTx,
 };
@@ -94,14 +95,18 @@ pub(crate) struct Part {
 }
 
 /// Biến thể `ids` lúc này. Ba truy vấn; biến thể trong thùng rác thì không có. Món đang bị ẩn vì lý do pháp lý ở mọi website thì không bán được.
-async fn parts<D: Queries + Sync>(db: &D, ids: BTreeSet<Uuid>) -> Result<HashMap<Uuid, Part>, Error>
+async fn parts<D: Queries + Sync>(
+    db: &D,
+    tenant: TenantId,
+    ids: BTreeSet<Uuid>,
+) -> Result<HashMap<Uuid, Part>, Error>
 where
     Tenant: AcceptedBy<D::Access>,
 {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let hidden = Hidden::at(db, None).await?;
+    let hidden = Hidden::at(db, tenant, None).await?;
     let find = db.find::<Variant>().filter(Variant::ID.is_in(ids));
     let columns = (Variant::ID, Variant::PRODUCT_ID, Variant::SKU, Variant::ACTIVE);
     let rows = find.select(columns).all().await?;
@@ -160,9 +165,9 @@ where
     let find = db.find::<BundleItem>().filter(BundleItem::PRODUCT_ID.eq(product.id));
     let find = find.order_asc(BundleItem::VARIANT_ID).order_asc(BundleItem::SORT_ORDER);
     let rows = find.all().await?;
-    let mut parts = parts(db, rows.iter().map(|row| row.component_id).collect()).await?;
-    let org = product.org_id;
     let tenant = TenantId::from_uuid(product.tenant_id.as_uuid());
+    let mut parts = parts(db, tenant, rows.iter().map(|row| row.component_id).collect()).await?;
+    let org = product.org_id;
     let away = out_of_reach(db, tenant, parts.values().map(|part| (org, part.org_id))).await?;
     // Nằm ngoài tầm với thì như đã mất.
     parts.retain(|_, part| !away.contains(&(org, part.org_id)));
@@ -191,7 +196,8 @@ where
         let find = db.find::<BundleItem>();
         let find = find.filter(BundleItem::VARIANT_ID.is_in(chunk.iter().copied()));
         let rows = find.select((BundleItem::VARIANT_ID, BundleItem::COMPONENT_ID)).all().await?;
-        let parts = parts(db, rows.iter().map(|(_, component)| *component).collect()).await?;
+        let parts =
+            parts(db, tenant, rows.iter().map(|(_, component)| *component).collect()).await?;
         let closed = hidden.among(db, parts.values().map(|part| part.product_id)).await?;
         let pair = |variant: &Uuid, component: &Uuid| {
             Some((*variants.get(variant)?, parts.get(component)?.org_id))
@@ -208,6 +214,33 @@ where
         broken.extend(lost.map(|(variant, _)| variant));
     }
     Ok(broken)
+}
+
+/// Các biến thể combo trong `variants` (biến thể, nút của combo) có món ở ngoài tầm với của combo ([`out_of_reach`]).
+pub(crate) async fn with_part_away<D: Queries + Executor + Sync>(
+    db: &D,
+    tenant: TenantId,
+    variants: &HashMap<Uuid, Uuid>,
+) -> Result<BTreeSet<Uuid>, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
+    let mut found = BTreeSet::new();
+    let ids: Vec<Uuid> = variants.keys().copied().collect();
+    for chunk in ids.chunks(VARIANTS_PER_QUERY) {
+        let find = db.find::<BundleItem>();
+        let find = find.filter(BundleItem::VARIANT_ID.is_in(chunk.iter().copied()));
+        let rows = find.select((BundleItem::VARIANT_ID, BundleItem::COMPONENT_ID)).all().await?;
+        let parts =
+            parts(db, tenant, rows.iter().map(|(_, component)| *component).collect()).await?;
+        let pairs = rows.into_iter().filter_map(|(variant, component)| {
+            Some((variant, (*variants.get(&variant)?, parts.get(&component)?.org_id)))
+        });
+        let pairs: Vec<(Uuid, (Uuid, Uuid))> = pairs.collect();
+        let away = out_of_reach(db, tenant, pairs.iter().map(|(_, pair)| *pair)).await?;
+        found.extend(pairs.into_iter().filter(|(_, pair)| away.contains(pair)).map(|(id, _)| id));
+    }
+    Ok(found)
 }
 
 /// Các biến thể combo trong `variants` có món thuộc `hidden`. Không truy vấn khi không gì bị ẩn.
@@ -229,22 +262,29 @@ where
 }
 
 /// Biến thể có một thành phần không bán được, trong SQL: cùng luật với [`broken`]. `hidden`: thứ bị ẩn ở website đó. `units`: các nút website
-/// thấy, món ngoài đó là không bán được; `None` (website cả khách) thì không xét nút, và chỉ sau khi dời nhánh mới có thể sót một combo mà `VariantInfo::sellable` từ chối. Biến thể không phải combo thì không có dòng nào nên
+/// thấy, món ngoài đó là không bán được; `None` (website cả khách) thì không xét nút: sau khi dời
+/// nhánh, combo có món ngoài tầm với không có dòng giá ([`with_part_away`]). Biến thể không phải combo thì không có dòng nào nên
 /// không bao giờ khớp.
-pub(crate) fn has_broken_part(
-    read: &TenantRead<'_>,
+pub(crate) fn has_broken_part<D: Queries>(
+    read: &D,
     units: Option<&[Uuid]>,
     hidden: &Hidden,
-) -> Cond<Variant> {
+) -> Cond<Variant>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     Variant::ID.exists_in(broken_parts(read, units, hidden), BundleItem::VARIANT_ID)
 }
 
 /// Các dòng thành phần không bán được: của [`has_broken_part`], cho bảng khác có ID biến thể.
-pub(crate) fn broken_parts(
-    read: &TenantRead<'_>,
+pub(crate) fn broken_parts<D: Queries>(
+    read: &D,
     units: Option<&[Uuid]>,
     hidden: &Hidden,
-) -> Sub<BundleItem, Uuid> {
+) -> Sub<BundleItem, Uuid>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     let mut selling = read
         .sub(Product::ID)
         .filter(Product::STATUS.eq(Status::Active.as_str().to_owned()))
@@ -300,6 +340,7 @@ pub(crate) async fn ensure_kind(
 pub(crate) async fn change(
     transaction: &TenantTx,
     tenant: &TenantContext,
+    principal: &Principal,
     full: &mut ProductFull,
     variant_id: Uuid,
     given: &[ComponentInput],
@@ -319,12 +360,13 @@ pub(crate) async fn change(
     if same.eq(given.iter().map(|one| (one.variant_id, one.quantity))) {
         return Ok(None);
     }
-    let parts = lock_parts(transaction, tenant, full.product.org_id, given).await?;
+    let kept: BTreeSet<Uuid> = before.iter().map(|one| one.row.component_id).collect();
+    let org = full.product.org_id;
+    let parts = lock_parts(transaction, tenant, principal, org, given, &kept).await?;
     // Combo từng mở bán có trang công khai, kể cả khi đang ngừng bán: món chưa từng bán mà vào đó là lộ hàng nháp.
-    let kept = |id: Uuid| before.iter().any(|one| one.row.component_id == id);
     let draft = |id: Uuid| parts.get(&id).is_some_and(|part| !part.published);
     let exposed = full.product.first_active_at.is_some();
-    if exposed && given.iter().any(|one| draft(one.variant_id) && !kept(one.variant_id)) {
+    if exposed && given.iter().any(|one| draft(one.variant_id) && !kept.contains(&one.variant_id)) {
         return Err(Error::validation(vec![FieldError::new(
             "components.variant_id",
             "never_on_sale",
@@ -388,13 +430,16 @@ fn check(given: &[ComponentInput]) -> Result<(), Error> {
     fail_if(problems)
 }
 
-/// Các biến thể `given` dùng được trong combo ở nút `org`: của nút đó hay nút trên (của nhánh khác báo như không có), và không phải combo.
+/// Các biến thể `given` dùng được trong combo ở nút `org`: của nút đó hay nút trên, và không phải combo. Của nhánh khác, hay hàng nháp của nút trên
+/// mà người gọi không đọc được, thì báo y như không có; món đã nằm sẵn trong combo (`kept`) thì không xét lại điều sau, để còn sửa được combo.
 /// Giữ khoá chia sẻ trên sản phẩm của chúng, để không cái nào thành combo giữa chừng.
 async fn lock_parts(
     transaction: &TenantTx,
     tenant: &TenantContext,
+    principal: &Principal,
     org: Uuid,
     given: &[ComponentInput],
+    kept: &BTreeSet<Uuid>,
 ) -> Result<HashMap<Uuid, Part>, Error> {
     if given.is_empty() {
         return Ok(HashMap::new());
@@ -412,12 +457,19 @@ async fn lock_parts(
         .for_share()
         .all()
         .await?;
+    let sold = |product: &Product| product.first_active_at.is_some();
+    let rows = locked.iter().map(|product| (product.org_id, sold(product)));
+    let unread = scope::unread_drafts(transaction, principal, org, rows).await?;
     // Đọc biến thể lại SAU khi khoá: nó có thể vừa bị xoá trong lúc chờ.
-    let parts = parts(transaction, given.iter().map(|one| one.variant_id).collect()).await?;
+    let parts =
+        parts(transaction, tenant.id(), given.iter().map(|one| one.variant_id).collect()).await?;
     let mut problems = Vec::new();
     let of = |one: &ComponentInput| {
         let part = parts.get(&one.variant_id)?;
-        locked.iter().find(|product| product.id == part.product_id)
+        let seen = |product: &Product| {
+            sold(product) || !unread.contains(&product.org_id) || kept.contains(&one.variant_id)
+        };
+        locked.iter().find(|product| product.id == part.product_id && seen(product))
     };
     if given.iter().any(|one| of(one).is_none()) {
         problems.push(FieldError::new(

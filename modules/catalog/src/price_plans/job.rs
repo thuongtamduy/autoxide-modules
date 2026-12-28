@@ -5,6 +5,7 @@
 //! job cùng lúc thì lần sau không còn gì để ghi (`Ledger::settle` đọc sau khi khoá sản phẩm). Mỗi mốc giờ xếp hai job: đúng giờ, và dự
 //! phòng.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use autoxide_kernel::db::Executor;
@@ -48,6 +49,15 @@ pub(super) async fn enqueue<C: Executor>(
     Ok(())
 }
 
+/// Ghi bù mọi giá đã tới giờ, rồi xếp tiếp các lần sau: cho khách có giá hẹn giờ mà không còn job nào chờ.
+pub(crate) async fn resume<C: Executor>(
+    jobs: &JobQueue,
+    transaction: &C,
+    tenant: &TenantContext,
+) -> Result<(), Error> {
+    enqueue(jobs, transaction, tenant, [Timestamp::now()]).await
+}
+
 pub(super) fn registration(service: Arc<PriceService>) -> JobRegistration {
     JobRegistration::new(BookPrices::KIND, Arc::new(Handler(service)))
 }
@@ -62,8 +72,9 @@ impl JobHandler for Handler {
             .as_ref()
             .ok_or_else(|| Error::internal("the job that books prices belongs to one tenant"))?;
         let mut booked = 0;
+        let mut failed = BTreeMap::new();
         for _ in 0..ROUNDS {
-            let products = self.0.settle_due(tenant, BATCH).await?;
+            let products = self.0.settle_due(tenant, BATCH, &mut failed).await?;
             if products == 0 {
                 break;
             }
@@ -72,14 +83,15 @@ impl JobHandler for Handler {
         if booked > 0 {
             tracing::info!(products = booked, "price changes booked");
         }
-        if let Some(next) = self.0.next_due(tenant).await? {
+        if let Some(next) = self.0.next_due(tenant, &failed).await? {
             let transaction = tenant.db().begin_write().await?;
             // Còn sót việc đã tới giờ: chạy tiếp ngay, với khoá khác khoá của job đang chạy.
             let next = next.max(Timestamp::now());
             enqueue(&self.0.jobs, &transaction, tenant, [next]).await?;
             transaction.commit().await?;
         }
-        Ok(())
+        // Việc của mọi sản phẩm khác đã xong; báo lỗi để core chạy lại cho sản phẩm hỏng, và để người vận hành thấy.
+        failed.into_values().next().map_or(Ok(()), Err)
     }
 }
 
@@ -90,7 +102,7 @@ pub(super) struct Requeue(pub Arc<PriceService>);
 impl EventHandler for Requeue {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         let transaction = event.tenant.db().begin_write().await?;
-        enqueue(&self.0.jobs, &transaction, &event.tenant, [Timestamp::now()]).await?;
+        resume(&self.0.jobs, &transaction, &event.tenant).await?;
         transaction.commit().await
     }
 }

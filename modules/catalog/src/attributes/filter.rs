@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
-use autoxide_kernel::db::{Col, Cond, Queries as _, Record, TenantRead};
+use autoxide_kernel::db::{AcceptedBy, Col, Cond, Queries, Record, Tenant, TenantRead};
 use autoxide_kernel::error::{Error, FieldError};
 use uuid::Uuid;
 
@@ -304,19 +304,25 @@ fn test(kind: Kind, values: &[String]) -> Result<Test, Error> {
 }
 
 /// Biến thể đạt mọi điều kiện.
-pub(crate) fn matching<'a>(
-    read: &TenantRead<'_>,
+pub(crate) fn matching<'a, D: Queries>(
+    read: &D,
     picked: impl IntoIterator<Item = &'a Picked>,
-) -> Cond<Variant> {
+) -> Cond<Variant>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     carried(read, picked, Variant::ID)
 }
 
 /// Như [`matching`], cho bảng `R` có cột `variant` là ID biến thể.
-pub(crate) fn carried<'a, R: Record>(
-    read: &TenantRead<'_>,
+pub(crate) fn carried<'a, D: Queries, R: Record>(
+    read: &D,
     picked: impl IntoIterator<Item = &'a Picked>,
     variant: Col<R, Uuid>,
-) -> Cond<R> {
+) -> Cond<R>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     picked.into_iter().fold(Cond::all(), |all, one| {
         let rows = read.sub(Facet::VARIANT_ID).filter(rows_of(&[&one.offered]));
         let rows = match &one.test {

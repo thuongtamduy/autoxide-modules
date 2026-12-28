@@ -88,6 +88,7 @@ use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, Keep, PersonalData, RetentionPolicy, USER_DELETED};
 use autoxide_kernel::tenancy::{CrossTenant, TenantSettings};
 use autoxide_kernel::unstable::content::{ContentChecker, ContentSource};
+use autoxide_kernel::unstable::tenancy::RelocationCheck;
 
 use crate::advice::AdviceService;
 use crate::brands::BrandService;
@@ -141,6 +142,7 @@ impl Module for CatalogModule {
             .depends_on(["auth", "content"])
             .migrations(migration::all)
             .relocation(relocation::relocation())
+            .after_missed_events(relocation::CATCH_UP)
             // `menus` dùng "nếu có" (`optional`): kernel khởi động module này trước nó, dù khai theo thứ tự nào.
             .provides::<dyn api::Catalog>()
             // "Nếu có": báo hàng bị ngừng bán. Khai ở đây thì kernel khởi động `notifications` trước module này.
@@ -287,14 +289,17 @@ impl Module for CatalogModule {
         // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, danh mục mồ côi nằm khuất mãi.
         let moved = Subscription::new(relocation::FINISHED, Arc::new(relocation::FixAfter));
         context.subscribe(moved.allowed_while_read_only())?;
+        context.job(relocation::catch_up(core.refresher.clone()))?;
+        context.contribute::<dyn RelocationCheck>(Arc::new(relocation::TwinsElsewhere))?;
         let reader = Arc::new(reader::Reader::new(core.shops, core.images, public));
         context.tools(vec![variants_lookup::tool(&reader)])?;
         context.routes(variants_lookup::routes(reader.clone()))?;
         context.provide::<dyn api::Catalog>(reader)
     }
 
-    // Module bị tắt vẫn phải bỏ dấu người dùng đã xoá tài khoản, và vẫn xuất được dữ liệu về họ.
+    // Module bị tắt vẫn phải bỏ dấu người dùng đã xoá tài khoản, và vẫn xuất được dữ liệu về họ. Dữ liệu của nó vẫn được tách, gộp.
     fn dormant(&self, context: &mut DormantContext<'_>) -> Result<(), Error> {
+        context.relocation_check(Arc::new(relocation::TwinsElsewhere));
         context.personal_data(Arc::new(people::People))?;
         context.on_user_deleted(Arc::new(people::People))
     }

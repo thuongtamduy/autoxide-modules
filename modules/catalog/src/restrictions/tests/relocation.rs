@@ -219,3 +219,67 @@ async fn gop_ve_khong_mat_lenh_cua_nhanh() {
     .await
     .unwrap();
 }
+
+/// Người đứng tên giấy tờ ở nút trên mà chứng cứ của cả khách cũ lẫn nhánh đã tách cùng trỏ tới: xoá chứng cứ ở khách cũ không được làm chứng cứ
+/// của nhánh mất tên, kể cả sau khi nhánh gộp về.
+#[tokio::test]
+async fn xoa_chung_cu_khong_mat_ten_ma_nhanh_da_tach_con_can() {
+    TestDatabase::run(async |test| {
+        use crate::restrictions::entity::RestrictionContent;
+        use crate::tests::moves::{acme, at, settle};
+        use crate::versions::entity::DocumentHolder;
+        use autoxide_kernel::db::TenantKey;
+        let (app, tree) = acme(test).await;
+        let holder = Uuid::now_v7();
+        let paper = json!({"document_id": holder, "kind": "k", "number": "1", "issuer": "i", "holder_id": holder,
+            "issued_on": null, "expires_on": null});
+        let evidence = json!({"label": {"names": {"vi": "x"}, "lines": [], "statements": [], "min_age": null,
+            "max_per_order": null, "exemption": null, "documents": [paper]}, "product": null, "category": null});
+        let mut orders = Vec::new();
+        for (name, org) in [("Goc", tree.root), ("Nhanh", tree.a)] {
+            let made = on_sale(&app, "ada", at(simple(name, name), org)).await;
+            let order = restrict(&app, &format!("/products/{}", id(&made)), complaint()).await;
+            lift(&app, &order).await;
+            orders.push(id(&order["restriction"]));
+        }
+        let tenant = app.tenant("acme").await.unwrap();
+        let write = tenant.db().begin_write().await.unwrap();
+        let row = DocumentHolder {
+            id: holder,
+            tenant_id: TenantKey::new(tenant.id()),
+            org_id: tree.root.as_uuid(),
+            document_id: holder,
+            name: "Người Một".to_owned(),
+            erased_at: None,
+            erase_reason: None,
+        };
+        write.insert(row).exec().await.unwrap();
+        for order in &orders {
+            let order: Uuid = order.parse().unwrap();
+            let update = write.update::<RestrictionContent>();
+            let update = update.set(RestrictionContent::CONTENT, Some(evidence.to_string()));
+            update.filter(RestrictionContent::ID.eq(order)).exec().await.unwrap();
+        }
+        write.commit().await.unwrap();
+        settle(&app).await;
+        app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
+        settle(&app).await;
+        let uri = format!("/restrictions/{}/erase-evidence", orders[0]);
+        ok(&app, "POST", &uri, Some(json!({"erase_reason": "Yêu cầu số 7"}))).await;
+        settle(&app).await;
+        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
+        settle(&app).await;
+        let names = async || {
+            let read = tenant.db().read_latest();
+            let rows = read.find::<DocumentHolder>().all().await.unwrap();
+            rows.into_iter().map(|row| row.name).collect::<Vec<_>>()
+        };
+        assert_eq!(names().await, ["Người Một"]);
+        // Người đó đòi xoá thì xoá được ngay, ở một chỗ.
+        let uri = format!("/documents/{holder}/erase-holder");
+        ok(&app, "POST", &uri, Some(json!({"erase_reason": "Yêu cầu số 8"}))).await;
+        assert_eq!(names().await, [""]);
+    })
+    .await
+    .unwrap();
+}

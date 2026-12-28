@@ -192,6 +192,56 @@ async fn hang_luat_cam_trung_bay() {
     .unwrap();
 }
 
+/// Lựa chọn của thuộc tính mà chỉ hàng đang ẩn mang: website không hiện nó ở đâu, nên không phải nội dung công khai.
+#[tokio::test]
+async fn lua_chon_chi_cua_hang_dang_an() {
+    TestDatabase::run(async |test| {
+        let world =
+            World::before_tobacco_ban_with(test, |builder| builder.module(::moderation::module()))
+                .await;
+        let app = &world.app;
+        let choices = json!([{"code": "gang", "names": {"vi": "Gang"}}, {"code": "thep", "names": {"vi": "Thép"}},
+            {"code": "nhom", "names": {"vi": "Nhôm"}}]);
+        let body = json!({"kind": "choices", "code": "chat", "names": {"vi": "Chất liệu"}, "visible": true, "choices": choices});
+        let attribute = id(&ok(app, "POST", "/attributes", Some(body)).await);
+        let tobacco = world.grouped("Thuốc lá", &["label-08"]).await;
+        let banned = world.draft("Bao", &[&tobacco]).await;
+        let lacking = world.blocked(&banned).await;
+        let label = lacking
+            .iter()
+            .filter_map(|one| one.strip_prefix("attributes.")?.split([':', '|']).next());
+        world.fill(&banned, &label.collect::<Vec<_>>()).await;
+        let usual = world.grouped("Đồ bếp", &["label-other"]).await;
+        let ordered = world.draft("Nồi", &[&usual]).await;
+        let plain = world.draft("Chảo", &[&usual]).await;
+        for (made, choice) in [(&banned, "gang"), (&ordered, "thep"), (&plain, "nhom")] {
+            let uri = format!("/products/{}/attributes", id(made));
+            ok(app, "PATCH", &uri, Some(json!({"values": {"chat": [choice]}}))).await;
+            world.open(made).await;
+        }
+        let shown = async || {
+            let texts = load(app, "catalog.attribute", &attribute).await.texts.into_iter();
+            let mut texts: Vec<_> = texts.map(|text| (text.text, text.public)).collect();
+            texts.sort();
+            texts
+        };
+        let state = |gang: bool, thep: bool| {
+            let mut all =
+                pairs(&[("Chất liệu", true), ("Gang", gang), ("Nhôm", true), ("Thép", thep)]);
+            all.sort();
+            all
+        };
+        assert_eq!(shown().await, state(true, true));
+        let order = json!({"source": "self_found", "reason": "other", "basis": "x"});
+        restrict(app, &format!("/products/{}", id(&ordered)), order).await;
+        assert_eq!(shown().await, state(true, false), "có lệnh ẩn");
+        world.go(tobacco_banned());
+        assert_eq!(shown().await, state(false, false), "luật cấm trưng bày");
+    })
+    .await
+    .unwrap();
+}
+
 /// Chữ → công khai hay không, của trường `field`.
 async fn told(app: &TestApp, product: &str, field: &str) -> Vec<(String, bool)> {
     let texts = load(app, "catalog.product", product).await.texts.into_iter();

@@ -11,12 +11,14 @@
 
 use autoxide_kernel::db::{Cond, Queries as _, Record, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
+use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
 use crate::addresses::Page;
 use crate::categories::CategoryFull;
 use crate::collections::CollectionFull;
+use crate::config::Shops;
 use crate::entity::Brand;
 use crate::products::ProductFull;
 use crate::{restrictions, tree};
@@ -67,9 +69,13 @@ struct Owner {
     tenant_id: TenantKey,
 }
 
+/// Khách và cấu hình của nó, để biết thứ gì luật đang cấm trưng bày. `None`: loại trang mà điều đó không chạm tới.
+type Law<'a> = Option<(&'a TenantContext, &'a Shops)>;
+
 /// Sản phẩm vừa đổi từ `before` thành `after`. Sản phẩm chưa từng mở bán không có địa chỉ cũ nào.
 pub(crate) async fn product(
     transaction: &TenantTx,
+    (tenant, shops): (&TenantContext, &Shops),
     before: &ProductFull,
     after: &ProductFull,
 ) -> Result<(), Error> {
@@ -84,12 +90,13 @@ pub(crate) async fn product(
     if !after.shown {
         return Ok(());
     }
-    follow(transaction, &owner, before, after).await
+    follow(transaction, Some((tenant, shops)), &owner, before, after).await
 }
 
 /// Danh mục vừa tạo (`before` là `None`), sửa, chuyển hay xoá (`after` là `None`). Gọi khi các dòng của nó đã ghi xong.
 pub(crate) async fn category(
     transaction: &TenantTx,
+    (tenant, shops): (&TenantContext, &Shops),
     before: Option<&CategoryFull>,
     after: Option<&CategoryFull>,
 ) -> Result<(), Error> {
@@ -105,7 +112,7 @@ pub(crate) async fn category(
             full.category.visible && above_visible(transaction, full.category.parent_id).await?;
     }
     let [before, after] = states;
-    follow(transaction, &owner, before, after).await
+    follow(transaction, Some((tenant, shops)), &owner, before, after).await
 }
 
 /// Mọi danh mục từ `parent` lên gốc đều đang hiện.
@@ -133,7 +140,7 @@ pub(crate) async fn brand(
         }
         None => State::NONE,
     };
-    follow(transaction, &owner, state(before), state(after)).await
+    follow(transaction, None, &owner, state(before), state(after)).await
 }
 
 /// Bộ sưu tập vừa tạo, sửa hay xoá. Bộ ẩn hay chưa tới giờ hiện thì chưa có ai biết địa chỉ của nó.
@@ -151,11 +158,12 @@ pub(crate) async fn collection(
             shown: full.has_been_shown(),
         })
     };
-    follow(transaction, &owner, state(before), state(after)).await
+    follow(transaction, None, &owner, state(before), state(after)).await
 }
 
 async fn follow(
     transaction: &TenantTx,
+    law: Law<'_>,
     owner: &Owner,
     before: State,
     after: State,
@@ -171,9 +179,16 @@ async fn follow(
         // Danh mục đang ẩn cũng không được nhận slug ấy: cho danh mục trên nó hiện lại là nó hiện theo, mà không đi qua đây.
         let new = before.slug_in(&locale) != Some(slug.as_str());
         let could_show = after.shown || owner.kind == Page::Category;
-        if (new && could_show) || (after.shown && !before.shown) {
-            restrictions::ensure_address_free(transaction, owner.kind, owner.id, &locale, &slug)
-                .await?;
+        let taking = (new && could_show) || (after.shown && !before.shown);
+        if let Some(law) = law.filter(|_| taking) {
+            restrictions::ensure_address_free(
+                transaction,
+                law,
+                (owner.kind, owner.id),
+                &locale,
+                &slug,
+            )
+            .await?;
         }
         let mut taken = Cond::all()
             .with(Redirect::KIND.eq(owner.kind.as_str().to_owned()))

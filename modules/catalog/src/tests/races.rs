@@ -235,3 +235,62 @@ async fn ghi_ban_dau_cung_luc_sua_danh_muc() {
     .await
     .unwrap();
 }
+
+/// Xoá hàng, xoá và dời danh mục, đổi tên hãng: chen với lệnh đổi giá hàng loạt, sửa hàng, ghi bản đã đăng. Database báo kẹt khoá thì lệnh chạy lại, không
+/// trả 5xx cho người dùng.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn xoa_va_doi_danh_muc_chen_voi_lenh_khac() {
+    TestDatabase::run(async |test| {
+        let app = crate::tests::app(test).await;
+        let app = &app;
+        let mut failed = Vec::new();
+        for round in 0..15_usize {
+            let brand = ok(app, "POST", "/brands", Some(json!({"name": format!("Hãng {round}")}))).await;
+            let top = category(app, &format!("Trên {round}"), None).await;
+            let (one, two) = (
+                category(app, &format!("Một {round}"), Some(&top)).await,
+                category(app, &format!("Hai {round}"), Some(&top)).await,
+            );
+            let mut goods = Vec::new();
+            for n in 0..3 {
+                let mut body = simple(&format!("H{round}-{n}"), &format!("H{round}-{n}"));
+                body["category_ids"] = json!([one, two]);
+                body["brand_id"] = brand["id"].clone();
+                goods.push(crate::tests::on_sale(app, "ada", body).await);
+            }
+            let prices = |goods: Vec<&Value>| {
+                let items = goods.iter().map(|one| json!({"variant_id": one["variants"][0]["id"], "amount_minor": 1000 + round}));
+                Some(json!({"items": items.collect::<Vec<_>>()}))
+            };
+            let run = |method: &'static str, uri: String, body: Option<Value>| async move {
+                let (status, answer) = send(app, "ada", method, &uri, "*", body).await;
+                (method, uri, status.as_u16(), answer)
+            };
+            let at = |n: usize| format!("/products/{}", id(&goods[n]));
+            let done = tokio::join!(
+                run("DELETE", at(0), None),
+                run("DELETE", at(1), None),
+                run("POST", "/price-changes".into(), prices(goods.iter().collect())),
+                run("POST", "/price-changes".into(), prices(goods.iter().rev().collect())),
+                run("PATCH", format!("/brands/{}", id(&brand)), Some(json!({"name": format!("Hãng mới {round}")}))),
+                run("POST", format!("/categories/{one}/move"), Some(json!({"parent_id": two}))),
+                run("POST", format!("/categories/{two}/move"), Some(json!({"parent_id": one}))),
+                run("DELETE", format!("/categories/{two}"), None),
+                run("PATCH", at(2), Some(json!({"category_ids": [two, one]}))),
+                app.run_jobs(),
+            );
+            for (method, uri, status, answer) in
+                [done.0, done.1, done.2, done.3, done.4, done.5, done.6, done.7, done.8]
+            {
+                if status >= 500 {
+                    failed.push(format!("vòng {round} {method} {uri}: {status} {}", answer["code"]));
+                }
+            }
+        }
+        assert_eq!(failed, Vec::<String>::new());
+        while app.deliver_events().await.unwrap() + app.run_jobs().await.unwrap() > 0 {}
+        exact(&app.default_tenant(), "sau khi ghi chen nhau").await;
+    })
+    .await
+    .unwrap();
+}

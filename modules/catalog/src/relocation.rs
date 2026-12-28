@@ -1,12 +1,19 @@
 //! Tách một nhánh thành khách riêng, gộp hai khách: từng bảng, từng loại job đi theo thế nào. Bảng, loại job mới thì khai vào đây: bảng
 //! không khai chặn mọi lượt tách / gộp, job không khai ở lại khách cũ. Ảnh, file giấy tờ đi theo bản ghi giữ nó, không khai ở đây.
+//!
+//! Core chép dòng; phần còn lại module làm SAU, khi nghe [`FINISHED`] ([`FixAfter`], và bên nghe của `price_plans`, `search`, `versions`). Event tới lúc gói
+//! của khách chưa có module này thì không giao lại: [`CatchUp`] làm lại đủ các việc đó khi module chạy trở lại, nên việc mới nào chờ event này thì
+//! cũng phải thêm vào nó.
+
+mod merging;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
-use autoxide_kernel::job::{Job as _, JobQueue};
+use autoxide_kernel::job::{Job as _, JobContext, JobHandler, JobQueue, JobRegistration};
 use autoxide_kernel::tenancy::{OrgId, OrgTree, Relocation, TenantContext};
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
@@ -15,16 +22,18 @@ use crate::closing::{self, SettleCategory, SettleGoods, SettleProduct};
 use crate::digital::files::DropDigitalFiles;
 use crate::documents::files::ReleaseDocumentFiles;
 use crate::entity::Category;
-use crate::price_plans::job::BookPrices;
+use crate::price_plans::job::{self as book, BookPrices};
 use crate::readiness::job::{self, CheckSales, START_DAY};
 use crate::readiness::notice::TellShops;
 use crate::restrictions::clean::CLEAN as CLEAN_RESTRICTIONS;
 use crate::restrictions::entity::{Restriction, TargetKind};
 use crate::search::finder;
-use crate::search::refresh::RefreshLists;
+use crate::search::refresh::{RefreshLists, Refresher, Which};
 use crate::versions::clean::CLEAN as CLEAN_VERSIONS;
 use crate::versions::job::KeepVersions;
 use crate::{PURGE_TRASH, categories, tree, versions};
+
+pub(crate) use merging::TwinsElsewhere;
 
 /// Event của core, ghi ở khách NHẬN dữ liệu khi lượt tách / gộp đã xong.
 pub(crate) const FINISHED: &str = "kernel.relocation_finished";
@@ -121,19 +130,60 @@ pub(crate) struct FixAfter;
 #[autoxide_kernel::async_trait]
 impl EventHandler for FixAfter {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        let split = event.payload.get("kind").and_then(|kind| kind.as_str()) == Some("split");
-        if split {
-            lift(&event.tenant).await?;
-            versions::keep_arrived(&event.tenant).await?;
-            // Lịch của core bắt đầu với khách mới từ 0 giờ hôm sau: hàng dựa vào giấy tờ ở lại khách cũ thì phải ngừng bán ngay hôm nay.
-            job::plan(&JobQueue::new("catalog"), &event.tenant).await?;
+        let tenant = &event.tenant;
+        if event.payload.get("kind").and_then(|kind| kind.as_str()) == Some("split") {
+            after_split(tenant).await?;
         } else {
-            let transaction = event.tenant.db().begin_write().await?;
-            versions::end_merged(&transaction).await?;
-            transaction.commit().await?;
-            refresh_category_keys(&event.tenant).await?;
+            after_merge(tenant).await?;
         }
-        rehome(&event.tenant, split).await
+        rehome(tenant).await
+    }
+}
+
+async fn after_split(tenant: &TenantContext) -> Result<(), Error> {
+    lift(tenant).await?;
+    versions::keep_arrived(tenant).await?;
+    // Lịch của core bắt đầu với khách mới từ 0 giờ hôm sau: hàng dựa vào giấy tờ ở lại khách cũ thì phải ngừng bán ngay hôm nay.
+    job::plan(&JobQueue::new("catalog"), tenant).await
+}
+
+async fn after_merge(tenant: &TenantContext) -> Result<(), Error> {
+    let transaction = tenant.db().begin_write().await?;
+    versions::end_merged(&transaction).await?;
+    // Hàng vừa sang nay theo cả quy tắc ở các nút trên nó, mà lượt kiểm hôm nay của khách nhận có thể đã chạy xong.
+    job::recheck_soon(&JobQueue::new("catalog"), &transaction, tenant).await?;
+    transaction.commit().await?;
+    refresh_category_keys(tenant).await
+}
+
+/// Loại job của [`CatchUp`] (`Manifest::after_missed_events`).
+pub(crate) const CATCH_UP: &str = "catalog.catch_up";
+
+/// Làm bù khi module từng tắt với khách (gói chưa có nó lúc tách là ca thường gặp) mà có event đi qua. Core không nói event nào đã lỡ, nên làm mọi việc
+/// mà một lượt tách, một lượt gộp, một lần dời nút để lại; việc nào cũng đọc tình trạng lúc này và không đổi gì khi đã đúng.
+pub(crate) struct CatchUp {
+    pub(crate) refresher: Refresher,
+}
+
+pub(crate) fn catch_up(refresher: Refresher) -> JobRegistration {
+    // Lâu như lượt giữ bản đã đăng: bản đầu của từng danh mục được ghi ở đây.
+    JobRegistration::new(CATCH_UP, Arc::new(CatchUp { refresher }))
+        .timeout(std::time::Duration::from_secs(600))
+}
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for CatchUp {
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        let tenant = job.tenant.as_ref();
+        let tenant = tenant.ok_or_else(|| Error::internal("catching up belongs to one tenant"))?;
+        // Nơi áp dụng của lệnh ẩn trước: cho tới lúc đó một thứ bị ẩn vì lý do pháp lý có thể đang hiện.
+        rehome(tenant).await?;
+        after_split(tenant).await?;
+        after_merge(tenant).await?;
+        let transaction = tenant.db().begin_write().await?;
+        book::resume(&JobQueue::new("catalog"), &transaction, tenant).await?;
+        self.refresher.enqueue(&transaction, tenant, Which::All).await?;
+        transaction.commit().await
     }
 }
 
@@ -198,18 +248,19 @@ async fn lift(tenant: &TenantContext) -> Result<(), Error> {
     Ok(())
 }
 
-/// Nơi áp dụng của các lệnh ẩn, sau khi dữ liệu đổi khách. `target_org_id` khác nút hiện tại của thứ bị ẩn nghĩa là dòng này là BẢN CHÉP của một
+/// Nơi áp dụng của các lệnh ẩn, sau khi dữ liệu đổi khách. Không cần biết lượt vừa rồi là tách hay gộp: `target_org_id` không thuộc cây của khách này là
+/// dòng vừa được chép sang khi tách, thuộc cây là dòng vừa gộp về cùng nút của nó. `target_org_id` khác nút hiện tại của thứ bị ẩn nghĩa là dòng này là BẢN CHÉP của một
 /// danh mục dùng chung (tách), hay vừa gộp về từ bản chép đó:
 /// - lệnh "mọi website" mang nút của khách cũ: theo nút mới của thứ bị ẩn;
-/// - gộp về: lệnh "mọi website" của khách vừa gộp trên thứ mà khách nhận giữ ở nút trên thì nay chỉ là lệnh của nhánh đó;
-/// - tách: bản chép của lệnh chỉ dành cho website của nhánh khác thì bỏ, khách cũ vẫn giữ dòng của nó. Bản chép còn lại nhận ID mới: cùng ID thì
+/// - vừa gộp về: lệnh "mọi website" của khách vừa gộp trên thứ mà khách nhận giữ ở nút trên thì nay chỉ là lệnh của nhánh đó;
+/// - vừa tách: bản chép của lệnh chỉ dành cho website của nhánh khác thì bỏ, khách cũ vẫn giữ dòng của nó. Bản chép còn lại nhận ID mới: cùng ID thì
 ///   lúc gộp core chỉ giữ dòng của khách nhận, và lệnh khách kia đã gỡ sẽ xoá mất lệnh bên này còn hiệu lực. `origin_id` nối các bản của một lệnh, để tách rồi gộp nhiều lần không nhân
 ///   đôi sổ.
 ///
 /// Dòng không phải bản chép thì để nguyên, kể cả khi nơi áp dụng không còn trong cây (nhánh đó đã tách đi): nó thôi ẩn gì, nhưng sổ phải còn đủ
 /// hạn. Trong lúc event chưa tới, cờ `whole` đi cùng dòng nên thứ bị ẩn ở mọi website vẫn bị ẩn; lệnh riêng của chính nhánh vừa tách thì website
 /// theo nút đã đúng, website cả khách đúng từ lúc event tới. Giao lại event không đổi gì.
-async fn rehome(tenant: &TenantContext, split: bool) -> Result<(), Error> {
+async fn rehome(tenant: &TenantContext) -> Result<(), Error> {
     let transaction = tenant.db().begin_write().await?;
     // Chỉ danh mục được chép; sản phẩm luôn đi hay ở trọn khối.
     let find = transaction.find::<Restriction>();
@@ -230,8 +281,11 @@ async fn rehome(tenant: &TenantContext, split: bool) -> Result<(), Error> {
     let (mut gone, mut touched) = (Vec::new(), BTreeSet::new());
     for row in arrived {
         let Some(home) = homes.get(&row.target_id).copied() else { continue };
-        let unit = OrgId::from_uuid(row.org_id);
-        let here = OrgTree::contains(&transaction, tenant.id(), unit).await?;
+        let inside = async |unit: Uuid| {
+            OrgTree::contains(&transaction, tenant.id(), OrgId::from_uuid(unit)).await
+        };
+        let here = inside(row.org_id).await?;
+        let split = !inside(row.target_org_id).await?;
         let (org, whole) = match (here, row.whole) {
             (true, _) => (row.org_id, row.org_id == home),
             (false, true) => (home, true),

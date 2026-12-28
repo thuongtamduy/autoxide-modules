@@ -270,7 +270,14 @@ impl ProductService {
             }
             Edit::Components(variant, given) => {
                 position(&full, variant)?;
-                let done = bundles::change(transaction, work.tenant, &mut full, variant, &given);
+                let done = bundles::change(
+                    transaction,
+                    work.tenant,
+                    work.principal,
+                    &mut full,
+                    variant,
+                    &given,
+                );
                 if let Some(event) = done.await? {
                     self.record(work, &full, &event).await?;
                 }
@@ -307,7 +314,7 @@ impl ProductService {
                 full.product.tax_category = to;
             }
         }
-        if opening && restrictions::is_hidden(transaction, id).await? {
+        if opening && restrictions::is_hidden(transaction, work.tenant.id(), id).await? {
             return Err(restrictions::restricted(TargetKind::Product, id).into());
         }
         variants_facts::ensure_fits(&full)?;
@@ -363,7 +370,8 @@ impl ProductService {
             };
             readiness::settled(transaction, &before, &full, &conditions, clear).await?;
         }
-        seo::former::product(transaction, &before, &full).await?;
+        let law = (work.tenant, &self.shops);
+        seo::former::product(transaction, law, &before, &full).await?;
         let seen = seen(&before) != seen(&full);
         let full = self.save(work, &before, full).await?;
         if seen {
@@ -724,6 +732,7 @@ impl ProductService {
         values::drop_variant(work.transaction, full, variant_id).await?;
         bundles::drop_variant(work.transaction, full, variant_id).await?;
         digital::drop_variant(work.transaction, work.tenant, full, variant_id).await?;
+        // Sau khi xoá biến thể: xem `stock::erase`.
         stock::erase(work.transaction, &[variant_id]).await?;
         let change = Change::deleted(full.variant_snapshot(&gone));
         self.record(work, full, &VariantDeleted(change)).await

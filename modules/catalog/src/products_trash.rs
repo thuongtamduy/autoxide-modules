@@ -35,6 +35,21 @@ impl ProductService {
         id: Uuid,
         expected: Option<Timestamp>,
     ) -> Result<(), Error> {
+        // Kẹt khoá với lệnh khác thì database huỷ một bên: chạy lại bên đó.
+        let attempt = || self.delete_once(tenant, principal, id, expected);
+        tenant.db().write_with_retry(attempt).await?;
+        self.images.settle_product_now(tenant, Actor::from(principal), id).await;
+        Ok(())
+    }
+
+    /// Một lượt xoá trong transaction của nó; chạy lại được.
+    async fn delete_once(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+        expected: Option<Timestamp>,
+    ) -> Result<(), Error> {
         let transaction = tenant.db().begin_write().await?;
         let found = transaction.find::<Product>().filter(Product::ID.eq(id)).for_update().one();
         let product = found.await?.ok_or_else(|| not_found(id))?;
@@ -55,9 +70,7 @@ impl ProductService {
         let (subject, actor) = (product_subject(id), Actor::from(principal));
         self.outbox.record(&transaction, tenant, actor, subject, &event).await?;
         closing::queue_product(&transaction, tenant, id).await?;
-        transaction.commit().await?;
-        self.images.settle_product_now(tenant, actor, id).await;
-        Ok(())
+        transaction.commit().await
     }
 
     /// Lấy sản phẩm ra khỏi thùng rác, trạng thái như lúc xoá. SKU, mã vạch hay slug đã bị sản phẩm khác lấy: 409, và nó ở lại
@@ -171,7 +184,6 @@ impl ProductService {
             let of_variants = PricePlan::VARIANT_ID.is_in(chunk.to_vec());
             transaction.delete::<PricePlan>().filter(of_variants).exec().await?;
         }
-        stock::erase(transaction, &variants).await?;
         facets::erase(transaction, &variants).await?;
         bundles::erase(transaction, &ids).await?;
         digital::erase(transaction, tenant, &ids).await?;
@@ -183,6 +195,7 @@ impl ProductService {
         transaction.delete::<AttributeValue>().filter(of_products).exec().await?;
         let of_products = Variant::PRODUCT_ID.is_in(ids.clone());
         transaction.delete::<Variant>().filter(of_products).exec().await?;
+        stock::erase(transaction, &variants).await?;
         let of_products = ProductText::PRODUCT_ID.is_in(ids.clone());
         transaction.delete::<ProductText>().filter(of_products).exec().await?;
         let of_products = ProductCategory::PRODUCT_ID.is_in(ids.clone());

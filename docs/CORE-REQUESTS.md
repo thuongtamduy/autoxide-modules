@@ -95,6 +95,46 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** `inventory` từ chối mọi lệnh qua MCP ở cả chỗ có và chỗ không có bước duyệt, agent đi qua REST; `content`, `catalog` theo core ở chỗ có bước duyệt. Hướng dẫn vận hành: khoá của agent phải là loại agent.
 - **Ngày ghi / báo điều phối:** 27/12/2026
 
+### Gộp khách: bản chép cùng ID ở một nhánh khác
+
+- **Cần gì:** lúc gộp, dòng của khách bị gộp trùng khoá chính với dòng khách nhận đang giữ mà dòng đang giữ KHÔNG ở nút trên của nhánh vừa về (nó thuộc một nhánh khác, cùng tách từ một khách, đã sang trước) thì chèn với ID mới, và trỏ các dòng đi cùng nó sang ID đó.
+- **Vì sao chung:** `copy_on_split`, `copy_referenced`, `binding_below` giữ nguyên ID là việc của core; module nào có dữ liệu ở nút trên cũng gặp. Không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `catalog` (ngay); `content`, `customers`, `inventory`, `shipping` (sau).
+- **Tạm thời trong module:** `catalog` tự chèn lại quy tắc bán và nhóm hàng, bản chạy thử cảnh báo với danh mục, thương hiệu, thuộc tính (`relocation/merging.rs`); người vận hành được dặn không gộp như vậy (`DECISIONS.md`, "GỘP: trước").
+- **Ngày ghi / báo điều phối:** 28/12/2026
+
+### Gộp khách: dòng con của dòng chép theo dòng cha
+
+- **Cần gì:** cách khai "dòng con chỉ chèn khi dòng cha cũng được chèn": khách nhận đã giữ dòng cha (bản của lần tách trước) thì dòng con của khách bị gộp không sang.
+- **Vì sao chung:** bản ghi nhiều ngôn ngữ để chữ và SEO ở bảng con; hai bên cùng giữ một bản ghi thì phải chọn trọn bản của một bên. Không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `catalog`, `content` (ngay).
+- **Tạm thời trong module:** giữ hợp của hai bên: ngôn ngữ chỉ khách kia có thì vẫn sang; ghi cho người vận hành ở "GỘP: sau".
+- **Ngày ghi / báo điều phối:** 28/12/2026
+
+### Tách / gộp khách: chép khi tách, bỏ khi gộp về
+
+- **Cần gì:** một cách khai cho bảng được chép sang khi tách mà lúc gộp về khách cũ thì không chèn dòng từng được chép (dòng khách nhận đã xoá trong lúc tách không trở lại), còn dòng khách kia tự tạo thì vẫn sang.
+- **Vì sao chung:** danh sách nào thuộc cả khách mà mỗi bên tự sửa sau khi tách cũng gặp. Không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `catalog` (từ đồng nghĩa; ngay); `moderation` (từ khoá; sau).
+- **Tạm thời trong module:** ghi cho người vận hành ở "GỘP: sau".
+- **Ngày ghi / báo điều phối:** 28/12/2026
+
+### Bản chạy thử tách / gộp so gói của hai bên
+
+- **Cần gì:** bản chạy thử cảnh báo khi gói của khách đích thiếu một module mà khách nguồn đang bật và có dữ liệu đi cùng, kèm tên module.
+- **Vì sao chung:** module tắt thì không nghe được event báo đã tách / gộp xong; đúng với mọi module. Không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** cả mười module (ngay).
+- **Tạm thời trong module:** `catalog` có job làm bù; người vận hành được dặn đặt gói trước ("TÁCH: trước").
+- **Ngày ghi / báo điều phối:** 28/12/2026
+
+### Kiểm và bù khi tách / gộp ở hạng ổn định
+
+- **Cần gì:** đưa `unstable::tenancy::RelocationCheck` cùng `RelocationContext`, `RelocationKind`, `Narrowed`, `context.contribute` cho nó, `DormantContext::relocation_check`, và phần đọc bản chạy thử trong test (`TenantRelocations::plan`, `RelocationInput`) ra hạng ổn định.
+- **Vì sao chung:** module nào có luật riêng về dữ liệu ở nút trên cũng cần góp ý vào bản chạy thử hay làm nốt trong transaction chép. Không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `catalog` (ngay); `content`, `customers` (sau).
+- **Tạm thời trong module:** dùng bản thử nghiệm ở một file (`DECISIONS.md`, "Cách làm").
+- **Ngày ghi / báo điều phối:** 28/12/2026
+
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.

@@ -204,3 +204,47 @@ async fn moi_loai_job_da_khai() {
     .await
     .unwrap();
 }
+
+/// Giá hẹn giờ của một hàng không ghi sổ được: giá của các hàng sau vẫn vào sổ, đợt sau của chúng vẫn được hẹn, và job báo lỗi chứ không im.
+#[tokio::test]
+async fn mot_dong_hong_khong_chan_viec_ghi_so_gia() {
+    TestDatabase::run(async |test| {
+        let (app, _) = acme(test).await;
+        let made = three(&app, json!({}), false).await;
+        let starts = |hours: i64| app.clock().now() + Duration::from_hours(hours);
+        for (one, minute) in made.iter().zip(0..) {
+            for (hours, amount) in [(1, 91_000), (30, 92_000)] {
+                let item = json!({"variant_id": one["variants"][0]["id"], "amount_minor": amount});
+                let at = starts(hours) + Duration::from_mins(minute);
+                ok(&app, "POST", "/price-changes", Some(json!({"items": [item], "starts_at": at})))
+                    .await;
+            }
+        }
+        let tenant = app.tenant("acme").await.unwrap();
+        let target = kit::uuid(id(&made[0]).parse().unwrap(), sqlite(&app));
+        // Sổ của hàng này đã có một dòng: từ đây nó từ chối mọi dòng mới.
+        kit::schema(&app, &format!("CREATE UNIQUE INDEX broken ON catalog_price_history (product_id) WHERE product_id = {target}")).await;
+        app.clock().advance(Duration::from_hours(2));
+        let booked = async |one: &Value| {
+            let uri = format!("/price-history?limit=100&product_id={}", id(one));
+            let lines = ok(&app, "GET", &uri, None).await;
+            let lines = lines.as_array().unwrap().iter();
+            lines.filter(|line| [91_000, 92_000].map(Value::from).contains(&line["amount_minor"])).count()
+        };
+        exhaust(&app).await;
+        assert_eq!((booked(&made[1]).await, booked(&made[2]).await), (1, 1));
+        app.clock().advance(Duration::from_hours(30));
+        exhaust(&app).await;
+        assert_eq!((booked(&made[1]).await, booked(&made[2]).await), (2, 2), "đợt sau");
+        assert_eq!(booked(&made[0]).await, 0);
+        // Ghi lại được rồi thì chạy lại là đủ.
+        kit::schema(&app, "DROP INDEX broken").await;
+        let write = tenant.db().begin_write().await.unwrap();
+        crate::price_plans::job::resume(&JobQueue::new("catalog"), &write, &tenant).await.unwrap();
+        write.commit().await.unwrap();
+        settle(&app).await;
+        assert_eq!(booked(&made[0]).await, 2);
+    })
+    .await
+    .unwrap();
+}

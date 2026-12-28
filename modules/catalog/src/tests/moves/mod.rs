@@ -4,8 +4,10 @@ mod edges;
 mod jobs;
 mod limits;
 mod migrations;
+mod missed;
 mod queries;
 mod roundtrip;
+mod third;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -120,6 +122,12 @@ pub(crate) async fn nest(app: &TestApp, tree: &Tree) -> autoxide_kernel::tenancy
     unit
 }
 
+/// `body` tạo ở nút `org`.
+pub(crate) fn at(mut body: Value, org: autoxide_kernel::tenancy::OrgId) -> Value {
+    body["org_id"] = json!(org.as_uuid());
+    body
+}
+
 pub(crate) async fn settle(app: &TestApp) {
     for _ in 0..200 {
         let mut any = 0;
@@ -199,6 +207,14 @@ mod kit {
         let count = count.unwrap_or_else(|error| panic!("{text}: {error:?}"));
         write.commit().await.unwrap();
         count
+    }
+
+    /// Đổi cấu trúc bảng: để một bảng từ chối vài dòng.
+    pub(crate) async fn schema(app: &TestApp, text: &str) {
+        let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+        let done = write.sql(text).execute().await;
+        done.unwrap_or_else(|error| panic!("{text}: {error:?}"));
+        write.commit().await.unwrap();
     }
 
     /// Một cột chữ của câu đọc.

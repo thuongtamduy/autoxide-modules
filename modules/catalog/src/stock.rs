@@ -7,7 +7,7 @@
 //! **Chỉ để lọc.** Chậm hơn kho một nhịp giao event, không biết kho của nút đang khoá, không tính hàng cho đặt trước: website hỏi từng biến thể ở
 //! `GET /inventory/public/availability`, và lúc đặt hàng `inventory` mới là nơi quyết.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use autoxide_kernel::access::Principal;
@@ -175,7 +175,7 @@ impl Shelves {
     }
 }
 
-/// Dòng của các biến thể vừa bị xoá hẳn.
+/// Dòng của các biến thể vừa bị xoá hẳn. Gọi SAU khi xoá biến thể: event tồn kho giữ khoá biến thể rồi mới ghi dòng mới ([`keep_stocks`]).
 pub(crate) async fn erase(transaction: &TenantTx, variants: &[Uuid]) -> Result<(), Error> {
     for chunk in variants.chunks(500) {
         let gone = Stock::VARIANT_ID.is_in(chunk.to_vec());
@@ -308,6 +308,19 @@ async fn keep_stocks(
     });
     // Theo ID, và khoá cũng theo ID: hai event cùng lúc không chờ nhau vòng tròn.
     let rows: BTreeMap<Uuid, Stock> = rows.map(|row| (row.id, row)).collect();
+    let seen = transaction.find::<Stock>().filter(Stock::ID.is_in(rows.keys().copied()));
+    let seen: BTreeSet<Uuid> =
+        seen.select((Stock::ID,)).all().await?.into_iter().map(|(id,)| id).collect();
+    // Dòng chưa có: event có thể tới sau khi biến thể đã bị xoá hẳn, ghi thì không còn gì xoá nó. Khoá biến thể TRƯỚC dòng tồn, cùng thứ tự với
+    // lệnh xoá; hàng trong thùng rác vẫn còn biến thể.
+    let new = rows.values().filter(|row| !seen.contains(&row.id)).map(|row| row.variant_id);
+    let new: BTreeSet<Uuid> = new.collect();
+    let mut alive = BTreeSet::new();
+    if !new.is_empty() {
+        let find = transaction.find::<Variant>().with_deleted().filter(Variant::ID.is_in(new));
+        let found = find.order_asc(Variant::ID).for_share().all().await?;
+        alive.extend(found.into_iter().map(|variant| variant.id));
+    }
     let known = Stock::ID.is_in(rows.keys().copied());
     let known = transaction.find::<Stock>().filter(known).order_asc(Stock::ID).for_update();
     let known: HashMap<Uuid, Stock> =
@@ -315,7 +328,9 @@ async fn keep_stocks(
     let mut fresh = Vec::new();
     for (id, row) in rows {
         let Some(old) = known.get(&id) else {
-            fresh.push(row);
+            if alive.contains(&row.variant_id) {
+                fresh.push(row);
+            }
             continue;
         };
         if (old.sequence, old.told_at) > (row.sequence, row.told_at) {
@@ -400,7 +415,10 @@ mod tests {
         TestDatabase::run(async |test| {
             let app = crate::tests::app(test).await;
             let tenant = app.default_tenant();
-            let (house, variant, unit) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+            let (house, unit) = (Uuid::now_v7(), Uuid::now_v7());
+            let body = crate::tests::simple("Hàng", "HANG");
+            let made = crate::tests::ok(&app, "POST", "/products", Some(body)).await;
+            let variant = made["variants"][0]["id"].clone();
             let now = Timestamp::now();
             let hear = async |name: &str, minute: i64, payload: serde_json::Value| {
                 let mut event = Delivered::new(tenant.clone(), "inventory", name, payload);
@@ -450,6 +468,46 @@ mod tests {
             hear(PLACE_CHANGED, 0, json!({"before": at(true, 12), "after": null})).await;
             hear(PLACE_CHANGED, 21, json!({"before": at(false, 11), "after": at(true, 12)})).await;
             assert!(!known().await);
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Tin tồn kho tới sau, hay cùng lúc, với lệnh xoá hẳn hàng: không để lại dòng nào, vì không còn gì xoá nó nữa. Hàng trong thùng rác thì vẫn
+    /// nhận tin: nó khôi phục được.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn tin_toi_sau_khi_xoa_han() {
+        TestDatabase::run(async |test| {
+            let app = crate::tests::app(test).await;
+            let tenant = app.default_tenant();
+            let rows = async || tenant.db().read_latest().find::<Stock>().count().await.unwrap();
+            let remove = async |uri: &str| {
+                let answer = crate::tests::send(&app, "ada", "DELETE", uri, "*", None).await;
+                assert!(answer.0.is_success(), "{}", answer.1);
+            };
+            for round in 0..8 {
+                let body = crate::tests::simple("Hàng", &format!("HANG-{round}"));
+                let made = crate::tests::ok(&app, "POST", "/products", Some(body)).await;
+                let uri = format!("/products/{}", crate::tests::id(&made));
+                let told = |sequence: i64, house: u128| {
+                    let house = Uuid::from_u128(house);
+                    json!({"org_id": house, "warehouse_id": house, "variant_id": made["variants"][0]["id"],
+                        "sequence": sequence, "level": "x"})
+                };
+                remove(&uri).await;
+                hear(&tenant, STOCK_BACK, told(1, 5)).await;
+                assert_eq!(rows().await, 1, "hàng trong thùng rác");
+                let trash = format!("/trash{uri}");
+                // Cả dòng đã có (kho 5) lẫn dòng mới (kho 6).
+                tokio::join!(
+                    remove(&trash),
+                    hear(&tenant, STOCK_OUT, told(2, 5)),
+                    hear(&tenant, STOCK_BACK, told(3, 6)),
+                );
+                assert_eq!(rows().await, 0, "vòng {round}");
+                hear(&tenant, STOCK_BACK, told(4, 7)).await;
+                assert_eq!(rows().await, 0, "vòng {round}, tin tới muộn");
+            }
         })
         .await
         .unwrap();

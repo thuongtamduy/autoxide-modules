@@ -134,11 +134,16 @@ impl BrandService {
         changes: BrandChanges,
         expected: Option<Timestamp>,
     ) -> Result<Brand, Error> {
-        let transaction = tenant.db().begin_write().await?;
-        let after =
-            self.update_within(&transaction, tenant, principal, id, changes, expected).await?;
-        transaction.commit().await?;
-        Ok(after)
+        // Kẹt khoá với lệnh khác thì database huỷ một bên: chạy lại bên đó, từ đầu.
+        let attempt = async || {
+            let transaction = tenant.db().begin_write().await?;
+            let changes = changes.clone();
+            let after =
+                self.update_within(&transaction, tenant, principal, id, changes, expected).await?;
+            transaction.commit().await?;
+            Ok(after)
+        };
+        tenant.db().write_with_retry(attempt).await
     }
 
     /// Sửa trong transaction của bên gọi (nhập file). Không commit.
