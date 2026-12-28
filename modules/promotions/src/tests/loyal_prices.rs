@@ -14,7 +14,7 @@ async fn shop(test: &TestDatabase) -> (Store, String, String, String) {
     let list = id(&ok(&store, "boss", "POST", "/catalog/price-lists", Some(list)).await);
     let rules = json!({
         "starts_on": "2026-08-20", "name": "Hội", "terms": "x", "seller_name": "Cửa hàng Ví Dụ", "seller_address": "1 Đường Ví Dụ",
-        "seller_phone": "0912 000 000", "area": "Toàn quốc", "earn_points": 1, "earn_per_minor": 10_000, "point_value_minor": 100, "max_redeem_percent": 100,
+        "seller_phone": "0912 000 000", "area": "Toàn quốc", "ends_on": "2035-12-31", "earn_points": 1, "earn_per_minor": 10_000, "point_value_minor": 100, "max_redeem_percent": 100,
         "tiers": [{"name": "Vàng", "threshold": 900_000_000, "price_list_id": list}],
     });
     let made = ok(&store, "host", "POST", "/customers/loyalty/versions", Some(rules)).await;
@@ -22,7 +22,7 @@ async fn shop(test: &TestDatabase) -> (Store, String, String, String) {
     let mut ids = Vec::new();
     for who in ["lan", "minh"] {
         let me = id(&ok(&store, who, "PATCH", "/customers/me", Some(json!({"name": who}))).await);
-        ok(&store, who, "POST", "/customers/me/membership", Some(json!({"agreed": true}))).await;
+        ok(&store, who, "POST", "/customers/me/membership", Some(json!({"agreed": true, "birth_date": "1990-01-01", "identity_number": "001090000123"}))).await;
         let give = json!({"key": "k", "points": 100_000, "reason": "goodwill", "note": "x"});
         ok(&store, "host", "POST", &format!("/customers/{me}/points"), Some(give)).await;
         ids.push(me);
@@ -263,6 +263,91 @@ async fn hai_mon_qua_cung_gia() {
             json!({"title": "Tặng", "with_price_lists": true, "include": of(&ids[..1]), "gifts": of(&ids[1..]), "benefit": benefit})
         });
         assert_eq!(off.await, [20_000, 30_000]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Giá của hạng không phải giá sỉ: chương trình không khai gì thêm vẫn áp cho người ở hạng, tính trên giá hạng, nên họ không trả đắt hơn người thường. Mức tối thiểu đo trên giá mọi
+/// người trả: ai cũng mua chừng ấy hàng thì cùng đủ, hay cùng thiếu.
+#[tokio::test]
+async fn nguoi_o_hang_duoc_huong_khuyen_mai() {
+    let twenty = json!({"kind": "percent", "percent": "20"});
+    let cases = [
+        (json!({"title": "Giảm 20%", "benefit": twenty}), [19_000, 20_000]),
+        (
+            json!({"title": "Đơn từ 100.000", "min_amount_minor": 100_000, "benefit": twenty}),
+            [19_000, 20_000],
+        ),
+        (json!({"title": "Đơn hơn", "min_amount_minor": 100_001, "benefit": twenty}), [0, 0]),
+    ];
+    for (program, expected) in cases {
+        TestDatabase::run(async |test| {
+            let off = off_each(test, &[(100_000, Some(95_000), None)], |_| program.clone()).await;
+            assert_eq!(off, expected, "{program}");
+        })
+        .await
+        .unwrap();
+    }
+}
+
+/// Chương trình nhắm đúng một hạng áp cho người ở hạng đó dù hạng có bảng giá. Giá sỉ của NHÓM thì vẫn phải khai `with_price_lists`.
+#[tokio::test]
+async fn gia_hang_khac_gia_si() {
+    TestDatabase::run(async |test| {
+        let (store, list, lan, minh) = shop(test).await;
+        let pan = store.goods("CHAO", 100_000).await;
+        store.clock().advance(Duration::from_mins(5));
+        sets(&store, json!({"price_list_id": list, "tax_included": true, "items": [{"variant_id": pan, "amount_minor": 95_000}]})).await;
+        store.clock().advance(Duration::from_mins(5));
+        drain(&store).await;
+        let rules = ok(&store, "host", "GET", "/customers/loyalty/versions", None).await;
+        let benefit = json!({"kind": "percent", "percent": "20"});
+        store.runs(json!({"title": "Của Vàng", "group_ids": [rules[0]["tiers"][0]["tier_id"]], "benefit": benefit})).await;
+        let off = async |me: &str| {
+            let tried = store.tries(&[(&pan, 1)], json!({"customer_id": me})).await;
+            (minor(&tried, "discount_minor"), tried["steps"][0]["reason"].clone())
+        };
+        assert_eq!(off(&lan).await, (19_000, Value::Null));
+        assert_eq!(off(&minh).await.0, 0);
+        // Lan vào một nhóm mua giá sỉ: giá của nhóm thắng giá của hạng, và chương trình không áp lên giá sỉ.
+        let group = json!({"name": "Đại lý", "price_list_id": list});
+        let group = id(&ok(&store, "boss", "POST", "/customers/groups", Some(group)).await);
+        let add = json!({ "add": [lan] });
+        ok(&store, "boss", "POST", &format!("/customers/groups/{group}/members"), Some(add)).await;
+        assert_eq!(off(&lan).await, (0, json!("no_goods")));
+    })
+    .await
+    .unwrap();
+}
+
+/// Giá riêng của hạng không làm hụt mức miễn phí giao mà người thường mua chừng ấy hàng đã đạt; khuyến mại thì vẫn trừ trước khi xét mức đó.
+#[tokio::test]
+async fn gia_hang_khong_lam_mat_mien_phi_giao() {
+    TestDatabase::run(async |test| {
+        let (store, list, _, _) = shop(test).await;
+        let pan = store.goods("CHAO", 100_000).await;
+        store.clock().advance(Duration::from_mins(5));
+        sets(&store, json!({"price_list_id": list, "tax_included": true, "items": [{"variant_id": pan, "amount_minor": 95_000}]})).await;
+        store.clock().advance(Duration::from_mins(5));
+        let mut methods = Vec::new();
+        for from in [100_000, 80_000, 81_001] {
+            let method = json!({"name": format!("Từ {from}"), "fee_minor": 30_000, "free_from_minor": from, "position": 1});
+            let body = json!({"org_id": root(&store).as_uuid(), "method": method});
+            methods.push(id(&ok(&store, "boss", "POST", "/orders/shipping-methods", Some(body)).await));
+        }
+        for who in ["lan", "minh"] {
+            store.fills(who, &[(&pan, 1)]).await;
+        }
+        let fee = async |who: &str, at: usize| {
+            let seen = store.quote(who, None, json!({"shipping_method": methods[at]})).await;
+            minor(&seen, "shipping_minor")
+        };
+        assert_eq!((fee("lan", 0).await, fee("minh", 0).await), (0, 0));
+        store.runs(json!({"title": "Giảm 20%", "benefit": {"kind": "percent", "percent": "20"}})).await;
+        for (at, expected) in [(0, 30_000), (1, 0), (2, 30_000)] {
+            assert_eq!((fee("lan", at).await, fee("minh", at).await), (expected, expected), "{at}");
+        }
     })
     .await
     .unwrap();

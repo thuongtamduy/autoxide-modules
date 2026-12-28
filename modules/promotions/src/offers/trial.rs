@@ -164,7 +164,7 @@ impl PromotionService {
                 amount: times(currency, price.amount_minor, *quantity)?,
                 before: before.transpose()?,
                 everyone: everyone.transpose()?,
-                from_price_list: price.price_list_id.is_some(),
+                from_price_list: price.price_list_id.is_some() && !rewarded,
                 tax_category: info.tax_category.clone(),
             };
             lines.push((info.clone(), *price, line));

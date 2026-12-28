@@ -44,14 +44,14 @@ async fn runs_all(test: &TestDatabase, seed: u64, wholesale: bool, rounds: usize
     .into();
     let rules = json!({
         "starts_on": "2026-08-20", "name": "Hội bạn Ada", "terms": "x", "seller_name": "Cửa hàng Ví Dụ", "seller_address": "1 Đường Ví Dụ",
-        "seller_phone": "0912 000 000", "area": "Toàn quốc", "earn_points": 1, "earn_per_minor": 10_000, "point_value_minor": 7,
+        "seller_phone": "0912 000 000", "area": "Toàn quốc", "ends_on": "2035-12-31", "earn_points": 1, "earn_per_minor": 10_000, "point_value_minor": 7,
         "expiry_months": 12, "tiers": [],
     });
     ok(&store, "host", "POST", "/customers/loyalty/versions", Some(rules)).await;
     let mut members = Vec::new();
     for who in ["lan", "minh"] {
         let me = id(&ok(&store, who, "PATCH", "/customers/me", Some(json!({"name": who}))).await);
-        ok(&store, who, "POST", "/customers/me/membership", Some(json!({"agreed": true}))).await;
+        ok(&store, who, "POST", "/customers/me/membership", Some(json!({"agreed": true, "birth_date": "1990-01-01", "identity_number": "001090000123"}))).await;
         members.push(me);
     }
     let give = json!({"key": "k", "points": 1_000_000, "reason": "goodwill", "note": "x"});

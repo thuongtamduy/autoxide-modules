@@ -39,6 +39,7 @@ pub(crate) struct Item {
     pub normal: i64,
     /// Giá mọi người đang trả cho cả dòng, khi người mua này có giá riêng của hạng hội viên: giá trị của món quà theo luật.
     pub market: Option<i64>,
+    /// Giá sỉ của một nhóm khách. Giá của hạng hội viên thì không: nó là quyền lợi, không thay cho khuyến mại.
     pub from_price_list: bool,
     pub tax: TaxTreatment,
     /// ID biến thể, sản phẩm, thương hiệu, mọi danh mục (cả danh mục trên): thứ chương trình nhắm tới.
@@ -166,7 +167,7 @@ pub(crate) struct Rule {
     pub exclude: BTreeSet<Uuid>,
     /// Hàng được tặng; rỗng: tặng trong chính các hàng áp dụng.
     pub gifts: BTreeSet<Uuid>,
-    /// Tiền của các dòng áp dụng, trước khuyến mại, phải tới chừng này.
+    /// Tiền của các dòng áp dụng, trước khuyến mại và theo giá mọi người đang trả ([`Item::public_price`]), phải tới chừng này.
     pub min_amount: i64,
     pub min_quantity: i64,
     pub priority: i32,
@@ -247,7 +248,8 @@ pub(crate) fn needs(basket: &Basket, rule: &Rule) -> Result<Option<Reason>, Erro
     if lines.is_empty() {
         return Ok(Some(Reason::NoGoods));
     }
-    if crate::sums::add(basket.currency, items().map(|item| item.amount))? < rule.min_amount {
+    // Theo giá mọi người trả: có giá riêng của hạng thì không vì thế mà hụt mức của một chương trình ai mua chừng ấy hàng cũng được.
+    if crate::sums::add(basket.currency, items().map(Item::public_price))? < rule.min_amount {
         return Ok(Some(Reason::BelowMinimum));
     }
     let few = items().map(|item| item.quantity).sum::<i64>() < rule.min_quantity;
@@ -416,7 +418,8 @@ impl State {
         for at in &lines {
             let (item, paid) = (&basket.items[*at], self.paid(basket, *at));
             let share = (paid, item.quantity.max(1));
-            let own = crate::sums::part(basket.currency, item.amount, share, RoundingMode::Down)?;
+            let own =
+                crate::sums::part(basket.currency, item.public_price(), share, RoundingMode::Down)?;
             (amount, units) = (crate::sums::add(basket.currency, [amount, own])?, units + paid);
         }
         if amount < rule.min_amount || units < rule.min_quantity {

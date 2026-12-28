@@ -12,13 +12,13 @@ use autoxide_kernel::version;
 use modules_common::scope;
 use uuid::Uuid;
 
-use crate::api::{ShippingQuery, ShippingRate};
+use crate::api::{DiscountLine, ShippingQuery, ShippingRate};
 use crate::entity::ShippingMethod;
 use crate::events::{ShippingMethodChanged, ShippingMethodSnapshot};
 use crate::permissions::{ORDERS_MANAGE, ORDERS_READ};
 use crate::service::{OrderService, UNIT, next_version};
 use crate::text;
-use crate::totals::AMOUNT_MAX;
+use crate::totals::{self, AMOUNT_MAX, Totals};
 
 /// Số cách giao tối đa của một nút.
 const METHODS_MAX: i64 = 100;
@@ -72,6 +72,23 @@ fn check(input: MethodInput) -> Result<MethodInput, Error> {
 /// Mã tỉnh của một cách giao; rỗng: mọi nơi.
 pub(crate) fn provinces(row: &ShippingMethod) -> Vec<String> {
     row.province_codes.split(',').filter(|code| !code.is_empty()).map(str::to_owned).collect()
+}
+
+/// Tiền hàng tính vào mức miễn phí giao: sau khuyến mại; TRƯỚC khi trừ điểm (khoản ở vị trí `by_points`), vì điểm là cách trả chứ không làm đơn nhỏ đi; và giá riêng của hạng thì
+/// tính lại theo giá mọi người trả. Nhờ vậy dùng thêm một điểm, hay lên một hạng, không bao giờ làm tổng phải trả tăng lên.
+pub(crate) fn counted(
+    currency: Currency,
+    goods: &Totals,
+    by_points: Option<usize>,
+    lines: &[DiscountLine],
+) -> Result<i64, Error> {
+    let points = by_points.and_then(|at| goods.discounts.get(at)).copied();
+    let mut counted = vec![goods.total_minor, points.unwrap_or_default()];
+    for line in lines {
+        let everyone = line.everyone_minor.unwrap_or(line.amount_minor);
+        counted.push(totals::less(currency, everyone.max(line.amount_minor), line.amount_minor)?);
+    }
+    totals::add(currency, counted)
 }
 
 impl OrderService {

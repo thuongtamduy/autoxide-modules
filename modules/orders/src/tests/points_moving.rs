@@ -124,7 +124,7 @@ impl Earth {
             &who,
             "POST",
             &format!("/customers/{}/membership", id(&made)),
-            Some(json!({"agreed": true})),
+            Some(json!({"agreed": true, "birth_date": "1990-01-01", "identity_number": "001090000123"})),
         )
         .await;
         if gift > 0 {

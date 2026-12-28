@@ -164,7 +164,7 @@ pub(crate) struct ShippingMethodResponse {
     fee_minor: i64,
     #[schema(example = "VND")]
     currency: String,
-    /// Free when the goods cost at least this much after discounts.
+    /// Free when the goods cost at least this much after discounts, before what is paid with points.
     free_from_minor: Option<i64>,
     /// Codes of the provinces it goes to; empty: everywhere.
     province_codes: Vec<String>,
@@ -207,7 +207,8 @@ pub(crate) struct ShippingMethodRequest {
     /// Tax included, in the smallest unit of the currency of the shop.
     #[schema(minimum = 0, example = 30000)]
     fee_minor: i64,
-    /// Free when the goods cost at least this much after discounts. Omitted: never.
+    /// Free when the goods cost at least this much after discounts, before what is paid with points. A member of the
+    /// loyalty programme with prices of their own counts at the price everyone pays. Omitted: never.
     free_from_minor: Option<i64>,
     /// Codes of the provinces it goes to. Omitted or empty: everywhere.
     province_codes: Option<Vec<String>>,

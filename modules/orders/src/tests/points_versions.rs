@@ -5,7 +5,7 @@ use super::*;
 fn rules() -> Value {
     json!({
         "starts_on": "2026-12-20", "name": "Hội bạn Ada", "terms": "x", "seller_name": "Cửa hàng Ví Dụ", "seller_address": "1 Đường Ví Dụ",
-        "seller_phone": "0912 000 000", "area": "Toàn quốc", "earn_points": 1, "earn_per_minor": 10_000, "point_value_minor": 100, "expiry_months": 12,
+        "seller_phone": "0912 000 000", "area": "Toàn quốc", "ends_on": "2035-12-31", "earn_points": 1, "earn_per_minor": 10_000, "point_value_minor": 100, "expiry_months": 12,
         "tiers": [],
     })
 }
@@ -17,7 +17,16 @@ async fn club(test: &TestDatabase) -> (Store, String) {
         stock_up(people(builder(test)).user("host", 0x4057, &host).build().await.unwrap()).await;
     ok(&store, "host", "POST", "/customers/loyalty/versions", Some(rules())).await;
     let lan = id(&ok(&store, "lan", "PATCH", "/customers/me", Some(json!({"name": "Lan"}))).await);
-    ok(&store, "lan", "POST", "/customers/me/membership", Some(json!({"agreed": true}))).await;
+    ok(
+        &store,
+        "lan",
+        "POST",
+        "/customers/me/membership",
+        Some(
+            json!({"agreed": true, "birth_date": "1990-01-01", "identity_number": "001090000123"}),
+        ),
+    )
+    .await;
     let body = json!({"key": "k", "points": 10_000, "reason": "goodwill", "note": "x"});
     ok(&store, "host", "POST", &format!("/customers/{lan}/points"), Some(body)).await;
     (store, lan)

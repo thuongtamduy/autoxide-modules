@@ -536,7 +536,7 @@ pub(crate) struct ShippingMethod {
     /// Đã gồm thuế.
     pub fee_minor: i64,
     pub currency: String,
-    /// Tiền hàng sau giảm giá từ chừng này thì miễn phí.
+    /// Tiền hàng (`shipping::counted`) từ chừng này thì miễn phí.
     pub free_from_minor: Option<i64>,
     /// Mã tỉnh giao được, cách nhau dấu phẩy; rỗng: mọi nơi.
     pub province_codes: String,

@@ -308,7 +308,8 @@ pub struct ShippingQuery<'a> {
     pub commune_code: Option<&'a str>,
     /// The goods, bundles taken apart: variants and how many.
     pub goods: &'a [(Uuid, i64)],
-    /// What they cost after discounts, tax included.
+    /// What they count for towards free delivery and price steps, tax included: after discounts, before what the buyer pays with points, and at the
+    /// price everyone pays when this buyer has the prices of a loyalty tier. Can be more than what the buyer pays for them.
     pub goods_minor: i64,
 }
 
@@ -496,7 +497,8 @@ pub struct DiscountLine {
     /// Set when this buyer pays the prices of their loyalty tier: what everyone else pays for as many now, tax included. The law values a gift at its
     /// market price, so at this one.
     pub everyone_minor: Option<i64>,
-    /// The price comes from a price list, not the one for everyone.
+    /// The price comes from a price list agreed with the buyer or their group, not the one for everyone. `false` for the prices of a loyalty tier:
+    /// those are a benefit, and promotions come on top.
     pub from_price_list: bool,
     /// Its category in the tax table; `None`: not known, or a bundle.
     pub tax_category: Option<String>,

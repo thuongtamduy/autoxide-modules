@@ -292,7 +292,36 @@ impl EventHandler for Told {
         let id = after["order_id"].as_str().or(after["id"].as_str());
         let id = id.and_then(|raw| Uuid::parse_str(raw).ok());
         let id = id.ok_or_else(|| Error::internal("an event of an order has no id"))?;
-        self.0.loyalty.order_changed(&event.tenant, id).await
+        let tenant = &event.tenant;
+        let Err(error) = self.0.loyalty.order_changed(tenant, id).await else { return Ok(()) };
+        // Core giao một event cho cả module một lượt, tới bước lỗi đầu tiên: điểm hỏng mà báo lỗi ở đây thì thư báo đơn cũng không đi.
+        tracing::warn!(order = %id, %error, "the points of an order wait for another attempt");
+        let transaction = tenant.db().begin_write().await?;
+        let again = TellPoints { order_id: id };
+        self.0.jobs.enqueue(&transaction, tenant, &again, EnqueueOptions::default()).await?;
+        transaction.commit().await
+    }
+}
+
+/// Kể lại cho `customers` một đơn mà lần kể theo event đã lỗi; core tự thử lại, thưa dần.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct TellPoints {
+    order_id: Uuid,
+}
+
+impl Job for TellPoints {
+    const KIND: &'static str = "orders.tell_points";
+}
+
+pub(crate) struct TellAgain(pub(crate) Arc<OrderService>);
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for TellAgain {
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        let Some(tenant) = &job.tenant else { return Ok(()) };
+        let TellPoints { order_id } =
+            serde_json::from_value(job.payload.clone()).map_err(Error::internal)?;
+        self.0.loyalty.order_changed(tenant, order_id).await
     }
 }
 

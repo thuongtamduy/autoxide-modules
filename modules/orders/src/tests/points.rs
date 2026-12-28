@@ -22,7 +22,7 @@ fn host() -> Vec<&'static str> {
 fn rules(day: &str) -> Value {
     json!({
         "starts_on": day, "name": "Hội bạn Ada", "terms": "Mua hàng thì có điểm.", "seller_name": "Cửa hàng Ví Dụ", "seller_address": "1 Đường Ví Dụ",
-        "seller_phone": "0912 000 000", "area": "Toàn quốc", "earn_points": 1, "earn_per_minor": 10_000, "point_value_minor": 100, "expiry_months": 12,
+        "seller_phone": "0912 000 000", "area": "Toàn quốc", "ends_on": "2035-12-31", "earn_points": 1, "earn_per_minor": 10_000, "point_value_minor": 100, "expiry_months": 12,
         "tiers": [],
     })
 }
@@ -38,8 +38,19 @@ async fn club(test: &TestDatabase) -> Store {
 /// Người mua `who` có hồ sơ, tham gia, và có `points` điểm. Trả ID khách.
 async fn joins(store: &Store, who: &str, points: i64) -> String {
     let made = ok(store, who, "PATCH", "/customers/me", Some(json!({"name": "Lan"}))).await;
-    ok(store, who, "POST", "/customers/me/membership", Some(json!({"agreed": true}))).await;
-    gives(store, "host", &id(&made), points).await;
+    ok(
+        store,
+        who,
+        "POST",
+        "/customers/me/membership",
+        Some(
+            json!({"agreed": true, "birth_date": "1990-01-01", "identity_number": "001090000123"}),
+        ),
+    )
+    .await;
+    if points > 0 {
+        gives(store, "host", &id(&made), points).await;
+    }
     id(&made)
 }
 
@@ -94,6 +105,78 @@ async fn returns(store: &Store, order: &Value, line: usize, count: i64) {
     ok(store, "boss", "POST", &format!("/orders/returns/{}/receive", id(&back)), Some(json!({})))
         .await;
     drain(store).await;
+}
+
+/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
+#[cfg(test)]
+mod kit {
+    use autoxide_kernel::unstable::db::SqlQueries as _;
+    use autoxide_testkit::TestApp;
+
+    /// Đổi tên một bảng của `customers`: mọi việc về điểm lỗi cho tới khi đổi lại.
+    pub(super) async fn renames(app: &TestApp, from: &str, to: &str) {
+        let tenant = app.default_tenant();
+        let tenants = autoxide_testkit::all_tenants(tenant.database());
+        let write = tenants.begin_write().await.unwrap();
+        write.sql(&format!("ALTER TABLE {from} RENAME TO {to}")).execute().await.unwrap();
+        write.commit().await.unwrap();
+    }
+}
+
+/// Phần điểm hỏng thì người mua vẫn nhận thư báo đơn, và điểm tới sau khi nó chạy lại.
+#[tokio::test]
+async fn diem_hong_khong_chan_thu_bao_don() {
+    TestDatabase::run(async |test| {
+        let store = club(test).await;
+        let lan = joins(&store, "lan", 0).await;
+        let pan = store.goods("CHAO", 500_000, 9).await;
+        drain(&store).await;
+        let mailer = store.api::<FakeMailer>().unwrap();
+        mailer.clear();
+        let order = buys(&store, "lan", &[(&pan, 1)], 0).await;
+        kit::renames(&store, "customers_points_order", "away").await;
+        store.steps(&order, &["confirm", "ship", "deliver"]).await;
+        store.pays(&order, owed(&store, &order).await).await;
+        store.step(&order, "complete").await;
+        drain(&store).await;
+        let told = store.api::<FakeNotifier>().unwrap().sent().len();
+        assert!(told >= 4, "{told}");
+        kit::renames(&store, "away", "customers_points_order").await;
+        store.clock().advance(Duration::from_hours(1));
+        drain(&store).await;
+        assert_eq!(points(&store, "host", &lan).await, 50);
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Dùng thêm một điểm không làm mất miễn phí giao: mức đó xét tiền hàng trước khi trừ điểm.
+#[tokio::test]
+async fn diem_khong_lam_mat_mien_phi_giao() {
+    TestDatabase::run(async |test| {
+        let store = club(test).await;
+        let pan = store.goods("CHAO", 210_000, 9).await;
+        let method = json!({"method": {"name": "Nội thành", "fee_minor": 30_000, "free_from_minor": 200_000, "position": 1}, "org_id": root(&store).as_uuid()});
+        let method = ok(&store, "boss", "POST", "/orders/shipping-methods", Some(method)).await;
+        joins(&store, "lan", 1_000).await;
+        fills(&store, "lan", &[(&pan, 1)]).await;
+        for (points, total) in [(0, 210_000), (100, 200_000), (1_000, 110_000), (101, 199_900)] {
+            let mut body = store.order(&format!("k-{points}"), total);
+            (body["shipping_method"], body["points"]) = (method["id"].clone(), json!(points));
+            let ask = json!({"address": body["address"], "shipping_method": method["id"], "points": points});
+            let seen = ok(&store, "lan", "POST", "/orders/checkout/quote", Some(ask)).await;
+            let found = (minor(&seen, "shipping_minor"), minor(&seen, "total_minor"));
+            assert_eq!(found, (0, total), "{points} points");
+            if points == 101 {
+                let order = ok(&store, "lan", "POST", "/orders/checkout", Some(body)).await;
+                assert_eq!(owed(&store, &order["order"]).await, total);
+            }
+        }
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -346,7 +429,7 @@ async fn tach_gop_khi_don_con_do() {
         // Ada ở gốc, Bob ở nhánh A sắp tách.
         for (name, org) in [("Ada", world.tree.root.as_uuid()), ("Bob", a)] {
             let who = ok(&world, "host", "POST", "/customers", Some(json!({"name": name, "org_id": org}))).await;
-            ok(&world, "host", "POST", &format!("/customers/{}/membership", id(&who)), Some(json!({"agreed": true}))).await;
+            ok(&world, "host", "POST", &format!("/customers/{}/membership", id(&who)), Some(json!({"agreed": true, "birth_date": "1990-01-01", "identity_number": "001090000123"}))).await;
             gives(&world, "host", &id(&who), 1_000).await;
             people.push(id(&who));
         }

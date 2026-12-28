@@ -135,7 +135,8 @@ pub(crate) struct ProgramRequest {
     /// The order needs at least this many of them. Default 0.
     #[schema(minimum = 0)]
     min_quantity: Option<i64>,
-    /// `true`: also on goods whose price comes from a price list of a customer group. Default `false`.
+    /// `true`: also on goods whose price comes from a price list of a customer group. Default `false`. The prices of a
+    /// tier of the loyalty programme do not count as such: promotions always come on top of them.
     with_price_lists: Option<bool>,
     /// `automatic` (default), or `code`: only with a discount code.
     #[schema(example = "automatic")]

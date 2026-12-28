@@ -5,7 +5,7 @@ use super::*;
 fn club_rules(day: &str) -> Value {
     json!({
         "starts_on": day, "name": "Hội bạn Ada", "terms": "Mua hàng thì có điểm.", "seller_name": "Cửa hàng Ví Dụ", "seller_address": "1 Đường Ví Dụ",
-        "seller_phone": "0912 000 000", "area": "Toàn quốc", "earn_points": 1, "earn_per_minor": 10_000, "point_value_minor": 100,
+        "seller_phone": "0912 000 000", "area": "Toàn quốc", "ends_on": "2035-12-31", "earn_points": 1, "earn_per_minor": 10_000, "point_value_minor": 100,
         "tiers": [{"name": "Vàng", "threshold": 1_000_000}],
     })
 }
@@ -16,7 +16,16 @@ async fn club(store: &Store) -> (String, String) {
         ok(store, "host", "POST", "/customers/loyalty/versions", Some(club_rules("2026-08-20")))
             .await;
     let lan = id(&ok(store, "lan", "PATCH", "/customers/me", Some(json!({"name": "Lan"}))).await);
-    ok(store, "lan", "POST", "/customers/me/membership", Some(json!({"agreed": true}))).await;
+    ok(
+        store,
+        "lan",
+        "POST",
+        "/customers/me/membership",
+        Some(
+            json!({"agreed": true, "birth_date": "1990-01-01", "identity_number": "001090000123"}),
+        ),
+    )
+    .await;
     let points = json!({"key": "k", "points": 5_000, "reason": "goodwill", "note": "x"});
     ok(store, "host", "POST", &format!("/customers/{lan}/points"), Some(points)).await;
     (lan, text(&made["tiers"][0]["tier_id"]))

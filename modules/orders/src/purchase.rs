@@ -24,6 +24,7 @@ use crate::points::{self, Buying};
 use crate::pricing::{self, Place, PricedLine};
 use crate::service::OrderService;
 use crate::settings::{self, Shop};
+use crate::shipping;
 use crate::text::{self, NAME_MAX, NOTE_MAX};
 use crate::totals::{self, AMOUNT_MAX, Cut, Draft, Rules, Totals};
 
@@ -214,7 +215,7 @@ fn discount_lines(good: &[PricedLine], plain: &Totals, rewarded: bool) -> Vec<Di
             amount_minor: parts.iter().map(|part| part.amount_minor).sum(),
             before_minor: price.regular_minor.and_then(|one| one.checked_mul(line.quantity)),
             everyone_minor: line.ceiling_minor.filter(|_| rewarded),
-            from_price_list: price.price_list_id.is_some(),
+            from_price_list: price.price_list_id.is_some() && !rewarded,
             tax_category: info.tax_category.clone(),
         })
     });
@@ -357,6 +358,7 @@ impl OrderService {
         let points = self.points_offer(tenant, buying).await?;
         let by_points = points.as_ref().and_then(|offer| points::applied(offer, query.locale));
         let (cut, paid_with_points) = by_points.unzip();
+        let by_points = cut.is_some().then_some(cuts.len());
         cuts.extend(cut);
 
         let mut problems = Vec::new();
@@ -391,7 +393,7 @@ impl OrderService {
                 province_code: codes.map(|(province, _)| province),
                 commune_code: codes.map(|(_, commune)| commune).filter(|code| !code.is_empty()),
                 goods: &goods,
-                goods_minor: before.total_minor,
+                goods_minor: shipping::counted(currency, before, by_points, &looked_at)?,
             };
             rates = self.rates(tenant, query).await?;
         }

@@ -130,6 +130,8 @@ impl Module for OrdersModule {
         context.subscribe(moved.allowed_while_read_only())?;
         let missed = Arc::new(points::Missed(service.clone()));
         context.job(JobRegistration::new(points::CATCH_UP, missed))?;
+        let again = Arc::new(points::TellAgain(service.clone()));
+        context.job(JobRegistration::new(points::TellPoints::KIND, again))?;
         let expire = Arc::new(Expire(service.clone()));
         context.job(JobRegistration::new(ExpireDue::KIND, expire.clone()))?;
         context.job(JobRegistration::new(jobs::RECONCILE, Arc::new(Reconcile(service.clone()))))?;
