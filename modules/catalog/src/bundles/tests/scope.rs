@@ -182,11 +182,21 @@ async fn doi_nhanh_thi_mon_ngoai_tam_voi_nhu_da_mat() {
         crate::search::tests::unit_moved(&app, &tenant).await;
         assert_eq!(state().await, (false, false, false, Value::Null));
         assert_eq!(whole().await, (false, json!("unavailable")));
-        // Dời về thì bán lại.
+        // Thay bằng món dùng được ở chỗ mới thì mọi website bán lại; đặt lại món cũ thì không được.
+        let other =
+            on_sale(&app, "ada", at(simple("Món chung", "MON-C"), tree.root).unwrap()).await;
+        ok(&app, "PUT", &slot(&made), parts(&[(first(&other), 1)])).await;
+        assert_eq!(state().await, (true, true, false, json!("MON-C")));
+        assert_eq!(whole().await, (true, json!("on_sale")));
+        let (status, _) =
+            send(&app, "ada", "PUT", &slot(&made), "*", parts(&[(first(&part), 1)])).await;
+        assert_eq!(status.as_u16(), 422);
+        // Dời về thì đặt lại được món cũ.
         let write = autoxide_testkit::all_tenants(tenant.database()).begin_write().await.unwrap();
         OrgTree::move_subtree(&write, tenant.id(), tree.a1, tree.a, 8).await.unwrap();
         write.commit().await.unwrap();
         crate::search::tests::unit_moved(&app, &tenant).await;
+        ok(&app, "PUT", &slot(&made), parts(&[(first(&part), 1)])).await;
         assert_eq!(state().await, (true, true, true, json!("MON-A")));
         assert_eq!(whole().await, (true, json!("on_sale")));
     })

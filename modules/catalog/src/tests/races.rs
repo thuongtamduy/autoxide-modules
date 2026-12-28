@@ -8,6 +8,7 @@ use autoxide_testkit::{TestApp, TestDatabase};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::entity::Variant;
 use crate::price_spans::tests::every_write::exact;
 use crate::rules::tests::World;
 use crate::tests::categories::category;
@@ -290,6 +291,57 @@ async fn xoa_va_doi_danh_muc_chen_voi_lenh_khac() {
         assert_eq!(failed, Vec::<String>::new());
         while app.deliver_events().await.unwrap() + app.run_jobs().await.unwrap() > 0 {}
         exact(&app.default_tenant(), "sau khi ghi chen nhau").await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Xoá hẳn một sản phẩm khoá nhiều biến thể. Bên khác đang giữ chúng theo thứ tự ngược lại (tin tồn kho kể lại, chẳng hạn) thì một bên phải làm lại: người xoá
+/// không nhận 5xx. Chưa kịp kẹt vì máy chậm thì test vẫn đạt, không đỏ oan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn xoa_han_gap_ben_giu_khoa_nguoc_thu_tu() {
+    TestDatabase::run(async |test| {
+        let app = crate::tests::app(test).await;
+        let tenant = app.default_tenant();
+        for reversed in [false, true] {
+            let names = |code: &str| json!({"code": code, "names": {"vi": code}});
+            let variant = |code: &str| json!({"sku": format!("{code}-{reversed}"), "options": {"co": code}, "price": {"amount_minor": 1000}});
+            let body = json!({"kind": "physical", "translations": [{"locale": "vi", "name": format!("H {reversed}")}],
+                "options": [{"code": "co", "names": {"vi": "Cỡ"}, "values": [names("a"), names("b")]}],
+                "variants": [variant("a"), variant("b")]});
+            let made = ok(&app, "POST", "/products", Some(body)).await;
+            let mut ids: Vec<Uuid> = made["variants"].as_array().unwrap().iter().map(|one| id(one).parse().unwrap()).collect();
+            ids.sort();
+            if reversed {
+                ids.reverse();
+            }
+            let uri = format!("/products/{}", id(&made));
+            ok(&app, "DELETE", &uri, None).await;
+            let hold = tenant.db().begin_write().await.unwrap();
+            let lock = async |id: Uuid| {
+                let find = hold.find::<Variant>().only_deleted().filter(Variant::ID.eq(id));
+                find.for_update().all().await.map(|rows| rows.len())
+            };
+            assert_eq!(lock(ids[0]).await.unwrap(), 1);
+            let trash = format!("/trash{uri}");
+            let purge = send(&app, "ada", "DELETE", &trash, "*", None);
+            let other = async {
+                tokio::time::sleep(Wait::from_millis(400)).await;
+                // Database có thể chọn huỷ bên này thay cho lệnh xoá.
+                let _ = lock(ids[1]).await;
+            };
+            let mut purge = std::pin::pin!(purge);
+            let early = tokio::select! {
+                answer = &mut purge => Some(answer),
+                () = other => None,
+            };
+            hold.rollback().await.unwrap();
+            let (status, answer) = match early {
+                Some(answer) => answer,
+                None => purge.await,
+            };
+            assert_eq!(status.as_u16(), 204, "{answer}");
+        }
     })
     .await
     .unwrap();

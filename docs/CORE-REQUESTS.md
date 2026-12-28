@@ -132,7 +132,7 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Cần gì:** đưa `unstable::tenancy::RelocationCheck` cùng `RelocationContext`, `RelocationKind`, `Narrowed`, `context.contribute` cho nó, `DormantContext::relocation_check`, và phần đọc bản chạy thử trong test (`TenantRelocations::plan`, `RelocationInput`) ra hạng ổn định.
 - **Vì sao chung:** module nào có luật riêng về dữ liệu ở nút trên cũng cần góp ý vào bản chạy thử hay làm nốt trong transaction chép. Không thuộc ngành nào; không phụ thuộc database.
 - **Module dùng:** `catalog` (ngay); `content`, `customers` (sau).
-- **Tạm thời trong module:** dùng bản thử nghiệm ở một file (`DECISIONS.md`, "Cách làm").
+- **Tạm thời trong module:** dùng bản thử nghiệm ở ba file (`DECISIONS.md`, "Cách làm").
 - **Ngày ghi / báo điều phối:** 28/12/2026
 
 ## Core đã có, module chưa dùng

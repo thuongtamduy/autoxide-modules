@@ -5,7 +5,9 @@
 //! của khách chưa có module này thì không giao lại: [`CatchUp`] làm lại đủ các việc đó khi module chạy trở lại, nên việc mới nào chờ event này thì
 //! cũng phải thêm vào nó.
 
+mod copying;
 mod merging;
+mod splitting;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -33,7 +35,7 @@ use crate::versions::clean::CLEAN as CLEAN_VERSIONS;
 use crate::versions::job::KeepVersions;
 use crate::{PURGE_TRASH, categories, tree, versions};
 
-pub(crate) use merging::TwinsElsewhere;
+pub(crate) use copying::WhileCopying;
 
 /// Event của core, ghi ở khách NHẬN dữ liệu khi lượt tách / gộp đã xong.
 pub(crate) const FINISHED: &str = "kernel.relocation_finished";
@@ -253,7 +255,7 @@ async fn lift(tenant: &TenantContext) -> Result<(), Error> {
 /// danh mục dùng chung (tách), hay vừa gộp về từ bản chép đó:
 /// - lệnh "mọi website" mang nút của khách cũ: theo nút mới của thứ bị ẩn;
 /// - vừa gộp về: lệnh "mọi website" của khách vừa gộp trên thứ mà khách nhận giữ ở nút trên thì nay chỉ là lệnh của nhánh đó;
-/// - vừa tách: bản chép của lệnh chỉ dành cho website của nhánh khác thì bỏ, khách cũ vẫn giữ dòng của nó. Bản chép còn lại nhận ID mới: cùng ID thì
+/// - vừa tách: lệnh của một nút trên nhánh đã được đặt lại ở nút gốc lúc chép (`splitting.rs`); bản chép của lệnh chỉ dành cho website của nhánh khác thì bỏ, khách cũ vẫn giữ dòng của nó. Bản chép còn lại nhận ID mới: cùng ID thì
 ///   lúc gộp core chỉ giữ dòng của khách nhận, và lệnh khách kia đã gỡ sẽ xoá mất lệnh bên này còn hiệu lực. `origin_id` nối các bản của một lệnh, để tách rồi gộp nhiều lần không nhân
 ///   đôi sổ.
 ///

@@ -290,7 +290,7 @@ impl Module for CatalogModule {
         let moved = Subscription::new(relocation::FINISHED, Arc::new(relocation::FixAfter));
         context.subscribe(moved.allowed_while_read_only())?;
         context.job(relocation::catch_up(core.refresher.clone()))?;
-        context.contribute::<dyn RelocationCheck>(Arc::new(relocation::TwinsElsewhere))?;
+        context.contribute::<dyn RelocationCheck>(Arc::new(relocation::WhileCopying))?;
         let reader = Arc::new(reader::Reader::new(core.shops, core.images, public));
         context.tools(vec![variants_lookup::tool(&reader)])?;
         context.routes(variants_lookup::routes(reader.clone()))?;
@@ -299,7 +299,7 @@ impl Module for CatalogModule {
 
     // Module bị tắt vẫn phải bỏ dấu người dùng đã xoá tài khoản, và vẫn xuất được dữ liệu về họ. Dữ liệu của nó vẫn được tách, gộp.
     fn dormant(&self, context: &mut DormantContext<'_>) -> Result<(), Error> {
-        context.relocation_check(Arc::new(relocation::TwinsElsewhere));
+        context.relocation_check(Arc::new(relocation::WhileCopying));
         context.personal_data(Arc::new(people::People))?;
         context.on_user_deleted(Arc::new(people::People))
     }

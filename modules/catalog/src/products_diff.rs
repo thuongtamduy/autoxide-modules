@@ -1,14 +1,18 @@
 //! Một lệnh sửa có đổi thứ mà phần khác chép lại hay không: giá theo giờ, bản đã đăng, khoá tìm.
 
+use std::collections::BTreeSet;
+
 use crate::products::ProductFull;
 
-/// Lệnh sửa có đổi thứ quyết giá người mua thấy: đang bán hay không, biến thể nào đang bật, giá niêm yết.
+/// Lệnh sửa có đổi thứ quyết giá người mua thấy: đang bán hay không, biến thể nào đang bật, giá niêm yết, món của combo (combo có món ngoài tầm với
+/// thì không có dòng giá: `bundles::with_part_away`).
 pub(crate) fn prices_changed(before: &ProductFull, after: &ProductFull) -> bool {
     let of = |full: &ProductFull| {
         let on = full.variants.iter().filter(|variant| variant.row.active);
         let mut on: Vec<_> = on.map(|one| (one.row.id, one.prices.clone())).collect();
         on.sort_by_key(|(id, _)| *id);
-        (full.is_active(), on)
+        let parts = full.components.iter().map(|one| (one.row.variant_id, one.row.component_id));
+        (full.is_active(), on, parts.collect::<BTreeSet<_>>())
     };
     (before.is_active() || after.is_active()) && of(before) != of(after)
 }

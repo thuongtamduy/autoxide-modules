@@ -156,11 +156,15 @@ impl ProductService {
         principal: &Principal,
         id: Uuid,
     ) -> Result<(), Error> {
-        let transaction = tenant.db().begin_write().await?;
-        let full = trashed(&transaction, principal, id).await?;
         let actor = Actor::from(principal);
-        self.erase(&transaction, tenant, actor, vec![full]).await?;
-        transaction.commit().await?;
+        // Khoá nhiều dòng của một sản phẩm: có thể kẹt với bên đang giữ chúng theo thứ tự khác, khi đó làm lại cả lượt.
+        let attempt = async || {
+            let transaction = tenant.db().begin_write().await?;
+            let full = trashed(&transaction, principal, id).await?;
+            self.erase(&transaction, tenant, actor, vec![full]).await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(attempt).await?;
         self.images.settle_product_now(tenant, actor, id).await;
         Ok(())
     }
@@ -235,15 +239,19 @@ impl Purge for ProductService {
         ids: &[Uuid],
         trashed_before: Timestamp,
     ) -> Result<(), Error> {
-        let transaction = tenant.db().begin_write().await?;
-        let due: Cond<Product> = Product::DELETED_AT.lt(Some(trashed_before));
-        let find = transaction.find::<Product>().only_deleted();
-        let find = find.filter(Product::ID.is_in(ids.to_vec())).filter(due);
-        let products = find.order_asc(Product::ID).for_update().all().await?;
-        let count = products.len();
-        let products = assemble(&transaction, products).await?;
-        self.erase(&transaction, tenant, Actor::system(), products).await?;
-        transaction.commit().await?;
+        let attempt = async || {
+            let transaction = tenant.db().begin_write().await?;
+            let due: Cond<Product> = Product::DELETED_AT.lt(Some(trashed_before));
+            let find = transaction.find::<Product>().only_deleted();
+            let find = find.filter(Product::ID.is_in(ids.to_vec())).filter(due);
+            let products = find.order_asc(Product::ID).for_update().all().await?;
+            let count = products.len();
+            let products = assemble(&transaction, products).await?;
+            self.erase(&transaction, tenant, Actor::system(), products).await?;
+            transaction.commit().await?;
+            Ok(count)
+        };
+        let count = tenant.db().write_with_retry(attempt).await?;
         tracing::info!(count, "trashed products deleted for good");
         Ok(())
     }
