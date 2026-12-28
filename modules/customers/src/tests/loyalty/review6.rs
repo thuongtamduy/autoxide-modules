@@ -7,6 +7,7 @@ use super::moving::world;
 use super::review5::{MAIL, detaches, erases, exported, next, promised};
 use super::*;
 use crate::api::Customers;
+use crate::contacts::release;
 use crate::loyalty::balances::received;
 
 /// Lời tham gia, với ngày sinh này (`None`: không gửi).
@@ -82,34 +83,109 @@ async fn gop_giu_email_nhan_vien_ghi() {
     .unwrap();
 }
 
-/// Nhân viên kiểm được email là của người đó thì nói ra; hồ sơ khác đang giữ nó thì báo trùng.
+/// Xác nhận email, số của khách `id`, theo đúng phiên bản vừa đọc.
+async fn checks(club: &Club, id: &str, who: &str, kinds: Value) -> (u16, Value) {
+    let uri = format!("/{id}");
+    let version = text(&ok(club, "GET", &uri, "boss", None).await["version"]);
+    let body = Some(json!({"checked": kinds}));
+    let (status, answer) = call_at(club, "PATCH", &uri, who, body, Some(&version)).await;
+    (status.as_u16(), answer)
+}
+
+fn problems(answer: &Value) -> Vec<String> {
+    let all = answer["errors"].as_array().unwrap().iter();
+    all.map(|one| format!("{}:{}", text(&one["field"]), text(&one["code"]))).collect()
+}
+
+/// Nhân viên kiểm được email là của người đó thì nói ra; hồ sơ khác đang giữ nó thì báo trùng. Từ đó xuất, xoá theo email là trọn hồ sơ, dù còn tài khoản hay không.
 #[tokio::test]
 async fn nhan_vien_xac_nhan() {
+    for detached in [false, true] {
+        TestDatabase::run(async |test| {
+            let club = club(test).await;
+            let me = json!({"name": "Ada", "email": MAIL});
+            let own = text(&ok(&club, "PATCH", "/me", "lan", Some(me)).await["id"]);
+            let uri = format!("/{own}");
+            for (kind, problem) in [("phone", "missing"), ("name", "choice")] {
+                let (_, answer) = checks(&club, &own, "boss", json!([kind])).await;
+                assert_eq!(problems(&answer), [format!("checked.0:{problem}")]);
+            }
+            let blind = Some(json!({"checked": ["email"]}));
+            let found = refused(&club, "PATCH", &uri, "boss", blind).await;
+            assert_eq!(found.2, ["checked:version"]);
+            if detached {
+                detaches(&club, uuid(&own)).await;
+            }
+            assert_eq!(exported(&club).await.0, 0);
+            // Gửi lại đúng email như mọi form vẫn làm thì chưa phải là đã kiểm.
+            let same = json!({"name": "Ada B", "email": MAIL});
+            let shown = ok(&club, "PATCH", &uri, "boss", Some(same)).await;
+            assert_eq!(shown["unchecked"], json!(["email"]));
+            let (status, answer) = checks(&club, &own, "boss", json!(["email"])).await;
+            assert_eq!((status, &answer["data"]["unchecked"]), (200, &json!([])));
+            assert_eq!(exported(&club).await.0, 1);
+            // Người khác tự gõ cùng email; nhân viên không xác nhận được cho họ nữa.
+            let me = json!({"name": "Hoa", "email": MAIL});
+            let other = text(&ok(&club, "PATCH", "/me", "minh", Some(me)).await["id"]);
+            let (status, answer) = checks(&club, &other, "boss", json!(["email"])).await;
+            assert_eq!((status, &answer["code"]), (409, &json!("customers.email_taken")));
+            erases(&club).await;
+            assert_eq!(call(&club, "GET", &uri, "boss", None).await.0.as_u16(), 404);
+            let left = ok(&club, "GET", &format!("/{other}"), "boss", None).await;
+            assert_eq!((&left["name"], &left["email"]), (&json!("Hoa"), &Value::Null));
+        })
+        .await
+        .unwrap();
+    }
+}
+
+/// AI agent không gọi lại, không gửi thư cho ai: nó không xác nhận được, và email nó sửa thì chờ người kiểm, kể cả khi nó xoá đi rồi ghi lại.
+#[tokio::test]
+async fn ai_agent_khong_xac_nhan_duoc() {
+    for detached in [false, true] {
+        TestDatabase::run(async |test| {
+            let club = with_agent(test).await;
+            let me = json!({"name": "Lan", "email": MAIL});
+            let own = text(&ok(&club, "PATCH", "/me", "lan", Some(me)).await["id"]);
+            if detached {
+                detaches(&club, uuid(&own)).await;
+            }
+            let (_, answer) = checks(&club, &own, "agent", json!(["email"])).await;
+            assert_eq!(problems(&answer), ["checked:person"]);
+            for email in [Value::Null, json!(MAIL)] {
+                let body = Some(json!({"email": email}));
+                ok(&club, "PATCH", &format!("/{own}"), "agent", body).await;
+            }
+            let shown = ok(&club, "GET", &format!("/{own}"), "boss", None).await;
+            assert_eq!(shown["unchecked"], json!(["email"]), "{detached}");
+            assert_eq!(exported(&club).await.0, 0);
+            // Ada thật vẫn được thêm.
+            customer(&club, "boss", json!({"name": "Ada", "email": MAIL})).await;
+        })
+        .await
+        .unwrap();
+    }
+}
+
+/// Xoá theo email không làm số điện thoại đã kiểm của hồ sơ đó thành chưa kiểm, dù số ấy vừa được hồ sơ khác nhả ra.
+#[tokio::test]
+async fn xoa_email_giu_so_da_kiem() {
     TestDatabase::run(async |test| {
         let club = club(test).await;
-        let me = json!({"name": "Ada", "email": MAIL});
+        let me = json!({"name": "Ada", "email": MAIL, "phone": "0912 000 111"});
         let own = text(&ok(&club, "PATCH", "/me", "lan", Some(me)).await["id"]);
-        let uri = format!("/{own}");
-        for (checked, problem) in [("phone", "missing"), ("name", "choice")] {
-            let body = Some(json!({"checked": [checked]}));
-            let found = refused(&club, "PATCH", &uri, "boss", body).await;
-            assert_eq!(found.2, [format!("checked.0:{problem}")]);
-        }
+        assert_eq!(checks(&club, &own, "boss", json!(["phone"])).await.0, 200);
         detaches(&club, uuid(&own)).await;
-        assert_eq!(exported(&club).await.0, 0);
-        // Gửi lại đúng email như mọi form vẫn làm thì chưa phải là đã kiểm.
-        let same = json!({"name": "Ada B", "email": MAIL});
-        let shown = ok(&club, "PATCH", &uri, "boss", Some(same)).await;
-        assert_eq!(shown["unchecked"], json!(["email"]));
-        let shown = ok(&club, "PATCH", &uri, "boss", Some(json!({"checked": ["email"]}))).await;
-        assert_eq!(shown["unchecked"], json!([]));
-        assert_eq!(exported(&club).await.0, 1);
-        // Người khác tự gõ cùng email; nhân viên không xác nhận được cho họ nữa.
-        let me = json!({"name": "Hoa", "email": MAIL});
-        let other = text(&ok(&club, "PATCH", "/me", "lan", Some(me)).await["id"]);
-        let body = Some(json!({"checked": ["email"]}));
-        let found = refused(&club, "PATCH", &format!("/{other}"), "boss", body).await;
-        assert_eq!((found.0, found.1.as_str()), (409, "customers.email_taken"));
+        // Như sau khi gộp khách thuê: bên kia giữ số, rồi bỏ.
+        let write = club.here.db().begin_write().await.unwrap();
+        release(&write, uuid(&own)).await.unwrap();
+        write.commit().await.unwrap();
+        erases(&club).await;
+        let shown = ok(&club, "GET", &format!("/{own}"), "boss", None).await;
+        assert_eq!((&shown["email"], &shown["unchecked"]), (&Value::Null, &json!([])));
+        let other = json!({"name": "Bob", "phone": "0912 000 111"});
+        let found = refused(&club, "POST", "", "boss", Some(other)).await;
+        assert_eq!((found.0, found.1.as_str()), (409, "customers.phone_taken"));
     })
     .await
     .unwrap();
@@ -173,15 +249,21 @@ async fn gop_hai_ngay_sinh() {
     }
 }
 
+/// Cửa hàng có thêm một AI agent (`agent`) có đủ quyền.
+async fn with_agent(test: &TestDatabase) -> Club {
+    test.clock().set(at(OPENING));
+    let agent = Principal::new(Uuid::from_u128(0xa1), ALL.map(str::to_owned));
+    let agent = agent.with_actor_kind(ActorKind::Agent);
+    let club = Club::over(shop_of(builder(test).principal("agent", agent)).await);
+    ok(&club, "POST", "/loyalty/versions", "boss", Some(rules(json!({})))).await;
+    club
+}
+
 /// AI agent nói người 17 tuổi là người lớn thì không được tin hơn lời người đó tự khai. Hội viên hoá ra là trẻ em thì câu trả lời nói việc phải làm.
 #[tokio::test]
 async fn ai_agent_khai_tuoi() {
     TestDatabase::run(async |test| {
-        test.clock().set(at(OPENING));
-        let agent = Principal::new(Uuid::from_u128(0xa1), ALL.map(str::to_owned));
-        let agent = agent.with_actor_kind(ActorKind::Agent);
-        let club = Club::over(shop_of(builder(test).principal("agent", agent)).await);
-        ok(&club, "POST", "/loyalty/versions", "boss", Some(rules(json!({})))).await;
+        let club = with_agent(test).await;
         ok(&club, "PATCH", "/me", "lan", Some(json!({"name": "Lan"}))).await;
         let me = ok(&club, "POST", "/me/membership", "lan", born(Some("2009-03-04"))).await;
         let lan = uuid(&text(&me["customer_id"]));
@@ -281,15 +363,79 @@ async fn nhap_so_du_luc_gop() {
         let body = json!({"csv": format!("customer,points\n{ada},100"), "key": "k", "note": "x"});
         ok(&club, "POST", "/points/import", "boss", Some(body)).await;
         merge(&club, other, ada).await;
-        let named = [ada, other].into_iter().collect();
         let transaction = club.here.db().begin_write().await.unwrap();
         for points in [100, 200] {
-            let found = received(&transaction, other, points, "import:k", &named).await;
+            let found = received(&transaction, other, points, "import:k").await;
             assert_eq!(found.unwrap_err().code(), "customers.balance_unclear");
         }
-        let fresh = received(&transaction, other, 100, "import:other", &named).await;
+        let fresh = received(&transaction, other, 100, "import:other").await;
         assert!(!fresh.unwrap());
         transaction.rollback().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+/// Máy chủ dừng giữa file, hai hồ sơ trong file gộp làm một, rồi file được gửi lại: dòng còn lại không được coi là đã cộng, và người đã có điểm không được cộng thêm.
+#[tokio::test]
+async fn gui_lai_file_sau_khi_gop() {
+    for bee_points in [100, 70] {
+        TestDatabase::run(async |test| {
+            let club = club(test).await;
+            let mut people = Vec::new();
+            for name in ["Ada", "Bee", "Cam"] {
+                people.push(club.member(name).await);
+            }
+            let (ada, bee, cam) = (people[0], people[1], people[2]);
+            let sends = async |lines: String| {
+                let csv = format!("customer,points\n{lines}");
+                let body = json!({"csv": csv, "key": "k", "note": "x"});
+                ok(&club, "POST", "/points/import", "boss", Some(body)).await
+            };
+            sends(format!("{bee},{bee_points}\n{cam},50")).await;
+            merge(&club, ada, bee).await;
+            for _ in 0..2 {
+                let told = sends(format!("{ada},100\n{cam},50")).await;
+                assert_eq!((&told["added"], &told["known"]), (&json!(0), &json!(1)));
+                assert_eq!(told["missed"][0]["code"], "customers.balance_unclear");
+            }
+            assert_eq!((club.points(ada).await, club.points(cam).await), (bee_points, 50));
+            // Người có đúng dòng của mình, và hồ sơ gộp vào từ TRƯỚC khi có dòng đó: chắc là của họ.
+            let old = club.member("Cam cũ").await;
+            merge(&club, cam, old).await;
+            club.clock().advance(autoxide_kernel::time::Duration::from_secs(1));
+            let csv = format!("customer,points\n{cam},7");
+            for known in [0, 1] {
+                let body = json!({"csv": csv, "key": "later", "note": "x"});
+                let told = ok(&club, "POST", "/points/import", "boss", Some(body)).await;
+                assert_eq!(told["known"], known, "{told}");
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
+
+/// Kéo dài bộ trước làm điều bộ sau lấy bớt mất lâu hơn: lý do cũ không đủ. Chữ quyền lợi của một hạng bị bỏ trống cũng là lấy bớt.
+#[tokio::test]
+async fn keo_dai_bo_truoc_va_bo_quyen_loi() {
+    TestDatabase::run(async |test| {
+        let (club, tiers) = promised(test).await;
+        let mut silent = tiers.clone();
+        silent[1]["benefits"] = Value::Null;
+        let found = refused(&club, "POST", "/loyalty/versions", "boss", Some(next(&silent, json!({})))).await;
+        assert_eq!(found.2, ["tiers.1.benefits:worse"]);
+        let write = async |change: Value| {
+            ok(&club, "POST", "/loyalty/versions", "boss", Some(next(&tiers, change))).await
+        };
+        let middle = write(json!({})).await;
+        write(json!({"starts_on": "2026-12-30", "ends_on": "2030-12-31", "earn_per_minor": 20_000, "worse_reason": "Hai ngày cuối"})).await;
+        let uri = format!("/loyalty/versions/{}", text(&middle["id"]));
+        let longer = Some(next(&tiers, json!({"ends_on": "2030-12-31"})));
+        let version = text(&middle["version"]);
+        let (status, answer) = call_at(&club, "PUT", &uri, "boss", longer, Some(&version)).await;
+        let worse = json!("customers.loyalty_next_rules_worse");
+        assert_eq!((status.as_u16(), &answer["code"]), (409, &worse));
     })
     .await
     .unwrap();

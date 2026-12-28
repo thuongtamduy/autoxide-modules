@@ -54,47 +54,32 @@ async fn both_sides(test: &TestDatabase) -> (World, Uuid, Uuid, Uuid) {
     (world, north, root, order)
 }
 
-/// Khách ở khách thuê mới có tài khoản mà bên đó không còn: xoá theo email chỉ gỡ email (chưa chắc của người đang hỏi). Gỡ tài khoản, hay xoá theo ID hồ sơ mà bản xuất nêu, thì hết sạch.
+/// Khách ở khách thuê mới có tài khoản mà bên đó không còn: email do nhân viên ghi thì hồ sơ là người đó, xoá theo email là hết sạch, đã gỡ tài khoản hay chưa. Email chưa ai kiểm: `review5.rs`.
 #[tokio::test]
 async fn xoa_du_lieu_sau_khi_tach() {
-    TestDatabase::run(async |test| {
-        let (world, north, ..) = both_sides(test).await;
-        let club = &world.club;
-        ok(
-            club,
-            "PATCH",
-            &format!("/{north}"),
-            "north",
-            Some(json!({"email": "ngan@example.com"})),
-        )
-        .await;
-        let people = club.modules().personal_data();
-        let email = Subject::Email("ngan@example.com".to_owned());
-        let export = async || people.subjects().export(&club.here, &email).await.unwrap();
-        let named = export().await["customers"]["named_in_accounts"].clone();
-        assert_eq!(named, json!([{"customer_id": north, "matched": "email"}]));
-        people.subjects().erase(&club.here, &email).await.unwrap();
-        assert_eq!(club.points(north).await, 500);
-        assert_eq!(ok(club, "GET", &format!("/{north}"), "north", None).await["name"], "Ngân");
-        // Đường thứ nhất: gỡ tài khoản rồi thì hồ sơ LÀ người có email đó.
-        ok(
-            club,
-            "PATCH",
-            &format!("/{north}"),
-            "north",
-            Some(json!({"email": "ngan@example.com"})),
-        )
-        .await;
-        detaches(club, north).await;
-        assert_eq!(export().await["customers"]["profiles"][0]["loyalty"]["points"], 500);
-        people.subjects().erase(&club.here, &email).await.unwrap();
-        assert_eq!(refused(club, "GET", &format!("/{north}"), "north", None).await.0, 404);
-        let read = club.here.db().read_latest();
-        assert_eq!(read.find::<Entry>().count().await.unwrap(), 0);
-        assert_eq!(read.find::<Member>().count().await.unwrap(), 0);
-    })
-    .await
-    .unwrap();
+    for detached in [false, true] {
+        TestDatabase::run(async |test| {
+            let (world, north, ..) = both_sides(test).await;
+            let club = &world.club;
+            let uri = format!("/{north}");
+            let mail = Some(json!({"email": "ngan@example.com"}));
+            ok(club, "PATCH", &uri, "north", mail).await;
+            if detached {
+                detaches(club, north).await;
+            }
+            let people = club.modules().personal_data();
+            let email = Subject::Email("ngan@example.com".to_owned());
+            let export = people.subjects().export(&club.here, &email).await.unwrap();
+            assert_eq!(export["customers"]["profiles"][0]["loyalty"]["points"], 500);
+            people.subjects().erase(&club.here, &email).await.unwrap();
+            assert_eq!(refused(club, "GET", &uri, "north", None).await.0, 404);
+            let read = club.here.db().read_latest();
+            assert_eq!(read.find::<Entry>().count().await.unwrap(), 0);
+            assert_eq!(read.find::<Member>().count().await.unwrap(), 0);
+        })
+        .await
+        .unwrap();
+    }
 }
 
 #[tokio::test]

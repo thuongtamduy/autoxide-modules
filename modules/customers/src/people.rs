@@ -2,14 +2,14 @@
 //! không có tài khoản. Chỉ dùng database của khách thuê nên chạy cả khi module bị tắt.
 //!
 //! Hai loại hồ sơ, hai cách xử lý khi có yêu cầu theo EMAIL hay SỐ ĐIỆN THOẠI:
-//! - không gắn tài khoản: hồ sơ LÀ người đó — xuất, xoá trọn;
-//! - gắn tài khoản: email, số ở đó do chủ tài khoản tự gõ, có thể là của người khác. Xuất chỉ nói hồ sơ nào đang ghi địa chỉ này; xoá chỉ gỡ đúng email hay
+//! - email, số do nhân viên ghi hay đã kiểm: hồ sơ LÀ người đó, xuất, xoá trọn, kể cả khi có tài khoản;
+//! - email, số do chủ tài khoản tự gõ mà chưa ai kiểm (kể cả khi tài khoản đã gỡ): có thể là của người khác. Xuất chỉ nói hồ sơ nào đang ghi địa chỉ này; xoá chỉ gỡ đúng email hay
 //!   số đó. Không vậy thì ai có email của một người (hay gõ nhầm) làm lộ hay xoá được sổ địa chỉ của họ. Phần còn lại xuất, xoá theo tài khoản.
 //!
 //! Địa chỉ giao hàng ghi số điện thoại này (người nhận quà) cũng là dữ liệu của người đó, dù nằm trong sổ của ai. Chữ của ghi chú nội bộ thì không dò
 //! được: người xử lý yêu cầu tự tìm.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use autoxide_kernel::db::{Cond, Queries as _, TenantTx};
@@ -22,7 +22,7 @@ use autoxide_kernel::time::Timestamp;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::contacts::SelfTyped;
+use crate::contacts::{self, SelfTyped};
 use crate::entity::{Address, Customer, CustomerLabel, Group, Label, Merged, Note};
 use crate::events::{CustomerDeleted, CustomerUpdated, customer_subject};
 use crate::loyalty::people as loyalty;
@@ -83,8 +83,10 @@ impl SubjectData for People {
         let Some(wanted) = matching(&read, subject).await? else { return Ok(Value::Null) };
         let found = read.find::<Customer>().filter(wanted).order_asc(Customer::ID).all().await?;
         let (mut profiles, mut named_in) = (Vec::new(), Vec::new());
+        let unchecked = contacts::unchecked(&read, &found).await?;
+        let whole = |customer: &Customer| whole_person(&unchecked, customer, subject);
         for customer in &found {
-            if whole_person(customer, subject) {
+            if whole(customer) {
                 profiles.push(self.whole(tenant, customer, true).await?);
             } else {
                 named_in.push(json!({"customer_id": customer.id, "matched": field(subject)}));
@@ -96,7 +98,7 @@ impl SubjectData for People {
             let rows = read.find::<Address>().filter(sent).order_asc(Address::ID).all().await?;
             let own: BTreeSet<Uuid> = found
                 .iter()
-                .filter(|customer| whole_person(customer, subject))
+                .filter(|customer| whole(customer))
                 .map(|customer| customer.id)
                 .collect();
             let others = rows.iter().filter(|row| !own.contains(&row.customer_id));
@@ -107,7 +109,7 @@ impl SubjectData for People {
         }
         Ok(json!({
             "profiles": profiles,
-            // Hồ sơ mà chủ tài khoản (có khi đã gỡ) tự ghi email hay số này: chưa chắc là của người đang hỏi.
+            // Hồ sơ mà chủ tài khoản (có khi đã gỡ) tự ghi email hay số này, và chưa ai kiểm: chưa chắc là của người đang hỏi.
             "named_in_accounts": named_in,
             // Địa chỉ nhận hàng mang số này trong sổ của khách khác.
             "recipient_of": received,
@@ -120,8 +122,9 @@ impl SubjectData for People {
             let Some(wanted) = matching(&transaction, subject).await? else { return Ok(()) };
             let found = transaction.find::<Customer>().filter(wanted).for_update();
             let found = found.order_asc(Customer::ID).all().await?;
+            let unchecked = contacts::unchecked(&transaction, &found).await?;
             let (own, named): (Vec<Customer>, Vec<Customer>) =
-                found.into_iter().partition(|customer| whole_person(customer, subject));
+                found.into_iter().partition(|customer| whole_person(&unchecked, customer, subject));
             self.erase_whole(&transaction, tenant, &own).await?;
             for customer in &named {
                 self.forget_contact(&transaction, tenant, customer, subject).await?;
@@ -170,7 +173,7 @@ impl People {
             _ => return Ok(()),
         }
         let status = customer.status.clone();
-        save_profile(transaction, tenant, customer, &profile, status, SelfTyped::YES).await?;
+        save_profile(transaction, tenant, customer, &profile, status, customer.typed()).await?;
         self.tell_changed(transaction, tenant, customer, field(subject)).await
     }
 
@@ -226,12 +229,17 @@ impl People {
     }
 }
 
-/// Hồ sơ này là chính người trong yêu cầu: được nêu bằng ID, hay email, số trong đó không phải lời tự khai của chủ một tài khoản. Ai cũng gõ được email của người khác
+/// Hồ sơ này là chính người trong yêu cầu: được nêu bằng ID, hay email, số trong đó do nhân viên ghi hay đã kiểm, chứ không phải lời tự khai của chủ một tài khoản. Ai cũng gõ được email của người khác
 /// vào hồ sơ của mình; gỡ tài khoản đi không làm email ấy thành của người gõ, nên người có email thật không được đọc hay xoá cả hồ sơ.
-fn whole_person(customer: &Customer, subject: &Subject) -> bool {
+fn whole_person(
+    unchecked: &HashMap<Uuid, SelfTyped>,
+    customer: &Customer,
+    subject: &Subject,
+) -> bool {
+    let typed = unchecked.get(&customer.id).copied().unwrap_or(SelfTyped::YES);
     match subject {
-        Subject::Email(_) => !customer.typed().email,
-        Subject::Phone(_) => !customer.typed().phone,
+        Subject::Email(_) => !typed.email,
+        Subject::Phone(_) => !typed.phone,
         _ => true,
     }
 }

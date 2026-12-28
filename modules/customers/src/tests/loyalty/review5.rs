@@ -290,7 +290,8 @@ pub(super) fn kept(made: &Value) -> Vec<Value> {
     let tiers = made["tiers"].as_array().unwrap().iter();
     let tiers = tiers.map(|tier| {
         json!({"tier_id": tier["tier_id"], "name": tier["name"], "threshold": tier["threshold"],
-            "earn_percent": tier["earn_percent"], "price_list_id": tier["price_list_id"]})
+            "earn_percent": tier["earn_percent"], "price_list_id": tier["price_list_id"],
+            "benefits": tier["benefits"]})
     });
     tiers.collect()
 }

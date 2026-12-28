@@ -15,6 +15,9 @@ use uuid::Uuid;
 use super::entity::{Tier, Version};
 use super::program::{Rules, tiers_of};
 
+/// Điều giữ cho điểm đã có, kể cả sau ngày kết thúc bộ trước đã công bố.
+const LASTING: [&str; 3] = ["currency", "min_redeem_points", "max_redeem_percent"];
+
 /// Các trường của `after` (bộ đứng ngay sau `before`) lấy bớt điều `before` đã hứa.
 pub(super) fn taken_away(before: &Rules, after: &Rules) -> Vec<String> {
     let (was, now) = (&before.version, &after.version);
@@ -51,6 +54,9 @@ pub(super) fn taken_away(before: &Rules, after: &Rules) -> Vec<String> {
         let tier = &after.tiers[at];
         worse(tier.threshold > old.threshold, &format!("tiers.{at}.threshold"));
         less(old, tier, at, &mut worse);
+        // Chữ thì không so được, trừ khi bỏ trống hẳn.
+        let silent = old.benefits.is_some() && tier.benefits.is_none();
+        worse(silent, &format!("tiers.{at}.benefits"));
     }
     // Người ở một mức chi tiêu có thể rơi vào hạng KHÁC hạng cũ (chen thêm hạng ở giữa): so theo từng mức mà hạng đổi, ở bộ này hay bộ kia.
     for amount in before.tiers.iter().chain(&after.tiers).map(|tier| tier.threshold) {
@@ -123,7 +129,12 @@ pub(super) async fn keep(
                 let grown = taken_away(&all[at.saturating_sub(1)], before);
                 let group = |field: &str| field.split('.').next().unwrap_or_default().to_owned();
                 let grown: BTreeSet<String> = grown.iter().map(|field| group(field)).collect();
-                taken.iter().all(|field| fields.contains(field) && !grown.contains(&group(field)))
+                // Bộ trước nay kéo dài hơn thì những điều chỉ được giữ trong thời gian của nó cũng mất lâu hơn.
+                let longer = grown.contains("ends_on");
+                let more = |field: &String| {
+                    grown.contains(&group(field)) || (longer && !LASTING.contains(&field.as_str()))
+                };
+                taken.iter().all(|field| fields.contains(field) && !more(field))
             });
             if !taken.is_empty() && !told {
                 return Err(next_worse(version.starts_on));

@@ -283,6 +283,23 @@ impl CustomerService {
             let mut problems = Vec::new();
             let was = Profile::of(&before);
             let profile = was.changed(&input, allowed, "", &mut problems);
+            let person = by_person(principal);
+            // Lời xác nhận nói về giá trị người đó đã đọc: không nêu phiên bản thì có thể đang xác nhận email người mua vừa đổi xong.
+            if !checked.is_empty() && !person {
+                problems.push(FieldError::new(
+                    "checked",
+                    "person",
+                    "must come from a person: an AI agent cannot make sure \
+                     whose email or phone it is",
+                ));
+            } else if !checked.is_empty() && expected.is_none() {
+                problems.push(FieldError::new(
+                    "checked",
+                    "version",
+                    "needs the version of the profile you read, not `*`: its owner \
+                     may have changed the email or phone since",
+                ));
+            }
             for (at, kind) in checked.iter().enumerate() {
                 let value = match kind.as_str() {
                     contacts::EMAIL => Some(&profile.email),
@@ -321,12 +338,14 @@ impl CustomerService {
                 let mut shown = views(&transaction, vec![before]).await?;
                 return shown.pop().ok_or_else(|| not_found(id));
             }
-            // Người mua tự gõ email, nhân viên chỉ sửa tên thì email ấy vẫn chưa ai kiểm.
+            // Người mua tự gõ email, nhân viên chỉ sửa tên thì email ấy vẫn chưa ai kiểm. AI agent ghi email mới vào hồ sơ mà chủ tài khoản từng
+            // tự gõ thì cũng chưa người nào kiểm.
             let kept = |field: &str| !fields.iter().any(|changed| changed == field);
             let typed = before.typed();
+            let own = !person && (typed.any() || before.source == source::SELF);
             let typed = SelfTyped {
-                email: typed.email && kept(contacts::EMAIL),
-                phone: typed.phone && kept(contacts::PHONE),
+                email: if kept(contacts::EMAIL) { typed.email } else { own },
+                phone: if kept(contacts::PHONE) { typed.phone } else { own },
             };
             let (after, taken) =
                 save_profile(&transaction, tenant, &before, &profile, status, typed).await?;
@@ -337,7 +356,7 @@ impl CustomerService {
                 return Err(contacts::taken(&new));
             }
             if before.birth_date != after.birth_date {
-                follow_birth_date(&transaction, id, after.birth_date, by_person(principal)).await?;
+                follow_birth_date(&transaction, id, after.birth_date, person).await?;
             }
             self.record_updated(&transaction, tenant, Actor::from(principal), &after, fields)
                 .await?;
@@ -473,6 +492,8 @@ pub(crate) async fn save_profile(
         if same { before.profile_updated_at } else { next_version(before.profile_updated_at) };
     // Đang nghi trùng từ trước thì giữ mốc cũ: thông báo chỉ nói về hồ sơ MỚI nghi trùng.
     let duplicate = (!taken.is_empty()).then(|| before.duplicate_since.unwrap_or(now));
+    // Còn tài khoản thì dấu nằm ở `customers_contact`. Dấu ở lại cả khi email vừa bị bỏ: AI agent bỏ rồi ghi lại đúng email đó không làm nó thành đã kiểm; người ghi thì mới gỡ dấu.
+    let alone = before.user_id.is_none();
     let saved = transaction
         .update::<Customer>()
         .set(Customer::NAME, profile.name.clone())
@@ -484,8 +505,8 @@ pub(crate) async fn save_profile(
         .set(Customer::STATUS, status)
         .set(Customer::SEARCH_TEXT, search_text(profile))
         .set(Customer::DUPLICATE_SINCE, duplicate)
-        .set(Customer::EMAIL_UNCHECKED, before.email_unchecked && typed.email && email.is_some())
-        .set(Customer::PHONE_UNCHECKED, before.phone_unchecked && typed.phone && phone.is_some())
+        .set(Customer::EMAIL_UNCHECKED, alone && typed.email)
+        .set(Customer::PHONE_UNCHECKED, alone && typed.phone)
         .set(Customer::UPDATED_AT, now)
         .set(Customer::PROFILE_UPDATED_AT, seen)
         .filter(Customer::ID.eq(before.id))

@@ -143,12 +143,13 @@ async fn gop_co_xac_nhan_thi_so_van_chua_kiem() {
         let guest = customer(&app, "boss", json!({"name": "Lan"})).await;
         let verified = json!({"account_verified": true});
         assert_eq!(merge(&app, "boss", &lan, &guest, verified).await.0, 200);
-        let checked = Some(json!({"checked": ["phone"]}));
         let uri = format!("/{lan}");
         let shown = ok(&app, "GET", &uri, "boss", None).await;
         assert_eq!(shown["unchecked"], json!(["phone"]));
-        let shown = ok(&app, "PATCH", &uri, "boss", checked).await;
-        assert_eq!(shown["unchecked"], json!([]));
+        let version = text(&shown["version"]);
+        let checked = Some(json!({"checked": ["phone"]}));
+        let (_, answer) = call_at(&app, "PATCH", &uri, "boss", checked, Some(&version)).await;
+        assert_eq!(answer["data"]["unchecked"], json!([]));
         let other = json!({"name": "X", "phone": "0912345678"});
         assert_eq!(refused(&app, "POST", "", "boss", Some(other)).await.1, "customers.phone_taken");
     })

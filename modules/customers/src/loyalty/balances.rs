@@ -205,13 +205,19 @@ impl CustomerService {
             for (id, points) in known {
                 got.entry(id).or_default().push(points);
             }
+            // Người có hồ sơ gộp vào: dòng sổ có thể của hồ sơ kia. Lúc ghi mới xét (`received`), và chỉ dòng của họ bị nêu ra.
+            let merged = read.find::<Merged>().filter(Merged::CUSTOMER_ID.is_in(ids()));
+            let merged = merged.select((Merged::CUSTOMER_ID,)).all().await?;
+            let merged: BTreeSet<Uuid> = merged.into_iter().map(|(id,)| id).collect();
             for one in some {
                 match got.get(&one.id).map(Vec::as_slice) {
-                    Some(got @ [points, ..]) if !got.contains(&one.points) => {
+                    Some(got @ [points, ..])
+                        if !got.contains(&one.points) && !merged.contains(&one.id) =>
+                    {
                         let problem = FieldError::new(
                             format!("lines.{}.points", one.line),
                             "changed",
-                            "is not the {points} this customer already got from the file of this name: send a changed file under a new `key`",
+                            "is not the {points} this customer already got from the file of this name: send the lines that were not added yet under a new `key`",
                         );
                         problems.push(problem.with_param("points", *points));
                     }
@@ -278,19 +284,15 @@ impl CustomerService {
         transaction.rollback().await?;
         let about =
             &Note { order_id: None, reason: None, note: Some(note), request_key: Some(import_key) };
-        let named = &wanted.iter().map(|one| one.id).collect::<BTreeSet<Uuid>>();
         let mut outcome = BalancesOutcome::default();
         for some in wanted.chunks(CHUNK) {
-            match self.add_balances(tenant, principal, some, about, input, named).await {
+            match self.add_balances(tenant, principal, some, about, input).await {
                 Ok(done) => outcome.add(done),
                 Err(error) if of_one_customer(&error) => {
                     // Có người vừa đổi: làm lại từng người, để chỉ người đó không được cộng.
                     for one in some {
                         let one_by_one = std::slice::from_ref(one);
-                        match self
-                            .add_balances(tenant, principal, one_by_one, about, input, named)
-                            .await
-                        {
+                        match self.add_balances(tenant, principal, one_by_one, about, input).await {
                             Ok(done) => outcome.add(done),
                             Err(error) if of_one_customer(&error) => outcome.missed.push(Missed {
                                 line: one.line,
@@ -350,7 +352,6 @@ impl CustomerService {
         some: &[Wanted],
         about: &Note,
         input: &BalancesInput,
-        named: &BTreeSet<Uuid>,
     ) -> Result<BalancesOutcome, Error> {
         let attempt = || async move {
             let transaction = tenant.db().begin_write().await?;
@@ -361,7 +362,7 @@ impl CustomerService {
                 let right = &LOYALTY_ADJUST;
                 let customer = lock_for_write(&transaction, principal, right, *id, None).await?;
                 let key = about.request_key.as_deref().unwrap_or_default();
-                if received(&transaction, *id, *points, key, named).await? {
+                if received(&transaction, *id, *points, key).await? {
                     outcome.known += 1;
                     continue;
                 }
@@ -398,28 +399,27 @@ impl BalancesOutcome {
     }
 }
 
-/// Khách `id` đã nhận dòng này của file chưa. Hồ sơ của một dòng khác vừa gộp vào họ giữa hai lô thì dòng sổ của nó theo sang, mang cùng khoá: coi đó là của họ thì họ mất điểm mà câu trả
-/// lời vẫn nói "đã có". Không chắc là của ai thì nói ra, để người nhập xem lại sổ.
+/// Khách `id` đã nhận dòng này của file chưa. Hồ sơ của một dòng khác gộp vào họ (giữa hai lô, hay trước khi gửi lại file) thì dòng sổ của nó theo sang, mang cùng khoá: coi đó là
+/// của họ thì họ mất điểm mà câu trả lời vẫn nói "đã có". Mỗi hồ sơ gộp vào SAU khi dòng được ghi mang theo tối đa một dòng, nên nhiều dòng hơn số hồ sơ đó thì chắc có dòng của
+/// chính họ. Không chắc thì nói ra, để người nhập xem lại sổ.
 pub(crate) async fn received(
     transaction: &TenantTx,
     id: Uuid,
     points: i64,
     key: &str,
-    named: &BTreeSet<Uuid>,
 ) -> Result<bool, Error> {
     let find = transaction.find::<Entry>().filter(Entry::CUSTOMER_ID.eq(id));
     let known = find.filter(Entry::REQUEST_KEY.eq(Some(key.to_owned()))).all().await?;
-    if known.is_empty() {
-        return Ok(false);
-    }
-    let merged = transaction.find::<Merged>().filter(Merged::CUSTOMER_ID.eq(id)).all().await?;
-    let merged = merged.iter().filter(|one| named.contains(&one.id)).count();
-    if known.len() > merged && known.iter().any(|entry| entry.points == points) {
+    let Some(first) = known.iter().map(|entry| entry.created_at).min() else { return Ok(false) };
+    let merged = transaction.find::<Merged>().filter(Merged::CUSTOMER_ID.eq(id));
+    let merged = merged.filter(Merged::MERGED_AT.gte(first)).count().await?;
+    let own = usize::try_from(merged).is_ok_and(|merged| known.len() > merged);
+    if own && known.iter().any(|entry| entry.points == points) {
         return Ok(true);
     }
     Err(Error::conflict(
         "customers.balance_unclear",
-        "The record of another line of this file was merged into this customer while the file was being added, or a file of the \
+        "The record of another line of this file was merged into this customer, or a file of the \
          same name gave them other points. Look at their points, then add what is missing by hand.",
     ))
 }
