@@ -435,7 +435,8 @@ pub(super) fn transfers(service: &Arc<InventoryService>) -> Vec<Tool> {
         .requires(INVENTORY_WRITE),
         Tool::new(
             "cancel_transfer",
-            "Take back goods that are on their way to another warehouse.",
+            "Take back goods that are on their way to another warehouse. Not when a stock count posted since then already found them on the shelf: \
+             they would be in the stock twice.",
             move |tenant: TenantContext, principal: Principal, input: VersionedInput| {
                 let service = cancel.clone();
                 async move {

@@ -17,10 +17,10 @@ of the column. The codes of `errors`:
 | `low_threshold` | `required` | `reorder_to` was given without it. |
 | `extra_cost_minor` | `needs_costs` | Freight and the like are shared out by value, so every line of the delivery needs a cost. |
 | `location`, `tax_code` | `characters` | Characters that are not allowed, or too many; see the message. |
-| `unit_cost`, `unit_cost_minor`, `total_cost_minor` | `range`, `not_allowed` | Negative, given on something else than a receipt, or both of the two ways to say it. |
+| `unit_cost`, `unit_cost_minor`, `total_cost_minor` | `range`, `not_allowed` | Negative, or so high that the line costs more than 100,000,000,000,000 of the smallest unit; given on something else than a receipt, or both of the two ways to say it. |
 | `unit_cost_minor` | `required` | Setting costs: give it or `add_minor`, not both. |
 | `currency` | `invalid`, `currency`, `hidden_costs` | Not an ISO 4217 code; not the currency the costs of these goods are counted in, which is the one of the shop; or a purchase has prices you may not see, so you may not change its currency. |
-| `exchange_rate` | `invalid`, `range`, `required`, `not_allowed` | Not a decimal number, or not more than 0; missing for a purchase in another currency than the shop's; or given for one in the same currency. |
+| `exchange_rate` | `invalid`, `range`, `required`, `not_allowed` | Not a decimal number, not more than 0, or so high that a line costs more than this system takes; missing for a purchase in another currency than the shop's; or given for one in the same currency. |
 | `serves`, `kind`, `reason`, `level`, `status`, `direction` | `choice` | Not one of the values in the message. |
 | `lot` | `required` | The variant is tracked by lot: name the lot. In a file, also when a row has dates without a lot. |
 | `lot` | `not_tracked` | The variant is not tracked by lot, and this lot was never recorded. |
@@ -50,7 +50,7 @@ of the column. The codes of `errors`:
 | <a id="inventory.supplier_not_found"></a>`inventory.supplier_not_found` | 404 | No supplier with this id that you may see, or that the unit of the warehouse can use. | List the suppliers again, with `warehouse_id`. |
 | <a id="inventory.purchase_not_found"></a>`inventory.purchase_not_found` | 404 | No purchase with this id for a warehouse you may see. | List the purchases again. |
 | <a id="inventory.serial_not_found"></a>`inventory.serial_not_found` | 404 | No serial number with this id in a warehouse you may see. | List the serial numbers again. |
-| <a id="inventory.needs_a_person"></a>`inventory.needs_a_person` | 403 | An AI agent, or a program over MCP, tried to correct stock (also by a receipt or issue whose reason cannot be proven, by taking held goods, by taking in more than was sent or ordered, or by naming costs when goods come in), count in a file or set costs where nobody approves it. | Use `POST /inventory/adjustments`, `POST /inventory/costs` or a stock count: a person approves the call of an agent there. |
+| <a id="inventory.needs_a_person"></a>`inventory.needs_a_person` | 403 | An AI agent, or a program over MCP, tried to correct stock (also by a receipt or issue whose reason cannot be proven, by taking held goods, by taking in more than was sent or ordered, or by naming costs when goods come in), count in a file, set costs, remove serial numbers or free the key of a hold where nobody approves it. Over MCP nobody can, whoever is signed in. | Send it to the REST endpoint, where a person approves the call of an agent: `POST /inventory/adjustments`, `/costs`, `/counts/{id}/post`, `/transfers/{id}/settle`, `/serials/remove` or `/holds/{id}/free-key`. |
 | <a id="inventory.site_not_found"></a>`inventory.site_not_found` | 404 | No website with this key. | Use a key of the tenant setting `content.sites`. |
 | <a id="inventory.warehouse_code_taken"></a>`inventory.warehouse_code_taken` | 409 | Another warehouse of the tenant has the code, maybe one you cannot see. | Choose another code. |
 | <a id="inventory.warehouses_full"></a>`inventory.warehouses_full` | 409 | The tenant has the most warehouses there can be. | Delete unused ones. |
@@ -62,7 +62,7 @@ of the column. The codes of `errors`:
 | <a id="inventory.not_on_hand"></a>`inventory.not_on_hand` | 409 | Fewer goods are in the warehouse, or in the lot, than this takes out. | Check the numbers. In a stock count: count that line again. |
 | <a id="inventory.held_for_orders"></a>`inventory.held_for_orders` | 409 | The goods are there but held for orders. | Send `take_held: true` (in an imported stock count: the column `take_held`) when they are really gone; those orders will lack them. |
 | <a id="inventory.quantity_too_large"></a>`inventory.quantity_too_large` | 409 | The stock would pass 1,000,000,000,000. | Check the numbers. |
-| <a id="inventory.cost_too_large"></a>`inventory.cost_too_large` | 409 | The goods in a lot would cost more than 9,000,000,000,000,000 of the smallest unit. | Check the cost and the currency. |
+| <a id="inventory.cost_too_large"></a>`inventory.cost_too_large` | 409 | Setting costs: the goods in the lot would cost more than 9,000,000,000,000,000 of the smallest unit. Goods that come in never get this: the cost of the lot becomes unknown instead. | Check the cost and the currency. |
 | <a id="inventory.cost_unknown"></a>`inventory.cost_unknown` | 409 | A cost is added to a lot in which the cost of some goods is not known. | Set `unit_cost_minor` for the lot first. |
 | <a id="inventory.cost_below_zero"></a>`inventory.cost_below_zero` | 409 | What is taken off is more than the goods in the lot cost. | Check the amount: goods that already left cannot get cheaper. |
 | <a id="inventory.key_reused"></a>`inventory.key_reused` | 409 | The `key` was already used in this warehouse for another movement, change of costs, transfer or purchase. Nothing was written. | Use a new key; the same key is only for sending the same thing again. |
@@ -87,7 +87,7 @@ of the column. The codes of `errors`:
 | <a id="inventory.part_already_left"></a>`inventory.part_already_left` | 409 | The hold was to be changed to fewer goods than already left for it. | Ask for at least what left; take the rest back as a return. |
 | <a id="inventory.returned_too_much"></a>`inventory.returned_too_much` | 409 | More comes back than went out, earlier returns included. | Check the numbers. |
 | <a id="inventory.return_key_reused"></a>`inventory.return_key_reused` | 409 | The key was already used for a return of other goods of the same hold. Nothing came back. | Use a new key. |
-| <a id="inventory.corrected_since_counted"></a>`inventory.corrected_since_counted` | 409 | Another stock count, a correction by hand or the same file already changed the stock of a counted line. | Count that line again; in a file, export it again. |
+| <a id="inventory.corrected_since_counted"></a>`inventory.corrected_since_counted` | 409 | The stock of a counted line was corrected after it was counted: by another stock count, by hand, by the same file, or because the difference of a transfer was settled or a transfer was cancelled. | Count that line again; in a file, export it again. |
 | <a id="inventory.transfer_closed"></a>`inventory.transfer_closed` | 409 | The transfer was already received, cancelled or handed over. | Read it again. |
 | <a id="inventory.nothing_to_settle"></a>`inventory.nothing_to_settle` | 409 | The transfer has no difference: it is on its way, cancelled, arrived in full, or was settled already. | Read it again. While goods are on their way, receive or cancel. |
 | <a id="inventory.supplier_code_taken"></a>`inventory.supplier_code_taken` | 409 | Another supplier of the tenant has the code, maybe one you cannot see. | Choose another code. |

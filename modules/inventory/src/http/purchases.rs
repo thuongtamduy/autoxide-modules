@@ -539,7 +539,7 @@ async fn close_purchase(
         (status = 200, description = "The purchase. The lines of the delivery are in the ledger.", body = Data<PurchaseResponse>, etag),
         (status = 403, description = "An AI agent, or a call over MCP, takes in more than was ordered or says what the goods cost; code `inventory.needs_a_person`.", body = Problem),
         (status = 404, description = "No purchase with this id (`inventory.purchase_not_found`), or a variant that arrived is no longer in the catalog (`inventory.variant_not_found`).", body = Problem),
-        (status = 409, description = "The purchase is over (`inventory.purchase_closed`); more arrived than was ordered (`inventory.over_delivered`); a lot is recorded with other dates (`inventory.lot_mismatch`); a serial number is already in stock (`inventory.serial_in_stock`); the stock or its cost would become too large (`inventory.quantity_too_large`, `inventory.cost_too_large`).", body = Problem),
+        (status = 409, description = "The purchase is over (`inventory.purchase_closed`); more arrived than was ordered (`inventory.over_delivered`); a lot is recorded with other dates (`inventory.lot_mismatch`); a serial number is already in stock (`inventory.serial_in_stock`); the stock would become too large (`inventory.quantity_too_large`).", body = Problem),
         (status = 412, description = "The purchase changed since you read it; code `precondition_failed`.", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
         (status = 428, description = "`If-Match` is missing; code `precondition_required`.", body = Problem),

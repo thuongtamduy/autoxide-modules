@@ -69,7 +69,7 @@ async fn gia_von_theo_nut_cua_kho() {
                 tree.a.as_uuid()
             );
             let (status, answer) = raw(&app, "north", "GET", &uri, None).await;
-            if answer.to_string().contains("73104") {
+            if answer.to_string().contains(":73104") {
                 leaks.push(format!("{name}: {status} {answer}"));
             }
         }

@@ -42,6 +42,7 @@ const INDEXES: &[(&str, &str, &[&str])] = &[
     (PURCHASE, "inventory_purchase_org_idx", &["tenant_id", "org_id", "id"]),
     (PURCHASE, "inventory_purchase_warehouse_idx", &["tenant_id", "warehouse_id", "id"]),
     (PURCHASE, "inventory_purchase_supplier_idx", &["tenant_id", "supplier_id", "id"]),
+    (PURCHASE, "inventory_purchase_status_idx", &["tenant_id", "status", "id"]),
     // Trễ hẹn.
     (PURCHASE, "inventory_purchase_expected_idx", &["tenant_id", "status", "expected_on"]),
     (PURCHASE, "inventory_purchase_person_idx", &["tenant_id", "created_by"]),
@@ -51,8 +52,10 @@ const INDEXES: &[(&str, &str, &[&str])] = &[
     (SERIAL, "inventory_serial_list_idx", &["tenant_id", "id"]),
     (SERIAL, "inventory_serial_org_idx", &["tenant_id", "org_id", "id"]),
     (SERIAL, "inventory_serial_code_idx", &["tenant_id", "code", "id"]),
+    (SERIAL, "inventory_serial_warehouse_idx", &["tenant_id", "warehouse_id", "id"]),
+    (SERIAL, "inventory_serial_state_idx", &["tenant_id", "state", "id"]),
     (SERIAL, "inventory_serial_variant_idx", &["tenant_id", "variant_id", "state", "id"]),
-    (SERIAL, "inventory_serial_hold_idx", &["tenant_id", "hold_id"]),
+    (SERIAL, "inventory_serial_hold_idx", &["tenant_id", "hold_id", "id"]),
     (SERIAL, "inventory_serial_transfer_idx", &["tenant_id", "transfer_line_id"]),
     (SERIAL_MOVE, "inventory_serial_move_list_idx", &["tenant_id", "serial_id", "id"]),
 ];

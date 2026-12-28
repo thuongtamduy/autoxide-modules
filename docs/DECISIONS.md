@@ -2507,7 +2507,7 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
 
 ## Module `inventory`
 
-Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) và 27/12/2026 (giá vốn, mua hàng, sê-ri, chuyển kho nhiều chuyến, kiểm kê mù, giao từng phần).
+Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) và 27/12/2026 (giá vốn, mua hàng, sê-ri, chuyển kho nhiều chuyến, kiểm kê mù, giao từng phần); sửa 28/12/2026 (đếm lại sau khi giải quyết phiếu chuyển, đổi hàng đang giữ, trần tiền một dòng, bước chờ duyệt, căn cứ pháp lý).
 
 ### Ranh giới
 
@@ -2545,9 +2545,11 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
 
 - **Giữ TỔNG giá vốn của lô, không giữ đơn giá:** bao nhiêu cái trong lô đã biết giá, chúng đáng bao nhiêu, bằng tiền gì (`worth.rs`). Hàng ra mang theo phần của nó, chia theo tỉ lệ bằng `Money::allocate`; cái cuối cùng mang hết phần còn lại. Đơn giá chỉ tính lúc hiện nên không bao giờ
   lệch đồng nào vì làm tròn: tổng các dòng sổ = giá vốn của lô, có test so sau mọi kịch bản.
-- **Cách tính:** hàng không theo lô là **bình quân gia quyền sau từng lần nhập, theo từng kho**; hàng theo lô là **đích danh theo lô**. Không có công tắc FIFO, giá bán lẻ hay chi phí chuẩn: luật cho chọn theo từng mặt hàng nhưng phải nhất quán giữa các kỳ, và sổ kho có đủ từng lần nhập, xuất để kế toán
+- **Cách tính:** hàng không theo lô là **bình quân gia quyền sau từng lần nhập, theo từng kho**; hàng theo lô là **đích danh theo lô**. Tính riêng từng kho là lựa chọn của dự án: Thông tư 99 (dưới đây) đòi theo dõi theo từng địa điểm nhưng không nói bình quân phải tính theo kho hay chung cả đơn vị. Không có công tắc FIFO, giá bán lẻ hay chi phí chuẩn: luật cho chọn theo từng mặt hàng nhưng phải nhất quán giữa các kỳ, và sổ kho có đủ từng lần nhập, xuất để kế toán
   tính lại theo cách khác.
 - **Chưa biết giá thì để trống, không đoán.** Hàng chưa có giá đi trước, phần đã biết giữ nguyên. Hàng tìm thấy thêm (kiểm kê, điều chỉnh, về thừa) lấy giá bình quân của lô CHỈ khi cả lô đã biết giá. Hàng cho không là giá 0, khác với chưa biết.
+- **Trần:** tiền của một dòng nhập (đơn giá × số lượng, sau khi đổi tỷ giá nếu có) tối đa 100.000 tỷ đơn vị nhỏ nhất, kiểm trước khi đọc kho: quá là 422 ở đúng trường đó. Giá vốn của cả lô có trần cao hơn; hàng vào làm lô vượt trần đó thì hàng vẫn vào, giá vốn của lô thành chưa biết và người
+  khai được giá vốn khai lại. Chỉ lệnh khai giá vốn trả 409 `inventory.cost_too_large`.
 - **Tiền tệ là tiền bán của khách** (`catalog.currency`); đơn mua bằng ngoại tệ thì nhập tỷ giá lúc nhận hàng. Lô đang có giá bằng tiền khác thì nhập thêm bằng tiền đó, hay khai lại giá cả lô. Hàng của hai khách khác tiền gộp về rồi chuyển vào chung một lô thì phần mới tới thành chưa biết giá.
   Đơn mua về dở ở khách kia thì khai lại giá của lô bằng tiền của khách này (`POST /inventory/costs`) rồi mới nhận tiếp.
 - **Khai lại giá** (`POST /inventory/costs`, file `inventory.costs`): đơn giá cả lô, hay cộng thêm (hoá đơn cước về sau) và bớt (chiết khấu trả sau). Chỉ hàng còn trong kho đổi giá; hàng đã đi giữ giá đã mang theo, sửa kỳ đã qua là việc của kế toán. Quyền riêng `inventory.costs.manage`; AI agent gọi thì chờ người duyệt. Cộng thêm thì nêu `key`: gọi lại không cộng hai lần.
@@ -2565,7 +2567,14 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
 
   Kiểm kê khi hết kỳ kế toán năm: Luật Kế toán 88/2015/QH13 Điều 40 (chỉ đọc nguồn thứ cấp). Doanh nghiệp nhỏ và vừa theo Thông tư 133/2016/TT-BTC, siêu nhỏ theo Thông tư 58/2026/TT-BTC từ 01/7/2026: chỉ đọc nguồn thứ cấp, chưa thấy điểm nào trái với cách làm này.
   Quà tặng, khuyến mại hạch toán riêng (điểm 7, 8): `inventory` chỉ cho giá vốn, ghi vào tài khoản nào là của `finance`.
-  Chuyển kho nội bộ phải có phiếu xuất kho kiêm vận chuyển nội bộ dạng điện tử (Nghị định 254/2026/NĐ-CP, đọc một phần ở nguồn thứ cấp): module KHÔNG lập chứng từ này, người vận hành lập ở phần mềm hoá đơn và ghi số vào `reference`.
+  **Chứng từ khi chuyển kho** (do AI rà 28/12/2026; đã đọc bản gốc Nghị định 254/2026/NĐ-CP, Công báo số 402 ngày 16/7/2026, hiệu lực 01/7/2026):
+
+  | Trường hợp | Chứng từ | Điểm |
+  | --- | --- | --- |
+  | Chuyển kho để tiếp tục sản xuất, kinh doanh trong một cơ sở kinh doanh | Không phải dùng hoá đơn điện tử | Điều 7 khoản 8 điểm a |
+  | Người nộp thuế theo phương pháp khấu trừ điều chuyển cho chi nhánh, cửa hàng hạch toán phụ thuộc ở tỉnh, thành phố khác, hay giữa các chi nhánh, đơn vị phụ thuộc với nhau | Được chọn: hoá đơn giá trị gia tăng điện tử, hoặc phiếu xuất kho kiêm vận chuyển nội bộ | Điều 6 khoản 3 điểm d |
+
+  Phiếu chuyển của module KHÔNG phải một trong hai chứng từ đó. Trường hợp nào phải lập thì người vận hành lập ở phần mềm hoá đơn và ghi số vào `reference`; chọn cách nào là việc của kế toán.
 
 ### Mua hàng
 
@@ -2577,7 +2586,9 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
 ### Hạn bán, chỗ để
 
 - **`min_days_left`** (theo dòng tồn): lô còn ít hơn chừng đó ngày thì không giữ cho đơn MỚI. Ngày cuối được giữ ghi sẵn ở lô (`sell_until`), nên hỏi tồn không phải nối bảng. Đơn đã giữ từ trước vẫn giao được tới ngày cuối của lô: hứa rồi thì giữ lời.
-  Hàng quá hạn không bao giờ bán được (bán hàng quá hạn bị phạt: Nghị định 98/2020/NĐ-CP Điều 17, từ 01/02/2027 thay bằng Nghị định 444/2026/NĐ-CP; chỉ đọc nguồn thứ cấp).
+  Hàng quá hạn không bao giờ bán được, không có công tắc. Căn cứ (do AI rà 28/12/2026): Luật An toàn thực phẩm 55/2010/QH12 Điều 5 cấm kinh doanh thực phẩm quá thời hạn sử dụng (chỉ đọc nguồn thứ cấp). Mức phạt với mọi loại hàng: Nghị định 98/2020/NĐ-CP Điều 17 (chỉ đọc nguồn thứ cấp), tới hết 31/01/2027.
+  Từ 01/02/2027 Nghị định 444/2026/NĐ-CP thay nghị định đó, và Điều 17 mới chỉ còn hàng không rõ nguồn gốc và khoáng sản; hàng hết hạn chỉ còn được nhắc ở việc trưng bày, giới thiệu (Điều 31 khoản 1 điểm d) và hội chợ, triển lãm (Điều 32) (đã đọc [bản ký](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/444_2026_ndcp_17122026-signed.signed.pdf)).
+  **Chưa xác định căn cứ xử phạt mới** cho việc BÁN hàng quá hạn sau ngày đó: chưa thấy văn bản nào nhận phần này, nghị định thay Nghị định 119/2017/NĐ-CP (chất lượng hàng hoá) còn là dự thảo. Vẫn chặn bán. **Tra lại:** 01/02/2027.
 - **Chỗ để** là một chuỗi cho mỗi dòng tồn (`A-03-2`), dùng để in danh sách và kiểm kê theo khu bằng phần đầu chuỗi. Một mặt hàng nằm ở nhiều kệ thì chỉ ghi chỗ chính: theo dõi số lượng từng kệ là hệ thống kho lớn, chưa có nhu cầu.
 
 ### Số sê-ri
@@ -2608,14 +2619,17 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
   Nhả một lần giữ mà lô không còn giữ đủ thì nhả đúng số còn lại, cũng báo và đếm: báo lỗi mãi thì lần giữ đó không bao giờ đóng được.
 - **Giao một phần** (`commit_part`): trừ vài món, phần còn lại vẫn giữ; khoá riêng của từng phần chống trừ hai lần. Lấy chiếc đã chọn trước, rồi hàng còn ở lô đang giữ, rồi phần có hàng thay ở lô khác cùng kho, sau cùng là phần chưa có hàng. Giao một phần rồi nhả nốt thì lần giữ là đã đi nhưng `incomplete`.
 - **Đổi thứ đang giữ** (`change`): nêu TẤT CẢ những gì đơn cần, kể cả phần đã đi; thêm thì giữ thêm, bớt thì nhả phần chưa có hay đã mất hàng trước, trong một transaction, thiếu một món thì không gì đổi. Không giữ ít hơn số đã đi.
+  Chỉ bớt (hay không đổi gì) thì không tìm kho, nên kho đã tắt hay thôi phục vụ nơi bán đó không cản được; nêu tên đúng kho đang giữ thì cũng vậy. Cấm chia kho (`split: false`) xét cả phần đang giữ: hàng thêm phải lấy được ở kho đang giữ mọi dòng của đơn. Hàng đang giữ KHÔNG bị dời sang kho khác: đơn đang nằm ở hai kho
+  thì bớt được, thêm mà cấm chia thì là thiếu hàng; muốn dời thì nhả rồi giữ lại bằng khoá mới. Gọi lại đúng lệnh đổi vừa xong thì ra câu trả lời cũ, kể cả khi đơn đã giao hết từ lúc đó; đã nhả hay hết hạn thì vẫn là 409, để bên gọi không tưởng hàng còn để dành.
 - Lần giữ của module khác (`orders`) không nhả hay trừ tay qua REST được: chỉ module đó biết đơn đang ở đâu. REST chỉ đụng lần giữ do REST lập (bên giữ `api`). Ngoại lệ: lần giữ mà nút bán không còn ở khách này (mục Tách, gộp).
 - `orders` không giữ hàng trong transaction của mình được (khác module): ghi đơn kèm khoá trước, gọi giữ, rồi xác nhận; đứt giữa chừng thì gọi lại cùng khoá, hay để lần giữ tự hết hạn.
 
 ### Điều chỉnh, kiểm kê, chuyển kho
 
 - Xuất, điều chỉnh giảm, kiểm kê thiếu mà chạm vào hàng đang giữ cho đơn: 409, trừ khi nói rõ `take_held: true` (hàng vỡ, mất là chuyện có thật). Khi đó số bán được âm và đơn sẽ báo thiếu lúc trừ. Có sẵn thì không bao giờ xuống dưới 0.
-- **Kiểm kê:** chênh lệch = số đếm − số sổ LÚC ĐẾM dòng đó, cộng vào số hiện tại lúc chốt: bán hàng giữa lúc đếm và lúc chốt không làm sai. Nhưng lô đã được sửa số SAU lúc đếm (kiểm kê, điều chỉnh tay, tồn đầu kỳ, phiếu nhập / xuất với lý do mất, tìm thấy, ghi sai)
-  thì dòng đó là 409 `inventory.corrected_since_counted`, phải đếm lại: không biết hai lần sửa có phải cùng một chỗ lệch hay không, đoán thì có thể trừ hai lần. File kiểm kê cũng vậy, nhờ cột `sequence` (số thứ tự sổ lúc
+- **Kiểm kê:** chênh lệch = số đếm − số sổ LÚC ĐẾM dòng đó, cộng vào số hiện tại lúc chốt: bán hàng giữa lúc đếm và lúc chốt không làm sai. Nhưng lô đã được sửa số SAU lúc đếm (kiểm kê, điều chỉnh tay, tồn đầu kỳ, phiếu nhập / xuất với lý do mất, tìm thấy, ghi sai, giải quyết chênh lệch của phiếu chuyển, huỷ phiếu chuyển)
+  thì dòng đó là 409 `inventory.corrected_since_counted`, phải đếm lại: không biết hai lần sửa có phải cùng một chỗ lệch hay không, đoán thì có thể trừ hai lần. Cái giá: hàng của phiếu chuyển thật sự về lại kho sau lúc đếm thì cũng phải đếm lại dòng đó, dù số không sai.
+  Chiều ngược lại hệ thống không tự biết được: phiếu kiểm đã chốt và hàng của phiếu chuyển đã nằm trong số đếm, thì lúc giải quyết đừng khai phần đó là tìm thấy hay trừ thêm nữa, và đừng huỷ phiếu; mô tả của các lệnh đó nói rõ. File kiểm kê cũng vậy, nhờ cột `sequence` (số thứ tự sổ lúc
   xuất): nhập lại cùng file không trừ hai lần.
   Hàng của đơn xét một lần cho cả phiếu, nên hàng nằm nhầm lô (dòng bớt, dòng thêm) sửa được dù mọi thứ đang giữ. Với file thì xét theo từng lượt ghi của core (200 dòng): hai dòng của một cặp nằm ở hai lượt, hay có dòng hỏng làm core ghi lại từng dòng,
   thì dòng bớt có thể bị từ chối trong khi dòng thêm đã ghi, và số tồn thừa ra tới khi sửa nốt. Dòng bị từ chối có tên trong danh sách lỗi: nhập lại đúng dòng đó với `take_held` là `true`. Chạy thử cũng xét từng dòng nên báo thừa. Muốn chắc thì
@@ -2631,8 +2645,9 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
 - **Kiểm kê không khoá kho:** cửa hàng vẫn bán và nhập trong lúc đếm, hai luật ở trên lo phần phát sinh; khoá thì phải đóng cửa hàng. Đổi lại người đếm phải đếm cả hàng đã lấy khỏi kệ cho đơn mà chưa rời kho.
   Theo khu: phiếu có `location`, danh sách phải đếm (`/sheet`) là các lô ở chỗ bắt đầu bằng chuỗi đó. Đếm mù (`blind`): người chỉ có `inventory.count` hay `inventory.read` không thấy số sổ và chênh lệch của phiếu tới khi chốt; người chốt (`inventory.adjust`) thấy, vì họ phải quyết. Người có `inventory.read` vẫn xem được tồn ở
   màn khác, nên người đếm chỉ nên có `inventory.count`: khi đó họ không thấy số sổ của phiếu nào tới khi chốt, kể cả phiếu mở không mù, và không mở được phiếu của nhánh khác. Phiếu đã chốt thì họ xem được số sổ của lần kiểm đó, không phải số lúc này.
-- **AI agent không tự sửa tồn:** điều chỉnh tay, chốt kiểm kê, giải quyết chênh lệch, khai giá vốn đều chờ người duyệt. Chỗ không có bước duyệt (điều chỉnh qua `POST /movements`, phiếu nhập / xuất với lý do mất, tìm thấy, ghi sai, vỡ, hết hạn hay "khác", `take_held`, nhận thừa so với phiếu chuyển hay đơn mua, nêu tiền lúc hàng vào kho, file kiểm kê, tồn đầu kỳ, giá vốn) thì agent, và mọi lệnh qua MCP (cả tài khoản dịch vụ, app), bị từ chối: 403 `inventory.needs_a_person`. Agent vẫn nhập, xuất, nhận hàng theo đúng đơn mua (đơn giá là của đơn), giữ và trừ hàng: đó là ghi lại việc hàng ngày, sổ nói rõ agent làm, và quyền mua hàng là quyền riêng.
-  **Giới hạn:** bước chờ duyệt của core chỉ xét bên gọi loại AI agent. Người, tài khoản dịch vụ hay app có `inventory.adjust` mà gọi `adjust_stock`, `post_count`, `settle_transfer`, `set_costs` qua MCP thì lệnh chạy ngay, sổ ghi là qua MCP. Đừng cấp quyền đó cho khoá mà một agent cầm; khoá của agent phải là loại agent.
+- **AI agent không tự sửa tồn:** điều chỉnh tay, chốt kiểm kê, giải quyết chênh lệch, khai giá vốn, gỡ số sê-ri, trả khoá của lần giữ đều chờ người duyệt. Chỗ không có bước duyệt (điều chỉnh qua `POST /movements`, phiếu nhập / xuất với lý do mất, tìm thấy, ghi sai, vỡ, hết hạn hay "khác", `take_held`, nhận thừa so với phiếu chuyển hay đơn mua, nêu tiền lúc hàng vào kho, file kiểm kê, tồn đầu kỳ, giá vốn) thì agent, và mọi lệnh qua MCP (cả tài khoản dịch vụ, app), bị từ chối: 403 `inventory.needs_a_person`. Agent vẫn nhập, xuất, nhận hàng theo đúng đơn mua (đơn giá là của đơn), giữ và trừ hàng: đó là ghi lại việc hàng ngày, sổ nói rõ agent làm, và quyền mua hàng là quyền riêng.
+  **Qua MCP thì không ai duyệt được,** dù bên gọi là phiên của người, tài khoản dịch vụ hay app: cầm phiên đó có thể là một agent. Nên cả sáu lệnh chờ duyệt (`adjust_stock`, `post_count`, `settle_transfer`, `set_costs`, `remove_serials`, `free_hold_key`) đều bị module từ chối ở MCP với `inventory.needs_a_person`; agent gửi lệnh tới REST,
+  nhận yêu cầu duyệt, và gửi lại đúng lệnh đó sau khi có người duyệt. Tài khoản dịch vụ và app gọi REST thì chạy theo quyền được cấp, như mọi module: khoá của một agent phải là loại agent.
 - **Gọi lại lệnh lập phiếu** (phiếu nhập / xuất, điều chỉnh, chuyển, đơn mua): `key` tuỳ chọn, riêng của từng kho và từng loại lệnh, trả lại phiếu cũ; cùng khoá mà khác nội dung là 409. Có nó vì `Idempotency-Key` của core hết hạn và không theo kho sang khách khác.
 
 ### Quyền

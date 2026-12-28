@@ -149,9 +149,10 @@ pub(crate) struct FoundLineRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SettleTransferRequest {
     /// Missing goods that turned up at the warehouse they left and go back into its stock. All others that are missing are lost.
+    /// Do not name goods that a stock count posted since then already found on the shelf: they are in the stock and would come in twice.
     #[schema(inline, max_items = 200)]
     pub(crate) returned: Option<Vec<FoundLineRequest>>,
-    /// Whether to take what arrived too many out of the stock of the warehouse it left. `false`: that stock was corrected already, or the other warehouse counted
+    /// Whether to take what arrived too many out of the stock of the warehouse it left. `false`: that stock was corrected already, for example by a stock count, or the other warehouse counted
     /// wrong and corrects its own. Required when more arrived than was sent.
     pub(crate) deduct_extra: Option<bool>,
 }
@@ -427,6 +428,8 @@ async fn receive_transfer(
 ///
 /// Requires `inventory.write` at the warehouse they left and the `If-Match` header. What has not arrived returns to the lots it
 /// came from; when some was received already, the transfer is `received` with that part.
+/// Do not cancel when a stock count posted since then already found the goods on the shelf: they would be in the stock twice. Have the transfer received with 0 of them instead, and settle it without naming them as returned.
+/// A stock count that is still open asks to count these goods again.
 #[endpoint(
     post,
     path = "/transfers/{id}/cancel",
@@ -458,7 +461,7 @@ async fn cancel_transfer(
 /// Requires `inventory.adjust` at the warehouse the goods left and the `If-Match` header. Says where goods went that did not arrive: found and put back, or lost;
 /// and whether goods that arrived too many are taken out of the stock they came from. Also for goods still on their way to a warehouse that
 /// left with a branch which became a tenant of its own: what is not named as returned is handed over. It cannot be undone; a person has to approve what an AI
-/// agent asks for.
+/// agent asks for. A stock count that is still open asks to count goods again whose stock this changed.
 #[endpoint(
     post,
     path = "/transfers/{id}/settle",
