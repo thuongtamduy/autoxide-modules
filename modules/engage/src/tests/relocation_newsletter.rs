@@ -74,7 +74,6 @@ async fn tach_khi_goi_chua_co_module_thi_lam_bu() {
         let new = TenantId::from_uuid(world.north);
         plans.set_modules(new, &["content"]);
         let moved = world.split().await;
-        settle(&world).await;
         let copied = async || {
             let mut all: Vec<Blocked> = rows(&moved).await;
             all.retain(|row| row.set_at_org_id != row.org_id);
@@ -82,6 +81,7 @@ async fn tach_khi_goi_chua_co_module_thi_lam_bu() {
             all.pop().unwrap()
         };
         assert_eq!(copied().await.email.as_deref(), Some(HAN));
+        settle(&world).await;
         // Module chưa chạy ở khách này: job dọn mỗi đêm, chạy cho mọi khách, vẫn bỏ email.
         let job = JobContext::for_database(moved.database().clone(), CLEANUP, Value::Null, 1)
             .declared_by(&crate::module().manifest());
