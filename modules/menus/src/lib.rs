@@ -139,3 +139,4 @@ impl Module for MenusModule {
         context.tools(tools::all(&service))
     }
 }
+// Dòng thử đo CI theo phạm vi; sẽ được đảo lại.
