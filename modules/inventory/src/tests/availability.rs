@@ -112,6 +112,30 @@ async fn so_cau_khong_theo_so_bien_the() {
             statements.len()
         };
         assert_eq!(list(2).await, list(40).await);
+        // Mọi danh sách khác cũng vậy: đơn mua, phiếu chuyển, sổ, số sê-ri, đề xuất nhập.
+        let to = warehouse(&app, "K2", json!({})).await;
+        for variant in &ids[..6] {
+            let line = json!([{"variant_id": variant, "quantity": 1}]);
+            let order = json!({"warehouse_id": house, "lines": line});
+            ok(&app, "ada", "POST", "/purchases", Some(order)).await;
+            let pieces = json!({"warehouse_id": house, "variant_id": variant, "serials": ["SN-1"]});
+            ok(&app, "ada", "POST", "/serials", Some(pieces)).await;
+            let sending = json!({"from_warehouse_id": house, "to_warehouse_id": to, "lines": line});
+            ok(&app, "ada", "POST", "/transfers", Some(sending)).await;
+            let uri = format!("/warehouses/{house}/stock/{variant}/settings");
+            ok(&app, "ada", "PUT", &uri, Some(json!({"low_threshold": 9}))).await;
+        }
+        for uri in ["purchases", "transfers", "ledger", "serials", "reorder"] {
+            let mut counts = Vec::new();
+            for limit in [1, 6] {
+                let uri = format!("/inventory/{uri}?limit={limit}");
+                let ask = call(&app, "ada", "GET", &uri, "*", None);
+                let ((_, page), statements) = app.statements(ask).await;
+                assert_eq!(page["data"].as_array().unwrap().len(), limit, "{uri}: {page}");
+                counts.push(statements.len());
+            }
+            assert_eq!(counts[0], counts[1], "{uri}");
+        }
     })
     .await
     .unwrap();

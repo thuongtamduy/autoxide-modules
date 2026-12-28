@@ -4,10 +4,11 @@
 //! Thứ tự khoá trong mọi transaction ghi, để hai lệnh không chờ nhau vòng tròn: chứng từ (lần giữ, phiếu chuyển, phiếu kiểm) → kho (khoá chia
 //! sẻ) → dòng tồn theo ID (`book.rs`) → phần còn lại.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use autoxide_kernel::access::{Principal, ScopedPermission};
-use autoxide_kernel::db::{Queries as _, TenantTx};
+use autoxide_kernel::db::{Col, Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Outbox;
 use autoxide_kernel::job::JobQueue;
@@ -20,7 +21,7 @@ use uuid::Uuid;
 
 use crate::entity::Warehouse;
 use crate::errors::warehouse_not_found;
-use crate::permissions::INVENTORY_READ;
+use crate::permissions::{INVENTORY_COSTS_READ, INVENTORY_READ};
 
 /// Ngoài phạm vi đọc thì 404, đọc được mà không làm được thì 403.
 pub(crate) const UNIT: scope::Unit = scope::Unit::read_with(&INVENTORY_READ);
@@ -91,6 +92,31 @@ impl InventoryService {
         let hidden = || warehouse_not_found(id);
         UNIT.require_at(principal, &read, permission, house.org_id, hidden).await?;
         Ok(house.org_id)
+    }
+
+    /// Những nút trong `units` mà người gọi được xem giá vốn: phần giá của các nút khác phải bỏ khỏi câu trả lời.
+    pub(crate) async fn units_with_costs(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        units: impl IntoIterator<Item = Uuid>,
+    ) -> Result<HashSet<Uuid>, Error> {
+        let units: HashSet<Uuid> = units.into_iter().collect();
+        if units.is_empty() {
+            return Ok(units);
+        }
+        // Hỏi qua bảng kho: một câu, dù bao nhiêu nút. Nút nào ở đây cũng là nút của một kho.
+        let no_owner: Option<Col<Warehouse, Uuid>> = None;
+        let allowed = match principal.scope(&INVENTORY_COSTS_READ, Warehouse::ORG_ID, no_owner) {
+            Ok(allowed) => allowed,
+            Err(error) if scope::is_scope_error(&error) => return Ok(HashSet::new()),
+            Err(error) => return Err(error),
+        };
+        let read = tenant.db().read_latest();
+        let find = read.find::<Warehouse>().filter(allowed);
+        let find = find.filter(Warehouse::ORG_ID.is_in(units)).select((Warehouse::ORG_ID,));
+        let rows = find.group_by(Warehouse::ORG_ID).all().await?;
+        Ok(rows.into_iter().map(|(unit,)| unit).collect())
     }
 
     /// Kho `id` để đọc.

@@ -1,24 +1,30 @@
 //! Phiếu nhập, xuất, điều chỉnh do người lập, và tồn đầu kỳ từ file. Mỗi phiếu ở một kho, ghi trong một transaction: hoặc mọi dòng, hoặc không
 //! dòng nào.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use autoxide_kernel::access::{Principal, ScopedPermission};
-use autoxide_kernel::db::{TenantKey, TenantTx};
+use autoxide_kernel::db::{TenantKey, TenantLatest, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Timestamp};
-use catalog::api::{ShelfLife, VariantInfo};
+use catalog::api::ShelfLife;
 use modules_money::Money;
 use uuid::Uuid;
 
-use crate::book::{Book, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
-use crate::entity::{Movement, Warehouse, kind};
-use crate::errors::{refuse, text};
+use autoxide_kernel::currency::Currency;
+use autoxide_kernel::db::Queries as _;
+
+use crate::book::{Book, Cost, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
+use crate::entity::{Lot, Movement, Warehouse, kind, serial_state};
+use crate::errors::{approvable, by_a_person, refuse, text};
 use crate::events::{MovementPosted, MovementSnapshot};
-use crate::goods::Goods;
+use crate::goods::{Goods, Traits};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_WRITE};
+use crate::requests::{MOVEMENT, Once};
+use crate::serials::{arrive, check_codes, leave, lock_codes, take_named};
 use crate::service::{InventoryService, house_for};
+use crate::worth::check_line_cost;
 
 pub(crate) const LINES_MAX: usize = 200;
 pub(crate) const REFERENCE_MAX: usize = 100;
@@ -41,6 +47,9 @@ pub(crate) const REASONS: [&str; 13] = [
     "display",
     "other",
 ];
+/// Hàng mất đi (`other`: hay thêm vào) mà không có chứng từ nào đối chiếu được: người ghi được, AI agent thì phải có người duyệt (`adjust_stock`).
+pub(crate) const UNPROVEN: [&str; 3] = ["damage", "expired", "other"];
+
 /// Lý do hệ thống tự ghi.
 pub(crate) mod reason {
     pub(crate) const OPENING: &str = "opening";
@@ -54,6 +63,27 @@ pub(crate) mod reason {
     pub(crate) const CUSTOMER_RETURN: &str = "customer_return";
     /// Lý do nói rằng SỔ sai so với hàng thật, dù ghi bằng phiếu nào: số đếm có từ trước đó không dùng được nữa (`Lot::corrected`).
     pub(crate) const CORRECTIONS: [&str; 4] = [OPENING, "loss", "found", "correction"];
+    /// Không phải sửa sổ, nhưng cũng ghi SAU việc nó kể: hàng vỡ, hết hạn đã bỏ khỏi kệ, hàng của phiếu chuyển đã đi hay vẫn nằm đó, từ trước lúc bấm. Người đếm ở
+    /// giữa hai lúc đã thấy số thật, nên số đếm đó cũng không dùng được nữa.
+    const LATE: [&str; 6] =
+        ["damage", "expired", "other", TRANSFER_EXTRA, TRANSFER_FOUND, TRANSFER_CANCELLED];
+    /// Hàng về theo đơn mua.
+    pub(crate) const PURCHASE: &str = "purchase";
+    /// Hàng về nhiều hơn phiếu chuyển ghi, trừ bù ở kho đi.
+    pub(crate) const TRANSFER_EXTRA: &str = "transfer_extra";
+    /// Phần phiếu chuyển báo thiếu, tìm thấy ở kho đi.
+    pub(crate) const TRANSFER_FOUND: &str = "transfer_found";
+    /// Khai lại giá vốn.
+    pub(crate) const COST: &str = "cost";
+
+    pub(crate) fn is_correction(reason: &str) -> bool {
+        CORRECTIONS.contains(&reason)
+    }
+
+    /// Dòng sổ lý do `reason` làm số đếm có từ trước nó không dùng được nữa.
+    pub(crate) fn spoils_counts(reason: &str) -> bool {
+        is_correction(reason) || LATE.contains(&reason)
+    }
 }
 
 /// Lô người ta nêu ở một dòng, chưa kiểm.
@@ -71,6 +101,8 @@ pub(crate) struct MovementLine {
     pub quantity: i64,
     pub lot: Option<LotInput>,
     pub unit_cost: Option<Money>,
+    /// Số sê-ri của vài (hay mọi) chiếc trong dòng.
+    pub serials: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,7 +113,30 @@ pub(crate) struct MovementInput {
     pub reference: Option<String>,
     pub note: Option<String>,
     pub take_held: bool,
+    /// Khoá chống ghi hai lần.
+    pub key: Option<String>,
     pub lines: Vec<MovementLine>,
+}
+
+impl MovementInput {
+    /// Phiếu do hệ thống lập: không dòng nào ở đây, bên gọi tự ghi.
+    pub(crate) fn made(
+        warehouse_id: Uuid,
+        kind: &str,
+        reason: &str,
+        reference: Option<String>,
+    ) -> Self {
+        MovementInput {
+            warehouse_id,
+            kind: kind.to_owned(),
+            reason: reason.to_owned(),
+            reference,
+            note: None,
+            take_held: false,
+            key: None,
+            lines: Vec::new(),
+        }
+    }
 }
 
 /// Số lượng của một dòng: từ 1 tới trần.
@@ -161,7 +216,7 @@ pub(crate) const LOT_COLUMNS: LotFields<'static> =
 pub(crate) fn incoming(
     book: &mut Book<'_>,
     slot: Slot,
-    info: &VariantInfo,
+    info: &Traits,
     lot: Option<&LotInput>,
     fields: LotFields<'_>,
 ) -> Result<Uuid, Error> {
@@ -205,6 +260,34 @@ pub(crate) fn incoming(
         )));
     }
     book.lot_for(slot, &facts)
+}
+
+/// Giá vốn của cửa hàng tính bằng một thứ tiền, và lô nào đang có giá thì giữ nguyên thứ tiền của nó: cộng hai thứ tiền là sai.
+pub(crate) fn check_currency(
+    book: &Book<'_>,
+    slot: Slot,
+    lot: Option<&LotInput>,
+    given: Currency,
+    own: Currency,
+    field: &str,
+) -> Result<(), Error> {
+    let code = lot.map(|lot| lot.code.as_str()).unwrap_or_default();
+    let kept = match book.lot_by_code(slot, code) {
+        Some(lot) => book.worth(slot, lot.id)?.currency(),
+        None => None,
+    };
+    let expected = kept.unwrap_or(own);
+    if given == expected {
+        return Ok(());
+    }
+    Err(Error::validation(vec![
+        FieldError::new(
+            field,
+            "currency",
+            "must be in {expected}: what goods cost is counted in that currency; convert it first",
+        )
+        .with_param("expected", expected.code()),
+    ]))
 }
 
 /// Lô mà hàng của một dòng ra: lô nêu tên phải có; không nêu thì hạn gần nhất trước.
@@ -275,34 +358,65 @@ fn check(input: MovementInput) -> Result<(MovementInput, &'static str), Error> {
                 "can only be given on a receipt",
             ));
         }
-        if line.unit_cost.is_some_and(Money::is_negative) {
-            problems.push(FieldError::new(
-                format!("{field}.unit_cost"),
-                "range",
-                "must not be negative",
-            ));
+        if let Some(cost) = line.unit_cost {
+            let field = format!("{field}.unit_cost");
+            check_line_cost(&field, cost.minor(), line.quantity, &mut problems);
         }
         let lot = check_lot(&format!("{field}.lot"), line.lot, &mut problems);
-        lines.push(MovementLine { lot, ..line });
+        let most = line.quantity.saturating_abs();
+        let serials = check_codes(&format!("{field}.serials"), &line.serials, most, &mut problems);
+        lines.push(MovementLine { lot, serials, ..line });
     }
     refuse(problems)?;
     let kind = kind.ok_or_else(|| Error::internal("a movement without a kind passed the check"))?;
     Ok((MovementInput { reference, note, lines, ..input }, kind))
 }
 
+/// Phiếu `id` đã lập từ trước.
+pub(crate) async fn movement_of(read: &TenantLatest<'_>, id: Uuid) -> Result<Movement, Error> {
+    let row = read.find::<Movement>().filter(Movement::ID.eq(id)).one().await?;
+    row.ok_or_else(|| Error::internal("a movement vanished"))
+}
+
 impl InventoryService {
-    /// Ghi một phiếu do người lập. Trả phiếu; các dòng của nó đọc ở sổ theo `source_id`.
+    /// Ghi một phiếu do người lập. `approved`: đi qua endpoint mà lệnh của agent phải chờ người duyệt (và chỉ REST mới có bước đó). Trả phiếu; các dòng của nó đọc ở sổ theo `source_id`.
     pub(crate) async fn post_movement(
         &self,
         tenant: &TenantContext,
         principal: &Principal,
         input: MovementInput,
+        approved: bool,
     ) -> Result<Movement, Error> {
         let (input, kind) = check(input)?;
-        let goods = self.goods(tenant, input.lines.iter().map(|line| line.variant_id)).await?;
+        let once = &Once::new(MOVEMENT, input.key.clone().as_deref(), &input)?;
+        let currency = self.catalog.currency(tenant).await?;
+        // Mất, tìm thấy, ghi sai là sửa sổ: quyền điều chỉnh, dù ghi dưới tên phiếu nhập hay phiếu xuất.
+        let corrects = kind == kind::ADJUSTMENT || reason::is_correction(&input.reason);
         let permission: &ScopedPermission =
-            if kind == kind::ADJUSTMENT { &INVENTORY_ADJUST } else { &INVENTORY_WRITE };
+            if corrects { &INVENTORY_ADJUST } else { &INVENTORY_WRITE };
         let org = self.unit_of_house(tenant, principal, permission, input.warehouse_id).await?;
+        let read = tenant.db().read_latest();
+        if let Some(id) = once.done(&read, input.warehouse_id).await? {
+            return movement_of(&read, id).await;
+        }
+        // Điều chỉnh là chỗ che được mất hàng: AI agent thì phải đi đường chờ người duyệt (`adjust_stock`).
+        // Đơn giá người ta tự nêu trên phiếu nhập cũng đổi giá vốn của cả lô.
+        let doubtful = corrects
+            || input.take_held
+            || UNPROVEN.contains(&input.reason.as_str())
+            || input.lines.iter().any(|line| line.unit_cost.is_some());
+        if approved {
+            approvable(principal)?;
+        } else if doubtful {
+            by_a_person(principal)?;
+        }
+        // Hỏi hàng sau khi hỏi kho: kho không thấy được thì câu trả lời như nhau với mọi mã hàng.
+        let variants = input.lines.iter().map(|line| line.variant_id);
+        let goods = if kind == kind::RECEIPT {
+            self.goods(tenant, variants).await?
+        } else {
+            self.goods_here(tenant, input.warehouse_id, variants).await?
+        };
         goods.ensure_seen_at(self.catalog.as_ref(), tenant, principal, org).await?;
         let who = Who::of(principal);
         let (input, goods, who) = (&input, &goods, &who);
@@ -313,23 +427,62 @@ impl InventoryService {
                 // Lấy vào hàng của đơn là quyền điều chỉnh, dù ghi dưới tên phiếu xuất.
                 house_for(&transaction, principal, &INVENTORY_ADJUST, house.id).await?;
             }
-            let movement = self.post(&transaction, tenant, who, goods, &house, kind, input).await?;
+            let movement = movement(tenant, who, &house, kind, input);
+            if let Some(id) = once.claim(&transaction, &house, movement.id).await? {
+                let find = transaction.find::<Movement>().filter(Movement::ID.eq(id));
+                return find.one().await?.ok_or_else(|| Error::internal("a movement vanished"));
+            }
+            self.post(&transaction, tenant, who, goods, &house, &movement, input, currency).await?;
             transaction.commit().await?;
             Ok(movement)
         };
         tenant.db().write_with_retry(work).await
     }
 
-    /// Các biến thể của một phiếu, đều phải là hàng có tồn.
+    /// Các biến thể của một phiếu. Có thật, thấy được, có tồn được không thì [`Goods::ensure_seen_at`] xét.
     pub(crate) async fn goods(
         &self,
         tenant: &TenantContext,
         ids: impl IntoIterator<Item = Uuid>,
     ) -> Result<Goods, Error> {
+        Goods::load(self.catalog.as_ref(), tenant, ids).await
+    }
+
+    /// Như [`goods`](Self::goods), cho lệnh lấy hàng ra, đếm hay sửa sổ ở kho `warehouse_id`: hàng đang có sổ ở kho này thì nhận cả khi `catalog` không còn
+    /// biết nó (tách khách mà sản phẩm ở lại nút trên), hay nó nay thuộc nút khác. Không thì không ai đưa số tồn của nó về 0 được.
+    pub(crate) async fn goods_here(
+        &self,
+        tenant: &TenantContext,
+        warehouse_id: Uuid,
+        ids: impl IntoIterator<Item = Uuid>,
+    ) -> Result<Goods, Error> {
         let ids: BTreeSet<Uuid> = ids.into_iter().collect();
-        let goods = Goods::load(self.catalog.as_ref(), tenant, ids.iter().copied()).await?;
-        ids.iter().try_for_each(|id| goods.stocked(*id).map(drop))?;
-        Ok(goods)
+        let goods = self.goods(tenant, ids.iter().copied()).await?;
+        Ok(goods.with_lots(self.lots_here(tenant, warehouse_id, &ids).await?))
+    }
+
+    /// Theo lô, theo hạn hay không, nhìn từ các lô mà kho đang có sổ: thứ duy nhất còn nói được khi `catalog` không biết biến thể.
+    pub(crate) async fn lots_here(
+        &self,
+        tenant: &TenantContext,
+        warehouse_id: Uuid,
+        ids: &BTreeSet<Uuid>,
+    ) -> Result<HashMap<Uuid, Traits>, Error> {
+        let mut found = HashMap::new();
+        if ids.is_empty() {
+            return Ok(found);
+        }
+        let read = tenant.db().read_latest();
+        let find = read.find::<Lot>().filter(Lot::WAREHOUSE_ID.eq(warehouse_id));
+        let find = find.filter(Lot::VARIANT_ID.is_in(ids.iter().copied()));
+        let find = find.filter(Lot::PROMISE.eq(false));
+        let lots = find.select((Lot::VARIANT_ID, Lot::CODE, Lot::EXPIRES_ON)).all().await?;
+        for (id, code, expires_on) in lots {
+            let traits = found.entry(id).or_insert_with(|| Traits::unknown(id));
+            traits.track_lots |= !code.is_empty();
+            traits.track_expiry |= expires_on.is_some();
+        }
+        Ok(found)
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -340,10 +493,14 @@ impl InventoryService {
         who: &Who,
         goods: &Goods,
         house: &Warehouse,
-        kind: &'static str,
+        movement: &Movement,
         input: &MovementInput,
-    ) -> Result<Movement, Error> {
-        let movement = movement(tenant, who, house, kind, input);
+        currency: Currency,
+    ) -> Result<(), Error> {
+        let kind = [kind::RECEIPT, kind::ISSUE, kind::ADJUSTMENT]
+            .into_iter()
+            .find(|known| *known == movement.kind)
+            .ok_or_else(|| Error::internal("a movement of an unknown kind"))?;
         let paper = Paper {
             kind,
             reason: input.reason.clone(),
@@ -357,29 +514,54 @@ impl InventoryService {
         let missing = if input.lines.iter().any(grows) { Missing::Create } else { Missing::Skip };
         let mut book =
             Book::open(transaction, tenant, &self.outbox, who, houses, &variants, missing).await?;
+        let named = input.lines.iter().filter(|line| grows(line) && !line.serials.is_empty());
+        lock_codes(transaction, named.map(|line| line.variant_id)).await?;
         for (at, line) in input.lines.iter().enumerate() {
             let slot = Slot { variant_id: line.variant_id, warehouse_id: house.id };
             let lot = line.lot.as_ref();
             if grows(line) {
-                let info = goods.stocked(line.variant_id)?;
+                let info = &goods.stocked(line.variant_id)?;
                 let (lot_field, day) =
                     (format!("lines.{at}.lot"), format!("lines.{at}.lot.expires_on"));
                 let fields = LotFields { lot: &lot_field, expires_on: &day };
+                if let Some(cost) = line.unit_cost {
+                    let field = format!("lines.{at}.unit_cost.currency");
+                    check_currency(&book, slot, lot, cost.currency(), currency, &field)?;
+                }
                 let lot_id = incoming(&mut book, slot, info, lot, fields)?;
                 let change = Delta::on_hand(line.quantity);
-                book.apply(slot, lot_id, change, &paper, line.unit_cost)?;
+                let found = kind == kind::ADJUSTMENT || reason::is_correction(&input.reason);
+                let cost = match line.unit_cost {
+                    Some(unit) => Cost::Each(unit),
+                    // Hàng tìm thấy, hay ghi bù cho sổ sai: như hàng cùng lô đang có.
+                    None if found => Cost::Alike,
+                    None => Cost::Unknown,
+                };
+                book.apply(slot, lot_id, change, &paper, cost)?;
+                let (codes, source) = (&line.serials, Some(movement.id));
+                arrive(transaction, tenant, &mut book, slot, lot_id, codes, source).await?;
             } else {
-                let lot_id = outgoing(&book, slot, lot)?;
                 let quantity = line.quantity.saturating_abs();
-                book.take(slot, lot_id, quantity, input.take_held, &paper)?;
+                let (_, named) = take_named(
+                    transaction,
+                    &mut book,
+                    slot,
+                    lot,
+                    quantity,
+                    &line.serials,
+                    input.take_held,
+                    &paper,
+                )
+                .await?;
+                let (gone, source) = (serial_state::GONE, Some(movement.id));
+                leave(transaction, &mut book, &named, gone, None, source).await?;
             }
         }
         if !input.take_held {
             book.spares_orders()?;
         }
         self.record_movement(transaction, tenant, who, movement.clone(), input.lines.len()).await?;
-        book.close().await?;
-        Ok(movement)
+        book.close().await
     }
 
     /// Ghi phiếu và event của nó.
@@ -412,9 +594,10 @@ impl InventoryService {
         tenant: &TenantContext,
         principal: &Principal,
         house: &Warehouse,
-        info: &VariantInfo,
+        info: &Traits,
         line: MovementLine,
         reference: Option<String>,
+        currency: Currency,
     ) -> Result<(), Error> {
         let who = Who::of(principal);
         let variants = BTreeSet::from([line.variant_id]);
@@ -431,15 +614,11 @@ impl InventoryService {
             )
             .with_param("sku", &info.sku));
         }
-        let input = MovementInput {
-            warehouse_id: house.id,
-            kind: kind::RECEIPT.to_owned(),
-            reason: reason::OPENING.to_owned(),
-            reference,
-            note: None,
-            take_held: false,
-            lines: Vec::new(),
-        };
+        let lot = line.lot.as_ref();
+        if let Some(cost) = line.unit_cost {
+            check_currency(&book, slot, lot, cost.currency(), currency, "currency")?;
+        }
+        let input = MovementInput::made(house.id, kind::RECEIPT, reason::OPENING, reference);
         let movement = movement(tenant, &who, house, kind::RECEIPT, &input);
         let paper = Paper {
             kind: kind::RECEIPT,
@@ -447,8 +626,9 @@ impl InventoryService {
             reference: input.reference,
             source_id: movement.id,
         };
-        let lot_id = incoming(&mut book, slot, info, line.lot.as_ref(), LOT_COLUMNS)?;
-        book.apply(slot, lot_id, Delta::on_hand(line.quantity), &paper, line.unit_cost)?;
+        let lot_id = incoming(&mut book, slot, info, lot, LOT_COLUMNS)?;
+        let cost = line.unit_cost.map_or(Cost::Unknown, Cost::Each);
+        book.apply(slot, lot_id, Delta::on_hand(line.quantity), &paper, cost)?;
         self.record_movement(transaction, tenant, &who, movement, 1).await?;
         book.close().await
     }
@@ -473,6 +653,7 @@ pub(crate) fn movement(
         hold_id: None,
         key: None,
         asked: None,
+        purchase_id: None,
         created_by: who.user_id,
         created_by_kind: who.kind.clone(),
         created_at: Timestamp::now(),

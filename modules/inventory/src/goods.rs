@@ -6,7 +6,7 @@ use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::http::Schema;
 use autoxide_kernel::tenancy::TenantContext;
-use catalog::api::{Catalog, MAX_IDS, VariantInfo};
+use catalog::api::{Catalog, MAX_IDS, ShelfLife, VariantInfo};
 use modules_common::scope;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -30,9 +30,45 @@ pub(crate) struct GoodsName {
     pub unit: String,
 }
 
+/// Điều kho cần biết về một biến thể có tồn.
+#[derive(Debug, Clone)]
+pub(crate) struct Traits {
+    pub sku: String,
+    pub track_lots: bool,
+    pub track_expiry: bool,
+    pub shelf_life: Option<ShelfLife>,
+}
+
+impl Traits {
+    /// Của hàng mà `catalog` không biết: gọi bằng ID, chưa thấy lô nào.
+    pub(crate) fn unknown(id: Uuid) -> Self {
+        Traits { sku: id.to_string(), track_lots: false, track_expiry: false, shelf_life: None }
+    }
+}
+
+impl From<&VariantInfo> for Traits {
+    fn from(info: &VariantInfo) -> Self {
+        Traits {
+            sku: info.sku.clone(),
+            track_lots: info.track_lots,
+            track_expiry: info.track_expiry,
+            shelf_life: info.shelf_life.clone(),
+        }
+    }
+}
+
 /// Các biến thể đã hỏi, theo ID.
 #[derive(Debug, Default)]
-pub(crate) struct Goods(HashMap<Uuid, VariantInfo>);
+pub(crate) struct Goods {
+    asked: BTreeSet<Uuid>,
+    known: HashMap<Uuid, VariantInfo>,
+    /// Hàng đang nằm trong kho mà `catalog` ở khách này không có: sản phẩm của nút trên ở lại khách cũ khi nhánh tách ra. Theo lô hay không thì nhìn
+    /// các lô đang có. Chỉ lệnh lấy hàng ra, đếm, sửa sổ nhận nó.
+    left: HashMap<Uuid, Traits>,
+    /// Hàng đã có sổ ở kho mà lệnh đang làm: đưa ra, đếm, sửa sổ được cả khi sản phẩm của nó nay thuộc nút khác (dời nút, gộp vào chỗ khác, hàng hoàn về
+    /// kho không bán nó).
+    here: HashSet<Uuid>,
+}
 
 /// Thứ phải giữ hay trừ của các dòng đã nêu, sau khi tách combo.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -49,21 +85,40 @@ impl Goods {
         tenant: &TenantContext,
         ids: impl IntoIterator<Item = Uuid>,
     ) -> Result<Self, Error> {
-        let ids: Vec<Uuid> = ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
+        let asked: BTreeSet<Uuid> = ids.into_iter().collect();
+        let ids: Vec<Uuid> = asked.iter().copied().collect();
         let mut goods = HashMap::new();
         for ids in ids.chunks(MAX_IDS) {
             let found = catalog.variants(tenant, ids, None).await?;
             goods.extend(found.into_iter().map(|info| (info.id, info)));
         }
-        Ok(Goods(goods))
+        Ok(Goods { asked, known: goods, ..Goods::default() })
     }
 
     pub(crate) fn one(info: VariantInfo) -> Self {
-        Goods(HashMap::from([(info.id, info)]))
+        Goods {
+            asked: BTreeSet::from([info.id]),
+            known: HashMap::from([(info.id, info)]),
+            ..Goods::default()
+        }
+    }
+
+    /// Thêm điều biết được từ các lô của một kho, theo biến thể.
+    pub(crate) fn with_lots(mut self, lots: HashMap<Uuid, Traits>) -> Self {
+        self.here = lots.keys().copied().collect();
+        self.left = lots.into_iter().filter(|(id, _)| !self.known.contains_key(id)).collect();
+        self
+    }
+
+    /// Để chuyển sang kho khác: có sổ ở kho này không cho hàng quyền vào kho kia, trừ khi kho kia cũng đang có sổ của nó (`there`).
+    pub(crate) fn bound_for(mut self, there: &HashMap<Uuid, Traits>) -> Self {
+        self.here.retain(|id| there.contains_key(id));
+        self.left.retain(|id, _| there.contains_key(id));
+        self
     }
 
     pub(crate) fn get(&self, id: Uuid) -> Option<&VariantInfo> {
-        self.0.get(&id)
+        self.known.get(&id)
     }
 
     pub(crate) fn name(&self, id: Uuid) -> Option<GoodsName> {
@@ -76,7 +131,10 @@ impl Goods {
     }
 
     /// Biến thể `id`, nếu nó có tồn được.
-    pub(crate) fn stocked(&self, id: Uuid) -> Result<&VariantInfo, Error> {
+    pub(crate) fn stocked(&self, id: Uuid) -> Result<Traits, Error> {
+        if let Some(left) = self.left.get(&id) {
+            return Ok(left.clone());
+        }
         let info = self.get(id).ok_or_else(|| variant_not_found(id))?;
         if info.kind != PHYSICAL {
             return Err(Error::conflict(
@@ -85,7 +143,12 @@ impl Goods {
             )
             .with_param("id", id));
         }
-        Ok(info)
+        Ok(info.into())
+    }
+
+    /// Biến thể có thật, hay ít ra đang có sổ ở kho.
+    pub(crate) fn is_there(&self, id: Uuid) -> bool {
+        self.known.contains_key(&id) || self.left.contains_key(&id)
     }
 
     pub(crate) fn is_tracked(&self, id: Uuid) -> bool {
@@ -96,8 +159,77 @@ impl Goods {
         self.get(id).is_some_and(|info| info.kind == BUNDLE)
     }
 
-    /// Mọi biến thể đã hỏi phải thuộc hàng mà kho ở nút `org` thấy được: của nút đó hay nút trên. Hàng nháp của nút trên cũng như không có,
-    /// trừ với người làm được việc ở chính nút đó. Gọi TRƯỚC transaction: nó hỏi `catalog`.
+    /// Biến thể nào trong số đã hỏi mà nơi BÁN ở nút `org` không thấy ([`hidden`](Self::hidden)). Nút gốc bán cho cả khách, như website cả khách: hàng của chi nhánh nào
+    /// cũng thấy.
+    pub(crate) async fn hidden_at(
+        &self,
+        catalog: &dyn Catalog,
+        tenant: &TenantContext,
+        principal: &Principal,
+        org: Uuid,
+    ) -> Result<BTreeSet<Uuid>, Error> {
+        self.hidden(catalog, tenant, principal, org, org == scope::root(tenant)).await
+    }
+
+    /// Biến thể không có thật, không thuộc nút `org` hay nút trên (trừ khi `everywhere`), hay còn nháp ở nút khác (trừ với người làm được việc ở chính nút của hàng). Gọi
+    /// TRƯỚC transaction: nó hỏi `catalog`.
+    async fn hidden(
+        &self,
+        catalog: &dyn Catalog,
+        tenant: &TenantContext,
+        principal: &Principal,
+        org: Uuid,
+        everywhere: bool,
+    ) -> Result<BTreeSet<Uuid>, Error> {
+        let db = &tenant.db().read_latest();
+        let chain = scope::chain(db, tenant, org).await?;
+        let known = || self.known.values().filter(|info| !self.here.contains(&info.id));
+        let doubtful = known().filter(|info| info.org_id != org && !info.sellable);
+        let products: BTreeSet<Uuid> = doubtful.map(|info| info.product_id).collect();
+        let products: Vec<Uuid> = products.into_iter().collect();
+        let mut drafts = HashSet::new();
+        // Quyền ở mỗi nút hỏi một lần, dù nút đó có bao nhiêu hàng nháp.
+        let mut works_at: HashMap<Uuid, bool> = HashMap::new();
+        for ids in products.chunks(MAX_IDS) {
+            for product in catalog.products(tenant, ids).await? {
+                if product.status != "draft" {
+                    continue;
+                }
+                let works = match works_at.get(&product.org_id) {
+                    Some(known) => *known,
+                    None => {
+                        let works =
+                            scope::allows(principal, db, &INVENTORY_WRITE, product.org_id).await?;
+                        works_at.insert(product.org_id, works);
+                        works
+                    }
+                };
+                if !works {
+                    drafts.insert(product.id);
+                }
+            }
+        }
+        let hidden = known()
+            .filter(|info| {
+                !(everywhere || chain.contains(&info.org_id)) || drafts.contains(&info.product_id)
+            })
+            .map(|info| info.id);
+        Ok(hidden.chain(self.asked.iter().copied().filter(|id| !self.is_there(*id))).collect())
+    }
+
+    /// Nơi BÁN ở nút `org` thấy được mọi biến thể đã hỏi. Không có thật, của nút khác, hay còn nháp: một câu trả lời, về ID nhỏ nhất trong số đó. Báo riêng từng loại thì
+    /// hỏi hai ID một lúc là dò được ID có thật.
+    pub(crate) async fn ensure_visible_at(
+        &self,
+        catalog: &dyn Catalog,
+        tenant: &TenantContext,
+        principal: &Principal,
+        org: Uuid,
+    ) -> Result<(), Error> {
+        refuse_hidden(&self.hidden_at(catalog, tenant, principal, org).await?)
+    }
+
+    /// KHO ở nút `org` nhận được mọi biến thể đã hỏi: của nút đó hay nút trên, và đều là hàng có tồn. Xét loại sau cùng: hàng của nút khác thì câu trả lời không nói nó là loại gì.
     pub(crate) async fn ensure_seen_at(
         &self,
         catalog: &dyn Catalog,
@@ -105,29 +237,13 @@ impl Goods {
         principal: &Principal,
         org: Uuid,
     ) -> Result<(), Error> {
-        let db = &tenant.db().read_latest();
-        let chain = scope::chain(db, tenant, org).await?;
-        if let Some(info) = self.0.values().find(|info| !chain.contains(&info.org_id)) {
-            return Err(variant_not_found(info.id));
-        }
-        let doubtful = self.0.values().filter(|info| info.org_id != org && !info.sellable);
-        let products: BTreeSet<Uuid> = doubtful.map(|info| info.product_id).collect();
-        let products: Vec<Uuid> = products.into_iter().collect();
-        let mut drafts = HashSet::new();
-        for ids in products.chunks(MAX_IDS) {
-            for product in catalog.products(tenant, ids).await? {
-                if product.status == "draft"
-                    && !scope::allows(principal, db, &INVENTORY_WRITE, product.org_id).await?
-                {
-                    drafts.insert(product.id);
-                }
-            }
-        }
-        match self.0.values().find(|info| drafts.contains(&info.product_id)) {
-            Some(info) => Err(variant_not_found(info.id)),
-            None => Ok(()),
-        }
+        refuse_hidden(&self.hidden(catalog, tenant, principal, org, false).await?)?;
+        self.asked.iter().try_for_each(|id| self.stocked(*id).map(drop))
     }
+}
+
+fn refuse_hidden(hidden: &BTreeSet<Uuid>) -> Result<(), Error> {
+    hidden.first().map_or(Ok(()), |id| Err(variant_not_found(*id)))
 }
 
 /// Món trong các combo thuộc `ids`, theo combo.

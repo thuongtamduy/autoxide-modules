@@ -38,7 +38,16 @@ async fn sap_het_hang_gop_theo_gio() {
         let (app, tree, notifier) = world(test).await;
         app.clock().set(at("2027-06-01T03:05:00Z"));
         let kinds = notifier.kinds();
-        assert_eq!(kinds[kinds.len() - 2..], ["inventory.stock_low", "inventory.lots_expiring"]);
+        let own: Vec<_> = kinds.iter().filter(|kind| kind.starts_with("inventory.")).collect();
+        assert_eq!(
+            own,
+            [
+                "inventory.stock_low",
+                "inventory.lots_expiring",
+                "inventory.transfer_discrepancy",
+                "inventory.purchases_late",
+            ]
+        );
         let a = warehouse(&app, "A", json!({"org_id": tree.a.as_uuid()})).await;
         let b = warehouse(&app, "B", json!({"org_id": tree.b.as_uuid()})).await;
         let (pan, lid) = (goods(&app, "CHAO").await, goods(&app, "VUNG").await);

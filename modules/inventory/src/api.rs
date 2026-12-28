@@ -10,6 +10,7 @@
 //!   [`hold`](Inventory::hold): after a crash, call again with the same key. A hold with an end lets the goods go by itself when you never
 //!   come back.
 
+use autoxide_kernel::currency::Currency;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
@@ -69,7 +70,8 @@ pub trait Inventory: Send + Sync {
     ) -> Result<Hold, Error>;
 
     /// Takes the goods out of the warehouse, when they are handed over. Called again: nothing more happens. The lots may differ from those
-    /// first held when one has expired since; the answer has those that really went. A hold whose time ran out moments ago, but whose goods
+    /// first held when one has expired since; the answer has those that really went. Goods with serial numbers: when all that are left in the
+    /// warehouse have one, somebody there first says which pieces go (`inventory.serials_required`); the order stays held until then. A hold whose time ran out moments ago, but whose goods
     /// were not let go yet, is taken out like any other.
     ///
     /// While a branch is a tenant of its own, only the goods in warehouses of `tenant` are taken out: the answer is then
@@ -91,6 +93,48 @@ pub trait Inventory: Send + Sync {
         actor: Actor,
         request: ReturnRequest<'_>,
     ) -> Result<Hold, Error>;
+
+    /// Takes a PART of the held goods out of the warehouse, when a first parcel is handed over; the rest stays held. `part_key` is your own
+    /// key of this part, unique within the hold (at most 60 characters, as in [`HoldKey::id`]): called again with the same key and lines,
+    /// nothing more happens. The rest goes out with [`commit`](Self::commit), or with another part.
+    ///
+    /// Errors: those of [`commit`](Self::commit), `inventory.part_too_large` (more than is still held), `inventory.part_key_reused`.
+    async fn commit_part(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        key: HoldKey<'_>,
+        part_key: &str,
+        lines: &[Quantity],
+    ) -> Result<Hold, Error>;
+
+    /// Changes what is held under `request.key` to exactly `request.lines`, what already left counted: more is held, less is let go, all of
+    /// it or nothing. `Ok(Held::Short)`: nothing changed, this is what is missing. Give the unit the hold was made for; the end of the
+    /// hold stays ([`HoldRequest::until`] is not looked at). Called again with the same lines, nothing more happens and the answer is the same, also when
+    /// nothing is held any more because all of it left; from then on [`hold`](Self::hold) under this key answers for the new lines.
+    ///
+    /// Goods that are held already never move to another warehouse. With [`in_one_piece`](HoldRequest::in_one_piece), goods are added only from the warehouse
+    /// that has all the rest of the hold: `Held::Short` when it has too few, or when the hold is in several warehouses already. When goods are only let go,
+    /// no warehouse is looked for, so it works for one that was turned off, unless [`warehouse_id`](HoldRequest::warehouse_id) names one the hold is not in.
+    ///
+    /// Errors: `inventory.hold_closed`, `inventory.hold_incomplete`, `inventory.part_already_left` (fewer than already left).
+    async fn change(
+        &self,
+        tenant: &TenantContext,
+        actor: Actor,
+        request: HoldRequest<'_>,
+    ) -> Result<Held, Error>;
+
+    /// What the goods of each variant cost that the unit `query.org_id` sells from, on average, ordered by variant id: the value of the goods now
+    /// in its warehouses divided by their number. Left out: a variant with no goods whose cost is known, or in warehouses that count in
+    /// different currencies. For a bundle: the sum of what it contains, left out when one cost is missing.
+    ///
+    /// Costs are a business secret: show them only to those your module lets see them, never to a buyer.
+    async fn unit_costs(
+        &self,
+        tenant: &TenantContext,
+        query: StockQuery<'_>,
+    ) -> Result<Vec<UnitCost>, Error>;
 
     /// The hold under `key`; `None`: there is none.
     async fn find_hold(
@@ -176,6 +220,30 @@ impl Availability {
 pub struct Place {
     pub warehouse_id: Uuid,
     pub available: i64,
+}
+
+/// What a variant costs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UnitCost {
+    pub variant_id: Uuid,
+    /// One of it, in the smallest unit of `currency`, rounded half up. Tax the seller gets back is not in it, when receipts are written as
+    /// they should be.
+    pub amount_minor: i64,
+    pub currency: Currency,
+    /// Of how many goods this is the average; 0 for a bundle.
+    pub goods: i64,
+}
+
+/// What a part of a hold that left the warehouse cost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LineCost {
+    /// Of how many of its goods the cost is known.
+    pub goods: i64,
+    /// All of them together, in the smallest unit of `currency`.
+    pub amount_minor: i64,
+    pub currency: Currency,
 }
 
 /// How many of a variant.
@@ -310,8 +378,8 @@ pub struct Hold {
 }
 
 impl Hold {
-    /// Whether it is held or went out WITHOUT all its goods: some were let go, or are in a warehouse of another tenant. Only after a branch was
-    /// split off into a tenant of its own, or merged back. Ask it after [`Inventory::commit`] before calling an order complete.
+    /// Whether it is held or went out WITHOUT all its goods: some were let go after a [part](Inventory::commit_part) had left, or are in a
+    /// warehouse of another tenant (a branch was split off into a tenant of its own, or merged back). Ask it after [`Inventory::commit`] before calling an order complete.
     pub fn is_incomplete(&self) -> bool {
         let gone = |status| matches!(status, HoldStatus::Released | HoldStatus::Expired);
         let here: i64 = self.lines.iter().map(|line| line.quantity).sum();
@@ -334,6 +402,9 @@ pub struct HoldLine {
     /// Where this part is. The parts agree, except after a branch was split off into a tenant of its own and merged back: each side
     /// may have done something else with the goods of its warehouses. See [`Hold::status`].
     pub status: HoldStatus,
+    /// What the goods cost that left and did not come back; `None`: nothing left, or no cost is known. A business secret, see
+    /// [`Inventory::unit_costs`].
+    pub cost: Option<LineCost>,
 }
 
 /// Goods that came back.
@@ -349,11 +420,27 @@ pub struct ReturnRequest<'a> {
     pub lines: &'a [Quantity],
     /// Where they are now; `None`: the warehouse they came from.
     pub warehouse_id: Option<Uuid>,
+    /// Which pieces came back, of variants with serial numbers; empty: not said.
+    pub serials: &'a [Piece<'a>],
+}
+
+/// One piece, by its serial number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Piece<'a> {
+    pub variant_id: Uuid,
+    pub code: &'a str,
 }
 
 impl<'a> ReturnRequest<'a> {
     pub fn new(key: &'a str, hold: HoldKey<'a>, lines: &'a [Quantity]) -> Self {
-        ReturnRequest { key, hold, lines, warehouse_id: None }
+        ReturnRequest { key, hold, lines, warehouse_id: None, serials: &[] }
+    }
+
+    /// These are the pieces.
+    #[must_use]
+    pub fn of_pieces(mut self, serials: &'a [Piece<'a>]) -> Self {
+        self.serials = serials;
+        self
     }
 
     /// The goods are now in the warehouse `id`.

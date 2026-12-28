@@ -9,7 +9,7 @@ use autoxide_kernel::tenancy::TenantContext;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::entity::{Count, Entry, Movement, Reservation, Transfer};
+use crate::entity::{Count, Entry, Movement, Purchase, Reservation, Transfer};
 
 pub(crate) struct People;
 
@@ -22,11 +22,15 @@ impl PersonalData for People {
         let movements = find.order_asc(Movement::ID);
         let movements = movements.select((Movement::ID, Movement::KIND, Movement::CREATED_AT));
         let movements = movements.all().await?;
+        let find = read.find::<Entry>().filter(Entry::CREATED_BY.eq(Some(user_id)));
+        let find = find.order_asc(Entry::ID);
+        let entries = find.select((Entry::ID, Entry::KIND, Entry::CREATED_AT)).all().await?;
         let find = read.find::<Transfer>();
         let find = find.filter(
             Cond::any()
                 .with(Transfer::CREATED_BY.eq(Some(user_id)))
-                .with(Transfer::CLOSED_BY.eq(Some(user_id))),
+                .with(Transfer::CLOSED_BY.eq(Some(user_id)))
+                .with(Transfer::SETTLED_BY.eq(Some(user_id))),
         );
         let transfers = find.order_asc(Transfer::ID).all().await?;
         let find = read.find::<Count>();
@@ -39,15 +43,33 @@ impl PersonalData for People {
         let find = read.find::<Reservation>().filter(Reservation::CREATED_BY.eq(Some(user_id)));
         let holds = find.order_asc(Reservation::ID);
         let holds = holds.select((Reservation::ID, Reservation::CREATED_AT)).all().await?;
+        let find = read.find::<Purchase>();
+        let find = find.filter(
+            Cond::any()
+                .with(Purchase::CREATED_BY.eq(Some(user_id)))
+                .with(Purchase::CLOSED_BY.eq(Some(user_id))),
+        );
+        let purchases = find.order_asc(Purchase::ID).all().await?;
         let mine = |by: Option<Uuid>| by == Some(user_id);
         Ok(json!({
             "movements": movements.iter()
+                .map(|(id, kind, at)| json!({"id": id, "kind": kind, "created_at": at}))
+                .collect::<Vec<_>>(),
+            "stock_ledger": entries.iter()
                 .map(|(id, kind, at)| json!({"id": id, "kind": kind, "created_at": at}))
                 .collect::<Vec<_>>(),
             "transfers": transfers.iter()
                 .map(|row| json!({
                     "id": row.id,
                     "sent_at": mine(row.created_by).then_some(row.sent_at),
+                    "closed_at": row.closed_at.filter(|_| mine(row.closed_by)),
+                    "settled_at": row.settled_at.filter(|_| mine(row.settled_by)),
+                }))
+                .collect::<Vec<_>>(),
+            "purchases": purchases.iter()
+                .map(|row| json!({
+                    "id": row.id,
+                    "created_at": mine(row.created_by).then_some(row.created_at),
                     "closed_at": row.closed_at.filter(|_| mine(row.closed_by)),
                 }))
                 .collect::<Vec<_>>(),
@@ -77,6 +99,12 @@ impl EventHandler for People {
         update.filter(Transfer::CREATED_BY.eq(Some(user))).exec().await?;
         let update = transaction.update::<Transfer>().set(Transfer::CLOSED_BY, None);
         update.filter(Transfer::CLOSED_BY.eq(Some(user))).exec().await?;
+        let update = transaction.update::<Transfer>().set(Transfer::SETTLED_BY, None);
+        update.filter(Transfer::SETTLED_BY.eq(Some(user))).exec().await?;
+        let update = transaction.update::<Purchase>().set(Purchase::CREATED_BY, None);
+        update.filter(Purchase::CREATED_BY.eq(Some(user))).exec().await?;
+        let update = transaction.update::<Purchase>().set(Purchase::CLOSED_BY, None);
+        update.filter(Purchase::CLOSED_BY.eq(Some(user))).exec().await?;
         let update = transaction.update::<Count>().set(Count::CREATED_BY, None);
         update.filter(Count::CREATED_BY.eq(Some(user))).exec().await?;
         let update = transaction.update::<Count>().set(Count::CLOSED_BY, None);

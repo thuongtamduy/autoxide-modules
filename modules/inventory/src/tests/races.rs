@@ -19,7 +19,7 @@ mod kit {
 }
 
 /// Chạy mọi việc cùng lúc trên nhiều luồng thật.
-async fn together<T: Send + 'static>(
+pub(super) async fn together<T: Send + 'static>(
     works: impl IntoIterator<Item = impl Future<Output = T> + Send + 'static>,
 ) -> Vec<T> {
     let tasks: Vec<_> = works.into_iter().map(tokio::spawn).collect();

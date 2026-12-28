@@ -14,13 +14,16 @@ use autoxide_kernel::time::Timestamp;
 use modules_common::scope;
 use uuid::Uuid;
 
-use crate::api::{Hold, HoldKey, HoldRequest, Quantity, ReturnRequest, Shortage};
+use crate::api::{Hold, HoldKey, HoldRequest, Piece, Quantity, ReturnRequest, Shortage};
 use crate::book::Who;
-use crate::entity::Reservation;
-use crate::errors::{hold_key_in_use, hold_not_found, not_enough};
+use crate::entity::{Reservation, ReservationLine};
+use crate::errors::{approvable, hold_key_in_use, hold_not_found, not_enough};
+use crate::goods::bundles;
+use crate::holds::asked_before;
 use crate::keys::{Key, REST, freed};
 use crate::permissions::{INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE};
 use crate::provided::{one, with_lines};
+use crate::serials::NamedPieces;
 use crate::service::{InventoryService, UNIT};
 use crate::standing::lines_of;
 
@@ -39,6 +42,14 @@ pub(crate) struct StaffReturn {
     pub key: String,
     pub lines: Vec<Quantity>,
     pub warehouse_id: Option<Uuid>,
+    pub serials: Vec<NamedPieces>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StaffChange {
+    pub lines: Vec<Quantity>,
+    pub warehouse_id: Option<Uuid>,
+    pub split: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -164,6 +175,14 @@ impl InventoryService {
         principal.require_write_at_unlocked(&read, &INVENTORY_WRITE, target).await?;
         // Sau khi kiểm quyền ở nút đó: khoá chỉ có nghĩa trong nút.
         let key = Key::of_unit(org_id.as_uuid(), &input.key)?;
+        // Lệnh gọi lại ra lần giữ cũ, dù hàng vừa thôi bán ở đây.
+        if read.find::<Reservation>().filter(key.filter()).one().await?.is_none() {
+            let wanted = input.lines.iter().map(|line| line.variant_id);
+            self.goods(tenant, wanted)
+                .await?
+                .ensure_visible_at(self.catalog.as_ref(), tenant, principal, org_id.as_uuid())
+                .await?;
+        }
         let named = HoldKey::new(REST, &key.key);
         let mut request = HoldRequest::new(named, org_id, &input.lines);
         request.until = input.until;
@@ -215,6 +234,7 @@ impl InventoryService {
     ) -> Result<Hold, Error> {
         // Trước khi tìm: người không đọc được kho nào thì có hay không có lần giữ này cũng nhận cùng câu trả lời.
         principal.may_attempt(&INVENTORY_READ)?;
+        approvable(principal)?;
         let row = self.hold_to_read(tenant, principal, id).await?;
         let read = tenant.db().read_latest();
         let units = left_behind(&read, tenant, &row).await?;
@@ -237,6 +257,58 @@ impl InventoryService {
         one(tenant, self.commit_hold(tenant, &Who::of(principal), &key).await?).await
     }
 
+    pub(crate) async fn commit_staff_part(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+        part_key: &str,
+        lines: &[Quantity],
+    ) -> Result<Hold, Error> {
+        let key = self.own_hold(tenant, principal, id).await?;
+        let who = Who::of(principal);
+        one(tenant, self.commit_part(tenant, &who, &key, part_key, lines).await?).await
+    }
+
+    pub(crate) async fn change_staff_hold(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+        input: StaffChange,
+    ) -> Result<Hold, Error> {
+        let key = self.own_hold(tenant, principal, id).await?;
+        let read = tenant.db().read_latest();
+        let row = read.find::<Reservation>().filter(Reservation::ID.eq(id)).one().await?;
+        let row = row.ok_or_else(hold_not_found)?;
+        // Giữ thêm hàng là bán thêm: nút bán đang khoá thì không, như lúc lập.
+        let target = scope::target(row.org_id);
+        principal.require_write_at_unlocked(&read, &INVENTORY_WRITE, target).await?;
+        // Món đơn đang có thì không xét lại, lấy thêm cũng vậy: đơn đã bán món đó.
+        let mut kept = asked_before(&row.asked);
+        // Cả từng món của combo: khách có thể chỉ lấy một món trong đó. Dịch vụ, hàng số không có dòng giữ nên hỏi danh mục; hàng phải lấy từ kho thì chỉ tin dòng giữ, vì combo có thể
+        // đã đổi món sau khi đơn giữ hàng.
+        let asked: Vec<Uuid> = kept.iter().copied().collect();
+        let combos = bundles(self.catalog.as_ref(), tenant, &asked).await?;
+        let parts: BTreeSet<Uuid> = combos.into_values().flatten().map(|(id, _)| id).collect();
+        let known = self.goods(tenant, parts.iter().copied()).await?;
+        kept.extend(parts.into_iter().filter(|id| !known.is_tracked(*id)));
+        let find = read.find::<ReservationLine>().filter(ReservationLine::RESERVATION_ID.eq(id));
+        let lines = find.select((ReservationLine::VARIANT_ID,)).all().await?;
+        kept.extend(lines.into_iter().map(|(id,)| id));
+        let new = input.lines.iter().map(|line| line.variant_id).filter(|id| !kept.contains(id));
+        let goods = self.goods(tenant, new).await?;
+        goods.ensure_visible_at(self.catalog.as_ref(), tenant, principal, row.org_id).await?;
+        let named = HoldKey::new(REST, &key.key);
+        let mut request = HoldRequest::new(named, OrgId::from_uuid(row.org_id), &input.lines);
+        request.warehouse_id = input.warehouse_id;
+        request.split = input.split;
+        match self.change_hold(tenant, &Who::of(principal), &key, request).await? {
+            Ok(row) => one(tenant, row).await,
+            Err(missing) => Err(short(&missing)),
+        }
+    }
+
     pub(crate) async fn return_staff_hold(
         &self,
         tenant: &TenantContext,
@@ -255,6 +327,12 @@ impl InventoryService {
         let mut request =
             ReturnRequest::new(input.key.trim(), HoldKey::new(REST, &hold.key), &input.lines);
         request.warehouse_id = input.warehouse_id;
+        let pieces = input.serials.iter().flat_map(|line| {
+            let codes = line.codes.iter();
+            codes.map(|code| Piece { variant_id: line.variant_id, code })
+        });
+        let pieces: Vec<Piece<'_>> = pieces.collect();
+        request.serials = &pieces;
         one(tenant, self.take_back_goods(tenant, &Who::of(principal), &hold, request).await?).await
     }
 }

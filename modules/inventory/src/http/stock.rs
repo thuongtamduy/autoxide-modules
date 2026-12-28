@@ -17,19 +17,27 @@ use modules_common::scope;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{UnitCost, choice, version};
+use super::{GoodsCost, UnitCost, choice, version};
 use crate::api::{Availability, StockQuery};
 use crate::availability::too_many;
-use crate::book::available;
 use crate::entity::{Lot, kind, level};
 use crate::goods::GoodsName;
 use crate::permissions::{INVENTORY_MANAGE, INVENTORY_READ};
+use crate::sellable::available;
 use crate::service::InventoryService;
-use crate::stock::{EntryFilter, EntryView, LotFilter, StockFilter, StockView};
+use crate::stock::{EntryFilter, EntryView, LotFilter, StockFilter, StockSettings, StockView};
 
 pub(super) fn routes(service: Arc<InventoryService>) -> Routes {
-    routes![list_stock, get_stock, set_stock_settings, get_availability, list_lots, list_ledger,]
-        .with_state(service)
+    routes![
+        list_stock,
+        get_stock,
+        set_stock_settings,
+        list_reorder,
+        get_availability,
+        list_lots,
+        list_ledger,
+    ]
+    .with_state(service)
 }
 
 /// The stock of a variant in a warehouse. Quantities are whole numbers of the unit the variant is sold in.
@@ -48,27 +56,42 @@ pub(crate) struct StockResponse {
     reserved: i64,
     /// In lots that have expired: not sold.
     expired: i64,
-    /// `on_hand - expired - reserved`: what may still be sold. Below zero when more was promised than is there.
+    /// In lots with fewer days left than `min_days_left`, and not held: not sold either.
+    short_dated: i64,
+    /// `on_hand - expired - short_dated - reserved`: what may still be sold. Below zero when more was promised than is there.
     available: i64,
     /// On its way from another warehouse.
     incoming: i64,
+    /// Ordered from suppliers for this warehouse, not here yet.
+    ordered: i64,
+    /// How many of the goods here have a serial number recorded.
+    serials: i64,
+    /// What the goods here cost. Only for those with `inventory.costs.read`; `null` also when no cost is known, or when lots are counted in different
+    /// currencies (see the lots, or the export `inventory.stock`).
+    cost: Option<GoodsCost>,
     /// `in_stock`, `low_stock` or `out_of_stock`.
     level: String,
     /// At or below this many `available` it is `low_stock`; `null`: never.
     low_threshold: Option<i64>,
     /// Whether it may be sold before it arrives; `null`: as the warehouse says.
     allow_backorder: Option<bool>,
+    /// How many there should be after ordering more; `null`: just enough not to be low.
+    reorder_to: Option<i64>,
+    /// Only goods with at least this many days left are sold; `null`: until their last day.
+    min_days_left: Option<i32>,
+    /// Where it lies in the warehouse.
+    location: Option<String>,
     updated_at: Timestamp,
-    /// Version of `low_threshold` and `allow_backorder`; it does not change when goods move.
+    /// Version of the settings, `low_threshold` to `location`; it does not change when goods move.
     #[schema(example = "1796112000000000")]
     version: String,
 }
 
 impl From<StockView> for StockResponse {
     fn from(view: StockView) -> Self {
-        let StockView { stock, expired, incoming, goods } = view;
+        let StockView { stock, unsellable, incoming, ordered, serials, worth, goods } = view;
         StockResponse {
-            available: available(&stock, expired),
+            available: available(&stock, unsellable.total()),
             version: version(stock.settings_at),
             id: stock.id,
             org_id: stock.org_id,
@@ -77,11 +100,19 @@ impl From<StockView> for StockResponse {
             goods,
             on_hand: stock.on_hand,
             reserved: stock.reserved,
-            expired,
+            expired: unsellable.expired,
+            short_dated: unsellable.short_dated,
             incoming,
+            ordered,
+            serials,
+            cost: worth
+                .and_then(|worth| GoodsCost::of(worth.costed(), worth.minor(), worth.code())),
             level: stock.level,
             low_threshold: stock.low_threshold,
             allow_backorder: stock.allow_backorder,
+            reorder_to: stock.reorder_to,
+            min_days_left: stock.min_days_left,
+            location: stock.location,
             updated_at: stock.updated_at,
         }
     }
@@ -98,10 +129,16 @@ pub(crate) struct LotResponse {
     #[schema(example = "L2026-041")]
     code: String,
     manufactured_on: Option<Date>,
-    /// Last day it may be sold.
+    /// Last day it may be used.
     expires_on: Option<Date>,
+    /// Last day it may be held for a new order: `expires_on` minus the `min_days_left` of the stock.
+    sell_until: Option<Date>,
     on_hand: i64,
     reserved: i64,
+    /// How many of the goods here have a serial number recorded.
+    serials: i64,
+    /// What the goods here cost. Only for those with `inventory.costs.read`.
+    cost: Option<GoodsCost>,
     created_at: Timestamp,
 }
 
@@ -116,8 +153,11 @@ impl From<(Lot, Option<GoodsName>)> for LotResponse {
             code: lot.code,
             manufactured_on: lot.manufactured_on,
             expires_on: lot.expires_on,
+            sell_until: lot.sell_until,
             on_hand: lot.on_hand,
             reserved: lot.reserved,
+            serials: lot.serials,
+            cost: GoodsCost::of(lot.costed, lot.cost_minor, lot.cost_currency),
             created_at: lot.created_at,
         }
     }
@@ -135,7 +175,8 @@ pub(crate) struct LedgerEntryResponse {
     lot: Option<String>,
     /// 1, 2, 3… for each variant in each warehouse, without gaps.
     sequence: i64,
-    /// `receipt`, `issue`, `adjustment`, `count`, `transfer_out`, `transfer_in`, `hold`, `release`, `sale` or `return`.
+    /// `receipt`, `issue`, `adjustment`, `count`, `transfer_out`, `transfer_in`, `hold`, `release`, `sale`, `return` or `cost` (what the
+    /// goods cost was set; two lines: the old cost goes, the new one comes).
     kind: String,
     /// Change of the goods in the warehouse.
     on_hand_change: i64,
@@ -152,6 +193,8 @@ pub(crate) struct LedgerEntryResponse {
     source_id: Uuid,
     /// What one unit cost, on receipts that say so. Only for those with `inventory.costs.read`.
     unit_cost: Option<UnitCost>,
+    /// Change of what the goods in stock cost: negative when goods leave with their cost. Only for those with `inventory.costs.read`.
+    cost_change: Option<GoodsCost>,
     /// The account that did it; `null`: the system, or an account that was deleted.
     created_by: Option<Uuid>,
     /// `user`, `agent`, `service`, `app` or `system`.
@@ -179,6 +222,11 @@ impl From<EntryView> for LedgerEntryResponse {
             reference: entry.reference,
             source_id: entry.source_id,
             unit_cost: UnitCost::of(entry.unit_cost_minor, entry.unit_cost_currency),
+            cost_change: GoodsCost::of(
+                entry.costed_delta,
+                entry.cost_delta_minor,
+                entry.cost_currency,
+            ),
             created_by: entry.created_by,
             created_by_kind: entry.created_by_kind,
             created_at: entry.created_at,
@@ -212,15 +260,67 @@ impl From<Availability> for AvailabilityResponse {
     }
 }
 
-/// When a variant is low in a warehouse, and whether it may be sold before it arrives: it replaces what is set.
+/// The settings of a variant in a warehouse: they replace everything that is set.
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StockSettingsRequest {
     /// At or below this many left to sell, the variant is low and the shop is told; `null`: never.
     #[schema(minimum = 0)]
-    low_threshold: Option<i64>,
+    pub(crate) low_threshold: Option<i64>,
     /// `null`: as the warehouse says.
-    allow_backorder: Option<bool>,
+    pub(crate) allow_backorder: Option<bool>,
+    /// How many there should be after ordering more; more than `low_threshold`. `null`: just enough not to be low.
+    #[schema(minimum = 1)]
+    pub(crate) reorder_to: Option<i64>,
+    /// Sell only goods with at least this many days left before they expire; `null`: until their last day.
+    #[schema(minimum = 0, maximum = 3650)]
+    pub(crate) min_days_left: Option<i32>,
+    /// Where it lies in the warehouse, at most 64 characters. Name places from the outside in: a stock count of `A-03` takes in `A-03-2`.
+    #[schema(example = "A-03-2")]
+    pub(crate) location: Option<String>,
+}
+
+impl From<StockSettingsRequest> for StockSettings {
+    fn from(input: StockSettingsRequest) -> Self {
+        let StockSettingsRequest {
+            low_threshold,
+            allow_backorder,
+            reorder_to,
+            min_days_left,
+            location,
+        } = input;
+        StockSettings { low_threshold, allow_backorder, reorder_to, min_days_left, location }
+    }
+}
+
+/// What to order of a variant for a warehouse.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct ReorderResponse {
+    stock: StockResponse,
+    /// What there will be to sell when everything that is on its way has arrived.
+    expected: i64,
+    /// How many to order: up to `reorder_to`, or just enough not to be low. 0: enough is on its way.
+    suggested: i64,
+}
+
+impl From<StockView> for ReorderResponse {
+    fn from(view: StockView) -> Self {
+        let left = available(&view.stock, view.unsellable.total());
+        let expected = left + view.incoming + view.ordered;
+        let low = view.stock.low_threshold.unwrap_or(0);
+        let target = view.stock.reorder_to.unwrap_or(low + 1);
+        let suggested = if expected > low { 0 } else { target - expected };
+        ReorderResponse { stock: view.into(), expected, suggested }
+    }
+}
+
+/// Which goods to order.
+#[derive(Debug, Deserialize, Params)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct ReorderQuery {
+    warehouse_id: Option<Uuid>,
+    /// Only warehouses of this unit of the organization tree, not of the units below it.
+    org_id: Option<Uuid>,
 }
 
 /// Which stock to list.
@@ -231,24 +331,22 @@ pub(crate) struct StockListQuery {
     variant_id: Option<Uuid>,
     /// `in_stock`, `low_stock` or `out_of_stock`.
     level: Option<String>,
+    /// Only what lies at a place that starts with this, such as `A-03`.
+    location: Option<String>,
     /// Only warehouses of this unit of the organization tree, not of the units below it.
     org_id: Option<Uuid>,
 }
 
 impl StockListQuery {
     fn filter(self) -> Result<StockFilter, Error> {
-        stock_filter(self.warehouse_id, self.variant_id, self.level, self.org_id)
+        let StockListQuery { warehouse_id, variant_id, level, location, org_id } = self;
+        stock_filter(StockFilter { org_id, warehouse_id, variant_id, level, location })
     }
 }
 
-pub(crate) fn stock_filter(
-    warehouse_id: Option<Uuid>,
-    variant_id: Option<Uuid>,
-    raw_level: Option<String>,
-    org_id: Option<Uuid>,
-) -> Result<StockFilter, Error> {
-    let level = choice("level", raw_level, &level::ALL)?;
-    Ok(StockFilter { org_id, warehouse_id, variant_id, level })
+pub(crate) fn stock_filter(filter: StockFilter) -> Result<StockFilter, Error> {
+    let level = choice("level", filter.level, &level::ALL)?;
+    Ok(StockFilter { level, ..filter })
 }
 
 /// Which lots to list.
@@ -271,18 +369,32 @@ pub(crate) struct LotListQuery {
 pub(crate) struct LedgerListQuery {
     warehouse_id: Option<Uuid>,
     variant_id: Option<Uuid>,
-    /// `receipt`, `issue`, `adjustment`, `count`, `transfer_out`, `transfer_in`, `hold`, `release`, `sale` or `return`.
+    /// `receipt`, `issue`, `adjustment`, `count`, `transfer_out`, `transfer_in`, `hold`, `release`, `sale`, `return` or `cost`.
     kind: Option<String>,
     /// Exactly this reference, such as the key of an order.
     reference: Option<String>,
     /// Id of a movement, hold, transfer or stock count: the lines it wrote.
     source_id: Option<Uuid>,
+    /// Only lines written at this moment or later.
+    from: Option<Timestamp>,
+    /// Only lines written before this moment.
+    to: Option<Timestamp>,
+    /// Only warehouses of this unit of the organization tree, not of the units below it.
+    org_id: Option<Uuid>,
 }
 
 impl LedgerListQuery {
     fn filter(self) -> Result<EntryFilter, Error> {
-        let LedgerListQuery { warehouse_id, variant_id, kind, reference, source_id } = self;
-        entry_filter(EntryFilter { warehouse_id, variant_id, kind, reference, source_id })
+        entry_filter(EntryFilter {
+            org_id: self.org_id,
+            warehouse_id: self.warehouse_id,
+            variant_id: self.variant_id,
+            kind: self.kind,
+            reference: self.reference,
+            source_id: self.source_id,
+            from: self.from,
+            to: self.to,
+        })
     }
 }
 
@@ -332,7 +444,12 @@ pub(crate) async fn availability(
 ) -> Result<Vec<AvailabilityResponse>, Error> {
     let org_id = org_id.unwrap_or_else(|| scope::root(tenant));
     principal.require_at(&tenant.db().read(), &INVENTORY_READ, scope::target(org_id)).await?;
-    let mut query = StockQuery::new(OrgId::from_uuid(org_id), variant_ids);
+    // Hàng mà nút này không thấy được thì vắng mặt, y như ID không có thật.
+    let goods = service.goods(tenant, variant_ids.iter().copied()).await?;
+    let hidden = goods.hidden_at(service.catalog.as_ref(), tenant, principal, org_id).await?;
+    let seen = variant_ids.iter().copied().filter(|id| !hidden.contains(id));
+    let seen: Vec<Uuid> = seen.collect();
+    let mut query = StockQuery::new(OrgId::from_uuid(org_id), &seen);
     query.warehouse_id = warehouse_id;
     let found = service.available_at(tenant, query).await?;
     Ok(found.into_iter().map(Into::into).collect())
@@ -388,9 +505,10 @@ async fn get_stock(
     Ok(Data { data: view.into() })
 }
 
-/// Set when a variant is low in a warehouse.
+/// Set how a variant is kept in a warehouse.
 ///
-/// Requires `inventory.manage` at the unit of the warehouse and the `If-Match` header with the `version` of the stock (`*` when the warehouse
+/// When it is low, how many to order then, whether it may be sold before it arrives, how many days it must still keep, and where it lies. What you
+/// send replaces everything that was set. Requires `inventory.manage` at the unit of the warehouse and the `If-Match` header with the `version` of the stock (`*` when the warehouse
 /// never had the variant).
 #[endpoint(
     put,
@@ -417,12 +535,38 @@ async fn set_stock_settings(
 ) -> Result<Tagged<StockResponse>, Error> {
     principal.may_attempt(&INVENTORY_MANAGE)?;
     let expected = if_match.required()?;
-    let StockSettingsRequest { low_threshold, allow_backorder } = input;
     let slot = (id, variant_id);
-    let view = service
-        .set_stock_settings(&tenant, &principal, slot, low_threshold, allow_backorder, expected)
-        .await?;
+    let view =
+        service.set_stock_settings(&tenant, &principal, slot, input.into(), expected).await?;
     Ok(Tagged { version: view.stock.settings_at, data: view.into() })
+}
+
+/// List what to order.
+///
+/// Requires `inventory.read`. The variants with a `low_threshold` that are low or out now, with how many to order once what is on its way is
+/// counted. Newest first unless `order=asc`.
+#[endpoint(
+    get,
+    path = "/reorder",
+    permission = "inventory.read",
+    params(ReorderQuery, PageQuery),
+    responses(
+        (status = 200, description = "One page of variants that are low.", body = Page<ReorderResponse>),
+        (status = 422, description = "A paging or filter parameter is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn list_reorder(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Query(filter): Query<ReorderQuery>,
+    Query(page): Query<PageQuery>,
+) -> Result<Page<ReorderResponse>, Error> {
+    principal.may_attempt(&INVENTORY_READ)?;
+    let request = PageRequest::try_from(page)?;
+    let ReorderQuery { warehouse_id, org_id } = filter;
+    let page = service.list_reorder(&tenant, &principal, org_id, warehouse_id, &request).await?;
+    Ok(page.map(Into::into))
 }
 
 /// Get what a unit can sell.

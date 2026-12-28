@@ -17,10 +17,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{LotRequest, choice, version};
-use crate::counts::CountLineInput;
+use crate::counts::{CountInput, CountLineInput, CountReason, ToCount};
 use crate::entity::{Count, CountLine, count_status};
 use crate::goods::{Goods, GoodsName};
-use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ};
+use crate::permissions::{INVENTORY_ADJUST, INVENTORY_COUNT, INVENTORY_READ};
 use crate::service::InventoryService;
 
 pub(super) fn routes(service: Arc<InventoryService>) -> Routes {
@@ -28,6 +28,7 @@ pub(super) fn routes(service: Arc<InventoryService>) -> Routes {
         list_counts,
         start_count,
         get_count,
+        list_count_sheet,
         list_count_lines,
         set_count_lines,
         post_count,
@@ -45,6 +46,19 @@ pub(crate) struct StartCountRequest {
     pub(crate) reference: Option<String>,
     /// At most 500 characters. Do not write personal data here.
     pub(crate) note: Option<String>,
+    /// Only the goods at places that start with this, such as `A-03`; omitted: the whole warehouse.
+    #[schema(example = "A-03")]
+    pub(crate) location: Option<String>,
+    /// `true`: a blind count. Those who may only count do not see what the ledger says, nor the difference, until it is posted. Default `false`.
+    pub(crate) blind: Option<bool>,
+}
+
+impl StartCountRequest {
+    pub(crate) fn split(self) -> (Uuid, CountInput) {
+        let StartCountRequest { warehouse_id, reference, note, location, blind } = self;
+        let blind = blind.unwrap_or(false);
+        (warehouse_id, CountInput { reference, note, location, blind })
+    }
 }
 
 /// What was counted of a variant, in one lot.
@@ -80,12 +94,31 @@ pub(crate) struct SetCountLinesRequest {
     pub(crate) lines: Vec<CountLineRequest>,
 }
 
+/// Why the count of a line differs from the ledger.
+#[derive(Debug, Deserialize, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CountReasonRequest {
+    /// Id of the line of the count.
+    line_id: Uuid,
+    /// `damage`, `loss`, `expired`, `found`, `internal_use`, `sample`, `correction`, `display` or `other`.
+    #[schema(example = "loss")]
+    reason: String,
+}
+
 /// How to post a stock count.
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PostCountRequest {
     /// `true`: also when goods held for orders turn out to be missing; those orders will lack them. Default `false`.
-    take_held: Option<bool>,
+    pub(crate) take_held: Option<bool>,
+    /// Why lines differ, as far as it is known. A line not named goes into the ledger as `stock_count`: a difference nobody could explain.
+    #[schema(inline, max_items = 1000)]
+    pub(crate) reasons: Option<Vec<CountReasonRequest>>,
+}
+
+pub(crate) fn reasons(lines: Option<Vec<CountReasonRequest>>) -> Vec<CountReason> {
+    let lines = lines.unwrap_or_default().into_iter();
+    lines.map(|line| CountReason { line_id: line.line_id, reason: line.reason }).collect()
 }
 
 /// A stock count.
@@ -98,6 +131,10 @@ pub(crate) struct CountResponse {
     status: String,
     reference: Option<String>,
     note: Option<String>,
+    /// Only goods at places that start with this; `null`: the whole warehouse.
+    location: Option<String>,
+    /// Those who may only count do not see what the ledger says.
+    blind: bool,
     created_by: Option<Uuid>,
     created_by_kind: String,
     created_at: Timestamp,
@@ -119,6 +156,8 @@ impl From<Count> for CountResponse {
             status: row.status,
             reference: row.reference,
             note: row.note,
+            location: row.location,
+            blind: row.blind,
             created_by: row.created_by,
             created_by_kind: row.created_by_kind,
             created_at: row.created_at,
@@ -138,10 +177,51 @@ pub(crate) struct CountLineResponse {
     manufactured_on: Option<Date>,
     expires_on: Option<Date>,
     counted: i64,
-    /// What the ledger said when this line was counted.
-    expected: i64,
-    /// `counted - expected`: what posting adds to the stock.
-    difference: i64,
+    /// What the ledger said when this line was counted; `null`: the count is not posted yet, and you may only count or it is blind and you may not post it.
+    expected: Option<i64>,
+    /// `counted - expected`: what posting adds to the stock; `null` as for `expected`.
+    difference: Option<i64>,
+    /// Why it differs, once posted; `null`: nobody said.
+    reason: Option<String>,
+}
+
+/// Goods to count: one lot of one variant.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct ToCountResponse {
+    lot_id: Uuid,
+    variant_id: Uuid,
+    goods: Option<GoodsName>,
+    /// Where it lies in the warehouse.
+    location: Option<String>,
+    lot: Option<String>,
+    manufactured_on: Option<Date>,
+    expires_on: Option<Date>,
+    /// It has a line in this count already.
+    counted: bool,
+    /// What the ledger says now; `null`: you may only count, or the count is blind and you may not post it.
+    on_hand: Option<i64>,
+}
+
+/// Một trang của danh sách phải đếm, kèm tên hàng.
+pub(crate) async fn sheet_page(
+    service: &InventoryService,
+    tenant: &TenantContext,
+    page: Page<ToCount>,
+    sees_stock: bool,
+) -> Result<Page<ToCountResponse>, Error> {
+    let variants = page.data.iter().map(|one| one.lot.variant_id);
+    let goods = Goods::load(service.catalog.as_ref(), tenant, variants).await?;
+    Ok(page.map(|one| ToCountResponse {
+        lot_id: one.lot.id,
+        variant_id: one.lot.variant_id,
+        goods: goods.name(one.lot.variant_id),
+        location: one.location,
+        lot: Some(one.lot.code).filter(|code| !code.is_empty()),
+        manufactured_on: one.lot.manufactured_on,
+        expires_on: one.lot.expires_on,
+        counted: one.counted,
+        on_hand: sees_stock.then_some(one.lot.on_hand),
+    }))
 }
 
 /// Các dòng kèm tên hàng.
@@ -149,6 +229,7 @@ pub(crate) async fn line_page(
     service: &InventoryService,
     tenant: &TenantContext,
     page: Page<CountLine>,
+    sees_ledger: bool,
 ) -> Result<Page<CountLineResponse>, Error> {
     let variants = page.data.iter().map(|line| line.variant_id);
     let goods = Goods::load(service.catalog.as_ref(), tenant, variants).await?;
@@ -160,8 +241,9 @@ pub(crate) async fn line_page(
         manufactured_on: line.manufactured_on,
         expires_on: line.expires_on,
         counted: line.counted,
-        expected: line.expected,
-        difference: line.counted - line.expected,
+        expected: sees_ledger.then_some(line.expected),
+        difference: sees_ledger.then_some(line.counted - line.expected),
+        reason: line.reason,
     }))
 }
 
@@ -180,11 +262,11 @@ pub(crate) fn count_status_filter(status: Option<String>) -> Result<Option<Strin
 
 /// List stock counts.
 ///
-/// Requires `inventory.read`. Newest first unless `order=asc`.
+/// Requires `inventory.read`, `inventory.count` or `inventory.adjust`. Newest first unless `order=asc`.
 #[endpoint(
     get,
     path = "/counts",
-    permission = "inventory.read",
+    permission = ["inventory.read", "inventory.count", "inventory.adjust"],
     params(CountListQuery, PageQuery),
     responses(
         (status = 200, description = "One page of stock counts.", body = Page<CountResponse>),
@@ -198,7 +280,7 @@ async fn list_counts(
     Query(filter): Query<CountListQuery>,
     Query(page): Query<PageQuery>,
 ) -> Result<Page<CountResponse>, Error> {
-    principal.may_attempt(&INVENTORY_READ)?;
+    may_open(&principal)?;
     let request = PageRequest::try_from(page)?;
     let status = count_status_filter(filter.status)?;
     let house = filter.warehouse_id;
@@ -208,11 +290,14 @@ async fn list_counts(
 
 /// Start a stock count.
 ///
-/// Requires `inventory.adjust` at the unit of the warehouse. Goods can be sold and received while you count.
+/// Requires `inventory.count` or `inventory.adjust` at the unit of the warehouse. Goods can be sold and received while you count. Count everything that is in the
+/// warehouse, also what was already taken off the shelf for an order that has not left. First write down what came in and what left: goods that are counted before
+/// their receipt, purchase or transfer is posted are added a second time by it, and goods that left before the count but are posted after it leave twice.
+/// The system cannot tell that from goods that moved after the count.
 #[endpoint(
     post,
     path = "/counts",
-    permission = "inventory.adjust",
+    permission = ["inventory.count", "inventory.adjust"],
     request_body = StartCountRequest,
     responses(
         (status = 201, description = "Started.", body = Data<CountResponse>),
@@ -226,19 +311,19 @@ async fn start_count(
     principal: Principal,
     ValidJson(input): ValidJson<StartCountRequest>,
 ) -> Result<Created<CountResponse>, Error> {
-    principal.may_attempt(&INVENTORY_ADJUST)?;
-    let StartCountRequest { warehouse_id, reference, note } = input;
-    let row = service.start_count(&tenant, &principal, warehouse_id, reference, note).await?;
+    may_count(&principal)?;
+    let (warehouse_id, input) = input.split();
+    let row = service.start_count(&tenant, &principal, warehouse_id, input).await?;
     Ok(Created::new(format!("/inventory/counts/{}", row.id), row.into()))
 }
 
 /// Get a stock count.
 ///
-/// Requires `inventory.read` at the unit of the warehouse. Its lines: `GET /inventory/counts/{id}/lines`.
+/// Requires `inventory.read`, `inventory.count` or `inventory.adjust` at the unit of the warehouse. Its lines: `GET /inventory/counts/{id}/lines`.
 #[endpoint(
     get,
     path = "/counts/{id}",
-    permission = "inventory.read",
+    permission = ["inventory.read", "inventory.count", "inventory.adjust"],
     params(("id" = Uuid, Path, description = "Id of the stock count.")),
     responses(
         (status = 200, description = "The stock count.", body = Data<CountResponse>, etag),
@@ -251,18 +336,18 @@ async fn get_count(
     principal: Principal,
     Path(id): Path<Uuid>,
 ) -> Result<Tagged<CountResponse>, Error> {
-    principal.may_attempt(&INVENTORY_READ)?;
+    may_open(&principal)?;
     let row = service.get_count(&tenant, &principal, id).await?;
     Ok(Tagged { version: row.updated_at, data: row.into() })
 }
 
 /// List what was counted.
 ///
-/// Requires `inventory.read` at the unit of the warehouse. Newest first unless `order=asc`.
+/// Requires `inventory.read`, `inventory.count` or `inventory.adjust` at the unit of the warehouse. Newest first unless `order=asc`.
 #[endpoint(
     get,
     path = "/counts/{id}/lines",
-    permission = "inventory.read",
+    permission = ["inventory.read", "inventory.count", "inventory.adjust"],
     params(("id" = Uuid, Path, description = "Id of the stock count."), PageQuery),
     responses(
         (status = 200, description = "One page of lines.", body = Page<CountLineResponse>),
@@ -277,19 +362,60 @@ async fn list_count_lines(
     Path(id): Path<Uuid>,
     Query(page): Query<PageQuery>,
 ) -> Result<Page<CountLineResponse>, Error> {
-    principal.may_attempt(&INVENTORY_READ)?;
+    may_open(&principal)?;
     let request = PageRequest::try_from(page)?;
-    let page = service.list_count_lines(&tenant, &principal, id, &request).await?;
-    line_page(&service, &tenant, page).await
+    let (row, page) = service.list_count_lines(&tenant, &principal, id, &request).await?;
+    let sees = service.sees_ledger(&tenant, &principal, &row).await?;
+    line_page(&service, &tenant, page, sees).await
+}
+
+/// Người đếm hay người chốt.
+pub(crate) fn may_count(principal: &Principal) -> Result<(), Error> {
+    principal.may_attempt(&INVENTORY_COUNT).or_else(|_| principal.may_attempt(&INVENTORY_ADJUST))
+}
+
+/// Người mở xem được một phiếu kiểm.
+pub(crate) fn may_open(principal: &Principal) -> Result<(), Error> {
+    may_count(principal).or_else(|_| principal.may_attempt(&INVENTORY_READ))
+}
+
+/// List what there is to count.
+///
+/// Requires `inventory.read`, `inventory.count` or `inventory.adjust` at the unit of the warehouse. The lots the ledger has at the place of the count. Record anything else
+/// you find too. Newest first unless `order=asc`.
+#[endpoint(
+    get,
+    path = "/counts/{id}/sheet",
+    permission = ["inventory.read", "inventory.count", "inventory.adjust"],
+    params(("id" = Uuid, Path, description = "Id of the stock count."), PageQuery),
+    responses(
+        (status = 200, description = "One page of lots.", body = Page<ToCountResponse>),
+        (status = 404, description = "No stock count with this id; code `inventory.count_not_found`.", body = Problem),
+        (status = 422, description = "A paging parameter is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn list_count_sheet(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+    Query(page): Query<PageQuery>,
+) -> Result<Page<ToCountResponse>, Error> {
+    may_open(&principal)?;
+    let request = PageRequest::try_from(page)?;
+    let (row, page) = service.list_count_sheet(&tenant, &principal, id, &request).await?;
+    let sees = service.sees_stock(&tenant, &principal, &row).await?;
+    sheet_page(&service, &tenant, page, sees).await
 }
 
 /// Record what was counted.
 ///
-/// Requires `inventory.adjust` at the unit of the warehouse and the `If-Match` header. Nothing changes in the stock until the count is posted.
+/// Requires `inventory.count` or `inventory.adjust` at the unit of the warehouse and the `If-Match` header. Nothing changes in the stock until the count is
+/// posted.
 #[endpoint(
     put,
     path = "/counts/{id}/lines",
-    permission = "inventory.adjust",
+    permission = ["inventory.count", "inventory.adjust"],
     params(("id" = Uuid, Path, description = "Id of the stock count."), ("If-Match" = String, Header, description = "The `version` you read (`*`: whatever the version). Missing: `428`; someone added lines since: `412`.")),
     request_body = SetCountLinesRequest,
     responses(
@@ -309,7 +435,7 @@ async fn set_count_lines(
     if_match: IfMatch,
     ValidJson(input): ValidJson<SetCountLinesRequest>,
 ) -> Result<Tagged<CountResponse>, Error> {
-    principal.may_attempt(&INVENTORY_ADJUST)?;
+    may_count(&principal)?;
     let expected = if_match.required()?;
     let lines = input.lines.into_iter().map(Into::into).collect();
     let row = service.set_count_lines(&tenant, &principal, id, lines, expected).await?;
@@ -319,19 +445,20 @@ async fn set_count_lines(
 /// Post a stock count.
 ///
 /// Requires `inventory.adjust` at the unit of the warehouse and the `If-Match` header. The difference of every line goes into the ledger; what
-/// was sold or received since a line was counted stays counted. Variants that were not counted do not change.
+/// was sold or received since a line was counted stays counted. Variants that were not counted do not change. An AI agent's call waits for a person's
+/// approval.
 #[endpoint(
     post,
     path = "/counts/{id}/post",
-    permission = "inventory.adjust",
+    permission = "inventory.adjust", approval = "agent",
     params(("id" = Uuid, Path, description = "Id of the stock count."), ("If-Match" = String, Header, description = "The `version` you read (`*`: whatever the version). Missing: `428`; someone added lines since: `412`.")),
     request_body = PostCountRequest,
     responses(
         (status = 200, description = "The stock count.", body = Data<CountResponse>, etag),
         (status = 404, description = "No stock count with this id; code `inventory.count_not_found`.", body = Problem),
-        (status = 409, description = "The count is over (`inventory.count_closed`) or empty (`inventory.count_empty`); goods held for orders are missing (`inventory.held_for_orders`); more is missing than is left now, count the line again (`inventory.not_on_hand`); a line was corrected in another way since it was counted, count it again (`inventory.corrected_since_counted`); a lot is recorded with other dates (`inventory.lot_mismatch`).", body = Problem),
+        (status = 409, description = "The count is over (`inventory.count_closed`) or empty (`inventory.count_empty`); goods held for orders are missing (`inventory.held_for_orders`); more is missing than is left now, count the line again (`inventory.not_on_hand`); a line was corrected in another way since it was counted, also by settling or cancelling a transfer, count it again (`inventory.corrected_since_counted`); a lot is recorded with other dates (`inventory.lot_mismatch`); fewer goods were counted than have a serial number, correct those by hand first (`inventory.serials_required`).", body = Problem),
         (status = 412, description = "The count changed since you read it; code `precondition_failed`.", body = Problem),
-        (status = 422, description = "A new lot lacks its expiry date; see `errors`.", body = Problem),
+        (status = 422, description = "A value is invalid, or a new lot lacks its expiry date; see `errors`.", body = Problem),
         (status = 428, description = "`If-Match` is missing; code `precondition_required`.", body = Problem),
     )
 )]
@@ -346,7 +473,8 @@ async fn post_count(
     principal.may_attempt(&INVENTORY_ADJUST)?;
     let expected = if_match.required()?;
     let take_held = input.take_held.unwrap_or(false);
-    let row = service.post_count(&tenant, &principal, id, take_held, expected).await?;
+    let reasons = reasons(input.reasons);
+    let row = service.post_count(&tenant, &principal, id, take_held, reasons, expected).await?;
     Ok(Tagged { version: row.updated_at, data: row.into() })
 }
 

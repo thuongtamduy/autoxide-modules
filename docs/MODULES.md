@@ -85,16 +85,17 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 
 **Số tồn chỉ đổi qua một cửa (`book.rs`):** dòng tồn, lô và dòng sổ ghi cùng transaction. Thêm lệnh mới thì gọi `Book`, không tự ghi ba bảng đó; test mới
 gọi `audit` ở cuối: nó so lại toàn bộ sổ với số tồn. Thứ tự khoá: chứng từ → kho theo ID → cây tổ chức → dòng tồn theo ID (`DECISIONS.md`).
-Lần giữ còn giữ hay đã đóng do các DÒNG của nó nói: đọc qua `standing.rs`, đừng tin riêng cột `status` của lần giữ.
+Lần giữ còn giữ hay đã đóng do các DÒNG của nó nói: đọc qua `standing.rs`, đừng tin riêng cột `status` của lần giữ. **Giá vốn đi cùng hàng:** mọi lệnh đưa hàng vào nói rõ giá (`book::Cost`), kể cả khi là "chưa biết"; phép tính
+chỉ ở `worth.rs`. Số chiếc có số sê-ri của lô đổi qua `serials.rs`, khoá theo biến thể lấy SAU các dòng tồn. Trả lời nào có giá vốn thì lọc bằng `units_with_costs`. Phiếu mới có khoá gọi lại thì dùng `requests.rs`.
 
 | Thứ | Ở module này |
 | --- | --- |
 | MCP | Có: mọi endpoint quản trị có tool cùng tên, cùng permission, cùng service |
 | AI | Khai không quét (`moderation.rs`): mã, tên kho, địa chỉ, ghi chú chỉ nhân viên thấy; tên và ảnh hàng quét ở `catalog` |
-| Thông báo | Có (`notice.rs`): hàng sắp hết và đã hết, gộp theo giờ; lô sắp hết hạn và vừa hết hạn, đầu ngày, mỗi lô nhiều nhất hai lần |
-| Nhập / xuất file | Có, CSV qua khung của core: nhập tồn đầu kỳ, nhập kiểm kê; xuất tồn (điền số đếm rồi nhập lại được), xuất sổ kho. Phiếu nhập, chuyển kho: chưa có file, qua API và MCP |
-| Tìm kiếm chung | Có (`find.rs`): kho theo mã và tên, lô theo mã. Hàng: tìm ở `catalog`. Giữ hàng, phiếu: không cần, mở từ đơn hay danh sách của chúng |
-| Số liệu tổng quan | Có (`find.rs`): số dòng tồn sắp hết, đã hết. Giá trị tồn: thuộc `finance` |
+| Thông báo | Có (`notice.rs`): hàng sắp hết và đã hết, gộp theo giờ; lô sắp hết hạn và vừa hết hạn, đầu ngày, mỗi lô nhiều nhất hai lần; đơn mua trễ hẹn, đầu ngày; phiếu chuyển tới nơi bị lệch, từng phiếu |
+| Nhập / xuất file | Có, CSV qua khung của core. Nhập: tồn đầu kỳ, kiểm kê, giá vốn, nhà cung cấp, số sê-ri. Xuất, đều có bộ lọc: tồn (điền số đếm rồi nhập lại được), sổ kho, đơn mua, phiếu chuyển, số sê-ri. Nhập đơn mua, phiếu chuyển bằng file: không có, một phiếu là một khối nhiều dòng nên qua API và MCP |
+| Tìm kiếm chung | Có (`find.rs`): kho theo mã và tên, lô theo mã, nhà cung cấp theo mã và tên, đơn mua và phiếu chuyển theo đúng số chứng từ, chiếc hàng theo đúng số sê-ri. Hàng: tìm ở `catalog`. Giữ hàng, phiếu kiểm: không cần, mở từ đơn hay danh sách của chúng |
+| Số liệu tổng quan | Có (`find.rs`): số dòng tồn sắp hết, đã hết; phiếu chuyển lệch chờ giải quyết; đơn mua trễ hẹn. Giá trị tồn: thuộc `finance`; số từng dòng có ở danh sách tồn và file xuất |
 
 ## `orders`
 

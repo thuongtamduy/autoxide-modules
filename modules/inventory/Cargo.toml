@@ -1,6 +1,6 @@
 [package]
 name = "inventory"
-description = "Module inventory: kho, số tồn, lô và hạn dùng, sổ kho, giữ hàng cho đơn, chuyển kho, kiểm kê."
+description = "Module inventory: kho, số tồn, lô và hạn dùng, số sê-ri, sổ kho kèm giá vốn, giữ hàng cho đơn, mua hàng, chuyển kho, kiểm kê."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,7 +21,7 @@ autoxide-notifications.workspace = true
 # `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
 autoxide-kernel = { workspace = true, features = ["unstable"] }
 modules-common.workspace = true
-# Đơn giá nhập ghi trên dòng sổ: số nguyên kèm mã tiền tệ. Không tính gì.
+# Giá vốn: chia theo tỉ lệ không mất đồng nào, đơn giá bình quân, quy đổi ngoại tệ (`src/worth.rs`, `src/purchases.rs`).
 modules-money = { path = "../../modules-money" }
 serde.workspace = true
 serde_json.workspace = true
