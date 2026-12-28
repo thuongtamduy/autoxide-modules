@@ -21,7 +21,7 @@ use crate::http::customers::{
 use crate::permissions::{
     ACCOUNTS_DETACH, CUSTOMERS_DELETE, CUSTOMERS_MERGE, CUSTOMERS_READ, CUSTOMERS_WRITE,
 };
-use crate::service::{CustomerFilter, CustomerService};
+use crate::service::{Change, CustomerFilter, CustomerService};
 use crate::text::ProfileInput;
 
 /// Filters of the customer list.
@@ -67,6 +67,9 @@ struct UpdateCustomerInput {
     locale: Option<String>,
     /// `active` or `blocked` (the shop does not sell to them any more).
     status: Option<String>,
+    /// `email`, `phone`: a person made sure that it belongs to this customer, so it leaves `unchecked`.
+    #[serde(default)]
+    checked: Vec<String>,
 }
 
 /// A merge of two records of one customer.
@@ -238,9 +241,9 @@ pub(super) fn records(service: &Arc<CustomerService>) -> Vec<Tool> {
                         gender: input.gender,
                         locale: input.locale,
                     };
-                    let view = service
-                        .update(&tenant, &principal, input.id, profile, input.status, expected)
-                        .await?;
+                    let change = Change { profile, status: input.status, checked: input.checked };
+                    let view =
+                        service.update(&tenant, &principal, input.id, change, expected).await?;
                     Ok::<_, Error>(CustomerResponse::from(view))
                 }
             },

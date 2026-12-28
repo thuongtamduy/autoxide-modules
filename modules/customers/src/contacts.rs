@@ -8,9 +8,9 @@
 //!   Ada thật, chỉ tìm ra hồ sơ của người lạ và ghi địa chỉ nhà Ada vào đó. Nhân viên ghi thì hồ sơ của nhân viên giữ, hồ sơ kia thành nghi trùng;
 //! - gộp hai khách thuê có chung người mua: bản của khách nhận giữ, hồ sơ kia thành nghi trùng, lượt gộp không bị chặn.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
-use autoxide_kernel::db::{Cond, Queries as _, TenantKey, TenantTx};
+use autoxide_kernel::db::{AcceptedBy, Cond, Handle, Queries as _, Tenant, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -45,6 +45,11 @@ impl SelfTyped {
 
     pub(crate) fn any(self) -> bool {
         self.email || self.phone
+    }
+
+    /// Theo từng loại, email trước.
+    pub(crate) fn kinds(self) -> [(&'static str, bool); 2] {
+        [(EMAIL, self.email), (PHONE, self.phone)]
     }
 
     fn of(self, kind: &str) -> bool {
@@ -148,14 +153,30 @@ pub(crate) async fn suspect(transaction: &TenantTx, customers: &[Uuid]) -> Resul
     Ok(())
 }
 
-/// Loại nào hồ sơ `customer` (dòng đã khoá) đang giữ mà nhân viên đã ghi hay kiểm.
-pub(crate) async fn checked(
-    transaction: &TenantTx,
-    customer: Uuid,
-) -> Result<BTreeSet<String>, Error> {
-    let held = transaction.find::<Contact>().filter(Contact::CUSTOMER_ID.eq(customer));
+/// Email, số nào của từng hồ sơ chưa ai kiểm: chủ tài khoản tự gõ, và nhân viên chưa ghi hay xác nhận. Trường trống thì không tính. Một câu cho cả trang.
+pub(crate) async fn unchecked<D>(
+    db: &D,
+    customers: &[Customer],
+) -> Result<HashMap<Uuid, SelfTyped>, Error>
+where
+    D: Handle,
+    Tenant: AcceptedBy<D::Access>,
+{
+    // Còn tài khoản thì dấu nằm ở bảng này; đã gỡ thì nằm ở chính hồ sơ, vì email của nó có thể do hồ sơ khác giữ.
+    let owned = customers.iter().filter(|one| one.user_id.is_some()).map(|one| one.id);
+    let held = db.find::<Contact>().filter(Contact::CUSTOMER_ID.is_in(owned));
     let held = held.filter(Contact::SELF_TYPED.eq(false)).all().await?;
-    Ok(held.into_iter().map(|row| row.kind).collect())
+    let held: BTreeSet<(Uuid, String)> =
+        held.into_iter().map(|row| (row.customer_id, row.kind)).collect();
+    let of = |one: &Customer| {
+        let checked = |kind: &str| held.contains(&(one.id, kind.to_owned()));
+        let (email, phone) = match one.user_id {
+            Some(_) => (!checked(EMAIL), !checked(PHONE)),
+            None => (one.email_unchecked, one.phone_unchecked),
+        };
+        SelfTyped { email: email && one.email.is_some(), phone: phone && one.phone.is_some() }
+    };
+    Ok(customers.iter().map(|one| (one.id, of(one))).collect())
 }
 
 /// Nhả mọi thứ hồ sơ `customer` đang giữ.

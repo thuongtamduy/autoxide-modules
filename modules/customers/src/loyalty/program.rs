@@ -411,8 +411,8 @@ impl CustomerService {
         let attempt = || async move {
             let transaction = tenant.db().begin_write().await?;
             begin(&transaction, tenant, principal).await?;
-            let before = planned(&transaction, id, expected).await?;
             let today = today();
+            let before = planned(&transaction, today, id, expected).await?;
             let input = input.clone().check(today, false)?;
             day_is_free(&transaction, input.starts_on, Some(id)).await?;
             known_tiers(&transaction, &input.tiers).await?;
@@ -447,8 +447,9 @@ impl CustomerService {
         let attempt = || async move {
             let transaction = tenant.db().begin_write().await?;
             begin(&transaction, tenant, principal).await?;
-            let version = planned(&transaction, id, expected).await?;
-            promises::keep(&transaction, today(), id, None).await?;
+            let today = today();
+            let version = planned(&transaction, today, id, expected).await?;
+            promises::keep(&transaction, today, id, None).await?;
             transaction.delete::<Version>().filter(Version::ID.eq(id)).exec().await?;
             transaction.delete::<Tier>().filter(Tier::VERSION_ID.eq(id)).exec().await?;
             // Bộ cuối cùng: bỏ cả chương trình. Để lại dòng trống thì lúc gộp khách thuê nó thắng chương trình thật của bên kia.
@@ -502,15 +503,16 @@ impl CustomerService {
     }
 }
 
-/// Phiên bản `id` chưa tới ngày và đúng bản người gọi đã đọc.
+/// Phiên bản `id` chưa tới ngày (`today`: ngày mà mọi phép kiểm của lệnh này dùng, để lệnh rơi đúng nửa đêm không xét theo hai ngày) và đúng bản người gọi đã đọc.
 async fn planned(
     transaction: &TenantTx,
+    today: Date,
     id: Uuid,
     expected: Option<Timestamp>,
 ) -> Result<Version, Error> {
     let find = transaction.find::<Version>().filter(Version::ID.eq(id)).for_update();
     let version = find.one().await?.ok_or_else(|| version_not_found(id))?;
-    if version.starts_on <= today() {
+    if version.starts_on <= today {
         return Err(started());
     }
     if expected.is_some_and(|expected| expected != version.updated_at) {

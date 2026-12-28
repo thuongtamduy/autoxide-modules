@@ -5,7 +5,7 @@ use super::*;
 /// Gộp `from` vào `to`.
 pub(super) async fn merge(club: &Club, to: Uuid, from: Uuid) {
     let body = json!({"source_id": from, "source_version": "*", "account_verified": true});
-    let sent = club.post(&format!("{API}/{to}/merge")).token("boss").header("if-match", "*");
+    let sent = club.post(&format!("{API}/{to}/merge")).token(club.who).header("if-match", "*");
     let answer = sent.json(body).send().await.unwrap();
     assert!(answer.status_code().is_success(), "{}", answer.text());
 }

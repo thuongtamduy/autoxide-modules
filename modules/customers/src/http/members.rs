@@ -86,7 +86,7 @@ pub(crate) struct MemberTierResponse {
     name: String,
     name_en: Option<String>,
     since: Option<Timestamp>,
-    /// Kept at least until this day.
+    /// Kept at least until this day, as long as the programme has this tier: rules that start after the announced end (`ends_on`) may have other tiers.
     until: Option<Date>,
     earn_percent: i32,
     benefits: Option<String>,

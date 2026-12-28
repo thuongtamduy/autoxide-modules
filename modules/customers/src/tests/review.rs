@@ -133,9 +133,9 @@ async fn sua_ten_khong_xac_nhan_email() {
     .unwrap();
 }
 
-/// Gộp có xác nhận thì số của hồ sơ còn lại là số đã kiểm, dù hồ sơ ở lại là của tài khoản hay của khách.
+/// Gộp có xác nhận là nói hai hồ sơ của một người, không phải số tự gõ là của họ: số vẫn chưa kiểm, nhân viên phải nói riêng.
 #[tokio::test]
-async fn gop_co_xac_nhan_thi_so_da_kiem() {
+async fn gop_co_xac_nhan_thi_so_van_chua_kiem() {
     TestDatabase::run(async |test| {
         let app = shop(test).await;
         let typed = json!({"name": "Lan", "phone": "0912345678"});
@@ -143,6 +143,12 @@ async fn gop_co_xac_nhan_thi_so_da_kiem() {
         let guest = customer(&app, "boss", json!({"name": "Lan"})).await;
         let verified = json!({"account_verified": true});
         assert_eq!(merge(&app, "boss", &lan, &guest, verified).await.0, 200);
+        let checked = Some(json!({"checked": ["phone"]}));
+        let uri = format!("/{lan}");
+        let shown = ok(&app, "GET", &uri, "boss", None).await;
+        assert_eq!(shown["unchecked"], json!(["phone"]));
+        let shown = ok(&app, "PATCH", &uri, "boss", checked).await;
+        assert_eq!(shown["unchecked"], json!([]));
         let other = json!({"name": "X", "phone": "0912345678"});
         assert_eq!(refused(&app, "POST", "", "boss", Some(other)).await.1, "customers.phone_taken");
     })

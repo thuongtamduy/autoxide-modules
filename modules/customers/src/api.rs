@@ -99,6 +99,9 @@ pub struct Customer {
     pub group: Option<CustomerGroup>,
     /// Their tier in the loyalty programme; `None`: not a member, or no tier reached.
     pub tier: Option<CustomerTier>,
+    /// Groups of goods (`catalog::api::SaleConditions::groups`) on which the law allows no promotion for this person, because the shop knows that they are too young
+    /// today (beer). Empty: old enough, or nobody ever asked. In alphabetical order.
+    pub no_promotion_groups: Vec<String>,
 }
 
 impl Customer {

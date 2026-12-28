@@ -2,7 +2,10 @@
 //! hợp (Điều 22). Quy tắc mới bắt đầu ngay ngày mai được, nên chỉ cấm sửa quy tắc đang chạy là chưa đủ: bộ mới mà lấy bớt điều bộ trước đã hứa thì bị từ chối, trừ khi người soạn
 //! nói rõ vì sao luật cho phép; lý do đó nằm lại ở bộ quy tắc.
 //!
-//! Hai loại lời hứa: trong thời gian bộ trước đã công bố thì mọi quyền lợi của nó; sau ngày đó thì chỉ còn việc điểm đã có vẫn dùng được như cũ.
+//! Hai loại lời hứa: trong thời gian bộ trước đã công bố thì mọi quyền lợi của nó; sau ngày đó thì chỉ còn việc điểm đã có vẫn dùng được như cũ
+//! (hạng thì không: `tier_until` là hạn trong chương trình đó).
+
+use std::collections::{BTreeSet, HashMap};
 
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
@@ -75,13 +78,12 @@ fn reached(tiers: &[Tier], amount: i64) -> Option<(usize, &Tier)> {
     within.max_by_key(|(_, tier)| tier.threshold)
 }
 
-/// Mọi bộ quy tắc từ bộ đang chạy trở đi, bỏ `except`, theo ngày bắt đầu.
-async fn ahead(transaction: &TenantTx, today: Date, except: Uuid) -> Result<Vec<Rules>, Error> {
+/// Mọi bộ quy tắc từ bộ đang chạy trở đi, theo ngày bắt đầu.
+async fn ahead(transaction: &TenantTx, today: Date) -> Result<Vec<Rules>, Error> {
     let current = transaction.find::<Version>().filter(Version::STARTS_ON.lte(today));
     let mut versions = current.order_desc(Version::STARTS_ON).limit(1).all().await?;
     let planned = transaction.find::<Version>().filter(Version::STARTS_ON.gt(today));
     versions.extend(planned.order_asc(Version::STARTS_ON).all().await?);
-    versions.retain(|version| version.id != except);
     let ids: Vec<Uuid> = versions.iter().map(|version| version.id).collect();
     let mut tiers = tiers_of(transaction, &ids).await?;
     let with_tiers =
@@ -89,29 +91,47 @@ async fn ahead(transaction: &TenantTx, today: Date, except: Uuid) -> Result<Vec<
     Ok(versions.into_iter().map(with_tiers).collect())
 }
 
-/// Bộ `changed` sắp được ghi thay cho bộ `id` (`None`: bộ `id` sắp bị xoá): mọi bộ còn lại có giữ lời bộ đứng trước nó không. Trả `changed` với lý do chỉ khi lý do đó cần.
+/// Điều bộ thứ `at` lấy bớt của bộ ngay trước nó.
+fn taken_at(all: &[Rules], at: usize) -> Vec<String> {
+    at.checked_sub(1).map_or_else(Vec::new, |before| taken_away(&all[before], &all[at]))
+}
+
+/// Bộ `changed` sắp được ghi thay cho bộ `id` (`None`: bộ `id` sắp bị xoá): mọi bộ còn lại có giữ lời bộ đứng trước nó không. Lý do đã ghi ở một bộ
+/// khác chỉ nói về những điều bộ đó ĐANG lấy bớt: lệnh này làm nó lấy thêm điều khác thì cũng từ chối. Trả `changed` với lý do chỉ khi lý do đó cần.
 pub(super) async fn keep(
     transaction: &TenantTx,
     today: Date,
     id: Uuid,
     changed: Option<Rules>,
 ) -> Result<Option<Rules>, Error> {
-    let mut all = ahead(transaction, today, id).await?;
+    let mut all = ahead(transaction, today).await?;
+    let explained: HashMap<Uuid, (Vec<String>, Rules)> = (1..all.len())
+        .filter(|at| all[*at].version.worse_reason.is_some())
+        .map(|at| (all[at].version.id, (taken_at(&all, at), all[at - 1].clone())))
+        .collect();
+    all.retain(|one| one.version.id != id);
     if let Some(changed) = changed {
         let at = all.partition_point(|one| one.version.starts_on < changed.version.starts_on);
         all.insert(at, changed);
     }
     let mut kept = None;
     for at in 0..all.len() {
-        let taken = match at.checked_sub(1) {
-            Some(before) => taken_away(&all[before], &all[at]),
-            None => Vec::new(),
-        };
-        let own = all[at].version.id == id;
-        if !taken.is_empty() && all[at].version.worse_reason.is_none() {
-            return Err(if own { worse(taken) } else { next_worse(all[at].version.starts_on) });
-        }
-        if own {
+        let (taken, version) = (taken_at(&all, at), &all[at].version);
+        if version.id != id {
+            let told = explained.get(&version.id).is_some_and(|(fields, before)| {
+                // Bộ đứng trước giờ hứa nhiều hơn ở đúng điều đó thì phần mất cũng lớn hơn lý do đã nói. Hạng so theo nhóm: chỗ của một hạng ở hai bộ có thể khác nhau.
+                let grown = taken_away(&all[at.saturating_sub(1)], before);
+                let group = |field: &str| field.split('.').next().unwrap_or_default().to_owned();
+                let grown: BTreeSet<String> = grown.iter().map(|field| group(field)).collect();
+                taken.iter().all(|field| fields.contains(field) && !grown.contains(&group(field)))
+            });
+            if !taken.is_empty() && !told {
+                return Err(next_worse(version.starts_on));
+            }
+        } else {
+            if !taken.is_empty() && version.worse_reason.is_none() {
+                return Err(worse(taken));
+            }
             let mut rules = all[at].clone();
             rules.version.worse_reason = rules.version.worse_reason.filter(|_| !taken.is_empty());
             kept = Some(rules);
@@ -135,8 +155,8 @@ fn worse(fields: Vec<String>) -> Error {
 fn next_worse(day: Date) -> Error {
     Error::conflict(
         "customers.loyalty_next_rules_worse",
-        "The rules that start on {day} would then take away something the rules before them promise to members. Change those \
-         first, or say in their `worse_reason` why the law allows it.",
+        "The rules that start on {day} would then take away something the rules before them promise to members, and their `worse_reason` \
+         does not cover it. Delete those first, make this change, then add them again with a `worse_reason` that does.",
     )
     .with_param("day", day.format("%Y-%m-%d"))
 }

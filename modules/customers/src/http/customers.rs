@@ -21,7 +21,7 @@ use crate::merge::{MergeInput, source_version};
 use crate::permissions::{
     ACCOUNTS_DETACH, CUSTOMERS_DELETE, CUSTOMERS_MERGE, CUSTOMERS_READ, CUSTOMERS_WRITE,
 };
-use crate::service::{CustomerFilter, CustomerService, CustomerView};
+use crate::service::{Change, CustomerFilter, CustomerService, CustomerView};
 use crate::text::ProfileInput;
 
 pub(crate) fn routes(service: Arc<CustomerService>) -> Routes {
@@ -81,6 +81,9 @@ pub(crate) struct CustomerResponse {
     /// Another customer record holds the same email address or phone number: maybe the same person. See
     /// `GET /customers/{id}/duplicates`.
     possible_duplicate: bool,
+    /// `email`, `phone`: typed by the owner of an account, now or before the account was detached, and nobody checked that it is theirs. Somebody
+    /// who proves that it belongs to them may not be shown this record because of it. Confirm it with `checked`.
+    unchecked: Vec<String>,
     created_at: Timestamp,
     updated_at: Timestamp,
     /// Version of the customer: the `ETag` of the REST responses, and the `version` MCP tools take.
@@ -91,6 +94,8 @@ pub(crate) struct CustomerResponse {
 impl From<CustomerView> for CustomerResponse {
     fn from(view: CustomerView) -> Self {
         let row = view.customer;
+        let unchecked = view.unchecked.kinds().into_iter().filter(|(_, typed)| *typed);
+        let unchecked = unchecked.map(|(kind, _)| kind);
         CustomerResponse {
             id: row.id,
             org_id: row.org_id,
@@ -107,6 +112,7 @@ impl From<CustomerView> for CustomerResponse {
             source: row.source,
             source_note: row.source_note,
             possible_duplicate: row.duplicate_since.is_some(),
+            unchecked: unchecked.map(str::to_owned).collect(),
             created_at: row.created_at,
             updated_at: row.updated_at,
             version: version_string(row.updated_at),
@@ -327,11 +333,14 @@ pub(crate) struct UpdateCustomerRequest {
     pub locale: Option<String>,
     /// `active` or `blocked`.
     pub status: Option<String>,
+    /// `email`, `phone`: you made sure that it belongs to this person, so it leaves `unchecked`. An email or phone you change here counts as checked
+    /// anyway. When another customer holds it: `409`.
+    #[serde(default)]
+    pub checked: Vec<String>,
 }
 
 impl UpdateCustomerRequest {
-    /// (hồ sơ, trạng thái).
-    pub(crate) fn split(self) -> (ProfileInput, Option<String>) {
+    pub(crate) fn change(self) -> Change {
         let profile = ProfileInput {
             name: self.name,
             email: self.email,
@@ -340,7 +349,7 @@ impl UpdateCustomerRequest {
             gender: self.gender,
             locale: self.locale,
         };
-        (profile, self.status)
+        Change { profile, status: self.status, checked: self.checked }
     }
 }
 
@@ -374,8 +383,7 @@ async fn update_customer(
 ) -> Result<Tagged<CustomerResponse>, Error> {
     principal.may_attempt(&CUSTOMERS_WRITE)?;
     let expected = if_match.expected()?;
-    let (profile, status) = input.split();
-    Ok(tagged(service.update(&tenant, &principal, id, profile, status, expected).await?))
+    Ok(tagged(service.update(&tenant, &principal, id, input.change(), expected).await?))
 }
 
 /// What a deletion may take with it.
@@ -491,12 +499,13 @@ pub(crate) struct MergeCustomersRequest {
     /// The `version` of that customer you read, or `*`.
     pub source_version: String,
     /// Fields whose value comes from that customer even though this one has a value: `name`, `email`, `phone`, `birth_date`, `gender`,
-    /// `locale`, `group_id`. A field this customer lacks is always filled. The value not kept is lost.
+    /// `locale`, `group_id`. A field this customer lacks is always filled. The value not kept is lost. Of two dates of
+    /// birth the later one stays, unless `birth_date` is here: the person counts as the younger of the two.
     #[serde(default)]
     pub take: Vec<String>,
     /// Exactly one of the two signs in with an account: that person will then see the name, contacts and addresses of the other record.
     /// Send `true` when you made sure it is the same person: the email and phone of an account's profile were typed by them, and nobody
-    /// checked them.
+    /// checked them. It says nothing about these contacts: what nobody checked before the merge stays in `unchecked`.
     #[serde(default)]
     pub account_verified: bool,
 }

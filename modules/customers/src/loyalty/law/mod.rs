@@ -110,6 +110,12 @@ pub(crate) fn banned_groups(day: Date, adult: bool) -> Result<BTreeSet<&'static 
     Ok(found)
 }
 
+/// Các nhóm hàng chỉ được khuyến mại cho người đủ 18 tuổi, vào ngày `day`.
+pub(crate) fn adults_only(day: Date) -> Result<BTreeSet<&'static str>, Error> {
+    let anyone = banned_groups(day, true)?;
+    Ok(banned_groups(day, false)?.into_iter().filter(|group| !anyone.contains(group)).collect())
+}
+
 /// Gói đọc được, và có đủ quy tắc cho hôm nay. Gọi lúc khởi động.
 pub(crate) fn check(day: Date) -> Result<(), Error> {
     share(PRICE_CUT, day)?;

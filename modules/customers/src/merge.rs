@@ -14,7 +14,7 @@ use autoxide_kernel::version;
 use uuid::Uuid;
 
 use crate::addresses::ADDRESSES_MAX;
-use crate::contacts::SelfTyped;
+use crate::contacts::{self, SelfTyped};
 use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, status};
 use crate::events::CustomerMerged;
 use crate::groups::{self, hold_group};
@@ -24,7 +24,8 @@ use crate::notes::{NOTES_MAX, too_many_notes};
 use crate::permissions::{CUSTOMERS_MERGE, GROUPS_MANAGE};
 use crate::scope;
 use crate::service::{
-    CustomerService, CustomerView, delete_rows, lock_for_write, not_found, save_profile, views,
+    CustomerService, CustomerView, by_person, delete_rows, lock_for_write, not_found, save_profile,
+    views,
 };
 use crate::text::{Profile, finish, next_version};
 
@@ -91,7 +92,9 @@ impl CustomerService {
             let actor = Actor::from(principal);
             self.merge_members(&transaction, tenant, &actor, source.id, &kept, sealer).await?;
             let merged = join(&transaction, tenant, principal, &source, &kept, input).await?;
-            follow_birth_date(&transaction, merged.id, merged.birth_date, false).await?;
+            let chose = input.take.iter().any(|field| field == "birth_date");
+            let sure = chose && source.birth_date.is_some() && by_person(principal);
+            follow_birth_date(&transaction, merged.id, merged.birth_date, sure).await?;
             let event = CustomerMerged {
                 org_id: merged.org_id,
                 customer_id: merged.id,
@@ -141,7 +144,11 @@ async fn join(
         name: if wanted("name") { from.name } else { to.name },
         email: chosen(wanted("email"), from.email, to.email),
         phone: chosen(wanted("phone"), from.phone, to.phone),
-        birth_date: chosen(wanted("birth_date"), from.birth_date, to.birth_date),
+        // Hai ngày sinh khác nhau thì tin ngày nói người này nhỏ tuổi hơn, trừ khi người gộp chọn: chọn nhầm chiều kia là bán, khuyến mại bia cho người chưa đủ tuổi.
+        birth_date: match wanted("birth_date") {
+            true => from.birth_date.or(to.birth_date),
+            false => from.birth_date.max(to.birth_date),
+        },
         gender: chosen(wanted("gender"), from.gender, to.gender),
         locale: chosen(wanted("locale"), from.locale, to.locale),
     };
@@ -183,16 +190,17 @@ async fn join(
         merged_at: Timestamp::now(),
     };
     transaction.insert(trace).exec().await?;
+    let typed = still_typed(transaction, [source, target], &profile).await?;
     // Xoá nguồn trước: tài khoản, email và số của nó phải được nhả thì đích mới nhận được.
     delete_rows(transaction, &[source.id]).await?;
     // Cửa hàng đã chặn một trong hai thì người này vẫn bị chặn: gộp không gỡ lệnh chặn nào.
     let blocked = [source, target].iter().any(|one| one.status == status::BLOCKED);
     let status = if blocked { status::BLOCKED } else { status::ACTIVE };
-    // Người gộp đã nói đây là một người, nên email và số còn lại không còn là lời tự khai.
     let (saved, _) =
-        save_profile(transaction, tenant, target, &profile, status.to_owned(), SelfTyped::NO)
-            .await?;
+        save_profile(transaction, tenant, target, &profile, status.to_owned(), typed).await?;
     let user_id = target.user_id.or(source.user_id);
+    let alone = user_id.is_none();
+    let (email_unchecked, phone_unchecked) = (alone && typed.email, alone && typed.phone);
     // Tài khoản vừa sang hồ sơ khác: phiên bản nó từng đọc không được khớp với hồ sơ này.
     let seen = [source, target].iter().map(|one| next_version(one.profile_updated_at)).max();
     let seen = seen.unwrap_or(saved.profile_updated_at).max(saved.profile_updated_at);
@@ -201,10 +209,36 @@ async fn join(
         .set(Customer::USER_ID, user_id)
         .set(Customer::GROUP_ID, group_id)
         .set(Customer::PROFILE_UPDATED_AT, seen)
+        .set(Customer::EMAIL_UNCHECKED, email_unchecked)
+        .set(Customer::PHONE_UNCHECKED, phone_unchecked)
         .filter(Customer::ID.eq(target.id))
         .exec()
         .await?;
-    Ok(Customer { user_id, group_id, profile_updated_at: seen, ..saved })
+    Ok(Customer {
+        user_id,
+        group_id,
+        profile_updated_at: seen,
+        email_unchecked,
+        phone_unchecked,
+        ..saved
+    })
+}
+
+/// Email, số nào của hồ sơ sau khi gộp vẫn chỉ là lời tự khai: không bên nào có đúng giá trị đó mà nhân viên đã ghi hay kiểm. Người gộp chỉ nói hai hồ sơ là MỘT NGƯỜI, không nói email
+/// người đó từng gõ là của họ; coi như đã kiểm thì người có email thật đọc và xoá được cả hồ sơ này.
+async fn still_typed(
+    transaction: &TenantTx,
+    both: [&Customer; 2],
+    profile: &Profile,
+) -> Result<SelfTyped, Error> {
+    let known = contacts::unchecked(transaction, &both.map(Clone::clone)).await?;
+    let typed = |one: &Customer| known.get(&one.id).copied().unwrap_or(SelfTyped::YES);
+    let email = both.iter().any(|one| one.email == profile.email && !typed(one).email);
+    let phone = both.iter().any(|one| one.phone == profile.phone && !typed(one).phone);
+    Ok(SelfTyped {
+        email: !email && profile.email.is_some(),
+        phone: !phone && profile.phone.is_some(),
+    })
 }
 
 /// Hai hồ sơ khác nhóm thì gộp là đổi nhóm, tức đổi giá, của một trong hai, dù gộp chiều nào: đòi đúng quyền như lúc đưa khách vào, ra khỏi nhóm.

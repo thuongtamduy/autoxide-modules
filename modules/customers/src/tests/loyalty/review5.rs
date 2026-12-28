@@ -12,24 +12,24 @@ use crate::duplicates::check;
 use crate::entity::Customer;
 use crate::loyalty::entity::Version;
 
-const MAIL: &str = "ada@example.com";
+pub(super) const MAIL: &str = "ada@example.com";
 
 fn mail() -> Subject {
     Subject::Email(MAIL.to_owned())
 }
 
 /// Phần của module trong bản xuất theo email: (số hồ sơ trọn vẹn, các hồ sơ chỉ được nêu tên).
-async fn exported(club: &Club) -> (usize, Value) {
+pub(super) async fn exported(club: &Club) -> (usize, Value) {
     let people = club.modules().personal_data();
     let mine = people.subjects().export(&club.here, &mail()).await.unwrap()["customers"].clone();
     (mine["profiles"].as_array().map_or(0, Vec::len), mine["named_in_accounts"].clone())
 }
 
-async fn erases(club: &Club) {
+pub(super) async fn erases(club: &Club) {
     club.modules().personal_data().subjects().erase(&club.here, &mail()).await.unwrap();
 }
 
-async fn detaches(club: &Club, id: Uuid) {
+pub(super) async fn detaches(club: &Club, id: Uuid) {
     let (status, body) = call(club, "DELETE", &format!("/{id}/account"), club.who, None).await;
     assert_eq!(status.as_u16(), 204, "{body}");
 }
@@ -277,20 +277,25 @@ async fn hang_khong_co_gia_hang() {
 }
 
 /// Quy tắc đang chạy với hai hạng; trả các hạng ấy, để bộ sau nối tiếp.
-async fn promised(test: &TestDatabase) -> (Club, Vec<Value>) {
+pub(super) async fn promised(test: &TestDatabase) -> (Club, Vec<Value>) {
     let club = open(test).await;
     let body = rules(json!({"ends_on": "2026-12-31", "worse_reason": null}));
     let made = ok(&club, "POST", "/loyalty/versions", "boss", Some(body)).await;
+    let tiers = kept(&made);
+    (club, tiers)
+}
+
+/// Các hạng của bộ `made`, để gửi lại ở bộ sau: cùng `tier_id` thì là cùng hạng.
+pub(super) fn kept(made: &Value) -> Vec<Value> {
     let tiers = made["tiers"].as_array().unwrap().iter();
     let tiers = tiers.map(|tier| {
         json!({"tier_id": tier["tier_id"], "name": tier["name"], "threshold": tier["threshold"],
             "earn_percent": tier["earn_percent"], "price_list_id": tier["price_list_id"]})
     });
-    let tiers = tiers.collect();
-    (club, tiers)
+    tiers.collect()
 }
 
-fn next(tiers: &[Value], change: Value) -> Value {
+pub(super) fn next(tiers: &[Value], change: Value) -> Value {
     let mut body = rules(json!({
         "starts_on": "2026-09-01", "ends_on": "2026-12-31", "worse_reason": null, "tiers": tiers,
     }));

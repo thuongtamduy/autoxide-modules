@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
+use autoxide_kernel::time::Date;
 use uuid::Uuid;
 
 use crate::api::{
@@ -13,6 +14,7 @@ use crate::api::{
 use crate::entity::{Address, Customer, Group, Merged, status};
 use crate::law::today;
 use crate::loyalty::entity::Member;
+use crate::loyalty::joining::known_minor;
 use crate::loyalty::law;
 use crate::loyalty::program::rules_on;
 
@@ -94,8 +96,17 @@ async fn with_groups(
             (group.id, CustomerGroup { id: group.id, name: group.name, price_list_id })
         })
         .collect();
-    let tiers = tiers(tenant, &rows).await?;
-    let shown = rows.into_iter().map(|row| {
+    let today = today();
+    let members = read.find::<Member>();
+    let members = members.filter(Member::CUSTOMER_ID.is_in(rows.iter().map(|row| row.id)));
+    let members: HashMap<Uuid, Member> =
+        members.all().await?.into_iter().map(|one| (one.customer_id, one)).collect();
+    let tiers = tiers(tenant, &members, today).await?;
+    let adults_only: Vec<String> =
+        law::adults_only(today)?.into_iter().map(str::to_owned).collect();
+    let mut shown = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let young = known_minor(row.birth_date, members.get(&row.id), today)?;
         let customer = api::Customer {
             id: row.id,
             org_id: OrgId::from_uuid(row.org_id),
@@ -107,29 +118,27 @@ async fn with_groups(
             blocked: row.status == status::BLOCKED,
             group: row.group_id.and_then(|id| groups.get(&id).cloned()),
             tier: tiers.get(&row.id).cloned(),
+            no_promotion_groups: if young { adults_only.clone() } else { Vec::new() },
         };
-        (row.id, customer)
-    });
-    Ok(shown.collect())
+        shown.insert(row.id, customer);
+    }
+    Ok(shown)
 }
 
-/// Hạng của từng khách theo quy tắc hôm nay. Khách không phải hội viên thì vắng mặt, và khách thuê không có chương trình thì chỉ tốn một câu hỏi.
+/// Hạng của từng khách theo quy tắc hôm nay. Khách không phải hội viên thì vắng mặt.
 async fn tiers(
     tenant: &TenantContext,
-    rows: &[Customer],
+    members: &HashMap<Uuid, Member>,
+    today: Date,
 ) -> Result<HashMap<Uuid, CustomerTier>, Error> {
-    let read = tenant.db().read_latest();
-    let members = read.find::<Member>();
-    let members = members.filter(Member::CUSTOMER_ID.is_in(rows.iter().map(|row| row.id)));
-    let members = members.filter(Member::LEFT_AT.is_null()).filter(Member::TIER_ID.is_not_null());
-    let members = members.all().await?;
-    if members.is_empty() {
+    let live = || members.values().filter(|one| one.left_at.is_none() && one.tier_id.is_some());
+    if live().next().is_none() {
         return Ok(HashMap::new());
     }
-    let today = today();
+    let read = tenant.db().read_latest();
     let Some(rules) = rules_on(&read, today).await? else { return Ok(HashMap::new()) };
     let mut named = HashMap::new();
-    for member in members {
+    for member in live() {
         let Some(tier) = rules.tier(member.tier_id) else { continue };
         let banned = law::banned_groups(today, member.is_adult(today))?;
         let shown = CustomerTier {

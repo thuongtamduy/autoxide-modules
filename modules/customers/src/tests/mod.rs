@@ -65,7 +65,12 @@ pub(crate) fn builder(test: &TestDatabase) -> TestAppBuilder<'_> {
 
 /// App một khách thuê đang thu ngày sinh, giới tính: `boss` có mọi quyền; `lan`, `minh` là người mua, chỉ đăng nhập.
 async fn shop(test: &TestDatabase) -> TestApp {
-    let app = builder(test).user("boss", 1, &ALL).user("lan", 0x1a, &[]).user("minh", 0x2b, &[]);
+    shop_of(builder(test)).await
+}
+
+/// Như [`shop`], với thêm điều người viết test đặt trước ở `app`.
+async fn shop_of(app: TestAppBuilder<'_>) -> TestApp {
+    let app = app.user("boss", 1, &ALL).user("lan", 0x1a, &[]).user("minh", 0x2b, &[]);
     let app = app.user("owner", 99, &["kernel.settings.manage"]).build().await.unwrap();
     for field in ["birth_date", "gender"] {
         let uri = format!("/api/v1/kernel/settings/customers.collect_{field}");

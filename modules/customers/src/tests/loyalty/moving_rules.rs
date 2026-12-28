@@ -1,5 +1,6 @@
 //! Tách, gộp khi hai bên cùng đổi quy tắc, hồ sơ rời / gộp / xoá trong lúc tách.
 
+use super::super::review5::kept;
 use super::*;
 use crate::loyalty::entity::{Program, Tier, Version};
 
@@ -27,12 +28,15 @@ async fn told_rules(tenant: &TenantContext) -> Vec<(String, String, usize)> {
 async fn hai_ben_cung_doi_quy_tac() {
     TestDatabase::run(async |test| {
         let mut world = world(test).await;
-        let waiting = writes(&world.club, "2026-09-10", "Chờ chung", json!({})).await;
+        // Hứa không kém bộ nào mà hai bên sắp chen vào trước nó, không thì việc chen bị từ chối.
+        let worth = json!({"point_value_minor": 500});
+        let waiting = writes(&world.club, "2026-09-10", "Chờ chung", worth).await;
+        let same = |worth: i64| json!({"point_value_minor": worth, "tiers": kept(&waiting)});
         let ada = world.member_at("Ada", world.north).await;
         world.club.gives(ada, 100).await;
         let acme = world.acme.clone();
         let moved = world.split().await;
-        writes(&world.club, "2026-08-25", "Bắc 25", json!({"point_value_minor": 500})).await;
+        writes(&world.club, "2026-08-25", "Bắc 25", same(500)).await;
         writes(&world.club, "2026-08-23", "Bắc 23", json!({"tiers": []})).await;
         // Bắc sửa bộ chờ chung, acme xoá nó.
         let mut body = rules(json!({"name": "Bắc sửa", "point_value_minor": 200}));
@@ -41,7 +45,7 @@ async fn hai_ben_cung_doi_quy_tac() {
         call_at(&world.club, "PUT", &uri, "north", Some(body), Some(&text(&waiting["version"])))
             .await;
         world.club.go(&acme, "boss");
-        writes(&world.club, "2026-08-25", "Gốc 25", json!({"point_value_minor": 300})).await;
+        writes(&world.club, "2026-08-25", "Gốc 25", same(300)).await;
         call_at(&world.club, "DELETE", &uri, "boss", None, Some(&text(&waiting["version"]))).await;
         let before = told_rules(&acme).await;
         world.club.go(&moved, "north");

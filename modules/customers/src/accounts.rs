@@ -10,7 +10,7 @@ use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
-use crate::contacts;
+use crate::contacts::{self, SelfTyped};
 use crate::entity::Customer;
 use crate::permissions::ACCOUNTS_DETACH;
 use crate::service::{CustomerService, lock_for_write};
@@ -35,14 +35,14 @@ impl CustomerService {
                     "No account signs in to this customer, so there is none to detach.",
                 ));
             }
-            let checked = contacts::checked(&transaction, id).await?;
-            let unchecked =
-                |kind: &str, value: &Option<String>| value.is_some() && !checked.contains(kind);
+            let one = std::slice::from_ref(&customer);
+            let typed = contacts::unchecked(&transaction, one).await?.remove(&id);
+            let typed = typed.unwrap_or(SelfTyped::YES);
             transaction
                 .update::<Customer>()
                 .set(Customer::USER_ID, None)
-                .set(Customer::EMAIL_UNCHECKED, unchecked(contacts::EMAIL, &customer.email))
-                .set(Customer::PHONE_UNCHECKED, unchecked(contacts::PHONE, &customer.phone))
+                .set(Customer::EMAIL_UNCHECKED, typed.email)
+                .set(Customer::PHONE_UNCHECKED, typed.phone)
                 .set(Customer::UPDATED_AT, next_version(customer.updated_at))
                 .set(Customer::PROFILE_UPDATED_AT, next_version(customer.profile_updated_at))
                 .filter(Customer::ID.eq(id))

@@ -24,7 +24,7 @@ use crate::entity::{Customer, source};
 use crate::law::today;
 use crate::own::account;
 use crate::permissions::CUSTOMERS_WRITE;
-use crate::service::{CustomerService, lock_for_write};
+use crate::service::{CustomerService, by_person, lock_for_write};
 use crate::text::{self, finish, next_version};
 
 /// Việc của khoá mã hoá số giấy tờ. Đổi chữ này là mất mọi số đã giữ.
@@ -45,6 +45,8 @@ text::hides_personal_data!(Joining, agreed);
 pub(crate) struct Newcomer {
     /// [`crate::entity::source`]: ai cho vào.
     pub via: &'static str,
+    /// Ngày sinh do nhân viên nói: tin đúng ngày đó, kể cả khi người này từng khai mình nhỏ tuổi hơn.
+    pub sure: bool,
     pub birth_date: Option<Date>,
     /// Người nhập file đã xác nhận ai trong đó cũng đủ tuổi: không biết ngày sinh thì vẫn nhận.
     pub vouched: bool,
@@ -132,7 +134,8 @@ fn grown(born: Date, years: i32) -> Option<Date> {
 }
 
 /// Từ ngày nào người sinh `born` đủ tuổi mua rượu, bia; chưa đủ tuổi tham gia thì từ chối.
-pub(super) fn adult_on(born: Date, today: Date) -> Result<Date, Error> {
+/// `member`: người này đang là hội viên, nên câu trả lời phải nói việc cần làm.
+pub(super) fn adult_on(born: Date, today: Date, member: bool) -> Result<Date, Error> {
     let problem = if born > today || born.year() < 1900 {
         FieldError::new("birth_date", "date", "must be a past date written `YYYY-MM-DD`")
     } else {
@@ -143,13 +146,22 @@ pub(super) fn adult_on(born: Date, today: Date) -> Result<Date, Error> {
             let adult = adult.ok_or_else(|| Error::internal("the law pack has an age too high"))?;
             return Ok(adult.max(today));
         }
-        FieldError::new(
-            "birth_date",
-            "child",
-            "is that of a person under {age}: a parent or guardian has to agree to keeping a child's data, which this shop does \
-             not collect here, so they cannot join yet",
-        )
-        .with_param("age", least)
+        let problem = if member {
+            FieldError::new(
+                "birth_date",
+                "child",
+                "is that of a person under {age} who takes part already: a parent or guardian has to agree to keeping a child's data, \
+                 which this shop does not collect here, so end their membership and erase their data",
+            )
+        } else {
+            FieldError::new(
+                "birth_date",
+                "child",
+                "is that of a person under {age}: a parent or guardian has to agree to keeping a child's data, which this shop does \
+                 not collect here, so they cannot join yet",
+            )
+        };
+        problem.with_param("age", least)
     };
     Err(Error::validation(vec![problem]))
 }
@@ -184,6 +196,17 @@ pub(crate) async fn follow_birth_date(
     replace_member(transaction, &after).await
 }
 
+/// Biết chắc người này hôm nay chưa đủ tuổi mua rượu, bia: theo ngày sinh ở hồ sơ, hay điều họ từng khai lúc tham gia (kể cả khi đã rời).
+pub(crate) fn known_minor(
+    born: Option<Date>,
+    member: Option<&Member>,
+    today: Date,
+) -> Result<bool, Error> {
+    let years = law::age(ADULT, today)?;
+    let days = [born.and_then(|born| grown(born, years)), member.and_then(|one| one.adult_on)];
+    Ok(days.into_iter().flatten().any(|day| day > today))
+}
+
 impl CustomerService {
     /// Người đã rời mà nay đủ tuổi: quên tuổi của họ.
     pub(crate) async fn forget_ages(&self, tenant: &TenantContext) -> Result<(), Error> {
@@ -208,7 +231,7 @@ impl CustomerService {
         joining: Joining,
     ) -> Result<Membership, Error> {
         self.open(tenant, principal, id).await?;
-        let newcomer = &self.newcomer(tenant, source::STAFF, joining).await?;
+        let newcomer = &self.newcomer(tenant, source::STAFF, by_person(principal), joining).await?;
         let attempt = || async move {
             let transaction = tenant.db().begin_write().await?;
             let write = &CUSTOMERS_WRITE;
@@ -228,7 +251,7 @@ impl CustomerService {
         joining: Joining,
     ) -> Result<Membership, Error> {
         let account = account(principal)?;
-        let newcomer = &self.newcomer(tenant, source::SELF, joining).await?;
+        let newcomer = &self.newcomer(tenant, source::SELF, false, joining).await?;
         let attempt = || async move {
             let transaction = tenant.db().begin_write().await?;
             let customer = own_customer(&transaction, account).await?;
@@ -240,10 +263,36 @@ impl CustomerService {
         self.own_membership(tenant, principal).await
     }
 
+    /// Nhân viên vừa nói ngày sinh đúng, mà hồ sơ đang ghi ngày khác: sửa luôn ở hồ sơ. Để ngày sai ở đó thì lần khai, lần gộp sau lại tin nó và khoá người lớn lại thành chưa đủ
+    /// tuổi. Hồ sơ chưa có ngày sinh thì vẫn không ghi.
+    async fn correct_birth_date(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        actor: &Actor,
+        customer: &Customer,
+        told: Date,
+    ) -> Result<(), Error> {
+        if customer.birth_date.is_none_or(|known| known == told) {
+            return Ok(());
+        }
+        transaction
+            .update::<Customer>()
+            .set(Customer::BIRTH_DATE, Some(told))
+            .set(Customer::UPDATED_AT, next_version(customer.updated_at))
+            .set(Customer::PROFILE_UPDATED_AT, next_version(customer.profile_updated_at))
+            .filter(Customer::ID.eq(customer.id))
+            .exec()
+            .await?;
+        let fields = vec!["birth_date".to_owned()];
+        self.record_updated(transaction, tenant, *actor, customer, fields).await
+    }
+
     async fn newcomer(
         &self,
         tenant: &TenantContext,
         via: &'static str,
+        sure: bool,
         joining: Joining,
     ) -> Result<Newcomer, Error> {
         let Joining { agreed, birth_date, identity_number } = joining;
@@ -259,7 +308,7 @@ impl CustomerService {
             Some(number) => Some(Identity { number, sealer: self.secrets.sealer().await? }),
             None => None,
         };
-        Ok(Newcomer { via, birth_date, vouched: false, identity, needs_identity })
+        Ok(Newcomer { via, sure, birth_date, vouched: false, identity, needs_identity })
     }
 
     /// Cho `customer` (dòng đã khoá) tham gia, và xét hạng ngay: hạng đầu có thể có từ 0 đồng.
@@ -273,13 +322,17 @@ impl CustomerService {
     ) -> Result<(), Error> {
         let known = member_of(transaction, customer.id).await?;
         let (now, today) = (Timestamp::now(), today());
-        // Nhân viên gửi ngày sinh thì tin đúng ngày đó. Người mua gửi thì ngày ở hồ sơ, hay tuổi khai lần trước (kể cả trước khi rời), mà nhỏ hơn thì tin bên nhỏ hơn. Ngày
+        // Nhân viên gửi ngày sinh thì tin đúng ngày đó. Người mua (hay AI agent) gửi thì ngày ở hồ sơ, hay tuổi khai lần trước (kể cả trước khi rời), mà nhỏ hơn thì tin bên nhỏ hơn. Ngày
         // sinh đã có ở hồ sơ thì không hỏi lại.
-        let told = newcomer.birth_date.filter(|_| newcomer.via == source::STAFF);
+        let told = newcomer.birth_date.filter(|_| newcomer.sure);
         let born = told.or(newcomer.birth_date.max(customer.birth_date));
-        let adult = born.map(|born| adult_on(born, today)).transpose()?;
+        let member = known.as_ref().is_some_and(|member| member.left_at.is_none());
+        let adult = born.map(|born| adult_on(born, today, member)).transpose()?;
         let before = known.as_ref().and_then(|member| member.adult_on);
         let adult = if told.is_some() { adult } else { younger(before, adult, today) };
+        if let Some(told) = told {
+            self.correct_birth_date(transaction, tenant, actor, customer, told).await?;
+        }
         let paper = newcomer.identity.as_ref();
         let paper = paper.map(|paper| paper.sealed(tenant.id(), customer.id)).transpose()?;
         let (identity_number, identity_end) = paper.unzip();
@@ -373,15 +426,15 @@ mod tests {
         let day = |year, month, day| Date::new(year, month, day).unwrap();
         let today = day(2026, 12, 28);
         // Đã đủ 18: không nhớ gì về ngày sinh.
-        assert_eq!(adult_on(day(1990, 3, 4), today).unwrap(), today);
-        assert_eq!(adult_on(day(2008, 12, 28), today).unwrap(), today);
-        assert_eq!(adult_on(day(2010, 12, 28), today).unwrap(), day(2028, 12, 28));
+        assert_eq!(adult_on(day(1990, 3, 4), today, false).unwrap(), today);
+        assert_eq!(adult_on(day(2008, 12, 28), today, false).unwrap(), today);
+        assert_eq!(adult_on(day(2010, 12, 28), today, false).unwrap(), day(2028, 12, 28));
         for (born, code) in [
             (day(2010, 12, 29), "birth_date:child"),
             (day(2027, 1, 1), "birth_date:date"),
             (day(1899, 1, 1), "birth_date:date"),
         ] {
-            let error = adult_on(born, today).unwrap_err();
+            let error = adult_on(born, today, false).unwrap_err();
             let found = &error.fields()[0];
             assert_eq!(format!("{}:{}", found.field, found.code), code);
         }

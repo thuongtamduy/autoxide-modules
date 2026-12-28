@@ -122,6 +122,7 @@ pub(crate) const FIELDS: &[ContentField] = &[
             "UpdateCustomerAddressRequest.commune_code",
             "UpdateCustomerAddressRequest.country",
             "UpdateCustomerAddressRequest.province_code",
+            "UpdateCustomerRequest.checked",
             "UpdateCustomerRequest.locale",
             "UpdateCustomerRequest.status",
             "UpdateMyProfileRequest.locale",

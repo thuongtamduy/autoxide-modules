@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use autoxide_kernel::access::{ActorKind, Principal};
-use autoxide_kernel::db::Queries as _;
+use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::{Error, ErrorKind, FieldError};
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::tenancy::TenantContext;
@@ -20,10 +20,10 @@ use super::book::Note;
 use super::entity::{Entry, Member, kind};
 use super::joining::{Newcomer, adult_on};
 use super::law;
-use super::members::{checked_key, entry_of_key, no_program, not_a_member};
+use super::members::{checked_key, no_program, not_a_member};
 use super::program::rules_on;
 use crate::contacts::{EMAIL, PHONE};
-use crate::entity::{Contact, Customer, source};
+use crate::entity::{Contact, Customer, Merged, source};
 use crate::law::today;
 use crate::permissions::{CUSTOMERS_WRITE, LOYALTY_ADJUST};
 use crate::scope;
@@ -44,6 +44,7 @@ const COLUMNS: [&str; 2] = ["customer", "points"];
 /// Người được cho tham gia theo file: không có ngày sinh hay số giấy tờ, trang quản trị nhắc bổ sung sau.
 const NEWCOMER: Newcomer = Newcomer {
     via: source::IMPORT,
+    sure: false,
     birth_date: None,
     vouched: true,
     identity: None,
@@ -199,10 +200,14 @@ impl CustomerService {
             let find = read.find::<Entry>().filter(Entry::CUSTOMER_ID.is_in(ids()));
             let find = find.filter(Entry::REQUEST_KEY.eq(Some(import_key.clone())));
             let known = find.select((Entry::CUSTOMER_ID, Entry::POINTS)).all().await?;
-            let known: HashMap<Uuid, i64> = known.into_iter().collect();
+            // Hồ sơ khác gộp vào thì một người có thể có hai dòng sổ của cùng file.
+            let mut got: HashMap<Uuid, Vec<i64>> = HashMap::new();
+            for (id, points) in known {
+                got.entry(id).or_default().push(points);
+            }
             for one in some {
-                match known.get(&one.id) {
-                    Some(points) if *points != one.points => {
+                match got.get(&one.id).map(Vec::as_slice) {
+                    Some(got @ [points, ..]) if !got.contains(&one.points) => {
                         let problem = FieldError::new(
                             format!("lines.{}.points", one.line),
                             "changed",
@@ -242,7 +247,9 @@ impl CustomerService {
                 let born: HashMap<Uuid, Option<Date>> = find.all().await?.into_iter().collect();
                 for one in some {
                     let Some(born) = born.get(&one.id).copied().flatten() else { continue };
-                    if adult_on(born, today()).is_err_and(|no| no.kind() == ErrorKind::Validation) {
+                    if adult_on(born, today(), false)
+                        .is_err_and(|no| no.kind() == ErrorKind::Validation)
+                    {
                         let field = format!("lines.{}.customer", one.line);
                         let problem = FieldError::new(
                             field,
@@ -271,15 +278,19 @@ impl CustomerService {
         transaction.rollback().await?;
         let about =
             &Note { order_id: None, reason: None, note: Some(note), request_key: Some(import_key) };
+        let named = &wanted.iter().map(|one| one.id).collect::<BTreeSet<Uuid>>();
         let mut outcome = BalancesOutcome::default();
         for some in wanted.chunks(CHUNK) {
-            match self.add_balances(tenant, principal, some, about, input).await {
+            match self.add_balances(tenant, principal, some, about, input, named).await {
                 Ok(done) => outcome.add(done),
                 Err(error) if of_one_customer(&error) => {
                     // Có người vừa đổi: làm lại từng người, để chỉ người đó không được cộng.
                     for one in some {
                         let one_by_one = std::slice::from_ref(one);
-                        match self.add_balances(tenant, principal, one_by_one, about, input).await {
+                        match self
+                            .add_balances(tenant, principal, one_by_one, about, input, named)
+                            .await
+                        {
                             Ok(done) => outcome.add(done),
                             Err(error) if of_one_customer(&error) => outcome.missed.push(Missed {
                                 line: one.line,
@@ -339,6 +350,7 @@ impl CustomerService {
         some: &[Wanted],
         about: &Note,
         input: &BalancesInput,
+        named: &BTreeSet<Uuid>,
     ) -> Result<BalancesOutcome, Error> {
         let attempt = || async move {
             let transaction = tenant.db().begin_write().await?;
@@ -349,7 +361,7 @@ impl CustomerService {
                 let right = &LOYALTY_ADJUST;
                 let customer = lock_for_write(&transaction, principal, right, *id, None).await?;
                 let key = about.request_key.as_deref().unwrap_or_default();
-                if entry_of_key(&transaction, *id, key).await?.is_some() {
+                if received(&transaction, *id, *points, key, named).await? {
                     outcome.known += 1;
                     continue;
                 }
@@ -384,6 +396,32 @@ impl BalancesOutcome {
         self.points += done.points;
         self.missed.extend(done.missed);
     }
+}
+
+/// Khách `id` đã nhận dòng này của file chưa. Hồ sơ của một dòng khác vừa gộp vào họ giữa hai lô thì dòng sổ của nó theo sang, mang cùng khoá: coi đó là của họ thì họ mất điểm mà câu trả
+/// lời vẫn nói "đã có". Không chắc là của ai thì nói ra, để người nhập xem lại sổ.
+pub(crate) async fn received(
+    transaction: &TenantTx,
+    id: Uuid,
+    points: i64,
+    key: &str,
+    named: &BTreeSet<Uuid>,
+) -> Result<bool, Error> {
+    let find = transaction.find::<Entry>().filter(Entry::CUSTOMER_ID.eq(id));
+    let known = find.filter(Entry::REQUEST_KEY.eq(Some(key.to_owned()))).all().await?;
+    if known.is_empty() {
+        return Ok(false);
+    }
+    let merged = transaction.find::<Merged>().filter(Merged::CUSTOMER_ID.eq(id)).all().await?;
+    let merged = merged.iter().filter(|one| named.contains(&one.id)).count();
+    if known.len() > merged && known.iter().any(|entry| entry.points == points) {
+        return Ok(true);
+    }
+    Err(Error::conflict(
+        "customers.balance_unclear",
+        "The record of another line of this file was merged into this customer while the file was being added, or a file of the \
+         same name gave them other points. Look at their points, then add what is missing by hand.",
+    ))
 }
 
 /// Lỗi vì chính khách đó hay nút của họ vừa đổi (kể cả ngày sinh vừa sửa thành chưa đủ tuổi), không phải vì máy chủ hỏng.

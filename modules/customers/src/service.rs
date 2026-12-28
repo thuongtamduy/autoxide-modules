@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use autoxide_address::api::AdministrativeUnits;
-use autoxide_kernel::access::{Principal, ScopedPermission};
+use autoxide_kernel::access::{ActorKind, Principal, ScopedPermission};
 use autoxide_kernel::db::{AcceptedBy, Cond, Handle, Queries as _, Tenant, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::{Actor, Event, Outbox};
@@ -20,6 +20,7 @@ use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
+use modules_common::caller;
 use uuid::Uuid;
 
 use crate::api::Purchases;
@@ -53,6 +54,17 @@ pub(crate) struct CustomerFilter {
 pub(crate) struct CustomerView {
     pub customer: Customer,
     pub label_ids: Vec<Uuid>,
+    /// Email, số chưa ai kiểm (`contacts::unchecked`).
+    pub unchecked: SelfTyped,
+}
+
+/// Điều nhân viên đổi ở một hồ sơ.
+#[derive(Clone)]
+pub(crate) struct Change {
+    pub profile: ProfileInput,
+    pub status: Option<String>,
+    /// Email, số nhân viên đã kiểm là của người này (`contacts::EMAIL`, `PHONE`).
+    pub checked: Vec<String>,
 }
 
 pub(crate) struct CustomerService {
@@ -82,7 +94,7 @@ impl CustomerService {
         finish(problems)?;
         let attempt = || self.create_once(tenant, principal, org, &profile);
         let customer = tenant.db().write_with_retry(attempt).await?;
-        Ok(CustomerView { customer, label_ids: Vec::new() })
+        Ok(CustomerView { customer, label_ids: Vec::new(), unchecked: SelfTyped::NO })
     }
 
     async fn create_once(
@@ -257,12 +269,12 @@ impl CustomerService {
         tenant: &TenantContext,
         principal: &Principal,
         id: Uuid,
-        input: ProfileInput,
-        new_status: Option<String>,
+        change: Change,
         expected: Option<Timestamp>,
     ) -> Result<CustomerView, Error> {
         let allowed = self.settings.optional(tenant).await?;
-        let new_status = new_status.as_deref().map(checked_status).transpose()?;
+        let Change { profile: input, status, checked } = change;
+        let new_status = status.as_deref().map(checked_status).transpose()?;
         self.open(tenant, principal, id).await?;
         let attempt = || async {
             let transaction = tenant.db().begin_write().await?;
@@ -271,8 +283,36 @@ impl CustomerService {
             let mut problems = Vec::new();
             let was = Profile::of(&before);
             let profile = was.changed(&input, allowed, "", &mut problems);
+            for (at, kind) in checked.iter().enumerate() {
+                let value = match kind.as_str() {
+                    contacts::EMAIL => Some(&profile.email),
+                    contacts::PHONE => Some(&profile.phone),
+                    _ => None,
+                };
+                let field = format!("checked.{at}");
+                problems.extend(match value {
+                    None => Some(FieldError::new(field, "choice", "must be `email` or `phone`")),
+                    Some(None) => Some(FieldError::new(
+                        field,
+                        "missing",
+                        "is empty in the profile: there is nothing to check",
+                    )),
+                    Some(Some(_)) => None,
+                });
+            }
             finish(problems)?;
             let mut fields = was.differences(&profile);
+            // Nhân viên xác nhận thứ người mua từng tự gõ: như họ tự tay ghi lại đúng giá trị đó, nên người khác đang giữ nó thì cũng 409.
+            let one = std::slice::from_ref(&before);
+            let typed = contacts::unchecked(&transaction, one).await?.remove(&id);
+            for (kind, typed) in typed.iter().flat_map(|typed| typed.kinds()) {
+                if typed
+                    && checked.iter().any(|one| one == kind)
+                    && !fields.iter().any(|one| one == kind)
+                {
+                    fields.push(kind.to_owned());
+                }
+            }
             let status = new_status.clone().unwrap_or_else(|| before.status.clone());
             if status != before.status {
                 fields.push("status".to_owned());
@@ -297,7 +337,7 @@ impl CustomerService {
                 return Err(contacts::taken(&new));
             }
             if before.birth_date != after.birth_date {
-                follow_birth_date(&transaction, id, after.birth_date, true).await?;
+                follow_birth_date(&transaction, id, after.birth_date, by_person(principal)).await?;
             }
             self.record_updated(&transaction, tenant, Actor::from(principal), &after, fields)
                 .await?;
@@ -478,7 +518,12 @@ pub(crate) async fn delete_rows(transaction: &TenantTx, ids: &[Uuid]) -> Result<
     Ok(())
 }
 
-/// Kèm nhãn cho các khách, một câu cho cả trang.
+/// Lời khai này của một người, không phải của AI agent: agent chỉ chép lại lời người khác, nên về tuổi thì xét như lời tự khai.
+pub(crate) fn by_person(principal: &Principal) -> bool {
+    caller::kind(principal) != ActorKind::Agent
+}
+
+/// Kèm nhãn và dấu "chưa kiểm" cho các khách, mỗi thứ một câu cho cả trang.
 pub(crate) async fn views<D>(db: &D, customers: Vec<Customer>) -> Result<Vec<CustomerView>, Error>
 where
     D: Handle,
@@ -490,7 +535,9 @@ where
     for link in links.order_asc(CustomerLabel::LABEL_ID).all().await? {
         labels.entry(link.customer_id).or_default().push(link.label_id);
     }
+    let unchecked = contacts::unchecked(db, &customers).await?;
     let shown = customers.into_iter().map(|customer| CustomerView {
+        unchecked: unchecked.get(&customer.id).copied().unwrap_or(SelfTyped::YES),
         label_ids: labels.remove(&customer.id).unwrap_or_default(),
         customer,
     });
