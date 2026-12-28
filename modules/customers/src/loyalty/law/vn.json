@@ -1,14 +1,21 @@
 {
-  "reviewed": "2026-12-27",
+  "reviewed": "2026-12-28",
   "rules": [
     {"code": "price_cut", "share": "50", "from": "2025-07-01", "to": null, "basis": "Thông tư 39/2025/TT-BCT Điều 4 khoản 1"},
     {"code": "program", "share": "50", "from": "2025-07-01", "to": null, "basis": "Thông tư 39/2025/TT-BCT Điều 3 khoản 2 (khoản 1 miễn cho Điều 14 Nghị định 81/2018/NĐ-CP, khoản 2 thì không)"}
   ],
+  "ages": [
+    {"code": "child", "years": 16, "from": "2017-06-01", "to": null, "basis": "Luật Trẻ em 102/2016/QH13 Điều 1 (trẻ em là người dưới 16 tuổi); Luật 91/2025/QH15 Điều 24; Nghị định 330/2026/NĐ-CP Điều 60 khoản 1"},
+    {"code": "adult", "years": 18, "from": "2006-01-01", "to": null, "basis": "Luật Thương mại 36/2005/QH11 Điều 100 khoản 3; Luật 44/2019/QH14 Điều 5 khoản 3"}
+  ],
+  "adults_only": [
+    {"code": "beer", "groups": ["beer"], "from": "2006-01-01", "to": null, "basis": "Luật Thương mại 36/2005/QH11 Điều 100 khoản 3 (không khuyến mại rượu, bia cho người dưới 18 tuổi)"}
+  ],
   "banned": [
-    {"code": "alcohol", "groups": ["label-07"], "from": "2018-07-15", "to": null, "basis": "Nghị định 81/2018/NĐ-CP Điều 5 khoản 1"},
+    {"code": "alcohol", "groups": ["label-07"], "from": "2018-07-15", "to": null, "basis": "Nghị định 81/2018/NĐ-CP Điều 5 khoản 1; Luật Thương mại 36/2005/QH11 Điều 100 khoản 4 (rượu, bia từ 15 độ, mọi hình thức)"},
     {"code": "tobacco", "groups": ["label-08", "nicotine-pouch-shisha", "e-cigarette-parts", "tobacco-materials", "tobacco-imitations", "banned-e-cigarettes"], "from": "2018-07-15", "to": null, "basis": "Nghị định 81/2018/NĐ-CP Điều 5 khoản 1"},
     {"code": "breast_milk_substitute", "groups": ["breast-milk-substitute"], "from": "2018-07-15", "to": null, "basis": "Nghị định 81/2018/NĐ-CP Điều 5 khoản 1"},
-    {"code": "medicine", "groups": ["label-12", "medicine-otc", "medicine-prescription", "medicine-controlled", "medicine-restricted", "vaccine"], "from": "2018-07-15", "to": null, "basis": "Nghị định 81/2018/NĐ-CP Điều 5 khoản 1"},
+    {"code": "medicine", "groups": ["label-12", "medicine-otc", "medicine-prescription", "medicine-controlled", "medicine-restricted", "vaccine"], "from": "2018-07-15", "to": null, "basis": "Thuốc kê đơn: Nghị định 81/2018/NĐ-CP Điều 5 khoản 1 (sửa bởi Nghị định 239/2026/NĐ-CP từ 26/6/2026). Thuốc không kê đơn: Điều 5 đã bỏ, nhưng Nghị định 98/2020/NĐ-CP Điều 33 (từ 01/02/2027: Nghị định 444/2026/NĐ-CP Điều 30) vẫn phạt"},
     {"code": "prohibited_goods", "groups": ["banned-narcotics", "banned-chemicals", "banned-wildlife", "banned-human-parts", "banned-firecrackers", "banned-national-treasures", "banned-n2o"], "from": "2006-01-01", "to": null, "basis": "Luật Thương mại 36/2005/QH11 Điều 100 khoản 1, 2"}
   ]
 }

@@ -17,8 +17,9 @@ use autoxide_notifications::api::{
 };
 use uuid::Uuid;
 
-use super::entity::{Bucket, Fact, fact};
+use super::entity::{Bucket, Fact, cause, fact};
 use super::program::rules_on;
+use super::rounds::{BATCH, Round};
 use crate::entity::Customer;
 use crate::law::today;
 
@@ -28,7 +29,6 @@ pub(crate) const NOTICE_DAYS: i64 = 30;
 const CATCH_UP_DAYS: i64 = 7;
 /// Trang của người mua mở từ thông báo; website phải có trang này (`docs/DECISIONS.md`).
 const PAGE: &str = "/account/membership";
-const BATCH: u64 = if cfg!(test) { 2 } else { 200 };
 
 pub(crate) const TIER_UP: NotificationKind = NotificationKind::new(
     Category::Transactional,
@@ -37,6 +37,19 @@ pub(crate) const TIER_UP: NotificationKind = NotificationKind::new(
         "customers.tier_up",
         "You are now {tier}",
         "Your purchases took you to the tier {tier}. Open your membership to see what it gives you and until when.",
+        "You are now {tier}",
+    ),
+)
+.server_only();
+
+/// Cửa hàng đặt hạng: không nói là nhờ mua sắm.
+pub(crate) const TIER_GIVEN: NotificationKind = NotificationKind::new(
+    Category::Transactional,
+    &[Channel::InApp],
+    NotificationTemplate::new(
+        "customers.tier_given",
+        "You are now {tier}",
+        "The shop gave you the tier {tier}. Open your membership to see what it gives you and until when.",
         "You are now {tier}",
     ),
 )
@@ -72,7 +85,7 @@ pub(crate) struct Notices(Option<Arc<dyn Notifier>>);
 pub(crate) fn start(context: &mut StartContext<'_>) -> Result<Notices, Error> {
     let notices = Notices(context.optional::<dyn Notifier>()?);
     if let Some(notifier) = &notices.0 {
-        for kind in [TIER_UP, TIER_DOWN, POINTS_EXPIRING] {
+        for kind in [TIER_UP, TIER_GIVEN, TIER_DOWN, POINTS_EXPIRING] {
             notifier.declare(kind)?;
         }
         let listener = Arc::new(TierListener(notices.clone()));
@@ -99,80 +112,71 @@ impl Notices {
         }
     }
 
-    /// Báo ai có điểm hết hạn trong [`NOTICE_DAYS`] ngày tới, và ai vừa có điểm quay về với hạn gần hơn thế. Mỗi ngày hết hạn một tin: khoá của tin là khách và ngày đó.
-    pub(crate) async fn expiring_soon(&self, tenant: &TenantContext) -> Result<(), Error> {
-        if self.0.is_none() {
-            return Ok(());
-        }
-        let today = today();
-        let last = today.checked_add_days(NOTICE_DAYS).unwrap_or(today);
-        let first = last.checked_sub_days(CATCH_UP_DAYS).unwrap_or(today);
-        let since = Timestamp::now() - Duration::from_days(CATCH_UP_DAYS);
-        let mut failed = None;
-        for returned in [false, true] {
-            let from = if returned { today } else { first };
-            let mut after = Uuid::nil();
-            loop {
-                let read = tenant.db().read_latest();
-                let ids = if returned {
-                    let find = read.find::<Fact>().filter(Fact::KIND.eq(fact::BACK.to_owned()));
-                    let find = find.filter(Fact::HAPPENED_AT.gte(since));
-                    let find = find.filter(Fact::EXPIRES_ON.gte(from));
-                    let find = find.filter(Fact::EXPIRES_ON.lt(first));
-                    let find = find.filter(Fact::CUSTOMER_ID.gt(after));
-                    let find = find.select((Fact::CUSTOMER_ID,)).group_by(Fact::CUSTOMER_ID);
-                    find.order_asc(Fact::CUSTOMER_ID).limit(BATCH).all().await?
-                } else {
-                    let find = read.find::<Bucket>().filter(Bucket::POINTS.gt(0));
-                    let find = find.filter(Bucket::EXPIRES_ON.gte(from));
-                    let find = find.filter(Bucket::EXPIRES_ON.lte(last));
-                    let find = find.filter(Bucket::CUSTOMER_ID.gt(after));
-                    let find = find.select((Bucket::CUSTOMER_ID,)).group_by(Bucket::CUSTOMER_ID);
-                    find.order_asc(Bucket::CUSTOMER_ID).limit(BATCH).all().await?
-                };
-                let Some((next,)) = ids.last() else { break };
-                after = *next;
-                let ids = ids.into_iter().map(|(id,)| id).collect();
-                // Một người không gửi được thì những người sau vẫn được báo.
-                if let Err(error) = self.tell_expiring(tenant, ids, (from, last)).await? {
-                    failed.get_or_insert(error);
-                }
-            }
-        }
-        failed.map_or(Ok(()), Err)
-    }
-
-    /// Báo cho các khách `ids` điểm hết hạn từ ngày `from` tới `last`. Lỗi bên trong: có người chưa được báo.
-    async fn tell_expiring(
+    /// Các khách sau `after` có điểm sắp hết hạn chưa báo: hết hạn trong [`NOTICE_DAYS`] ngày tới, hay ([`Round::Returned`]) vừa quay về với hạn gần hơn thế.
+    pub(crate) async fn to_tell(
         &self,
         tenant: &TenantContext,
-        ids: Vec<Uuid>,
-        (from, last): (Date, Date),
-    ) -> Result<Result<(), Error>, Error> {
-        let read = tenant.db().read_latest();
-        let find = read.find::<Customer>().filter(Customer::ID.is_in(ids));
-        let find = find.filter(Customer::USER_ID.is_not_null());
-        let mut told = Ok(());
-        for (id, user) in find.select((Customer::ID, Customer::USER_ID)).all().await? {
-            let Some(user) = user else { continue };
-            let find = read.find::<Bucket>().filter(Bucket::CUSTOMER_ID.eq(id));
-            let find = find.filter(Bucket::POINTS.gt(0)).filter(Bucket::EXPIRES_ON.gte(from));
-            let buckets = find.filter(Bucket::EXPIRES_ON.lte(last)).all().await?;
-            let mut days: BTreeMap<Date, i64> = BTreeMap::new();
-            for one in buckets {
-                *days.entry(one.expires_on).or_default() += one.points;
-            }
-            for (day, points) in days {
-                let params = serde_json::json!({"points": points, "day": day.format("%d/%m/%Y")});
-                let key = format!("points-expiring:{id}:{}", day.format("%Y-%m-%d"));
-                if let Err(error) = self.tell(tenant, user, POINTS_EXPIRING, params, &key).await {
-                    tracing::warn!(code = error.code(), "a member was not told about points");
-                    told = Err(error);
-                }
-            }
+        round: Round,
+        after: Uuid,
+    ) -> Result<Vec<Uuid>, Error> {
+        if self.0.is_none() {
+            return Ok(Vec::new());
         }
-        Ok(told)
+        let (read, (from, last)) = (tenant.db().read_latest(), days(round));
+        let found = if round == Round::Returned {
+            let since = Timestamp::now() - Duration::from_days(CATCH_UP_DAYS);
+            let find = read.find::<Fact>().filter(Fact::KIND.eq(fact::BACK.to_owned()));
+            let find = find.filter(Fact::HAPPENED_AT.gte(since));
+            let find = find.filter(Fact::EXPIRES_ON.gte(from)).filter(Fact::EXPIRES_ON.lte(last));
+            let find = find.filter(Fact::CUSTOMER_ID.gt(after));
+            let find = find.select((Fact::CUSTOMER_ID,)).group_by(Fact::CUSTOMER_ID);
+            find.order_asc(Fact::CUSTOMER_ID).limit(BATCH).all().await?
+        } else {
+            let find = read.find::<Bucket>().filter(Bucket::POINTS.gt(0));
+            let find = find.filter(Bucket::EXPIRES_ON.gte(from));
+            let find = find.filter(Bucket::EXPIRES_ON.lte(last));
+            let find = find.filter(Bucket::CUSTOMER_ID.gt(after));
+            let find = find.select((Bucket::CUSTOMER_ID,)).group_by(Bucket::CUSTOMER_ID);
+            find.order_asc(Bucket::CUSTOMER_ID).limit(BATCH).all().await?
+        };
+        Ok(found.into_iter().map(|(id,)| id).collect())
     }
+
+    /// Báo cho khách `id`, nếu có tài khoản. Mỗi ngày hết hạn một tin: khoá của tin là khách và ngày đó.
+    pub(crate) async fn tell_expiring(
+        &self,
+        tenant: &TenantContext,
+        round: Round,
+        id: Uuid,
+    ) -> Result<(), Error> {
+        let (read, (from, last)) = (tenant.db().read_latest(), days(round));
+        let find = read.find::<Customer>().filter(Customer::ID.eq(id));
+        let user = find.one().await?.and_then(|customer| customer.user_id);
+        let Some(user) = user else { return Ok(()) };
+        let find = read.find::<Bucket>().filter(Bucket::CUSTOMER_ID.eq(id));
+        let find = find.filter(Bucket::POINTS.gt(0)).filter(Bucket::EXPIRES_ON.gte(from));
+        let mut days: BTreeMap<Date, i64> = BTreeMap::new();
+        for one in find.filter(Bucket::EXPIRES_ON.lte(last)).all().await? {
+            *days.entry(one.expires_on).or_default() += one.points;
+        }
+        for (day, points) in days {
+            let params = serde_json::json!({"points": points, "day": day.format("%d/%m/%Y")});
+            let key = format!("points-expiring:{id}:{}", day.format("%Y-%m-%d"));
+            self.tell(tenant, user, POINTS_EXPIRING, params, &key).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Vòng này báo những ngày hết hạn nào: (từ, tới).
+fn days(round: Round) -> (Date, Date) {
+    let today = today();
+    let last = today.checked_add_days(NOTICE_DAYS).unwrap_or(today);
+    let from = match round {
+        Round::Returned => today,
+        _ => last.checked_sub_days(CATCH_UP_DAYS).unwrap_or(today),
+    };
+    (from, last)
 }
 
 struct TierListener(Notices);
@@ -203,6 +207,7 @@ impl EventHandler for TierListener {
         // Quy tắc vừa đổi và hạng này không còn tên: tin sau sẽ nói hạng mới.
         let Some(tier) = name else { return Ok(()) };
         let params = serde_json::json!({"tier": tier.name});
-        self.0.tell(&event.tenant, user, TIER_UP, params, &key).await
+        let kind = if payload["cause"] == cause::STAFF { TIER_GIVEN } else { TIER_UP };
+        self.0.tell(&event.tenant, user, kind, params, &key).await
     }
 }

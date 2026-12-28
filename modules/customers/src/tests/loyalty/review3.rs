@@ -363,9 +363,9 @@ async fn moi_thu_cung_luc() {
             }
             let calls: Vec<(&str, String, Option<Value>)> = vec![
                 ("DELETE", format!("/{bob}/membership"), None),
-                ("POST", format!("/{bob}/membership"), Some(json!({"agreed": true}))),
+                ("POST", format!("/{bob}/membership"), Some(joins())),
                 ("DELETE", format!("/{ada}/membership"), None),
-                ("POST", format!("/{ada}/membership"), Some(json!({"agreed": true}))),
+                ("POST", format!("/{ada}/membership"), Some(joins())),
             ];
             for (method, uri, body) in calls {
                 let club = club.clone();
@@ -422,6 +422,37 @@ async fn moi_thu_cung_luc() {
         let bad: Vec<_> =
             seen.keys().filter(|one| one.contains(" 500") || one.contains("internal")).collect();
         assert!(bad.is_empty(), "{bad:?}");
+    })
+    .await
+    .unwrap();
+}
+
+/// Đặt hôm nay, mai huỷ, đặt lại: hạn chỉ dời được ba lần, rồi điểm hết hạn như của mọi người. Giữ đơn qua đêm không phải cách để điểm sống mãi.
+#[tokio::test]
+async fn dat_huy_qua_ngay_khong_giu_diem_song_mai() {
+    TestDatabase::run(async |test| {
+        let club = first_rules(test, json!({"expiry_months": 1})).await;
+        let ada = club.member("Ada").await;
+        club.gives(ada, 100).await;
+        club.morning_of("2026-09-29").await;
+        let mut seen = Vec::new();
+        for day in ["2026-09-30", "2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04"] {
+            if club.points(ada).await == 0 {
+                break;
+            }
+            let order = club.places(ada, &[goods(1_000_000)], 100).await.unwrap();
+            club.morning_of(day).await;
+            club.cancels(order).await;
+            seen.push((day, club.points(ada).await));
+        }
+        // Dời sang 01/10, 02/10, 03/10; lần thứ tư thì hạn 03/10 đã qua là hết.
+        let expected = [100, 100, 100, 100, 0];
+        assert_eq!(
+            seen.iter().map(|(_, points)| *points).collect::<Vec<_>>(),
+            expected,
+            "{seen:?}"
+        );
+        club.audit().await;
     })
     .await
     .unwrap();

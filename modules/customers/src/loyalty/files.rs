@@ -1,48 +1,26 @@
-//! File của chương trình.
-//!
-//! - **Xuất** qua khung của core, có bộ lọc: `customers.members` (số dư, hạng), `customers.points` (sổ điểm). Chỉ ID khách, không tên hay liên hệ: file nằm ở kho file vài ngày, và lệnh xoá dữ
-//!   liệu của một người không chạm tới nó.
-//! - **Nhập số dư mang sang từ hệ thống khác** thì nằm ngay trong request, như nhập khách (`crate::files`): file có email, số điện thoại nên máy chủ không giữ bản nào.
+//! Xuất file của chương trình (nhập số dư ở `balances.rs`), qua khung của core, có bộ lọc: `customers.members` (số dư, hạng), `customers.points` (sổ điểm). Chỉ ID khách, không tên hay liên hệ: file nằm ở kho file vài ngày, và lệnh xoá dữ
+//! liệu của một người không chạm tới nó.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_kernel::db::Queries as _;
-use autoxide_kernel::error::{Error, FieldError};
-use autoxide_kernel::event::Actor;
+use autoxide_kernel::error::Error;
 use autoxide_kernel::exports::{
     ExportColumn, ExportContext, ExportFilter, ExportHandler, ExportRow, Exporter,
 };
 use autoxide_kernel::imports::ColumnKind;
 use autoxide_kernel::module::{Manifest, StartContext};
 use autoxide_kernel::pagination::{Page, PageRequest};
-use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, TimeZone, Timestamp};
-use modules_common::caller;
-use modules_common::csv::{Problem, Table};
 use uuid::Uuid;
 
-use super::book::Note;
 use super::entity::{Entry, Member, kind};
-use super::members::{checked_key, entry_of_key, no_program, not_a_member};
 use super::program::rules_on;
-use crate::contacts::{EMAIL, PHONE};
-use crate::entity::{Contact, Customer, source};
+use crate::entity::Customer;
 use crate::law::today;
-use crate::permissions::{CUSTOMERS_EXPORT, CUSTOMERS_WRITE, LOYALTY_ADJUST};
+use crate::permissions::CUSTOMERS_EXPORT;
 use crate::scope;
-use crate::service::{CustomerService, lock_for_write};
-use crate::text::{self, Exact, finish};
-
-/// Số dòng tối đa của một file nhập.
-pub(crate) const ROWS_MAX: usize = 2_000;
-const ERRORS_MAX: usize = 100;
-// Test chạy với lô nhỏ, để phần nhiều lô được chạy thật.
-const CHUNK: usize = if cfg!(test) { 2 } else { 50 };
-/// Số điểm tối đa của một dòng.
-const POINTS_MAX: i64 = 100_000_000;
-const COLUMNS: [&str; 2] = ["customer", "points"];
 
 const MEMBER_COLUMNS: [ExportColumn; 9] = [
     ExportColumn::new("customer_id", ColumnKind::Uuid, "Id of the customer."),
@@ -207,244 +185,4 @@ impl ExportHandler for PointsExport {
                 .with("created_by", line.created_by)
         }))
     }
-}
-
-/// Một file số dư, chưa kiểm.
-#[derive(Clone)]
-pub(crate) struct BalancesInput {
-    pub csv: String,
-    /// Tên của file, để gửi lại không cộng hai lần.
-    pub key: String,
-    pub note: String,
-    /// Khách chưa tham gia thì cho tham gia luôn.
-    pub enrol: bool,
-    pub dry_run: bool,
-}
-
-text::hides_personal_data!(BalancesInput, key, enrol, dry_run);
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct BalancesOutcome {
-    /// Khách vừa được cộng điểm.
-    pub added: usize,
-    /// Khách đã nhận điểm của chính file này từ trước.
-    pub known: usize,
-    pub points: i64,
-}
-
-/// Khách được nêu trong file: ID, email, hay số điện thoại gõ trọn.
-enum Named {
-    Id(Uuid),
-    Contact(&'static str, String),
-}
-
-fn named(raw: &str) -> Option<Named> {
-    if let Ok(id) = Uuid::parse_str(raw) {
-        return Some(Named::Id(id));
-    }
-    Some(match text::exact(raw)? {
-        Exact::Email(email) => Named::Contact(EMAIL, email),
-        Exact::Phone(phone) => Named::Contact(PHONE, phone),
-    })
-}
-
-impl CustomerService {
-    /// Cộng số dư mang sang từ hệ thống khác. Có dòng sai thì chưa cộng cho ai; mỗi khách một dòng mỗi file.
-    pub(crate) async fn import_balances(
-        &self,
-        tenant: &TenantContext,
-        principal: &Principal,
-        input: &BalancesInput,
-    ) -> Result<BalancesOutcome, Error> {
-        // Lệnh điều chỉnh từng người của agent phải chờ người duyệt; cả một file thì không ai duyệt nổi từng dòng.
-        if caller::kind(principal) == ActorKind::Agent {
-            return Err(Error::forbidden(
-                "customers.import_needs_person",
-                "An AI agent may not import balances of points: a person has to send the file.",
-            ));
-        }
-        let table = Table::read(&input.csv, &COLUMNS, &COLUMNS, ROWS_MAX).map_err(unreadable)?;
-        let mut problems = Vec::new();
-        let key = checked_key("key", &input.key, &mut problems);
-        let note = text::paragraphs("note", &input.note, 1, 500, &mut problems);
-        if table.is_empty() {
-            problems.push(FieldError::new("csv", "empty", "has no line below the column names"));
-        }
-        let read = tenant.db().read_latest();
-        if rules_on(&read, today()).await?.is_none() {
-            return Err(no_program());
-        }
-        let mut wanted: BTreeMap<Uuid, i64> = BTreeMap::new();
-        let mut lines: BTreeMap<Uuid, usize> = BTreeMap::new();
-        for row in table.rows() {
-            if problems.len() >= ERRORS_MAX {
-                break;
-            }
-            let field = |name: &str| format!("lines.{}.{name}", row.number());
-            let points = row.cell("points").and_then(|raw| raw.trim().parse::<i64>().ok());
-            let points = points.filter(|points| (1..=POINTS_MAX).contains(points));
-            if points.is_none() {
-                let problem = FieldError::new(field("points"), "range", "must be 1 to {max}");
-                problems.push(problem.with_param("max", POINTS_MAX));
-            }
-            let mut typed = false;
-            let found = match row.cell("customer").as_deref().and_then(named) {
-                Some(Named::Id(id)) => Some(id),
-                Some(Named::Contact(kind, value)) => {
-                    let find = read.find::<Contact>().filter(Contact::KIND.eq(kind.to_owned()));
-                    let holder = find.filter(Contact::VALUE.eq(value)).one().await?;
-                    typed = holder.as_ref().is_some_and(|holder| holder.self_typed);
-                    holder.map(|holder| holder.customer_id)
-                }
-                None => None,
-            };
-            let seen = match found {
-                Some(id) => self.adjustable(tenant, principal, id).await?,
-                None => None,
-            };
-            let Some(id) = seen else {
-                problems.push(FieldError::new(
-                    field("customer"),
-                    "not_found",
-                    "is not the id, email address or phone number of a customer you can see",
-                ));
-                continue;
-            };
-            // Ai cũng gõ được số của người khác vào hồ sơ của mình: không đưa điểm cho người chỉ vì họ đã gõ nó.
-            if typed {
-                problems.push(FieldError::new(
-                    field("customer"),
-                    "not_checked",
-                    "was typed by the owner of an account and nobody checked it: make sure who it is, then name the customer by id",
-                ));
-                continue;
-            }
-            if wanted.insert(id, points.unwrap_or_default()).is_some() {
-                problems.push(FieldError::new(
-                    field("customer"),
-                    "repeated",
-                    "is also on an earlier line",
-                ));
-            }
-            lines.insert(id, row.number());
-        }
-        if !input.enrol {
-            let ids = wanted.keys().copied();
-            let find = read.find::<Member>().filter(Member::CUSTOMER_ID.is_in(ids));
-            let find = find.filter(Member::LEFT_AT.is_null()).select((Member::CUSTOMER_ID,));
-            let members: BTreeSet<Uuid> = find.all().await?.into_iter().map(|(id,)| id).collect();
-            for id in wanted.keys().filter(|id| !members.contains(id)) {
-                problems.push(FieldError::new(
-                    format!("lines.{}.customer", lines.get(id).copied().unwrap_or_default()),
-                    "not_a_member",
-                    "does not take part in the programme: send `enrol` when they agreed to",
-                ));
-            }
-        }
-        let import_key = format!("import:{key}");
-        let ids = wanted.keys().copied();
-        let find = read.find::<Entry>().filter(Entry::CUSTOMER_ID.is_in(ids));
-        let find = find.filter(Entry::REQUEST_KEY.eq(Some(import_key.clone())));
-        for (id, points) in find.select((Entry::CUSTOMER_ID, Entry::POINTS)).all().await? {
-            if wanted.get(&id).is_some_and(|wanted| *wanted != points) {
-                let line = lines.get(&id).copied().unwrap_or_default();
-                let problem = FieldError::new(
-                    format!("lines.{line}.points"),
-                    "changed",
-                    "is not the {points} this customer already got from the file of this name: send a changed file under a new `key`",
-                );
-                problems.push(problem.with_param("points", points));
-            }
-        }
-        problems.truncate(ERRORS_MAX);
-        finish(problems)?;
-        let about =
-            &Note { order_id: None, reason: None, note: Some(note), request_key: Some(import_key) };
-        let wanted: Vec<(Uuid, i64)> = wanted.into_iter().collect();
-        let mut outcome = BalancesOutcome::default();
-        for chunk in wanted.chunks(CHUNK) {
-            let attempt = || self.import_balances_chunk(tenant, principal, chunk, about, input);
-            let done = tenant.db().write_with_retry(attempt).await?;
-            outcome.added += done.added;
-            outcome.known += done.known;
-            outcome.points += done.points;
-        }
-        Ok(outcome)
-    }
-
-    /// Khách `id` nếu người gọi điều chỉnh được điểm của họ.
-    async fn adjustable(
-        &self,
-        tenant: &TenantContext,
-        principal: &Principal,
-        id: Uuid,
-    ) -> Result<Option<Uuid>, Error> {
-        let read = tenant.db().read_latest();
-        let seen = scope::within(principal, &LOYALTY_ADJUST, Customer::ORG_ID)?;
-        let find = read.find::<Customer>().filter(Customer::ID.eq(id)).filter(seen);
-        Ok(find.exists().await?.then_some(id))
-    }
-
-    async fn import_balances_chunk(
-        &self,
-        tenant: &TenantContext,
-        principal: &Principal,
-        chunk: &[(Uuid, i64)],
-        about: &Note,
-        input: &BalancesInput,
-    ) -> Result<BalancesOutcome, Error> {
-        let transaction = tenant.db().begin_write().await?;
-        let mut outcome = BalancesOutcome::default();
-        let actor = Actor::from(principal);
-        // Theo ID (danh sách đã xếp): hai file có chung người thì chờ nhau chứ không kẹt.
-        for (id, points) in chunk {
-            let right = &LOYALTY_ADJUST;
-            let customer = lock_for_write(&transaction, principal, right, *id, None).await?;
-            let key = about.request_key.as_deref().unwrap_or_default();
-            if entry_of_key(&transaction, *id, key).await?.is_some() {
-                outcome.known += 1;
-                continue;
-            }
-            if input.enrol {
-                // Cho tham gia là việc của quyền sửa khách.
-                let write = &CUSTOMERS_WRITE;
-                let hidden = || not_a_member(*id);
-                scope::write(principal, &transaction, write, customer.org_id, hidden).await?;
-                self.join(&transaction, tenant, &actor, &customer, source::IMPORT, None).await?;
-            }
-            let kind = kind::IMPORT;
-            self.move_points(&transaction, tenant, &actor, &customer, kind, *points, about).await?;
-            outcome.added += 1;
-            outcome.points += points;
-        }
-        if input.dry_run {
-            transaction.rollback().await?;
-        } else {
-            transaction.commit().await?;
-        }
-        Ok(outcome)
-    }
-}
-
-fn unreadable(problem: Problem) -> Error {
-    let problem = match problem {
-        Problem::OpenQuote(line) => {
-            FieldError::new(format!("lines.{line}"), "quote", "opens a quote that is never closed")
-        }
-        Problem::Columns => FieldError::new(
-            "lines.1",
-            "columns",
-            "must name the columns `customer` and `points`, each once",
-        ),
-        Problem::TooManyCells(line) => FieldError::new(
-            format!("lines.{line}"),
-            "columns",
-            "has more cells than the first line has columns",
-        ),
-        Problem::TooManyRows => {
-            FieldError::new("csv", "too_long", "must hold at most {max} customers")
-                .with_param("max", ROWS_MAX)
-        }
-    };
-    Error::validation(vec![problem])
 }

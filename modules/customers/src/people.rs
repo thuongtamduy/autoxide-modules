@@ -10,11 +10,13 @@
 //! được: người xử lý yêu cầu tự tìm.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use autoxide_kernel::db::{Cond, Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Actor, Delivered, EventHandler, Outbox};
 use autoxide_kernel::privacy::{PersonalData, Subject, SubjectData, deleted_user};
+use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use serde_json::{Value, json};
@@ -30,6 +32,8 @@ use crate::text::Profile;
 pub(crate) struct People {
     /// `None`: module đang tắt, không ai giao event của nó.
     pub outbox: Option<Outbox>,
+    /// Khoá mở số giấy tờ của hội viên khi xuất; `None`: chương trình rút gọn không có khoá nào.
+    pub secrets: Option<Arc<SecretKey>>,
 }
 
 #[autoxide_kernel::async_trait]
@@ -38,7 +42,7 @@ impl PersonalData for People {
         let read = tenant.db().read_latest();
         let own = read.find::<Customer>().filter(Customer::USER_ID.eq(Some(user_id)));
         let profile = match own.one().await? {
-            Some(customer) => whole(tenant, &customer, false).await?,
+            Some(customer) => self.whole(tenant, &customer, false).await?,
             None => Value::Null,
         };
         let wrote = read.find::<Note>().filter(Note::AUTHOR_ID.eq(Some(user_id))).count().await?;
@@ -81,7 +85,7 @@ impl SubjectData for People {
         let (mut profiles, mut named_in) = (Vec::new(), Vec::new());
         for customer in &found {
             if whole_person(customer, subject) {
-                profiles.push(whole(tenant, customer, true).await?);
+                profiles.push(self.whole(tenant, customer, true).await?);
             } else {
                 named_in.push(json!({"customer_id": customer.id, "matched": field(subject)}));
             }
@@ -252,53 +256,58 @@ where
     })
 }
 
-/// Mọi thứ giữ về một khách. `for_staff`: câu trả lời tới tay nhân viên xử lý yêu cầu trước, nên kèm phần nội bộ (trạng thái, nhóm,
-/// nhãn, chữ của ghi chú) để họ xét. Bản xuất theo tài khoản thì chính người mua tải ngay, nên chỉ nêu tên các phần đó (`left_out`), LÚC NÀO CŨNG đủ
-/// cả bốn: nêu theo việc có hay không thì đã là nói cho họ biết mình có bị ghi chú, bị chặn hay không.
-async fn whole(
-    tenant: &TenantContext,
-    customer: &Customer,
-    for_staff: bool,
-) -> Result<Value, Error> {
-    let read = tenant.db().read_latest();
-    let own = Address::CUSTOMER_ID.eq(customer.id);
-    let addresses = read.find::<Address>().filter(own).order_asc(Address::ID).all().await?;
-    let mut data = json!({
-        "id": customer.id,
-        "name": customer.name,
-        "email": customer.email,
-        "phone": customer.phone,
-        "birth_date": customer.birth_date.map(|date| date.format("%Y-%m-%d")),
-        "gender": customer.gender,
-        "locale": customer.locale,
-        "source": customer.source,
-        "source_note": customer.source_note,
-        "created_at": customer.created_at,
-        "updated_at": customer.updated_at,
-        "addresses": addresses.iter().map(address).collect::<Vec<_>>(),
-    });
-    data["loyalty"] = loyalty::whole(tenant, customer.id, for_staff).await?;
-    if !for_staff {
-        data["updated_at"] = json!(customer.profile_updated_at);
-        data["left_out"] = json!(["status", "group", "labels", "notes", "loyalty_notes"]);
-        return Ok(data);
+impl People {
+    /// Mọi thứ giữ về một khách. `for_staff`: câu trả lời tới tay nhân viên xử lý yêu cầu trước, nên kèm phần nội bộ (trạng thái, nhóm,
+    /// nhãn, chữ của ghi chú) để họ xét. Bản xuất theo tài khoản thì chính người mua tải ngay, nên chỉ nêu tên các phần đó (`left_out`), LÚC NÀO CŨNG đủ
+    /// cả bốn: nêu theo việc có hay không thì đã là nói cho họ biết mình có bị ghi chú, bị chặn hay không.
+    async fn whole(
+        &self,
+        tenant: &TenantContext,
+        customer: &Customer,
+        for_staff: bool,
+    ) -> Result<Value, Error> {
+        let read = tenant.db().read_latest();
+        let own = Address::CUSTOMER_ID.eq(customer.id);
+        let addresses = read.find::<Address>().filter(own).order_asc(Address::ID).all().await?;
+        let mut data = json!({
+            "id": customer.id,
+            "name": customer.name,
+            "email": customer.email,
+            "phone": customer.phone,
+            "birth_date": customer.birth_date.map(|date| date.format("%Y-%m-%d")),
+            "gender": customer.gender,
+            "locale": customer.locale,
+            "source": customer.source,
+            "source_note": customer.source_note,
+            "created_at": customer.created_at,
+            "updated_at": customer.updated_at,
+            "addresses": addresses.iter().map(address).collect::<Vec<_>>(),
+        });
+        data["loyalty"] =
+            loyalty::whole(tenant, customer.id, for_staff, self.secrets.as_deref()).await?;
+        if !for_staff {
+            data["updated_at"] = json!(customer.profile_updated_at);
+            data["left_out"] = json!(["status", "group", "labels", "notes", "loyalty_notes"]);
+            return Ok(data);
+        }
+        let group = match customer.group_id {
+            Some(id) => read.find::<Group>().filter(Group::ID.eq(id)).one().await?,
+            None => None,
+        };
+        let links =
+            read.sub(CustomerLabel::LABEL_ID).filter(CustomerLabel::CUSTOMER_ID.eq(customer.id));
+        let labels = read.find::<Label>().filter(Label::ID.in_sub(links)).order_asc(Label::ID);
+        let labels: Vec<String> = labels.all().await?.into_iter().map(|label| label.name).collect();
+        let notes =
+            read.find::<Note>().filter(Note::CUSTOMER_ID.eq(customer.id)).order_asc(Note::ID);
+        let notes = notes.all().await?;
+        let written = |note: &Note| json!({"body": note.body, "created_at": note.created_at});
+        data["status"] = json!(customer.status);
+        data["group"] = json!(group.map(|group| group.name));
+        data["labels"] = json!(labels);
+        data["notes"] = notes.iter().map(written).collect();
+        Ok(data)
     }
-    let group = match customer.group_id {
-        Some(id) => read.find::<Group>().filter(Group::ID.eq(id)).one().await?,
-        None => None,
-    };
-    let links =
-        read.sub(CustomerLabel::LABEL_ID).filter(CustomerLabel::CUSTOMER_ID.eq(customer.id));
-    let labels = read.find::<Label>().filter(Label::ID.in_sub(links)).order_asc(Label::ID);
-    let labels: Vec<String> = labels.all().await?.into_iter().map(|label| label.name).collect();
-    let notes = read.find::<Note>().filter(Note::CUSTOMER_ID.eq(customer.id)).order_asc(Note::ID);
-    let notes = notes.all().await?;
-    let written = |note: &Note| json!({"body": note.body, "created_at": note.created_at});
-    data["status"] = json!(customer.status);
-    data["group"] = json!(group.map(|group| group.name));
-    data["labels"] = json!(labels);
-    data["notes"] = notes.iter().map(written).collect();
-    Ok(data)
 }
 
 fn address(row: &Address) -> Value {

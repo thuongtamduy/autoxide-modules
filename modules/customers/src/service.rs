@@ -16,6 +16,7 @@ use autoxide_kernel::job::JobQueue;
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::privacy::SensitiveReads;
 use autoxide_kernel::search::TextSearch;
+use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use autoxide_kernel::version;
@@ -26,6 +27,7 @@ use crate::contacts::{self, SelfTyped};
 use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, source, status};
 use crate::events::{self, CustomerCreated, CustomerDeleted, CustomerUpdated};
 use crate::loyalty::entity::{Bucket, Entry, Fact, Member, PointsOrder, TierChange};
+use crate::loyalty::stake::nothing_to_lose;
 use crate::permissions::{CUSTOMERS_DELETE, CUSTOMERS_READ, CUSTOMERS_WRITE};
 use crate::scope;
 use crate::settings::Settings;
@@ -54,6 +56,8 @@ pub(crate) struct CustomerView {
 
 pub(crate) struct CustomerService {
     pub(crate) outbox: Outbox,
+    /// Khoá mã hoá số giấy tờ của hội viên.
+    pub(crate) secrets: Arc<SecretKey>,
     pub(crate) reads: SensitiveReads,
     pub(crate) settings: Settings,
     pub(crate) units: Arc<dyn AdministrativeUnits>,
@@ -329,18 +333,22 @@ impl CustomerService {
         self.record(transaction, tenant, actor, customer.id, &event).await
     }
 
-    /// Xoá hẳn một khách cùng mọi thứ module giữ về họ.
+    /// Xoá hẳn một khách cùng mọi thứ module giữ về họ. `lose_loyalty`: người xoá chấp nhận mất cả điểm, hạng.
     pub(crate) async fn delete(
         &self,
         tenant: &TenantContext,
         principal: &Principal,
         id: Uuid,
         expected: Option<Timestamp>,
+        lose_loyalty: bool,
     ) -> Result<(), Error> {
         let attempt = || async {
             let transaction = tenant.db().begin_write().await?;
             let customer =
                 lock_for_write(&transaction, principal, &CUSTOMERS_DELETE, id, expected).await?;
+            if !lose_loyalty {
+                nothing_to_lose(&transaction, id).await?;
+            }
             delete_rows(&transaction, &[customer.id]).await?;
             let event = CustomerDeleted {
                 org_id: customer.org_id,

@@ -2,17 +2,20 @@
 
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
+use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::TenantContext;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::entity::{Bucket, Entry, Member, PointsOrder, TierChange, Version, never};
+use super::joining;
 
 /// Mọi thứ của khách `customer`. `for_staff`: kèm ghi chú nội bộ, để người xử lý yêu cầu xét.
 pub(crate) async fn whole(
     tenant: &TenantContext,
     customer: Uuid,
     for_staff: bool,
+    secrets: Option<&SecretKey>,
 ) -> Result<Value, Error> {
     let read = tenant.db().read_latest();
     let find = read.find::<Member>().filter(Member::CUSTOMER_ID.eq(customer));
@@ -65,7 +68,9 @@ pub(crate) async fn whole(
         "joined_at": member.joined_at,
         "joined_via": member.joined_via,
         "left_at": member.left_at,
-        "identity_number": member.identity_number,
+        "identity_number": joining::opened_with(secrets, tenant.id(), &member).await?,
+        // Từ ngày này thì đủ tuổi mua rượu, bia; người chưa đủ 18 tuổi thì đó là sinh nhật 18 của họ.
+        "adult_on": member.adult_on,
         "points": member.points,
         "held": buckets.iter().map(held).collect::<Vec<_>>(),
         "owed_below_a_point": rests.iter().map(rest).collect::<Vec<_>>(),

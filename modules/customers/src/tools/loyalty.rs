@@ -19,7 +19,9 @@ use crate::http::loyalty::{LoyaltyReportResponse, LoyaltyVersionRequest, Loyalty
 use crate::http::members::{
     LoyaltyMemberResponse, LoyaltyMembershipResponse, PointsEntryResponse, TierChangeResponse,
 };
-use crate::loyalty::members::{Adjustment, TierChoice};
+use crate::loyalty::joining::Joining;
+use crate::loyalty::members::Adjustment;
+use crate::loyalty::tiers::TierChoice;
 use crate::permissions::{CUSTOMERS_READ, CUSTOMERS_WRITE, LOYALTY_ADJUST, LOYALTY_MANAGE};
 use crate::service::CustomerService;
 
@@ -76,7 +78,10 @@ struct EnrolInput {
     id: Uuid,
     /// `true`: the customer read the terms and agreed.
     agreed: bool,
-    /// Number of an identity paper; only when the shop collects it.
+    /// Birth date, `YYYY-MM-DD`: required to join unless their profile has it. Used once to work out their age, and not kept.
+    #[schema(extensions(("x-data-class" = json!("personal"))))]
+    birth_date: Option<Date>,
+    /// Number of an identity paper: required to join when the shop collects it.
     #[schema(extensions(("x-data-class" = json!("sensitive"))))]
     identity_number: Option<String>,
 }
@@ -103,7 +108,7 @@ struct AdjustInput {
 struct SetTierInput {
     /// Id of the customer.
     id: Uuid,
-    /// Omitted: take back what staff gave, and look at the rules again.
+    /// Omitted: take back the tier staff gave. The customer keeps the tier their purchases reached, until its own day.
     tier_id: Option<Uuid>,
     /// Kept until the end of this day; required with a tier.
     until: Option<Date>,
@@ -256,9 +261,9 @@ pub(super) fn members(service: &Arc<CustomerService>) -> Vec<Tool> {
             move |tenant: TenantContext, principal: Principal, input: EnrolInput| {
                 let service = enrol.clone();
                 async move {
-                    let EnrolInput { id, agreed, identity_number } = input;
-                    let found =
-                        service.enrol(&tenant, &principal, id, agreed, identity_number).await?;
+                    let EnrolInput { id, agreed, birth_date, identity_number } = input;
+                    let joining = Joining { agreed, birth_date, identity_number };
+                    let found = service.enrol(&tenant, &principal, id, joining).await?;
                     Ok::<_, Error>(LoyaltyMembershipResponse::from(found))
                 }
             },

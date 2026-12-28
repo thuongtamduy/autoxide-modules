@@ -52,7 +52,7 @@ fn program(plan: &mut Plan) {
             .column(schema::uuid("tenant_id"))
             .column(schema::uuid("program_id"))
             .column(schema::date("starts_on"))
-            .column(schema::date_null("ends_on"))
+            .column(schema::date("ends_on"))
             .column(schema::string_len("name", 200))
             .column(schema::string_len_null("name_en", 200))
             .column(schema::text("terms"))
@@ -114,12 +114,17 @@ fn members(plan: &mut Plan) {
             .column(schema::uuid("era"))
             .column(schema::string_len("joined_via", 16))
             .column(schema::timestamp_with_time_zone_null("left_at"))
-            .column(schema::string_len_null("identity_number", 32))
+            .column(schema::text_null("identity_number"))
+            .column(schema::string_len_null("identity_end", 4))
+            .column(schema::date_null("adult_on"))
             .column(schema::big_integer("points"))
             .column(schema::uuid_null("tier_id"))
             .column(schema::timestamp_with_time_zone_null("tier_since"))
             .column(schema::date_null("tier_until"))
-            .column(schema::boolean("tier_fixed"))
+            .column(schema::uuid_null("earned_tier"))
+            .column(schema::date_null("earned_until"))
+            .column(schema::uuid_null("given_tier"))
+            .column(schema::date_null("given_until"))
             .column(schema::uuid_null("reviewed_version"))
             .column(schema::timestamp_with_time_zone("updated_at"))
             .primary_key(["tenant_id", "customer_id"]),
@@ -252,6 +257,12 @@ fn orders(plan: &mut Plan) {
         Index::new("customers_points_order_customer_idx")
             .on("customers_points_order", ["tenant_id", "customer_id", "counted_on"]),
     );
+    // Báo cáo mười hai tháng gần nhất.
+    plan.create_index(
+        Index::new("customers_points_order_counted_idx")
+            .on("customers_points_order", ["tenant_id", "currency", "counted_on"])
+            .filter("counted_on IS NOT NULL"),
+    );
     // Lượt đối soát với `orders`.
     plan.create_index(
         Index::new("customers_points_order_status_idx")
@@ -284,6 +295,12 @@ fn orders(plan: &mut Plan) {
     plan.create_index(
         Index::new("customers_points_fact_customer_idx")
             .on("customers_points_fact", ["tenant_id", "customer_id", "id"]),
+    );
+    // Xoá theo dòng cha: một đơn trả hàng gỡ các dòng con của nó.
+    plan.create_index(
+        Index::new("customers_points_fact_parent_idx")
+            .on("customers_points_fact", ["tenant_id", "parent"])
+            .filter("parent IS NOT NULL"),
     );
     // Điểm vừa quay về mấy hôm nay, để báo hạn của chúng.
     plan.create_index(

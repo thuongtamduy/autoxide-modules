@@ -72,8 +72,9 @@ pub(crate) struct LoyaltyTierRequest {
 pub(crate) struct LoyaltyVersionRequest {
     /// First day they hold, in Vietnam: after today. The very first rules may start today.
     pub(crate) starts_on: Date,
-    /// Last day orders earn points; omitted: no end is announced. Points stay usable after it.
-    pub(crate) ends_on: Option<Date>,
+    /// Last day orders earn points and people can join; trade law asks to announce it. Points stay usable after it. To go on, write
+    /// the next rules before this day.
+    pub(crate) ends_on: Date,
     /// Name of the programme, 1 to 200 characters.
     #[schema(example = "Ada Club")]
     pub(crate) name: String,
@@ -200,7 +201,7 @@ impl From<&Tier> for LoyaltyTierResponse {
 pub(crate) struct LoyaltyVersionResponse {
     id: Uuid,
     starts_on: Date,
-    ends_on: Option<Date>,
+    ends_on: Date,
     /// They hold or held already, so they cannot be changed any more.
     started: bool,
     name: String,
@@ -275,7 +276,7 @@ fn tagged(rules: Rules) -> Tagged<LoyaltyVersionResponse> {
 pub(crate) struct PublicLoyaltyResponse {
     /// First day of these rules.
     starts_on: Date,
-    ends_on: Option<Date>,
+    ends_on: Date,
     name: String,
     name_en: Option<String>,
     terms: String,
@@ -295,6 +296,10 @@ pub(crate) struct PublicLoyaltyResponse {
     tier_months: i32,
     tier_keep_months: i32,
     tiers: Vec<PublicLoyaltyTierResponse>,
+    /// Who joins must be this old. Ask for the birth date first (`birth_date`); it is not kept.
+    min_age: i32,
+    /// Who joins must give the number of an identity paper (`identity_number`).
+    identity_number_required: bool,
 }
 
 /// A tier as buyers may read it.
@@ -309,8 +314,8 @@ pub(crate) struct PublicLoyaltyTierResponse {
     benefits_en: Option<String>,
 }
 
-impl From<Rules> for PublicLoyaltyResponse {
-    fn from(rules: Rules) -> Self {
+impl PublicLoyaltyResponse {
+    fn new(rules: Rules, (identity_number_required, min_age): (bool, i32)) -> Self {
         let Rules { version: row, tiers } = rules;
         PublicLoyaltyResponse {
             starts_on: row.starts_on,
@@ -345,6 +350,8 @@ impl From<Rules> for PublicLoyaltyResponse {
                     benefits_en: tier.benefits_en,
                 })
                 .collect(),
+            min_age,
+            identity_number_required,
         }
     }
 }
@@ -420,7 +427,9 @@ async fn get_public_loyalty(
     tenant: TenantContext,
 ) -> Result<PublicCache<Data<PublicLoyaltyResponse>>, Error> {
     let rules = service.public_rules(&tenant).await?;
-    Ok(PublicCache::new(Data { data: rules.into() }, FRESH_SECONDS))
+    let needs = service.joining_needs(&tenant).await?;
+    let data = PublicLoyaltyResponse::new(rules, needs);
+    Ok(PublicCache::new(Data { data }, FRESH_SECONDS))
 }
 
 /// List the rules of the loyalty programme.

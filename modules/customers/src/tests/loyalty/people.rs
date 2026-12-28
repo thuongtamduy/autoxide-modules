@@ -11,7 +11,7 @@ async fn user_deleted(club: &Club, user: u128) {
     let payload = json!({"before": {"id": Uuid::from_u128(user)}, "after": null});
     let event = Delivered::new(club.default_tenant(), "auth", USER_DELETED, payload);
     for _ in 0..2 {
-        People { outbox: None }.handle(&event).await.unwrap();
+        People { outbox: None, secrets: None }.handle(&event).await.unwrap();
     }
 }
 

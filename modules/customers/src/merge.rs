@@ -69,6 +69,8 @@ impl CustomerService {
         for id in [target, input.source] {
             self.open(tenant, principal, id).await?;
         }
+        // Số giấy tờ tuỳ thân của hội viên phải mã hoá lại. Đọc khoá trước transaction: lần đầu nó có thể ghi database bằng kết nối riêng.
+        let sealer = &self.secrets.sealer().await?;
         let attempt = || async {
             let transaction = tenant.db().begin_write().await?;
             // Theo ID: hai người gộp A vào B và B vào A cùng lúc thì chờ nhau chứ không kẹt.
@@ -86,7 +88,7 @@ impl CustomerService {
             let kept = rows.pop().ok_or_else(|| not_found(target))?;
             // Trước khi hồ sơ nguồn bị xoá: điểm, hạng, đơn của nó theo sang.
             let actor = Actor::from(principal);
-            self.merge_members(&transaction, tenant, &actor, source.id, &kept).await?;
+            self.merge_members(&transaction, tenant, &actor, source.id, &kept, sealer).await?;
             let merged = join(&transaction, tenant, principal, &source, &kept, input).await?;
             let event = CustomerMerged {
                 org_id: merged.org_id,
@@ -115,7 +117,9 @@ async fn join(
         (Some(_), Some(_)) => {
             return Err(Error::conflict(
                 "customers.both_have_accounts",
-                "Both customers sign in with an account of their own, so they cannot be merged.",
+                "Both customers sign in with an account of their own, so they cannot be merged. When one of the accounts is not used \
+                 here any more (the person made a new one, or it stayed with another tenant after a split), detach it from its \
+                 customer first.",
             ));
         }
         (None, None) => {}

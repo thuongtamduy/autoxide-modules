@@ -3,12 +3,14 @@
 //!
 //! [`Club::audit`] soát lại từng điểm; gọi nó ở cuối mọi kịch bản.
 
+mod accounts;
 mod files;
 mod joining;
 mod merging;
 mod moving;
 mod notices;
 mod orders;
+mod papers;
 mod people;
 mod program;
 mod races;
@@ -18,6 +20,7 @@ mod review2;
 mod review3;
 mod review4;
 mod rights;
+mod rounds;
 mod tiers;
 
 use std::collections::BTreeMap;
@@ -108,10 +111,16 @@ impl std::ops::Deref for Club {
     }
 }
 
+/// Thân lệnh tham gia của một người lớn, đủ mọi thứ phải khai.
+pub(super) fn joins() -> Value {
+    json!({"agreed": true, "birth_date": "1990-01-01", "identity_number": "001090000123"})
+}
+
 /// Thân lệnh lập quy tắc, với các trường của `change`; `null` thì bỏ trường.
 pub(super) fn rules(change: Value) -> Value {
     let mut body = json!({
         "starts_on": "2026-08-20",
+        "ends_on": "2999-12-31",
         "name": "Hội bạn Ada",
         "terms": "Mua hàng thì có điểm.",
         "seller_name": "Cửa hàng Ví Dụ",
@@ -190,7 +199,7 @@ impl Club {
     }
 
     pub(super) async fn enrol(&self, id: Uuid) -> Value {
-        let body = Some(json!({"agreed": true}));
+        let body = Some(joins());
         ok(self, "POST", &format!("/{id}/membership"), self.who, body).await
     }
 

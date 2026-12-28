@@ -25,7 +25,7 @@ pub(crate) struct Version {
     /// Ngày Việt Nam.
     pub starts_on: Date,
     /// Ngày cuối còn tích điểm; `None`: chưa hẹn ngày hết. Điểm đã có vẫn dùng được sau đó.
-    pub ends_on: Option<Date>,
+    pub ends_on: Date,
     pub name: String,
     pub name_en: Option<String>,
     pub terms: String,
@@ -98,19 +98,34 @@ pub(crate) struct Member {
     pub joined_via: String,
     /// Đã rời: điểm mất, không tích thêm. Dòng ở lại để người còn nợ điểm không xoá nợ bằng cách vào lại.
     pub left_at: Option<Timestamp>,
-    /// Số giấy tờ tuỳ thân, chỉ khi cửa hàng bật `customers.collect_identity_number`.
+    /// Số giấy tờ tuỳ thân, ĐÃ MÃ HOÁ (`joining.rs`), khi cửa hàng thu (`customers.collect_identity_number`).
     pub identity_number: Option<String>,
+    /// Bốn ký tự cuối của số đó, để hiện mà không phải giải mã.
+    pub identity_end: Option<String>,
+    /// Từ ngày này thì đủ tuổi mua rượu, bia; `None`: chưa hỏi tuổi. Người đã đủ tuổi lúc hỏi thì là ngày hỏi, không phải ngày sinh nhật.
+    pub adult_on: Option<Date>,
     /// Tổng mọi ngăn điểm; âm: đã tiêu điểm của đơn sau đó trả lại.
     pub points: i64,
     pub tier_id: Option<Uuid>,
     pub tier_since: Option<Timestamp>,
     /// Hết ngày này thì xét lại.
     pub tier_until: Option<Date>,
-    /// Nhân viên đặt hạng tới `tier_until`.
-    pub tier_fixed: bool,
+    /// Hạng tự đạt, và ngày cuối được giữ. `tier_id` là cái cao hơn giữa hạng này và hạng đặt tay.
+    pub earned_tier: Option<Uuid>,
+    pub earned_until: Option<Date>,
+    /// Hạng nhân viên đặt, tới hết ngày `given_until`.
+    pub given_tier: Option<Uuid>,
+    pub given_until: Option<Date>,
     /// Phiên bản quy tắc đã dùng để xét hạng lần gần nhất.
     pub reviewed_version: Option<Uuid>,
     pub updated_at: Timestamp,
+}
+
+impl Member {
+    /// Vào ngày `day` thì biết chắc người này đủ tuổi mua rượu, bia.
+    pub(crate) fn is_adult(&self, day: Date) -> bool {
+        self.adult_on.is_some_and(|from| from <= day)
+    }
 }
 
 /// Ngăn điểm: điểm cùng giá trị, cùng ngày hết hạn của một khách. Âm là nợ.

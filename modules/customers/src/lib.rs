@@ -4,6 +4,7 @@
 //! A module crate shows two things to the outside: `pub mod api` (what other modules may use) and `pub fn module()`
 //! (for the server). Everything else stays private.
 
+mod accounts;
 mod addresses;
 pub mod api;
 mod contacts;
@@ -47,6 +48,7 @@ use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{
     DataCategory, Keep, PersonalData, RetentionPolicy, SensitiveReads, SubjectData, USER_DELETED,
 };
+use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::TenantSettings;
 use autoxide_kernel::unstable::content::ContentSource;
 
@@ -102,6 +104,7 @@ impl Module for CustomersModule {
         let reads = (*context.require::<SensitiveReads>()?).clone();
         let service = Arc::new(CustomerService {
             outbox: context.kernel()?,
+            secrets: context.require::<SecretKey>()?,
             reads: reads.clone(),
             settings: settings::Settings(context.require::<dyn TenantSettings>().ok()),
             units: context.require::<dyn AdministrativeUnits>()?,
@@ -118,7 +121,10 @@ impl Module for CustomersModule {
         loyalty::files::start(context)?;
         context.contribute::<dyn ContentSource>(Arc::new(moderation::Declared))?;
         context.provide::<dyn api::Loyalty>(Arc::new(loyalty::orders::Points(service)))?;
-        let people = Arc::new(People { outbox: Some(context.kernel()?) });
+        let people = Arc::new(People {
+            outbox: Some(context.kernel()?),
+            secrets: Some(context.require::<SecretKey>()?),
+        });
         context.contribute::<dyn PersonalData>(people.clone())?;
         context.contribute::<dyn SubjectData>(people.clone())?;
         context.subscribe(Subscription::new(USER_DELETED, people))?;
@@ -127,7 +133,7 @@ impl Module for CustomersModule {
 
     // Chế độ ngủ: module bị tắt (AUTOXIDE_MODULES) thì vẫn phải xuất / xoá dữ liệu cá nhân nó đang giữ.
     fn dormant(&self, context: &mut DormantContext<'_>) -> Result<(), Error> {
-        let people = Arc::new(People { outbox: None });
+        let people = Arc::new(People { outbox: None, secrets: context.api::<SecretKey>() });
         context.personal_data(people.clone())?;
         context.subject_data(people.clone())?;
         context.on_user_deleted(people)
@@ -158,7 +164,7 @@ fn retention() -> [RetentionPolicy; 4] {
         ),
         RetentionPolicy::new(
             "customers.identity_number",
-            "The number of the identity paper of members of the loyalty programme, only when the shop turned it on. Kept until they leave the programme.",
+            "The number of the identity paper of members of the loyalty programme, encrypted, unless the shop turned it off. Kept until they leave the programme.",
             DataCategory::Sensitive,
             Keep::UntilDeleted,
         ),

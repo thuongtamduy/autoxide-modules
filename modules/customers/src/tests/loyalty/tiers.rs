@@ -70,6 +70,7 @@ async fn nhan_vien_dat_hang() {
             (json!({"tier_id": gold, "note": "x"}), "until:date"),
             (json!({"tier_id": gold, "until": "2026-08-19", "note": "x"}), "until:date"),
             (json!({"tier_id": gold, "until": "2026-09-30", "note": " "}), "note:length"),
+            (json!({"until": "2026-09-30", "note": "x"}), "tier_id:required"),
             (
                 json!({"tier_id": Uuid::from_u128(7), "until": "2026-09-30", "note": "x"}),
                 "tier_id:not_found",
@@ -94,6 +95,95 @@ async fn nhan_vien_dat_hang() {
         ] {
             assert_eq!(ok(&club, "PUT", &uri, "boss", Some(body)).await["tier"]["name"], "Vàng");
         }
+        club.audit().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// (hạng, giữ tới, số dòng lịch sử, các tin đã gửi).
+async fn all_of(club: &Club, id: Uuid) -> (Value, Value, usize, Vec<String>) {
+    settle(club).await;
+    let (name, until) = tier(club, id).await;
+    let sent = club.api::<FakeNotifier>().unwrap().sent();
+    let sent = sent.into_iter().map(|one| one.kind.clone());
+    let sent = sent.filter(|kind| kind.starts_with("customers.tier_")).collect();
+    (name, until, history(club, id).await.len(), sent)
+}
+
+/// Hạng tự đạt còn trong hạn giữ thì không lệnh đặt tay nào làm mất, dù chi tiêu trong kỳ không còn đủ. Mỗi lệnh một dòng lịch sử, một tin; gửi lại thì không thêm gì.
+#[tokio::test]
+async fn hang_dat_tay_khong_xoa_hang_tu_dat() {
+    TestDatabase::run(async |test| {
+        let club = club(test).await;
+        let lan = ok(&club, "PATCH", "/me", "lan", Some(json!({"name": "Lan"}))).await;
+        let lan = uuid(&text(&lan["id"]));
+        club.enrol(lan).await;
+        let order = club.buys(lan, 1_000_000).await;
+        club.returns(order, 0).await;
+        let all = ok(&club, "GET", "/public/loyalty", "", None).await;
+        let (silver, gold) = (&all["tiers"][0]["tier_id"], &all["tiers"][1]["tier_id"]);
+        let uri = format!("/{lan}/tier");
+        let set = async |body: Value| {
+            for _ in 0..2 {
+                ok(&club, "PUT", &uri, "boss", Some(body.clone())).await;
+            }
+            all_of(&club, lan).await
+        };
+        let told = |kinds: &[&str]| -> Vec<String> {
+            kinds.iter().map(|kind| format!("customers.tier_{kind}")).collect()
+        };
+        let own = (json!("Bạc"), json!("2027-08-31"));
+        let gift = json!({"tier_id": gold, "until": "2026-09-30", "note": "Quà"});
+        let after = (json!("Vàng"), json!("2026-09-30"), 2, told(&["up", "given"]));
+        assert_eq!(set(gift.clone()).await, after);
+        let undo = json!({"tier_id": null, "note": "Đặt nhầm"});
+        let after = (own.0.clone(), own.1.clone(), 3, told(&["up", "given", "down"]));
+        assert_eq!(set(undo.clone()).await, after);
+        // Bỏ một hạng không có: không có gì để ghi, để báo.
+        assert_eq!(set(undo).await, after);
+        // Đặt đúng hạng đang đạt tới ngày gần hơn: hạn giữ không ngắn đi. Tới ngày xa hơn thì dài ra.
+        let near = json!({"tier_id": silver, "until": "2026-09-30", "note": "x"});
+        assert_eq!(set(near).await, (own.0.clone(), own.1.clone(), 4, after.3.clone()));
+        let far = json!({"tier_id": silver, "until": "2028-01-31", "note": "x"});
+        assert_eq!(set(far).await, (own.0.clone(), json!("2028-01-31"), 5, after.3));
+        // Hạng đặt tay hết hạn: về hạng tự đạt.
+        set(gift).await;
+        club.morning_of("2026-10-01").await;
+        assert_eq!(tier(&club, lan).await, own);
+        assert_eq!(history(&club, lan).await.last().unwrap().2, "not_kept");
+        // Hạng tự đạt vẫn hết hạn đúng ngày của nó, dù hạng đặt tay che nó tới sau đó.
+        let long = json!({"tier_id": gold, "until": "2027-10-31", "note": "x"});
+        set(long).await;
+        club.morning_of("2027-09-01").await;
+        assert_eq!(tier(&club, lan).await, (json!("Vàng"), json!("2027-10-31")));
+        club.morning_of("2027-11-01").await;
+        assert_eq!(tier(&club, lan).await.0, Value::Null);
+        club.audit().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Gộp hồ sơ: hạng đặt tay và hạng tự đạt của hai bên đều còn, mỗi thứ theo hạn của nó.
+#[tokio::test]
+async fn gop_giu_ca_hang_dat_tay_lan_hang_tu_dat() {
+    TestDatabase::run(async |test| {
+        let club = club(test).await;
+        let (kept, gone) = (club.member("Ada").await, club.member("Ada").await);
+        let order = club.buys(gone, 1_000_000).await;
+        club.returns(order, 0).await;
+        let all = ok(&club, "GET", "/public/loyalty", "", None).await;
+        let gold = &all["tiers"][1]["tier_id"];
+        let give = json!({"tier_id": gold, "until": "2026-09-30", "note": "x"});
+        ok(&club, "PUT", &format!("/{kept}/tier"), "boss", Some(give)).await;
+        let body = json!({"source_id": gone, "source_version": "*"});
+        let uri = format!("{API}/{kept}/merge");
+        let done = club.post(&uri).token("boss").header("if-match", "*").json(body);
+        assert_eq!(done.send().await.unwrap().status_code(), StatusCode::OK);
+        assert_eq!(tier(&club, kept).await, (json!("Vàng"), json!("2026-09-30")));
+        club.morning_of("2026-10-01").await;
+        assert_eq!(tier(&club, kept).await, (json!("Bạc"), json!("2027-08-31")));
         club.audit().await;
     })
     .await

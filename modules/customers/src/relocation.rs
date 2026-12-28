@@ -4,7 +4,7 @@
 use autoxide_kernel::tenancy::{OnSplit, Relocation};
 
 use crate::duplicates;
-use crate::loyalty::daily;
+use crate::loyalty::{daily, joining};
 
 /// Thêm bảng hay loại job mới thì thêm vào đây: bảng chưa khai chặn mọi lượt tách / gộp. Bảng phụ của kernel (`customers_events`, `_jobs`) core tự biết.
 pub(crate) fn relocation() -> Relocation {
@@ -27,6 +27,7 @@ pub(crate) fn relocation() -> Relocation {
         .follow("customers_loyalty_tier", "version_id", "customers_loyalty_version")
         // Điểm đi theo KHÁCH, không theo đơn: đơn có thể ở lại hay sang khách thuê khác (`loyalty/orders.rs`).
         .follow("customers_member", "customer_id", "customers_customer")
+        .sealed("customers_member", "identity_number", joining::PURPOSE, "customer_id")
         .follow("customers_points_bucket", "customer_id", "customers_customer")
         .follow("customers_points_entry", "customer_id", "customers_customer")
         .follow("customers_points_order", "customer_id", "customers_customer")
@@ -35,5 +36,11 @@ pub(crate) fn relocation() -> Relocation {
         // Dấu của một lần đặt đang dở, sống vài phút.
         .ephemeral(&["customers_points_mark"])
         // Lượt kiểm của cả khách thuê; bên nhận có lượt của mình.
-        .stay_jobs(&[duplicates::KIND, daily::RECONCILE, daily::START_DAY, daily::CATCH_UP])
+        .stay_jobs(&[
+            duplicates::KIND,
+            daily::RECONCILE,
+            daily::START_DAY,
+            daily::ROUND,
+            daily::CATCH_UP,
+        ])
 }

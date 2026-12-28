@@ -14,6 +14,10 @@ use serde::Deserialize;
 pub(crate) const PRICE_CUT: &str = "price_cut";
 /// Tổng giá trị dùng để khuyến mại trên tổng giá trị hàng được khuyến mại, của cả chương trình.
 pub(crate) const PROGRAM: &str = "program";
+/// Dưới tuổi này là trẻ em.
+pub(crate) const CHILD: &str = "child";
+/// Từ tuổi này mới được khuyến mại rượu, bia.
+pub(crate) const ADULT: &str = "adult";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +25,8 @@ struct Pack {
     #[serde(rename = "reviewed")]
     _reviewed: String,
     rules: Vec<Rule>,
+    ages: Vec<Age>,
+    adults_only: Vec<Ban>,
     banned: Vec<Ban>,
 }
 
@@ -29,6 +35,17 @@ struct Pack {
 struct Rule {
     code: String,
     share: String,
+    from: String,
+    to: Option<String>,
+    #[serde(rename = "basis")]
+    _basis: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Age {
+    code: String,
+    years: i32,
     from: String,
     to: Option<String>,
     #[serde(rename = "basis")]
@@ -72,10 +89,20 @@ pub(crate) fn share(code: &str, day: Date) -> Result<Ratio, Error> {
     )))
 }
 
-/// Mã các nhóm hàng (`catalog::api::SaleConditions::groups`) không được khuyến mại vào ngày `day`: không tích điểm, không trả bằng điểm.
-pub(crate) fn banned_groups(day: Date) -> Result<BTreeSet<&'static str>, Error> {
-    let mut found = BTreeSet::new();
-    for ban in &pack()?.banned {
+/// Mức tuổi `code` theo luật của ngày `day`.
+pub(crate) fn age(code: &str, day: Date) -> Result<i32, Error> {
+    for age in pack()?.ages.iter().filter(|age| age.code == code) {
+        if holds(&age.from, age.to.as_deref(), day)? {
+            return Ok(age.years);
+        }
+    }
+    Err(Error::internal(format!("the law pack has no age `{code}`")))
+}
+
+/// Mã các nhóm hàng (`catalog::api::SaleConditions::groups`) không được khuyến mại vào ngày `day` cho người này: không tích điểm, không trả bằng điểm. Chưa biết tuổi thì `adult` là `false`.
+pub(crate) fn banned_groups(day: Date, adult: bool) -> Result<BTreeSet<&'static str>, Error> {
+    let (mut found, pack) = (BTreeSet::new(), pack()?);
+    for ban in pack.banned.iter().chain(pack.adults_only.iter().filter(|_| !adult)) {
         if holds(&ban.from, ban.to.as_deref(), day)? {
             found.extend(ban.groups.iter().map(String::as_str));
         }
@@ -87,7 +114,9 @@ pub(crate) fn banned_groups(day: Date) -> Result<BTreeSet<&'static str>, Error> 
 pub(crate) fn check(day: Date) -> Result<(), Error> {
     share(PRICE_CUT, day)?;
     share(PROGRAM, day)?;
-    banned_groups(day).map(drop)
+    age(CHILD, day)?;
+    age(ADULT, day)?;
+    banned_groups(day, false).map(drop)
 }
 
 #[cfg(test)]
@@ -99,7 +128,12 @@ mod tests {
         let day = Date::new(2026, 12, 27).unwrap();
         check(day).unwrap();
         assert_eq!(share(PRICE_CUT, day).unwrap(), Ratio::percent(50).unwrap());
-        assert!(banned_groups(day).unwrap().contains("label-07"));
+        assert!(banned_groups(day, true).unwrap().contains("label-07"));
+        // Bia: chỉ người từ 18 tuổi.
+        assert!(!banned_groups(day, true).unwrap().contains("beer"));
+        assert!(banned_groups(day, false).unwrap().contains("beer"));
+        // Hồ sơ và chương trình cùng một tuổi trẻ em.
+        assert_eq!(age(CHILD, day).unwrap(), crate::law::CHILD_UNDER);
         assert!(share(PRICE_CUT, Date::new(2020, 1, 1).unwrap()).is_err());
     }
 }

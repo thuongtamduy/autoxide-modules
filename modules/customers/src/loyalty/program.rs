@@ -50,7 +50,7 @@ impl Rules {
 
     /// Ngày `day` chương trình chưa ngừng: nhận người mới, và đơn đặt hôm đó tích điểm.
     pub(crate) fn open_on(&self, day: Date) -> bool {
-        self.version.ends_on.is_none_or(|last| day <= last)
+        day <= self.version.ends_on
     }
 
     /// Tên chương trình theo ngôn ngữ của người mua.
@@ -78,7 +78,7 @@ pub(crate) struct TierInput {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct VersionInput {
     pub starts_on: Date,
-    pub ends_on: Option<Date>,
+    pub ends_on: Date,
     pub name: String,
     pub name_en: Option<String>,
     pub terms: String,
@@ -164,8 +164,8 @@ impl VersionInput {
                 "must be a day after today; the very first rules may start today",
             ));
         }
-        if self.ends_on.is_some_and(|last| last < self.starts_on) {
-            problems.push(FieldError::new("ends_on", "date", "must not be before `starts_on`"));
+        if self.ends_on < self.starts_on || self.ends_on.year() > 9_000 {
+            problems.push(FieldError::new("ends_on", "date", "must be a day from `starts_on` on"));
         }
         range("earn_points", self.earn_points, 0, 1_000_000, problems);
         range("earn_per_minor", self.earn_per_minor, 1, AMOUNT_MAX, problems);

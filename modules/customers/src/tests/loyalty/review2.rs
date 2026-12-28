@@ -160,14 +160,7 @@ async fn chuong_trinh_khong_tich_diem() {
     TestDatabase::run(async |test| {
         let club = first_rules(test, json!({"earn_points": 0})).await;
         let id = customer(&club, "boss", json!({"name": "Ada"})).await;
-        let found = call(
-            &club,
-            "POST",
-            &format!("/{id}/membership"),
-            "boss",
-            Some(json!({"agreed": true})),
-        )
-        .await;
+        let found = call(&club, "POST", &format!("/{id}/membership"), "boss", Some(joins())).await;
         assert!(found.0.is_success());
     })
     .await
@@ -181,8 +174,8 @@ async fn da_het_han_gui_lai() {
         let ada = club.member("Ada").await;
         club.gives(ada, 100).await;
         club.morning_of("2026-08-21").await;
-        let again = call(&club, "POST", &format!("/{ada}/membership"), "boss", Some(json!({"agreed": true}))).await;
-        let file = json!({"csv": format!("customer,points\n{ada},5"), "key": "f", "note": "x", "enrol": true});
+        let again = call(&club, "POST", &format!("/{ada}/membership"), "boss", Some(joins())).await;
+        let file = json!({"csv": format!("customer,points\n{ada},5"), "key": "f", "note": "x", "enrol": true, "ages_checked": true});
         let import = call(&club, "POST", "/points/import", "boss", Some(file)).await;
         assert!(again.0.is_success() && import.0.is_success());
     })
@@ -323,7 +316,7 @@ async fn so_cuc_lon() {
         // Chương trình lớn nhất mà API nhận.
         let most = json!({"earn_points": 1, "earn_per_minor": 2_000_000_000, "point_value_minor": 1_000_000_000, "expiry_months": null, "tiers": []});
         ok(&club, "POST", "/loyalty/versions", "boss", Some(rules(most))).await;
-        let far = json!({"starts_on": "9000-12-31", "ends_on": "9999-12-31", "expiry_months": 120, "tier_months": 120});
+        let far = json!({"starts_on": "9000-01-01", "ends_on": "9000-12-31", "expiry_months": 120, "tier_months": 120});
         ok(&club, "POST", "/loyalty/versions", "boss", Some(rules(far))).await;
         let ada = club.member("Ada").await;
         for points in [big, i64::MIN, -100_000_000, 100_000_001, 0] {
@@ -369,7 +362,7 @@ async fn so_cuc_lon() {
     .unwrap();
 }
 
-/// Hạng theo điểm, hạng nhân viên đặt, gộp: giữ hạng cao hơn; không xuống trước hạn.
+/// Hạng tự đạt, hạng nhân viên đặt, gộp: có hạng cao hơn; hạng đặt tay hết hạn thì còn hạng tự đạt, giữ tới hạn của nó.
 #[tokio::test]
 async fn hang() {
     TestDatabase::run(async |test| {
@@ -388,7 +381,7 @@ async fn hang() {
             "{seen}"
         );
         club.returns(order, 0).await;
-        for (day, at) in [("2026-12-31", Some(1)), ("2027-01-01", None)] {
+        for (day, at) in [("2026-12-31", Some(1)), ("2027-01-01", Some(0)), ("2027-09-01", None)] {
             club.morning_of(day).await;
             let seen = club.seen(ada).await;
             assert_eq!(seen["tier"]["tier_id"], at.map_or(Value::Null, tier), "{day} {seen}");
@@ -498,7 +491,7 @@ async fn roi_vao_gop_cung_luc() {
             }
             for (method, uri, body) in [
                 ("DELETE", format!("/{bob}/membership"), None),
-                ("POST", format!("/{bob}/membership"), Some(json!({"agreed": true}))),
+                ("POST", format!("/{bob}/membership"), Some(joins())),
                 (
                     "POST",
                     format!("/{ada}/merge"),
@@ -555,7 +548,7 @@ async fn nhap_so_du_khong_tin_dia_chi_tu_go() {
             for dry in [true, false] {
                 let csv = format!("customer,points\n{named},50000");
                 let body =
-                    json!({"csv": csv, "key": "k", "note": "x", "enrol": true, "dry_run": dry});
+                    json!({"csv": csv, "key": "k", "note": "x", "enrol": true, "ages_checked": true, "dry_run": dry});
                 let found = refused(&club, "POST", "/points/import", "boss", Some(body)).await;
                 assert_eq!(found.2, ["lines.2.customer:not_checked"], "{named}");
             }

@@ -21,6 +21,13 @@ pub(crate) const CUSTOMERS_MERGE: ScopedPermission =
     ScopedPermission::new("customers.merge", "Merge two records of the same customer into one.")
         .with_risk(Risk::Destructive);
 
+/// Tách khỏi `customers.merge`: người mua mất đường vào hồ sơ và điểm của mình ở tài khoản đó.
+pub(crate) const ACCOUNTS_DETACH: ScopedPermission = ScopedPermission::new(
+    "customers.accounts.detach",
+    "Detach the account from a customer record: its owner no longer sees that record or its points.",
+)
+.with_risk(Risk::Destructive);
+
 pub(crate) const CUSTOMERS_DELETE: ScopedPermission = ScopedPermission::new(
     "customers.delete",
     "Delete customers for good, with all their data here.",
@@ -66,6 +73,7 @@ pub(crate) fn all() -> Vec<Permission> {
         CUSTOMERS_WRITE,
         CUSTOMERS_EXPORT,
         CUSTOMERS_MERGE,
+        ACCOUNTS_DETACH,
         CUSTOMERS_DELETE,
         GROUPS_MANAGE,
         NOTES_READ,

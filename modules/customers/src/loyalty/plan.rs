@@ -141,53 +141,49 @@ pub(crate) fn reached(tiers: &[Tier], measured: i64) -> Option<&Tier> {
     tiers.iter().rev().find(|tier| tier.threshold <= measured)
 }
 
-/// Hạng đang giữ của một người.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Một hạng và ngày cuối được giữ. Một người có hai: hạng TỰ ĐẠT và hạng nhân viên ĐẶT TAY; họ được hưởng cái cao hơn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Standing {
     pub tier: Option<uuid::Uuid>,
     pub until: Option<Date>,
 }
 
-/// Kết quả một lần xét hạng.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Verdict {
-    Stay,
-    /// Giữ hạng thêm một kỳ.
-    Renew(Date),
-    Up(uuid::Uuid, Date),
-    /// Xuống hạng đạt được, hay không còn hạng nào.
-    Down(Option<(uuid::Uuid, Date)>),
-    /// Hạng cũ không còn trong chương trình.
-    Removed(Option<(uuid::Uuid, Date)>),
+fn rank_in(tiers: &[Tier], tier: Option<uuid::Uuid>) -> Option<i32> {
+    tiers.iter().find(|one| Some(one.tier_id) == tier).map(|one| one.rank)
 }
 
-/// Xét hạng: lên thì ngay, xuống thì chỉ sau ngày giữ hạng.
+/// Xét hạng tự đạt: lên thì ngay, xuống thì chỉ sau ngày giữ hạng. Hạng không còn trong chương trình thì về hạng đạt được.
 pub(crate) fn review(
     tiers: &[Tier],
     now: Standing,
     measured: i64,
     today: Date,
     keep_months: i32,
-) -> Verdict {
-    let until = month_end_after(today, keep_months);
+) -> Standing {
     let target = reached(tiers, measured);
-    let landed = target.map(|tier| (tier.tier_id, until));
-    let Some(held) = now.tier else {
-        return landed.map_or(Verdict::Stay, |(tier, until)| Verdict::Up(tier, until));
-    };
-    let Some(held) = tiers.iter().find(|tier| tier.tier_id == held) else {
-        return Verdict::Removed(landed);
-    };
-    if let Some(higher) = target.filter(|tier| tier.rank > held.rank) {
-        return Verdict::Up(higher.tier_id, until);
+    let kept = now.until.is_some_and(|until| today <= until);
+    match rank_in(tiers, now.tier) {
+        Some(held) if kept && target.is_none_or(|tier| tier.rank <= held) => now,
+        _ => target.map_or_else(Standing::default, |tier| Standing {
+            tier: Some(tier.tier_id),
+            until: Some(month_end_after(today, keep_months)),
+        }),
     }
-    if now.until.is_some_and(|until| today <= until) {
-        return Verdict::Stay;
+}
+
+/// Hạng đặt tay còn hiệu lực: còn trong chương trình và chưa quá ngày.
+pub(crate) fn still_given(tiers: &[Tier], given: Standing, today: Date) -> Standing {
+    let stands = rank_in(tiers, given.tier).is_some();
+    if stands && given.until.is_some_and(|until| today <= until) {
+        return given;
     }
-    match target {
-        Some(same) if same.rank == held.rank => Verdict::Renew(until),
-        _ => Verdict::Down(landed),
-    }
+    Standing::default()
+}
+
+/// Hạng cao hơn trong hai; cùng hạng thì cái giữ lâu hơn.
+pub(crate) fn higher(tiers: &[Tier], one: Standing, other: Standing) -> Standing {
+    let weight = |standing: Standing| (rank_in(tiers, standing.tier), standing.until);
+    if weight(other) > weight(one) { other } else { one }
 }
 
 #[cfg(test)]
@@ -301,20 +297,34 @@ mod tests {
         let today = day(2026, 8, 20);
         let until = day(2027, 8, 31);
         let held = |rank: i32, until: Date| Standing { tier: Some(id(rank)), until: Some(until) };
-        let nobody = Standing { tier: None, until: None };
+        let nobody = Standing::default();
         let see = |now, measured| review(&tiers, now, measured, today, 12);
-        assert_eq!(see(nobody, 99), Verdict::Stay);
-        assert_eq!(see(nobody, 100), Verdict::Up(id(1), until));
-        assert_eq!(see(nobody, 9_999), Verdict::Up(id(2), until));
-        assert_eq!(see(held(1, today), 600), Verdict::Up(id(2), until));
-        // Ngày cuối vẫn còn giữ.
-        assert_eq!(see(held(2, today), 0), Verdict::Stay);
+        assert_eq!(see(nobody, 99), nobody);
+        assert_eq!(see(nobody, 100), held(1, until));
+        assert_eq!(see(nobody, 9_999), held(2, until));
+        assert_eq!(see(held(1, today), 600), held(2, until));
+        // Ngày cuối vẫn còn giữ, và chưa gia hạn.
+        assert_eq!(see(held(2, today), 0), held(2, today));
+        assert_eq!(see(held(2, today), 500), held(2, today));
         let over = day(2026, 8, 19);
-        assert_eq!(see(held(2, over), 500), Verdict::Renew(until));
-        assert_eq!(see(held(2, over), 100), Verdict::Down(Some((id(1), until))));
-        assert_eq!(see(held(2, over), 0), Verdict::Down(None));
-        assert_eq!(see(held(9, today), 100), Verdict::Removed(Some((id(1), until))));
-        assert_eq!(see(held(9, today), 0), Verdict::Removed(None));
+        assert_eq!(see(held(2, over), 500), held(2, until));
+        assert_eq!(see(held(2, over), 100), held(1, until));
+        assert_eq!(see(held(2, over), 0), nobody);
+        assert_eq!(see(held(9, today), 100), held(1, until));
+        assert_eq!(see(held(9, today), 0), nobody);
+
+        let given = |standing| still_given(&tiers, standing, today);
+        assert_eq!(given(held(1, today)), held(1, today));
+        assert_eq!((given(held(1, over)), given(held(9, until))), (nobody, nobody));
+        let best = |one, other| (higher(&tiers, one, other), higher(&tiers, other, one));
+        for (more, less) in [
+            (held(2, today), held(1, until)),
+            (held(1, until), held(1, today)),
+            (held(1, over), nobody),
+            (held(1, over), held(9, until)),
+        ] {
+            assert_eq!(best(more, less), (more, more));
+        }
     }
 
     #[test]

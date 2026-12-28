@@ -46,6 +46,8 @@ async fn untouchable(app: &TestApp, who: &str, them: &Seeded) {
         ("GET", format!("/{id}"), None),
         ("PATCH", format!("/{id}"), Some(name.clone())),
         ("DELETE", format!("/{id}"), None),
+        ("DELETE", format!("/{id}?lose_loyalty=true"), None),
+        ("DELETE", format!("/{id}/account"), None),
         ("GET", format!("/{id}/duplicates"), None),
         ("GET", format!("/{id}/addresses"), None),
         ("GET", format!("/{id}/addresses/{place}"), None),
@@ -96,6 +98,8 @@ async fn untouchable(app: &TestApp, who: &str, them: &Seeded) {
         ("get_customer", json!({ "id": id })),
         ("update_customer", json!({"id": id, "version": "*", "name": "Chiếm"})),
         ("delete_customer", json!({"id": id, "version": "*"})),
+        ("delete_customer", json!({"id": id, "version": "*", "lose_loyalty": true})),
+        ("detach_account", json!({"id": id, "version": "*"})),
         ("list_duplicates", json!({ "customer_id": id })),
         (
             "merge_customers",

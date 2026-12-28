@@ -186,7 +186,7 @@ async fn gui_lai_file_sau_khi_gop() {
         let club = club(test).await;
         let ada = club.member("Ada").await;
         let old = customer(&club, "boss", json!({"name": "Ada cũ", "email": "ada@example.com"})).await;
-        let file = json!({"csv": "customer,points\nada@example.com,500", "key": "f1", "note": "x", "enrol": true});
+        let file = json!({"csv": "customer,points\nada@example.com,500", "key": "f1", "note": "x", "enrol": true, "ages_checked": true});
         ok(&club, "POST", "/points/import", "boss", Some(file.clone())).await;
         merge(&club, ada, uuid(&old)).await;
         assert_eq!(club.points(ada).await, 500);

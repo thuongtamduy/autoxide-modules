@@ -15,9 +15,11 @@ use autoxide_kernel::time::{Date, Timestamp};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::loyalty::balances::{BalancesInput, BalancesOutcome, Missed};
 use crate::loyalty::entity::{Entry, Member, TierChange};
-use crate::loyalty::files::{BalancesInput, BalancesOutcome};
-use crate::loyalty::members::{Adjustment, Membership, TierChoice};
+use crate::loyalty::joining::Joining;
+use crate::loyalty::members::{Adjustment, Membership};
+use crate::loyalty::tiers::TierChoice;
 use crate::permissions::{CUSTOMERS_READ, CUSTOMERS_WRITE, LOYALTY_ADJUST};
 use crate::service::CustomerService;
 
@@ -121,6 +123,10 @@ pub(crate) struct LoyaltyMembershipResponse {
     /// `null`: no tier.
     #[schema(inline)]
     tier: Option<MemberTierResponse>,
+    /// The tier the shop gave by hand, and its last day; `null`: none. `tier` is the higher of this one and the one
+    /// their purchases reached.
+    given_tier_id: Option<Uuid>,
+    given_until: Option<Date>,
     #[schema(inline)]
     next_tier: Option<NextTierResponse>,
     /// `spend` or `points`: what tiers look at.
@@ -128,6 +134,11 @@ pub(crate) struct LoyaltyMembershipResponse {
     /// How much of that the member has in the last `tier_months` months.
     measured: i64,
     tier_months: Option<i32>,
+    /// Whether they are old enough for alcohol. Beer earns no points, and points cannot pay for it, unless this is `true`; `null`:
+    /// their age was never asked, send `birth_date`.
+    adult: Option<bool>,
+    /// `true`: the shop collects the number of an identity paper, and this member has not given it yet. Ask for it.
+    identity_number_missing: bool,
     /// The last characters of the identity paper they gave, if any.
     #[schema(extensions(("x-data-class" = json!("sensitive"))))]
     identity_number_end: Option<String>,
@@ -152,8 +163,9 @@ impl From<Membership> for LoyaltyMembershipResponse {
             threshold: tier.threshold,
             missing: (tier.threshold - found.measured).max(0),
         });
+        let given = found.given();
         let version = found.rules.as_ref().map(|rules| &rules.version);
-        let paper = found.member.identity_number.as_deref();
+        let today = crate::law::today();
         LoyaltyMembershipResponse {
             customer_id: found.member.customer_id,
             joined_at: found.member.joined_at,
@@ -165,12 +177,15 @@ impl From<Membership> for LoyaltyMembershipResponse {
             expiring_points: found.next_expiry.map(|(_, points)| points),
             expiring_on: found.next_expiry.map(|(day, _)| day),
             tier,
+            given_tier_id: given.tier,
+            given_until: given.until,
             next_tier,
             tier_basis: version.map(|version| version.tier_basis.clone()),
             measured: found.measured,
             tier_months: version.map(|version| version.tier_months),
-            // Chỉ nhận chữ và số ASCII nên cắt theo byte không đứt ký tự nào.
-            identity_number_end: paper.map(|paper| paper[paper.len().saturating_sub(4)..].into()),
+            adult: found.member.adult_on.map(|from| from <= today),
+            identity_number_missing: found.lacks_identity,
+            identity_number_end: found.member.identity_end,
         }
     }
 }
@@ -284,9 +299,21 @@ impl From<TierChange> for TierChangeResponse {
 pub(crate) struct JoinLoyaltyRequest {
     /// `true`: the terms (`GET /customers/public/loyalty`) were read and accepted. Say there that purchases are counted for points and tiers.
     pub(crate) agreed: bool,
-    /// Number of an identity paper, 6 to 20 letters and digits; only when the shop collects it.
+    /// Required to join, unless their profile has it: a person under `min_age` of the programme cannot join. Used once to work out
+    /// their age, and not kept.
+    #[schema(extensions(("x-data-class" = json!("personal"))))]
+    pub(crate) birth_date: Option<Date>,
+    /// Number of an identity paper, 6 to 20 letters and digits. Required to join when the shop collects it
+    /// (`identity_number_required` of the programme), refused when it does not. Kept encrypted; only its end is ever shown.
     #[schema(extensions(("x-data-class" = json!("sensitive"))))]
     pub(crate) identity_number: Option<String>,
+}
+
+impl From<JoinLoyaltyRequest> for Joining {
+    fn from(input: JoinLoyaltyRequest) -> Self {
+        let JoinLoyaltyRequest { agreed, birth_date, identity_number } = input;
+        Joining { agreed, birth_date, identity_number }
+    }
 }
 
 /// A change of points by hand.
@@ -317,7 +344,7 @@ impl From<AdjustPointsRequest> for Adjustment {
 #[derive(Debug, Clone, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SetCustomerTierRequest {
-    /// `null`: take back what staff gave, and look at the rules again.
+    /// `null`: take back the tier staff gave. The customer keeps the tier their purchases reached, until its own day.
     pub(crate) tier_id: Option<Uuid>,
     /// Kept until the end of this day; required with a tier.
     pub(crate) until: Option<Date>,
@@ -348,6 +375,9 @@ pub(crate) struct ImportPointsRequest {
     /// `true`: customers who do not take part yet join now. Only for people who agreed to the terms of this programme.
     #[serde(default)]
     enrol: bool,
+    /// `true`: you made sure that nobody who joins with this file is under `min_age` of the programme. Required when somebody joins.
+    #[serde(default)]
+    ages_checked: bool,
     /// `true`: check the file and count, change nothing.
     #[serde(default)]
     dry_run: bool,
@@ -362,12 +392,30 @@ pub(crate) struct ImportPointsResponse {
     known: usize,
     /// Points added in all.
     points: i64,
+    /// Customers who changed after the file was checked (deleted, left the programme…) and got nothing. The file under
+    /// the same `key` can be sent again: nobody gets points twice.
+    missed: Vec<MissedBalanceResponse>,
+}
+
+/// A customer who got no points.
+#[derive(Debug, Serialize, Deserialize, Schema)]
+pub(crate) struct MissedBalanceResponse {
+    /// The line of the file.
+    line: usize,
+    customer_id: Uuid,
+    /// Why, as an error code.
+    #[schema(example = "customers.customer_not_found")]
+    code: String,
 }
 
 impl From<BalancesOutcome> for ImportPointsResponse {
     fn from(outcome: BalancesOutcome) -> Self {
-        let BalancesOutcome { added, known, points } = outcome;
-        ImportPointsResponse { added, known, points }
+        let BalancesOutcome { added, known, points, missed } = outcome;
+        let missed = missed.into_iter().map(|one| {
+            let Missed { line, customer_id, code } = one;
+            MissedBalanceResponse { line, customer_id, code }
+        });
+        ImportPointsResponse { added, known, points, missed: missed.collect() }
     }
 }
 
@@ -415,8 +463,7 @@ async fn join_loyalty(
     principal: Principal,
     ValidJson(input): ValidJson<JoinLoyaltyRequest>,
 ) -> Result<NoStore<Data<LoyaltyMembershipResponse>>, Error> {
-    let JoinLoyaltyRequest { agreed, identity_number } = input;
-    let found = service.join_myself(&tenant, &principal, agreed, identity_number).await?;
+    let found = service.join_myself(&tenant, &principal, input.into()).await?;
     Ok(NoStore(Data { data: found.into() }))
 }
 
@@ -545,8 +592,7 @@ async fn enrol_customer(
     ValidJson(input): ValidJson<JoinLoyaltyRequest>,
 ) -> Result<NoStore<Data<LoyaltyMembershipResponse>>, Error> {
     principal.may_attempt(&CUSTOMERS_WRITE)?;
-    let JoinLoyaltyRequest { agreed, identity_number } = input;
-    let found = service.enrol(&tenant, &principal, id, agreed, identity_number).await?;
+    let found = service.enrol(&tenant, &principal, id, input.into()).await?;
     Ok(NoStore(Data { data: found.into() }))
 }
 
@@ -636,8 +682,9 @@ async fn adjust_customer_points(
 
 /// Give a customer a tier until a day.
 ///
-/// Requires `customers.loyalty.adjust` and `customers.read` covering the customer, and a reason. After that day the rules decide again. A tier below the one their purchases reach
-/// does not hold: they get the higher one. An AI agent's call waits for a person's approval.
+/// Requires `customers.loyalty.adjust` and `customers.read` covering the customer, and a reason. The customer has the higher of
+/// this tier and the one their purchases reached, each until its own day: a lower tier never takes away a higher one.
+/// Sending the same tier and day again changes nothing. An AI agent's call waits for a person's approval.
 #[endpoint(
     put,
     path = "/{id}/tier",
@@ -693,8 +740,11 @@ async fn list_customer_tier_changes(
 
 /// Add balances from another system, from a CSV file.
 ///
-/// Requires `customers.loyalty.adjust`, and `customers.write` with `enrol`; their scope decides which customers count. When a line is wrong nobody gets points, and `errors` names each
-/// place as `lines.<line>.<column>`. The points get the value and the last day of points earned today.
+/// Requires `customers.loyalty.adjust`, and `customers.write` to enrol; their scope decides which customers count. The
+/// whole file is checked first: when a line is wrong, or the programme takes no new members and someone would have to
+/// join, nobody gets points; `errors` names each place as `lines.<line>.<column>`. The points get the value and the
+/// last day of points earned today. If the server fails half-way (500, 503), send the same file under the same `key`
+/// again: who already got their points gets nothing twice.
 #[endpoint(
     post,
     path = "/points/import",
@@ -703,7 +753,7 @@ async fn list_customer_tier_changes(
     responses(
         (status = 200, description = "How many customers got points.", body = Data<ImportPointsResponse>),
         (status = 403, description = "Missing permission (`permission_denied`), a unit is not active (`org_frozen`), or an AI agent sent it (`customers.import_needs_person`).", body = Problem),
-        (status = 409, description = "There is no programme now; code `customers.no_loyalty_program`.", body = Problem),
+        (status = 409, description = "There is no programme now, or it takes no new members and the file has some; code `customers.no_loyalty_program`. Nobody got points.", body = Problem),
         (status = 422, description = "The file is wrong; see `errors`.", body = Problem),
     )
 )]
@@ -714,7 +764,7 @@ async fn import_points(
     ValidJson(input): ValidJson<ImportPointsRequest>,
 ) -> Result<Data<ImportPointsResponse>, Error> {
     principal.may_attempt(&LOYALTY_ADJUST)?;
-    let ImportPointsRequest { csv, key, note, enrol, dry_run } = input;
-    let input = BalancesInput { csv, key, note, enrol, dry_run };
+    let ImportPointsRequest { csv, key, note, enrol, ages_checked, dry_run } = input;
+    let input = BalancesInput { csv, key, note, enrol, ages_checked, dry_run };
     Ok(Data { data: service.import_balances(&tenant, &principal, &input).await?.into() })
 }

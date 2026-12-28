@@ -5,19 +5,22 @@ use autoxide_kernel::tenancy::OrgTree;
 
 use super::*;
 
+/// Tài khoản của người mua Ngân ở `acme`.
+pub(super) const NGAN: u128 = 0x5a;
+
 fn boss() -> Principal {
     Principal::new(Uuid::from_u128(1), ALL.map(str::to_owned))
 }
 
 /// Khách thuê `acme`: gốc và nhánh Bắc.
-struct World {
-    club: Club,
-    acme: TenantContext,
-    root: OrgId,
-    north: OrgId,
+pub(super) struct World {
+    pub club: Club,
+    pub acme: TenantContext,
+    pub root: OrgId,
+    pub north: OrgId,
 }
 
-async fn world(test: &TestDatabase) -> World {
+pub(super) async fn world(test: &TestDatabase) -> World {
     test.clock().set(at(OPENING));
     let app = builder(test)
         .user("ops", 9, &["kernel.tenants.read", "kernel.tenants.manage"])
@@ -26,6 +29,7 @@ async fn world(test: &TestDatabase) -> World {
         .placement("spare")
         .principal_in("acme", "boss", boss())
         .principal_in("other", "other", boss())
+        .principal_in("acme", "ngan", Principal::new(Uuid::from_u128(NGAN), []))
         .publish_users()
         .build()
         .await
@@ -44,7 +48,7 @@ async fn world(test: &TestDatabase) -> World {
 }
 
 impl World {
-    async fn member_at(&self, name: &str, unit: OrgId) -> Uuid {
+    pub(super) async fn member_at(&self, name: &str, unit: OrgId) -> Uuid {
         let body = json!({"name": name, "org_id": unit.as_uuid()});
         let id = uuid(&customer(&self.club, self.club.who, body).await);
         self.club.enrol(id).await;
@@ -52,7 +56,7 @@ impl World {
     }
 
     /// Tách nhánh Bắc; từ nay làm việc ở đó bằng `north`.
-    async fn split(&mut self) -> TenantContext {
+    pub(super) async fn split(&mut self) -> TenantContext {
         let moved = self.club.app.split_tenant("acme", self.north, "acme-north", "spare").await;
         let moved = moved.unwrap();
         self.club.app.users().set("north", boss().in_tenant(moved.id()));
@@ -62,7 +66,7 @@ impl World {
     }
 
     /// Gộp trả lại dưới gốc cũ; `orders` có đủ các đơn `orders` ở đây.
-    async fn merge_back(&mut self, orders: &[Uuid]) {
+    pub(super) async fn merge_back(&mut self, orders: &[Uuid]) {
         // Bảng của `orders` dời cùng lượt, trước khi core báo đã xong.
         for id in orders {
             self.club.orders.send(*id, &self.acme);

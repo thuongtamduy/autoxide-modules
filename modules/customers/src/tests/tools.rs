@@ -61,7 +61,7 @@ async fn mcp_giong_rest() {
 
         let names: Vec<String> = client.list_all_tools().await.unwrap().iter().map(|tool| tool.name.to_string()).collect();
         let own = names.iter().filter(|name| name.starts_with("customers."));
-        assert!(own.clone().count() == 43, "{names:?}");
+        assert!(own.clone().count() == 44, "{names:?}");
         assert!(own.clone().all(|name| !name.contains("my") && !name.contains("import") && !name.contains("export")));
         client.cancel().await.unwrap();
         // Người chỉ đọc không thấy tool ghi.

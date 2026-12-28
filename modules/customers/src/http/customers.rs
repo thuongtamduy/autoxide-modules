@@ -18,7 +18,9 @@ use uuid::Uuid;
 
 use super::version_string;
 use crate::merge::{MergeInput, source_version};
-use crate::permissions::{CUSTOMERS_DELETE, CUSTOMERS_MERGE, CUSTOMERS_READ, CUSTOMERS_WRITE};
+use crate::permissions::{
+    ACCOUNTS_DETACH, CUSTOMERS_DELETE, CUSTOMERS_MERGE, CUSTOMERS_READ, CUSTOMERS_WRITE,
+};
 use crate::service::{CustomerFilter, CustomerService, CustomerView};
 use crate::text::ProfileInput;
 
@@ -30,6 +32,7 @@ pub(crate) fn routes(service: Arc<CustomerService>) -> Routes {
         get_customer,
         update_customer,
         delete_customer,
+        detach_account,
         list_duplicates,
         merge_customers
     ]
@@ -375,21 +378,33 @@ async fn update_customer(
     Ok(tagged(service.update(&tenant, &principal, id, profile, status, expected).await?))
 }
 
+/// What a deletion may take with it.
+#[derive(Debug, Deserialize, Params)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeleteQuery {
+    /// `true`: also when the customer has points, a tier, spending that counts for one or an unfinished order in the
+    /// loyalty programme, all of which are lost for good.
+    #[serde(default)]
+    lose_loyalty: bool,
+}
+
 /// Delete a customer for good.
 ///
-/// Requires `customers.delete` covering the customer. The profile, addresses, notes and labels are gone at once and cannot be
-/// restored; what other modules keep about them (orders) stays there. An AI agent's call waits for a person's approval (202). When the
+/// Requires `customers.delete` covering the customer. The profile, addresses, notes, labels and points are gone at once and cannot be
+/// restored. A customer with something to lose in the loyalty programme is only deleted with `lose_loyalty=true`; two records of one
+/// person are merged instead. What other modules keep about them (orders) stays there. An AI agent's call waits for a person's approval (202). When the
 /// person asked for their data to be erased, use the erasure of the `privacy` module, which reaches every module.
 #[endpoint(
     delete,
     path = "/{id}",
     permission = "customers.delete",
     approval = "agent",
-    params(("id" = Uuid, Path, description = "Id of the customer."), ("If-Match" = Option<String>, Header, description = "The `ETag` you read. When given, the customer is deleted only if nobody changed it since; otherwise `412`.")),
+    params(("id" = Uuid, Path, description = "Id of the customer."), ("If-Match" = Option<String>, Header, description = "The `ETag` you read. When given, the customer is deleted only if nobody changed it since; otherwise `412`."), DeleteQuery),
     responses(
         (status = 204, description = "Deleted."),
         (status = 403, description = "Missing permission `customers.delete` (`permission_denied`), it does not cover this customer (`org_out_of_scope`), or the unit is not active (`org_frozen`).", body = Problem),
         (status = 404, description = "No customer with this id in your scope; code `customers.customer_not_found`.", body = Problem),
+        (status = 409, description = "The customer has something to lose in the loyalty programme and `lose_loyalty` is not `true`; code `customers.loyalty_would_be_lost`.", body = Problem),
         (status = 412, description = "`If-Match` does not match: the customer changed since you read it; code `precondition_failed`.", body = Problem),
     )
 )]
@@ -398,10 +413,44 @@ async fn delete_customer(
     tenant: TenantContext,
     principal: Principal,
     Path(id): Path<Uuid>,
+    Query(query): Query<DeleteQuery>,
     if_match: IfMatch,
 ) -> Result<NoContent, Error> {
     principal.may_attempt(&CUSTOMERS_DELETE)?;
-    service.delete(&tenant, &principal, id, if_match.expected()?).await?;
+    service.delete(&tenant, &principal, id, if_match.expected()?, query.lose_loyalty).await?;
+    Ok(NoContent)
+}
+
+/// Detach the account from a customer.
+///
+/// For a person with two records that each have an account: detach the one they no longer use, then merge the records; points, tier,
+/// orders and addresses all move. It happens when the account stayed with another tenant after a split, when the person made a new
+/// account, and before two tenants that both know one account are merged. Requires `customers.accounts.detach` covering the customer.
+/// The record stays as it is, but the owner of the account no longer sees it or its points, and starts a new, empty one when they save
+/// their profile: make sure who it is first. An AI agent's call waits for a person's approval (202).
+#[endpoint(
+    delete,
+    path = "/{id}/account",
+    permission = "customers.accounts.detach",
+    approval = "agent",
+    params(("id" = Uuid, Path, description = "Id of the customer."), ("If-Match" = Option<String>, Header, description = "The `ETag` you read. When given, the account is detached only if nobody changed the customer since; otherwise `412`.")),
+    responses(
+        (status = 204, description = "Detached."),
+        (status = 403, description = "Missing permission `customers.accounts.detach` (`permission_denied`), it does not cover this customer (`org_out_of_scope`), or the unit is not active (`org_frozen`).", body = Problem),
+        (status = 404, description = "No customer with this id in your scope; code `customers.customer_not_found`.", body = Problem),
+        (status = 409, description = "The customer has no account; code `customers.no_account`.", body = Problem),
+        (status = 412, description = "`If-Match` does not match: the customer changed since you read it; code `precondition_failed`.", body = Problem),
+    )
+)]
+async fn detach_account(
+    State(service): State<Arc<CustomerService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+    if_match: IfMatch,
+) -> Result<NoContent, Error> {
+    principal.may_attempt(&ACCOUNTS_DETACH)?;
+    service.detach_account(&tenant, &principal, id, if_match.expected()?).await?;
     Ok(NoContent)
 }
 

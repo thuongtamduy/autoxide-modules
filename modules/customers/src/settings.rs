@@ -1,4 +1,6 @@
-//! Cài đặt theo khách: trường tuỳ chọn nào của hồ sơ được thu.
+//! Cài đặt theo khách: trường nào của hồ sơ và của hội viên được thu.
+//!
+//! Số giấy tờ của hội viên BẬT sẵn: luật kể nó trong những gì thẻ khách hàng phải có.
 //!
 //! Ngày sinh, giới tính TẮT sẵn: không cần để bán và giao hàng, nên thu chúng phải là lựa chọn của cửa hàng, sau khi thông báo cho người mua
 //! và được họ đồng ý (căn cứ: `docs/DECISIONS.md`).
@@ -24,9 +26,10 @@ const GENDER: TenantSetting = TenantSetting::new(
 
 const IDENTITY_NUMBER: TenantSetting = TenantSetting::new(
     "customers.collect_identity_number",
-    "`true` or `false`: whether members of the loyalty programme may give the number of their identity paper. When unset, `false`. Decree \
-     81/2018/ND-CP, Article 14, lists it among what a loyalty card shows; Law 91/2025/QH15, Article 3, lets you keep only what you need. \
-     Decide which of the two applies to your programme, and tell members what you use it for before you turn it on.",
+    "`true` or `false`: whether people who join the loyalty programme must give the number of their identity paper. When unset, `true`: Decree \
+     81/2018/ND-CP, Article 14, clause 2, puts it among what a loyalty card must show and keep. It is stored encrypted. Turn it off only when \
+     your programme is not one of that Article: Law 91/2025/QH15, Article 3, then lets you keep only what you need. Numbers already given \
+     stay until their owner leaves the programme.",
 )
 .checked(check_switch);
 
@@ -60,22 +63,23 @@ pub(crate) struct Settings(pub(crate) Option<Arc<dyn TenantSettings>>);
 impl Settings {
     pub(crate) async fn optional(&self, tenant: &TenantContext) -> Result<Optional, Error> {
         Ok(Optional {
-            birth_date: self.is_on(tenant, &BIRTH_DATE).await?,
-            gender: self.is_on(tenant, &GENDER).await?,
+            birth_date: self.is_on(tenant, &BIRTH_DATE, false).await?,
+            gender: self.is_on(tenant, &GENDER, false).await?,
         })
     }
 
-    /// Hội viên được ghi số giấy tờ tuỳ thân không.
+    /// Người tham gia chương trình phải đưa số giấy tờ tuỳ thân không.
     pub(crate) async fn identity_number(&self, tenant: &TenantContext) -> Result<bool, Error> {
-        self.is_on(tenant, &IDENTITY_NUMBER).await
+        self.is_on(tenant, &IDENTITY_NUMBER, true).await
     }
 
     async fn is_on(
         &self,
         tenant: &TenantContext,
         setting: &'static TenantSetting,
+        unset: bool,
     ) -> Result<bool, Error> {
-        let Some(settings) = &self.0 else { return Ok(false) };
-        Ok(parsed_setting(settings.as_ref(), tenant, setting, switch_value).await?.unwrap_or(false))
+        let Some(settings) = &self.0 else { return Ok(unset) };
+        Ok(parsed_setting(settings.as_ref(), tenant, setting, switch_value).await?.unwrap_or(unset))
     }
 }

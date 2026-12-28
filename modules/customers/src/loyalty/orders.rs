@@ -17,7 +17,7 @@ use autoxide_kernel::time::{Date, Duration, Timestamp};
 use uuid::Uuid;
 
 use super::book::{self, Book, Note};
-use super::entity::{Fact, Mark, PointsOrder, fact, kind, never, order_status};
+use super::entity::{Fact, Mark, Member, PointsOrder, fact, kind, never, order_status};
 use super::plan::{self, Goods, month_end_after};
 use super::program::{Rules, rules_on};
 use super::purse::{Held, Slot};
@@ -100,13 +100,12 @@ pub(crate) fn expiry(day: Date, months: Option<i32>) -> Date {
 /// Dòng của một đơn mới, theo quy tắc `rules` của ngày đặt.
 fn new_row(
     tenant: &TenantContext,
-    (customer, era): (Uuid, Uuid),
     purchase: &Purchase,
     rules: &Rules,
-    tier: Option<Uuid>,
+    member: &Member,
     day: Date,
 ) -> Result<PointsOrder, Error> {
-    let banned = law::banned_groups(day)?;
+    let banned = law::banned_groups(day, member.is_adult(day))?;
     // Hàng vừa bị xoá thì không biết nó là gì: không khuyến mại.
     let excluded = purchase.parts.iter().filter(|part| {
         let groups = part.groups.as_ref();
@@ -119,16 +118,16 @@ fn new_row(
     Ok(PointsOrder {
         id: purchase.id,
         tenant_id: TenantKey::new(tenant.id()),
-        customer_id: customer,
-        era,
-        line: customer,
+        customer_id: member.customer_id,
+        era: member.era,
+        line: member.customer_id,
         unit_id: purchase.org_id.as_uuid(),
         currency: purchase.currency.code().to_owned(),
         status: order_status::OPEN.to_owned(),
         placed: false,
         earn_points: if earns { version.earn_points } else { 0 },
         earn_per_minor: version.earn_per_minor,
-        earn_percent: rules.tier(tier).map_or(100, |tier| tier.earn_percent),
+        earn_percent: rules.tier(member.tier_id).map_or(100, |tier| tier.earn_percent),
         point_value_minor: version.point_value_minor,
         expiry_months: version.expiry_months,
         excluded: serde_json::to_string(&excluded).map_err(Error::internal)?,
@@ -234,12 +233,12 @@ impl CustomerService {
     ) -> Result<Option<PointsOffer>, Error> {
         let read = tenant.db().read_latest();
         let id = standing_id(&read, query.customer_id).await?;
-        let find = read.find::<super::entity::Member>();
-        let member = find.filter(super::entity::Member::CUSTOMER_ID.eq(id)).one().await?;
+        let find = read.find::<Member>();
+        let member = find.filter(Member::CUSTOMER_ID.eq(id)).one().await?;
         let today = today();
         let rules = rules_on(&read, today).await?;
         let member = member.filter(|member| member.left_at.is_none());
-        let (Some(_), Some(rules)) = (member, rules) else {
+        let (Some(member), Some(rules)) = (member, rules) else {
             return if query.wanted > 0 && !query.preview { Err(not_usable(0)) } else { Ok(None) };
         };
         let version = &rules.version;
@@ -251,7 +250,7 @@ impl CustomerService {
         let balance: i64 = live.map(|bucket| bucket.points).sum();
         let held: Vec<Held> = buckets.into_iter().map(book::held).collect();
         let currency = query.currency;
-        let banned = law::banned_groups(today)?;
+        let banned = law::banned_groups(today, member.is_adult(today))?;
         let goods: Vec<Goods> = query
             .lines
             .iter()
@@ -315,8 +314,8 @@ impl CustomerService {
         let Some(buyer) = purchase.customer_id else { return nothing() };
         let mut id = standing_id(&read, buyer).await?;
         loop {
-            let member = read.find::<super::entity::Member>();
-            if member.filter(super::entity::Member::CUSTOMER_ID.eq(id)).exists().await? {
+            let member = read.find::<Member>();
+            if member.filter(Member::CUSTOMER_ID.eq(id)).exists().await? {
                 break;
             }
             // Hồ sơ có thể vừa được gộp giữa hai câu đọc: hỏi lại trước khi nói họ không tham gia.
@@ -347,9 +346,7 @@ impl CustomerService {
             let Some(mut book) = book.filter(|book| book.member.left_at.is_none()) else {
                 return nothing();
             };
-            let tier = book.member.tier_id;
-            let mut row =
-                new_row(tenant, (customer.id, book.member.era), purchase, &rules, tier, today)?;
+            let mut row = new_row(tenant, purchase, &rules, &book.member, today)?;
             if let Some(spent) = spent {
                 let (code, points, minor) =
                     (row.currency.as_str(), spent.points, spent.amount_minor);
@@ -508,16 +505,15 @@ impl CustomerService {
         let Some(customer) = lock_customer(transaction, buyer).await? else {
             return Ok(None);
         };
-        let find = transaction.find::<super::entity::Member>();
-        let member = find.filter(super::entity::Member::CUSTOMER_ID.eq(customer.id)).one().await?;
+        let find = transaction.find::<Member>();
+        let member = find.filter(Member::CUSTOMER_ID.eq(customer.id)).one().await?;
         let day = day_of(purchase.placed_at);
         let member = member.filter(|member| member.left_at.is_none());
         let member = member.filter(|member| member.counts_from <= purchase.placed_at);
         let (Some(member), Some(rules)) = (member, rules_on(transaction, day).await?) else {
             return Ok(None);
         };
-        let row =
-            new_row(tenant, (customer.id, member.era), purchase, &rules, member.tier_id, day)?;
+        let row = new_row(tenant, purchase, &rules, &member, day)?;
         transaction.insert(row.clone()).exec().await?;
         Ok(Some(row))
     }

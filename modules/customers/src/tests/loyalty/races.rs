@@ -179,7 +179,7 @@ async fn gui_lap_cung_luc() {
             });
             all_at_once(&club, works.collect()).await
         };
-        let joined = same(format!("/{ada}/membership"), json!({"agreed": true})).await;
+        let joined = same(format!("/{ada}/membership"), joins()).await;
         assert!(joined.iter().all(|one| one["points"] == 0));
         let body = json!({"key": "k1", "points": 70, "reason": "goodwill", "note": "x"});
         let lines = same(format!("/{ada}/points"), body).await;

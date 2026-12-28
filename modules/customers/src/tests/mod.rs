@@ -36,11 +36,12 @@ use autoxide_testkit::{TestApp, TestAppBuilder, TestDatabase};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-pub(crate) const ALL: [&str; 11] = [
+pub(crate) const ALL: [&str; 12] = [
     "customers.read",
     "customers.write",
     "customers.export",
     "customers.merge",
+    "customers.accounts.detach",
     "customers.delete",
     "customers.groups.manage",
     "customers.notes.read",

@@ -9,7 +9,7 @@ use autoxide_kernel::mcp::{Deleted, PageInput, Tool};
 use autoxide_kernel::pagination::Page;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::version::IfMatch;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{IdInput, ItemInput, ItemVersionInput, OfCustomerInput, VersionInput};
@@ -18,7 +18,9 @@ use crate::http::addresses::CustomerAddressResponse;
 use crate::http::customers::{
     CreateCustomerRequest, CustomerResponse, MergeCustomersRequest, SearchCustomersRequest,
 };
-use crate::permissions::{CUSTOMERS_DELETE, CUSTOMERS_MERGE, CUSTOMERS_READ, CUSTOMERS_WRITE};
+use crate::permissions::{
+    ACCOUNTS_DETACH, CUSTOMERS_DELETE, CUSTOMERS_MERGE, CUSTOMERS_READ, CUSTOMERS_WRITE,
+};
 use crate::service::{CustomerFilter, CustomerService};
 use crate::text::ProfileInput;
 
@@ -85,6 +87,27 @@ struct MergeCustomersInput {
     /// `true`: a person made sure that the account of one record belongs to the person of the other one.
     #[serde(default)]
     account_verified: bool,
+}
+
+/// A customer to delete, at the version you read.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+struct DeleteCustomerInput {
+    /// Id of the customer.
+    id: Uuid,
+    /// The `version` you read, or `*`. If someone changed the record since: `precondition_failed`.
+    version: String,
+    /// `true`: also when points, a tier or an unfinished order of the loyalty programme are lost with it.
+    #[serde(default)]
+    lose_loyalty: bool,
+}
+
+/// The customer that no longer has an account.
+#[derive(Debug, Serialize, Schema)]
+struct Detached {
+    /// Id of the customer.
+    id: Uuid,
+    detached: bool,
 }
 
 /// A new address of a customer.
@@ -232,6 +255,7 @@ pub(super) fn cleaning(service: &Arc<CustomerService>) -> Vec<Tool> {
     let list_duplicates = service.clone();
     let merge_customers = service.clone();
     let delete_customer = service.clone();
+    let detach_account = service.clone();
     vec![
         Tool::new(
             "list_duplicates",
@@ -274,12 +298,13 @@ pub(super) fn cleaning(service: &Arc<CustomerService>) -> Vec<Tool> {
         .requires(CUSTOMERS_MERGE),
         Tool::new(
             "delete_customer",
-            "Delete a customer for good, with their addresses, notes and labels.",
-            move |tenant: TenantContext, principal: Principal, input: VersionInput| {
+            "Delete a customer for good, with their addresses, notes, labels and points. When they have points, a tier or an unfinished order, it needs `lose_loyalty`: true; two records of one person are merged instead.",
+            move |tenant: TenantContext, principal: Principal, input: DeleteCustomerInput| {
                 let service = delete_customer.clone();
                 async move {
                     let expected = IfMatch::from_value(&input.version).expected()?;
-                    service.delete(&tenant, &principal, input.id, expected).await?;
+                    let lose = input.lose_loyalty;
+                    service.delete(&tenant, &principal, input.id, expected, lose).await?;
                     Ok::<_, Error>(Deleted::new(input.id))
                 }
             },
@@ -288,6 +313,21 @@ pub(super) fn cleaning(service: &Arc<CustomerService>) -> Vec<Tool> {
         .destructive()
         .requires_approval_for_agent()
         .requires(CUSTOMERS_DELETE),
+        Tool::new(
+            "detach_account",
+            "Detach the account from a customer record, so that it can be merged with the record of the account the person uses now. The record keeps everything; the owner of the detached account no longer sees it. Make sure who it is first.",
+            move |tenant: TenantContext, principal: Principal, input: VersionInput| {
+                let service = detach_account.clone();
+                async move {
+                    let expected = IfMatch::from_value(&input.version).expected()?;
+                    service.detach_account(&tenant, &principal, input.id, expected).await?;
+                    Ok::<_, Error>(Detached { id: input.id, detached: true })
+                }
+            },
+        )
+        .destructive()
+        .requires_approval_for_agent()
+        .requires(ACCOUNTS_DETACH),
     ]
 }
 

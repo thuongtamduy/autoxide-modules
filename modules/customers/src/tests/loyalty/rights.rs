@@ -13,7 +13,7 @@ async fn seed(club: &Club, who: &str) -> Uuid {
     let id =
         customer(club, who, json!({"name": SECRET, "email": "bimathoivien@example.com"})).await;
     let body = |extra: Value| Some(extra);
-    ok(club, "POST", &format!("/{id}/membership"), who, body(json!({"agreed": true}))).await;
+    ok(club, "POST", &format!("/{id}/membership"), who, body(joins())).await;
     let points = json!({"key": SECRET, "points": 77_123, "reason": "other", "note": SECRET});
     ok(club, "POST", &format!("/{id}/points"), who, body(points)).await;
     uuid(&id)
@@ -24,7 +24,7 @@ async fn untouchable(club: &Club, who: &str, id: Uuid) {
     let points = json!({"key": "k", "points": 5, "reason": "other", "note": "x"});
     for (method, uri, body) in [
         ("GET", format!("/{id}/membership"), None),
-        ("POST", format!("/{id}/membership"), Some(json!({"agreed": true}))),
+        ("POST", format!("/{id}/membership"), Some(joins())),
         ("DELETE", format!("/{id}/membership"), None),
         ("GET", format!("/{id}/points"), None),
         ("POST", format!("/{id}/points"), Some(points.clone())),
@@ -40,14 +40,17 @@ async fn untouchable(club: &Club, who: &str, id: Uuid) {
     }
     assert!(!ok(club, "GET", "/members", who, None).await.to_string().contains("77123"));
     for name in [id.to_string(), "bimathoivien@example.com".to_owned()] {
-        let body = json!({"csv": format!("customer,points\n{name},5"), "key": "k", "note": "x", "enrol": true});
+        let body = json!({"csv": format!("customer,points\n{name},5"), "key": "k", "note": "x", "enrol": true, "ages_checked": true});
         let found = refused(club, "POST", "/points/import", who, Some(body)).await;
         assert_eq!(found.2, ["lines.2.customer:not_found"], "{name}");
     }
     let client = club.mcp(who).await.unwrap();
     for (name, args) in [
         ("get_customer_membership", json!({ "id": id })),
-        ("enrol_customer", json!({"id": id, "agreed": true})),
+        (
+            "enrol_customer",
+            json!({"id": id, "agreed": true, "birth_date": "1990-01-01", "identity_number": "001090000123"}),
+        ),
         ("end_customer_membership", json!({ "id": id })),
         ("list_customer_points", json!({ "customer_id": id })),
         (
@@ -179,12 +182,7 @@ async fn dung_quyen() {
                 format!("/{ada}/tier"),
                 Some(json!({"tier_id": null, "note": "x"})),
             ),
-            (
-                "customers.write",
-                "POST",
-                format!("/{ada}/membership"),
-                Some(json!({"agreed": true})),
-            ),
+            ("customers.write", "POST", format!("/{ada}/membership"), Some(joins())),
             ("customers.loyalty.adjust", "DELETE", format!("/{ada}/membership"), None),
             ("customers.loyalty.adjust", "POST", format!("/{ada}/points"), Some(points)),
             (

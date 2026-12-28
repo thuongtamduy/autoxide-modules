@@ -12,7 +12,8 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | `email` | `email` | Not an email address. |
 | `phone`, `recipient_phone` | `phone` | Not a phone number that can be written in international format. Vietnamese numbers may be typed `0912…`, `84912…` or `+84912…`. |
 | `birth_date` | `date` | Not a past date written `YYYY-MM-DD`, or before 1900. |
-| `birth_date` | `child` | The person is under 16. Keeping a child's data needs the consent of a parent or guardian, which this module does not record. |
+| `birth_date` | `child` | The person is under 16. Keeping a child's data needs the consent of a parent or guardian, which this module does not record: they cannot join the loyalty programme either. |
+| `birth_date` | `required` | Joining the loyalty programme: how old the person is has to be known first. The date is not kept. |
 | `birth_date`, `gender` | `not_collected` | The tenant setting `customers.collect_birth_date` or `customers.collect_gender` is off (the default). |
 | `gender`, `status`, `take[n]` | `choice` | Not one of the documented values. |
 | `locale` | `locale` | Not a language code such as `vi`. |
@@ -29,17 +30,19 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | `lines.<n>` | `quote` / `columns` | A quote is never closed; more cells than columns. |
 | `lines.<n>.<column>` | as above, `required`, `repeated` | The same rules for each cell; a customer needs an email address or a phone number, and each may be in the file once. |
 | `starts_on` | `date` | Rules start on a day after today; only the very first may start today. |
-| `ends_on` | `date` | Before `starts_on`. |
+| `ends_on` | `date` | Missing, or before `starts_on`: a promotion has to say when it ends (Commercial Law, Article 97). |
 | `earn_points`, `earn_per_minor`, `point_value_minor`, `max_redeem_percent`, `min_redeem_points`, `expiry_months`, `tier_months`, `tier_keep_months`, `tiers.<n>.…`, `points` | `range` | Outside the range in the message. |
 | `earn_points` | `law` | The fastest tier would give back more than half of what members pay (Circular 39/2025/TT-BCT, Article 3). |
 | `tiers` | `length` | More than 10 tiers. |
 | `tiers.<n>.threshold` | `order` | Not higher than the tier before it. |
 | `tiers.<n>.name`, `tiers.<n>.tier_id` | `repeated` | Used by another tier. |
 | `tiers.<n>.tier_id`, `tier_id` | `not_found` | Not a tier of earlier rules, or not one of the rules in force. |
+| `tier_id` | `required` | `until` was sent without a tier. Send neither to take back a tier staff gave. |
 | `currency`, `tier_basis`, `reason` | `choice` | Not one of the documented values. |
 | `until` | `date` | Not a day from today on, within 10 years. |
 | `agreed` | `required` | Must be `true`: the customer has read the terms and wants to take part. |
-| `identity_number` | `not_collected` / `format` | The tenant setting `customers.collect_identity_number` is off (the default); not 6 to 20 letters and digits. |
+| `identity_number` | `required` / `not_collected` / `format` | Needed to join while the tenant setting `customers.collect_identity_number` is on (the default); refused while it is off; not 6 to 20 letters and digits. |
+| `ages_checked` | `required` | The file lets customers join: say that none of them is under the age in the message. |
 | `key` | `format` | Not 1 to 100 letters, digits, `-`, `_`, `.` or `:`. |
 | `lines.<n>.customer` | `not_found` / `not_a_member` / `repeated` / `not_checked` | No such customer where you may look; does not take part yet and `enrol` was not sent; also on an earlier line; the address or number was typed by the owner of an account and nobody checked it: name them by id. |
 | `lines.<n>.points` | `changed` | The file of this `key` already gave this customer another number. |
@@ -61,7 +64,9 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="customers.group_name_taken"></a>`customers.group_name_taken` | 409 | The unit already has a group with this name, whatever the case. | Choose another name. |
 | <a id="customers.label_name_taken"></a>`customers.label_name_taken` | 409 | The unit already has a label with this name, whatever the case. | Choose another name. |
 | <a id="customers.group_in_use"></a>`customers.group_in_use` | 409 | Customers are still in the group; deleting it would change their prices. | Take them out with `POST …/groups/{id}/members`. |
-| <a id="customers.both_have_accounts"></a>`customers.both_have_accounts` | 409 | Both customers sign in with their own account, so they cannot be merged. | Keep both, or let the person delete one account. |
+| <a id="customers.both_have_accounts"></a>`customers.both_have_accounts` | 409 | Both customers sign in with their own account, so they cannot be merged. | When one account is not used here any more, detach it (`DELETE /customers/{id}/account`), then merge. |
+| <a id="customers.no_account"></a>`customers.no_account` | 409 | No account signs in to this customer, so none can be detached. | Nothing to do: merge the records. |
+| <a id="customers.loyalty_would_be_lost"></a>`customers.loyalty_would_be_lost` | 409 | The customer has points (or owes some), a tier, spending that counts for one, or an unfinished order; deleting the record loses it. | Merge two records of one person instead. To delete it all the same, send `lose_loyalty: true`. |
 | <a id="customers.account_not_verified"></a>`customers.account_not_verified` | 409 | The merge would let an account see the other record, and nobody said it is the same person. | Check with the customer, then send `account_verified: true`. |
 | <a id="customers.marks_out_of_reach"></a>`customers.marks_out_of_reach` | 409 | The customer that would go has a group or label of a unit that is not above the unit of the one that stays, so it cannot be kept. | Merge the other way round, or take the group and labels off first. |
 | <a id="customers.import_conflict"></a>`customers.import_conflict` | 409 | Others kept adding or changing the same people during the import. | Send the file again: people already added are left out. |
@@ -75,7 +80,7 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | <a id="customers.loyalty_day_taken"></a>`customers.loyalty_day_taken` | 409 | Other rules start on that day. | Change those, or take another day. |
 | <a id="customers.too_many_loyalty_versions"></a>`customers.too_many_loyalty_versions` | 409 | 20 sets of rules already wait for their first day. | Delete one that did not start. |
 | <a id="customers.not_enough_points"></a>`customers.not_enough_points` | 409 | You take more points than the customer has. | Read the balance again and take less. |
-| <a id="customers.points_key_reused"></a>`customers.points_key_reused` | 409 | This `key` already moved another number of points of this customer. | Use a new key for a new change. |
+| <a id="customers.points_key_reused"></a>`customers.points_key_reused` | 409 | This `key` already changed the points of this customer in another way (another number, reason or note). | Use a new key for a new change. |
 | <a id="customers.points_not_usable"></a>`customers.points_not_usable` | 409 | The order cannot take that many points: the balance, the smallest number of points of an order, the share points may pay, or the limit of the law on discounts. The message says how many it takes now. | Show the price again (`points.usable` of the quote). |
 | <a id="customers.points_changed"></a>`customers.points_changed` | 409 | Between the price and the order the points were used, expired or came back, or this attempt was already given up. | Show the price again. |
 | <a id="customers.import_needs_person"></a>`customers.import_needs_person` | 403 | An AI agent sent a file of balances. | A person sends the file. |

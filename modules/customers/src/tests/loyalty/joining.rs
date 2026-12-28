@@ -6,7 +6,7 @@ use super::*;
 async fn nguoi_mua_tu_tham_gia_va_roi() {
     TestDatabase::run(async |test| {
         let club = club(test).await;
-        let agreed = Some(json!({"agreed": true}));
+        let agreed = Some(joins());
         // Chưa có hồ sơ, chưa đồng ý.
         let none = refused(&club, "POST", "/me/membership", "lan", agreed.clone()).await;
         assert_eq!(none.1, "customers.profile_not_found");
@@ -102,7 +102,7 @@ async fn chi_nhan_khi_dang_co_chuong_trinh() {
         let club = open(test).await;
         let ada = customer(&club, "boss", json!({"name": "Ada"})).await;
         let uri = format!("/{ada}/membership");
-        let agreed = Some(json!({"agreed": true}));
+        let agreed = Some(joins());
         let none = refused(&club, "POST", &uri, "boss", agreed.clone()).await;
         assert_eq!((none.0, none.1.as_str()), (409, "customers.no_loyalty_program"));
         let body = Some(rules(json!({"ends_on": "2026-08-31"})));
@@ -120,37 +120,6 @@ async fn chi_nhan_khi_dang_co_chuong_trinh() {
         let late = refused(&club, "POST", &format!("/{bob}/membership"), "boss", agreed).await;
         assert_eq!(late.1, "customers.no_loyalty_program");
         club.audit().await;
-    })
-    .await
-    .unwrap();
-}
-
-/// Số giấy tờ tuỳ thân: tắt sẵn; bật rồi thì giữ, hiện bốn ký tự cuối, và mất khi rời.
-#[tokio::test]
-async fn so_giay_to() {
-    TestDatabase::run(async |test| {
-        let club = club(test).await;
-        let ada = customer(&club, "boss", json!({"name": "Ada"})).await;
-        let uri = format!("/{ada}/membership");
-        let with = |number: &str| Some(json!({"agreed": true, "identity_number": number}));
-        let off = refused(&club, "POST", &uri, "boss", with("001090000123")).await;
-        assert_eq!(off.2, ["identity_number:not_collected"]);
-        let setting = "/api/v1/kernel/settings/customers.collect_identity_number";
-        let on =
-            club.put(setting).token("owner").json(json!({"value": "true"})).send().await.unwrap();
-        assert!(on.status_code().is_success());
-        assert_eq!(
-            refused(&club, "POST", &uri, "boss", with("12 34")).await.2,
-            ["identity_number:format"]
-        );
-        let seen = ok(&club, "POST", &uri, "boss", with("001 090-000123")).await;
-        assert_eq!(seen["identity_number_end"], "0123");
-        assert!(!seen.to_string().contains("001090000123"));
-        let (status, _) = call(&club, "DELETE", &uri, "boss", None).await;
-        assert_eq!(status.as_u16(), 204);
-        let read = club.default_tenant();
-        let kept = read.db().read_latest().find::<Member>().one().await.unwrap().unwrap();
-        assert_eq!(kept.identity_number, None);
     })
     .await
     .unwrap();

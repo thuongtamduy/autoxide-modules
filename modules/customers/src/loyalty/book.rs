@@ -9,7 +9,7 @@
 //! **Việc mới** (đặt đơn, tích lần đầu, nhân viên sửa, rời) làm thẳng trên túi. **Việc cũ đổi** (trả hàng, huỷ, đảo tiền, gộp hồ sơ) thì [`Book::close`] tính lại cả túi từ các việc rồi ghi phần chênh:
 //! số dư chỉ tuỳ vào dữ kiện, không tuỳ các lần ĐỔI đó tới theo thứ tự nào (`purse.rs`). Điểm vào sổ lúc nào thì mang lúc đó.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx, sum};
 use autoxide_kernel::error::Error;
@@ -25,6 +25,8 @@ use crate::text::next_version;
 
 /// Điểm trả lại khi đơn huỷ thì dùng được thêm nhiều nhất chừng này ngày tính từ lúc về, dù hạn cũ đã qua ([`Book::give_back`]).
 pub(crate) const GRACE_DAYS: i64 = 30;
+/// Cùng những điểm đó được dời hạn nhiều nhất chừng này lần.
+const PUT_OFF_MAX: usize = 3;
 
 /// Điều ghi cùng một dòng sổ.
 #[derive(Debug, Clone, Default)]
@@ -229,8 +231,8 @@ impl<'a> Book<'a> {
     /// Trả điểm đơn đã dùng, để tổng TIỀN mà mọi điểm đã trả bớt được lên tới `minor`; ngăn hết hạn muộn nhất trước. Theo tiền chứ không theo số điểm, vì một đơn có thể dùng điểm của hai giá trị.
     /// Phần không đủ một điểm chờ lần trả sau: trả hết đơn thì về đủ. `spends` được sửa theo.
     ///
-    /// Điểm về như thể chưa từng được dùng. Thời gian bị đơn giữ không tính vào hạn: hạn cũ đã qua, hay sắp qua, thì còn đúng số ngày nó còn lúc đặt, nhiều nhất [`GRACE_DAYS`]. Đúng số ngày còn lại, nên đặt
-    /// rồi huỷ nhiều lần không kéo dài được điểm.
+    /// Điểm về như thể chưa từng được dùng. Thời gian bị đơn giữ không tính vào hạn: hạn cũ đã qua, hay sắp qua, thì còn đúng số ngày nó còn lúc đặt, nhiều nhất [`GRACE_DAYS`]. Cùng những điểm đó chỉ
+    /// được dời hạn [`PUT_OFF_MAX`] lần: không có mức này thì đặt hôm nay, mai huỷ rồi đặt lại, điểm sắp hết hạn sống mãi.
     pub(crate) async fn give_back(
         &mut self,
         spends: &mut [Fact],
@@ -242,6 +244,7 @@ impl<'a> Book<'a> {
         // Mỗi ngày hết hạn một dòng sổ, để người mua thấy phần nào phải dùng sớm.
         let mut lines: BTreeMap<Date, i64> = BTreeMap::new();
         spends.sort_by_key(|one| std::cmp::Reverse((one.expires_on, one.value_minor)));
+        let mut moves: Option<Vec<(Slot, Date)>> = None;
         for one in spends {
             let back = (left / one.value_minor.max(1)).min(one.points - one.returned);
             if back <= 0 {
@@ -253,7 +256,17 @@ impl<'a> Book<'a> {
             update.filter(Fact::ID.eq(one.id)).exec().await?;
             let had = one.expires_on.days_since(one.on_day).clamp(0, GRACE_DAYS);
             let held_until = self.today.checked_add_days(had).unwrap_or(one.expires_on);
-            let expires_on = one.expires_on.max(held_until);
+            let mut expires_on = one.expires_on.max(held_until);
+            if expires_on > one.expires_on {
+                if moves.is_none() {
+                    moves = Some(self.put_off().await?);
+                }
+                if times_put_off(&slot_of(one), moves.as_deref().unwrap_or_default(), PUT_OFF_MAX)
+                    >= PUT_OFF_MAX
+                {
+                    expires_on = one.expires_on;
+                }
+            }
             *lines.entry(expires_on).or_default() += back;
             let slot = Slot { expires_on, ..slot_of(one) };
             let mut fact = self.fact(fact::BACK, &slot, back, one.order_id);
@@ -266,6 +279,22 @@ impl<'a> Book<'a> {
             self.write(kind::REFUND, points, Some(expires_on), about);
         }
         Ok(())
+    }
+
+    /// Mọi lần điểm của khách này được dời hạn: (ngăn sau khi dời, hạn trước khi dời).
+    async fn put_off(&self) -> Result<Vec<(Slot, Date)>, Error> {
+        let find = self.transaction.find::<Fact>();
+        let find = find.filter(Fact::CUSTOMER_ID.eq(self.member.customer_id));
+        let kinds = [fact::SPEND.to_owned(), fact::BACK.to_owned()];
+        let facts = find.filter(Fact::KIND.is_in(kinds)).all().await?;
+        let (backs, spends): (Vec<Fact>, Vec<Fact>) =
+            facts.into_iter().partition(|one| one.kind == fact::BACK);
+        let had: HashMap<Uuid, Date> = spends.iter().map(|one| (one.id, one.expires_on)).collect();
+        let moved = |back: &Fact| {
+            let before = *had.get(&back.parent?)?;
+            (before < back.expires_on).then(|| (slot_of(back), before))
+        };
+        Ok(backs.iter().filter_map(moved).collect())
     }
 
     /// Đơn thành thật mà điểm của nó đã trả: lấy lại, dù số dư thành âm.
@@ -381,6 +410,20 @@ impl<'a> Book<'a> {
     }
 }
 
+/// Điểm trong ngăn `slot` đã được dời hạn mấy lần, theo `moves` ([`Book::put_off`]); đếm tới `enough` thì thôi. Hai phần điểm lẫn vào một ngăn thì tính theo phần đã dời nhiều hơn: phần kia chỉ không
+/// được dời thêm, hạn đang có không ngắn đi.
+fn times_put_off(slot: &Slot, moves: &[(Slot, Date)], enough: usize) -> usize {
+    if enough == 0 {
+        return 0;
+    }
+    // Mỗi bước lùi về một hạn sớm hơn hẳn, và nhiều nhất `enough` bước.
+    let into = moves.iter().filter(|(after, _)| after == slot);
+    let before: BTreeSet<Date> = into.map(|(_, before)| *before).collect();
+    let earlier = |expires_on| Slot { expires_on, ..slot.clone() };
+    let times = before.into_iter().map(|day| 1 + times_put_off(&earlier(day), moves, enough - 1));
+    times.max().unwrap_or(0)
+}
+
 /// Mọi việc đã xảy ra với điểm của khách `customer`, với con số của lúc này.
 pub(crate) async fn events_of(transaction: &TenantTx, customer: Uuid) -> Result<Vec<Event>, Error> {
     let find = transaction.find::<PointsOrder>().filter(PointsOrder::CUSTOMER_ID.eq(customer));
@@ -459,4 +502,31 @@ pub(crate) async fn join(
         .exec()
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dem_so_lan_doi_han() {
+        let day = |day| Date::new(2027, 9, day).unwrap();
+        let slot = |era, on| Slot {
+            era: Uuid::from_u128(era),
+            value_minor: 100,
+            currency: "VND".into(),
+            expires_on: day(on),
+        };
+        let moves = [
+            (slot(1, 2), day(1)),
+            (slot(1, 4), day(2)),
+            (slot(1, 4), day(3)),
+            (slot(1, 5), day(4)),
+            (slot(2, 9), day(8)),
+        ];
+        for (at, times) in [(1, 0), (2, 1), (3, 0), (4, 2), (5, 3), (9, 0)] {
+            assert_eq!(times_put_off(&slot(1, at), &moves, 5), times, "{at}");
+        }
+        assert_eq!(times_put_off(&slot(1, 5), &moves, 2), 2);
+    }
 }
