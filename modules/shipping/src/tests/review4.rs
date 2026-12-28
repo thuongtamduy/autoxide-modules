@@ -8,10 +8,10 @@ use autoxide_address::api::{Address, AddressInput, AdministrativeUnit, UnitMappi
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 
+use super::carrier::Hung;
 use super::*;
 use crate::api::{
-    BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierMessage, CarrierQuote,
-    CarrierUpdate, QuoteRequest, Shipping,
+    BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierQuote, QuoteRequest,
 };
 
 /// Hà Nội có hai xã; `merged`: tỉnh 79 đã sáp nhập, không còn hiệu lực.
@@ -70,7 +70,7 @@ impl AdministrativeUnits for Units {
 }
 
 /// Hãng lạ: `treo` không bao giờ trả lời; mã dịch vụ khác nói con số trả về.
-struct Odd;
+struct Odd(Arc<Hung>);
 
 #[autoxide_kernel::async_trait]
 impl Carrier for Odd {
@@ -89,7 +89,7 @@ impl Carrier for Odd {
         ask: QuoteRequest<'_>,
     ) -> Result<Option<CarrierQuote>, Error> {
         Ok(Some(match ask.service.unwrap_or_default() {
-            "treo" => std::future::pending().await,
+            "treo" => self.0.forever().await,
             "lon" => CarrierQuote::new(i64::MAX).within_days(1, 2),
             "nguoc" => CarrierQuote::new(1000).within_days(5, 1),
             "am" => CarrierQuote::new(1000).within_days(-1, 3),
@@ -113,22 +113,15 @@ impl Carrier for Odd {
     async fn label(&self, _: &TenantContext, _: BookingRef<'_>) -> Result<CarrierLabel, Error> {
         Err(Error::internal("no"))
     }
-    async fn read_webhook(
-        &self,
-        _: &TenantContext,
-        _: CarrierMessage<'_>,
-    ) -> Result<Vec<CarrierUpdate>, Error> {
-        Ok(Vec::new())
-    }
 }
 
-struct OddModule;
+struct OddModule(Arc<Hung>);
 impl Module for OddModule {
     fn manifest(&self) -> Manifest {
-        Manifest::new("odd_carrier", "An odd carrier for tests.").depends_on(["shipping"])
+        Manifest::new("odd_carrier", "An odd carrier for tests.")
     }
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.require::<dyn Shipping>()?.plug_carrier(Arc::new(Odd))
+        context.contribute::<dyn Carrier>(Arc::new(Odd(self.0.clone())))
     }
 }
 
@@ -137,6 +130,7 @@ async fn wide(test: &TestDatabase) -> (Store, Arc<Units>) {
     let units = Arc::new(Units::new());
     let (notifier, mailer) = (Arc::new(FakeNotifier::new()), Arc::new(FakeMailer::new()));
     let fake = Arc::new(super::carrier::FakeCarrier::default());
+    let hung = Arc::new(Hung::default());
     let app = TestApp::builder(test)
         .provide::<dyn AdministrativeUnits>(units.clone())
         .provide::<dyn Notifier>(notifier.clone())
@@ -151,9 +145,10 @@ async fn wide(test: &TestDatabase) -> (Store, Arc<Units>) {
         .module(inventory::module())
         .module(orders::module())
         .provide::<super::carrier::FakeCarrier>(fake.clone())
-        .module(crate::module())
         .module(super::carrier::Connector(fake))
-        .module(OddModule);
+        .provide::<Hung>(hung.clone())
+        .module(OddModule(hung))
+        .module(crate::module());
     (stock_up(people(app).build().await.unwrap()).await, units)
 }
 
@@ -474,9 +469,8 @@ async fn hang_la() {
         }
         let cart = ok(&store, "", "POST", "/orders/cart/lines", Some(json!({"variant_id": pan, "quantity": 1}))).await;
         let ask = json!({"cart_key": cart["cart_key"], "address": {"province_code": "01", "commune_code": "00004", "line": "1"}});
-        let start = std::time::Instant::now();
         let quote = ok(&store, "", "POST", "/orders/checkout/quote", Some(ask)).await;
-        assert!(start.elapsed().as_secs() < 7, "{:?}", start.elapsed());
+        assert_eq!(store.api::<Hung>().unwrap().most(), 2, "hai câu hỏi treo cùng lúc");
         let buyer: Vec<Value> = quote["shipping_methods"].as_array().unwrap().iter().map(|one| json!([one["name"], one["fee_minor"], one["max_days"]])).collect();
         let test = json!({"province_code": "01", "commune_code": "00004", "goods": [{"variant_id": pan, "quantity": 1}], "goods_minor": 100_000});
         let staff = ok(&store, "boss", "POST", "/shipping/quote", Some(test)).await;

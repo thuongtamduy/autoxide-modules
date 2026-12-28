@@ -12,7 +12,7 @@ use std::sync::Arc;
 use autoxide_kernel::db::{Cond, Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
-use autoxide_kernel::privacy::{PersonalData, Subject, SubjectData, deleted_user};
+use autoxide_kernel::privacy::{PeoplePage, PersonalData, Subject, SubjectData, deleted_user};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use serde_json::{Value, json};
@@ -196,6 +196,21 @@ impl PersonalData for People {
             "steps_taken": find.count().await?,
         }))
     }
+
+    /// Những tài khoản mà phần nhận `USER_DELETED` ở dưới còn thứ để bỏ: người mua (tài khoản trong phiên của họ, hay của hồ sơ khách), người nhập đơn, người ghi một bước, một khoản tiền. KHÔNG nêu ID hồ sơ
+    /// khách (`customer_id`): nó không phải tài khoản, nêu ra là mọi module xoá thứ ghi theo ID đó.
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let read = tenant.db().read_latest();
+        let orders = || read.find::<Order>();
+        Ok(page.merge([
+            page.read(orders(), Order::USER_ID).await?,
+            page.read(orders(), Order::CREATED_BY).await?,
+            page.read(read.find::<Cart>(), Cart::USER_ID).await?,
+            page.read(read.find::<Return>(), Return::CREATED_BY).await?,
+            page.read(read.find::<Payment>(), Payment::CREATED_BY).await?,
+            page.read(read.find::<History>(), History::CREATED_BY).await?,
+        ]))
+    }
 }
 
 #[autoxide_kernel::async_trait]
@@ -232,6 +247,28 @@ impl EventHandler for People {
             transaction.commit().await
         };
         tenant.db().write_with_retry(attempt).await
+    }
+}
+
+/// `customers` xoá hẳn một hồ sơ. Đơn nhân viên nhập trước khi hồ sơ nối với tài khoản chỉ mang ID hồ sơ, không mang ID tài khoản: người đó xoá tài khoản thì chỉ tin này nói tới đơn ấy.
+pub(crate) const CUSTOMER_DELETED: &str = "customers.customer_deleted";
+
+pub(crate) struct Deleted;
+
+#[autoxide_kernel::async_trait]
+impl EventHandler for Deleted {
+    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
+        let gone = event.payload["customer_id"].as_str().and_then(|raw| Uuid::parse_str(raw).ok());
+        let gone = gone.ok_or_else(|| Error::internal("a deleted customer has no id"))?;
+        // Cửa hàng xoá hồ sơ thì đơn còn nguyên; chỉ người đó đòi xoá dữ liệu (hay xoá tài khoản) thì đơn mới ẩn danh.
+        if event.payload["erased"].as_bool() != Some(true) {
+            return Ok(());
+        }
+        // Kèm các hồ sơ từng gộp vào nó: tin gộp có thể tới sau tin này, khi đó đơn còn mang ID cũ.
+        let merged = event.payload["merged_ids"].as_array().into_iter().flatten();
+        let merged = merged.filter_map(|id| id.as_str().and_then(|raw| Uuid::parse_str(raw).ok()));
+        let gone: Vec<Option<Uuid>> = merged.chain([gone]).map(Some).collect();
+        erase(&event.tenant, || Order::CUSTOMER_ID.is_in(gone.iter().copied())).await
     }
 }
 

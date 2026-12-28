@@ -4,7 +4,7 @@ use autoxide_kernel::event::{Delivered, EventHandler as _};
 use autoxide_kernel::privacy::USER_DELETED;
 
 use super::*;
-use crate::loyalty::entity::TierChange;
+use crate::loyalty::entity::{TierChange, Version};
 use crate::people::People;
 
 async fn user_deleted(club: &Club, user: u128) {
@@ -70,6 +70,61 @@ async fn xuat_va_xoa() {
         club.loyalty().drop_order(&tenant, open).await.unwrap();
         club.start_day().await;
         assert_eq!(left(&club).await, [0; 6]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Người từng sửa điểm, đặt hạng, soạn quy tắc được nêu cho lượt dọn mỗi đêm, thôi nêu khi đã bỏ tên. ID của hội viên thì không: họ không có tài khoản, nêu ra là dữ liệu của họ bị xoá.
+#[tokio::test]
+async fn neu_nguoi_tung_lam() {
+    TestDatabase::run(async |test| {
+        let club = club(test).await;
+        let ada = club.member("Ada").await;
+        club.gives(ada, 50).await;
+        let rules = ok(&club, "GET", "/loyalty/versions", "boss", None).await;
+        let gold =
+            json!({"tier_id": rules[0]["tiers"][1]["tier_id"], "until": "2027-01-31", "note": "x"});
+        ok(&club, "PUT", &format!("/{ada}/tier"), "boss", Some(gold)).await;
+        let (people, tenant) = (People { outbox: None, secrets: None }, club.default_tenant());
+        let listed = modules_common::people_check::listed(&people, &tenant).await.unwrap();
+        assert_eq!(listed, [Uuid::from_u128(1)], "chỉ nhân viên đã làm");
+        modules_common::person_marks!(
+            people,
+            tenant,
+            [Entry[ID] CREATED_BY, TierChange[ID] CREATED_BY, Version[ID] CREATED_BY]
+        );
+        // Bỏ tên người làm không đụng tới điểm và hạng.
+        let seen = club.seen(ada).await;
+        assert_eq!((&seen["points"], &seen["tier"]["name"]), (&json!(50), &json!("Vàng")));
+        club.audit().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Chủ tài khoản là hội viên, tài khoản không còn: lượt dọn mỗi đêm nêu họ, và tin xoá bỏ trọn hồ sơ cùng điểm, hạng.
+#[tokio::test]
+async fn hoi_vien_mat_tai_khoan() {
+    TestDatabase::run(async |test| {
+        let club = club(test).await;
+        let lan = ok(&club, "PATCH", "/me", "lan", Some(json!({"name": "Lan"}))).await;
+        let lan = uuid(&text(&lan["id"]));
+        club.enrol(lan).await;
+        club.buys(lan, 1_000_000).await;
+        let ada = club.member("Ada").await;
+        club.buys(ada, 1_000_000).await;
+        let (people, tenant) = (People { outbox: None, secrets: None }, club.default_tenant());
+        let listed = modules_common::people_check::listed(&people, &tenant).await.unwrap();
+        assert!(listed.contains(&Uuid::from_u128(0x1a)) && !listed.contains(&ada), "{listed:?}");
+        user_deleted(&club, 0x1a).await;
+        let read = tenant.db().read_latest();
+        let of_lan = Entry::CUSTOMER_ID.eq(lan);
+        assert_eq!(read.find::<Entry>().filter(of_lan).count().await.unwrap(), 0);
+        assert_eq!(club.points(ada).await, 100, "hội viên khác còn nguyên");
+        let listed = modules_common::people_check::listed(&people, &tenant).await.unwrap();
+        assert!(!listed.contains(&Uuid::from_u128(0x1a)), "{listed:?}");
+        club.audit().await;
     })
     .await
     .unwrap();

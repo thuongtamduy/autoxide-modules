@@ -55,7 +55,7 @@ const AWAY: Span = Span::from_hours(24);
 const PAUSE_MAX_SECONDS: i64 = 3_600;
 /// Ảnh lớn hơn thế không gửi.
 const PICTURE_MAX: usize = 4 * 1024 * 1024;
-/// Số ID mỗi lần hỏi: giới hạn của `Files::public_files`.
+/// Số ID mỗi lần hỏi: giới hạn của `Files::public_now`.
 const FILES_PER_CALL: usize = 200;
 const PICTURE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
@@ -275,17 +275,26 @@ impl ModerationService {
         }
         let public = records.values().filter(|record| record.public);
         let ids = public.flat_map(|record| &record.pictures).filter(|picture| picture.public);
-        let ids: BTreeSet<Uuid> = ids.map(|picture| picture.file_id).collect();
-        let ids: Vec<Uuid> = ids.into_iter().collect();
-        let mut shown = HashSet::new();
-        if let Some(files) = &self.ai.shown {
-            for some in ids.chunks(FILES_PER_CALL) {
-                shown.extend(files.public_files(tenant, some).await?.into_keys());
-            }
-        }
+        let shown = self.public_now(tenant, ids.map(|picture| picture.file_id)).await?;
         let pictures = records.values_mut().flat_map(|record| &mut record.pictures);
         pictures.for_each(|picture| picture.public &= shown.contains(&picture.file_id));
         Ok(())
+    }
+
+    /// Những file ai cũng tải được LÚC NÀY, theo điều vừa ghi chứ không theo bản sao có thể trễ: câu trả lời quyết định có gửi ảnh ra ngoài không.
+    async fn public_now(
+        &self,
+        tenant: &TenantContext,
+        ids: impl Iterator<Item = Uuid>,
+    ) -> Result<HashSet<Uuid>, Error> {
+        let ids: Vec<Uuid> = ids.collect::<BTreeSet<_>>().into_iter().collect();
+        let mut shown = HashSet::new();
+        if let Some(files) = &self.ai.shown {
+            for some in ids.chunks(FILES_PER_CALL) {
+                shown.extend(files.public_now(tenant, some).await?);
+            }
+        }
+        Ok(shown)
     }
 
     /// Bản ghi đã sang nút khác thì dòng của nó đi theo, cả khi AI đang tắt: lượt tách khách chọn dòng theo nút.
@@ -414,6 +423,15 @@ impl ModerationService {
             let mut verdicts = Vec::new();
             // Phần đổi có thể là "không còn gì" (bỏ hết ảnh): ghi lại chứ không có gì để hỏi.
             if texts || !images.is_empty() {
+                // Đọc ảnh có thể lâu: chủ ảnh vừa thôi công khai trong lúc đó thì không gửi. Trả dòng lại hàng chờ, lượt sau đọc bản ghi từ đầu và bỏ ảnh đó ra.
+                let pictures = parts.pictures();
+                let sent: Vec<Uuid> =
+                    images.iter().filter_map(|(at, ..)| Some(pictures.get(*at)?.file_id)).collect();
+                let public = self.public_now(tenant, sent.iter().copied()).await?;
+                if sent.iter().any(|id| !public.contains(id)) {
+                    self.give_back(tenant, &row, Timestamp::now()).await?;
+                    return Ok(Then::Next);
+                }
                 let question = parts.question(known, texts, images, None);
                 let asked = self.ask(tenant, settings, &question, CALL_TIMEOUT).await?;
                 let read = match asked {

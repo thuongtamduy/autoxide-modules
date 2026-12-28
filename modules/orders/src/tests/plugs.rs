@@ -9,7 +9,7 @@ use modules_money::Discount;
 
 use super::*;
 use crate::api::{
-    AppliedDiscount, DiscountAnswer, DiscountOffer, DiscountQuery, DiscountUse, Discounts, Orders,
+    AppliedDiscount, DiscountAnswer, DiscountOffer, DiscountQuery, DiscountUse, Discounts,
     PaymentRequest, PaymentStart, Payments, RefundOutcome, RefundRequest, ShippingQuery,
     ShippingRate, ShippingRates,
 };
@@ -151,7 +151,7 @@ pub(super) struct Fakes {
     pub discounts: Arc<FakeDiscounts>,
 }
 
-struct FakeModule(Fakes);
+pub(super) struct FakeModule(pub(super) Fakes);
 
 impl Module for FakeModule {
     fn manifest(&self) -> Manifest {
@@ -159,15 +159,9 @@ impl Module for FakeModule {
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        let orders = context.require::<dyn Orders>()?;
-        orders.plug_payments(self.0.gateway.clone())?;
-        orders.plug_discounts(self.0.discounts.clone())?;
-        orders.plug_shipping(Arc::new(FakeRates))?;
-        // Cắm hai lần, hay lấy tên của cách trả tiền có sẵn, là lỗi lúc khởi động chứ không lặng lẽ đè lên nhau.
-        assert!(orders.plug_payments(self.0.gateway.clone()).is_err());
-        assert!(orders.plug_shipping(Arc::new(FakeRates)).is_err());
-        assert!(orders.plug_discounts(self.0.discounts.clone()).is_err());
-        Ok(())
+        context.contribute::<dyn Payments>(self.0.gateway.clone())?;
+        context.provide::<dyn Discounts>(self.0.discounts.clone())?;
+        context.provide::<dyn ShippingRates>(Arc::new(FakeRates))
     }
 }
 

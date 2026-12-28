@@ -36,7 +36,7 @@ use crate::products_edit::Edit;
 pub(crate) const FILE_NOT_FOUND: &str = "files.file_not_found";
 /// Ảnh mà trình duyệt nào cũng hiện được. Không SVG: nó chạy được script.
 const IMAGE_TYPES: [&str; 5] = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
-/// Số ID mỗi lần hỏi `Files::public_files` (giới hạn của nó).
+/// Số ID mỗi lần hỏi `Files::public_files`, `public_now` (giới hạn của chúng).
 const IDS_PER_CALL: usize = 200;
 const PAGE: u32 = 100;
 
@@ -76,6 +76,21 @@ impl ProductImages {
             urls.extend(files.public_files(tenant, chunk).await?);
         }
         Ok(urls)
+    }
+
+    /// Những file trong `ids` ai cũng tải được LÚC NÀY, theo điều vừa ghi chứ không theo bản sao có thể trễ: cho câu trả lời quyết định một lần ghi.
+    pub(crate) async fn public_now(
+        &self,
+        tenant: &TenantContext,
+        ids: impl IntoIterator<Item = Uuid>,
+    ) -> Result<HashSet<Uuid>, Error> {
+        let mut public = HashSet::new();
+        let Some(files) = &self.files else { return Ok(public) };
+        let ids: Vec<Uuid> = ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
+        for chunk in ids.chunks(IDS_PER_CALL) {
+            public.extend(files.public_now(tenant, chunk).await?);
+        }
+        Ok(public)
     }
 
     /// Các file mới: có, người gọi được xem (không gắn được file riêng tư của người khác để lộ nó), là ảnh.

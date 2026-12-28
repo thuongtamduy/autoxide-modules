@@ -6,7 +6,7 @@
 use autoxide_kernel::job::Job as _;
 use autoxide_kernel::tenancy::Relocation;
 
-use crate::jobs::{RECONCILE, START_DAY, WorkUpdates};
+use crate::jobs::{FollowUpdates, RECONCILE, START_DAY, WorkUpdates};
 
 /// Event của core, ghi ở khách NHẬN dữ liệu khi lượt tách / gộp đã xong.
 pub(crate) const FINISHED: &str = "kernel.relocation_finished";
@@ -28,5 +28,5 @@ pub(crate) fn relocation() -> Relocation {
         .follow("shipping_parcel_line", "parcel_id", "shipping_parcel")
         .follow("shipping_history", "parcel_id", "shipping_parcel")
         // Khách nhận tự xem lại mọi việc dở khi nghe `FINISHED`.
-        .stay_jobs(&[RECONCILE, START_DAY, WorkUpdates::KIND])
+        .stay_jobs(&[RECONCILE, START_DAY, WorkUpdates::KIND, FollowUpdates::KIND])
 }

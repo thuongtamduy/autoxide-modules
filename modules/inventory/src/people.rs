@@ -4,7 +4,7 @@
 use autoxide_kernel::db::{Cond, Queries as _};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
-use autoxide_kernel::privacy::{PersonalData, deleted_user};
+use autoxide_kernel::privacy::{PeoplePage, PersonalData, deleted_user};
 use autoxide_kernel::tenancy::TenantContext;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -84,6 +84,26 @@ impl PersonalData for People {
                 .map(|(id, at)| json!({"id": id, "created_at": at}))
                 .collect::<Vec<_>>(),
         }))
+    }
+
+    /// Những tài khoản mà phần nhận `USER_DELETED` ở dưới còn dấu để bỏ. Mọi ID đều là người đã gọi một lệnh, ở đây hay ở module gọi sang (`orders`).
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let read = tenant.db().read_latest();
+        let transfers = || read.find::<Transfer>();
+        let purchases = || read.find::<Purchase>();
+        let counts = || read.find::<Count>();
+        Ok(page.merge([
+            page.read(read.find::<Reservation>(), Reservation::CREATED_BY).await?,
+            page.read(transfers(), Transfer::CREATED_BY).await?,
+            page.read(transfers(), Transfer::CLOSED_BY).await?,
+            page.read(transfers(), Transfer::SETTLED_BY).await?,
+            page.read(purchases(), Purchase::CREATED_BY).await?,
+            page.read(purchases(), Purchase::CLOSED_BY).await?,
+            page.read(counts(), Count::CREATED_BY).await?,
+            page.read(counts(), Count::CLOSED_BY).await?,
+            page.read(read.find::<Movement>(), Movement::CREATED_BY).await?,
+            page.read(read.find::<Entry>(), Entry::CREATED_BY).await?,
+        ]))
     }
 }
 

@@ -31,6 +31,10 @@ shipping = { path = "../modules/shipping" }
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 autoxide-address.workspace = true
 autoxide-files.workspace = true
+# Tài khoản thật và lượt dọn mỗi đêm (`tests/gone.rs`).
+autoxide-auth.workspace = true
+autoxide-mail.workspace = true
+autoxide-privacy.workspace = true
 autoxide-kernel = { workspace = true, features = ["unstable"] }
 serde_json.workspace = true
 tokio.workspace = true

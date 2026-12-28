@@ -165,8 +165,7 @@ async fn token_sua_het_han_hay_bai_da_xoa_bi_tu_choi() {
         let tenant = app.default_tenant().id();
         let past = Timestamp::now().as_unix_seconds() - 1;
         let expired =
-            crate::preview::sign(SECRET.as_bytes(), tenant, Uuid::parse_str(&id).unwrap(), past)
-                .unwrap();
+            crate::preview::sign(SECRET.as_bytes(), tenant, Uuid::parse_str(&id).unwrap(), past);
         let answer = open(&app, &expired, None).await;
         assert_eq!(answer.status_code(), StatusCode::NOT_FOUND);
         assert_eq!(code(&answer), "content.preview_token_invalid");
@@ -202,8 +201,7 @@ async fn doi_secret_thi_token_cu_het_dung() {
             tenant,
             Uuid::parse_str(&id).unwrap(),
             later,
-        )
-        .unwrap();
+        );
         let answer = open(&app, &other, None).await;
         assert_eq!(code(&answer), "content.preview_token_invalid");
     })

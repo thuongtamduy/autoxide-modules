@@ -68,7 +68,7 @@ jobs:
     name: check (${{ matrix.part }})
     runs-on: ubuntu-24.04
     # Lần chạy đầu sau khi nâng core dựng lại mọi thư viện có tối ưu, không có cache: lâu gấp vài lần bình thường.
-    timeout-minutes: 100
+    timeout-minutes: 130
     strategy:
       # Một phần đỏ thì huỷ các phần còn lại, khỏi tốn phút.
       fail-fast: true
@@ -79,18 +79,18 @@ jobs:
             steps: format rules lint build sqlite
             cache: full-o1
             save: true
-          # Test PostgreSQL là phần chậm nhất, chia đôi: `catalog` một mình, mọi thứ khác một bên. Hai dòng `exclude` KHÔNG
+          # Test PostgreSQL là phần chậm nhất, chia đôi: `catalog` và `shipping` một bên, mọi thứ khác một bên. Hai dòng `exclude` KHÔNG
           # được có tên chung: nhờ vậy gộp lại là đủ mọi crate. Module mới mà chưa xếp thì chạy ở CẢ HAI (thừa thời gian, không
           # sót): thêm tên nó vào `exclude` của `postgres-catalog` ngay khi tạo module.
           - part: postgres-catalog
             steps: postgres
-            exclude: content customers engage inventory menus moderation orders promotions shipping
+            exclude: content customers engage inventory menus moderation orders promotions
             cache: test-o1
             save: true
           # Dựng đúng những thứ phần `postgres-catalog` dựng: dùng chung cache, chỉ một bên ghi.
           - part: postgres-rest
             steps: postgres
-            exclude: catalog
+            exclude: catalog shipping
             cache: test-o1
             save: false
     services:

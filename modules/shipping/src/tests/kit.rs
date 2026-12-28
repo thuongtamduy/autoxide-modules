@@ -59,11 +59,16 @@ pub(crate) fn everything() -> Vec<&'static str> {
 
 /// Module này, hãng giả, và mọi thứ nó cần. Chưa có người dùng nào.
 pub(crate) fn builder(test: &TestDatabase) -> TestAppBuilder<'_> {
+    builder_on(TestApp::builder(test))
+}
+
+/// Như [`builder`], trên một `builder` đã có vài module khác: bộ nối thêm phải đứng trước module này.
+pub(crate) fn builder_on(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
     let carrier = Arc::new(FakeCarrier::default());
-    depended(TestApp::builder(test))
+    depended(builder)
         .provide::<FakeCarrier>(carrier.clone())
-        .module(crate::module())
         .module(Connector(carrier))
+        .module(crate::module())
 }
 
 /// Thứ module cần, dạng giả, và mọi module nó đứng trên.
@@ -455,12 +460,26 @@ pub(crate) async fn send_raw(
         .header("x-signature", signature)
         .without_idempotency_key();
     let answer = request.bytes(body).send().await.unwrap();
+    // Tin ghi xong rồi mới làm theo, bằng job: làm thay job đó ở đây, vì chạy job của app thì mọi việc theo lịch cũng chạy.
+    if answer.status_code().is_success() {
+        let service = app.api::<crate::service::ShippingService>().unwrap();
+        let heard = std::mem::take(&mut *service.heard.lock().unwrap());
+        let work = async {
+            for (tenant, ids) in heard {
+                for id in ids {
+                    let _ = Box::pin(service.work_or_forward(&tenant, id)).await;
+                }
+            }
+        };
+        // `Box::pin`: bản debug giữ cả chuỗi `async` này trên stack của test.
+        app.clock().run(Box::pin(work)).await;
+    }
     (answer.status_code(), if answer.body().is_empty() { Value::Null } else { answer.json() })
 }
 
 /// Giao mọi event và chạy mọi job tới khi hết việc.
 pub(crate) async fn drain(app: &TestApp) {
-    for _ in 0..60 {
+    for _ in 0..600 {
         if app.run_jobs().await.unwrap() + app.deliver_events().await.unwrap() == 0 {
             return;
         }
@@ -558,8 +577,9 @@ async fn cod_of(app: &TestApp, tenant: &TenantContext, order: Uuid) -> Vec<(Uuid
         Uuid::from_u128(BOSS),
         everything().into_iter().map(str::to_owned),
     );
-    app.users().set("auditor", boss.in_tenant(tenant.id()));
-    let seen = ok(app, "auditor", "GET", &format!("/orders/{order}"), None).await;
+    let auditor = format!("auditor-{}", tenant.id().as_uuid());
+    app.users().set(&auditor, boss.in_tenant(tenant.id()));
+    let seen = ok(app, &auditor, "GET", &format!("/orders/{order}"), None).await;
     let rows = seen["payments"].as_array().unwrap().iter();
     rows.filter(|row| row["kind"] == "payment")
         .map(|row| (uuid(&id(row)), minor(row, "amount_minor")))
@@ -631,6 +651,9 @@ pub(crate) fn blank_parcel() -> Parcel {
         delivery_minutes: None,
         closed_at: None,
         cleaned_at: None,
+        label_asked_at: None,
+        code_at: None,
+        code_homes: None,
         created_by: None,
         created_by_kind: "system".to_owned(),
         created_at: at,

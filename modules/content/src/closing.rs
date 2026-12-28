@@ -325,12 +325,11 @@ impl JobHandler for SettleFilesJob {
         let (actor, entry_id) = (Actor::system(), input.entry_id);
         if !input.if_open.is_empty() && closed(tenant, entry_id).await? == Some(true) {
             let wanted = input.if_open;
-            let open = images::public_images(&self.files, tenant, wanted.iter().copied()).await?;
+            let open = images::public_now(&self.files, tenant, wanted.iter().copied()).await?;
             if open.is_empty() {
                 return Ok(());
             }
-            let private: Vec<Uuid> =
-                wanted.into_iter().filter(|id| !open.contains_key(id)).collect();
+            let private: Vec<Uuid> = wanted.into_iter().filter(|id| !open.contains(id)).collect();
             return self.closer.close(tenant, actor, entry_id, &private).await;
         }
         self.closer.settle(tenant, actor, entry_id).await.map(drop)

@@ -9,11 +9,10 @@ use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::{Actor, Change};
 use autoxide_kernel::http::ClientInfo;
 use autoxide_kernel::pagination::{Page, PageRequest};
+use autoxide_kernel::secret::{hex, hmac_sha256};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration, Timestamp};
 use content::api::SiteChoice;
-use hmac::{Hmac, KeyInit, Mac};
-use sha2::Sha256;
 use uuid::Uuid;
 
 use super::entity::{Comment, Report, held, report_status, status};
@@ -325,9 +324,7 @@ impl Comments {
         sender: &str,
     ) -> Result<String, Error> {
         let secret = self.secret.derive_for(tenant.id(), REPORTER_KEY).await?;
-        let mut mac = Hmac::<Sha256>::new_from_slice(&secret).map_err(Error::internal)?;
-        mac.update(format!("{comment}\n{sender}").as_bytes());
-        Ok(mac.finalize().into_bytes().iter().map(|byte| format!("{byte:02x}")).collect())
+        Ok(hex(&hmac_sha256(&secret, format!("{comment}\n{sender}").as_bytes())))
     }
 }
 

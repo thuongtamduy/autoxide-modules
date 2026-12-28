@@ -2,12 +2,13 @@
 //!
 //! - **Người mua** (qua `orders::api::Orders::tell_buyer`: thông báo khi có tài khoản, thư khi không; module này không biết họ là ai): đang giao tới, giao hụt, hàng sẵn sàng để tới lấy,
 //!   hàng tới muộn hơn đã hứa. "Đã đưa cho vận chuyển" và "đã giao" thì `orders` đã báo, nên ở đây không báo lần nữa.
-//! - **Cửa hàng** (module `notifications` của core, "nếu có"): giao hụt, hàng về chờ xem, kiện vướng, kiện tới muộn, tiền thu hộ lệch; tới người có quyền làm việc đó ở nút bán.
+//! - **Cửa hàng** (module `notifications` của core, "nếu có"): giao hụt, hàng về chờ xem, kiện vướng, kiện tới muộn, tiền thu hộ lệch, tin của hãng chưa biết của kiện nào; tới người có quyền làm việc đó ở nút bán.
 //!
 //! Tin chỉ có số kiện, số đơn: không tên, không địa chỉ, không tên hàng.
 
 use std::sync::Arc;
 
+use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler, Subscription};
 use autoxide_kernel::mail::MailTemplate;
@@ -22,17 +23,19 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::api::ParcelStatus as Status;
-use crate::entity::{Parcel, kind};
+use crate::entity::{Parcel, Update, kind};
 use crate::errors::is_refusal;
 use crate::permissions::{SHIPPING_CASH, SHIPPING_WRITE};
 use crate::service::ShippingService;
 use crate::steps::{is_over, status_of};
+use crate::updates::long_undecided;
 
 const BOTH: &[Channel] = &[Channel::InApp, Channel::Email];
 
 /// Trang của giao diện mở từ thông báo (`docs/DECISIONS.md`).
 const PARCELS_PAGE: &str = "/shipping/parcels";
 const CASH_PAGE: &str = "/shipping/collections";
+const UPDATES_PAGE: &str = "/shipping/updates";
 
 const fn kind(template: NotificationTemplate) -> NotificationKind {
     NotificationKind::new(Category::Transactional, BOTH, template).server_only()
@@ -121,7 +124,14 @@ const STAFF_CASH: NotificationKind = kind(NotificationTemplate::new(
     "Cash of parcel {parcel} does not match",
 ));
 
-const KINDS: [NotificationKind; 10] = [
+const STAFF_UNDECIDED: NotificationKind = kind(NotificationTemplate::new(
+    "shipping.update_waiting",
+    "A message about shipment {code} waits for you",
+    "The carrier told something about shipment {code}, perhaps cash it collected, and it is not certain which parcel that is. Correct a code that was typed wrong, or ask the carrier and record it by hand.",
+    "A message about shipment {code} waits for you",
+));
+
+const KINDS: [NotificationKind; 11] = [
     COMING,
     MISSED,
     READY,
@@ -132,6 +142,7 @@ const KINDS: [NotificationKind; 10] = [
     STAFF_LATE,
     STAFF_UNPACKED,
     STAFF_CASH,
+    STAFF_UNDECIDED,
 ];
 
 const MOVED: &str = "shipping.parcel_moved";
@@ -139,6 +150,7 @@ const PROBLEM: &str = "shipping.parcel_problem";
 const IS_LATE: &str = "shipping.parcel_late";
 const CASH: &str = "shipping.cash_changed";
 const UNPACKED: &str = "shipping.order_overdue";
+const UNDECIDED: &str = "shipping.update_undecided";
 /// Trang của một đơn (giao diện của `orders`).
 const ORDERS_PAGE: &str = "/orders";
 
@@ -158,7 +170,7 @@ pub(crate) fn start(
         }
     }
     let teller = Arc::new(Teller { service: service.clone(), notifier });
-    for event in [MOVED, PROBLEM, IS_LATE, CASH, UNPACKED] {
+    for event in [MOVED, PROBLEM, IS_LATE, CASH, UNPACKED, UNDECIDED] {
         context.subscribe(Subscription::new(event, teller.clone()))?;
     }
     Ok(())
@@ -171,11 +183,17 @@ impl EventHandler for Teller {
         if event.name == UNPACKED {
             return self.unpacked(tenant, &event.payload).await;
         }
+        if event.name == UNDECIDED {
+            return self.undecided(tenant, &event.payload).await;
+        }
         let after = &event.payload["after"];
         let id = |field: &str| after[field].as_str().and_then(|id| Uuid::parse_str(id).ok());
         if event.name == CASH {
-            // Mỗi lần thành lệch một tin; sửa xong rồi lại lệch thì là tin khác.
-            let odd = after["odd"] == true && event.payload["before"]["odd"] != true;
+            // Mỗi lần thành lệch một tin; sửa xong rồi lại lệch thì là tin khác. Đang lệch mà hãng báo thêm một số khác nữa cũng vậy: số ghi ở đơn có thể là số sai.
+            let before = &event.payload["before"];
+            let told = &after["also_told_minor"];
+            let other = !told.is_null() && *told != before["also_told_minor"];
+            let odd = after["odd"] == true && (before["odd"] != true || other);
             let (Some(parcel), Some(cash), true) = (id("parcel_id"), id("id"), odd) else {
                 return Ok(());
             };
@@ -279,6 +297,21 @@ impl Teller {
         let params = json!({"number": payload["order_number"]});
         let (page, staff) = (format!("{ORDERS_PAGE}/{order}"), SHIPPING_WRITE.name());
         self.tell_holders(tenant, org, STAFF_UNPACKED, staff, params, page, key).await
+    }
+
+    /// Tin của hãng chờ người xem quá lâu: báo người sửa được mã của kiện.
+    async fn undecided(&self, tenant: &TenantContext, payload: &Value) -> Result<(), Error> {
+        let id = payload["update_id"].as_str().and_then(|id| Uuid::parse_str(id).ok());
+        let Some(id) = id else { return Ok(()) };
+        let read = tenant.db().read_latest();
+        let find = read.find::<Update>().filter(Update::ID.eq(id)).filter(long_undecided());
+        // Đã đi tiếp trước khi tin kịp đi.
+        let Some(row) = find.one().await? else { return Ok(()) };
+        let params = json!({"code": row.tracking_key});
+        // Mã của event: gửi lại sau khi đã bỏ rồi lại chờ thì là lần báo khác.
+        let key = format!("{id}:{}", row.told_at.map_or(0, |at| at.as_unix_micros()));
+        let (page, staff) = (UPDATES_PAGE.to_owned(), SHIPPING_WRITE.name());
+        self.tell_holders(tenant, row.org_id, STAFF_UNDECIDED, staff, params, page, key).await
     }
 
     async fn tell_staff(

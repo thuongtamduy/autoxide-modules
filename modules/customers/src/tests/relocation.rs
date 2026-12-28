@@ -87,6 +87,9 @@ async fn tach_roi_gop_lai() {
         assert_eq!(refused(&app, "POST", "", "north", Some(json!({"name": "X", "email": "ada@example.com"}))).await.0, 409);
         let twin = customer(&app, "boss", at("Ada ở bên cũ", "ada@example.com", root)).await;
 
+        let people = crate::people::People { outbox: None, secrets: None };
+        modules_common::people_check::parted(&people, (&acme, &moved), Uuid::from_u128(1)).await.unwrap();
+
         let acme = app.merge_tenant("acme-north", "acme", root).await.unwrap();
         assert_eq!(count::<Customer>(&acme).await, 3);
         assert_eq!((count::<Group>(&acme).await, count::<Label>(&acme).await), (1, 1));
@@ -95,6 +98,7 @@ async fn tach_roi_gop_lai() {
         assert_eq!(names(&doubtful), ["Ada"], "the receiving tenant's customer keeps the address");
         let same = ok(&app, "GET", &format!("/{ada}/duplicates"), "boss", None).await;
         assert_eq!(same[0]["id"], json!(twin));
+        modules_common::people_check::joined(&people, &acme, Uuid::from_u128(1)).await.unwrap();
     })
     .await
     .unwrap();

@@ -225,3 +225,32 @@ async fn module_tat_van_lam_du() {
     .await
     .unwrap();
 }
+
+/// Chủ hồ sơ và người viết ghi chú được nêu cho lượt quét mỗi đêm của `privacy`, thôi nêu khi đã xoá. Người không có tài khoản thì không: nêu ID hồ sơ là mọi module xoá dữ liệu của một khách đang có thật.
+#[tokio::test]
+async fn neu_moi_nguoi_con_dau() {
+    TestDatabase::run(async |test| {
+        let app = shop(test).await;
+        world(&app).await;
+        let (people, tenant) = (People { outbox: None, secrets: None }, app.default_tenant());
+        let listed = modules_common::people_check::listed(&people, &tenant).await.unwrap();
+        let read = tenant.db().read_latest();
+        let rows = read.find::<Customer>().all().await.unwrap();
+        let accounts: Vec<Uuid> = rows.iter().filter_map(|row| row.user_id).collect();
+        assert_eq!(
+            (rows.len(), accounts.len(), listed.len()),
+            (2, 1, 2),
+            "chủ hồ sơ và người viết ghi chú"
+        );
+        assert!(listed.contains(&accounts[0]) && rows.iter().all(|row| !listed.contains(&row.id)));
+        // Hồ sơ của người bị xoá thì mất hẳn: thử nó trước, hồ sơ còn lại là của người không có tài khoản.
+        modules_common::person_marks!(people, tenant, [Note[ID] AUTHOR_ID]);
+        let write = tenant.db().begin_write().await.unwrap();
+        let user = Uuid::now_v7();
+        write.update::<Customer>().set(Customer::USER_ID, Some(user)).exec().await.unwrap();
+        write.commit().await.unwrap();
+        assert_eq!(modules_common::people_check::listed(&people, &tenant).await.unwrap(), [user]);
+    })
+    .await
+    .unwrap();
+}

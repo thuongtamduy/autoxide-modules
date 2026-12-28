@@ -119,6 +119,10 @@ impl HeldFiles {
         photo: Option<Uuid>,
     ) -> Result<Option<PublicPhoto>, Error> {
         let Some(file_id) = photo else { return Ok(None) };
+        // Địa chỉ có thể đọc từ bản sao trễ, còn "đang mở không" thì phải theo lần đóng vừa xong.
+        if images::public_now(&self.files, tenant, [file_id]).await?.is_empty() {
+            return Ok(None);
+        }
         let mut urls = images::public_images(&self.files, tenant, [file_id]).await?;
         Ok(urls.remove(&file_id).map(|image| PublicPhoto { file_id, url: image.url }))
     }

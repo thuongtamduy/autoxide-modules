@@ -30,6 +30,7 @@ use crate::events::{self, CustomerCreated, CustomerDeleted, CustomerUpdated};
 use crate::loyalty::entity::{Bucket, Entry, Fact, Member, PointsOrder, TierChange};
 use crate::loyalty::joining::follow_birth_date;
 use crate::loyalty::stake::nothing_to_lose;
+use crate::merge::merged_into;
 use crate::permissions::{CUSTOMERS_DELETE, CUSTOMERS_READ, CUSTOMERS_WRITE};
 use crate::scope;
 use crate::settings::Settings;
@@ -421,11 +422,13 @@ impl CustomerService {
             if !lose_loyalty {
                 nothing_to_lose(&transaction, id).await?;
             }
+            let mut merged = merged_into(&transaction, &[customer.id]).await?;
             delete_rows(&transaction, &[customer.id]).await?;
             let event = CustomerDeleted {
                 org_id: customer.org_id,
                 customer_id: customer.id,
                 erased: false,
+                merged_ids: merged.remove(&customer.id).unwrap_or_default(),
             };
             self.record(&transaction, tenant, Actor::from(principal), id, &event).await?;
             transaction.commit().await

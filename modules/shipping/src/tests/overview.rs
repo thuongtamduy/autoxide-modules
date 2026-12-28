@@ -18,7 +18,7 @@ async fn figures(app: &TestApp, who: &str) -> Vec<Option<i64>> {
     let (status, body) = call(app, who, "GET", "/kernel/figures?limit=100", None).await;
     assert!(status.is_success(), "{body}");
     let all = body["data"].as_array().unwrap();
-    ["to_send", "failed", "returned", "problems"]
+    ["to_send", "failed", "returned", "problems", "cash_odd", "updates_undecided"]
         .into_iter()
         .map(|name| all.iter().find(|one| one["id"] == format!("shipping.{name}")))
         .map(|one| one.and_then(|one| one["count"].as_i64()))
@@ -42,14 +42,14 @@ async fn tim_va_dem() {
             assert_eq!(found(&store, "reader", &q.replace('%', "%25")).await, Vec::<String>::new(), "{q}");
         }
         assert_eq!(found(&store, "nobody", "FK000001").await, Vec::<String>::new());
-        assert_eq!(figures(&store, "reader").await, [Some(4), Some(0), Some(0), Some(0)]);
+        assert_eq!(figures(&store, "reader").await, [Some(4), Some(0), Some(0), Some(0), Some(0), Some(0)]);
         store.say(&two, json!({"status": "failed", "reason": "other"})).await;
         store.app.clock().set(at("2026-12-21T08:00:00Z"));
         store.tells(json!([{"id": "1", "code": three["tracking_code"], "status": "returned", "at": "2026-12-21T07:00:00Z"}])).await;
         ok(&store, "boss", "POST", &format!("/orders/{}/payments", id(&order)), Some(json!({"key": "1", "method": "cod", "amount_minor": 5}))).await;
         drain(&store).await;
-        assert_eq!(figures(&store, "reader").await, [Some(2), Some(1), Some(1), Some(1)]);
-        assert_eq!(figures(&store, "nobody").await, [None; 4]);
+        assert_eq!(figures(&store, "reader").await, [Some(2), Some(1), Some(1), Some(1), Some(0), Some(0)]);
+        assert_eq!(figures(&store, "nobody").await, [None; 6]);
     })
     .await
     .unwrap();

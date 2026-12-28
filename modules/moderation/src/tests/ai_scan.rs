@@ -1,6 +1,6 @@
 //! Quét bằng AI, với nhà cung cấp giả ([`Robot`]): từ lúc bật tới lúc mục mở, đóng; ảnh; câu lệnh lừa; hai bên cùng chạy.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
 use autoxide_files::api::{Attachments, FileInfo, Files, OpenedFile, PublicFile, RecordKey};
@@ -81,9 +81,18 @@ impl Provider for Robot {
     }
 }
 
-/// `files` giả: mở được đúng các file đã đặt, dưới đúng khoá liên kết. Phần thứ hai: ID những file chưa ai công khai.
+/// Lỗi của kho file giả; để riêng vì đây không phải mã lỗi của module này.
+const AWAY: &str = "files.away";
+
+/// `files` giả: mở được đúng các file đã đặt, dưới đúng khoá liên kết. Phần thứ hai: ID những file chưa ai công khai. Phần thứ ba: file mà
+/// chủ nó thôi công khai đúng lúc nó được đọc. Phần thứ tư: từng lần hỏi "còn công khai không" sắp tới có hỏng không.
 #[derive(Default)]
-pub(crate) struct Drawer(pub Mutex<Vec<Sheet>>, pub Mutex<Vec<Uuid>>);
+pub(crate) struct Drawer(
+    pub Mutex<Vec<Sheet>>,
+    pub Mutex<Vec<Uuid>>,
+    pub Mutex<Option<Uuid>>,
+    pub Mutex<Vec<bool>>,
+);
 
 /// Khoá liên kết, ID file, kiểu nội dung, nội dung.
 type Sheet = (String, Uuid, &'static str, Vec<u8>);
@@ -133,6 +142,8 @@ impl Attachments for Drawer {
             .find(|(key, id, ..)| key == record.as_str() && *id == file_id)
             .cloned();
         let (_, id, kind, bytes) = found.ok_or_else(|| no_file(false))?;
+        // Chủ ảnh thôi công khai đúng lúc ảnh đang được đọc.
+        self.1.lock().unwrap().extend(self.2.lock().unwrap().take_if(|closing| *closing == id));
         if kind == "broken" {
             return Err(Error::internal("the storage is away"));
         }
@@ -161,9 +172,17 @@ impl Files for Drawer {
         _: &TenantContext,
         ids: &[Uuid],
     ) -> Result<HashMap<Uuid, PublicFile>, Error> {
+        // Bản sao trễ: chưa biết ảnh nào vừa thôi công khai. Hỏi ở đây để quyết định gửi ảnh ra ngoài là sai.
+        Ok(ids.iter().map(|id| (*id, PublicFile::new("/x"))).collect())
+    }
+
+    async fn public_now(&self, _: &TenantContext, ids: &[Uuid]) -> Result<HashSet<Uuid>, Error> {
+        let mut fails = self.3.lock().unwrap();
+        if !fails.is_empty() && fails.remove(0) {
+            return Err(Error::unavailable(AWAY, "The file store is away."));
+        }
         let private = self.1.lock().unwrap();
-        let open = ids.iter().filter(|id| !private.contains(id));
-        Ok(open.map(|id| (*id, PublicFile::new("/x"))).collect())
+        Ok(ids.iter().copied().filter(|id| !private.contains(id)).collect())
     }
 }
 
@@ -749,6 +768,31 @@ async fn anh_chua_cong_khai_thi_khong_gui() {
         stage.wait(Duration::from_secs(31)).await;
         let calls = stage.robot.take();
         assert_eq!((calls.len(), calls[0].images), (1, 2));
+    })
+    .await
+    .unwrap();
+}
+
+/// Ảnh thôi công khai trong lúc đang được đọc để gửi: không gửi nó, và lượt sau vẫn xem phần còn lại của bản ghi.
+#[tokio::test]
+async fn anh_vua_thoi_cong_khai_thi_khong_gui() {
+    TestDatabase::run(async |test| {
+        let stage = stage(test).await;
+        let id = stage.shelf.put(&stage.tenant, root(&stage.app), "Bình giữ nhiệt");
+        let (open, closing) = (Uuid::now_v7(), Uuid::now_v7());
+        let key = format!("shop.item:{id}");
+        for (file, byte) in [(open, 1), (closing, 2)] {
+            let sheet = (key.clone(), file, "image/png", vec![byte]);
+            stage.drawer.0.lock().unwrap().push(sheet);
+            stage.shelf.edit(&stage.tenant, id, |record| record.picture("photo", file));
+        }
+        *stage.drawer.2.lock().unwrap() = Some(closing);
+        stage.turn_on(json!({"pictures": true})).await;
+        stage.wait(Duration::from_secs(31)).await;
+        stage.wait(Duration::from_secs(31)).await;
+        let calls = stage.robot.take();
+        assert_eq!(calls.iter().map(|call| call.images).collect::<Vec<_>>(), [1]);
+        assert!(stage.checks().await.iter().all(|row| row.due_at.is_none()));
     })
     .await
     .unwrap();

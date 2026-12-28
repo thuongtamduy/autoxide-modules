@@ -215,14 +215,14 @@ fn next_code(app: &TestApp, code: &str) {
     app.api::<FakeCarrier>().unwrap().0.lock().unwrap().next_code = Some(code.to_owned());
 }
 
-async fn broken(tenant: &TenantContext, table: &str) {
+pub(super) async fn broken(tenant: &TenantContext, table: &str) {
     let write = autoxide_testkit::all_tenants(tenant.database()).begin_write().await.unwrap();
     let sql = format!("ALTER TABLE {table} RENAME TO gone");
     write.sql(&sql).execute().await.unwrap();
     write.commit().await.unwrap();
 }
 
-/// Nhánh đã tách đang HỎNG (đọc bảng nào của nó cũng lỗi): tin về kiện của chính khách cũ. `code`: gõ tay hay hãng trả (đối chứng).
+/// Nhánh đã tách đang HỎNG (đọc bảng nào của nó cũng lỗi): tin về kiện của chính khách cũ. Mã hãng trả thì làm ngay; mã gõ tay thì chờ, vì mã đó có thể là của một kiện ở nhánh.
 async fn nhanh_hong(test: &TestDatabase, typed: bool, table: &str) {
     let (app, acme, tree) = acme(test).await;
     shop(&app, tree.a.as_uuid(), "A").await;
@@ -238,7 +238,8 @@ async fn nhanh_hong(test: &TestDatabase, typed: bool, table: &str) {
     broken(&north, table).await;
     let (status, answer) = send(&app, &hook, acme.id(), &delivered()).await;
     let got = (text(&see(&app, "boss", &one).await["status"]), paid(&app, "boss", &order).await);
-    assert_eq!((status.as_u16(), got), (200, ("delivered".to_owned(), 125_000)), "{answer}");
+    let expected = if typed { ("waiting", 0) } else { ("delivered", 125_000) };
+    assert_eq!((status.as_u16(), (&*got.0, got.1)), (200, expected), "{answer}");
 }
 
 #[tokio::test]
@@ -256,7 +257,7 @@ async fn nhanh_hong_so_tin_ma_go() {
     TestDatabase::run(async |test| nhanh_hong(test, true, "shipping_update").await).await.unwrap();
 }
 
-/// `acme` (từng tách `north`) gộp vào `big`; `north` hỏng. Tin tới địa chỉ cũ về kiện của `big`, mã hãng trả.
+/// `acme` (từng tách `north`) gộp vào `big`; `north` hỏng. Tin tới địa chỉ cũ về kiện của `big`, mã hãng trả. Địa chỉ nói rõ tin là của tài khoản `acme`, nên không phải chờ ai. Tới địa chỉ của `big` thì phải nghe cả `north` rồi mới biết không ai khác mang mã đó.
 #[tokio::test]
 async fn nhanh_hong_sau_khi_gop() {
     TestDatabase::run(async |test| {
@@ -273,15 +274,25 @@ async fn nhanh_hong_sau_khi_gop() {
         drain(&app).await;
         app.clock().set(at("2026-12-20T09:00:00Z"));
         broken(&north, "shipping_parcel").await;
+        let new = hook_of(&app, "big").await;
+        let (status, answer) = send(&app, &new, big.id(), &delivered()).await;
+        let seen = async || {
+            (text(&see(&app, "big", &one).await["status"]), paid(&app, "big", &order).await)
+        };
+        assert_eq!((status.as_u16(), seen().await), (200, ("waiting".to_owned(), 0)), "{answer}");
+        let kept = rows(&big).await;
+        assert_eq!(kept[0].2.as_deref(), Some("shipping.update_undecided"), "{kept:?}");
         let (status, answer) = send(&app, &old, big.id(), &delivered()).await;
-        let got = (text(&see(&app, "big", &one).await["status"]), paid(&app, "big", &order).await);
-        assert_eq!((status.as_u16(), got), (200, ("delivered".to_owned(), 125_000)), "{answer}");
+        let done = ("delivered".to_owned(), 125_000);
+        assert_eq!((status.as_u16(), seen().await), (200, done), "{answer}");
     })
     .await
     .unwrap();
 }
 
-/// Tin của khoá `acme` đang chờ lúc gộp (nói 1.000 đ). Sau đó tài khoản của `big` báo tin trùng mã tin, mã vận đơn (125.000 đ) về kiện của `big`. Dòng cũ được nới ra: nội dung ký bằng khoá cũ không được nói về kiện của `big`.
+/// Tin của tài khoản `acme` đang chờ lúc gộp (nói 1.000 đ), chưa kiện nào mang mã. Sau khi gộp có người gõ mã đó vào một kiện: khách này nay có cả hai tài khoản và mã gõ tay không nói kiện là của tài khoản nào, nên tin đang chờ là tin về kiện đó.
+///
+/// Rồi tài khoản kia báo 125.000 đ. Tiền đã ghi vào đơn không tự đổi theo hãng (một khoản đã ghi chỉ người mới sửa), nhưng số sau KHÔNG được mất im lặng: khoản thu mang cả hai số và vấn đề `cash_reported_twice`, số liệu tổng quan đếm nó, cửa hàng được báo.
 #[tokio::test]
 async fn noi_homes_giu_noi_dung_cu() {
     TestDatabase::run(async |test| {
@@ -298,11 +309,22 @@ async fn noi_homes_giu_noi_dung_cu() {
         let new = hook_of(&app, "big").await;
         let (order, one) = packed(&app, "big", &c, Some("X1")).await;
         pass(&app, Duration::from_mins(20)).await;
-        assert_eq!(paid(&app, "big", &order).await, 0, "chưa ai của big nói gì");
+        assert_eq!(paid(&app, "big", &order).await, 1_000, "{:?}", rows(&big).await);
         assert_eq!(send(&app, &new, big.id(), &delivered()).await.0.as_u16(), 200);
         pass(&app, Duration::from_mins(20)).await;
         let got = (text(&see(&app, "big", &one).await["status"]), paid(&app, "big", &order).await);
-        assert_eq!(got, ("delivered".to_owned(), 125_000), "{:?}", rows(&big).await);
+        assert_eq!(got, ("delivered".to_owned(), 1_000), "{:?}", rows(&big).await);
+        let uri = format!("/shipping/collections?parcel_id={}", id(&one));
+        let cash = ok(&app, "big", "GET", &uri, None).await[0].clone();
+        assert_eq!(
+            (&cash["collected_minor"], &cash["also_told_minor"], &cash["odd"], &cash["problem"]),
+            (&json!(1_000), &json!(125_000), &json!(true), &json!("shipping.cash_reported_twice"))
+        );
+        let figures = ok(&app, "big", "GET", "/kernel/figures?limit=100", None).await;
+        let odd = figures.as_array().unwrap().iter().find(|one| one["id"] == "shipping.cash_odd");
+        assert_eq!(odd.unwrap()["count"], 1);
+        let sent = app.api::<FakeNotifier>().unwrap().sent();
+        assert_eq!(sent.iter().filter(|one| one.kind == "shipping.cash_odd").count(), 2);
     })
     .await
     .unwrap();
@@ -381,6 +403,11 @@ async fn bo_roi_nhanh_khac_nghi(test: &TestDatabase, other_rests: bool) {
     }
     assert_eq!(send(&app, &hook, acme.id(), &delivered()).await.0.as_u16(), 200);
     pass(&app, Duration::from_mins(20)).await;
+    if other_rests {
+        assert_eq!(paid(&app, "boss", &order).await, 0, "chưa hỏi được `south`");
+        turn(&app, &south, "active").await;
+        pass(&app, Duration::from_mins(20)).await;
+    }
     assert_eq!(
         paid(&app, "boss", &order).await,
         125_000,
@@ -400,7 +427,9 @@ async fn nhanh_khac_dang_mo() {
     TestDatabase::run(async |test| bo_roi_nhanh_khac_nghi(test, false).await).await.unwrap();
 }
 
-/// Hai tài khoản trùng mã vận đơn VÀ mã tin, cả hai mã do hãng trả, sau khi gộp. Tin về kiện P (tài khoản `acme`) không đổi gì ở P ("đã huỷ"), hay P đang bận; rồi tin về Q (tài khoản `north`).
+/// Hai tài khoản trùng mã vận đơn VÀ mã tin, cả hai mã do hãng trả, sau khi gộp. Tin tới địa chỉ của khách ở lại có thể là của tài khoản nào cũng được (người ta dán lại địa chỉ đó cho cả hai), nên nó chờ người xem và không kiện nào được ghi theo nó. Tin tới địa chỉ CŨ của khách đã gộp thì chỉ có thể là của tài khoản `north`: nó vào đúng kiện Q ngay, không chờ ai.
+///
+/// Tin về kiện P (tài khoản `acme`) không đổi gì ở P ("đã huỷ"), hay P đang bận; rồi tin về Q (tài khoản `north`).
 async fn trung_hai_tai_khoan(test: &TestDatabase, how: &str) {
     let (app, acme, tree) = acme(test).await;
     let a = shop(&app, tree.a.as_uuid(), "A").await;
@@ -434,11 +463,15 @@ async fn trung_hai_tai_khoan(test: &TestDatabase, how: &str) {
         pass(&app, Duration::from_mins(20)).await;
     }
     let of_p = text(&see(&app, "boss", &p).await["status"]);
-    let of_p = if how == "silent" { "delivered".to_owned() } else { of_p };
     let got =
         (of_p, text(&see(&app, "boss", &q).await["status"]), paid(&app, "boss", &q_order).await);
-    let all = ("delivered".to_owned(), "delivered".to_owned(), 125_000);
-    assert_eq!(got, all, "{:?}", rows(&acme).await);
+    let only_q = ("waiting".to_owned(), "delivered".to_owned(), 125_000);
+    let kept = rows(&acme).await;
+    assert_eq!(got, only_q, "{kept:?}");
+    let undecided = Some("shipping.update_undecided".to_owned());
+    let of_q = Some(uuid(&id(&q)));
+    let expected = [("waiting".to_owned(), None, undecided), ("applied".to_owned(), of_q, None)];
+    assert_eq!(kept, expected);
 }
 
 #[tokio::test]
@@ -490,14 +523,15 @@ async fn nhanh_dung(test: &TestDatabase, table: Option<&str>, south_first: bool)
         let sql = format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE");
         write.sql(&sql).execute().await.unwrap();
     }
-    let start = std::time::Instant::now();
     let said = cash_only();
     let asked = send(&app, &hook, acme.id(), &said);
-    let answer = tokio::time::timeout(std::time::Duration::from_secs(45), asked).await;
-    let took = start.elapsed();
+    // Bảng còn bị khoá suốt lúc hỏi: có câu trả lời 200 nghĩa là tin không đứng chờ nhánh đó.
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(120), asked).await;
     drop(write);
+    let (status, answer) = answer.expect("đứng chờ nhánh không trả lời");
+    assert_eq!(status.as_u16(), 200, "{answer}");
     let sums = (paid(&app, "south", &one_order).await, paid(&app, "boss", &two_order).await);
-    assert!(sums == (125_000, 0) && took.as_secs() < 20, "{sums:?}, chờ {took:?}, {answer:?}");
+    assert_eq!(sums, (125_000, 0));
 }
 
 #[tokio::test]
@@ -519,7 +553,7 @@ async fn khong_nhanh_nao_dung() {
     TestDatabase::run(async |test| nhanh_dung(test, None, true).await).await.unwrap();
 }
 
-/// Sau khi gộp, hai kiện gõ cùng mã bằng hai tài khoản; cùng một tin tới cả địa chỉ cũ lẫn mới, nhiều bản cùng lúc, cùng job. Mỗi tin một dòng, một chặng.
+/// Sau khi gộp, cùng một tin (hai kiện cùng mã ở hai tài khoản thì để người xem: `review19.rs`) tới cả địa chỉ cũ lẫn mới, nhiều bản cùng lúc, cùng job. Mỗi tin làm một lần: một dòng gắn với kiện, một chặng.
 #[tokio::test]
 async fn dong_thoi_hai_dia_chi() {
     TestDatabase::run(async |test| {
@@ -531,7 +565,7 @@ async fn dong_thoi_hai_dia_chi() {
         app.merge_tenant("acme", "big", top.a).await.unwrap();
         drain(&app).await;
         let new = hook_of(&app, "big").await;
-        let (two, _) = packed(&app, "big", &b, Some("X1")).await;
+        let (two, _) = packed(&app, "big", &b, Some("X2")).await;
         let signer = big.id();
         for turn in 0..6 {
             let when = format!("2026-12-20T03:0{turn}:00Z");
@@ -557,9 +591,11 @@ async fn dong_thoi_hai_dia_chi() {
             find.all().await.unwrap().into_iter().filter_map(|row| row.place).collect();
         places.sort();
         assert_eq!(places, ["m0", "m1", "m2", "m3", "m4", "m5"]);
-        assert_eq!(rows(&big).await.len(), 6, "{:?}", rows(&big).await);
-        let sums = paid(&app, "big", &one).await + paid(&app, "big", &two).await;
-        assert!(sums == 1_000 || sums == 2_000, "{sums}");
+        // Mỗi tin đúng một dòng gắn với kiện. Bản gửi trùng tới sau khi tin đã xong có thể có dòng riêng (chữ ký nói thay cho hai tài khoản, dòng đã xong chỉ nói về một), nhưng nó phải đóng, và không kêu gì.
+        let kept = rows(&big).await;
+        assert_eq!(kept.iter().filter(|row| row.1.is_some()).count(), 6, "{kept:?}");
+        assert!(kept.iter().all(|row| row.0 == "applied" && row.2.is_none()), "{kept:?}");
+        assert_eq!((paid(&app, "big", &one).await, paid(&app, "big", &two).await), (1_000, 0));
     })
     .await
     .unwrap();
@@ -640,7 +676,9 @@ impl World {
         all
     }
     async fn deliver(&mut self, index: usize, dice: &mut Dice, twice: bool) -> Result<(), String> {
-        let hook = if self.merged && dice.roll(2) == 0 { &self.new } else { &self.old };
+        // `G3` là mã hãng trả cho tài khoản của `big`: hãng không gửi nó tới địa chỉ của `acme`.
+        let theirs = self.sent[index].said[0]["code"] == "G3";
+        let hook = if self.merged && (theirs || dice.roll(2) == 0) { &self.new } else { &self.old };
         let signer = self.holder().1.id();
         let said = &self.sent[index].said;
         let mut answers = Vec::new();
@@ -699,7 +737,7 @@ impl World {
                 let find = read.find::<Parcel>().filter(Parcel::ID.eq(row.parcel_id));
                 let parcel = find.one().await.unwrap().unwrap();
                 let told = self.sent.iter().find(|told| told.name == name).unwrap();
-                if !told.allowed.contains(&parcel.booked_in.unwrap()) {
+                if crate::updates::shared(&told.allowed, &parcel).is_empty() {
                     return Err(format!("{name} nói về tài khoản khác"));
                 }
             }
@@ -914,19 +952,43 @@ async fn steps(world: &mut World, seed: u64, a: &Shop, b: &Shop) -> Result<(), S
     }
     world.look().await?;
     let mut steps = Vec::new();
+    let (mut all, mut parcels): (Vec<Update>, Vec<Parcel>) = Default::default();
+    for tenant in world.tenants() {
+        let read = tenant.db().read_latest();
+        all.extend(read.find::<Update>().all().await.unwrap());
+        parcels.extend(read.find::<Parcel>().all().await.unwrap());
+    }
+    // Tin được chờ người xem chỉ khi máy thật sự không biết được: chữ ký nói thay cho nhiều tài khoản, và mã đó đang ở kiện của tài khoản khác với tài khoản đã làm tin này, hay ở kiện của hai tài khoản.
+    let unclear = |row: &Update| {
+        let signed = crate::text::ids_of(&row.homes);
+        let mut holding: Vec<Uuid> = parcels
+            .iter()
+            .filter(|one| one.tracking_key.as_deref() == Some(&row.tracking_key) && !one.code_lost)
+            .flat_map(|one| crate::updates::shared(&signed, one))
+            .collect();
+        holding.sort();
+        holding.dedup();
+        let done =
+            all.iter().filter(|one| one.event_key == row.event_key && one.parcel_id.is_some());
+        let done: Vec<Uuid> = done.flat_map(|one| crate::text::ids_of(&one.homes)).collect();
+        let other = !done.is_empty() && holding.iter().any(|account| !done.contains(account));
+        signed.len() > 1 && row.problem.is_some() && (holding.len() > 1 || other)
+    };
+    let mut asked = std::collections::BTreeSet::new();
+    for row in all.iter().filter(|row| row.state == "waiting") {
+        if !unclear(row) {
+            return Err(format!("{} chờ mãi", row.event_key));
+        }
+        asked.insert(row.event_key.clone());
+    }
     for tenant in world.tenants() {
         let read = tenant.db().read_latest();
         let find = read.find::<History>().filter(History::CREATED_BY_KIND.eq("carrier".to_owned()));
         steps.extend(find.order_asc(History::ID).all().await.unwrap());
-        for row in read.find::<Update>().all().await.unwrap() {
-            if row.state == "waiting" {
-                return Err(format!("{} chờ mãi", row.event_key));
-            }
-        }
     }
     for told in &world.sent {
         let count = steps.iter().filter(|row| row.place.as_deref() == Some(&told.name)).count();
-        if count != 1 && !(told.foreign && count == 0) {
+        if count != 1 && !(count == 0 && (told.foreign || asked.contains(&told.name))) {
             return Err(format!("{} làm {count} lần", told.name));
         }
     }

@@ -15,7 +15,6 @@ pub(crate) const FIELDS: &[ContentField] = &[
             "CreateDeliveryZoneRequest.province_code",
             "CreateParcelRequest.tracking_code",
             "GuestParcelsRequest.number",
-            "POST /shipping/webhooks/{carrier}/{token}",
             "QuoteDeliveryRequest.commune_code",
             "QuoteDeliveryRequest.province_code",
             "RecordParcelStatusRequest.reason",

@@ -4,7 +4,7 @@ use autoxide_kernel::event::{Delivered, EventHandler as _};
 use autoxide_kernel::privacy::USER_DELETED;
 
 use super::*;
-use crate::entity::{Cash, History, Update};
+use crate::entity::{Cash, History, Parcel, Tariff, Update};
 use crate::people::People;
 
 #[tokio::test]
@@ -90,6 +90,30 @@ async fn chu_tu_do_het_han() {
         pass(&store, Duration::from_days(32)).await;
         assert_eq!(left().await, (0, 0));
         assert_eq!(store.seen(&parcel).await["status"], "delivered");
+    })
+    .await
+    .unwrap();
+}
+
+/// Từng cột giữ ID người đều được nêu cho lượt quét mỗi đêm của `privacy`, và thôi nêu khi đã bỏ dấu.
+#[tokio::test]
+async fn neu_moi_nguoi_con_dau() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 100_000, 9).await;
+        let (_, parcel) = store.packed(&store.fake, &pan).await;
+        store.tells(json!([{"id": "1", "code": parcel["tracking_code"], "status": "picked_up", "at": "2026-12-20T02:00:00Z"}])).await;
+        let tenant = store.default_tenant();
+        assert_eq!(modules_common::people_check::listed(&People, &tenant).await.unwrap(), [Uuid::from_u128(BOSS)]);
+        modules_common::person_marks!(People, tenant, [
+            Parcel[ID] CREATED_BY,
+            Parcel[ID] DOING_BY,
+            History[ID] CREATED_BY,
+            Cash[ID] CHECKED_BY,
+            Cash[ID] REPORTED_BY,
+            Update[ID] CREATED_BY,
+            Tariff[ID] CREATED_BY,
+        ]);
     })
     .await
     .unwrap();

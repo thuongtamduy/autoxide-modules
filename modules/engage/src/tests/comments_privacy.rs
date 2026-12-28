@@ -237,3 +237,58 @@ async fn don_dong_thoi_voi_yeu_cau_go() {
     .await
     .unwrap();
 }
+
+/// Người viết, người báo, người đang bị chặn được nêu cho lượt quét mỗi đêm của `privacy`. Đã xoá thì thôi nêu, dù bản đã gỡ vì vi phạm, nhật ký duyệt và dấu chặn còn giữ ID theo luật: nêu lại thì mỗi đêm một event.
+#[tokio::test]
+async fn neu_moi_nguoi_con_dau() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let entry = published(&app, "boss", "bai", None).await;
+        trusted(&app, "lan", LAN, "Lan", &entry).await;
+        let minh = trusted(&app, "minh", MINH, "Minh", &entry).await;
+        let taken = write(&app, "lan", &entry, "Vi phạm").await;
+        moderate(&app, &taken, "take_down").await;
+        let uri = format!("/engage/public/comments/{minh}/reports");
+        ok(&app, "POST", &uri, "lan", Some(json!({"reason": "spam"}))).await;
+        let blocks = format!("/engage/commenters/{}/blocks", Uuid::from_u128(LAN));
+        ok(&app, "POST", &blocks, "boss", Some(json!({"reason": "spam"}))).await;
+        let people = crate::people::People { parts: vec![std::sync::Arc::new(CommentPerson)] };
+        let tenant = app.default_tenant();
+        let mut known = [LAN, MINH].map(Uuid::from_u128);
+        known.sort_unstable();
+        assert_eq!(modules_common::people_check::listed(&people, &tenant).await.unwrap(), known);
+        modules_common::person_marks!(people, tenant, [Report[ID] REPORTER_ID]);
+        // Người bị xoá thì bình luận của họ đi theo và tài khoản mang dấu đã quên, nên hai cột này thử trên một người mới, mỗi lần chỉ một cột có dấu.
+        let nga = trusted(&app, "hoa", HOA, "Hoa", &entry).await;
+        let write = tenant.db().begin_write().await.unwrap();
+        let gone = write.delete::<Account>().filter(Account::USER_ID.eq(Uuid::from_u128(HOA)));
+        gone.exec().await.unwrap();
+        write.commit().await.unwrap();
+        let listed = modules_common::people_check::listed(&people, &tenant).await.unwrap();
+        assert_eq!(listed, [Uuid::from_u128(HOA)], "chỉ còn dấu ở bình luận {nga}");
+        modules_common::people_check::deleted(&people, &tenant, listed[0]).await.unwrap();
+        assert!(modules_common::people_check::listed(&people, &tenant).await.unwrap().is_empty());
+        let write = tenant.db().begin_write().await.unwrap();
+        let back = write.update::<Account>().set(Account::FORGOTTEN_AT, None);
+        back.filter(Account::USER_ID.eq(Uuid::from_u128(LAN))).exec().await.unwrap();
+        write.commit().await.unwrap();
+        let listed = modules_common::people_check::listed(&people, &tenant).await.unwrap();
+        assert_eq!(listed, [Uuid::from_u128(LAN)], "chỉ còn dấu ở sổ tài khoản viết bình luận");
+        modules_common::people_check::deleted(&people, &tenant, listed[0]).await.unwrap();
+        assert!(modules_common::people_check::listed(&people, &tenant).await.unwrap().is_empty());
+        // Lệnh chặn đã tính hạn giữ thì không nêu; còn hiệu lực thì nêu.
+        let write = tenant.db().begin_write().await.unwrap();
+        write.update::<Block>().set(Block::ENDED_AT, None).exec().await.unwrap();
+        write.commit().await.unwrap();
+        modules_common::person_marks!(people, tenant, [Report[ID] REPORTER_ID]);
+        let write = tenant.db().begin_write().await.unwrap();
+        write.update::<Block>().set(Block::ENDED_AT, None).exec().await.unwrap();
+        write.commit().await.unwrap();
+        assert_eq!(
+            modules_common::people_check::listed(&people, &tenant).await.unwrap(),
+            [Uuid::from_u128(LAN)]
+        );
+    })
+    .await
+    .unwrap();
+}

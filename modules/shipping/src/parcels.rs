@@ -15,9 +15,10 @@ use uuid::Uuid;
 
 use crate::api::ParcelStatus as Status;
 use crate::bookings::{by_hand, may_be_booked};
-use crate::entity::{History, Parcel, ParcelLine, Service, booking, kind};
+use crate::entity::{Account, History, Parcel, ParcelLine, Service, booking, kind};
 use crate::errors::{
-    cash_not_allowed, order_not_found, parcel_not_found, service_not_found, wrong_status,
+    carrier_unknown, cash_not_allowed, order_not_found, parcel_not_found, service_not_found,
+    wrong_status,
 };
 use crate::moves::{Right, Step, lock_parcel, next, save};
 use crate::permissions::{SHIPPING_READ, SHIPPING_WRITE};
@@ -187,29 +188,33 @@ impl ShippingService {
         Ok(order)
     }
 
-    /// Cách giao của kiện: cách được nêu, không thì cách người mua đã chọn. `None`: đơn dùng bảng phí của `orders`.
+    /// Cách giao của kiện: cách được nêu, không thì cách người mua đã chọn. `None`: đơn dùng bảng phí của `orders`. Kèm: gói của khách không còn bộ nối của hãng đó, nên chỉ được trả kiện đã có, không được lập kiện mới.
     async fn service_for(
         &self,
         tenant: &TenantContext,
         order: &OrderInfo,
         asked: Option<Uuid>,
-    ) -> Result<Option<Service>, Error> {
+    ) -> Result<(Option<Service>, bool), Error> {
         let read = tenant.db().read_latest();
         if let Some(id) = asked {
             // Người gói hàng đổi được sang cách khác, miễn là cửa hàng này đang dùng nó.
             let all = offered(&read, tenant, order.org_id).await?;
-            return all
-                .into_iter()
-                .find(|one| one.id == id)
-                .ok_or_else(service_not_found)
-                .map(Some);
+            let service = all.into_iter().find(|one| one.id == id).ok_or_else(service_not_found)?;
+            // Gói của khách không còn bộ nối thì không chọn mới hãng đó được. Cách người mua đã chọn (và đã trả phí) thì vẫn gửi được.
+            let gone = match &service.carrier {
+                Some(name) if chosen(order.shipping_code.as_deref()) != Some(id) => {
+                    self.carriers.offered_one(tenant, name).await?.is_none()
+                }
+                _ => false,
+            };
+            return Ok((Some(service), gone));
         }
-        let Some(id) = chosen(order.shipping_code.as_deref()) else { return Ok(None) };
+        let Some(id) = chosen(order.shipping_code.as_deref()) else { return Ok((None, false)) };
         let chain = scope::chain(&read, tenant, order.org_id).await?;
         let find = read.find::<Service>().filter(Service::ID.eq(id));
         // Đã xoá, hay ở lại với khách cũ khi tách: người mua đã chọn (và trả phí cho) một cách không còn nữa, nên người gói phải chọn thay, không tự đoán.
         let kept = find.filter(Service::ORG_ID.is_in(chain)).one().await?;
-        kept.map(Some).ok_or_else(|| {
+        kept.map(|kept| (Some(kept), false)).ok_or_else(|| {
             Error::conflict(
                 "shipping.service_gone",
                 "The way to deliver the buyer chose is not here any more. Say with `service_id` how to send this order.",
@@ -246,7 +251,7 @@ impl ShippingService {
                 "This order has no goods to send.",
             ));
         }
-        let service = self.service_for(tenant, order, input.service_id).await?;
+        let (service, carrier_gone) = self.service_for(tenant, order, input.service_id).await?;
         let kind = match &service {
             Some(service) => service.kind.clone(),
             None if order.pickup => kind::PICKUP.to_owned(),
@@ -375,6 +380,9 @@ impl ShippingService {
             delivery_minutes: None,
             closed_at: None,
             cleaned_at: None,
+            label_asked_at: None,
+            code_at: None,
+            code_homes: None,
             created_by: who.user_id,
             created_by_kind: who.kind.clone(),
             created_at: now,
@@ -411,10 +419,17 @@ impl ShippingService {
                     && (input.tracking_code.is_none() || live.tracking_key == parcel.tracking_key);
                 return if same { Ok(live.id) } else { Err(parcel_exists(live)) };
             }
+            if carrier_gone {
+                return Err(carrier_unknown());
+            }
             let position = known.iter().map(|one| one.position).max().unwrap_or(0) + 1;
             code_free(&transaction, parcel).await?;
             let number = format!("{}-{position}", parcel.order_number);
-            let parcel = Parcel { position, number, ..parcel.clone() };
+            let code_homes = match (&parcel.carrier, &parcel.tracking_code) {
+                (Some(_), Some(_)) => typed_for(&transaction, tenant).await?,
+                _ => None,
+            };
+            let parcel = Parcel { position, number, code_homes, ..parcel.clone() };
             transaction.insert(parcel.clone()).exec().await?;
             transaction.insert_many(lines.iter().cloned()).exec().await?;
             if parcel.carrier.is_some() {
@@ -599,6 +614,11 @@ impl ShippingService {
                 }
                 rewrite(&mut after, carrier_name.as_ref(), new_code, size, tenant);
                 if new_code.is_some() {
+                    let typed = after.carrier.is_some() && after.tracking_code.is_some();
+                    after.code_homes = match typed {
+                        true => typed_for(&transaction, tenant).await?,
+                        false => None,
+                    };
                     code_free(&transaction, &after).await?;
                 }
             }
@@ -651,6 +671,19 @@ async fn code_free(transaction: &TenantTx, parcel: &Parcel) -> Result<(), Error>
     let taken = Cond::any().with(Parcel::CODE_GIVEN.eq(true)).with(live);
     let known = find.filter(Parcel::ID.ne(parcel.id)).filter(taken).exists().await?;
     if known { Err(code_taken()) } else { Ok(()) }
+}
+
+/// Những tài khoản mà một mã vừa gõ ở khách này có thể là của nó; `None`: khách chỉ có tài khoản của mình.
+async fn typed_for(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+) -> Result<Option<String>, Error> {
+    let own = tenant.id().as_uuid();
+    let find = transaction.find::<Account>().filter(Account::HOME.ne(own));
+    let others = find.order_asc(Account::ID).select((Account::HOME,)).all().await?;
+    let homes: Vec<Uuid> =
+        std::iter::once(own).chain(others.into_iter().map(|(home,)| home)).collect();
+    Ok((homes.len() > 1).then(|| text::ids(&homes)))
 }
 
 /// Ghi hãng, mã, kích thước mới vào `after`.

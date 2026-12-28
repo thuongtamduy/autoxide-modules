@@ -11,6 +11,8 @@ pub mod contact;
 pub mod csv;
 pub mod languages;
 pub mod parts;
+#[doc(hidden)]
+pub mod people_check;
 pub mod scope;
 pub mod settings;
 pub mod slug;

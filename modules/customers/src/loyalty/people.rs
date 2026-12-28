@@ -2,6 +2,7 @@
 
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
+use autoxide_kernel::privacy::PeoplePage;
 use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::TenantContext;
 use serde_json::{Value, json};
@@ -89,6 +90,16 @@ pub(crate) async fn written_by(tenant: &TenantContext, user: Uuid) -> Result<i64
     let tiers = read.find::<TierChange>().filter(TierChange::CREATED_BY.eq(Some(user)));
     let rules = read.find::<Version>().filter(Version::CREATED_BY.eq(Some(user)));
     Ok(lines + tiers.count().await? + rules.count().await?)
+}
+
+/// Những tài khoản còn dấu ở việc họ từng làm: đúng các cột mà [`forget_staff`] bỏ.
+pub(crate) async fn staff(tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+    let read = tenant.db().read_latest();
+    Ok(page.merge([
+        page.read(read.find::<Entry>(), Entry::CREATED_BY).await?,
+        page.read(read.find::<TierChange>(), TierChange::CREATED_BY).await?,
+        page.read(read.find::<Version>(), Version::CREATED_BY).await?,
+    ]))
 }
 
 /// Tài khoản nhân viên bị xoá: bỏ tên họ khỏi những gì họ từng làm; con số ở lại.

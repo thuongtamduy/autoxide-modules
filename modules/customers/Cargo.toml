@@ -28,8 +28,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-# `FakeNotifier`.
-autoxide-notifications = { workspace = true, features = ["testing"] }
 # `unstable` (chỉ test): xuất / xoá qua đúng sổ dữ liệu cá nhân mà module `auth`, `privacy` của core hỏi.
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true

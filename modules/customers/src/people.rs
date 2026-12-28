@@ -15,7 +15,7 @@ use std::sync::Arc;
 use autoxide_kernel::db::{Cond, Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Actor, Delivered, EventHandler, Outbox};
-use autoxide_kernel::privacy::{PersonalData, Subject, SubjectData, deleted_user};
+use autoxide_kernel::privacy::{PeoplePage, PersonalData, Subject, SubjectData, deleted_user};
 use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -26,6 +26,7 @@ use crate::contacts::{self, SelfTyped};
 use crate::entity::{Address, Customer, CustomerLabel, Group, Label, Merged, Note};
 use crate::events::{CustomerDeleted, CustomerUpdated, customer_subject};
 use crate::loyalty::people as loyalty;
+use crate::merge::merged_into;
 use crate::service::{delete_rows, save_profile};
 use crate::text::Profile;
 
@@ -48,6 +49,17 @@ impl PersonalData for People {
         let wrote = read.find::<Note>().filter(Note::AUTHOR_ID.eq(Some(user_id))).count().await?;
         let adjusted = loyalty::written_by(tenant, user_id).await?;
         Ok(json!({ "profile": profile, "notes_written": wrote, "loyalty_changes_made": adjusted }))
+    }
+
+    /// Những tài khoản mà phần nhận `USER_DELETED` ở dưới còn thứ để xoá: chủ hồ sơ (gắn bằng phiên của chính họ, không ai gõ được), người viết ghi chú, và người từng sửa điểm, đặt hạng, soạn quy tắc. ID của hồ sơ thì không nêu: người không có tài khoản sẽ
+    /// bị coi là tài khoản đã xoá.
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let read = tenant.db().read_latest();
+        Ok(page.merge([
+            page.read(read.find::<Customer>(), Customer::USER_ID).await?,
+            page.read(read.find::<Note>(), Note::AUTHOR_ID).await?,
+            loyalty::staff(tenant, page).await?,
+        ]))
     }
 }
 
@@ -149,10 +161,15 @@ impl People {
         customers: &[Customer],
     ) -> Result<(), Error> {
         let ids: Vec<Uuid> = customers.iter().map(|customer| customer.id).collect();
+        let mut merged = merged_into(transaction, &ids).await?;
         delete_rows(transaction, &ids).await?;
         for customer in customers {
-            let event =
-                CustomerDeleted { org_id: customer.org_id, customer_id: customer.id, erased: true };
+            let event = CustomerDeleted {
+                org_id: customer.org_id,
+                customer_id: customer.id,
+                erased: true,
+                merged_ids: merged.remove(&customer.id).unwrap_or_default(),
+            };
             self.tell(transaction, tenant, customer.id, &event).await?;
         }
         Ok(())

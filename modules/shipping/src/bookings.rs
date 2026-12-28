@@ -1,4 +1,4 @@
-//! Vận đơn ở hãng: đặt, huỷ, in nhãn. Ý định (`to_book`, `to_cancel`) ghi cùng transaction với kiện, gọi hãng ở ngoài, rồi ghi kết quả; đứt giữa chừng thì job gọi lại với
+//! Vận đơn ở hãng: đặt, huỷ (in nhãn: `labels.rs`). Ý định (`to_book`, `to_cancel`) ghi cùng transaction với kiện, gọi hãng ở ngoài, rồi ghi kết quả; đứt giữa chừng thì job gọi lại với
 //! đúng ID kiện, nên hãng không nhận hai vận đơn cho một kiện.
 //!
 //! `booked_in` là khách thuê có tài khoản đã dùng: ghi TRƯỚC khi gọi. Sau khi tách hay gộp, khách đang giữ kiện có thể là khách khác với tài khoản khác, nên không gọi hãng cho kiện
@@ -16,20 +16,19 @@ use orders::api::{OrderInfo, ShipTo};
 use uuid::Uuid;
 
 use crate::api::{
-    BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, ParcelGoods, ParcelSender,
-    ParcelSize, ParcelStatus as Status,
+    BookRequest, BookingRef, Carrier, CarrierBooking, ParcelGoods, ParcelSender, ParcelSize,
+    ParcelStatus as Status,
 };
 use crate::entity::{Parcel, ParcelLine, booking};
 use crate::errors::{
-    booked_elsewhere, busy, carrier_silent, carrier_unknown, is_refusal, parcel_not_found,
-    wrong_status,
+    booked_elsewhere, busy, carrier_silent, carrier_unknown, is_refusal, wrong_status,
 };
 use crate::moves::{Right, STUCK, Step, lock_parcel, next, save};
 use crate::parcels::lock_code;
-use crate::permissions::{SHIPPING_LABELS, SHIPPING_WRITE};
+use crate::permissions::SHIPPING_WRITE;
 use crate::problems::{self, CARRIER_DISAGREES, CODE_TAKEN, ORDER_CANCELLED};
 use crate::senders;
-use crate::service::{ShippingService, UNIT, Who};
+use crate::service::{ShippingService, Who};
 use crate::steps::{has_left, is_over, status_of};
 use crate::text::{CODE_MAX, foreign, tracking_key};
 use crate::webhooks::remember_account;
@@ -49,7 +48,7 @@ fn size_of(parcel: &Parcel) -> ParcelSize {
     }
 }
 
-fn reference(parcel: &Parcel) -> BookingRef<'_> {
+pub(crate) fn reference(parcel: &Parcel) -> BookingRef<'_> {
     BookingRef {
         parcel_id: parcel.id,
         org_id: OrgId::from_uuid(parcel.org_id),
@@ -59,7 +58,7 @@ fn reference(parcel: &Parcel) -> BookingRef<'_> {
 }
 
 /// Gọi hãng, có hạn chờ. Theo hợp đồng `Carrier`, chỉ lỗi kiểm dữ liệu và xung đột là hãng nói "không"; mọi lỗi khác (khoá API hết hạn, sai địa chỉ của hãng) là không ai biết kết quả.
-async fn within<T>(call: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+pub(crate) async fn within<T>(call: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
     match tokio::time::timeout(CARRIER_WAIT, call).await {
         Ok(Err(error)) if !matches!(error.kind(), ErrorKind::Validation | ErrorKind::Conflict) => {
             tracing::warn!(code = error.code(), "a carrier did not answer");
@@ -111,7 +110,7 @@ fn usable(booked: CarrierBooking) -> Result<CarrierBooking, Error> {
 
 impl ShippingService {
     /// Hãng của kiện, gọi được bằng tài khoản của khách này.
-    fn carrier_of(
+    pub(crate) fn carrier_of(
         &self,
         tenant: &TenantContext,
         parcel: &Parcel,
@@ -374,7 +373,13 @@ impl ShippingService {
             after.tracking_code = Some(code.clone());
             after.tracking_key = Some(key.clone());
             after.booked_ref.clone_from(own);
-            after.code_given = true;
+            (after.code_given, after.code_homes) = (true, None);
+            // Đặt lại mà hãng trả đúng mã cũ thì kiện vẫn mang nó từ lần trước.
+            let kept = before.code_given && before.tracking_key.as_ref() == Some(key);
+            after.code_at = Some(match kept {
+                true => before.code_at.unwrap_or(before.booking_at),
+                false => after.updated_at,
+            });
             if after.asked_minor.is_none() {
                 (after.asked_minor, after.asked_address_at) =
                     (seen.asked_minor, seen.asked_address_at);
@@ -702,38 +707,5 @@ impl ShippingService {
             Ok(Some(after))
         };
         tenant.db().write_with_retry(work).await
-    }
-
-    /// Nhãn của kiện, xin thẳng ở hãng mỗi lần: có tên và địa chỉ người mua nên không giữ bản nào ở đây.
-    pub(crate) async fn label(
-        &self,
-        tenant: &TenantContext,
-        principal: &Principal,
-        id: Uuid,
-    ) -> Result<(Parcel, CarrierLabel), Error> {
-        let parcel = self.read_parcel(tenant, id).await?;
-        let read = tenant.db().read_latest();
-        let hidden = parcel_not_found;
-        UNIT.require_at(principal, &read, &SHIPPING_LABELS, parcel.org_id, hidden).await?;
-        if parcel.booking != booking::BOOKED || by_hand(&parcel) {
-            return Err(Error::conflict(
-                "shipping.no_label",
-                "Only a parcel booked with a connected carrier has a label.",
-            ));
-        }
-        let carrier = self.carrier_of(tenant, &parcel)?;
-        let label = within(carrier.label(tenant, reference(&parcel))).await.map_err(|error| {
-            if is_refusal(&error) {
-                return error;
-            }
-            tracing::warn!(code = error.code(), "a carrier gave no label");
-            carrier_silent()
-        })?;
-        if !["application/pdf", "image/png", "text/plain"].contains(&label.content_type) {
-            return Err(Error::internal("a carrier answered a label of an unknown type"));
-        }
-        let fields = ["recipient_name", "recipient_phone", "address"];
-        self.reads.record(tenant, principal, "shipping", "shipping.parcel", &[id], &fields).await?;
-        Ok((parcel, label))
     }
 }

@@ -52,7 +52,7 @@ use autoxide_kernel::privacy::{
     DataCategory, Keep, PersonalData, RetentionPolicy, SubjectData, USER_DELETED,
 };
 use autoxide_kernel::unstable::content::ContentSource;
-use orders::api::Orders;
+use orders::api::{Discounts, Orders};
 
 use crate::batches::{Generator, MakeCodes};
 use crate::config::Config;
@@ -93,6 +93,7 @@ impl Module for PromotionsModule {
         .migrations(migration::all)
         .relocation(relocation::relocation())
         .provides::<dyn api::Promotions>()
+        .provides::<dyn Discounts>()
         .optional::<dyn autoxide_notifications::api::Notifier>()
         .records(entity::records())
         .permissions(permissions::all())
@@ -116,21 +117,19 @@ impl Module for PromotionsModule {
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
         // Gói luật hỏng thì server không khởi động: thà vậy còn hơn bán quá hạn mức.
         law::pack()?;
-        let orders = context.require::<dyn Orders>()?;
         let service = Arc::new(PromotionService {
             catalog: context.require::<dyn catalog::api::Catalog>()?,
             content: context.require::<dyn content::api::Content>()?,
             customers: context.require::<dyn customers::api::Customers>()?,
-            orders: orders.clone(),
+            orders: context.require::<dyn Orders>()?,
             outbox: context.kernel()?,
             jobs: context.kernel()?,
             guesses: Guesses::new()?,
-            plans: context.kernel()?,
             config: self.config,
         });
         #[cfg(test)]
         self.opened.set(&service);
-        orders.plug_discounts(Arc::new(Plug(service.clone())))?;
+        context.provide::<dyn Discounts>(Arc::new(Plug(service.clone())))?;
         let changed = Arc::new(OrderChanged(service.clone()));
         for event in jobs::ORDER_EVENTS {
             // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại.

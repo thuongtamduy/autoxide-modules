@@ -9,7 +9,7 @@ use modules_money::Discount;
 use super::*;
 use crate::api::{
     AppliedDiscount, DiscountAnswer, DiscountLine, DiscountOffer, DiscountQuery, DiscountUse,
-    Discounts, Orders, Reduction, RefusedCode,
+    Discounts, Reduction, RefusedCode,
 };
 
 /// Thứ bên giảm giá nghe được ở lần hỏi sau cùng.
@@ -117,7 +117,7 @@ impl Module for ShelfModule {
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.require::<dyn Orders>()?.plug_discounts(self.0.clone())
+        context.provide::<dyn Discounts>(self.0.clone())
     }
 }
 

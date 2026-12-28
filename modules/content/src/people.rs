@@ -11,7 +11,7 @@ use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Cond, Queries as _};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler, Outbox};
-use autoxide_kernel::privacy::{PersonalData, Subject, SubjectData, deleted_user};
+use autoxide_kernel::privacy::{PeoplePage, PersonalData, Subject, SubjectData, deleted_user};
 use autoxide_kernel::tenancy::TenantContext;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -21,6 +21,7 @@ use crate::authors::{self, Author};
 use crate::entity::{Entry, EntryListing};
 use crate::held_files::HeldFiles;
 use crate::restrictions::Restriction;
+use crate::revisions::Revision;
 use crate::schedules::Schedule;
 use crate::{ai_label, revisions, schedules, tree};
 
@@ -232,6 +233,18 @@ impl PersonalData for People {
                     .filter(|_| row.content_erased_by == Some(user_id)),
             })).collect::<Vec<_>>(),
         }))
+    }
+
+    /// Những tài khoản mà [`Self::forget_user`] còn dấu để bỏ: người tạo mục, lưu phiên bản, hẹn lịch, gửi duyệt. Không nêu tài khoản liên kết của hồ sơ tác giả: ID đó do người quản lý gõ, không ai kiểm là có thật, mà ID không
+    /// có tài khoản thì mọi module xoá thứ ghi theo nó. Người đó còn dấu ở chỗ khác thì hồ sơ của họ vẫn được xoá cùng. Không nêu người đặt lệnh ẩn vì lý do pháp lý: dấu ở đó giữ tới hết hạn luật đặt.
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let read = tenant.db().read_latest();
+        Ok(page.merge([
+            page.read(read.find::<EntryListing>(), EntryListing::CREATED_BY).await?,
+            page.read(read.find::<Revision>(), Revision::CREATED_BY).await?,
+            page.read(read.find::<Schedule>(), Schedule::CREATED_BY).await?,
+            page.read(read.find::<EntryAi>(), EntryAi::REVIEW_REQUESTED_BY).await?,
+        ]))
     }
 }
 

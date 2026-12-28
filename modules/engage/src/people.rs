@@ -10,7 +10,9 @@ use std::sync::Arc;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler, Subscription};
 use autoxide_kernel::module::{DormantContext, StartContext};
-use autoxide_kernel::privacy::{PersonalData, Subject, SubjectData, USER_DELETED, deleted_user};
+use autoxide_kernel::privacy::{
+    PeoplePage, PersonalData, Subject, SubjectData, USER_DELETED, deleted_user,
+};
 use autoxide_kernel::tenancy::TenantContext;
 pub(crate) use modules_common::caller::own_session;
 use serde_json::{Map, Value};
@@ -28,6 +30,10 @@ pub(crate) trait PersonPart: Send + Sync {
 
     /// Tài khoản đã bị xoá: xoá hay tách dữ liệu khỏi người đó. Có thể bị gọi lại cho cùng một người.
     async fn forget(&self, tenant: &TenantContext, user_id: Uuid) -> Result<(), Error>;
+
+    /// Một trang ID các tài khoản mà [`Self::forget`] còn thứ để xoá hay bỏ dấu (`PersonalData::people`). Chỉ ID chắc chắn là tài khoản: người đã gọi một lệnh, người có phiên đăng nhập. Phần `forget` để
+    /// nguyên (nhật ký luật bắt giữ) thì không nêu, không thì người đó bị nêu lại mỗi đêm.
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error>;
 
     /// Mọi thứ phần này giữ về `subject` (đã chuẩn hoá, không bao giờ là một tài khoản) trong cả khách; `null` khi không giữ gì.
     async fn export_subject(
@@ -70,6 +76,14 @@ impl PersonalData for People {
             all.insert(part.name().to_owned(), part.export(tenant, user_id).await?);
         }
         Ok(Value::Object(all))
+    }
+
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let mut found = Vec::with_capacity(self.parts.len());
+        for part in &self.parts {
+            found.push(part.people(tenant, page).await?);
+        }
+        Ok(page.merge(found))
     }
 }
 

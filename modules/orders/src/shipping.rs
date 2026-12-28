@@ -98,7 +98,7 @@ impl OrderService {
         tenant: &TenantContext,
         query: ShippingQuery<'_>,
     ) -> Result<Vec<ShippingRate>, Error> {
-        if let Some(plug) = self.plugs.shipping()
+        if let Some(plug) = self.plugs.shipping_for(tenant).await?
             && plug.ready(tenant, query.org_id).await?
         {
             let mut rates = plug.rates(tenant, query).await?;

@@ -65,7 +65,7 @@ impl DocumentService {
                 .with_param("max_mib", SIZE_MAX / (1024 * 1024)),
             );
         }
-        if !files.public_files(tenant, &[file]).await?.is_empty() {
+        if !files.public_now(tenant, &[file]).await?.is_empty() {
             return refused(FieldError::new(
                 "file_id",
                 "public",

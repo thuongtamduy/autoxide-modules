@@ -4,7 +4,7 @@
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::job::{JobContext, JobHandler};
-use autoxide_kernel::privacy::{DataCategory, Keep, RetentionPolicy, Subject};
+use autoxide_kernel::privacy::{DataCategory, Keep, PeoplePage, RetentionPolicy, Subject};
 use autoxide_kernel::tenancy::{CrossTenant, TenantContext};
 use autoxide_kernel::time::{Duration, Timestamp};
 use serde_json::{Value, json};
@@ -192,6 +192,21 @@ impl PersonPart for CommentPerson {
         }
         tracing::info!(user_id = %user, comments = withdrawn, "comments of a deleted account removed");
         Ok(())
+    }
+
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let read = tenant.db().read_latest();
+        let comments = read.find::<Comment>();
+        let comments = comments.filter(Comment::STATUS.ne(status::REMOVED.to_owned()));
+        let comments = comments.filter(Comment::STATUS.ne(status::DELETED.to_owned()));
+        let accounts = read.find::<Account>().filter(Account::FORGOTTEN_AT.is_null());
+        let blocks = read.find::<Block>().filter(Block::ENDED_AT.is_null());
+        Ok(page.merge([
+            page.read(comments, Comment::AUTHOR_ID).await?,
+            page.read(accounts, Account::USER_ID).await?,
+            page.read(blocks, Block::USER_ID).await?,
+            page.read(read.find::<Report>(), Report::REPORTER_ID).await?,
+        ]))
     }
 
     /// Chỉ tài khoản đăng nhập viết được bình luận, và báo vi phạm của người không có tài khoản không giữ email hay số điện thoại nào.

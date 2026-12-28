@@ -69,6 +69,8 @@ async fn don_di_theo_nhanh() {
         let row = ok(&app, "north", "GET", &stock, None).await;
         assert_eq!((minor(&row, "on_hand"), minor(&row, "reserved")), (9, 4));
 
+        modules_common::people_check::parted(&crate::people::People, (&acme, &north), boss().user_id()).await.unwrap();
+
         app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
         drain(&app).await;
         assert_eq!(audit_tenant(&app, &acme).await, 5);
@@ -85,6 +87,7 @@ async fn don_di_theo_nhanh() {
         let row = ok(&app, "boss", "GET", &stock, None).await;
         assert_eq!((minor(&row, "on_hand"), minor(&row, "reserved")), (9, 0));
         audit_tenant(&app, &acme).await;
+        modules_common::people_check::joined(&crate::people::People, &acme, boss().user_id()).await.unwrap();
     })
     .await
     .unwrap();

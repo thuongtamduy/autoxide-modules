@@ -37,8 +37,6 @@ moderation = { path = "../moderation" }
 # `unstable` (chỉ test): lùi / nâng migration, cấu hình giả, `PermissionHolders` giả (`docs/DECISIONS.md`).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true
-# `FakeNotifier`.
-autoxide-notifications = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

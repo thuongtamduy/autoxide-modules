@@ -204,6 +204,8 @@ pub(crate) struct Account {
     pub org_id: Uuid,
     pub home: Uuid,
     pub created_at: Timestamp,
+    /// Tài khoản này theo một lượt gộp về đây lúc nào; `None`: của chính khách này, hay gộp từ trước khi có cột (lượt đầu ngày điền lúc đó).
+    pub joined_at: Option<Timestamp>,
 }
 
 /// Một kiện của một đơn.
@@ -295,6 +297,12 @@ pub(crate) struct Parcel {
     pub closed_at: Option<Timestamp>,
     /// Chữ tự do của kiện đã bỏ (`people.rs`).
     pub cleaned_at: Option<Timestamp>,
+    /// Lần hỏi nhãn gần nhất mà hãng đã trả lời: chỉ bản giữ của đúng lần đó còn đúng (`labels.rs`).
+    pub label_asked_at: Option<Timestamp>,
+    /// Kiện mang mã hãng trả từ lúc nào; `None`: mã người gõ, hay kiện có từ trước khi có cột.
+    pub code_at: Option<Timestamp>,
+    /// Mã người gõ ở khách nắm nhiều tài khoản (từng gộp khách): vận đơn có thể đặt bằng tài khoản nào trong đó cũng được (`text::ids`). `None`: chỉ có thể là `booked_in`.
+    pub code_homes: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_by_kind: String,
     pub created_at: Timestamp,
@@ -374,6 +382,8 @@ pub(crate) struct Update {
     pub created_by_kind: String,
     pub created_at: Timestamp,
     pub done_at: Option<Timestamp>,
+    /// Đã báo cửa hàng là tin này chờ người xem, lúc nào.
+    pub told_at: Option<Timestamp>,
 }
 
 /// Tiền thu hộ của một kiện: phải thu bao nhiêu, hãng báo đã thu bao nhiêu, đã ghi vào đơn chưa. Không giữ tiền, không tính nợ với hãng.

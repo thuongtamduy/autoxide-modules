@@ -1,8 +1,9 @@
 //! Job của module. Lệnh nào cũng tự làm hết việc của nó; job chỉ dành cho lúc máy chủ dừng giữa chừng hay hãng không trả lời, và cho việc theo ngày.
 //!
-//! - `shipping.reconcile`: mười lăm phút một lần, cho từng khách: bước đang dở với đơn, vận đơn chưa đặt / chưa huỷ xong, tiền chưa ghi vào đơn, tin chưa làm theo.
+//! - `shipping.reconcile`: mười lăm phút một lần, cho từng khách: bước đang dở với đơn, vận đơn chưa đặt / chưa huỷ xong, tiền chưa ghi vào đơn, tin chưa làm theo; tin chờ người xem quá một ngày thì báo cửa hàng.
 //! - `shipping.start_day`: so lại mọi kiện đang mở với đơn của nó, thử lại kiện đang vướng, báo hàng tới muộn, bỏ chữ tự do và tin cũ.
 //! - `shipping.work_updates`: ngay sau khi một file nhập được ghi.
+//! - `shipping.follow_updates`: ngay sau khi một tin của hãng được ghi.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,11 +19,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::entity::{Cash, Parcel, Update, booking, cash_state, update_state};
-use crate::events::{OrderOverdue, ParcelLate, ParcelSnapshot, parcel_subject};
+use crate::events::{OrderOverdue, ParcelLate, ParcelSnapshot, UpdateUndecided, parcel_subject};
 use crate::moves::{Right, STUCK, lock_parcel, next, save};
 use crate::problems::ORDER_CANCELLED;
 use crate::service::{ShippingService, Who, day_of};
 use crate::steps::{is_over, status_of};
+use crate::updates::long_undecided;
 
 pub(crate) const RECONCILE: &str = "shipping.reconcile";
 pub(crate) const START_DAY: &str = "shipping.start_day";
@@ -37,6 +39,16 @@ pub(crate) struct WorkUpdates {}
 
 impl Job for WorkUpdates {
     const KIND: &'static str = "shipping.work_updates";
+}
+
+/// Làm theo các tin một hãng vừa gửi.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct FollowUpdates {
+    pub ids: Vec<Uuid>,
+}
+
+impl Job for FollowUpdates {
+    const KIND: &'static str = "shipping.follow_updates";
 }
 
 pub(crate) fn schedules() -> [Schedule; 2] {
@@ -87,6 +99,42 @@ impl ShippingService {
         self.record_all_cash(tenant, old).await?;
         self.work_updates(tenant).await?;
         self.settle_bookings(tenant, old).await
+    }
+
+    /// Tin chờ người xem quá lâu: ghi event một lần cho mỗi tin, để cửa hàng được báo.
+    async fn tell_undecided(&self, tenant: &TenantContext) -> Result<(), Error> {
+        let untold = || long_undecided().with(Update::TOLD_AT.is_null());
+        loop {
+            let read = tenant.db().read_latest();
+            let find = read.find::<Update>().filter(untold());
+            let ids = find.order_asc(Update::ID).select((Update::ID,)).limit(BATCH).all().await?;
+            if ids.is_empty() {
+                return Ok(());
+            }
+            let ids = &ids;
+            let work = move || async move {
+                let transaction = tenant.db().begin_write().await?;
+                let find = transaction.find::<Update>().filter(untold());
+                let find = find.filter(Update::ID.is_in(ids.iter().map(|(id,)| *id)));
+                for row in find.order_asc(Update::ID).for_update().all().await? {
+                    let event = UpdateUndecided {
+                        update_id: row.id,
+                        org_id: row.org_id,
+                        carrier: row.source,
+                        problem: row.problem,
+                        cash: row.collected_minor.is_some_and(|sum| sum > 0),
+                    };
+                    let subject = Some(format!("shipping.update:{}", row.id));
+                    let who = Who::system();
+                    self.outbox.record(&transaction, tenant, who.actor, subject, &event).await?;
+                    let update = transaction.update::<Update>();
+                    let update = update.set(Update::TOLD_AT, Some(Timestamp::now()));
+                    update.filter(Update::ID.eq(row.id)).exec().await?;
+                }
+                transaction.commit().await
+            };
+            tenant.db().write_with_retry(work).await?;
+        }
     }
 
     /// Vận đơn chưa đặt xong, chưa huỷ xong. Kiện lâu chưa hỏi nhất trước, và hỏi rồi thì xuống cuối hàng: vài kiện làm hãng treo không chặn mãi các kiện khác.
@@ -294,7 +342,10 @@ pub(crate) struct Reconcile(pub(crate) Arc<ShippingService>);
 impl JobHandler for Reconcile {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
-        self.0.reconcile(tenant).await
+        let done = self.0.reconcile(tenant).await;
+        // Không làm trong `reconcile`: việc sau tách / gộp cũng gọi nó lúc khách còn chỉ đọc, khi đó tin báo không tới ai mà vẫn bị đánh dấu là đã báo.
+        self.0.tell_undecided(tenant).await?;
+        done
     }
 }
 
@@ -318,6 +369,22 @@ impl JobHandler for Import {
     }
 }
 
+pub(crate) struct Follow(pub(crate) Arc<ShippingService>);
+
+#[autoxide_kernel::async_trait]
+impl JobHandler for Follow {
+    /// Tin nào chưa làm được thì vẫn đang chờ: `shipping.reconcile` làm tiếp, nên một tin hỏng không chặn tin sau.
+    async fn run(&self, job: &JobContext) -> Result<(), Error> {
+        let Some(tenant) = &job.tenant else { return Ok(()) };
+        let work = serde_json::from_value(job.payload.clone());
+        let FollowUpdates { ids } = work.map_err(Error::internal)?;
+        for id in ids {
+            later(self.0.work_or_forward(tenant, id).await, id);
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct StartDay(pub(crate) Arc<ShippingService>);
 
 #[autoxide_kernel::async_trait]
@@ -326,6 +393,7 @@ impl JobHandler for StartDay {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         self.0.compare_all(tenant, true).await?;
         self.0.tell_late(tenant).await?;
+        crate::webhooks::raise_accounts(tenant).await?;
         self.0.tell_unpacked(tenant).await?;
         crate::people::forget_due(tenant).await
     }

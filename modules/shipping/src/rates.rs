@@ -1,7 +1,7 @@
 //! Phí giao lúc đặt hàng: cài `orders::api::ShippingRates`, và phép thử của nhân viên trả thêm vì sao một cách giao không dùng được.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use std::time::Duration;
 
 use autoxide_kernel::currency::Currency;
@@ -15,7 +15,7 @@ use modules_common::scope;
 use orders::api::{ShippingQuery, ShippingRate, ShippingRates};
 use uuid::Uuid;
 
-use crate::api::{ParcelSender, ParcelSize, QuoteRequest};
+use crate::api::{Carrier, ParcelSender, ParcelSize, QuoteRequest};
 use crate::entity::{Rate, Service, Tariff, Zone, kind};
 use crate::fees::{self, Load, Match};
 use crate::senders;
@@ -101,6 +101,14 @@ struct Book {
     tariffs: HashMap<Uuid, Tariff>,
     rates: HashMap<Uuid, Vec<Rate>>,
     areas: HashMap<Uuid, Vec<Area>>,
+    /// Các hãng gói của khách đang có.
+    carriers: Vec<Arc<dyn Carrier>>,
+}
+
+impl Book {
+    fn carrier(&self, name: &str) -> Option<&Arc<dyn Carrier>> {
+        self.carriers.iter().find(|one| one.name() == name)
+    }
 }
 
 impl ShippingService {
@@ -159,7 +167,8 @@ impl ShippingService {
             here.retain(|area| Some(area.province_code.as_str()) == ask.province_code);
             areas.insert(zone.id, here);
         }
-        let book = Book { tariffs, rates, areas };
+        let carriers = self.carriers.offered(tenant).await?;
+        let book = Book { tariffs, rates, areas, carriers };
         let live = services.iter().any(|service| service.live_fee);
         let from = if live { senders::effective(&read, tenant, ask.org_id).await? } else { None };
         let from = from.map(ParcelSender::from);
@@ -193,13 +202,14 @@ impl ShippingService {
         if service.max_goods_minor.is_some_and(|most| ask.goods_minor > most) {
             return Err(Refusal::TooDear);
         }
-        // Bộ nối của hãng đã gỡ: phí cố định cũng không bán được, vì không ai chở.
-        let gone = |name: &str| self.carriers.get(name).is_none();
-        if service.carrier.as_deref().is_some_and(gone) {
+        // Bộ nối của hãng đã gỡ, hay không còn trong gói của khách: phí cố định cũng không bán được, vì không ai chở.
+        let carrier = service.carrier.as_deref().map(|name| book.carrier(name));
+        if matches!(carrier, Some(None)) {
             return Err(Refusal::CarrierSilent);
         }
         if service.live_fee {
-            return self.ask_carrier(tenant, ask, service, load, from).await;
+            let carrier = carrier.flatten().ok_or(Refusal::CarrierSilent)?;
+            return self.ask_carrier(tenant, ask, service, carrier.as_ref(), load, from).await;
         }
         let Some(tariff) = tariff else { return Err(Refusal::NoTariff) };
         let rates = book.rates.get(&tariff.id).map(Vec::as_slice).unwrap_or_default();
@@ -240,12 +250,12 @@ impl ShippingService {
         tenant: &TenantContext,
         ask: &Ask<'_>,
         service: &Service,
+        carrier: &dyn Carrier,
         load: Load,
         from: Option<&ParcelSender>,
     ) -> Result<Priced, Refusal> {
         let to_province_code = ask.province_code.ok_or(Refusal::NoAddress)?;
-        let name = service.carrier.as_deref().unwrap_or_default();
-        let carrier = self.carriers.get(name).ok_or(Refusal::CarrierSilent)?;
+        let name = carrier.name();
         let request = QuoteRequest {
             org_id: OrgId::from_uuid(ask.org_id),
             service: service.carrier_service.as_deref(),
@@ -298,23 +308,14 @@ pub(crate) fn chosen(code: Option<&str>) -> Option<Uuid> {
     Uuid::parse_str(code?.strip_prefix(CODE)?).ok()
 }
 
-/// Phần cắm vào `orders`. Giữ bằng `Weak`: service giữ `Orders`, `Orders` giữ phần này, nên giữ bằng `Arc` là một vòng không bao giờ được giải phóng (mỗi lần dựng app trong test rò cả app).
-pub(crate) struct Fees(pub(crate) Weak<ShippingService>);
-
-impl Fees {
-    /// Module còn chạy thì service luôn còn: route, job giữ nó.
-    fn service(&self) -> Result<Arc<ShippingService>, Error> {
-        self.0.upgrade().ok_or_else(|| Error::internal("the module `shipping` has stopped"))
-    }
-}
+/// Phần cắm vào `orders`. `Arc` không thành vòng: `orders` chỉ giữ tay cầm yếu (`Later`) tới nó, chủ của nó là sổ module của core. Khách mà gói không có `shipping` thì core không đưa phần này ra, và
+/// đơn mới dùng bảng phí của `orders`.
+pub(crate) struct Fees(pub(crate) Arc<ShippingService>);
 
 #[autoxide_kernel::async_trait]
 impl ShippingRates for Fees {
     /// Nơi bán chưa có cách giao nào, kể cả cách đang tắt, thì `orders` dùng bảng phí của nó. Đã có mà tắt hết thì là không giao, không phải là quay về bảng cũ.
     async fn ready(&self, tenant: &TenantContext, org_id: OrgId) -> Result<bool, Error> {
-        if !self.service()?.serves(tenant).await? {
-            return Ok(false);
-        }
         let read = tenant.db().read_latest();
         let chain = scope::chain(&read, tenant, org_id.as_uuid()).await?;
         read.find::<Service>().filter(Service::ORG_ID.is_in(chain)).exists().await
@@ -333,7 +334,7 @@ impl ShippingRates for Fees {
             goods: query.goods,
             goods_minor: query.goods_minor,
         };
-        let quoted = self.service()?.quote(tenant, ask).await?;
+        let quoted = self.0.quote(tenant, ask).await?;
         let rates = quoted.offers.into_iter().filter_map(|offer| {
             let priced = offer.result.ok()?;
             let (id, name) = (code_of(offer.service.id), offer.service.name);

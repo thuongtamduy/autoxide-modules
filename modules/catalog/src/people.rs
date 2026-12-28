@@ -6,7 +6,7 @@
 use autoxide_kernel::db::{Cond, Queries as _};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
-use autoxide_kernel::privacy::{PersonalData, deleted_user};
+use autoxide_kernel::privacy::{PeoplePage, PersonalData, deleted_user};
 use autoxide_kernel::tenancy::TenantContext;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -52,6 +52,21 @@ impl PersonalData for People {
             "products_created": created.collect::<Vec<_>>(),
             "products_moved_to_trash": trashed.collect::<Vec<_>>(),
         }))
+    }
+
+    /// Những tài khoản mà phần nhận `USER_DELETED` ở dưới còn dấu để bỏ; mọi ID đều do module tự ghi từ người đang gọi. Sổ ẩn vì lý do pháp lý không tính: dấu ở đó giữ tới hết hạn luật đặt.
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let read = tenant.db().read_latest();
+        let trash = || read.find::<Product>().only_deleted();
+        let texts = read.find::<ProductText>().only_deleted();
+        let variants = read.find::<Variant>().only_deleted();
+        Ok(page.merge([
+            page.read(read.find::<Product>(), Product::CREATED_BY).await?,
+            page.read(trash(), Product::CREATED_BY).await?,
+            page.read(trash(), Product::DELETED_BY).await?,
+            page.read(texts, ProductText::DELETED_BY).await?,
+            page.read(variants, Variant::DELETED_BY).await?,
+        ]))
     }
 }
 

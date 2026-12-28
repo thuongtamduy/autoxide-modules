@@ -21,10 +21,8 @@ modules-common.workspace = true
 ammonia.workspace = true
 # Bình luận gắn vào bài của `content`: chỉ dùng `content::api`.
 content = { path = "../content" }
-hmac.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 tracing.workspace = true
 # Chuẩn hoá NFC chữ của bình luận.
 unicode-normalization.workspace = true
@@ -35,8 +33,6 @@ uuid.workspace = true
 # core hỏi. Chưa có bản ổn định; mã chạy thật không dùng gì ở tầng này.
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true
-# `FakeNotifier`.
-autoxide-notifications = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

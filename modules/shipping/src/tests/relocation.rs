@@ -240,9 +240,12 @@ async fn tin_toi_dia_chi_cu() {
         );
         assert_eq!(
             send(app, &old, north.id(), &fake).await.0.as_u16(),
-            403,
-            "địa chỉ cũ kiểm bằng khoá của khách cũ"
+            503,
+            "tài khoản mới dán nhầm địa chỉ cũ: từ chối, để hãng gửi lại và người ta thấy mà sửa, không nhận rồi bỏ"
         );
+        let read = world.acme.db().read_latest();
+        assert_eq!(read.find::<Update>().count().await.unwrap(), 0, "không giữ gì ở khách cũ");
+        assert_eq!(world.seen("north", &parcel).await["status"], "waiting", "vẫn là tài khoản mới");
         for _ in 0..2 {
             let real = news("1", code, "delivered", "2026-12-20T05:00:00Z", Some(125_000));
             assert_eq!(send(app, &old, world.acme.id(), &real).await.0.as_u16(), 200);
@@ -274,6 +277,10 @@ async fn gop_ve() {
     TestDatabase::run(async |test| {
         let world = world(test).await;
         let app = &world.app;
+        let body = service_body(world.tree.b.as_uuid(), "Ở lại", "pickup");
+        let stays = id(&ok(app, "boss", "POST", "/shipping/services", Some(body)).await);
+        let uri = format!("/shipping/services/{stays}/tariffs");
+        ok(app, "boss", "POST", &uri, Some(flat(0))).await;
         let old = hook_of(app, "boss").await;
         let (first_order, first) = world.packed("boss", &world.fake).await;
         let north = world.split().await;
@@ -308,6 +315,13 @@ async fn gop_ve() {
         step.collected_minor = Some(125_000);
         force(&north, &third, &step).await;
 
+        modules_common::people_check::parted(
+            &crate::people::People,
+            (&world.acme, &north),
+            boss().user_id(),
+        )
+        .await
+        .unwrap();
         world.merge().await;
         pass(app, Duration::from_mins(20)).await;
         assert_eq!(world.seen("boss", &third).await["status"], "delivered");
@@ -336,7 +350,7 @@ async fn gop_ve() {
             "2026-12-20T05:50:00Z",
             Some(125_000),
         );
-        assert_eq!(send(app, &new, north.id(), &last).await.0.as_u16(), 403);
+        assert_eq!(send(app, &new, north.id(), &last).await.0.as_u16(), 503);
         assert_eq!(send(app, &new, world.acme.id(), &last).await.0.as_u16(), 200);
         assert_eq!(world.seen("boss", &second).await["status"], "delivered");
         assert_eq!(world.paid("boss", &second_order).await, 125_000);
@@ -352,12 +366,15 @@ async fn gop_ve() {
             .unwrap();
         assert_eq!(rows.len(), 2);
         assert!(read.find::<Update>().count().await.unwrap() >= 4);
+        modules_common::people_check::joined(&crate::people::People, &world.acme, boss().user_id())
+            .await
+            .unwrap();
     })
     .await
     .unwrap();
 }
 
-/// Hai tài khoản ở hai khách cho hai kiện CÙNG mã vận đơn; gộp lại thì tin của tài khoản nào chỉ tới kiện của tài khoản đó.
+/// Hai tài khoản ở hai khách cho hai kiện CÙNG mã vận đơn, rồi gộp lại: tin tới địa chỉ của khách nhận không nói nó của tài khoản nào, nên không ghi vào kiện nào cả mà chờ người xem; tới địa chỉ của khách đã gộp thì rõ. Trước khi gộp thì mỗi tài khoản một kiện, không lẫn.
 #[tokio::test]
 async fn cung_ma_o_hai_tai_khoan() {
     TestDatabase::run(async |test| {
@@ -391,9 +408,8 @@ async fn cung_ma_o_hai_tai_khoan() {
                 &world.seen("boss", &ours).await["status"],
                 &world.seen("boss", &theirs).await["status"]
             ),
-            (&json!("picked_up"), &json!("waiting"))
+            (&json!("waiting"), &json!("waiting"))
         );
-        // Cùng mã tin, cùng mã vận đơn, tài khoản kia: là chuyện của kiện kia, không phải là tin lặp.
         send(
             app,
             &new,
@@ -406,8 +422,10 @@ async fn cung_ma_o_hai_tai_khoan() {
                 &world.seen("boss", &ours).await["status"],
                 &world.seen("boss", &theirs).await["status"]
             ),
-            (&json!("picked_up"), &json!("failed"))
+            (&json!("waiting"), &json!("failed"))
         );
+        let (_, page) = call(app, "boss", "GET", "/shipping/updates?state=waiting", None).await;
+        assert_eq!(page["data"].as_array().unwrap().len(), 1, "{page}");
         // Vận đơn của tài khoản cũ: không gọi hãng bằng tài khoản mới.
         let uri = format!("/shipping/parcels/{}/label", id(&theirs));
         refused(app, "boss", "GET", &uri, None, (409, "shipping.booked_elsewhere")).await;

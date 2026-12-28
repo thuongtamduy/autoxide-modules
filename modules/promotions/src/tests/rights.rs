@@ -1,13 +1,6 @@
 //! Quyền, nút, AI agent, và lúc module bị tắt hay gói của khách không có nó.
-use std::sync::Mutex;
-
 use autoxide_kernel::access::{ActorKind, Principal, Scope};
-use autoxide_kernel::error::Error;
-use autoxide_kernel::tenancy::TenantId;
-use autoxide_kernel::unstable::entitlement::{
-    Entitlements, Limit, TenantAccess, TenantEntitlements,
-};
-use autoxide_testkit::tool;
+use autoxide_testkit::{FakePlans, tool};
 
 use super::*;
 
@@ -75,55 +68,23 @@ async fn lenh_sua_khong_doc_ma_ho() {
     .unwrap();
 }
 
-/// Gói của khách: `false`, không có `promotions`.
-#[derive(Default)]
-struct Without(Mutex<bool>);
-
-#[autoxide_kernel::async_trait]
-impl Entitlements for Without {
-    async fn snapshot(&self, _: TenantId) -> Result<Arc<TenantEntitlements>, Error> {
-        let mut plan = TenantEntitlements::unrestricted();
-        if *self.0.lock().unwrap() {
-            plan = TenantEntitlements::limited(
-                TenantAccess::Full,
-                Default::default(),
-                Default::default(),
-                Default::default(),
-            );
-            for name in ["content", "catalog", "customers", "inventory", "orders"] {
-                plan = plan.enable_module(name);
-            }
-        }
-        Ok(Arc::new(plan))
-    }
-    async fn reserve(&self, _: TenantId, _: &Limit, _: i64, _: &str) -> Result<(), Error> {
-        Ok(())
-    }
-    async fn confirm(&self, _: TenantId, _: &Limit, _: &str) -> Result<(), Error> {
-        Ok(())
-    }
-    async fn release(&self, _: TenantId, _: &Limit, _: &str) -> Result<(), Error> {
-        Ok(())
-    }
-    async fn record_usage(&self, _: TenantId, _: &Limit, _: i64, _: &str) -> Result<(), Error> {
-        Ok(())
-    }
-}
+/// Các module của gói không có `promotions`.
+const OTHERS: [&str; 5] = ["content", "catalog", "customers", "inventory", "orders"];
 
 struct Planned {
     app: TestApp,
     acme: TenantContext,
-    plans: Arc<Without>,
+    plans: FakePlans,
     goods: String,
     root: Uuid,
 }
 
 async fn planned(test: &TestDatabase) -> Planned {
-    let plans = Arc::new(Without::default());
+    let plans = FakePlans::default();
     let app = builder(test)
         .tenant("acme")
         .user_in("acme", "boss", BOSS, &everything())
-        .provide::<dyn Entitlements>(plans.clone())
+        .plans(&plans)
         .build()
         .await
         .unwrap();
@@ -137,7 +98,9 @@ async fn planned(test: &TestDatabase) -> Planned {
 
 impl Planned {
     fn off(&self, off: bool) {
-        *self.plans.0.lock().unwrap() = off;
+        let mut modules = OTHERS.to_vec();
+        modules.extend((!off).then_some("promotions"));
+        self.plans.set_modules(self.acme.id(), &modules);
     }
     async fn sells(&self, key: &str, change: Value) -> Value {
         let mut body = json!({"key": key, "org_id": self.root, "name": "Ada Example", "phone": "0912345678",

@@ -112,3 +112,29 @@ async fn tai_khoan_bi_xoa_thi_bo_dau_nguoi_xoa() {
     .await
     .unwrap();
 }
+
+/// Từng dấu người làm đều được nêu cho lượt quét mỗi đêm của `privacy`, cả ở thứ đang trong thùng rác, và thôi nêu khi đã bỏ.
+#[tokio::test]
+async fn neu_moi_nguoi_con_dau() {
+    use crate::entity::{Product, ProductText};
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        ok(&app, "POST", "/products", Some(simple("Áo", "AO"))).await;
+        let made = ok(&app, "POST", "/products", Some(pan())).await;
+        ok(&app, "DELETE", &format!("/products/{}", id(&made)), None).await;
+        let tenant = app.default_tenant();
+        assert_eq!(
+            modules_common::people_check::listed(&People, &tenant).await.unwrap(),
+            [Uuid::from_u128(ADA)]
+        );
+        modules_common::person_marks!(People, tenant, [
+            Product[ID] CREATED_BY,
+            Product.only_deleted[ID] CREATED_BY,
+            Product.only_deleted[ID] DELETED_BY,
+            ProductText.only_deleted[ID] DELETED_BY,
+            Variant.only_deleted[ID] DELETED_BY,
+        ]);
+    })
+    .await
+    .unwrap();
+}

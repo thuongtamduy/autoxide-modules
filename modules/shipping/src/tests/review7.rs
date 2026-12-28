@@ -118,7 +118,7 @@ async fn paid(world: &World, who: &str, order: &Value) -> i64 {
     minor(&seen["amounts"], "paid_minor")
 }
 
-/// Nhánh đã tách từ lâu bị tạm nghỉ; `acme` vẫn bán, kiện mã gõ tay của chính acme.
+/// Nhánh vừa tách bị tạm nghỉ; `acme` vẫn bán, kiện mã gõ tay của chính acme: hãng không bị chặn, tin chờ tới khi hỏi được nhánh đó.
 #[tokio::test]
 async fn nhanh_da_tach_tam_nghi_chan_tin_cua_khach_cu() {
     TestDatabase::run(async |test| {
@@ -141,9 +141,13 @@ async fn nhanh_da_tach_tam_nghi_chan_tin_cua_khach_cu() {
                 &world.seen("boss", &parcel).await["status"],
                 paid(&world, "boss", &order).await
             ),
-            (200, &json!("delivered"), 125_000),
+            (200, &json!("waiting"), 0),
             "{answer}"
         );
+        status_of(&world, &north, "active").await;
+        pass(app, Duration::from_mins(20)).await;
+        assert_eq!(world.seen("boss", &parcel).await["status"], "delivered");
+        assert_eq!(paid(&world, "boss", &order).await, 125_000);
     })
     .await
     .unwrap();
@@ -328,9 +332,14 @@ async fn chuoi_dai() {
                     "2026-12-20T07:00:00Z",
                     None,
                 );
+                // Người ký bằng khoá của khách khác: không ai nhận, hay chính khách đó nhận như tin của tài khoản mình, và không nói được gì về kiện này.
+                let holder = [world.acme.id(), big.id(), big.id(), mid.id()][at_];
                 for wrong in [north.id(), world.acme.id(), big.id(), mid.id()] {
-                    if wrong != *signer {
-                        assert_eq!(send(app, hook, wrong, &said).await.0.as_u16(), 403, "{place}");
+                    if wrong != *signer && wrong != holder {
+                        let before = world.seen("mid", parcel).await["status"].clone();
+                        let code = send(app, hook, wrong, &said).await.0.as_u16();
+                        assert!([200, 401, 503].contains(&code), "{place} {code}");
+                        assert_eq!(world.seen("mid", parcel).await["status"], before, "{place}");
                     }
                 }
                 assert_eq!(send(app, hook, *signer, &said).await.0.as_u16(), 200, "{place} {at_}");

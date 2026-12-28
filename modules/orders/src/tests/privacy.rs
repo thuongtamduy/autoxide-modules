@@ -1,10 +1,12 @@
 //! Dữ liệu cá nhân trong đơn: xuất, xoá theo tài khoản, email, số điện thoại, hồ sơ; phần luật buộc giữ thì giữ tới hạn rồi tự bỏ; con số của đơn không bao giờ đổi.
 
+use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler as _};
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{Subject, USER_DELETED};
 
+use super::splitting::{self, entered, world};
 use super::*;
 use crate::entity::{Cart, History};
 use crate::people::People;
@@ -194,6 +196,158 @@ async fn dia_chi_tren_don_cua_nguoi_khac() {
     .unwrap();
 }
 
+/// Đơn nhân viên nhập cho một hồ sơ chưa nối với tài khoản chỉ mang ID hồ sơ. Người đó đòi xoá dữ liệu (hay xoá tài khoản nối sau này) thì `customers` nói hồ sơ nào đã mất, và liên hệ trên đơn đã đóng mất theo; cửa hàng tự xoá hồ sơ thì đơn còn nguyên.
+#[tokio::test]
+async fn ho_so_mat_thi_don_nhap_ho_an_danh() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 108_000, 20).await;
+        let mut sold = Vec::new();
+        for name in ["ada", "minh"] {
+            let customer = json!({"name": "Ada Example", "email": format!("{name}@example.com"), "org_id": root(&store).as_uuid()});
+            let customer = id(&ok(&store, "boss", "POST", "/customers", Some(customer)).await);
+            let own = json!({"key": name, "org_id": root(&store).as_uuid(), "customer_id": customer, "phone": "0912345678", "note": NOTE,
+                "lines": [{"variant_id": pan, "quantity": 1}], "shipping_method": store.pickup, "payment_method": "cod"});
+            let order = ok(&store, "boss", "POST", "/orders", Some(own)).await;
+            store.step(&order, "cancel").await;
+            assert_eq!(row(&store, &order).await.user_id, None);
+            sold.push((customer, order));
+        }
+        let [(erased, order), (dropped, kept)] = sold.try_into().unwrap();
+        // Email trên hồ sơ đã đổi: đơn cũ không còn nối với người đó bằng email nữa.
+        let renamed = json!({"email": "ada.moi@example.com"});
+        ok(&store, "boss", "PATCH", &format!("/customers/{erased}"), Some(renamed)).await;
+        ok(&store, "boss", "DELETE", &format!("/customers/{dropped}"), None).await;
+        erase(&store, &Subject::Email("ada.moi@example.com".to_owned())).await;
+        let before = store.seen(&order).await["amounts"].clone();
+        drain(&store).await;
+        let after = row(&store, &order).await;
+        assert_eq!((after.buyer_email, after.buyer_phone, after.note), (None, None, None));
+        assert_eq!(after.buyer_name, "Ada Example", "tên ở lại theo hạn giữ chứng từ");
+        assert_eq!(store.seen(&order).await["amounts"], before);
+        let after = row(&store, &kept).await;
+        assert_eq!(after.buyer_email.as_deref(), Some("minh@example.com"), "cửa hàng dọn hồ sơ");
+        assert_eq!((after.buyer_phone.is_some(), after.note.as_deref()), (true, Some(NOTE)));
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Đổi tên một bảng: từ lúc này mọi lệnh đọc nó đều hỏng.
+async fn rename(app: &TestApp, from: &str, to: &str) {
+    use autoxide_kernel::unstable::db::SqlQueries as _;
+    let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+    write.sql(&format!("ALTER TABLE {from} RENAME TO {to}")).execute().await.unwrap();
+    write.commit().await.unwrap();
+}
+
+/// Hai hồ sơ gộp làm một, `orders` chưa nhận được tin gộp (database trục trặc một lần) thì người đó đòi xoá dữ liệu. Lúc tin xoá tới, đơn còn mang ID của hồ sơ đã gộp; tin gộp tới sau phải bỏ liên hệ trên nó.
+#[tokio::test]
+async fn tin_gop_toi_sau_tin_xoa() {
+    TestDatabase::run(async |test| {
+        let mut all = everything();
+        all.push("customers.merge");
+        let app = people(builder(test)).user("chief", 0xc41ef, &all).build().await.unwrap();
+        let store = stock_up(app).await;
+        let pan = store.goods("CHAO", 108_000, 20).await;
+        let mut both = Vec::new();
+        for email in ["cu@example.com", "moi@example.com"] {
+            let body = json!({"org_id": root(&store).as_uuid(), "name": "Ada Example", "email": email});
+            both.push(id(&ok(&store, "boss", "POST", "/customers", Some(body)).await));
+        }
+        let [gone, stays] = both.try_into().unwrap();
+        let own = json!({"key": "1", "org_id": root(&store).as_uuid(), "customer_id": gone, "phone": "0912345678",
+            "lines": [{"variant_id": pan, "quantity": 1}], "shipping_method": store.pickup, "payment_method": "cod"});
+        let order = ok(&store, "boss", "POST", "/orders", Some(own)).await;
+        store.step(&order, "cancel").await;
+        drain(&store).await;
+        let body = json!({"source_id": gone, "source_version": "*"});
+        ok(&store, "chief", "POST", &format!("/customers/{stays}/merge"), Some(body)).await;
+        // Tin gộp tới `orders` đúng lúc không đọc được hồ sơ: lần giao đó hỏng, core giao lại sau.
+        rename(&store, "customers_merged", "customers_merged_x").await;
+        store.deliver_events().await.unwrap();
+        rename(&store, "customers_merged_x", "customers_merged").await;
+        assert_eq!(row(&store, &order).await.customer_id, Some(uuid(&gone)));
+        erase(&store, &Subject::Email("moi@example.com".to_owned())).await;
+        store.deliver_events().await.unwrap();
+        pass(&store, Duration::from_days(1)).await;
+        let after = row(&store, &order).await;
+        assert_eq!((after.customer_id, after.buyer_email, after.buyer_phone), (None, None, None));
+    })
+    .await
+    .unwrap();
+}
+
+fn chief() -> Principal {
+    let all = everything().into_iter().chain([
+        "customers.merge",
+        "kernel.jobs.read",
+        "kernel.jobs.manage",
+    ]);
+    Principal::new(Uuid::from_u128(BOSS), all.map(str::to_owned))
+}
+
+async fn person(app: &TestApp, org: Uuid, name: &str) -> String {
+    let body =
+        json!({"org_id": org, "name": "Ada Example", "email": format!("{name}@example.com")});
+    id(&ok(app, "chief", "POST", "/customers", Some(body)).await)
+}
+
+async fn merge_people(app: &TestApp, gone: &str, stays: &str) {
+    let body = json!({"source_id": gone, "source_version": "*"});
+    ok(app, "chief", "POST", &format!("/customers/{stays}/merge"), Some(body)).await;
+}
+
+/// Tin gộp hỏng hẳn (hết lượt thử). Sau đó nhánh giữ hồ sơ tách ra; hồ sơ vẫn sống, không ai đòi xoá gì. Người vận hành bấm giao lại tin hỏng.
+#[tokio::test]
+async fn tin_hong_giao_lai_sau_khi_tach() {
+    TestDatabase::run(async |test| {
+        let world = world(test, true).await;
+        world.users().set("chief", chief().in_tenant(world.acme.id()));
+        let (a, b) = (world.tree.a.as_uuid(), world.tree.b.as_uuid());
+        let (gone, stays) = (person(&world, a, "cu").await, person(&world, a, "moi").await);
+        let own = json!({"customer_id": gone, "note": "GHICHU"});
+        let order =
+            ok(&world, "chief", "POST", "/orders", Some(entered("1", b, &world.pan, own))).await;
+        ok(
+            &world,
+            "chief",
+            "POST",
+            &format!("/orders/{}/cancel", id(&order)),
+            Some(json!({"reason": "buyer_asked"})),
+        )
+        .await;
+        drain(&world).await;
+        merge_people(&world, &gone, &stays).await;
+        rename(&world, "customers_merged", "customers_merged_x").await;
+        for _ in 0..14 {
+            world.deliver_events().await.unwrap();
+            world.clock().advance(Duration::from_hours(12));
+        }
+        rename(&world, "customers_merged_x", "customers_merged").await;
+        let (_, dead) = call(&world, "chief", "GET", "/kernel/dead-letter/events", None).await;
+        assert_eq!(dead["data"].as_array().unwrap().len(), 1, "{dead}");
+        let north = world.split_tenant("acme", world.tree.a, "acme-a", "spare").await.unwrap();
+        world.users().set("north", chief().in_tenant(north.id()));
+        drain(&world).await;
+        ok(&world, "north", "GET", &format!("/customers/{stays}"), None).await;
+        let before = splitting::row(&world.acme, &order).await.unwrap();
+        assert!(before.buyer_email.is_some() && before.buyer_phone.is_some());
+        let uri = format!("/kernel/dead-letter/events/{}/retry", id(&dead["data"][0]));
+        ok(&world, "chief", "POST", &uri, None).await;
+        drain(&world).await;
+        let after = splitting::row(&world.acme, &order).await.unwrap();
+        assert_eq!(
+            (after.buyer_email, after.buyer_phone, after.note, after.erased_at.is_some()),
+            (before.buyer_email, before.buyer_phone, before.note, false),
+            "hồ sơ còn sống ở nhánh mà liên hệ trên đơn mất"
+        );
+    })
+    .await
+    .unwrap();
+}
+
 /// Chỗ đứng của một module mà module này khai là cần: có tên, không làm gì.
 struct Stub(&'static str);
 
@@ -228,6 +382,44 @@ async fn module_tat_van_xuat_va_xoa() {
         assert_eq!(of_account(&app, LAN).await["orders"].as_array().unwrap().len(), 1);
         user_deleted(&app, LAN).await;
         assert_eq!(row(&app, &order).await.buyer_email, None);
+    })
+    .await
+    .unwrap();
+}
+
+/// Từng cột giữ ID tài khoản đều được nêu cho lượt quét mỗi đêm của `privacy`, và thôi nêu khi đã bỏ dấu. Hồ sơ khách không phải là tài khoản nên không bao giờ được nêu.
+#[tokio::test]
+async fn neu_moi_nguoi_con_dau() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 108_000, 20).await;
+        let customer = json!({"name": "Ada", "email": "ada@example.com", "org_id": root(&store).as_uuid()});
+        let customer = id(&ok(&store, "boss", "POST", "/customers", Some(customer)).await);
+        let order = store.buys("lan", &[(&pan, 1)], json!({})).await;
+        store.steps(&order, &["confirm", "ship", "deliver"]).await;
+        let money = json!({"key": "1", "method": "cod", "amount_minor": 1_000});
+        ok(&store, "boss", "POST", &format!("/orders/{}/payments", id(&order)), Some(money)).await;
+        let part = &store.seen(&order).await["lines"][0]["parts"][0]["id"];
+        let back = json!({"order_id": order["id"], "key": "2", "reason": "damaged", "lines": [{"part_id": part, "quantity": 1}]});
+        ok(&store, "boss", "POST", "/orders/returns", Some(back)).await;
+        let own = json!({"key": "3", "org_id": root(&store).as_uuid(), "customer_id": customer, "phone": "0912345678",
+            "lines": [{"variant_id": pan, "quantity": 1}], "shipping_method": store.pickup, "payment_method": "cod"});
+        ok(&store, "boss", "POST", "/orders", Some(own)).await;
+        let cart = json!({"variant_id": pan, "quantity": 2});
+        ok(&store, "minh", "POST", "/orders/cart/lines", Some(cart)).await;
+        let tenant = store.default_tenant();
+        let mut known = [LAN, MINH, BOSS].map(Uuid::from_u128);
+        known.sort_unstable();
+        assert_eq!(modules_common::people_check::listed(&People, &tenant).await.unwrap(), known);
+        // Giỏ của người bị xoá thì mất hẳn, nên cột của giỏ thử riêng, trước khi soát các cột kia.
+        modules_common::people_check::deleted(&People, &tenant, Uuid::from_u128(MINH)).await.unwrap();
+        modules_common::person_marks!(People, tenant, [
+            Order[ID] USER_ID,
+            Order[ID] CREATED_BY,
+            Return[ID] CREATED_BY,
+            Payment[ID] CREATED_BY,
+            History[ID] CREATED_BY,
+        ]);
     })
     .await
     .unwrap();

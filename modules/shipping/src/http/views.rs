@@ -9,6 +9,7 @@ use super::version_string;
 use crate::entity::{Cash, History, Parcel, ParcelLine, Update};
 use crate::own::Journey;
 use crate::parcels::ParcelView;
+use crate::updates::NOT_AN_AMOUNT;
 
 /// A parcel, without the goods in it. It has no name or address: read the order for those.
 #[derive(Debug, Serialize, Deserialize, Schema)]
@@ -199,7 +200,7 @@ pub(crate) struct ParcelUpdateResponse {
     pub org_id: Uuid,
     /// Name of the carrier, or `import`.
     pub source: String,
-    /// `null`: no parcel has its tracking code yet.
+    /// `null`: no parcel has its tracking code yet, or it is not certain which one it is about (see `problem`).
     pub parcel_id: Option<Uuid>,
     pub tracking_code: String,
     /// `null`: it only told what was collected.
@@ -207,7 +208,10 @@ pub(crate) struct ParcelUpdateResponse {
     pub happened_at: Timestamp,
     pub reason: Option<String>,
     pub place: Option<String>,
+    /// `null`: it told no amount, or one that cannot be true (`amount_unreadable`).
     pub collected_minor: Option<i64>,
+    /// The carrier told an amount that cannot be true (below 0, or far too large): ask it what it collected.
+    pub amount_unreadable: bool,
     /// `waiting`, `applied`, `late` (older than what was known: only added to the journey) or `refused` (see `problem`).
     pub state: String,
     pub problem: Option<String>,
@@ -227,7 +231,8 @@ impl From<Update> for ParcelUpdateResponse {
             happened_at: row.happened_at,
             reason: row.reason,
             place: row.place,
-            collected_minor: row.collected_minor,
+            collected_minor: row.collected_minor.filter(|sum| *sum != NOT_AN_AMOUNT),
+            amount_unreadable: row.collected_minor == Some(NOT_AN_AMOUNT),
             state: row.state,
             problem: row.problem,
             received_at: row.created_at,

@@ -9,7 +9,7 @@ use autoxide_kernel::db::{Col, Cond, Queries as _, Record};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
 use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler};
-use autoxide_kernel::privacy::{PersonalData, Subject, SubjectData, deleted_user};
+use autoxide_kernel::privacy::{PeoplePage, PersonalData, Subject, SubjectData, deleted_user};
 use autoxide_kernel::tenancy::TenantContext;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -109,6 +109,18 @@ impl PersonalData for People {
             "codes_added": codes.count().await?,
             "code_batches": batches.count().await?,
         }))
+    }
+
+    /// Những tài khoản mà phần nhận `USER_DELETED` ở dưới còn dấu để bỏ: người mua (theo đơn) và người soạn chương trình, thêm mã. Không nêu ID hồ sơ khách: nó không phải tài khoản.
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let read = tenant.db().read_latest();
+        Ok(page.merge([
+            page.read(read.find::<UsedOrder>(), UsedOrder::USER_ID).await?,
+            page.read(read.find::<Use>(), Use::USER_ID).await?,
+            page.read(read.find::<Program>(), Program::CREATED_BY).await?,
+            page.read(read.find::<Batch>(), Batch::CREATED_BY).await?,
+            page.read(read.find::<Code>(), Code::CREATED_BY).await?,
+        ]))
     }
 }
 

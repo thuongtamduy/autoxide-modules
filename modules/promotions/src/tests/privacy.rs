@@ -262,3 +262,31 @@ async fn het_han_giu_chung_tu() {
     .await
     .unwrap();
 }
+
+/// Từng cột giữ ID tài khoản đều được nêu cho lượt quét mỗi đêm của `privacy`, và thôi nêu khi đã bỏ dấu. Hồ sơ khách không phải là tài khoản nên không bao giờ được nêu.
+#[tokio::test]
+async fn neu_moi_nguoi_con_dau() {
+    use crate::entity::Batch;
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 100_000).await;
+        let (program, _) = store.runs_with_code("MOT", json!({}), json!({})).await;
+        let batch = json!({"program_id": program, "key": "k", "quantity": 1});
+        ok(&store, "boss", "POST", "/promotions/code-batches", Some(batch)).await;
+        store.buys("lan", &[(&pan, 1)], typed(&["MOT"])).await;
+        drain(&store).await;
+        let tenant = store.default_tenant();
+        let mut known = [LAN, BOSS].map(Uuid::from_u128);
+        known.sort_unstable();
+        assert_eq!(modules_common::people_check::listed(&People, &tenant).await.unwrap(), known);
+        modules_common::person_marks!(People, tenant, [
+            UsedOrder[ID] USER_ID,
+            Use[ID] USER_ID,
+            Program[ID] CREATED_BY,
+            Batch[ID] CREATED_BY,
+            Code[ID] CREATED_BY,
+        ]);
+    })
+    .await
+    .unwrap();
+}

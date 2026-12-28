@@ -440,7 +440,7 @@ impl Module for ContentModule {
         context.contribute::<dyn SettingGuard>(Arc::new(setting_guard::Guard {
             config: self.config.clone(),
             prefixes: self.prefixes.clone(),
-            neighbours: websites.neighbours().clone(),
+            neighbours: websites.neighbours().weak(),
         }))?;
         let views = AddressViews::new(book.clone(), websites.neighbours().clone());
         let views = Arc::new(views);

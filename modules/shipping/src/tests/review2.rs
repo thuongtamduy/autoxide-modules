@@ -461,8 +461,13 @@ async fn khong_mo_coi() {
             send(app, &old, world.acme.id(), &said).await;
         }
         let read = world.acme.db().read_latest();
-        assert_eq!(read.find::<Update>().count().await.unwrap(), 0);
-        assert_eq!(read.find::<Parcel>().count().await.unwrap(), 0);
+        // Khách nắm tài khoản nhận tin, đưa nó đi rồi đóng dòng của mình.
+        let told = read.find::<Update>().all().await.unwrap();
+        assert!(
+            told.iter().all(|row| row.state == "applied" && row.parcel_id.is_none()),
+            "{told:?}"
+        );
+        assert_eq!((told.len(), read.find::<Parcel>().count().await.unwrap()), (2, 0));
         assert_eq!(audit_tenant(app, &north).await, 1);
     })
     .await

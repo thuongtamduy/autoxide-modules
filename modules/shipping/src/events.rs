@@ -105,6 +105,24 @@ impl Event for OrderOverdue {
     const NAME: &'static str = "shipping.order_overdue";
 }
 
+/// Payload of `shipping.update_undecided`: a carrier told something, and for a day it has not been certain which parcel it is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Schema)]
+pub(crate) struct UpdateUndecided {
+    pub update_id: Uuid,
+    /// The top unit: the parcel, and so its unit, is not known.
+    pub org_id: Uuid,
+    /// Name of the connected carrier.
+    pub carrier: String,
+    /// `shipping.update_undecided`, `shipping.update_handed_over`, or `shipping.tracking_code_unknown` for collected cash of a code no parcel has.
+    pub problem: Option<String>,
+    /// The carrier also told of collected cash, which no order has yet.
+    pub cash: bool,
+}
+
+impl Event for UpdateUndecided {
+    const NAME: &'static str = "shipping.update_undecided";
+}
+
 /// Cash collected for a parcel, as events tell it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Schema)]
 pub(crate) struct CashSnapshot {
@@ -119,6 +137,8 @@ pub(crate) struct CashSnapshot {
     pub currency: String,
     /// The payment of the order it became.
     pub payment_id: Option<Uuid>,
+    /// Another amount, reported after `collected_minor`.
+    pub also_told_minor: Option<i64>,
     /// Somebody has to look at it: the amounts differ, or it could not be recorded.
     pub odd: bool,
 }
@@ -135,6 +155,7 @@ impl CashSnapshot {
             collected_minor: row.collected_minor,
             currency: row.currency.clone(),
             payment_id: row.payment_id,
+            also_told_minor: row.other_minor,
             odd: row.odd,
         }
     }
@@ -284,7 +305,7 @@ pub(crate) fn parcel_subject(id: Uuid) -> Option<String> {
     Some(format!("shipping.parcel:{id}"))
 }
 
-pub(crate) fn all() -> [EventInfo; 12] {
+pub(crate) fn all() -> [EventInfo; 13] {
     [
         EventInfo::of::<ParcelCreated>("A parcel was created for an order.").about_unit(),
         EventInfo::of::<ParcelMoved>("A parcel is somewhere else now.").about_unit(),
@@ -293,6 +314,10 @@ pub(crate) fn all() -> [EventInfo; 12] {
         EventInfo::of::<ParcelLate>("A parcel is later than the buyer was told.").about_unit(),
         EventInfo::of::<OrderOverdue>(
             "An order is later than the buyer was told, and has no parcel.",
+        )
+        .about_unit(),
+        EventInfo::of::<UpdateUndecided>(
+            "An update of a carrier waits: it is not certain which parcel it is about.",
         )
         .about_unit(),
         EventInfo::of::<CashChanged>("Cash of a parcel was reported, recorded or checked.")

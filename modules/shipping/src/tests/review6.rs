@@ -6,6 +6,7 @@ use autoxide_testkit::{MemoryStorage, tool};
 use self::outside::{SqlQueries as _, Storage};
 use super::carrier::{FakeCarrier, Mood};
 use super::*;
+use crate::entity::Update;
 
 #[cfg(test)]
 mod outside {
@@ -356,7 +357,7 @@ async fn gop_ve_dat_lai_kien_da_co_ma() {
     .unwrap();
 }
 
-/// Khách ghi trong địa chỉ đang tạm nghỉ: hợp đồng nói hãng nhận 503 để gửi lại.
+/// Khách ghi trong địa chỉ đang tạm nghỉ: hãng được bảo là không nhận, và không có gì được ghi.
 #[tokio::test]
 async fn khach_tam_nghi_bao_gui_lai() {
     TestDatabase::run(async |test| {
@@ -376,7 +377,8 @@ async fn khach_tam_nghi_bao_gui_lai() {
         app.registry().invalidate(world.acme.id());
         let said = news("1", &parcel["tracking_code"], "picked_up", "2026-12-20T03:00:00Z", None);
         let (status, answer) = send(app, &old, world.acme.id(), &said).await;
-        assert_eq!(status.as_u16(), 503, "{answer}");
+        assert_eq!(status.as_u16(), 403, "{answer}");
+        assert_eq!(world.acme.db().read_latest().find::<Update>().count().await.unwrap(), 0);
     })
     .await
     .unwrap();
@@ -408,7 +410,7 @@ async fn gop_hai_lan() {
             let said =
                 news(event, &parcel["tracking_code"], "picked_up", "2026-12-20T05:00:00Z", None);
             for signer in [north.id(), world.acme.id()] {
-                assert_eq!(send(app, hook, signer, &said).await.0.as_u16(), 403);
+                assert_eq!(send(app, hook, signer, &said).await.0.as_u16(), 503);
             }
             assert_eq!(send(app, hook, big.id(), &said).await.0.as_u16(), 200);
             assert_eq!(world.seen("big", parcel).await["status"], "picked_up");
@@ -453,7 +455,7 @@ async fn khach_chi_doc() {
         let (status, answer) = send(app, &old, world.acme.id(), &said).await;
         assert_eq!(
             (status.as_u16(), &world.seen("boss", &parcel).await["status"]),
-            (503, &json!("waiting")),
+            (403, &json!("waiting")),
             "{answer}"
         );
     })

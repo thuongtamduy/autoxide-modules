@@ -328,8 +328,8 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "autoxide"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "autoxide-address",
  "autoxide-audit",
@@ -360,8 +360,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-address"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "autoxide-kernel",
  "serde",
@@ -372,8 +372,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-audit"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "autoxide-kernel",
  "serde",
@@ -385,8 +385,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-auth"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "argon2",
  "autoxide-kernel",
@@ -411,12 +411,12 @@ dependencies = [
 
 [[package]]
 name = "autoxide-features"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "clap",
  "getrandom 0.2.17",
- "hashbrown 0.17.1",
+ "hashbrown 0.17.2",
  "lazy_static",
  "num-traits",
  "rand 0.9.5",
@@ -430,8 +430,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-files"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "autoxide-kernel",
  "base64 0.23.1",
@@ -454,8 +454,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-host"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "autoxide-kernel",
  "axum",
@@ -475,8 +475,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-idempotency"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "autoxide-kernel",
  "metrics",
@@ -488,8 +488,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-kernel"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "async-graphql",
  "async-trait",
@@ -540,8 +540,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-macros"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -550,8 +550,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-mail"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "autoxide-auth",
  "autoxide-files",
@@ -571,8 +571,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-notifications"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "autoxide-auth",
  "autoxide-files",
@@ -590,8 +590,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-organizations"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "autoxide-address",
  "autoxide-kernel",
@@ -603,8 +603,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-privacy"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "autoxide-kernel",
  "metrics",
@@ -616,8 +616,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-testkit"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "async-trait",
  "autoxide-kernel",
@@ -637,8 +637,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-webhooks"
-version = "0.8.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.8.0#92d1b9fa3d93403ca95f14d73a813b2a1cbd2856"
+version = "0.9.1"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.9.1#f6cd487221cc75fb9f039fd7e4187864d7fd2647"
 dependencies = [
  "autoxide-kernel",
  "base64 0.23.1",
@@ -1140,7 +1140,6 @@ dependencies = [
  "autoxide-kernel",
  "autoxide-notifications",
  "autoxide-testkit",
- "hmac 0.13.0",
  "modules-common",
  "serde",
  "serde_json",
@@ -1644,11 +1643,9 @@ dependencies = [
  "autoxide-notifications",
  "autoxide-testkit",
  "content",
- "hmac 0.13.0",
  "modules-common",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "tokio",
  "tracing",
  "unicode-normalization",
@@ -2016,9 +2013,9 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
-version = "0.17.1"
+version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "foldhash",
 ]
@@ -2442,7 +2439,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
- "hashbrown 0.17.1",
+ "hashbrown 0.17.2",
  "serde",
  "serde_core",
 ]
@@ -2841,9 +2838,9 @@ dependencies = [
 
 [[package]]
 name = "memchr"
-version = "2.8.3"
+version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "memoffset"
@@ -2860,7 +2857,6 @@ version = "0.1.0"
 dependencies = [
  "autoxide-files",
  "autoxide-kernel",
- "autoxide-notifications",
  "autoxide-testkit",
  "catalog",
  "content",
@@ -2904,7 +2900,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d79fb220b4d9d7f17069360c58dfcefa37cc9d1eb455b340de00551d14139d89"
 dependencies = [
  "crossbeam-utils",
- "hashbrown 0.17.1",
+ "hashbrown 0.17.2",
  "loom",
  "metrics",
  "quanta",
@@ -2987,9 +2983,10 @@ version = "0.1.0"
 dependencies = [
  "autoxide-kernel",
  "autoxide-testkit",
- "hashbrown 0.17.1",
+ "hashbrown 0.17.2",
  "rand 0.9.5",
  "reqwest",
+ "serde_json",
  "tokio",
  "tracing-subscriber",
  "uuid",
@@ -3322,13 +3319,11 @@ dependencies = [
  "catalog",
  "content",
  "customers",
- "hmac 0.13.0",
  "inventory",
  "modules-common",
  "modules-money",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "tokio",
  "tracing",
  "uuid",
@@ -4558,8 +4553,11 @@ version = "0.1.0"
 dependencies = [
  "autoxide",
  "autoxide-address",
+ "autoxide-auth",
  "autoxide-files",
  "autoxide-kernel",
+ "autoxide-mail",
+ "autoxide-privacy",
  "autoxide-testkit",
  "catalog",
  "content",
@@ -4623,6 +4621,7 @@ name = "shipping"
 version = "0.1.0"
 dependencies = [
  "autoxide-address",
+ "autoxide-files",
  "autoxide-kernel",
  "autoxide-notifications",
  "autoxide-testkit",
@@ -4630,7 +4629,6 @@ dependencies = [
  "content",
  "customers",
  "futures-util",
- "hmac 0.13.0",
  "inventory",
  "modules-common",
  "modules-money",
@@ -4638,7 +4636,6 @@ dependencies = [
  "promotions",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "tokio",
  "tracing",
  "uuid",
@@ -6210,9 +6207,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.9.0"
+version = "9.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
  "constant_time_eq 0.6.2",
  "crc32fast",

@@ -1,4 +1,4 @@
-//! Phần không cần quyền: trang chính sách giao hàng, người mua xem hành trình đơn của mình, và chỗ hãng gửi tin tới. Không có tool MCP nào cho phần này.
+//! Phần không cần quyền: trang chính sách giao hàng, và người mua xem hành trình đơn của mình. Không có tool MCP nào cho phần này.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -6,8 +6,8 @@ use std::sync::Arc;
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::http::{
-    Body, ClientInfo, Headers, NoStore, Params, Path, PublicCache, Query, Routes, Schema, State,
-    ValidJson, Validate, endpoint,
+    ClientInfo, NoStore, Params, Path, PublicCache, Query, Routes, Schema, State, ValidJson,
+    Validate, endpoint,
 };
 use autoxide_kernel::pagination::{NaturalOrderPageQuery, Page, PageRequest, page_of};
 use autoxide_kernel::response::{Data, Problem};
@@ -29,8 +29,6 @@ use crate::zones::{Area, areas_of};
 
 /// Trang chính sách giao hàng đọc lại sau chừng này giây.
 const FRESH_SECONDS: u32 = 60;
-/// Tin của hãng là vài dòng chữ; một mẻ tin vẫn vừa.
-const MESSAGE_BYTES: usize = 512 * 1024;
 
 pub(crate) struct Front {
     service: Arc<ShippingService>,
@@ -39,11 +37,7 @@ pub(crate) struct Front {
 
 pub(super) fn routes(service: &Arc<ShippingService>) -> Result<Routes, Error> {
     let front = Arc::new(Front { service: service.clone(), limits: Limits::new()? });
-    let hooks: Routes<Arc<Front>> = routes![receive_carrier_message];
-    let hooks = hooks.body_limit(MESSAGE_BYTES).no_store();
-    Ok(hooks
-        .merge(routes![list_public_services, list_my_parcels, view_guest_parcels])
-        .with_state(front))
+    Ok(routes![list_public_services, list_my_parcels, view_guest_parcels].with_state(front))
 }
 
 /// Which website asks.
@@ -131,12 +125,6 @@ pub(crate) struct GuestParcelsRequest {
     access_key: String,
 }
 
-/// How many updates were in the message.
-#[derive(Debug, Serialize, Deserialize, Schema)]
-pub(crate) struct CarrierMessageResponse {
-    received: usize,
-}
-
 impl Front {
     /// Các cách giao website này đang có, với phí đang áp dụng.
     async fn offers(
@@ -161,10 +149,12 @@ impl Front {
             found.into_iter().map(|zone| (zone.id, zone.name)).collect();
         let every: Vec<Area> = areas.values().flatten().cloned().collect();
         let places = &self.service.names_of(&every).await?;
+        let carriers = self.service.carriers.offered(tenant).await?;
         let shown = services.into_iter().filter_map(|service| {
             let tariff = tariffs.get(&service.id).filter(|_| !service.live_fee);
-            let plug = service.carrier.as_deref().map(|name| self.service.carriers.get(name));
-            // Bộ nối của hãng đã gỡ thì không ai chở; chưa có bảng phí thì người mua chưa chọn được. Cả hai đều chưa nói là có.
+            let plug = service.carrier.as_deref();
+            let plug = plug.map(|name| carriers.iter().find(|one| one.name() == name));
+            // Bộ nối của hãng đã gỡ, hay không còn trong gói của khách, thì không ai chở; chưa có bảng phí thì người mua chưa chọn được. Cả hai đều chưa nói là có.
             if matches!(plug, Some(None)) || (tariff.is_none() && !service.live_fee) {
                 return None;
             }
@@ -323,31 +313,4 @@ async fn view_guest_parcels(
     front.limits.check(&tenant, principal.as_ref(), &client).await?;
     let proof = BuyerProof::Key { number: &input.number, access_key: &input.access_key };
     front.shown(&tenant, proof).await
-}
-
-/// Receive updates from a carrier.
-///
-/// Only for carriers: paste the address of `GET /shipping/carriers` into their page. The body is whatever the carrier sends; its connector checks the
-/// signature. The same message again changes nothing, and messages may come in any order. Answer other than 2xx: send it again later.
-#[endpoint(
-    post,
-    path = "/webhooks/{carrier}/{token}",
-    public,
-    params(("carrier" = String, Path, description = "Name of the carrier."), ("token" = String, Path, description = "The last part of the address of the shop.")),
-    request_body(content = String, content_type = "application/json", description = "As the carrier sends it."),
-    responses(
-        (status = 200, description = "Received.", body = Data<CarrierMessageResponse>),
-        (status = 403, description = "The signature is wrong or the message cannot be read; code `shipping.webhook_refused`.", body = Problem),
-        (status = 404, description = "There is no such address; code `shipping.webhook_unknown`.", body = Problem),
-        (status = 503, description = "The shop is suspended, read-only or being moved (`shipping.webhook_later`); send it again later.", body = Problem),
-    )
-)]
-async fn receive_carrier_message(
-    State(front): State<Arc<Front>>,
-    Path((carrier, token)): Path<(String, String)>,
-    headers: Headers,
-    body: Body,
-) -> Result<Data<CarrierMessageResponse>, Error> {
-    let received = front.service.carrier_message(&carrier, &token, &headers, &body.0).await?;
-    Ok(Data { data: CarrierMessageResponse { received } })
 }

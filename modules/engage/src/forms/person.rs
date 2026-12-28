@@ -9,7 +9,7 @@
 
 use autoxide_kernel::db::{Cond, Handle, InTenant, Queries as _};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::privacy::Subject;
+use autoxide_kernel::privacy::{PeoplePage, Subject};
 use autoxide_kernel::tenancy::TenantContext;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -60,6 +60,14 @@ impl PersonPart for FormsPerson {
         transaction.commit().await?;
         tracing::info!(removed, "form submissions of a deleted account deleted");
         Ok(())
+    }
+
+    async fn people(&self, tenant: &TenantContext, page: &PeoplePage) -> Result<Vec<Uuid>, Error> {
+        let read = tenant.db().read_latest();
+        Ok(page.merge([
+            page.read(read.find::<SubmissionRow>(), SubmissionRow::USER_ID).await?,
+            page.read(read.find::<FormRow>(), FormRow::CREATED_BY).await?,
+        ]))
     }
 
     async fn export_subject(

@@ -134,7 +134,7 @@ fn start_with(
         jobs: context.kernel()?,
         reads: (*context.require::<SensitiveReads>()?).clone(),
         secret: context.require::<SecretKey>()?,
-        plugs: plugs::Plugs::default(),
+        plugs: plugs::Plugs::new(context),
     });
     service.loyalty.plug_purchases(Arc::new(points::Bought(Arc::downgrade(&service))))?;
     let told = Arc::new(points::Told(service.clone()));
@@ -165,6 +165,8 @@ fn start_with(
     let merged =
         Subscription::new(people::CUSTOMER_MERGED, Arc::new(people::Merged(service.clone())));
     context.subscribe(merged.allowed_while_read_only())?;
+    let deleted = Subscription::new(people::CUSTOMER_DELETED, Arc::new(people::Deleted));
+    context.subscribe(deleted.allowed_while_read_only())?;
     context.routes(http::routes(&service)?)?;
     context.tools(tools::all(&service))?;
     context.provide::<dyn api::Orders>(Arc::new(provided::Provided(service.clone(), teller)))?;

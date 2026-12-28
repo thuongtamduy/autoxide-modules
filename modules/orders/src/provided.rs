@@ -10,8 +10,8 @@ use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
 use crate::api::{
-    BuyerMessage, BuyerProof, CollectedCash, Discounts, MAX_IDS, OrderInfo, Orders, Parcel,
-    PartInfo, PaymentResult, Payments, RefundOutcome, ShipTo, ShippingRates,
+    BuyerMessage, BuyerProof, CollectedCash, MAX_IDS, OrderInfo, Orders, Parcel, PartInfo,
+    PaymentResult, RefundOutcome, ShipTo,
 };
 use crate::balance;
 use crate::entity::{Order, Part, method, payment_status, status};
@@ -265,17 +265,5 @@ impl Orders for Provided {
     ) -> Result<(), Error> {
         let order = self.0.read_order(tenant, order_id).await?.ok_or_else(order_not_found)?;
         self.1.tell_buyer(tenant, &order, message.kind, message.mail, message.key).await
-    }
-
-    fn plug_payments(&self, gateway: Arc<dyn Payments>) -> Result<(), Error> {
-        self.0.plugs.add_payments(gateway)
-    }
-
-    fn plug_shipping(&self, rates: Arc<dyn ShippingRates>) -> Result<(), Error> {
-        self.0.plugs.set_shipping(rates)
-    }
-
-    fn plug_discounts(&self, discounts: Arc<dyn Discounts>) -> Result<(), Error> {
-        self.0.plugs.set_discounts(discounts)
     }
 }

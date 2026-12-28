@@ -62,6 +62,8 @@ pub(crate) struct UpdateListQuery {
     /// `waiting`, `applied`, `late` or `refused`.
     pub(crate) state: Option<String>,
     pub(crate) parcel_id: Option<Uuid>,
+    /// `true`: only those with a `problem`, which somebody has to look at.
+    pub(crate) problem: Option<bool>,
 }
 
 impl UpdateListQuery {
@@ -70,6 +72,7 @@ impl UpdateListQuery {
             org_id: self.org_id,
             state: text::filter("state", self.state, update_state::ALL)?,
             parcel_id: self.parcel_id,
+            problem: self.problem.unwrap_or(false),
         })
     }
 }
@@ -209,7 +212,8 @@ async fn check_collection(
 
 /// List what carriers and imported files said.
 ///
-/// Requires `shipping.read`; its scope decides which units count. Look at `state=refused` after an import: those rows changed nothing. Kept 60 days.
+/// Requires `shipping.read`; its scope decides which units count. Look at `state=refused` after an import: those rows changed nothing. Look at
+/// `problem=true` often: what a carrier told and nobody could follow, some of it about cash. Kept 60 days.
 /// Newest first unless `order=asc`.
 #[endpoint(
     get,
