@@ -181,4 +181,3 @@ fn retention() -> [RetentionPolicy; 3] {
         ),
     ]
 }
-// Dòng thử đo CI theo phạm vi; sẽ được đảo lại.
