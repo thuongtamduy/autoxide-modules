@@ -285,10 +285,13 @@ impl InventoryService {
         principal.require_write_at_unlocked(&read, &INVENTORY_WRITE, target).await?;
         // Món đơn đang có thì không xét lại, lấy thêm cũng vậy: đơn đã bán món đó.
         let mut kept = asked_before(&row.asked);
-        // Cả từng món của combo: khách có thể chỉ lấy một món trong đó. Hỏi danh mục vì dịch vụ, hàng số không có dòng giữ; đọc cả dòng giữ vì combo có thể đã đổi món.
+        // Cả từng món của combo: khách có thể chỉ lấy một món trong đó. Dịch vụ, hàng số không có dòng giữ nên hỏi danh mục; hàng phải lấy từ kho thì chỉ tin dòng giữ, vì combo có thể
+        // đã đổi món sau khi đơn giữ hàng.
         let asked: Vec<Uuid> = kept.iter().copied().collect();
         let combos = bundles(self.catalog.as_ref(), tenant, &asked).await?;
-        kept.extend(combos.into_values().flatten().map(|(id, _)| id));
+        let parts: BTreeSet<Uuid> = combos.into_values().flatten().map(|(id, _)| id).collect();
+        let known = self.goods(tenant, parts.iter().copied()).await?;
+        kept.extend(parts.into_iter().filter(|id| !known.is_tracked(*id)));
         let find = read.find::<ReservationLine>().filter(ReservationLine::RESERVATION_ID.eq(id));
         let lines = find.select((ReservationLine::VARIANT_ID,)).all().await?;
         kept.extend(lines.into_iter().map(|(id,)| id));

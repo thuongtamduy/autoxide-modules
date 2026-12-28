@@ -176,3 +176,36 @@ async fn lay_rieng_mot_mon_cua_combo_dang_giu() {
         assert!(answers.iter().all(|one| one.1 == 200), "{answers:?}");
     }).await.unwrap();
 }
+
+/// Combo đổi món SAU khi đơn đã giữ, rồi nút bán dời đi: đơn còn lấy được món cũ đang giữ cho nó, không lấy được món mới mà nó chưa từng bán.
+#[tokio::test]
+async fn combo_doi_mon_sau_khi_don_da_giu() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let tree = Tree::planned().plant(&tenant).await;
+        let house = warehouse(&app, "A1", json!({"org_id": tree.a1.as_uuid()})).await;
+        let (pan, lid) = (goods_at(&app, "CHAO", Some(tree.a), json!({})).await, goods_at(&app, "VUNG", Some(tree.a), json!({})).await);
+        for one in [&pan, &lid] { post(&app, receipt(&house, one, 9)).await; }
+        let set = make(&app, "bundle", "BO", tree.a, json!([{"variant_id": pan, "quantity": 1}])).await;
+        let body = json!({"key": "o1", "org_id": tree.a1.as_uuid(), "lines": [{"variant_id": set, "quantity": 1}]});
+        let hold = id(&ok(&app, "ada", "POST", "/holds", Some(body)).await);
+        let known = app.api::<dyn ::catalog::api::Catalog>().unwrap();
+        let product = known.variants(&tenant, &[set.parse().unwrap()], None).await.unwrap()[0].product_id;
+        let uri = format!("/catalog/products/{product}/variants/{set}/components");
+        let body = json!({"components": [{"variant_id": lid, "quantity": 1}]});
+        let (status, answer) = call(&app, "ada", "PUT", &uri, "*", Some(body)).await;
+        assert!(status.is_success(), "{answer}");
+        let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+        OrgTree::move_subtree(&write, tenant.id(), tree.a1, tree.b, 8).await.unwrap();
+        write.commit().await.unwrap();
+        let mut answers = Vec::new();
+        for one in [&lid, &pan] {
+            let body = json!({"lines": [{"variant_id": one, "quantity": 1}]});
+            let (status, answer) = call(&app, "ada", "PUT", &format!("/inventory/holds/{hold}/lines"), "*", Some(body)).await;
+            answers.push((status.as_u16(), answer["code"].clone()));
+        }
+        audit(&app).await;
+        assert_eq!(answers, [(404, json!("inventory.variant_not_found")), (200, Value::Null)]);
+    }).await.unwrap();
+}
