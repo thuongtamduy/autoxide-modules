@@ -130,7 +130,8 @@ async fn points(app: &TestApp, who: &str, buyer: &str) {
     let gift = json!({"key": who, "points": 5, "reason": "goodwill", "note": "x"});
     call(app, who, "POST", &format!("/customers/{buyer}/points"), gift).await;
     let seen = call(app, who, "GET", "/customers/public/loyalty", Value::Null).await;
-    let tier = json!({"tier_id": seen["tiers"][0]["tier_id"], "note": "x"});
+    let until = (app.clock().now() + Duration::from_days(300)).date_utc();
+    let tier = json!({"tier_id": seen["tiers"][0]["tier_id"], "until": until, "note": "x"});
     call(app, who, "PUT", &format!("/customers/{buyer}/tier"), tier).await;
     // Và chính họ là hội viên.
     call(app, who, "PATCH", "/customers/me", json!({"name": "Ada"})).await;
