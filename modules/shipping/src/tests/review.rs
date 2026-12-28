@@ -7,6 +7,7 @@ use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_testkit::MemoryStorage;
 
 use self::unstable::Storage;
+use super::carrier::Hung;
 use super::*;
 use crate::api::{
     BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierQuote, QuoteRequest,
@@ -89,7 +90,7 @@ async fn nhap_tien_o_file_sau() {
 
 const SILENT: &str = "slow.silent";
 
-struct Slow;
+struct Slow(Arc<Hung>);
 
 fn never() -> Error {
     Error::unavailable(SILENT, "No answer.")
@@ -111,7 +112,7 @@ impl Carrier for Slow {
         _: &TenantContext,
         _: QuoteRequest<'_>,
     ) -> Result<Option<CarrierQuote>, Error> {
-        std::future::pending().await
+        self.0.forever().await
     }
     async fn book(&self, _: &TenantContext, _: BookRequest<'_>) -> Result<CarrierBooking, Error> {
         Err(never())
@@ -131,22 +132,24 @@ impl Carrier for Slow {
     }
 }
 
-struct SlowConnector;
+struct SlowConnector(Arc<Hung>);
 
 impl Module for SlowConnector {
     fn manifest(&self) -> Manifest {
         Manifest::new("slow_carrier", "A slow carrier for tests.")
     }
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        context.contribute::<dyn Carrier>(Arc::new(Slow))
+        context.contribute::<dyn Carrier>(Arc::new(Slow(self.0.clone())))
     }
 }
 
-/// "Chờ tối đa 4 giây": ba dịch vụ của cùng một hãng đang treo.
+/// Ba dịch vụ của cùng một hãng đang treo: hỏi cả ba cùng lúc nên người mua chỉ chờ một lần, và vẫn có câu trả lời.
 #[tokio::test]
 async fn hang_cham_cong_don() {
     TestDatabase::run(async |test| {
-        let store = stock_up(people(builder_on(TestApp::builder(test).module(SlowConnector))).build().await.unwrap()).await;
+        let hung = Arc::new(Hung::default());
+        let slow = SlowConnector(hung.clone());
+        let store = stock_up(people(builder_on(TestApp::builder(test).module(slow))).build().await.unwrap()).await;
         let pan = store.goods("CHAO", 100_000, 9).await;
         for name in ["Nhanh", "Thường", "Tiết kiệm"] {
             let body = json!({"org_id": root(&store).as_uuid(), "service": {"kind": "carrier", "name": name, "carrier": "slow", "live_fee": true}});
@@ -154,10 +157,9 @@ async fn hang_cham_cong_don() {
         }
         let cart = ok(&store, "", "POST", "/orders/cart/lines", Some(json!({"variant_id": pan, "quantity": 1}))).await;
         let ask = json!({"cart_key": cart["cart_key"], "address": {"province_code": "01", "commune_code": "00004", "line": "1"}});
-        let start = std::time::Instant::now();
         let (status, answer) = call(&store, "", "POST", "/orders/checkout/quote", Some(ask)).await;
-        let took = start.elapsed();
-        assert!(status.is_success() && took.as_secs() < 6, "{status} {took:?} {answer}");
+        assert!(status.is_success(), "{status} {answer}");
+        assert_eq!(hung.most(), 3, "ba câu hỏi treo cùng lúc, không nối đuôi nhau");
     })
     .await
     .unwrap();

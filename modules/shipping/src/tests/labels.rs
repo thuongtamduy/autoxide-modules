@@ -56,6 +56,36 @@ async fn in_lai_khi_hang_im() {
     .unwrap();
 }
 
+/// Nhãn chỉ ra khỏi hệ thống qua đường của kiện: người quản lý file không mở nó cho ai không đăng nhập, và chính module vẫn in lại được.
+#[tokio::test]
+async fn nhan_khong_mo_ra_ngoai() {
+    TestDatabase::run(async |test| {
+        let app = builder_on(TestApp::builder(test).module(autoxide_files::module()));
+        let all = ["files.manage", "files.upload", "files.share", "files.share_permanent"];
+        let app = people(app).user("keeper", 0xf11e, &all).build().await.unwrap();
+        let store = stock_up(app).await;
+        let pan = store.goods("CHAO", 100_000, 9).await;
+        let (_, parcel) = store.packed(&store.fake, &pan).await;
+        let (status, first) = label(&store, "boss", &parcel, "").await;
+        assert_eq!(status, 200, "{first}");
+        drain(&store).await;
+        let files = ok(&store, "keeper", "GET", "/files", None).await;
+        let of_label = |one: &&Value| text(&one["name"]).starts_with("label-");
+        let file =
+            files.as_array().unwrap().iter().find(of_label).unwrap_or_else(|| panic!("{files}"));
+        let uri = format!("/files/{}/public", id(file));
+        refused(&store, "keeper", "PUT", &uri, None, (409, "files.file_withheld")).await;
+        store.carrier().set(Mood::Down);
+        assert_eq!(
+            label(&store, "boss", &parcel, "").await,
+            (200, first),
+            "in lại từ bản đang giữ"
+        );
+    })
+    .await
+    .unwrap();
+}
+
 /// Số file nhãn còn ở `files`, đọc bằng SQL của test.
 async fn labels_left(app: &TestApp) -> i64 {
     use autoxide_kernel::unstable::db::SqlQueries as _;

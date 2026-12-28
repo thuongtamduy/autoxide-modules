@@ -240,9 +240,11 @@ async fn tin_toi_dia_chi_cu() {
         );
         assert_eq!(
             send(app, &old, north.id(), &fake).await.0.as_u16(),
-            200,
-            "khách mới nhận tin của tài khoản mình ở cả địa chỉ cũ"
+            503,
+            "tài khoản mới dán nhầm địa chỉ cũ: từ chối, để hãng gửi lại và người ta thấy mà sửa, không nhận rồi bỏ"
         );
+        let read = world.acme.db().read_latest();
+        assert_eq!(read.find::<Update>().count().await.unwrap(), 0, "không giữ gì ở khách cũ");
         assert_eq!(world.seen("north", &parcel).await["status"], "waiting", "vẫn là tài khoản mới");
         for _ in 0..2 {
             let real = news("1", code, "delivered", "2026-12-20T05:00:00Z", Some(125_000));

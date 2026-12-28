@@ -299,6 +299,7 @@ impl ImportHandler for UpdatesImport {
                 created_by_kind: who.kind.clone(),
                 created_at: Timestamp::now(),
                 done_at: None,
+                told_at: None,
             };
             transaction.insert(update).exec().await?;
         }

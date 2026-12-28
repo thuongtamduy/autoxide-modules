@@ -205,6 +205,7 @@ pub trait Carrier: Send + Sync {
     }
 
     /// What to answer when the message was taken, now or before, in the words the carrier expects (some send again until they read exactly that).
+    /// The status must be 2xx and the body at most 4 KiB; anything else is a fault of the connector, and the carrier gets a server error.
     /// No personal data: it is kept for a month.
     fn answer(&self, _message: &InboundRequest) -> InboundAnswer {
         InboundAnswer::json(200, r#"{"received":true}"#)

@@ -382,6 +382,8 @@ pub(crate) struct Update {
     pub created_by_kind: String,
     pub created_at: Timestamp,
     pub done_at: Option<Timestamp>,
+    /// Đã báo cửa hàng là tin này chờ người xem, lúc nào.
+    pub told_at: Option<Timestamp>,
 }
 
 /// Tiền thu hộ của một kiện: phải thu bao nhiêu, hãng báo đã thu bao nhiêu, đã ghi vào đơn chưa. Không giữ tiền, không tính nợ với hãng.

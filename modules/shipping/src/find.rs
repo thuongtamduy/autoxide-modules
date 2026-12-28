@@ -14,12 +14,15 @@ use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
 use crate::api::ParcelStatus as Status;
-use crate::entity::Parcel;
+use crate::entity::{Cash, Parcel, Update};
 use crate::parcels::{coded, unsettled};
 use crate::permissions::SHIPPING_READ;
 use crate::service::ShippingService;
+use crate::updates::long_undecided;
 
 const SCREEN: &str = "shipping.parcels";
+const CASH_SCREEN: &str = "shipping.collections";
+const UPDATES_SCREEN: &str = "shipping.updates";
 const NO_OWNER: Option<Col<Parcel, Uuid>> = None;
 
 pub(crate) fn start(context: &mut StartContext<'_>) -> Result<(), Error> {
@@ -27,7 +30,8 @@ pub(crate) fn start(context: &mut StartContext<'_>) -> Result<(), Error> {
     for figure in [&TO_SEND, &FAILED, &BACK, &VEXED] {
         context.contribute::<dyn FigureSource>(Arc::new(Counted(figure)))?;
     }
-    Ok(())
+    context.contribute::<dyn FigureSource>(Arc::new(OddCash))?;
+    context.contribute::<dyn FigureSource>(Arc::new(Undecided))
 }
 
 struct Parcels;
@@ -107,6 +111,43 @@ impl FigureSource for Counted {
         let read = scope.tenant().db().read();
         let find = read.find::<Parcel>().filter(scope.filter(Parcel::ORG_ID, NO_OWNER)?);
         Ok(FigureValue::Count(find.filter((self.0.which)()).count().await?))
+    }
+}
+
+/// Khoản thu hộ lệch, chờ người đối soát: hãng báo hai số khác nhau, số khác số phải thu, hay đơn từ chối.
+struct OddCash;
+
+#[autoxide_kernel::async_trait]
+impl FigureSource for OddCash {
+    fn figure(&self) -> Figure {
+        let name = "Collected cash that does not match";
+        Figure::count("shipping.cash_odd", name, SHIPPING_READ.permission()).screen(CASH_SCREEN)
+    }
+
+    async fn read(&self, scope: &CallerScope<'_>) -> Result<FigureValue, Error> {
+        let read = scope.tenant().db().read();
+        let no_owner: Option<Col<Cash, Uuid>> = None;
+        let find = read.find::<Cash>().filter(scope.filter(Cash::ORG_ID, no_owner)?);
+        Ok(FigureValue::Count(find.filter(Cash::ODD.eq(true)).count().await?))
+    }
+}
+
+/// Tin của hãng chưa biết của kiện nào, đã chờ quá một ngày.
+struct Undecided;
+
+#[autoxide_kernel::async_trait]
+impl FigureSource for Undecided {
+    fn figure(&self) -> Figure {
+        let name = "Carrier updates waiting for you";
+        let figure = Figure::count("shipping.updates_undecided", name, SHIPPING_READ.permission());
+        figure.screen(UPDATES_SCREEN)
+    }
+
+    async fn read(&self, scope: &CallerScope<'_>) -> Result<FigureValue, Error> {
+        let read = scope.tenant().db().read();
+        let no_owner: Option<Col<Update, Uuid>> = None;
+        let find = read.find::<Update>().filter(scope.filter(Update::ORG_ID, no_owner)?);
+        Ok(FigureValue::Count(find.filter(long_undecided()).count().await?))
     }
 }
 

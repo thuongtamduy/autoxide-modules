@@ -290,7 +290,9 @@ async fn nhanh_hong_sau_khi_gop() {
     .unwrap();
 }
 
-/// Tin của khoá `acme` đang chờ lúc gộp (nói 1.000 đ). Sau đó tài khoản của `big` báo tin trùng mã tin, mã vận đơn (125.000 đ) về kiện của `big`. Dòng cũ được nới ra: nội dung ký bằng khoá cũ không được nói về kiện của `big`.
+/// Tin của tài khoản `acme` đang chờ lúc gộp (nói 1.000 đ), chưa kiện nào mang mã. Sau khi gộp có người gõ mã đó vào một kiện: khách này nay có cả hai tài khoản và mã gõ tay không nói kiện là của tài khoản nào, nên tin đang chờ là tin về kiện đó.
+///
+/// Rồi tài khoản kia báo 125.000 đ. Tiền đã ghi vào đơn không tự đổi theo hãng (một khoản đã ghi chỉ người mới sửa), nhưng số sau KHÔNG được mất im lặng: khoản thu mang cả hai số và vấn đề `cash_reported_twice`, số liệu tổng quan đếm nó, cửa hàng được báo.
 #[tokio::test]
 async fn noi_homes_giu_noi_dung_cu() {
     TestDatabase::run(async |test| {
@@ -307,11 +309,22 @@ async fn noi_homes_giu_noi_dung_cu() {
         let new = hook_of(&app, "big").await;
         let (order, one) = packed(&app, "big", &c, Some("X1")).await;
         pass(&app, Duration::from_mins(20)).await;
-        assert_eq!(paid(&app, "big", &order).await, 0, "chưa ai của big nói gì");
+        assert_eq!(paid(&app, "big", &order).await, 1_000, "{:?}", rows(&big).await);
         assert_eq!(send(&app, &new, big.id(), &delivered()).await.0.as_u16(), 200);
         pass(&app, Duration::from_mins(20)).await;
         let got = (text(&see(&app, "big", &one).await["status"]), paid(&app, "big", &order).await);
-        assert_eq!(got, ("delivered".to_owned(), 125_000), "{:?}", rows(&big).await);
+        assert_eq!(got, ("delivered".to_owned(), 1_000), "{:?}", rows(&big).await);
+        let uri = format!("/shipping/collections?parcel_id={}", id(&one));
+        let cash = ok(&app, "big", "GET", &uri, None).await[0].clone();
+        assert_eq!(
+            (&cash["collected_minor"], &cash["also_told_minor"], &cash["odd"], &cash["problem"]),
+            (&json!(1_000), &json!(125_000), &json!(true), &json!("shipping.cash_reported_twice"))
+        );
+        let figures = ok(&app, "big", "GET", "/kernel/figures?limit=100", None).await;
+        let odd = figures.as_array().unwrap().iter().find(|one| one["id"] == "shipping.cash_odd");
+        assert_eq!(odd.unwrap()["count"], 1);
+        let sent = app.api::<FakeNotifier>().unwrap().sent();
+        assert_eq!(sent.iter().filter(|one| one.kind == "shipping.cash_odd").count(), 2);
     })
     .await
     .unwrap();
@@ -414,7 +427,9 @@ async fn nhanh_khac_dang_mo() {
     TestDatabase::run(async |test| bo_roi_nhanh_khac_nghi(test, false).await).await.unwrap();
 }
 
-/// Hai tài khoản trùng mã vận đơn VÀ mã tin, cả hai mã do hãng trả, sau khi gộp: không ai biết tin là của tài khoản nào, nên không kiện nào được ghi trạng thái hay tiền, và tin chờ người xem. Tin về kiện P (tài khoản `acme`) không đổi gì ở P ("đã huỷ"), hay P đang bận; rồi tin về Q (tài khoản `north`).
+/// Hai tài khoản trùng mã vận đơn VÀ mã tin, cả hai mã do hãng trả, sau khi gộp. Tin tới địa chỉ của khách ở lại có thể là của tài khoản nào cũng được (người ta dán lại địa chỉ đó cho cả hai), nên nó chờ người xem và không kiện nào được ghi theo nó. Tin tới địa chỉ CŨ của khách đã gộp thì chỉ có thể là của tài khoản `north`: nó vào đúng kiện Q ngay, không chờ ai.
+///
+/// Tin về kiện P (tài khoản `acme`) không đổi gì ở P ("đã huỷ"), hay P đang bận; rồi tin về Q (tài khoản `north`).
 async fn trung_hai_tai_khoan(test: &TestDatabase, how: &str) {
     let (app, acme, tree) = acme(test).await;
     let a = shop(&app, tree.a.as_uuid(), "A").await;
@@ -450,9 +465,13 @@ async fn trung_hai_tai_khoan(test: &TestDatabase, how: &str) {
     let of_p = text(&see(&app, "boss", &p).await["status"]);
     let got =
         (of_p, text(&see(&app, "boss", &q).await["status"]), paid(&app, "boss", &q_order).await);
-    let none = ("waiting".to_owned(), "waiting".to_owned(), 0);
-    assert_eq!(got, none, "{:?}", rows(&acme).await);
-    assert!(rows(&acme).await.iter().any(|(state, ..)| state == "waiting"));
+    let only_q = ("waiting".to_owned(), "delivered".to_owned(), 125_000);
+    let kept = rows(&acme).await;
+    assert_eq!(got, only_q, "{kept:?}");
+    let undecided = Some("shipping.update_undecided".to_owned());
+    let of_q = Some(uuid(&id(&q)));
+    let expected = [("waiting".to_owned(), None, undecided), ("applied".to_owned(), of_q, None)];
+    assert_eq!(kept, expected);
 }
 
 #[tokio::test]
@@ -504,14 +523,15 @@ async fn nhanh_dung(test: &TestDatabase, table: Option<&str>, south_first: bool)
         let sql = format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE");
         write.sql(&sql).execute().await.unwrap();
     }
-    let start = std::time::Instant::now();
     let said = cash_only();
     let asked = send(&app, &hook, acme.id(), &said);
-    let answer = tokio::time::timeout(std::time::Duration::from_secs(45), asked).await;
-    let took = start.elapsed();
+    // Bảng còn bị khoá suốt lúc hỏi: có câu trả lời 200 nghĩa là tin không đứng chờ nhánh đó.
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(120), asked).await;
     drop(write);
+    let (status, answer) = answer.expect("đứng chờ nhánh không trả lời");
+    assert_eq!(status.as_u16(), 200, "{answer}");
     let sums = (paid(&app, "south", &one_order).await, paid(&app, "boss", &two_order).await);
-    assert!(sums == (125_000, 0) && took.as_secs() < 20, "{sums:?}, chờ {took:?}, {answer:?}");
+    assert_eq!(sums, (125_000, 0));
 }
 
 #[tokio::test]

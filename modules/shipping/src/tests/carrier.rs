@@ -1,6 +1,7 @@
 //! Hãng giả: nhớ mọi vận đơn đã đặt theo `parcel_id`, trả lời đúng như một bộ nối tử tế, và im hay từ chối khi test bảo. Tin của nó ký HMAC-SHA256 bằng khoá riêng của từng khách.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use autoxide_kernel::error::Error;
@@ -37,6 +38,33 @@ pub(crate) enum Mood {
     LostAnswer,
     /// Nói không.
     Refuses,
+}
+
+/// Hãng không bao giờ trả lời, và số câu hỏi cùng treo nhiều nhất từng thấy: "hỏi cùng lúc" kiểm bằng số này, không bằng đồng hồ của máy chạy test.
+#[derive(Default)]
+pub(crate) struct Hung {
+    now: AtomicUsize,
+    most: AtomicUsize,
+}
+
+impl Hung {
+    pub(crate) async fn forever<T>(&self) -> T {
+        /// Bên hỏi hết hạn chờ thì future này bị bỏ giữa chừng: chỉ `Drop` còn chạy để đếm lùi.
+        struct Leaves<'a>(&'a AtomicUsize);
+        impl Drop for Leaves<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(now, Ordering::SeqCst);
+        let _leaves = Leaves(&self.now);
+        std::future::pending().await
+    }
+
+    pub(crate) fn most(&self) -> usize {
+        self.most.load(Ordering::SeqCst)
+    }
 }
 
 #[derive(Default)]

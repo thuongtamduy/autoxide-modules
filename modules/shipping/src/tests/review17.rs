@@ -935,14 +935,14 @@ async fn nhieu_nhanh_dung(test: &TestDatabase, count: usize) {
         .execute()
         .await
         .unwrap();
-    let start = std::time::Instant::now();
     let said = delivered();
     let asked = send(&app, &hook, acme.id(), &said);
-    let answer = tokio::time::timeout(std::time::Duration::from_secs(90), asked).await;
-    let took = start.elapsed();
+    // Bảng còn bị khoá suốt lúc hỏi: có câu trả lời 200 nghĩa là không cộng dồn hạn chờ của từng nhánh tới lúc máy chủ cắt request.
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(120), asked).await;
     drop(write);
-    let got = paid(&app, "boss", &order).await;
-    assert!(got == 0 && took.as_secs() < 30, "{got}, chờ {took:?}, {answer:?}");
+    let (status, answer) = answer.expect("đứng chờ nhánh không trả lời");
+    assert_eq!(status.as_u16(), 200, "{answer}");
+    assert_eq!(paid(&app, "boss", &order).await, 0);
     pass(&app, Duration::from_mins(20)).await;
     assert_eq!(paid(&app, "boss", &order).await, 125_000);
 }

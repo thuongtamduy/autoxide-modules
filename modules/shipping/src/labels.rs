@@ -6,7 +6,7 @@
 //! - Chỉ giữ, và chỉ đưa bản giữ, khi hàng CHƯA đi và đơn khớp với điều hãng cầm ([`steady`]). Đang lệch thì nhãn nói gì không biết được; hàng đi rồi thì người mua có thể đã đòi xoá dữ liệu.
 //! - `files` tắt, không có trong gói, hết chỗ, không nhận loại file đó, hay chưa quét xong virus: vẫn đưa nhãn của hãng như thường, chỉ là không giữ được.
 
-use autoxide_files::api::{Attachments, FileInfo, NewFile, RecordFiles, RecordKey};
+use autoxide_files::api::{Attachments, FileInfo, NewFile, RecordFiles, RecordKey, Which};
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::Cond;
 use autoxide_kernel::error::Error;
@@ -94,6 +94,8 @@ impl LabelFiles {
         };
         let Some(newest) = page.data.into_iter().find(ours) else { return Ok(None) };
         let Some((content_type, _)) = kind_of(&newest.content_type) else { return Ok(None) };
+        // Lần giữ trước có thể đứt trước khi đóng file. Đã đóng rồi thì lệnh này không đổi gì.
+        self.shut(tenant, &record, newest.id).await?;
         let opened = attached.open(tenant, &record, newest.id).await?;
         let mut content = Vec::new();
         let mut chunks = opened.content;
@@ -120,7 +122,18 @@ impl LabelFiles {
         let file = format!("{key}.{ending}");
         let file = NewFile::new(key, file, label.content_type, label.content.clone());
         let file = file.delete_after(Timestamp::now() + KEEP);
-        self.store.store(tenant, Actor::system(), &record, file).await.map(drop)
+        let stored = self.store.store(tenant, Actor::system(), &record, file).await?;
+        self.shut(tenant, &record, stored.id).await
+    }
+
+    /// Nhãn chỉ đọc qua module này: không ai mở file của nó ra công khai được, kể cả người có `files.manage`.
+    async fn shut(
+        &self,
+        tenant: &TenantContext,
+        record: &RecordKey,
+        id: Uuid,
+    ) -> Result<(), Error> {
+        self.store.hide(tenant, Actor::system(), record, Which::Only(&[id])).await.map(drop)
     }
 }
 

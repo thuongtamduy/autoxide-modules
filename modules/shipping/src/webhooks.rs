@@ -16,13 +16,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::api::{Carrier, CarrierUpdate, MessageCheck};
+use crate::api::{Carrier, CarrierUpdate, MessageCheck, ParcelStatus as Status};
 use crate::entity::{Account, Parcel};
 use crate::jobs::FollowUpdates;
 use crate::service::{ShippingService, micros};
+use crate::steps::{is_over, status_of};
 use crate::text::tracking_key;
 use crate::updates::{
-    Begun, EVENT_MAX, Taken, Voice, Wanted, covers, forgotten, is_past, note, shared,
+    Begun, EVENT_MAX, Source, Taken, Voice, Wanted, code_since, covers, forgotten, is_past,
+    line_of, note, shared,
 };
 
 /// Một request nêu nhiều hơn chừng này tin thì không phải là một tin nhắn, mà là một file.
@@ -159,13 +161,13 @@ impl ShippingService {
     /// - **Chữ ký nói thay cho nhiều tài khoản** (sau khi gộp khách): hai tài khoản có thể trùng số ở hãng, mà tin không nói nó của tài khoản nào. Khi đó phải nghe đủ mọi khách, và mọi kiện mang mã này phải thuộc CÙNG một tài khoản.
     pub(crate) async fn spread(
         &self,
-        tenant: &TenantContext,
+        from: Source<'_>,
         voice: Voice<'_>,
         said: &CarrierUpdate,
         handed: bool,
     ) -> Result<Spread, Error> {
         // Mã có thể đã sang kiện khác từ lúc tin được làm, nên hỏi trước khi tìm kiện.
-        let mut told = self.ask_begun(tenant, voice, said).await;
+        let mut told = self.ask_begun(from.tenant, voice, said).await;
         for (tenant, row) in &told.unfinished {
             if let Err(error) = self.work_on(tenant, *row).await {
                 tracing::warn!(code = error.code(), "an update of a parcel is worked on later");
@@ -206,9 +208,18 @@ impl ShippingService {
         if found.iter().any(|(_, parcel)| !is_past(parcel, said)) {
             found.retain(|(_, parcel)| !is_past(parcel, said));
         }
+        // Một tài khoản thì chỉ một kiện đang giữ mã hãng trả.
+        let given = found.iter().map(|(_, one)| one).filter(|one| one.code_given);
+        let given: Vec<_> = given.map(|one| (one.booked_in, line_of(one))).collect();
+        found.retain(|(_, one)| {
+            let same = given.iter().filter(|(account, _)| *account == one.booked_in);
+            !one.code_given || same.map(|(_, line)| *line).max() == Some(line_of(one))
+        });
         let sure = told.heard.enough(handed);
-        // Chưa nghe đủ thì chỉ mã hãng trả của một kiện còn đi là chắc: câu hỏi cuối cùng cũng có thể là câu một khách không trả lời.
-        let certain = |parcel: &Parcel| parcel.code_given && !is_past(parcel, said);
+        // Chưa nghe đủ thì chỉ mã hãng trả là chắc: câu hỏi cuối cùng cũng có thể là câu một khách không trả lời. Kiện đã huỷ hay đã xong từ lâu thì không: hãng có thể đã cấp lại mã cho kiện của khách đang im lặng đó.
+        let certain = |parcel: &Parcel| {
+            parcel.code_given && status_of(parcel) != Status::Cancelled && !is_past(parcel, said)
+        };
         let given = found.first().is_some_and(|(_, parcel)| certain(parcel));
         if !sure && (several || handed || !given) {
             return Ok(Spread::Waits);
@@ -233,9 +244,8 @@ impl ShippingService {
         if found.iter().any(|(_, other)| differs(other)) {
             return Ok(Spread::Waits);
         }
-        // Mã hãng trả thì kiện mang nó từ lúc biết câu trả lời, có thể rất lâu sau khi lập.
         let known = match parcel.code_given {
-            true => parcel.code_at.unwrap_or(parcel.booking_at),
+            true => code_since(parcel),
             false => parcel.created_at,
         };
         if !sure && said.at + CLOCKS_DIFFER < known {
@@ -244,7 +254,7 @@ impl ShippingService {
         if forgotten(said) {
             return Ok(Spread::Old);
         }
-        Ok(match self.record(tenant, voice, said, parcel).await {
+        Ok(match self.record(from, tenant, voice, said, parcel).await {
             Ok(Taken::Done(row)) => Spread::Done(row),
             Ok(Taken::Held) => Spread::Waits,
             // Đọc được mà không ghi được: tin chờ ở khách nắm tài khoản.
@@ -335,7 +345,7 @@ impl ShippingService {
         Ok(Heard { every: false, recent: recent && link.ensure_complete().is_ok() })
     }
 
-    /// Thêm vào `found` mọi kiện ở mức `wanted`, theo dấu tách / gộp của từng tài khoản. Khách trong `silent` thì không hỏi nữa. Một tài khoản thì hãng không trả cùng mã cho hai kiện đang đi, nên gặp mã hãng trả là dừng.
+    /// Thêm vào `found` mọi kiện ở mức `wanted`, theo dấu tách / gộp của từng tài khoản. Khách trong `silent` thì không hỏi nữa. Một tài khoản thì hãng không trả cùng mã cho hai kiện đang đi, nên gặp kiện CÒN ĐI mang mã hãng trả là dừng; kiện đã xong, đã huỷ thì mã có thể đã được cấp lại.
     async fn seek(
         &self,
         voice: Voice<'_>,
@@ -363,7 +373,7 @@ impl ShippingService {
                     Some(parcels) => {
                         found.extend(parcels.into_iter().map(|parcel| (tenant.clone(), parcel)));
                         let sure = |(_, parcel): &(TenantContext, Parcel)| {
-                            wanted == Wanted::Given && !is_past(parcel, said)
+                            wanted == Wanted::Given && !is_over(parcel)
                         };
                         if voice.homes.len() == 1 && found.iter().any(sure) {
                             return Ok(heard);
@@ -460,6 +470,30 @@ impl Receiver {
         }
         Ok(updates)
     }
+
+    /// Có tin nào nói về một kiện ở khách này, đặt bằng tài khoản của `homes`.
+    async fn about_us(
+        &self,
+        tenant: &TenantContext,
+        homes: &[Uuid],
+        updates: &[CarrierUpdate],
+    ) -> Result<bool, Error> {
+        let carrier = self.carrier.name();
+        for said in updates {
+            let key = &tracking_key(&said.tracking_code);
+            for wanted in Wanted::ALL {
+                if !self
+                    .service
+                    .parcels_booked(tenant, carrier, homes, key, wanted)
+                    .await?
+                    .is_empty()
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
 }
 
 #[autoxide_kernel::async_trait]
@@ -493,7 +527,14 @@ impl InboundReceiver for Receiver {
         told.sort_unstable();
         let read = tenant.db().read_latest();
         let rows = read.find::<Account>().order_asc(Account::ID).all().await?;
+        let issuer = request.issued_by().as_uuid();
         let mut homes = spoken_for(tenant, request.issued_by(), &rows);
+        // Địa chỉ của khách mà khách này từng tách ra khỏi, và chữ ký là của khách này: chỉ nhận khi đúng là nói về kiện của khách này (người vận hành dán địa chỉ cũ cho tài khoản mới). Không thì từ chối để hãng gửi lại
+        // và người vận hành thấy: nhận rồi thì tin nằm ở đây mà không kiện nào nghe.
+        let known = issuer == tenant.id().as_uuid() || rows.iter().any(|row| row.home == issuer);
+        if !known && !self.about_us(tenant, &homes, &updates).await? {
+            return Ok(InboundCheck::Refused);
+        }
         homes.sort_unstable();
         told.push(format!("{homes:?}"));
         Ok(InboundCheck::Delivery(sha256(&told.join("\n\n"))))

@@ -539,12 +539,12 @@ async fn dat_van_don_luc_database_nhanh_dung() {
         let key = Uuid::now_v7().to_string();
         let order = order_at(&app, "boss", &key, b.org, &b.fake, &[(&b.pan, 1)]).await;
         let body = json!({"order_id": order["id"]});
-        let start = std::time::Instant::now();
         let asked = call(&app, "boss", "POST", "/shipping/parcels", Some(body));
-        let answer = tokio::time::timeout(std::time::Duration::from_secs(40), asked).await;
-        let took = start.elapsed();
+        // Bảng còn bị khoá suốt lúc hỏi: có câu trả lời thành công nghĩa là không ai đứng chờ nhánh đó.
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(120), asked).await;
         drop(write);
-        assert!(took.as_secs() < 20, "chờ {took:?}, trả lời {answer:?}");
+        let (status, answer) = answer.expect("đứng chờ nhánh không trả lời");
+        assert!(status.is_success(), "{status} {answer}");
     })
     .await
     .unwrap();
