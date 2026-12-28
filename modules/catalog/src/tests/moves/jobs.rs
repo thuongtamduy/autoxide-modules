@@ -222,9 +222,11 @@ async fn khach_vua_tach_van_ghi_so_gia_sau_mot_dot_hong() {
         settle(&app).await;
         app.users().set("north", boss().in_tenant(north.id()));
         let target = kit::uuid(id(&made).parse().unwrap(), sqlite(&app));
-        kit::schema(&app, &format!("CREATE UNIQUE INDEX broken ON catalog_price_history (product_id) WHERE product_id = {target}")).await;
+        kit::schema(north.database(), &format!("CREATE UNIQUE INDEX broken ON catalog_price_history (product_id) WHERE product_id = {target}")).await;
+        // Hỏng lâu hơn mọi lượt thử lại của core, nhưng hết hỏng trước lần đổi giá thứ hai.
         exhaust(&app).await;
-        kit::schema(&app, "DROP INDEX broken").await;
+        exhaust(&app).await;
+        kit::schema(north.database(), "DROP INDEX broken").await;
         for _ in 0..30 {
             app.clock().advance(Duration::from_hours(1));
             settle(&app).await;
@@ -256,7 +258,7 @@ async fn mot_dong_hong_khong_chan_viec_ghi_so_gia() {
         }
         let target = kit::uuid(id(&made[0]).parse().unwrap(), sqlite(&app));
         // Sổ của hàng này đã có một dòng: từ đây nó từ chối mọi dòng mới.
-        kit::schema(&app, &format!("CREATE UNIQUE INDEX broken ON catalog_price_history (product_id) WHERE product_id = {target}")).await;
+        kit::schema(app.database(), &format!("CREATE UNIQUE INDEX broken ON catalog_price_history (product_id) WHERE product_id = {target}")).await;
         app.clock().advance(Duration::from_hours(2));
         let booked = async |one: &Value| {
             let uri = format!("/price-history?limit=100&product_id={}", id(one));
@@ -271,7 +273,7 @@ async fn mot_dong_hong_khong_chan_viec_ghi_so_gia() {
         assert_eq!((booked(&made[1]).await, booked(&made[2]).await), (2, 2), "đợt sau");
         assert_eq!(booked(&made[0]).await, 0);
         // Ghi lại được thì tự ghi bù, dù mọi lượt thử lại đã hết từ lâu.
-        kit::schema(&app, "DROP INDEX broken").await;
+        kit::schema(app.database(), "DROP INDEX broken").await;
         app.clock().advance(Duration::from_hours(6));
         settle(&app).await;
         assert_eq!(booked(&made[0]).await, 2);

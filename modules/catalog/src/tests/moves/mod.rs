@@ -211,8 +211,8 @@ mod kit {
     }
 
     /// Đổi cấu trúc bảng: để một bảng từ chối vài dòng.
-    pub(crate) async fn schema(app: &TestApp, text: &str) {
-        let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
+    pub(crate) async fn schema(database: &autoxide_kernel::database::Database, text: &str) {
+        let write = autoxide_testkit::all_tenants(database).begin_write().await.unwrap();
         let done = write.sql(text).execute().await;
         done.unwrap_or_else(|error| panic!("{text}: {error:?}"));
         write.commit().await.unwrap();
