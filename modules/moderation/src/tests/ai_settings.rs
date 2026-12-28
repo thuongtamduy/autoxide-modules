@@ -5,7 +5,7 @@ use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, root_of};
 use autoxide_kernel::time::Duration;
 
-use super::ai_scan::{Drawer, KEY, Robot, Stage, settings, stage};
+use super::ai_kit::{Drawer, KEY, Robot, Stage, settings, stage};
 use super::*;
 use crate::ai::provider::{Failure, Halt};
 use crate::entity::AiSettings;

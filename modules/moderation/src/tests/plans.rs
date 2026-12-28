@@ -5,7 +5,7 @@ use autoxide_kernel::time::{Duration, Timestamp};
 use autoxide_kernel::unstable::content::Contents;
 use autoxide_testkit::FakePlans;
 
-use super::ai_scan::{Robot, settings};
+use super::ai_kit::{Robot, settings};
 use super::*;
 use crate::service::ModerationService;
 

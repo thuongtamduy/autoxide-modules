@@ -6,7 +6,10 @@
 
 mod advise;
 mod ai_away;
+mod ai_kit;
 mod ai_limits;
+mod ai_pictures;
+mod ai_races;
 mod ai_scan;
 mod ai_settings;
 mod flow;

@@ -4,7 +4,7 @@ use autoxide_kernel::time::Duration;
 use autoxide_notifications::api::testing::FakeNotifier;
 use autoxide_notifications::api::{Notifier, Recipient};
 
-use super::ai_scan::{KEY, Robot, Stage, settings, stage};
+use super::ai_kit::{KEY, Robot, Stage, settings, stage};
 use super::*;
 use crate::ai::provider::{Failure, Halt};
 

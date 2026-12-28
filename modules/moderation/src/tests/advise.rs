@@ -6,7 +6,7 @@ use autoxide_kernel::tenancy::OrgId;
 use autoxide_kernel::time::Duration;
 use autoxide_kernel::unstable::content::{ContentChecker, ContentRecord, OutsideUse, Verdict};
 
-use super::ai_scan::{Stage, stage};
+use super::ai_kit::{Stage, stage};
 use super::*;
 use crate::ai::provider::{Failure, Halt};
 

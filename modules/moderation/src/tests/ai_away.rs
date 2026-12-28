@@ -1,7 +1,7 @@
 //! `files` hỏng đúng lúc hỏi "ảnh còn công khai không".
 use autoxide_kernel::time::Duration;
 
-use super::ai_scan::stage;
+use super::ai_kit::stage;
 use super::*;
 
 #[tokio::test]
