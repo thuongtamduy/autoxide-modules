@@ -10,7 +10,7 @@ use autoxide_testkit::FakePlans;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::comments::{ok, setting, turn_on};
+use super::comments::{ok, published, setting, turn_on};
 use super::newsletter::{ADA, API, PUBLIC, token_in};
 use super::newsletter_purpose::register::Register;
 use super::relocation::{BOB, EVE, HAN, SHARED, World, boss, rows};
@@ -127,10 +127,15 @@ async fn dong_chep_khong_hien_email_ca_khi_chua_don() {
         let list = read("GET", "/engage/newsletter/blocked", None).await;
         let email = Some(json!({"email": HAN}));
         let found = read("POST", "/engage/newsletter/blocked/search", email).await;
-        for shown in [&list[0], &found[0]] {
+        let again = Some(json!({"email": HAN, "org_id": world.north}));
+        let again = read("POST", "/engage/newsletter/blocked", again).await;
+        for shown in [&list[0], &found[0], &again] {
             assert_eq!((&shown["email"], &shown["note"]), (&Value::Null, &Value::Null), "{shown}");
             assert_eq!(shown["id"], json!(all[0].id));
         }
+        let email = Some(json!({"email": HAN}));
+        let export = read("POST", "/engage/newsletter/data/export", email).await;
+        assert_eq!(export["blocked"][0]["note"], Value::Null, "{export}");
     })
     .await
     .unwrap();
@@ -280,6 +285,64 @@ async fn tu_choi_tu_thu_cu_co_bang_chung_o_nguoi_gui() {
         // Bấm lại: không ghi, không gửi thêm.
         assert_eq!(refuse().await, 0);
         assert_eq!(log(&acme).await, first);
+    })
+    .await
+    .unwrap();
+}
+
+/// Khách đã gửi thư gộp vào khách khác: khách nhận nó nay là người gửi, nên có bằng chứng và gửi thư báo như nó.
+#[tokio::test]
+async fn nguoi_gui_da_gop_vao_khach_khac() {
+    TestDatabase::run(async |test| {
+        let (world, _, _) = with_register(test).await;
+        let bac = world.list("boss", Some(world.north), "bac").await;
+        world.mailer.clear();
+        ask(&world, "boss", ADA, "bac").await;
+        world.work().await;
+        let token = token_in(&world.mailer.last().unwrap());
+        assert_eq!(world.open(SHARED, "confirm", &token).await, StatusCode::OK);
+        let click = world.campaign("boss", bac, ADA).await;
+        world.split().await;
+        let other = world.tenant("other").await;
+        let top = OrgId::from_uuid(other.id().as_uuid());
+        world.app.merge_tenant("acme", "other", top).await.unwrap();
+        settle(&world).await;
+        world.mailer.clear();
+        let uri = format!("{PUBLIC}/preferences?token={click}");
+        let request = world.app.put(&uri).host(SHARED).json(json!({"unsubscribe_all": true}));
+        assert_eq!(request.send().await.unwrap().status_code(), StatusCode::OK);
+        world.work().await;
+        assert_eq!(world.mailer.to(ADA).len(), 2, "khách mới và khách đã nhận người gửi");
+        let log: Vec<Consent> = rows(&other).await;
+        assert!(log.iter().any(|row| row.channel == "preferences"), "{log:?}");
+    })
+    .await
+    .unwrap();
+}
+
+/// Lỡ một event không liên quan rồi chạy bù: dòng người quản trị đã gỡ ở nút gốc không tự hiện lại.
+#[tokio::test]
+async fn lam_bu_khong_dung_lai_dong_da_go() {
+    TestDatabase::run(async |test| {
+        let (world, plans) = planned(test).await;
+        let acme = world.tenant("acme").await;
+        world.list("boss", Some(world.north), "bac").await;
+        world.join("boss", BOB, "bac").await;
+        world.refuse_all("boss", BOB).await;
+        let all: Vec<Blocked> = rows(&acme).await;
+        let root = all.iter().find(|row| row.org_id == world.root.as_uuid()).unwrap();
+        let uri = format!("/engage/newsletter/blocked/{}", root.id);
+        ok(&world.app, "DELETE", &uri, "boss", None).await;
+        let entry = published(&world.app, "boss", "bai", None).await;
+        let ids =
+            async || rows::<Blocked>(&acme).await.iter().map(|row| row.id).collect::<Vec<_>>();
+        let before = ids().await;
+        assert_eq!(before.len(), all.len() - 1);
+        plans.set_modules(acme.id(), &["content"]);
+        ok(&world.app, "DELETE", &format!("/content/entries/{entry}"), "boss", None).await;
+        settle(&world).await;
+        add_to_plan(&world, &plans, acme.id()).await;
+        assert_eq!(ids().await, before);
     })
     .await
     .unwrap();

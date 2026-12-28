@@ -7,7 +7,7 @@
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::secret::sha256;
-use autoxide_kernel::tenancy::{LinkTenants, TenantContext};
+use autoxide_kernel::tenancy::{LinkTenants, OrgTree, TenantContext, root_of};
 use autoxide_kernel::time::Timestamp;
 
 use super::entity::{Delivery, Subscription};
@@ -66,7 +66,8 @@ impl NewsletterService {
     /// Các khách khác `here` mà lời từ chối MỌI bản tin gửi từ link `token` cũng phải tới: khách đã gửi thư đó, và các khách có dữ
     /// liệu của nó lúc gửi thư (`sent_at`). Khách tách ra TRƯỚC khi thư được gửi thì không liên quan tới người gửi thư. Kèm lỗi khi có khách
     /// chưa hỏi được: bên gọi ghi hết các khách hỏi được rồi mới trả lỗi, để một khách bị ngừng không chặn lời từ chối ở khách khác.
-    /// Mỗi khách kèm: thư đó có phải do chính khách này gửi không.
+    /// Mỗi khách kèm: nó có phải người gửi thư đó không. Người gửi đã gộp vào khách khác thì khách nhận nó là người gửi: chỉ gộp mới đưa
+    /// nút gốc của người gửi sang khách khác.
     pub(super) async fn also_sender(
         &self,
         here: &TenantContext,
@@ -85,8 +86,11 @@ impl NewsletterService {
             match link.next().await {
                 Ok(Some(tenant)) if tenant.id() == here.id() => {}
                 Ok(Some(tenant)) => {
-                    let sent = tenant.id() == sender;
-                    others.push((tenant, sent));
+                    let read = tenant.db().read_latest();
+                    match OrgTree::contains(&read, tenant.id(), root_of(sender)).await {
+                        Ok(sent) => others.push((tenant, sent)),
+                        Err(error) => return (others, Err(error)),
+                    }
                 }
                 Ok(None) => return (others, link.ensure_complete()),
                 Err(error) => return (others, Err(error)),

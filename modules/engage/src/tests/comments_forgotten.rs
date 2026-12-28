@@ -7,6 +7,7 @@ use autoxide_kernel::access::PhoneVerification;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::time::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -95,6 +96,35 @@ async fn xoa_tai_khoan_dong_thoi_voi_khoi_phuc() {
         let people = crate::people::People { parts: vec![Arc::new(CommentPerson)] };
         let listed = modules_common::people_check::listed(&people, &tenant).await.unwrap();
         assert_eq!(listed, Vec::<Uuid>::new());
+    })
+    .await
+    .unwrap();
+}
+
+/// Người quản trị chặn đúng lúc tài khoản đang được quên, khi còn bình luận chưa mang dấu: lệnh đặt được, nhưng không ở lại vô hạn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chan_dong_thoi_voi_xoa_tai_khoan() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let entry = published(&app, "boss", "bai", None).await;
+        trusted(&app, "lan", LAN, "Lan", &entry).await;
+        for n in 0..12 {
+            write(&app, "lan", &entry, &format!("Bản {n}")).await;
+        }
+        let tenant = app.default_tenant();
+        let uri = format!("/engage/commenters/{}/blocks", Uuid::from_u128(LAN));
+        let late = async {
+            while account(&app, LAN).await.forgotten_at.is_none() {
+                tokio::task::yield_now().await;
+            }
+            call(&app, "POST", &uri, "boss", Some(json!({"reason": "Thử"}))).await.0
+        };
+        let (gone, answer) =
+            tokio::join!(CommentPerson.forget(&tenant, Uuid::from_u128(LAN)), late);
+        gone.unwrap();
+        assert!([StatusCode::CREATED, StatusCode::NOT_FOUND].contains(&answer), "{answer}");
+        let blocks: Vec<Block> = tenant.db().read_latest().find().all().await.unwrap();
+        assert!(blocks.iter().all(|block| block.ended_at.is_some()), "{blocks:?}");
     })
     .await
     .unwrap();
@@ -223,7 +253,7 @@ async fn tai_khoan_bi_xoa_sau_khi_da_kiem_so() {
 }
 
 /// Dấu "đã xoá" là của một tài khoản cùng ID ở khách khác, còn người này vẫn có số đã xác thực: chọn lại tên là viết tiếp được, và lệnh chặn vô
-/// thời hạn không bị tính ngày dọn.
+/// thời hạn vẫn chặn.
 #[tokio::test]
 async fn nguoi_con_song_go_duoc_dau_da_xoa() {
     TestDatabase::run(async |test| {
@@ -242,7 +272,7 @@ async fn nguoi_con_song_go_duoc_dau_da_xoa() {
         assert_eq!((account.forgotten_at, account.approved_name), (None, None));
         let read = tenant.db().read_latest();
         let block = read.find::<Block>().one().await.unwrap().unwrap();
-        assert_eq!((block.until, block.ended_at), (None, None));
+        assert!(block.active(Timestamp::now()), "{block:?}");
         let blocked = (StatusCode::FORBIDDEN, "engage.commenter_blocked");
         refused(&app, "POST", &uri, "lan", Some(json!({"body": "Còn đây"})), blocked).await;
     })

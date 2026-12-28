@@ -93,15 +93,6 @@ impl Comments {
             if again.forgotten_at.is_some() && again.updated_at != account.updated_at {
                 return Err(verification_required());
             }
-            // Lệnh chặn chưa ai gỡ thì lại không có ngày kết thúc: dấu cũ đã tính hạn giữ cho nó.
-            transaction
-                .update::<Block>()
-                .set(Block::ENDED_AT, None)
-                .filter(Block::USER_ID.eq(user))
-                .filter(Block::UNTIL.is_null())
-                .filter(Block::LIFTED_AT.is_null())
-                .exec()
-                .await?;
         }
         transaction
             .update::<Account>()

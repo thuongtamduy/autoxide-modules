@@ -305,7 +305,8 @@ async fn ensure_seen<H: Handle<Access = InTenant>>(
 }
 
 /// Tài khoản đã xoá thì không còn ai để chặn. Sổ tài khoản không đủ để biết: khách vừa tách không có dòng nào của người còn sống, khách vừa gộp có thể
-/// giữ dấu "đã xoá" (`marked`) của tài khoản cùng ID ở khách kia, và dấu tự hết sau 30 ngày. Bình luận thì mang dấu của chính nó.
+/// giữ dấu "đã xoá" (`marked`) của tài khoản cùng ID ở khách kia, và dấu tự hết sau 30 ngày. Phải có một dòng nói người đó còn đấy: bình luận không
+/// mang dấu, hay lệnh chặn từng đặt (được chép sang cùng nhánh) mà không gì khác nói tài khoản đã bị xoá.
 async fn ensure_not_forgotten(
     transaction: &TenantTx,
     user: Uuid,
@@ -315,16 +316,31 @@ async fn ensure_not_forgotten(
     if theirs().filter(Comment::AUTHOR_FORGOTTEN_AT.is_null()).exists().await? {
         return Ok(());
     }
-    let forgotten = marked
-        || theirs().exists().await?
-        || transaction
+    if !marked && !theirs().exists().await? {
+        let erased = transaction
             .find::<Action>()
             .filter(Action::USER_ID.eq(Some(user)))
             .filter(Action::ACTION.eq(BY_AUTHOR.to_owned()))
             .filter(Action::ACTOR_KIND.eq("system".to_owned()))
             .exists()
             .await?;
-    if forgotten { Err(commenter_not_found(user)) } else { Ok(()) }
+        // Xoá tài khoản đặt ngày kết thúc cho lệnh vô thời hạn chưa ai gỡ (`privacy.rs`); lệnh khác thì không nói gì về việc đó.
+        let blocked = transaction
+            .find::<Block>()
+            .filter(Block::USER_ID.eq(user))
+            .filter(
+                Cond::any()
+                    .with(Block::ENDED_AT.is_null())
+                    .with(Block::LIFTED_AT.is_not_null())
+                    .with(Block::UNTIL.is_not_null()),
+            )
+            .exists()
+            .await?;
+        if blocked && !erased {
+            return Ok(());
+        }
+    }
+    Err(commenter_not_found(user))
 }
 
 fn commenter_not_found(user: Uuid) -> Error {

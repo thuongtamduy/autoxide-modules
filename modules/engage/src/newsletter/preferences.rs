@@ -96,15 +96,14 @@ impl NewsletterService {
             count_network(tenant, ip).await?;
             let mut problems = Vec::new();
             let joining = self.agreed_lists(tenant, &changes.join, &mut problems).await?;
-            let notice_version =
-                self.read_notice(tenant, changes.notice_version, &mut problems).await?;
+            let notice = self.read_notice(tenant, changes.notice_version, &mut problems).await?;
             finish(problems)?;
             let accepted = Accepted {
                 email: person.email.clone(),
                 name: None,
                 locale: person.locale.clone(),
                 source: Some("preferences".to_owned()),
-                notice_version,
+                notice,
             };
             self.queue_signup(tenant, accepted, &joining, None).await?;
         }

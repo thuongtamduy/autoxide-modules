@@ -330,7 +330,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 - Huỷ một chạm, trang lựa chọn, link xác nhận gửi trước khi tách hay gộp vẫn chạy, ở tên miền website lẫn địa chỉ chung của máy chủ, tới đúng khách
   đang giữ dữ liệu. Khách đó đang bảo trì thì trả 503 để hộp thư gọi lại, không trả "link sai".
 - "Từ chối mọi bản tin" từ một lá thư gửi trước khi tách là với NGƯỜI GỬI lá thư đó (NĐ 91/2020/NĐ-CP Điều 20): ghi ở cả khách cũ và khách mới.
-  Khách cũ không còn đăng ký nào của người đó vẫn ghi một dòng nhật ký, gửi thư báo của mình và rút đồng ý ở `privacy`. Khách khác chỉ được báo để thôi gửi (nhánh tách ra sau lá thư) thì chỉ có HMAC, không nhận email.
+  Người gửi đã gộp vào khách khác thì khách nhận nó làm phần của người gửi. Khách cũ không còn đăng ký nào của người đó vẫn ghi một dòng nhật ký, gửi thư báo của mình và rút đồng ý ở `privacy`. Khách khác chỉ được báo để thôi gửi (nhánh tách ra sau lá thư) thì chỉ có HMAC, không nhận email.
 
 ### Vì sao, và giới hạn còn lại
 
@@ -1447,7 +1447,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     một dòng ở nhánh và một dòng ở gốc, tính theo `org_id` thì bản chép trùng dòng của nhánh và mọi lượt tách bị chặn. Bản chép bị bỏ email,
     ghi chú, người ghi: người ở đó có thể chưa từng nhận gì của nhánh.
   - Việc "vừa sang khách khác" của bản tin chạy theo event của core, và chạy bù ở job đối chiếu khi event không tới (gói chưa có module). Để làm bù được mà không cần biết đã lỡ gì, dữ liệu tự nói về mình: dòng chép là dòng có `set_at_org_id` khác `org_id`; đợt gửi ghi khách đã xếp lượt
-    (`run_tenant_id`), khác khách đang giữ thì không còn job nào chạy nó; đăng ký ghi thông báo đã đọc là của khách nào (`notice_tenant_id`), vì "phiên bản 1" của hai khách là hai thông báo khác nhau. Dòng chép không trả email và ghi chú qua API, dù chưa dọn (AI quyết, 28/12/2026).
+    (`run_tenant_id`), khác khách đang giữ thì không còn job nào chạy nó; đăng ký ghi thông báo đã đọc là của khách nào, cho mục đích nào (`notice_tenant_id`, `notice_purpose`), vì "phiên bản 1" của hai khách hay hai mục đích là hai thông báo khác nhau. Dòng chép không trả email và ghi chú qua API, dù chưa dọn (AI quyết, 28/12/2026).
   - `engage_comment_account` (tên hiển thị, của cả khách) ở lại khi tách: chép là đưa tên người chưa từng tới website đó sang khách khác. Tên đã in
     dưới bình luận đi theo bình luận. Khoá chính là (khách, tài khoản), nên người có ở cả hai khách không làm vướng lượt gộp.
   - `engage_newsletter_home` nhớ các khách mà dữ liệu từng ở (chỉ ID khách), và vẫn cần: HMAC địa chỉ tính bằng khoá của từng khách, mà người đã xoá dữ liệu
@@ -1622,7 +1622,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     không thay nhau báo để ẩn mãi một bình luận được.
   - Từng bị gỡ vì vi phạm thì bản gốc giữ đủ 24 tháng kể cả khi được khôi phục, bị từ chối, người viết xoá hay tài khoản bị xoá
     (`kept_until`). Khôi phục khi người viết đã xoá tài khoản, hay đã tự xoá bình luận đó: thôi tính vi phạm, không đưa tên và chữ trở lại website.
-    Hai điều này ghi trên chính bình luận (`author_forgotten_at`, `withdrawn_at`, `m0009`), không suy từ sổ tài khoản: sổ ở lại khách cũ khi tách, và dấu trong đó chỉ giữ 30 ngày. Không có dấu là người viết còn đó.
+    Hai điều này ghi trên chính bình luận (`author_forgotten_at`, `withdrawn_at`, `m0009`), không suy từ riêng sổ tài khoản: sổ ở lại khách cũ khi tách, và dấu trong đó chỉ giữ 30 ngày. Không có dấu là người viết còn đó.
     Người viết xoá lúc đang bị báo: ẩn ngay, chữ ở lại tới khi có quyết định, vẫn tính vi phạm được.
   - Số lần vi phạm đếm từ chính các bình luận đã gỡ (không bộ đếm riêng; khôi phục là bớt một lần), theo tài khoản trên MỌI
     website của khách vì luật đếm theo tài khoản: người duyệt một nhánh thấy con số chung, không thấy bình luận nhánh khác. Máy
@@ -1638,7 +1638,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     chính chủ tài khoản xác thực, không nhận số quản trị viên đặt hộ.
   - Tài khoản bị xoá để lại một dòng rỗng (ID, giờ xoá) 30 ngày: request của phiên cũ tới trễ không viết được nữa. Gộp khách thì dấu đó có thể gặp một tài khoản cùng ID còn sống ở khách kia: ai còn số đã xác thực thì chọn lại tên là viết tiếp được (core xoá số cùng lúc với tài khoản), tên
     phải duyệt lại, lệnh chặn giữ nguyên.
-  - Chặn được mọi người còn bình luận ở nút của mình, kể cả ở khách vừa tách chưa có dòng nào cho họ trong sổ tài khoản (AI quyết, 28/12/2026).
+  - Chặn được mọi người còn bình luận ở nút của mình, kể cả ở khách vừa tách chưa có dòng nào cho họ trong sổ tài khoản, hay chỉ biết họ qua lệnh chặn được chép sang (AI quyết, 28/12/2026). Lệnh chặn còn hiệu lực thì job dọn không xoá, dù một tài khoản cùng ID đã bị xoá ở khách vừa gộp vào.
   - **Module bị tắt rồi bật lại, hay gói của khách tạm không có nó** (`reconcile.rs`): kernel không giao event trong lúc đó (trừ xoá tài khoản). Khi module chạy
     lại, core xếp cho khách đó job `engage.reconcile`: bài đã xoá thì hẹn xoá bình luận, bài đã đổi nút thì luồng đi theo; bản tin làm bù việc của lượt tách / gộp đã lỡ. Muốn ngừng nhận bình luận thì vẫn
     tắt công tắc `engage.comments_enabled`: tắt module là mất cả trang duyệt.

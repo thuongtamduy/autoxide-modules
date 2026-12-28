@@ -75,6 +75,8 @@ pub(crate) struct Subscription {
     pub notice_version: Option<i32>,
     /// Khách có thông báo đó. Đăng ký đi sang khách khác (tách, gộp) thì "phiên bản 1" ở đấy là một thông báo khác.
     pub notice_tenant_id: Option<Uuid>,
+    /// Mục đích của thông báo đó: mỗi mục đích đánh số phiên bản riêng.
+    pub notice_purpose: Option<String>,
     pub source: Option<String>,
     pub requested_at: Option<Timestamp>,
     pub confirmed_at: Option<Timestamp>,
@@ -84,9 +86,11 @@ pub(crate) struct Subscription {
 }
 
 impl Subscription {
-    /// Người đó đã đọc đúng bản `version` của thông báo ở khách `tenant`.
-    pub(crate) fn read_notice(&self, tenant: Uuid, version: i32) -> bool {
-        self.notice_version == Some(version) && self.notice_tenant_id == Some(tenant)
+    /// Người đó đã đọc đúng bản `version` của thông báo cho mục đích `purpose` ở khách `tenant`.
+    pub(crate) fn read_notice(&self, tenant: Uuid, purpose: &str, version: i32) -> bool {
+        self.notice_version == Some(version)
+            && self.notice_purpose.as_deref() == Some(purpose)
+            && self.notice_tenant_id == Some(tenant)
     }
 
     /// Đang chờ người đó bấm link của lần hỏi gần nhất. Người ĐANG nhận cũng có thể được hỏi lại (đồng ý trong sổ chung của `privacy`
@@ -154,6 +158,17 @@ pub(crate) struct Blocked {
     pub note: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_at: Timestamp,
+}
+
+impl Blocked {
+    /// Dòng như người của khách đang giữ nó được thấy: bản chép từ khách cũ mà email, ghi chú chưa kịp bỏ (`homes.rs`) thì không nêu. Mọi đường trả dòng
+    /// này ra ngoài đều qua đây.
+    pub(crate) fn shown(self) -> Blocked {
+        if self.org_id == self.set_at_org_id {
+            return self;
+        }
+        Blocked { email: None, note: None, created_by: None, ..self }
+    }
 }
 
 /// Thư của một đợt gửi tới một người. Bảng giữ token của link huỷ và lựa chọn (chỉ băm).

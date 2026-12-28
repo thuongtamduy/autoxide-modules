@@ -42,6 +42,14 @@ pub(crate) struct Purpose {
     pub notice: CurrentNotice,
 }
 
+/// Thông báo quyền riêng tư người đăng ký đã đọc. Số phiên bản chỉ có nghĩa cùng với mục đích và khách của nó.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct NoticeRead {
+    pub version: i32,
+    pub purpose: String,
+    pub tenant_id: Uuid,
+}
+
 /// Rút đồng ý ở sổ chung cho lần từ chối `operation_id`. Chỉ mang ID: hàng đợi job không giữ email.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct WithdrawConsent {
@@ -90,13 +98,13 @@ impl NewsletterService {
         }
     }
 
-    /// Phiên bản thông báo người đăng ký đã đọc phải là bản đang dùng. Trả phiên bản để lưu cùng đăng ký.
+    /// Phiên bản thông báo người đăng ký đã đọc phải là bản đang dùng. Trả thông báo đó để lưu cùng đăng ký.
     pub(super) async fn read_notice(
         &self,
         tenant: &TenantContext,
         read: Option<i32>,
         problems: &mut Vec<FieldError>,
-    ) -> Result<Option<i32>, Error> {
+    ) -> Result<Option<NoticeRead>, Error> {
         let Some(purpose) = self.purpose(tenant).await? else { return Ok(None) };
         let current = purpose.notice.version;
         match read {
@@ -112,7 +120,8 @@ impl NewsletterService {
                 "is required: show the privacy notice of the lists and send its version",
             )),
         }
-        Ok(Some(current))
+        let tenant_id = tenant.id().as_uuid();
+        Ok(Some(NoticeRead { version: current, purpose: purpose.key, tenant_id }))
     }
 
     /// Ghi đồng ý vào sổ chung khi người đăng ký bấm link xác nhận (băm `hash`), TRƯỚC khi đăng ký có hiệu lực: chết giữa chừng thì bấm
@@ -138,8 +147,8 @@ impl NewsletterService {
         let (Some(purpose), Some(consents)) = (self.purpose(tenant).await?, &self.consents) else {
             return Ok(());
         };
-        // Đăng ký từ trước khi khách nối mục đích, hay từ một khách khác, hay thông báo đã đổi trong lúc chờ: người đó chưa đọc bản đang dùng.
-        if !row.read_notice(tenant.id().as_uuid(), purpose.notice.version) {
+        // Đăng ký từ trước khi khách nối (hay đổi) mục đích, hay từ một khách khác, hay thông báo đã đổi trong lúc chờ: người đó chưa đọc bản đang dùng.
+        if !row.read_notice(tenant.id().as_uuid(), &purpose.key, purpose.notice.version) {
             return Err(notice_changed());
         }
         let find = read.find::<Subscriber>().filter(Subscriber::ID.eq(row.subscriber_id));

@@ -285,6 +285,7 @@ impl NewsletterService {
                         consent_text: None,
                         consent_version: None,
                         notice_version: None,
+                        notice_purpose: None,
                         notice_tenant_id: None,
                         source: Some(proof.source.clone()),
                         requested_at: Some(proof.at),
@@ -312,6 +313,7 @@ impl NewsletterService {
             // Chỉ nhập được khi khách không nối mục đích nào: bằng chứng nay là phiếu đồng ý, không phải thông báo họ đọc lúc điền form.
             .set(Subscription::NOTICE_VERSION, None)
             .set(Subscription::NOTICE_TENANT_ID, None)
+            .set(Subscription::NOTICE_PURPOSE, None)
             .set(Subscription::UPDATED_AT, now)
             .filter(Subscription::ID.is_in(waiting))
             .exec()
@@ -356,11 +358,7 @@ impl NewsletterService {
         let found = find.page(Blocked::ID, page).await?;
         let ids: Vec<Uuid> = found.data.iter().map(|row| row.id).collect();
         self.note_read(tenant, principal, "engage.newsletter_blocked", &ids).await?;
-        // Bản chép từ khách cũ mà email chưa kịp bỏ (`homes.rs`): người của khách này không được thấy.
-        Ok(found.map(|row| match row.org_id == row.set_at_org_id {
-            true => row,
-            false => Blocked { email: None, note: None, created_by: None, ..row },
-        }))
+        Ok(found.map(Blocked::shown))
     }
 
     /// Thêm địa chỉ vào danh sách không gửi (người quản trị). Đã có thì trả dòng đang có.
@@ -400,7 +398,7 @@ impl NewsletterService {
             .await?
             .ok_or_else(|| Error::internal("a blocked address vanished while being added"))?;
         transaction.commit().await?;
-        Ok(row)
+        Ok(row.shown())
     }
 
     /// Bỏ một dòng khỏi danh sách không gửi. Người đó chỉ nhận lại thư nếu còn (hay lại có) đăng ký đang hiệu lực.

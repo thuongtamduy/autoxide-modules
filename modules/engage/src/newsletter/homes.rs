@@ -91,7 +91,7 @@ impl EventHandler for Arrived {
         strip_copied_blocks(&event.tenant).await?;
         if arriving.kind == "merge" {
             settle_copies(&event.tenant, arriving.source_tenant_id).await?;
-            keep_refusals_at_root(&event.tenant).await?;
+            keep_refusals_at_root(&event.tenant, None).await?;
         }
         Ok(())
     }
@@ -169,7 +169,10 @@ impl Arrived {
         for (unit,) in units {
             settle_copies(tenant, unit).await?;
         }
-        keep_refusals_at_root(tenant).await
+        // Chỉ lời từ chối ghi ở gốc của khách đã gộp vào đây. Dòng ở nút khác mà gốc không có là do người quản trị đã gỡ dòng ở gốc.
+        let merged = homes(tenant).await?;
+        let merged = merged.into_iter().map(|home| root_of(home).as_uuid()).collect();
+        keep_refusals_at_root(tenant, Some(merged)).await
     }
 
     /// Dừng lượt `run` của một đợt đang ở `status`. Đợt đã hẹn thì hẹn lại, đợt đang gửi thì tiếp tục: đúng lệnh mỗi trạng thái nhận.
@@ -279,16 +282,20 @@ async fn settle_copies(tenant: &TenantContext, unit: Uuid) -> Result<(), Error> 
 }
 
 /// Mỗi lời từ chối mọi bản tin có một dòng ở nút gốc của khách này, như `leave.rs` ghi: gốc của khách vừa gộp vào nay là một nút dưới,
-/// và nút đó có thể lại tách đi.
-async fn keep_refusals_at_root(tenant: &TenantContext) -> Result<(), Error> {
+/// và nút đó có thể lại tách đi. `units`: chỉ xét dòng ở các nút này.
+async fn keep_refusals_at_root(
+    tenant: &TenantContext,
+    units: Option<Vec<Uuid>>,
+) -> Result<(), Error> {
     let root = root_of(tenant.id()).as_uuid();
     let transaction = tenant.db().begin_write().await?;
-    let refused: Vec<(Uuid, String)> = transaction
-        .find::<Blocked>()
-        .filter(Blocked::REASON.eq(REFUSED_ALL.to_owned()))
-        .select((Blocked::ORG_ID, Blocked::EMAIL_HASH))
-        .all()
-        .await?;
+    let mut refused =
+        transaction.find::<Blocked>().filter(Blocked::REASON.eq(REFUSED_ALL.to_owned()));
+    if let Some(units) = units {
+        refused = refused.filter(Blocked::ORG_ID.is_in(units.into_iter().chain([root])));
+    }
+    let refused: Vec<(Uuid, String)> =
+        refused.select((Blocked::ORG_ID, Blocked::EMAIL_HASH)).all().await?;
     let mut missing: BTreeSet<&str> = refused.iter().map(|(_, hash)| hash.as_str()).collect();
     for (_, hash) in refused.iter().filter(|(org, _)| *org == root) {
         missing.remove(hash.as_str());

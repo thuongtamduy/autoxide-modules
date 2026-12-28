@@ -76,6 +76,8 @@ struct OldCampaign {
 /// Khách chưa từng nhận dữ liệu của ai, và khách đã nhận một nhánh.
 const ALONE: Uuid = Uuid::from_u128(1);
 const JOINED: Uuid = Uuid::from_u128(2);
+/// Khách mở từ lâu, chưa từng nhận dữ liệu của ai.
+const OLD: Uuid = Uuid::from_u128(3);
 
 fn key(tenant: Uuid) -> TenantKey {
     TenantKey::new(TenantId::from_uuid(tenant))
@@ -141,6 +143,34 @@ async fn dau_tren_dong_co_san_chi_dien_khi_co_bang_chung() {
             };
             write.insert(account).exec().await.unwrap();
         }
+        // Khách đã có sổ tài khoản từ trước khi bình luận được viết: người viết không có trong sổ là đã xoá tài khoản, trừ khi khách từng nhận dữ liệu.
+        for (n, tenant, forgotten) in [(201, OLD, Some(now)), (202, JOINED, None)] {
+            let user_id = Uuid::now_v7();
+            let account = OldAccount {
+                id: Uuid::now_v7(),
+                tenant_id: key(tenant),
+                user_id,
+                forgotten_at: None,
+                created_at: earlier(20),
+                updated_at: now,
+            };
+            write.insert(account).exec().await.unwrap();
+            let id = Uuid::from_u128(n);
+            let comment = OldComment {
+                id,
+                tenant_id: key(tenant),
+                org_id: tenant,
+                entry_id: Uuid::nil(),
+                author_id: Some(Uuid::from_u128(11)),
+                author_name: "Ai đó".to_owned(),
+                body: "Chào".to_owned(),
+                status: "removed".to_owned(),
+                created_at: earlier(9),
+                updated_at: now,
+            };
+            write.insert(comment).exec().await.unwrap();
+            expected.push((id, forgotten, None));
+        }
         for (comment, user, kind, at) in
             [(999, 8, "system", earlier(2)), (105, 10, "user", earlier(1))]
         {
@@ -168,7 +198,8 @@ async fn dau_tren_dong_co_san_chi_dien_khi_co_bang_chung() {
         }
         let mut owners = Vec::new();
         for (tenant, notice_version, owner) in [
-            (ALONE, Some(1), Some(ALONE)),
+            // Không biết thông báo của mục đích nào.
+            (ALONE, Some(1), None),
             (ALONE, Some(0), None),
             (ALONE, None, None),
             (JOINED, Some(1), None),

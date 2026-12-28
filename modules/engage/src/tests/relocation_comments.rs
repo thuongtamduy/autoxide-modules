@@ -1,8 +1,11 @@
 //! Bình luận sau khi tách / gộp khách thật: người duyệt ở khách mới quyết và chặn được như ở khách cũ, dù sổ tên người bình luận ở lại; người đã xoá
 //! tài khoản ở một bên không làm mất chữ của người còn sống ở bên kia; lệnh chặn chép sang hai nhánh vẫn còn khi cả hai gộp vào khách thứ ba.
 
+use autoxide_kernel::job::{JobContext, JobHandler as _};
+use autoxide_kernel::module::Module as _;
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
-use serde_json::json;
+use autoxide_kernel::time::{Duration, Timestamp};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::comments::{LAN, MINH, PROVED, call, id, ok, published, refused, set_phone, turn_on};
@@ -10,7 +13,7 @@ use super::newsletter::API;
 use super::relocation::{HAN, World, reader, rows};
 use super::*;
 use crate::comments::entity::{Account, Block, Comment};
-use crate::comments::privacy::CommentPerson;
+use crate::comments::privacy::{CLEANUP, Cleanup, CommentPerson};
 use crate::people::PersonPart as _;
 
 const ME: &str = "/engage/public/comments/me";
@@ -211,6 +214,71 @@ async fn hai_nhanh_gop_vao_khach_thu_ba_van_con_lenh_chan() {
         let units: Vec<_> =
             standing.iter().filter(|b| b.lifted_at.is_none()).map(|b| b.org_id).collect();
         assert_eq!(units, [world.south, world.north]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Người đã tự xoá hết bình luận rồi xoá tài khoản thì không còn ai để chặn, ở khách mới cũng như ở khách cũ khi sổ tài khoản đã hết dấu.
+#[tokio::test]
+async fn khong_chan_nguoi_da_xoa_tai_khoan_khong_con_binh_luan() {
+    TestDatabase::run(async |test| {
+        let world = World::new(test).await;
+        let acme = world.tenant("acme").await;
+        name(&world, &acme, "minh", MINH).await;
+        let entry = published(&world.app, "boss", "bac", Some(world.north)).await;
+        let comment = write(&world, "minh", &entry, "Rút lại").await;
+        ok(&world.app, "DELETE", &format!("/engage/public/comments/{comment}"), "minh", None).await;
+        let minh = Uuid::from_u128(MINH);
+        CommentPerson.forget(&acme, minh).await.unwrap();
+        set_phone(&world.app, &acme, MINH, None);
+        // Như job dọn sau 30 ngày.
+        let write = acme.db().begin_write().await.unwrap();
+        write.delete::<Account>().filter(Account::USER_ID.eq(minh)).exec().await.unwrap();
+        write.commit().await.unwrap();
+        let gone = (StatusCode::NOT_FOUND, "engage.commenter_not_found");
+        let body = || Some(json!({"reason": "Thử", "org_id": world.north}));
+        refused(&world.app, "POST", &blocks_of(MINH), "boss", body(), gone).await;
+        let moved = world.split().await;
+        refused(&world.app, "POST", &blocks_of(MINH), "north", body(), gone).await;
+        for tenant in [&acme, &moved] {
+            assert!(rows::<Account>(tenant).await.iter().all(|row| row.user_id != minh));
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// LAN bị chặn vô thời hạn ở nhánh Bắc, xoá tài khoản ở đó, còn tài khoản ở khách cũ. Gộp về thì lệnh chặn lại có hiệu lực với LAN: job dọn không xoá nó dù
+/// ngày kết thúc của tài khoản kia đã qua hạn lưu. Đối chứng: lệnh chặn của MINH, không còn tài khoản ở đâu, thì xoá.
+#[tokio::test]
+async fn lenh_chan_con_hieu_luc_khong_bi_don_sau_khi_gop() {
+    TestDatabase::run(async |test| {
+        let world = World::new(test).await;
+        let acme = world.tenant("acme").await;
+        let entry = published(&world.app, "boss", "bac", Some(world.north)).await;
+        for (who, user) in [("lan", LAN), ("minh", MINH)] {
+            name(&world, &acme, who, user).await;
+            write(&world, who, &entry, "Vi phạm").await;
+        }
+        let moved = world.split().await;
+        for user in [LAN, MINH] {
+            ok(&world.app, "POST", &blocks_of(user), "north", Some(json!({"reason": "Quấy rối"})))
+                .await;
+            CommentPerson.forget(&moved, Uuid::from_u128(user)).await.unwrap();
+        }
+        world.app.merge_tenant("acme-north", "acme", world.root).await.unwrap();
+        CommentPerson.forget(&acme, Uuid::from_u128(MINH)).await.unwrap();
+        let old = acme.db().begin_write().await.unwrap();
+        let long_ago = Timestamp::now() - Duration::from_days(3 * 365);
+        old.update::<Block>().set(Block::ENDED_AT, Some(long_ago)).exec().await.unwrap();
+        old.commit().await.unwrap();
+        let job = JobContext::for_database(acme.database().clone(), CLEANUP, Value::Null, 1)
+            .declared_by(&crate::module().manifest());
+        Cleanup.run(&job).await.unwrap();
+        let left: Vec<Block> = rows(&acme).await;
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!((left[0].user_id, left[0].ended_at), (Uuid::from_u128(LAN), None));
     })
     .await
     .unwrap();
