@@ -117,7 +117,9 @@ impl ContentSource for Declared {
         let find = read.find::<Program>().filter(Program::ID.is_in(ids.iter().copied()));
         let records = find.all().await?.into_iter().map(|row| {
             // Tên hiện trong đơn của người mua dù chương trình không nằm ở danh sách công khai; ra ngoài thì chỉ thứ ai cũng thấy.
-            let public = row.listed && row.status == status::ACTIVE && now < row.ends_at;
+            // Chưa tới ngày thì danh sách công khai cũng chưa có nó.
+            let running = row.starts_at <= now && now < row.ends_at;
+            let public = row.listed && row.status == status::ACTIVE && running;
             let mut record = ContentRecord::new(row.id, row.org_id, row.title.as_str(), public);
             record.text("title", Some("vi"), row.title);
             record.text("title", Some("en"), row.title_en.unwrap_or_default());

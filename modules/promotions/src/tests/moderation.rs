@@ -35,3 +35,38 @@ async fn khai_du_moi_truong_nhap() {
     .await
     .unwrap();
 }
+
+/// Đã bật mà chưa tới ngày: người mua chưa thấy ở đâu cả, nên cũng chưa được gửi cho nhà cung cấp AI. Tới giờ thì hai nơi cùng thấy.
+#[tokio::test]
+async fn chua_toi_ngay_thi_chua_ra_ngoai() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let start = "2026-08-25T03:00:00Z";
+        let program =
+            store.runs(json!({"listed": true, "terms": "Bí mật", "starts_at": start})).await;
+        let tenant = store.default_tenant();
+        let seen = async || {
+            let ids = [uuid(&program)];
+            let kind = "promotions.program";
+            let all = Declared.load(&tenant, kind, &ids, Want::TextsAndPictures).await.unwrap();
+            let shown = ok(&store, "", "GET", "/promotions/public/programs", None).await;
+            (all[0].public, shown.as_array().unwrap().len())
+        };
+        assert_eq!(seen().await, (false, 0));
+        store.clock().set(at(start) - Duration::from_micros(1));
+        assert_eq!(seen().await, (false, 0));
+        store.clock().set(at(start));
+        assert_eq!(seen().await, (true, 1));
+        ok(
+            &store,
+            "boss",
+            "POST",
+            &format!("/promotions/programs/{program}/pause"),
+            Some(json!({"reason": "mistake"})),
+        )
+        .await;
+        assert_eq!(seen().await, (false, 0));
+    })
+    .await
+    .unwrap();
+}
