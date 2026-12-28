@@ -120,8 +120,9 @@ struct OddCash;
 #[autoxide_kernel::async_trait]
 impl FigureSource for OddCash {
     fn figure(&self) -> Figure {
-        let name = "Collected cash that does not match";
-        Figure::count("shipping.cash_odd", name, SHIPPING_READ.permission()).screen(CASH_SCREEN)
+        let read = SHIPPING_READ.permission();
+        Figure::count("shipping.cash_odd", "Collected cash that does not match", read)
+            .screen(CASH_SCREEN)
     }
 
     async fn read(&self, scope: &CallerScope<'_>) -> Result<FigureValue, Error> {
@@ -138,9 +139,9 @@ struct Undecided;
 #[autoxide_kernel::async_trait]
 impl FigureSource for Undecided {
     fn figure(&self) -> Figure {
-        let name = "Carrier updates waiting for you";
-        let figure = Figure::count("shipping.updates_undecided", name, SHIPPING_READ.permission());
-        figure.screen(UPDATES_SCREEN)
+        let read = SHIPPING_READ.permission();
+        Figure::count("shipping.updates_undecided", "Carrier updates waiting for you", read)
+            .screen(UPDATES_SCREEN)
     }
 
     async fn read(&self, scope: &CallerScope<'_>) -> Result<FigureValue, Error> {
