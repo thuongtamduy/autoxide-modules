@@ -132,7 +132,7 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
 - Crate module đặt tên đúng tên module (`content`, `menus`…), không tiền tố: không phát hành lên
   crates.io.
 - **CI chia shard song song và ở nhánh chỉ test crate bị đụng** (chủ dự án duyệt, 28/12/2026; `.github/workflows/ci.yml`).
-  Một lượt trước đó mất 70–80 phút, lúc không có cache hơn hai tiếng, nên sửa một dòng cũng phải chờ chừng ấy.
+  Trước đó một lượt mất 61–80 phút, lần đầu sau khi nâng core 99 phút, nên sửa một dòng cũng phải chờ chừng ấy.
   - Ba loại job: `plan` chọn crate và shard (`scripts/ci-plan.py`); `lint` (định dạng, luật core, clippy, build) luôn kiểm
     cả repo; `test (<shard>)` mỗi shard một database, tám shard khi chạy đủ. Job `ci-ok` là tên cố định để đặt làm check
     bắt buộc. Một shard đỏ thì các shard khác bị huỷ (`fail-fast`). Lệnh vẫn chỉ ghi ở `check.sh`: CI chọn bằng
@@ -157,7 +157,8 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   - Commit chỉ đổi `docs/**` hay `*.md` ở gốc repo thì bỏ dựng và test (`*.md` trong `modules/` vẫn chạy).
   - Cache: `full` (job `lint`) và `test` (mọi shard dùng chung, chỉ `sqlite-rest` ghi); chỉ `main` ghi. Lần đầu sau
     khi nâng core không có cache nên mọi job tự dựng core.
-  - Tài khoản chạy được khoảng 20 job cùng lúc; một lượt đủ dùng 9–10, nên từ lượt đủ thứ ba chạy song song là phải xếp hàng.
+  - Một lượt đủ có 9 job chạy cùng lúc (`lint` và tám shard). GitHub gói miễn phí cho khoảng 20 job cùng lúc (theo tài
+    liệu GitHub, chưa kiểm trên tài khoản này), nên lượt đủ thứ ba chạy song song sẽ phải xếp hàng.
   - **CI dựng thư viện với `opt-level = 1`**; máy của phiên chỉ khi có gói dựng sẵn (dưới), không thì giữ 0. Đo trên máy 4 nhân, 38 test của `catalog`: SQLite 39 → 19 giây, Postgres
     75 → 39 giây; đổi lại lần dựng đầu khoảng 18 → 27 phút và mỗi lần sửa dựng lại 19 → 24 giây. Chỉ tối ưu thư viện ngoài core: 23 và 46 giây. Chỉ tối ưu
     khoảng mười thư viện JSON hay dùng: không nhanh hơn (37 và 76 giây).
@@ -178,7 +179,19 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
     Không có gói hay tải hỏng thì cargo dựng như thường. Khi có gói, `~/.cargo/config.toml` của phiên cũng bật `opt-level = 1` cho thư viện, vì gói dựng
     như vậy. Đo trên máy 4 nhân: `cargo check -p menus --all-targets` lần đầu 12 → 3 phút. Không đặt trong setup script của môi trường: nó chỉ
     được lưu khi xong trong khoảng 5 phút.
-@@SODO@@
+  - **Số đo** (28/12/2026, runner 4 nhân; máy này với máy kia lệch nhau rõ: cùng một shard có lượt chạy test 11 phút,
+    có lượt 23 phút). Thời gian chờ cả lượt:
+
+    | | Trước (ba job) | Sau |
+    |---|---|---|
+    | Chạy đủ, cache của `main` còn nguyên | 61–80 phút | 25,6 phút (run 52342222882) |
+    | Chạy đủ, lần đầu sau khi nâng core (cache của core cũ) | 98,9 phút (run 52323272545) | 43,2 phút (run 52325568844, trước khi cân lại shard) |
+    | Nhánh chỉ đụng `menus` | như chạy đủ | 12 phút (run 52347140656) |
+    | Nhánh chỉ đụng `orders` | như chạy đủ | 31,2 phút (run 52349351346) |
+
+    Khi có cache, một shard mất 3,5–8 phút dựng và 10–23 phút chạy test; `lint` mất 8–12 phút (luật của core 5–6 phút)
+    nên lượt đụng ít crate không xuống dưới mức đó. Số test chạy đủ không đổi: mỗi database 2822 đạt và 1 bỏ qua, như
+    `cargo test` trên cùng mã (run 52323272545).
 - **Nhịp làm** (chủ dự án, 23/12/2026): gom nhiều việc rồi mới phát hành core một lần (phát hành thưa hơn). Kiểm độc
   lập chỉ cho phần chạm quyền, tiền / thuế / chứng từ, dữ liệu cá nhân, cách ly khách, migration xoá dữ liệu (thay
   danh sách ở mục Gate của `CLAUDE.md`). Các việc không chung file chạy song song.
