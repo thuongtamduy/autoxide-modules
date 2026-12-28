@@ -291,6 +291,39 @@ async fn cap_lai_kien_con_di_thang() {
     }
 }
 
+/// Như trên, và kiện còn đi ở nhánh được hỏi SAU CÙNG (tách tiếp từ một nhánh đã tách): kiện đã giao xong gặp trước không làm lượt hỏi dừng lại ở nó.
+#[tokio::test]
+async fn cap_lai_hoi_toi_nhanh_cuoi() {
+    TestDatabase::run(async |test| {
+        let (app, acme, tree) = acme(test).await;
+        let a1 = shop(&app, tree.a1.as_uuid(), "A1").await;
+        let b = shop(&app, tree.b.as_uuid(), "B").await;
+        let hook = hook_of(&app, "boss").await;
+        next_code(&app, "X1");
+        let (old_order, old) = packed(&app, "boss", &b, None).await;
+        let uri = format!("/shipping/parcels/{}/status", id(&old));
+        ok(&app, "boss", "POST", &uri, Some(json!({"status": "delivered"}))).await;
+        split(&app, "acme", tree.b, "north", "spare").await;
+        drain(&app).await;
+        app.clock().advance(Duration::from_days(10));
+        next_code(&app, "X1");
+        let (new_order, _) = packed(&app, "boss", &a1, None).await;
+        split(&app, "acme", tree.a, "far", "spare2").await;
+        drain(&app).await;
+        split(&app, "far", tree.a1, "deep", "spare").await;
+        drain(&app).await;
+        let now = app.clock().run(async { Timestamp::now() }).await;
+        let mut said = cash_of("9", "X1", 125_000);
+        said[0]["at"] = json!(now);
+        assert_eq!(send(&app, &hook, acme.id(), &said).await.0.as_u16(), 200);
+        pass(&app, Duration::from_mins(20)).await;
+        let got = (paid(&app, "north", &old_order).await, paid(&app, "deep", &new_order).await);
+        assert_eq!(got, (0, 125_000), "{:?}", rows(&acme).await);
+    })
+    .await
+    .unwrap();
+}
+
 async fn figure(app: &TestApp, who: &str, name: &str) -> i64 {
     let (status, body) = call(app, who, "GET", "/kernel/figures?limit=100", None).await;
     assert!(status.is_success(), "{body}");
