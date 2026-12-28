@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::addresses::ADDRESSES_MAX;
 use crate::contacts::{self, SelfTyped};
-use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, source, status};
+use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, status};
 use crate::events::CustomerMerged;
 use crate::groups::{self, hold_group};
 use crate::labels::{LABELS_MAX, hold_labels, too_many_labels};
@@ -207,6 +207,7 @@ async fn join(
             .await?;
     let user_id = target.user_id.or(source.user_id);
     let alone = user_id.is_none();
+    let had_account = [source, target].iter().any(|one| one.of_account());
     let (email_unchecked, phone_unchecked) = (alone && typed.email, alone && typed.phone);
     // Tài khoản vừa sang hồ sơ khác: phiên bản nó từng đọc không được khớp với hồ sơ này.
     let seen = [source, target].iter().map(|one| next_version(one.profile_updated_at)).max();
@@ -218,6 +219,7 @@ async fn join(
         .set(Customer::PROFILE_UPDATED_AT, seen)
         .set(Customer::EMAIL_UNCHECKED, email_unchecked)
         .set(Customer::PHONE_UNCHECKED, phone_unchecked)
+        .set(Customer::HAD_ACCOUNT, had_account)
         .filter(Customer::ID.eq(target.id))
         .exec()
         .await?;
@@ -227,6 +229,7 @@ async fn join(
         profile_updated_at: seen,
         email_unchecked,
         phone_unchecked,
+        had_account,
         ..saved
     })
 }
@@ -241,7 +244,7 @@ fn vouched(
 ) -> (SelfTyped, SelfTyped) {
     let both = [source, target];
     // Một bên là, hay từng là, của một tài khoản.
-    let account = both.iter().any(|one| one.typed().any() || one.source == source::SELF);
+    let account = both.iter().any(|one| one.of_account());
     let typed = |one: &Customer| doubted.get(&one.id).copied().unwrap_or(SelfTyped::YES);
     // (giá trị của hồ sơ, chưa ai kiểm, do máy ghi), theo từng bên.
     let judge = |value: &Option<String>, sides: [(&Option<String>, bool, bool); 2]| {

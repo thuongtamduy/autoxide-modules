@@ -41,6 +41,7 @@ impl CustomerService {
             transaction
                 .update::<Customer>()
                 .set(Customer::USER_ID, None)
+                .set(Customer::HAD_ACCOUNT, true)
                 .set(Customer::EMAIL_UNCHECKED, typed.email)
                 .set(Customer::PHONE_UNCHECKED, typed.phone)
                 .set(Customer::UPDATED_AT, next_version(customer.updated_at))

@@ -413,7 +413,8 @@ pub(crate) async fn received(
     Err(Error::conflict(
         "customers.balance_unclear",
         "The record of another line of this file was merged into this customer after it got its points, or a file of the \
-         same name gave them other points. Look at their points, then add what is missing by hand.",
+         same name gave them other points. They may already have the points of this line: look at their points, and add \
+         by hand only what is missing.",
     ))
 }
 

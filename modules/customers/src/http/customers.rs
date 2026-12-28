@@ -81,8 +81,9 @@ pub(crate) struct CustomerResponse {
     /// Another customer record holds the same email address or phone number: maybe the same person. See
     /// `GET /customers/{id}/duplicates`.
     possible_duplicate: bool,
-    /// `email`, `phone`: typed by the owner of an account, now or before the account was detached, or changed by an AI agent or another system in such a record, and nobody checked that it is theirs. Somebody
-    /// who proves that it belongs to them may not be shown this record because of it. Confirm it with `checked`.
+    /// `email`, `phone`: nobody checked that it is theirs. Typed by the owner of an account, now or before the account was detached; or
+    /// written by an AI agent or another system, in such a record or in one that was then merged with it. Somebody who proves that it
+    /// belongs to them may not be shown this record because of it. Confirm it with `checked`.
     unchecked: Vec<String>,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -506,7 +507,8 @@ pub(crate) struct MergeCustomersRequest {
     pub take: Vec<String>,
     /// Exactly one of the two signs in with an account: that person will then see the name, contacts and addresses of the other record.
     /// Send `true` when you made sure it is the same person: the email and phone of an account's profile were typed by them, and nobody
-    /// checked them. It says nothing about these contacts: what nobody checked before the merge stays in `unchecked`.
+    /// checked them. It says nothing about these contacts: what no person wrote or checked before the merge is in
+    /// `unchecked` after it, also when an AI agent or another system wrote it.
     #[serde(default)]
     pub account_verified: bool,
 }

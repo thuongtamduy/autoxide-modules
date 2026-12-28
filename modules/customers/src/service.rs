@@ -348,7 +348,7 @@ impl CustomerService {
             // tự gõ thì cũng chưa người nào kiểm.
             let kept = |field: &str| !fields.iter().any(|changed| changed == field);
             let typed = before.typed();
-            let own = !person && (typed.any() || before.source == source::SELF);
+            let own = !person && before.of_account();
             let typed = SelfTyped {
                 email: if kept(contacts::EMAIL) { typed.email } else { own },
                 phone: if kept(contacts::PHONE) { typed.phone } else { own },
@@ -476,6 +476,7 @@ pub(crate) fn new_customer(
         duplicate_since: None,
         email_unchecked: false,
         phone_unchecked: false,
+        had_account: false,
         email_by_machine: !person && profile.email.is_some(),
         phone_by_machine: !person && profile.phone.is_some(),
         created_at: now,

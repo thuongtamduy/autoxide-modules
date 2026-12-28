@@ -49,6 +49,8 @@ pub(crate) struct Customer {
     pub email_by_machine: bool,
     /// Như trên, cho số điện thoại.
     pub phone_by_machine: bool,
+    /// Hồ sơ này, hay một hồ sơ đã gộp vào nó, từng của một tài khoản. `source` không nói đủ: hồ sơ quầy nhận tài khoản lúc gộp thì `source` vẫn là của quầy.
+    pub had_account: bool,
     pub created_at: Timestamp,
     /// Phiên bản (`ETag`) của hồ sơ, phía nhân viên: đổi cả khi chỉ phần nội bộ đổi (nhóm, nhãn, trạng thái, dấu nghi trùng).
     pub updated_at: Timestamp,
@@ -61,6 +63,11 @@ impl Customer {
     pub(crate) fn typed(&self) -> SelfTyped {
         let own = self.user_id.is_some();
         SelfTyped { email: own || self.email_unchecked, phone: own || self.phone_unchecked }
+    }
+
+    /// Hồ sơ của người có, hay từng có, tài khoản: email, số máy ghi ở đây thì chờ người kiểm.
+    pub(crate) fn of_account(&self) -> bool {
+        self.user_id.is_some() || self.had_account || self.source == source::SELF
     }
 
     /// Email, số nào do máy ghi khi hồ sơ này thành `after`: giá trị mới thì theo bên ghi (`machine`), giá trị cũ thì như cũ.

@@ -34,7 +34,7 @@
   "customers.points_expiring.body": "{points} điểm của bạn dùng được tới hết ngày {day}. Sau ngày đó điểm sẽ mất.",
   "customers.points_expiring.short": "{points} điểm hết hạn ngày {day}",
   "customers.points_expiring.title": "{points} điểm hết hạn ngày {day}",
-  "customers.balance_unclear": "Hồ sơ của một dòng khác trong file đã được gộp vào khách này sau khi nhận điểm, hoặc một file cùng tên đã cộng cho họ số điểm khác. Hãy xem sổ điểm của họ rồi cộng tay phần còn thiếu.",
+  "customers.balance_unclear": "Hồ sơ của một dòng khác trong file đã được gộp vào khách này sau khi nhận điểm, hoặc một file cùng tên đã cộng cho họ số điểm khác. Điểm của dòng này có thể đã được cộng. Hãy xem sổ điểm của họ, chỉ cộng tay nếu còn thiếu.",
   "customers.points_key_reused": "`key` này đã dùng cho một lần đổi điểm khác của khách này (khác số điểm, lý do hay ghi chú). Hãy dùng khoá mới cho lần đổi mới.",
   "customers.points_not_usable": "Không dùng được nhiều điểm như vậy cho đơn này; lúc này nhiều nhất {max}.",
   "customers.profile_not_found": "Bạn chưa có hồ sơ khách hàng ở đây: hãy lưu hồ sơ trước.",

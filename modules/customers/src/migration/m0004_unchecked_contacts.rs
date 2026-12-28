@@ -1,11 +1,11 @@
 //! Hồ sơ đã gỡ tài khoản nhớ email, số nào do chủ tài khoản tự gõ mà chưa ai kiểm; hồ sơ nào cũng nhớ email, số nào do máy ghi (AI agent, hệ thống khác) mà chưa người nào ghi hay
-//! kiểm. Dòng có trước migration này chưa từng gỡ tài khoản, và không biết ai ghi, nên mang `false`.
+//! kiểm, và nó có từng của một tài khoản không. Dòng có trước migration này chưa từng gỡ tài khoản, và không biết ai ghi, nên mang `false`.
 
 use autoxide_kernel::migration::prelude::*;
 
 const TABLE: &str = "customers_customer";
-const COLUMNS: [&str; 4] =
-    ["email_unchecked", "phone_unchecked", "email_by_machine", "phone_by_machine"];
+const COLUMNS: [&str; 5] =
+    ["email_unchecked", "phone_unchecked", "email_by_machine", "phone_by_machine", "had_account"];
 
 pub(crate) struct Migration;
 

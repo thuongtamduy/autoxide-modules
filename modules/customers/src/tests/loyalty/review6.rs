@@ -554,3 +554,31 @@ async fn he_thong_khac_khong_xac_nhan_duoc() {
         .unwrap();
     }
 }
+
+/// Hồ sơ quầy nhận tài khoản lúc gộp, rồi gỡ khi email và số đều đã kiểm: email máy ghi sau đó vẫn chờ người kiểm, kể cả khi hồ sơ gộp tiếp vào hồ sơ khác.
+#[tokio::test]
+async fn nho_tung_co_tai_khoan_sau_khi_gop() {
+    for further in [false, true] {
+        TestDatabase::run(async |test| {
+            let club = with_other(test, ActorKind::Service).await;
+            let own = ok(&club, "PATCH", "/me", "lan", Some(json!({"name": "Lan"}))).await;
+            let known = json!({"name": "Lan", "email": "lan@example.com", "phone": "0912000111"});
+            let mut kept = uuid(&customer(&club, "boss", known).await);
+            merge(&club, kept, uuid(&text(&own["id"]))).await;
+            detaches(&club, kept).await;
+            if further {
+                let last = uuid(&customer(&club, "boss", json!({"name": "Lan"})).await);
+                merge(&club, last, kept).await;
+                kept = last;
+            }
+            let shown = ok(&club, "GET", &format!("/{kept}"), "boss", None).await;
+            assert_eq!(shown["unchecked"], json!([]));
+            let (uri, new) = (format!("/{kept}"), json!({"email": MAIL}));
+            let shown = ok(&club, "PATCH", &uri, "agent", Some(new)).await;
+            assert_eq!(shown["unchecked"], json!(["email"]), "{further}");
+            assert_eq!(exported(&club).await.0, 0);
+        })
+        .await
+        .unwrap();
+    }
+}
