@@ -69,7 +69,7 @@ impl Inventory for Gate {
                 go.await.unwrap();
                 answer
             }
-            Some(Act::Fail) => Err(Error::unavailable("inventory.test", "Not now.")),
+            Some(Act::Fail) => Err(Error::internal("the warehouse does not answer")),
             None => self.inner.keep(tenant, actor, key, until).await,
         }
     }
