@@ -250,7 +250,9 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
    hay tài khoản; chọn database khác.
 2. Gói dịch vụ mặc định của khách mới phải có `content`, `menus`, `engage`, `catalog`, `customers`, `inventory`, `orders`, `promotions`, `shipping`, `moderation`. Bản chạy thử không báo khi thiếu.
    Thiếu thì dòng vẫn sang đủ, nhưng các việc phải làm ngay sau khi tách không chạy: module đang tắt không nghe được event nào. Thêm module vào gói sau đó thì `catalog` tự làm bù trong vòng một giờ (Module `catalog`, "Khi module từng tắt"); thứ đang bị ẩn vì pháp lý thì ẩn ngay
-   từ yêu cầu đầu tiên, không đợi làm bù. Module khác không hứa như vậy: thêm đủ TRƯỚC khi tách.
+   từ yêu cầu đầu tiên, không đợi làm bù. Các module còn lại, trừ `engage` ở dòng dưới, không hứa như vậy: thêm đủ TRƯỚC khi tách.
+   Riêng `engage` còn một việc phải làm ngay khi dữ liệu vừa sang (bỏ email ở bản chép của danh sách không gửi, dừng đợt bản tin đã hẹn): thiếu module thì email mất ở lượt dọn đêm đầu tiên, không ai ở khách mới đọc được trong lúc chờ; phần còn lại làm
+   trong vòng một giờ sau khi thêm module vào gói.
 3. Ghi lại những thứ ở nút trên mà website của nhánh đang hiện nhờ: menu, vị trí và banner, trang chung, chuyển hướng (dòng "ở lại" trong bảng).
 4. Ghi lại tiền tố địa chỉ website của nhánh đang dùng (`GET /content/addresses?site=…`).
 5. Bài, hồ sơ tác giả, menu lưu từ trước bản này: ảnh chỉ đi theo khi đã GẮN vào bản ghi. Người có `files.manage` đăng lại bài có ảnh của người khác,
@@ -300,7 +302,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 1. Gộp nhiều nhánh từng tách ra khỏi nhau: gộp nhánh trên trước nhánh dưới, không thì dòng chặn của nhánh trên bị thay bằng bản chép (mất email, ghi chú).
    Chạy thử. Slug, địa chỉ chuyển hướng, khoá form, khoá danh sách bản tin, hồ sơ tác giả của cùng một tài khoản mà hai bên cùng có thì báo `unique` và lượt
    không chạy, không ghi đè gì: đổi ở một bên. Báo ở `engage_newsletter_blocked` thì xoá dòng đó ở khách SẮP GỘP (tìm theo email ở
-   `GET /engage/newsletter/blocked`): dòng của khách nhận chặn cả khách nên không lời từ chối nào mất. Báo ở `content_term_text` hay
+   `POST /engage/newsletter/blocked/search`): dòng của khách nhận chặn cả khách nên không lời từ chối nào mất. Báo ở `content_term_text` hay
    `content_term_seo` (chuyên mục có từ trước bản này, dùng chung, một bên đã bỏ một ngôn ngữ rồi thêm lại): bên kia cũng bỏ ngôn ngữ đó rồi thêm lại.
 2. Website của khách NHẬN: khai trong `content.sites` của khách nhận và cho website gửi `site`, hay gắn tên miền với nút. Phải làm TRƯỚC, vì website không
    nêu `site` hiện nội dung của CẢ khách, tức cả bài đã đăng vừa gộp vào. Bản nháp không hiện ở đâu.
@@ -312,7 +314,9 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 5. `shipping`: xử lý hết kiện đang đặt, đang huỷ ở hãng, và xem lại bảng phí nếu khách sắp gộp còn dùng bảng của `orders` (mục "Người vận hành, trước khi tách / gộp" ở Module `shipping`).
 6. `inventory`: hai bên cùng có một mã kho thì báo `unique` ở `inventory_warehouse`; đổi mã ở một bên rồi gộp. Gộp nhánh dưới trước nhánh trên (ngược mục 1) thì nhà cung cấp dùng chung rơi về nút dưới, các
    kho khác không chọn được nó nữa: lập lại nhà cung cấp ở nút trên.
-7. `catalog`: khách nhận đã xoá sớm nguyên văn của một lệnh ẩn theo yêu cầu (`GET /catalog/restrictions`, `content_erased_at`) mà khách sắp gộp còn giữ bản chép của lệnh đó: xoá ở khách sắp gộp trước, không thì nguyên văn quay lại.
+7. `engage`: hai nhánh từng tách từ cùng một khách mà nay cùng gộp vào một khách THỨ BA thì mỗi nhánh mang một bản chép, cùng ID, của các lệnh đặt ở nút trên. Core coi đó là một dòng và giữ bản sang trước, nên nhánh gộp SAU không còn lệnh đó ở nút của nó.
+   Trước khi gộp nhánh thứ hai, ở nhánh đó: gỡ rồi đặt lại các lệnh chặn bình luận do nút trên đặt (`GET /engage/comment-blocks`; đặt lại thì hạn tính từ hôm nay). Danh sách không gửi không cần làm gì: nó có hiệu lực trong cả khách, một dòng là đủ. Gộp về đúng khách cũ cũng không cần.
+8. `catalog`: khách nhận đã xoá sớm nguyên văn của một lệnh ẩn theo yêu cầu (`GET /catalog/restrictions`, `content_erased_at`) mà khách sắp gộp còn giữ bản chép của lệnh đó: xoá ở khách sắp gộp trước, không thì nguyên văn quay lại.
 
 ### GỘP: sau
 
@@ -334,6 +338,7 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 - Huỷ một chạm, trang lựa chọn, link xác nhận gửi trước khi tách hay gộp vẫn chạy, ở tên miền website lẫn địa chỉ chung của máy chủ, tới đúng khách
   đang giữ dữ liệu. Khách đó đang bảo trì thì trả 503 để hộp thư gọi lại, không trả "link sai".
 - "Từ chối mọi bản tin" từ một lá thư gửi trước khi tách là với NGƯỜI GỬI lá thư đó (NĐ 91/2020/NĐ-CP Điều 20): ghi ở cả khách cũ và khách mới.
+  Người gửi đã gộp vào khách khác thì khách nhận nó làm phần của người gửi. Khách cũ không còn đăng ký nào của người đó vẫn ghi một dòng nhật ký, gửi thư báo của mình và rút đồng ý ở `privacy`. Khách khác chỉ được báo để thôi gửi (nhánh tách ra sau lá thư) thì chỉ có HMAC, không nhận email.
 
 ### Vì sao, và giới hạn còn lại
 
@@ -351,6 +356,8 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 - **Chữ và SEO của chuyên mục / thẻ, chữ của danh mục sản phẩm có ID suy ra từ (bảng, chuyên mục, ngôn ngữ)**, không sinh ngẫu nhiên (`twin_id.rs`, ngoại lệ của luật UUIDv7): sau khi tách hai
   bên có thể cùng thêm một ngôn ngữ cho chuyên mục dùng chung, và chỉ cùng ID thì lúc gộp mới là "cùng một dòng" chứ không phải xung đột. Sửa chữ thì giữ ID cũ.
 - Người vừa báo vi phạm một bình luận trước khi tách có thể báo lại một lần nữa.
+- **Bản tin đã trao cho `mail` mà chưa ra lúc tách thì không ra nữa**, dù số liệu của đợt ở khách mới ghi "đã gửi": thư nằm ở hàng đợi của khách cũ, và khi hỏi lại lần cuối thì người nhận đã sang khách khác. Thường chỉ có thư đang chờ gửi lại vì máy chủ thư lỗi hay chờ nhịp gửi.
+  Muốn không sót thì tạm dừng đợt, chờ hàng đợi `mail` hết rồi hãy tách.
 
 ## Crate dùng chung `modules-common`
 
@@ -1447,6 +1454,8 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   - Lệnh chặn ở nút trên khai `binding_below`. Khoá duy nhất của danh sách không gửi tính theo `set_at_org_id` (nút lúc ghi, không đổi khi chép; lúc gộp về thì dòng chép trở lại nút gốc hay thành dòng của nút đang giữ): lời từ chối có
     một dòng ở nhánh và một dòng ở gốc, tính theo `org_id` thì bản chép trùng dòng của nhánh và mọi lượt tách bị chặn. Bản chép bị bỏ email,
     ghi chú, người ghi: người ở đó có thể chưa từng nhận gì của nhánh.
+  - Việc "vừa sang khách khác" của bản tin chạy theo event của core, và chạy bù ở job đối chiếu khi event không tới (gói chưa có module). Để làm bù được mà không cần biết đã lỡ gì, dữ liệu tự nói về mình: dòng chép là dòng có `set_at_org_id` khác `org_id`; đợt gửi ghi khách đã xếp lượt
+    (`run_tenant_id`), khác khách đang giữ thì không còn job nào chạy nó; đăng ký ghi thông báo đã đọc là của khách nào, cho mục đích nào (`notice_tenant_id`, `notice_purpose`), vì "phiên bản 1" của hai khách hay hai mục đích là hai thông báo khác nhau. Dòng chép không trả email và ghi chú qua API, dù chưa dọn (AI quyết, 28/12/2026).
   - `engage_comment_account` (tên hiển thị, của cả khách) ở lại khi tách: chép là đưa tên người chưa từng tới website đó sang khách khác. Tên đã in
     dưới bình luận đi theo bình luận. Khoá chính là (khách, tài khoản), nên người có ở cả hai khách không làm vướng lượt gộp.
   - `engage_newsletter_home` nhớ các khách mà dữ liệu từng ở (chỉ ID khách), và vẫn cần: HMAC địa chỉ tính bằng khoá của từng khách, mà người đã xoá dữ liệu
@@ -1548,6 +1557,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   - Nút (website) đang khoá: form của nút trả `open: false` và không nhận bài (`org_frozen`), như bình luận và đăng ký bản tin.
   - Mọi lần đọc câu trả lời ghi nhật ký `kernel.sensitive_data_read`. Tìm / xoá theo email dùng `POST` với email trong thân
     request: địa chỉ URL bị ghi vào log. Chỉ thấy email là CẢ câu trả lời của một trường, không thấy email nhắc trong đoạn văn.
+    Bản tin cũng vậy từ 28/12/2026: `POST /engage/newsletter/subscribers/search`, `POST /engage/newsletter/blocked/search`; hai `GET` cùng tên thôi nhận `email`. Đổi hợp đồng API có chủ ý, trang quản trị phải gọi địa chỉ mới (AI quyết).
   - CSV tối đa 5.000 bài hay 32 MiB mỗi file, quá thì 409 và lọc theo ngày. Dấu `'` chặn công thức thêm cả bên trong ô, sau `;`,
     tab, xuống dòng (bảng tính dùng dấu phân cách khác sẽ cắt ô ở đó).
   - Trần 64 KiB áp cho câu trả lời đã kiểm; thân request của route gửi tối đa 128 KiB (`Routes::body_limit`), của bản tin 32 KiB.
@@ -1604,7 +1614,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   - Chỉ phiên đăng nhập của chính người đó viết được: API key, agent, app, nhân viên nền tảng vào hộ khách bị từ chối; không có
     tool MCP viết bình luận. Xác thực, chặn, đóng luồng kiểm trong transaction ghi.
   - Tên hiển thị chép vào từng bình luận lúc gửi: người duyệt duyệt cả tên, đổi tên sau không đổi bình luận cũ và tên mới phải
-    chờ duyệt lại. Bị đánh dấu spam hay gỡ vì vi phạm thì các bình luận sau chờ duyệt lại từ đầu.
+    chờ duyệt lại. Duyệt một bình luận cũ không lấy lại lòng tin của tên mới đã được duyệt. Bị đánh dấu spam hay gỡ vì vi phạm thì các bình luận sau chờ duyệt lại từ đầu.
   - Chữ thuần (NFC, tối đa 3000 ký tự); HTML dựng khi đọc, chỉ có `<br>` và `<a>`; link chỉ `http(s)` tới tên máy ASCII, không
     `user@`. Từ nghi ngờ (`engage.comments_held_words`) so nguyên từ, GIỮ dấu: bỏ dấu thì từ xấu trùng với từ thường.
   - Gửi xong trả 202 giống nhau dù hiện ngay, chờ hay bị coi là spam; người viết xem `GET …/comments/mine`, ở đó spam cũng ghi
@@ -1619,7 +1629,8 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   - Người duyệt đã bác báo cáo thì báo thêm chỉ vào hàng việc, không tự ẩn lại (tới khi người viết sửa chữ): một nhóm người
     không thay nhau báo để ẩn mãi một bình luận được.
   - Từng bị gỡ vì vi phạm thì bản gốc giữ đủ 24 tháng kể cả khi được khôi phục, bị từ chối, người viết xoá hay tài khoản bị xoá
-    (`kept_until`). Khôi phục khi người viết đã xoá tài khoản: thôi tính vi phạm, không đưa tên và chữ trở lại website.
+    (`kept_until`). Khôi phục khi người viết đã xoá tài khoản, hay đã tự xoá bình luận đó: thôi tính vi phạm, không đưa tên và chữ trở lại website.
+    Hai điều này ghi trên chính bình luận (`author_forgotten_at`, `withdrawn_at`, `m0009`), không suy từ riêng sổ tài khoản: sổ ở lại khách cũ khi tách, và dấu trong đó chỉ giữ 30 ngày. Không có dấu là người viết còn đó.
     Người viết xoá lúc đang bị báo: ẩn ngay, chữ ở lại tới khi có quyết định, vẫn tính vi phạm được.
   - Số lần vi phạm đếm từ chính các bình luận đã gỡ (không bộ đếm riêng; khôi phục là bớt một lần), theo tài khoản trên MỌI
     website của khách vì luật đếm theo tài khoản: người duyệt một nhánh thấy con số chung, không thấy bình luận nhánh khác. Máy
@@ -1633,9 +1644,11 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   - Người báo và mạng của họ nhận ra bằng HMAC theo từng bình luận, xoá khi việc xong.
   - Tài khoản đã xác thực số chưa thì hỏi `AccountVerification` của core lúc viết, không giữ cờ riêng: gỡ số là hết quyền viết ngay. Chỉ nhận số do
     chính chủ tài khoản xác thực, không nhận số quản trị viên đặt hộ.
-  - Tài khoản bị xoá để lại một dòng rỗng (ID, giờ xoá) 30 ngày: request của phiên cũ tới trễ không viết được nữa.
+  - Tài khoản bị xoá để lại một dòng rỗng (ID, giờ xoá) 30 ngày: request của phiên cũ tới trễ không viết được nữa. Gộp khách thì dấu đó có thể gặp một tài khoản cùng ID còn sống ở khách kia: ai còn số đã xác thực thì chọn lại tên là viết tiếp được (core xoá số cùng lúc với tài khoản), tên
+    phải duyệt lại, lệnh chặn giữ nguyên.
+  - Chặn được mọi người còn bình luận ở nút của mình, kể cả ở khách vừa tách chưa có dòng nào cho họ trong sổ tài khoản, hay chỉ biết họ qua lệnh chặn được chép sang (AI quyết, 28/12/2026). Lệnh chặn còn hiệu lực thì job dọn không xoá, dù một tài khoản cùng ID đã bị xoá ở khách vừa gộp vào.
   - **Module bị tắt rồi bật lại, hay gói của khách tạm không có nó** (`reconcile.rs`): kernel không giao event trong lúc đó (trừ xoá tài khoản). Khi module chạy
-    lại, core xếp cho khách đó job `engage.reconcile`: bài đã xoá thì hẹn xoá bình luận, bài đã đổi nút thì luồng đi theo. Muốn ngừng nhận bình luận thì vẫn
+    lại, core xếp cho khách đó job `engage.reconcile`: bài đã xoá thì hẹn xoá bình luận, bài đã đổi nút thì luồng đi theo; bản tin làm bù việc của lượt tách / gộp đã lỡ. Muốn ngừng nhận bình luận thì vẫn
     tắt công tắc `engage.comments_enabled`: tắt module là mất cả trang duyệt.
 
 - **Bản tin — đợt gửi:** nháp → hẹn / gửi → đang gửi → xong; tạm dừng, tiếp tục, huỷ. Gửi và hẹn cần `If-Match` nên thứ được gửi là đúng bản

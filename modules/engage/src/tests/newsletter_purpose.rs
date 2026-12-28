@@ -19,7 +19,7 @@ pub(super) mod register {
     use autoxide_kernel::privacy::{CurrentNotice, Subject, SubjectConsent, SubjectConsents};
     use autoxide_kernel::tenancy::{TenantContext, TenantId};
 
-    /// Sổ đồng ý giả: một mục đích `newsletter`, phiên bản thông báo đổi được.
+    /// Sổ đồng ý giả: hai mục đích `newsletter`, `marketing`, thông báo của cả hai cùng số phiên bản (đổi được).
     #[derive(Default)]
     pub(crate) struct Register {
         pub(crate) version: Mutex<i32>,
@@ -50,7 +50,7 @@ pub(super) mod register {
             _: &TenantContext,
             purpose: &str,
         ) -> Result<CurrentNotice, Error> {
-            if purpose != "newsletter" {
+            if !["newsletter", "marketing"].contains(&purpose) {
                 return Err(Error::not_found("privacy.purpose_not_found", "No such purpose."));
             }
             Ok(CurrentNotice::new(*self.version.lock().unwrap(), "Chúng tôi gửi tin qua email."))
@@ -205,6 +205,33 @@ async fn thong_bao_doi_va_muc_dich_hong() {
         assert_eq!(page.status_code(), StatusCode::OK, "{}", page.text());
         site.one_click("link").await;
         assert_eq!(site.status_of(ADA, weekly).await.as_deref(), Some("unsubscribed"));
+    })
+    .await
+    .unwrap();
+}
+
+/// Khách đổi sang mục đích khác trong lúc chờ xác nhận. Thông báo của mục đích mới cũng đang ở "phiên bản 1", nhưng người đăng ký chưa đọc nó.
+#[tokio::test]
+async fn doi_muc_dich_trong_luc_cho_xac_nhan() {
+    TestDatabase::run(async |test| {
+        let (site, register) = site(test).await;
+        let tenant = site.tenant().id();
+        site.list("weekly").await;
+        let ask = async || {
+            site.mailer.clear();
+            site.subscribe(signup(ADA, json!(1))).await;
+            site.work().await;
+            token_in(&site.mailer.last().unwrap())
+        };
+        site.set("boss", "engage.newsletter_purpose", "newsletter").await;
+        let token = ask().await;
+        site.set("boss", "engage.newsletter_purpose", "marketing").await;
+        let answer = site.confirm(&token).await;
+        assert_eq!(answer.json()["code"], "engage.newsletter_notice_changed");
+        assert_eq!(register.says(tenant, ADA), None);
+        let token = ask().await;
+        assert_eq!(site.confirm(&token).await.status_code(), StatusCode::OK);
+        assert_eq!(register.says(tenant, ADA), Some(true));
     })
     .await
     .unwrap();

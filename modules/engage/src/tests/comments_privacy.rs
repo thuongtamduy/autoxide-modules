@@ -66,7 +66,8 @@ async fn xoa_tai_khoan() {
         let left = trace().await.unwrap();
         assert!(left.forgotten_at.is_some());
         assert_eq!((left.display_name, left.approved_name), (None, None));
-        // Request còn dở của phiên cũ không ghi lại tên hay bình luận nào, dù `auth` chưa kịp gỡ số.
+        // Request còn dở của phiên cũ không ghi lại tên hay bình luận nào: `auth` xoá số cùng lúc với tài khoản.
+        set_phone(&app, &tenant, LAN, None);
         let required = (StatusCode::FORBIDDEN, "engage.comments_verification_required");
         let name = Some(json!({"display_name": "Lan"}));
         super::comments::refused(&app, "PUT", "/engage/public/comments/me", "lan", name, required)

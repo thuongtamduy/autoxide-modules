@@ -67,6 +67,11 @@ pub(crate) struct Comment {
     pub reply_to_id: Option<Uuid>,
     pub author_id: Option<Uuid>,
     pub author_name: String,
+    /// Tài khoản của người viết đã bị xoá: tên và chữ này không bao giờ hiện lại. Ghi ở đây chứ không suy từ [`Account`]: sổ đó ở lại khách cũ
+    /// khi tách, và dấu ở đó chỉ giữ 30 ngày.
+    pub author_forgotten_at: Option<Timestamp>,
+    /// Chính người viết đã xoá. Còn nguyên khi người duyệt gỡ vì vi phạm sau đó, nên khôi phục là trở về "đã xoá".
+    pub withdrawn_at: Option<Timestamp>,
     pub body: String,
     pub status: String,
     pub listed: bool,
@@ -99,6 +104,13 @@ impl Comment {
         self.kept_until.is_some_and(|until| until > now)
     }
 
+    /// Người viết không muốn hay không còn để nó hiện nữa: người duyệt cho hiện cũng không đăng lại.
+    pub(crate) fn author_gone(&self) -> bool {
+        self.author_id.is_none()
+            || self.author_forgotten_at.is_some()
+            || self.withdrawn_at.is_some()
+    }
+
     /// Bỏ chữ và người viết, chỉ còn chỗ của nó trong luồng.
     pub(crate) fn wipe(&mut self, now: Timestamp) {
         status::DELETED.clone_into(&mut self.status);
@@ -114,6 +126,7 @@ impl Comment {
 
     /// Người viết xoá. Còn việc đang xử lý hay còn hạn luật giữ thì chỉ ẩn, chữ ở lại cho người duyệt; xong thì xoá chữ.
     pub(crate) fn withdraw(&mut self, now: Timestamp) {
+        self.withdrawn_at = self.withdrawn_at.or(Some(now));
         if self.open_reports > 0 || self.kept(now) {
             status::DELETED.clone_into(&mut self.status);
             self.held_for = None;

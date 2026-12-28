@@ -116,6 +116,7 @@ impl NewsletterService {
             status: DRAFT.to_owned(),
             scheduled_at: None,
             run: 0,
+            run_tenant_id: None,
             requested_by: None,
             error_code: None,
             started_at: None,
@@ -275,6 +276,7 @@ impl NewsletterService {
         }
         let mut after = Campaign {
             run: before.run.saturating_add(1),
+            run_tenant_id: Some(tenant.id().as_uuid()),
             error_code: None,
             requested_by: None,
             updated_at: next_version(before.updated_at),
@@ -431,6 +433,7 @@ impl NewsletterService {
             .set(Campaign::STATUS, after.status.clone())
             .set(Campaign::SCHEDULED_AT, after.scheduled_at)
             .set(Campaign::RUN, after.run)
+            .set(Campaign::RUN_TENANT_ID, after.run_tenant_id)
             .set(Campaign::REQUESTED_BY, after.requested_by.clone())
             .set(Campaign::ERROR_CODE, after.error_code.clone())
             .set(Campaign::STARTED_AT, after.started_at)

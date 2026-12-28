@@ -146,6 +146,8 @@ pub(super) async fn save(
         .update::<Comment>()
         .set(Comment::AUTHOR_ID, after.author_id)
         .set(Comment::AUTHOR_NAME, after.author_name.clone())
+        .set(Comment::AUTHOR_FORGOTTEN_AT, after.author_forgotten_at)
+        .set(Comment::WITHDRAWN_AT, after.withdrawn_at)
         .set(Comment::BODY, after.body.clone())
         .set(Comment::STATUS, after.status.clone())
         .set(Comment::LISTED, after.listed)

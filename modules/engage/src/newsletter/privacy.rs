@@ -698,6 +698,7 @@ async fn collect(
             .all()
             .await?
             .into_iter()
+            .map(Blocked::shown)
             .map(|row| BlockedData {
                 id: row.id,
                 reason: row.reason,

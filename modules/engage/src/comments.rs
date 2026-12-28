@@ -47,7 +47,6 @@ use autoxide_kernel::tenancy::TenantSettings;
 
 use crate::mail::SharedMailer;
 use crate::people::PersonPart;
-use crate::reconcile::{self, Reconcile};
 
 /// Phần `comments` của module.
 #[derive(Default)]
@@ -74,12 +73,12 @@ impl Section {
         Ok(())
     }
 
-    /// Dựng service, đăng ký route, tool MCP, job, event nghe.
+    /// Dựng service, đăng ký route, tool MCP, job, event nghe. Trả service cho job đối chiếu (`reconcile.rs`).
     pub(crate) fn start(
         &mut self,
         context: &mut StartContext<'_>,
         _mailer: &SharedMailer,
-    ) -> Result<(), Error> {
+    ) -> Result<Arc<service::Comments>, Error> {
         let comments = Arc::new(service::Comments::new(
             context.kernel()?,
             context.require::<dyn content::api::Content>()?,
@@ -95,11 +94,10 @@ impl Section {
             context.subscribe(watched.allowed_while_read_only())?;
         }
         context.job(JobRegistration::new(privacy::CLEANUP, Arc::new(privacy::Cleanup)))?;
-        let reconcile = Reconcile { comments: comments.clone(), jobs: context.kernel()? };
-        context.job(JobRegistration::new(reconcile::KIND, Arc::new(reconcile)))?;
         context.routes(http_public::routes(comments.clone()))?;
         context.routes(http_admin::routes(comments.clone()))?;
-        context.tools(tools::all(&comments))
+        context.tools(tools::all(&comments))?;
+        Ok(comments)
     }
 
     /// Module bị tắt: vẫn dọn theo hạn lưu.

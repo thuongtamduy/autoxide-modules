@@ -171,9 +171,9 @@ impl Comments {
         let now = Timestamp::now();
         let mut after = decided(&before, verdict, basis.clone(), now)?;
         if after.is(status::PUBLISHED) {
-            if author_gone(&transaction, &before).await? {
-                // Khiếu nại đúng nhưng người viết đã xoá tài khoản: thôi tính là vi phạm, không đưa tên và chữ của họ trở lại
-                // website.
+            if before.author_gone() {
+                // Khiếu nại đúng nhưng người viết đã tự xoá nó, hay đã xoá tài khoản: thôi tính là vi phạm, không đưa tên và chữ của họ
+                // trở lại website.
                 after = Comment {
                     open_reports: 0,
                     removed_at: None,
@@ -317,23 +317,6 @@ fn check_allowed(before: &Comment, verdict: Verdict) -> Result<(), Error> {
     Ok(())
 }
 
-/// Tài khoản của người viết đã bị xoá chưa (dòng tài khoản mất hay chỉ còn dấu, `privacy.rs`).
-async fn author_gone(transaction: &TenantTx, comment: &Comment) -> Result<bool, Error> {
-    let Some(author) = comment.author_id else { return Ok(true) };
-    let present = transaction
-        .find::<Account>()
-        .filter(Account::USER_ID.eq(author))
-        .filter(Account::FORGOTTEN_AT.is_null())
-        // Ai từng đăng cũng có tên: dòng không tên là dòng mới dựng, không phải tài khoản đã viết bình luận này.
-        .filter(Account::DISPLAY_NAME.is_not_null())
-        // Khoá dòng: việc xoá tài khoản chạy cùng lúc phải chờ quyết định này ghi xong rồi mới quét bình luận, nếu không nó
-        // không thấy bản vừa khôi phục và tên người đã xoá hiện lại.
-        .for_update()
-        .one()
-        .await?;
-    Ok(present.is_none())
-}
-
 /// Bình luận sau quyết định.
 fn decided(
     before: &Comment,
@@ -383,18 +366,29 @@ async fn trust(
     verdict: Verdict,
     name: &str,
 ) -> Result<(), Error> {
-    let approved = match verdict {
-        Verdict::Approve => Some(name.to_owned()),
-        Verdict::Spam | Verdict::TakeDown => None,
-        Verdict::Reject => return Ok(()),
-    };
+    if verdict == Verdict::Reject {
+        return Ok(());
+    }
     // Chỉ sửa dòng đang có: tài khoản đã xoá thì không dựng lại dòng nào cho nó.
+    let account = transaction
+        .find::<Account>()
+        .filter(Account::USER_ID.eq(author))
+        .filter(Account::FORGOTTEN_AT.is_null())
+        .for_update()
+        .one()
+        .await?;
+    let Some(account) = account else { return Ok(()) };
+    let approved = (verdict == Verdict::Approve).then(|| name.to_owned());
+    // Bình luận cũ mang tên cũ: duyệt nó không rút lại lòng tin đã có với tên đang dùng.
+    let current = account.display_name.as_deref();
+    if approved.is_some() && current.is_some() && account.approved_name.as_deref() == current {
+        return Ok(());
+    }
     transaction
         .update::<Account>()
         .set(Account::APPROVED_NAME, approved)
         .set(Account::UPDATED_AT, Timestamp::now())
         .filter(Account::USER_ID.eq(author))
-        .filter(Account::FORGOTTEN_AT.is_null())
         .exec()
         .await?;
     Ok(())

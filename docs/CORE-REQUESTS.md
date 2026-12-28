@@ -97,10 +97,11 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 ### Gộp khách: bản chép cùng ID ở một nhánh khác
 
-- **Cần gì:** lúc gộp, dòng của khách bị gộp trùng khoá chính với dòng khách nhận đang giữ mà dòng đang giữ KHÔNG ở nút trên của nhánh vừa về (nó thuộc một nhánh khác, cùng tách từ một khách, đã sang trước) thì chèn với ID mới, và trỏ các dòng đi cùng nó sang ID đó.
-- **Vì sao chung:** `copy_on_split`, `copy_referenced`, `binding_below` giữ nguyên ID là việc của core; module nào có dữ liệu ở nút trên cũng gặp. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `catalog` (ngay); `content`, `customers`, `inventory`, `shipping` (sau).
-- **Tạm thời trong module:** `catalog` tự chèn lại quy tắc bán và nhóm hàng, bản chạy thử cảnh báo với danh mục, thương hiệu, thuộc tính (`relocation/merging.rs`); người vận hành được dặn không gộp như vậy (`DECISIONS.md`, "GỘP: trước").
+- **Cần gì:** hai nhánh từng tách từ cùng một khách, cùng gộp vào một khách thứ ba, thì dòng chép từ nút trên của MỖI nhánh đều được giữ. Hai cách đều dùng được: (a) lúc gộp, dòng trùng khoá chính với một dòng khách nhận đang giữ ở nút KHÔNG nằm trên nhánh vừa về thì chèn với ID mới,
+  các dòng đi cùng nó trỏ sang ID đó; (b) lúc tách, dòng chép nhận ID suy ra từ (ID gốc, khách nhận), kèm một cách biết dòng gốc của nó. Gộp về đúng khách cũ thì vẫn là một dòng như nay.
+- **Vì sao chung:** `copy_on_split`, `copy_referenced`, `binding_below` giữ nguyên ID là việc của core; module nào có dữ liệu hay lệnh đặt ở nút trên cũng gặp. Không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `catalog` (ngay: danh mục, thương hiệu, thuộc tính, quy tắc bán, nhóm hàng), `engage` (ngay: lệnh chặn người bình luận); `content`, `customers`, `inventory`, `promotions`, `shipping` (sau).
+- **Tạm thời trong module:** `catalog` tự chèn lại quy tắc bán, nhóm hàng và lệnh ẩn, bản chạy thử cảnh báo với danh mục, thương hiệu, thuộc tính (`relocation/merging.rs`); `engage` nhờ người vận hành đặt lại lệnh ở nhánh gộp sau; người vận hành được dặn không gộp như vậy (`DECISIONS.md`, "GỘP: trước" mục 0 và 7).
 - **Ngày ghi / báo điều phối:** 28/12/2026
 
 ### Gộp khách: dòng con của dòng chép theo dòng cha

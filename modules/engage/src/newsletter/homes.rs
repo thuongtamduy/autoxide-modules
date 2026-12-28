@@ -5,6 +5,9 @@
 //!   HMAC nên không tính lại được: phải tra bằng khoá của MỌI khách mà dữ liệu từng ở (`address.rs`), không thì họ lại nhận thư. Bảng
 //!   `engage_newsletter_home` nhớ các khách đó, chỉ có ID khách; nó được chép khi tách, gom lại khi gộp.
 //! - **Người nhận đồng ý với người gửi cũ** ([`Arrived`]): đợt gửi dừng chờ người xem, phiên bản thông báo đã đọc thôi khớp.
+//!
+//! Việc này chạy theo một event, mà event không tới khi gói của khách nhận chưa có module này: [`Arrived::catch_up`] làm bù, từ dấu ghi trên chính
+//! dòng dữ liệu, không cần biết đã lỡ event nào.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -84,12 +87,13 @@ impl EventHandler for Arrived {
             serde_json::from_value(event.payload.clone()).map_err(Error::internal)?;
         self.stop_campaigns(event, &arriving).await?;
         forget_notices(event, &arriving).await?;
+        // Khách bị gộp có thể chưa bao giờ làm được bước này: phải bỏ trước khi dòng chép thành dòng của nút đang giữ.
+        strip_copied_blocks(&event.tenant).await?;
         if arriving.kind == "merge" {
             settle_copies(&event.tenant, arriving.source_tenant_id).await?;
-            keep_refusals_at_root(&event.tenant).await
-        } else {
-            strip_copied_blocks(&event.tenant).await
+            keep_refusals_at_root(&event.tenant, None).await?;
         }
+        Ok(())
     }
 }
 
@@ -126,12 +130,66 @@ impl Arrived {
             .await?;
         for campaign in running {
             let run = RunCampaign { campaign_id: campaign.id, run: campaign.run };
-            // Đợt đã hẹn thì hẹn lại, đợt đang gửi thì tiếp tục: đúng lệnh mỗi trạng thái nhận.
-            let status = if campaign.status == SCHEDULED { FAILED } else { PAUSED };
-            self.0.stop(tenant, &run, status, tenant_changed().code()).await?;
+            self.stop(tenant, &run, &campaign.status).await?;
         }
         Ok(())
     }
+
+    /// Làm bù cho khách `tenant` mọi lượt tách / gộp đã lỡ (`reconcile.rs`). Chạy khi không lỡ gì, hay chạy lại, thì không đổi gì.
+    pub(crate) async fn catch_up(&self, tenant: &TenantContext) -> Result<(), Error> {
+        // Đợt mà lượt gửi của nó do khách khác xếp: job đó không đi theo, nên không ai chạy nó nữa. Đợt của chính khách này thì job còn chờ.
+        let own = Some(tenant.id().as_uuid());
+        let find = tenant.db().read_latest();
+        let stranded = find
+            .find::<Campaign>()
+            .filter(Campaign::STATUS.is_in([SCHEDULED.to_owned(), SENDING.to_owned()]))
+            .filter(
+                Cond::any()
+                    .with(Campaign::RUN_TENANT_ID.is_null())
+                    .with(Campaign::RUN_TENANT_ID.ne(own)),
+            )
+            .order_asc(Campaign::ID)
+            .all()
+            .await?;
+        for campaign in stranded {
+            let run = RunCampaign { campaign_id: campaign.id, run: campaign.run };
+            self.stop(tenant, &run, &campaign.status).await?;
+        }
+        // Phiên bản thông báo thì không cần đổi: đăng ký nói thông báo đó của khách nào (`Subscription::read_notice`).
+        strip_copied_blocks(tenant).await?;
+        let root = root_of(tenant.id()).as_uuid();
+        let units: Vec<(Uuid,)> = find
+            .find::<Blocked>()
+            .filter(copied())
+            .filter(Blocked::ORG_ID.ne(root))
+            .select((Blocked::ORG_ID,))
+            .group_by(Blocked::ORG_ID)
+            .all()
+            .await?;
+        for (unit,) in units {
+            settle_copies(tenant, unit).await?;
+        }
+        // Chỉ lời từ chối ghi ở gốc của khách đã gộp vào đây. Dòng ở nút khác mà gốc không có là do người quản trị đã gỡ dòng ở gốc.
+        let merged = homes(tenant).await?;
+        let merged = merged.into_iter().map(|home| root_of(home).as_uuid()).collect();
+        keep_refusals_at_root(tenant, Some(merged)).await
+    }
+
+    /// Dừng lượt `run` của một đợt đang ở `status`. Đợt đã hẹn thì hẹn lại, đợt đang gửi thì tiếp tục: đúng lệnh mỗi trạng thái nhận.
+    async fn stop(
+        &self,
+        tenant: &TenantContext,
+        run: &RunCampaign,
+        status: &str,
+    ) -> Result<(), Error> {
+        let status = if status == SCHEDULED { FAILED } else { PAUSED };
+        self.0.stop(tenant, run, status, tenant_changed().code()).await
+    }
+}
+
+/// Dòng không gửi được core chép từ một nút trên nhánh đã tách.
+pub(super) fn copied() -> Cond<Blocked> {
+    Blocked::ORG_ID.expr().ne(Blocked::SET_AT_ORG_ID)
 }
 
 /// Phiên bản thông báo quyền riêng tư người đăng ký đã đọc là của khách CŨ. Khách nhận cũng có thể đang ở "phiên bản 1" với nội dung
@@ -153,17 +211,15 @@ async fn forget_notices(event: &Delivered, arriving: &Arriving) -> Result<(), Er
 
 /// Dòng không gửi đặt ở nút TRÊN nhánh được core chép sang khách vừa tách (`binding_below`), để việc tách không gỡ lệnh chặn nào. Người
 /// ở đó có thể chưa từng nhận gì của nhánh: khách mới chỉ cần nhận ra địa chỉ khi nó được đưa tới, nên chỉ giữ HMAC, bỏ email, ghi chú
-/// và người đã ghi.
+/// và người đã ghi. Gói của khách không có module này thì job dọn mỗi đêm làm (`cleanup.rs`).
 async fn strip_copied_blocks(tenant: &TenantContext) -> Result<(), Error> {
-    let root = root_of(tenant.id()).as_uuid();
     let transaction = tenant.db().begin_write().await?;
     transaction
         .update::<Blocked>()
         .set(Blocked::EMAIL, None)
         .set(Blocked::NOTE, None)
         .set(Blocked::CREATED_BY, None)
-        .filter(Blocked::ORG_ID.eq(root))
-        .filter(Blocked::SET_AT_ORG_ID.ne(root))
+        .filter(copied())
         .exec()
         .await?;
     transaction.commit().await
@@ -226,16 +282,20 @@ async fn settle_copies(tenant: &TenantContext, unit: Uuid) -> Result<(), Error> 
 }
 
 /// Mỗi lời từ chối mọi bản tin có một dòng ở nút gốc của khách này, như `leave.rs` ghi: gốc của khách vừa gộp vào nay là một nút dưới,
-/// và nút đó có thể lại tách đi.
-async fn keep_refusals_at_root(tenant: &TenantContext) -> Result<(), Error> {
+/// và nút đó có thể lại tách đi. `units`: chỉ xét dòng ở các nút này.
+async fn keep_refusals_at_root(
+    tenant: &TenantContext,
+    units: Option<Vec<Uuid>>,
+) -> Result<(), Error> {
     let root = root_of(tenant.id()).as_uuid();
     let transaction = tenant.db().begin_write().await?;
-    let refused: Vec<(Uuid, String)> = transaction
-        .find::<Blocked>()
-        .filter(Blocked::REASON.eq(REFUSED_ALL.to_owned()))
-        .select((Blocked::ORG_ID, Blocked::EMAIL_HASH))
-        .all()
-        .await?;
+    let mut refused =
+        transaction.find::<Blocked>().filter(Blocked::REASON.eq(REFUSED_ALL.to_owned()));
+    if let Some(units) = units {
+        refused = refused.filter(Blocked::ORG_ID.is_in(units.into_iter().chain([root])));
+    }
+    let refused: Vec<(Uuid, String)> =
+        refused.select((Blocked::ORG_ID, Blocked::EMAIL_HASH)).all().await?;
     let mut missing: BTreeSet<&str> = refused.iter().map(|(_, hash)| hash.as_str()).collect();
     for (_, hash) in refused.iter().filter(|(org, _)| *org == root) {
         missing.remove(hash.as_str());
