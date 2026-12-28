@@ -36,7 +36,7 @@ impl CustomerService {
                 ));
             }
             let one = std::slice::from_ref(&customer);
-            let typed = contacts::unchecked(&transaction, one).await?.remove(&id);
+            let typed = contacts::doubted(&transaction, one).await?.remove(&id);
             let typed = typed.unwrap_or(SelfTyped::YES);
             transaction
                 .update::<Customer>()

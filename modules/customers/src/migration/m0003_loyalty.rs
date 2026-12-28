@@ -199,7 +199,7 @@ fn points(plan: &mut Plan) {
             .column(schema::date_null("expires_on"))
             .column(schema::string_len_null("reason", 32))
             .column(schema::string_len_null("note", 500))
-            .column(schema::string_len_null("request_key", 120))
+            .column(schema::string_len_null("request_key", 160))
             .column(schema::uuid_null("created_by"))
             .column(schema::string_len("created_by_kind", 16))
             .column(schema::timestamp_with_time_zone("created_at"))

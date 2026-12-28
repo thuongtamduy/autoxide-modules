@@ -81,7 +81,7 @@ pub(crate) struct CustomerResponse {
     /// Another customer record holds the same email address or phone number: maybe the same person. See
     /// `GET /customers/{id}/duplicates`.
     possible_duplicate: bool,
-    /// `email`, `phone`: typed by the owner of an account, now or before the account was detached, or changed by an AI agent in such a record, and nobody checked that it is theirs. Somebody
+    /// `email`, `phone`: typed by the owner of an account, now or before the account was detached, or changed by an AI agent or another system in such a record, and nobody checked that it is theirs. Somebody
     /// who proves that it belongs to them may not be shown this record because of it. Confirm it with `checked`.
     unchecked: Vec<String>,
     created_at: Timestamp,
@@ -333,9 +333,9 @@ pub(crate) struct UpdateCustomerRequest {
     pub locale: Option<String>,
     /// `active` or `blocked`.
     pub status: Option<String>,
-    /// `email`, `phone`: you made sure that it belongs to this person, so it leaves `unchecked`. An email or phone you change here counts as checked
-    /// anyway. From then on, whoever proves that this email or phone is theirs may be shown the whole record, and may have it erased. Needs `If-Match`
-    /// with the version you read. When another customer holds it: `409`. Not for AI agents.
+    /// `email`, `phone`: you made sure that it belongs to this person, so it leaves `unchecked`. An email or phone that a person changes here counts as checked
+    /// anyway; one that an AI agent or another system changes in the record of somebody who typed their own does not. From then on, whoever proves that this email or phone is theirs may be shown the whole record, and may have it erased. Needs `If-Match`
+    /// with the version you read. When another customer holds it: `409`. Only for a person: not for AI agents, service accounts or apps.
     #[serde(default)]
     pub checked: Vec<String>,
 }

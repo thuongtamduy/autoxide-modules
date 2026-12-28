@@ -8,6 +8,7 @@ use crate::contacts::SelfTyped;
 use crate::loyalty::entity::{
     Bucket, Entry, Fact, Mark, Member, PointsOrder, Program, Tier, TierChange, Version,
 };
+use crate::text::Profile;
 
 /// Hồ sơ một khách mua hàng.
 // `scope = tenant`: handle `tenant.db()` tự thêm `tenant_id = <khách đang gọi>` vào MỌI truy vấn trên bảng này.
@@ -44,6 +45,10 @@ pub(crate) struct Customer {
     pub email_unchecked: bool,
     /// Như trên, cho số điện thoại.
     pub phone_unchecked: bool,
+    /// Email này do máy ghi (AI agent, hệ thống khác qua API key), chưa người nào ghi hay kiểm. Chỉ quan trọng khi gộp với hồ sơ có tài khoản: xem `merge.rs`.
+    pub email_by_machine: bool,
+    /// Như trên, cho số điện thoại.
+    pub phone_by_machine: bool,
     pub created_at: Timestamp,
     /// Phiên bản (`ETag`) của hồ sơ, phía nhân viên: đổi cả khi chỉ phần nội bộ đổi (nhóm, nhãn, trạng thái, dấu nghi trùng).
     pub updated_at: Timestamp,
@@ -56,6 +61,15 @@ impl Customer {
     pub(crate) fn typed(&self) -> SelfTyped {
         let own = self.user_id.is_some();
         SelfTyped { email: own || self.email_unchecked, phone: own || self.phone_unchecked }
+    }
+
+    /// Email, số nào do máy ghi khi hồ sơ này thành `after`: giá trị mới thì theo bên ghi (`machine`), giá trị cũ thì như cũ.
+    pub(crate) fn machine_typed(&self, after: &Profile, machine: bool) -> SelfTyped {
+        let of = |same: bool, was: bool| if same { was } else { machine };
+        SelfTyped {
+            email: after.email.is_some() && of(self.email == after.email, self.email_by_machine),
+            phone: after.phone.is_some() && of(self.phone == after.phone, self.phone_by_machine),
+        }
     }
 }
 

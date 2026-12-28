@@ -16,11 +16,11 @@ use modules_common::caller;
 use modules_common::csv::{Problem, Table};
 use uuid::Uuid;
 
-use super::book::Note;
+use super::book::{IMPORTED, Note, carried};
 use super::entity::{Entry, Member, kind};
 use super::joining::{Newcomer, adult_on};
 use super::law;
-use super::members::{checked_key, no_program, not_a_member};
+use super::members::{checked_key, entry_of_key, no_program, not_a_member};
 use super::program::rules_on;
 use crate::contacts::{EMAIL, PHONE};
 use crate::entity::{Contact, Customer, Merged, source};
@@ -189,7 +189,7 @@ impl CustomerService {
             }
         }
         let wanted: Vec<Wanted> = wanted.into_values().collect();
-        let import_key = format!("import:{key}");
+        let import_key = format!("{IMPORTED}{key}");
         // Khách chưa tham gia, trừ người đã nhận điểm của chính file này (rồi rời).
         let mut joining: Vec<Wanted> = Vec::new();
         for some in wanted.chunks(LOOKED) {
@@ -200,20 +200,10 @@ impl CustomerService {
             let find = read.find::<Entry>().filter(Entry::CUSTOMER_ID.is_in(ids()));
             let find = find.filter(Entry::REQUEST_KEY.eq(Some(import_key.clone())));
             let known = find.select((Entry::CUSTOMER_ID, Entry::POINTS)).all().await?;
-            // Hồ sơ khác gộp vào thì một người có thể có hai dòng sổ của cùng file.
-            let mut got: HashMap<Uuid, Vec<i64>> = HashMap::new();
-            for (id, points) in known {
-                got.entry(id).or_default().push(points);
-            }
-            // Người có hồ sơ gộp vào: dòng sổ có thể của hồ sơ kia. Lúc ghi mới xét (`received`), và chỉ dòng của họ bị nêu ra.
-            let merged = read.find::<Merged>().filter(Merged::CUSTOMER_ID.is_in(ids()));
-            let merged = merged.select((Merged::CUSTOMER_ID,)).all().await?;
-            let merged: BTreeSet<Uuid> = merged.into_iter().map(|(id,)| id).collect();
+            let known: HashMap<Uuid, i64> = known.into_iter().collect();
             for one in some {
-                match got.get(&one.id).map(Vec::as_slice) {
-                    Some(got @ [points, ..])
-                        if !got.contains(&one.points) && !merged.contains(&one.id) =>
-                    {
+                match known.get(&one.id) {
+                    Some(points) if *points != one.points => {
                         let problem = FieldError::new(
                             format!("lines.{}.points", one.line),
                             "changed",
@@ -399,27 +389,30 @@ impl BalancesOutcome {
     }
 }
 
-/// Khách `id` đã nhận dòng này của file chưa. Hồ sơ của một dòng khác gộp vào họ (giữa hai lô, hay trước khi gửi lại file) thì dòng sổ của nó theo sang, mang cùng khoá: coi đó là
-/// của họ thì họ mất điểm mà câu trả lời vẫn nói "đã có". Mỗi hồ sơ gộp vào SAU khi dòng được ghi mang theo tối đa một dòng, nên nhiều dòng hơn số hồ sơ đó thì chắc có dòng của
-/// chính họ. Không chắc thì nói ra, để người nhập xem lại sổ.
+/// Khách `id` đã nhận dòng này của file chưa. Hồ sơ của một dòng khác gộp vào họ (giữa hai lô, hay trước khi gửi lại file) thì dòng sổ của nó theo sang, mang tên hồ sơ cũ
+/// ([`carried`]): coi đó là của họ thì họ mất điểm mà câu trả lời vẫn nói "đã có", bỏ qua thì có khi cộng hai lần cho một người có hai dòng. Khi đó nói ra, để người nhập xem lại sổ.
 pub(crate) async fn received(
     transaction: &TenantTx,
     id: Uuid,
     points: i64,
     key: &str,
 ) -> Result<bool, Error> {
-    let find = transaction.find::<Entry>().filter(Entry::CUSTOMER_ID.eq(id));
-    let known = find.filter(Entry::REQUEST_KEY.eq(Some(key.to_owned()))).all().await?;
-    let Some(first) = known.iter().map(|entry| entry.created_at).min() else { return Ok(false) };
-    let merged = transaction.find::<Merged>().filter(Merged::CUSTOMER_ID.eq(id));
-    let merged = merged.filter(Merged::MERGED_AT.gte(first)).count().await?;
-    let own = usize::try_from(merged).is_ok_and(|merged| known.len() > merged);
-    if own && known.iter().any(|entry| entry.points == points) {
+    if let Some(own) = entry_of_key(transaction, id, key).await?
+        && own.points == points
+    {
         return Ok(true);
+    }
+    let merged = transaction.find::<Merged>().filter(Merged::CUSTOMER_ID.eq(id));
+    let merged = merged.select((Merged::ID,)).all().await?;
+    let keys = merged.into_iter().map(|(from,)| Some(carried(from, key)));
+    let keys = keys.chain([Some(key.to_owned())]);
+    let find = transaction.find::<Entry>().filter(Entry::CUSTOMER_ID.eq(id));
+    if !find.filter(Entry::REQUEST_KEY.is_in(keys)).exists().await? {
+        return Ok(false);
     }
     Err(Error::conflict(
         "customers.balance_unclear",
-        "The record of another line of this file was merged into this customer, or a file of the \
+        "The record of another line of this file was merged into this customer after it got its points, or a file of the \
          same name gave them other points. Look at their points, then add what is missing by hand.",
     ))
 }

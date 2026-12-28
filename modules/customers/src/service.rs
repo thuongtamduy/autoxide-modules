@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use autoxide_address::api::AdministrativeUnits;
-use autoxide_kernel::access::{ActorKind, Principal, ScopedPermission};
+use autoxide_kernel::access::{Principal, ScopedPermission};
 use autoxide_kernel::db::{AcceptedBy, Cond, Handle, Queries as _, Tenant, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::{Actor, Event, Outbox};
@@ -110,7 +110,7 @@ impl CustomerService {
             None => principal.default_unit(&transaction, &CUSTOMERS_WRITE).await?.as_uuid(),
         };
         principal.require_write_at(&transaction, &CUSTOMERS_WRITE, scope::target(org)).await?;
-        let customer = new_customer(tenant, org, profile, source::STAFF);
+        let customer = new_customer(tenant, org, profile, source::STAFF, by_person(principal));
         let (email, phone) = (customer.email.as_ref(), customer.phone.as_ref());
         let typed = SelfTyped::NO;
         let taken = contacts::hold(&transaction, tenant, customer.id, email, phone, typed).await?;
@@ -289,7 +289,7 @@ impl CustomerService {
                 problems.push(FieldError::new(
                     "checked",
                     "person",
-                    "must come from a person: an AI agent cannot make sure \
+                    "must come from a person: an AI agent or another system cannot make sure \
                      whose email or phone it is",
                 ));
             } else if !checked.is_empty() && expected.is_none() {
@@ -322,8 +322,14 @@ impl CustomerService {
             // Nhân viên xác nhận thứ người mua từng tự gõ: như họ tự tay ghi lại đúng giá trị đó, nên người khác đang giữ nó thì cũng 409.
             let one = std::slice::from_ref(&before);
             let typed = contacts::unchecked(&transaction, one).await?.remove(&id);
+            let mut machine = before.machine_typed(&profile, !person);
             for (kind, typed) in typed.iter().flat_map(|typed| typed.kinds()) {
-                if typed
+                let confirmed = checked.iter().any(|one| one == kind);
+                let doubt =
+                    if kind == contacts::EMAIL { &mut machine.email } else { &mut machine.phone };
+                let doubted = typed || *doubt;
+                *doubt &= !confirmed;
+                if doubted
                     && checked.iter().any(|one| one == kind)
                     && !fields.iter().any(|one| one == kind)
                 {
@@ -348,7 +354,8 @@ impl CustomerService {
                 phone: if kept(contacts::PHONE) { typed.phone } else { own },
             };
             let (after, taken) =
-                save_profile(&transaction, tenant, &before, &profile, status, typed).await?;
+                save_profile(&transaction, tenant, &before, &profile, status, typed, machine)
+                    .await?;
             // Chỉ chặn điều lệnh này làm: email vốn đã trùng từ trước thì không cản việc sửa tên.
             let new: Vec<&'static str> =
                 taken.into_iter().filter(|kind| fields.iter().any(|field| field == kind)).collect();
@@ -447,6 +454,7 @@ pub(crate) fn new_customer(
     org: Uuid,
     profile: &Profile,
     source: &str,
+    person: bool,
 ) -> Customer {
     let now = Timestamp::now();
     Customer {
@@ -468,6 +476,8 @@ pub(crate) fn new_customer(
         duplicate_since: None,
         email_unchecked: false,
         phone_unchecked: false,
+        email_by_machine: !person && profile.email.is_some(),
+        phone_by_machine: !person && profile.phone.is_some(),
         created_at: now,
         updated_at: now,
         profile_updated_at: now,
@@ -483,6 +493,7 @@ pub(crate) async fn save_profile(
     profile: &Profile,
     status: String,
     typed: SelfTyped,
+    machine: SelfTyped,
 ) -> Result<(Customer, Vec<&'static str>), Error> {
     let (email, phone) = (profile.email.as_ref(), profile.phone.as_ref());
     let taken = contacts::hold(transaction, tenant, before.id, email, phone, typed).await?;
@@ -507,6 +518,8 @@ pub(crate) async fn save_profile(
         .set(Customer::DUPLICATE_SINCE, duplicate)
         .set(Customer::EMAIL_UNCHECKED, alone && typed.email)
         .set(Customer::PHONE_UNCHECKED, alone && typed.phone)
+        .set(Customer::EMAIL_BY_MACHINE, machine.email)
+        .set(Customer::PHONE_BY_MACHINE, machine.phone)
         .set(Customer::UPDATED_AT, now)
         .set(Customer::PROFILE_UPDATED_AT, seen)
         .filter(Customer::ID.eq(before.id))
@@ -539,9 +552,9 @@ pub(crate) async fn delete_rows(transaction: &TenantTx, ids: &[Uuid]) -> Result<
     Ok(())
 }
 
-/// Lời khai này của một người, không phải của AI agent: agent chỉ chép lại lời người khác, nên về tuổi thì xét như lời tự khai.
+/// Lời khai này của một người, không phải của AI agent hay hệ thống khác: máy chỉ chép lại lời người khác, nên về tuổi thì xét như lời tự khai, và nó không xác nhận được email là của ai.
 pub(crate) fn by_person(principal: &Principal) -> bool {
-    caller::kind(principal) != ActorKind::Agent
+    caller::is_person(principal)
 }
 
 /// Kèm nhãn và dấu "chưa kiểm" cho các khách, mỗi thứ một câu cho cả trang.

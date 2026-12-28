@@ -68,7 +68,7 @@ struct UpdateCustomerInput {
     /// `active` or `blocked` (the shop does not sell to them any more).
     status: Option<String>,
     /// `email`, `phone`: a person made sure that it belongs to this customer, so it leaves `unchecked`.
-    /// Refused when an AI agent sends it; needs the version you read.
+    /// Refused unless a person sends it: an AI agent cannot. Needs the version you read.
     #[serde(default)]
     checked: Vec<String>,
 }

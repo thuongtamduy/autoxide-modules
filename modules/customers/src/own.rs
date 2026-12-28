@@ -79,9 +79,17 @@ impl CustomerService {
                     }
                     let status = before.status.clone();
                     let typed = SelfTyped::YES;
-                    let (after, _) =
-                        save_profile(&transaction, tenant, &before, &profile, status, typed)
-                            .await?;
+                    let machine = before.machine_typed(&profile, false);
+                    let (after, _) = save_profile(
+                        &transaction,
+                        tenant,
+                        &before,
+                        &profile,
+                        status,
+                        typed,
+                        machine,
+                    )
+                    .await?;
                     if before.birth_date != after.birth_date {
                         follow_birth_date(&transaction, after.id, after.birth_date, false).await?;
                     }
@@ -124,7 +132,7 @@ impl CustomerService {
         let org = site.unwrap_or_else(|| autoxide_kernel::tenancy::root_of(tenant.id()));
         // Website của nút đang khoá không nhận khách mới. Sửa hồ sơ đã có thì luôn được: đó là quyền của người có dữ liệu.
         OrgTree::ensure_writable(transaction, tenant.id(), org).await?;
-        let mut customer = new_customer(tenant, org.as_uuid(), profile, source::SELF);
+        let mut customer = new_customer(tenant, org.as_uuid(), profile, source::SELF, true);
         customer.user_id = Some(account);
         // Dòng khách trước, để khoá duy nhất theo tài khoản chặn lần lưu thứ hai trước khi nó chạm email.
         transaction.insert(customer.clone()).exec().await?;

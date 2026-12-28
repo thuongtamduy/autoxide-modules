@@ -162,19 +162,40 @@ where
     D: Handle,
     Tenant: AcceptedBy<D::Access>,
 {
+    let mut found = doubted(db, customers).await?;
+    for one in customers {
+        if let Some(typed) = found.get_mut(&one.id) {
+            typed.email &= one.email.is_some();
+            typed.phone &= one.phone.is_some();
+        }
+    }
+    Ok(found)
+}
+
+/// Như [`unchecked`], kể cả trường đang trống: chưa người nào kiểm thì giá trị một cái máy ghi vào đó sau này cũng chưa được kiểm.
+pub(crate) async fn doubted<D>(
+    db: &D,
+    customers: &[Customer],
+) -> Result<HashMap<Uuid, SelfTyped>, Error>
+where
+    D: Handle,
+    Tenant: AcceptedBy<D::Access>,
+{
     // Còn tài khoản thì dấu nằm ở bảng này; đã gỡ thì nằm ở chính hồ sơ, vì email của nó có thể do hồ sơ khác giữ.
     let owned = customers.iter().filter(|one| one.user_id.is_some()).map(|one| one.id);
     let held = db.find::<Contact>().filter(Contact::CUSTOMER_ID.is_in(owned));
     let held = held.filter(Contact::SELF_TYPED.eq(false)).all().await?;
     let held: BTreeSet<(Uuid, String)> =
-        held.into_iter().map(|row| (row.customer_id, row.kind)).collect();
+        held.into_iter().map(|row| (row.customer_id, row.value)).collect();
     let of = |one: &Customer| {
-        let checked = |kind: &str| held.contains(&(one.id, kind.to_owned()));
-        let (email, phone) = match one.user_id {
-            Some(_) => (!checked(EMAIL), !checked(PHONE)),
-            None => (one.email_unchecked, one.phone_unchecked),
+        // So đúng giá trị (email và số không bao giờ giống nhau): hồ sơ vừa đổi email giữa hai câu đọc thì dòng giữ là của email khác.
+        let checked = |value: &Option<String>| {
+            value.as_ref().is_some_and(|value| held.contains(&(one.id, value.clone())))
         };
-        SelfTyped { email: email && one.email.is_some(), phone: phone && one.phone.is_some() }
+        match one.user_id {
+            Some(_) => SelfTyped { email: !checked(&one.email), phone: !checked(&one.phone) },
+            None => SelfTyped { email: one.email_unchecked, phone: one.phone_unchecked },
+        }
     };
     Ok(customers.iter().map(|one| (one.id, of(one))).collect())
 }

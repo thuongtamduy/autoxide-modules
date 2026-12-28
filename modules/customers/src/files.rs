@@ -22,7 +22,7 @@ use crate::entity::{Contact, Customer, CustomerLabel, Group, Label, source};
 use crate::events::CustomersImported;
 use crate::permissions::{CUSTOMERS_EXPORT, CUSTOMERS_WRITE};
 use crate::scope;
-use crate::service::{CustomerService, checked_status, new_customer};
+use crate::service::{CustomerService, by_person, checked_status, new_customer};
 use crate::text::{self, Profile, ProfileInput, finish};
 
 const ROWS_MAX: i64 = 20_000;
@@ -269,7 +269,7 @@ impl CustomerService {
             .filter(|person| !known(person))
             .map(|person| Customer {
                 source_note: Some(source_note.to_owned()),
-                ..new_customer(tenant, org, person, source::IMPORT)
+                ..new_customer(tenant, org, person, source::IMPORT, by_person(principal))
             })
             .collect();
         let outcome = ImportOutcome { added: new.len(), existing: people.len() - new.len() };

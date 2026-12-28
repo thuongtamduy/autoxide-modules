@@ -4,6 +4,8 @@
 //! email ở hồ sơ người mua tự tạo là tự gõ, ai cũng gõ được email của người khác rồi chờ nhân viên gộp. Vì vậy gộp một hồ sơ có tài khoản với một
 //! hồ sơ không có thì người gộp phải nói rõ đã kiểm (`account_verified`).
 
+use std::collections::HashMap;
+
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
@@ -15,7 +17,7 @@ use uuid::Uuid;
 
 use crate::addresses::ADDRESSES_MAX;
 use crate::contacts::{self, SelfTyped};
-use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, status};
+use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, source, status};
 use crate::events::CustomerMerged;
 use crate::groups::{self, hold_group};
 use crate::labels::{LABELS_MAX, hold_labels, too_many_labels};
@@ -118,6 +120,8 @@ async fn join(
     target: &Customer,
     input: &MergeInput,
 ) -> Result<Customer, Error> {
+    let doubted = contacts::doubted(transaction, &[source.clone(), target.clone()]).await?;
+    let typed = contacts::unchecked(transaction, &[source.clone(), target.clone()]).await?;
     match (source.user_id, target.user_id) {
         (Some(_), Some(_)) => {
             return Err(Error::conflict(
@@ -128,7 +132,7 @@ async fn join(
             ));
         }
         _ if input.account_verified => {}
-        (None, None) if ![source, target].iter().any(|one| one.typed().any()) => {}
+        (None, None) if !typed.values().any(|typed| typed.any()) => {}
         _ => {
             return Err(Error::conflict(
                 "customers.account_not_verified",
@@ -190,14 +194,17 @@ async fn join(
         merged_at: Timestamp::now(),
     };
     transaction.insert(trace).exec().await?;
-    let typed = still_typed(transaction, [source, target], &profile).await?;
+    let (typed, machine) = vouched([source, target], &doubted, &profile);
     // Xoá nguồn trước: tài khoản, email và số của nó phải được nhả thì đích mới nhận được.
     delete_rows(transaction, &[source.id]).await?;
+    // Đích cũng nhả rồi giữ lại: giữ sẵn thì dấu "đã kiểm" không bao giờ quay lại thành "chưa kiểm".
+    contacts::release(transaction, target.id).await?;
     // Cửa hàng đã chặn một trong hai thì người này vẫn bị chặn: gộp không gỡ lệnh chặn nào.
     let blocked = [source, target].iter().any(|one| one.status == status::BLOCKED);
     let status = if blocked { status::BLOCKED } else { status::ACTIVE };
     let (saved, _) =
-        save_profile(transaction, tenant, target, &profile, status.to_owned(), typed).await?;
+        save_profile(transaction, tenant, target, &profile, status.to_owned(), typed, machine)
+            .await?;
     let user_id = target.user_id.or(source.user_id);
     let alone = user_id.is_none();
     let (email_unchecked, phone_unchecked) = (alone && typed.email, alone && typed.phone);
@@ -224,21 +231,36 @@ async fn join(
     })
 }
 
-/// Email, số nào của hồ sơ sau khi gộp vẫn chỉ là lời tự khai: không bên nào có đúng giá trị đó mà nhân viên đã ghi hay kiểm. Người gộp chỉ nói hai hồ sơ là MỘT NGƯỜI, không nói email
-/// người đó từng gõ là của họ; coi như đã kiểm thì người có email thật đọc và xoá được cả hồ sơ này.
-async fn still_typed(
-    transaction: &TenantTx,
-    both: [&Customer; 2],
+/// Email, số nào của hồ sơ sau khi gộp (chưa ai kiểm, chỉ do máy ghi). Đã kiểm khi một trong hai bên có đúng giá trị đó mà NGƯỜI đã ghi hay kiểm. Người gộp chỉ nói hai hồ sơ là một
+/// người, không nói email người đó từng gõ là của họ; coi như đã kiểm thì người có email thật đọc và xoá được cả hồ sơ này. AI agent chép email của một tài khoản vào hồ sơ mới rồi hai
+/// hồ sơ được gộp cũng vậy: chưa người nào nhìn email đó.
+fn vouched(
+    [source, target]: [&Customer; 2],
+    doubted: &HashMap<Uuid, SelfTyped>,
     profile: &Profile,
-) -> Result<SelfTyped, Error> {
-    let known = contacts::unchecked(transaction, &both.map(Clone::clone)).await?;
-    let typed = |one: &Customer| known.get(&one.id).copied().unwrap_or(SelfTyped::YES);
-    let email = both.iter().any(|one| one.email == profile.email && !typed(one).email);
-    let phone = both.iter().any(|one| one.phone == profile.phone && !typed(one).phone);
-    Ok(SelfTyped {
-        email: !email && profile.email.is_some(),
-        phone: !phone && profile.phone.is_some(),
-    })
+) -> (SelfTyped, SelfTyped) {
+    let both = [source, target];
+    // Một bên là, hay từng là, của một tài khoản.
+    let account = both.iter().any(|one| one.typed().any() || one.source == source::SELF);
+    let typed = |one: &Customer| doubted.get(&one.id).copied().unwrap_or(SelfTyped::YES);
+    // (giá trị của hồ sơ, chưa ai kiểm, do máy ghi), theo từng bên.
+    let judge = |value: &Option<String>, sides: [(&Option<String>, bool, bool); 2]| {
+        if value.is_none() {
+            return (sides.iter().any(|(_, typed, _)| *typed), false);
+        }
+        let known = sides.iter().filter(|(own, typed, _)| *own == value && !typed);
+        let (mut person, mut machine) = (false, false);
+        for (_, _, by_machine) in known {
+            person |= !by_machine;
+            machine |= by_machine;
+        }
+        let checked = person || (machine && !account);
+        (!checked, checked && !person)
+    };
+    let email = both.map(|one| (&one.email, typed(one).email, one.email_by_machine));
+    let phone = both.map(|one| (&one.phone, typed(one).phone, one.phone_by_machine));
+    let (email, phone) = (judge(&profile.email, email), judge(&profile.phone, phone));
+    (SelfTyped { email: email.0, phone: phone.0 }, SelfTyped { email: email.1, phone: phone.1 })
 }
 
 /// Hai hồ sơ khác nhóm thì gộp là đổi nhóm, tức đổi giá, của một trong hai, dù gộp chiều nào: đòi đúng quyền như lúc đưa khách vào, ra khỏi nhóm.

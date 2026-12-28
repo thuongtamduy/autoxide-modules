@@ -54,9 +54,6 @@ pub(super) fn taken_away(before: &Rules, after: &Rules) -> Vec<String> {
         let tier = &after.tiers[at];
         worse(tier.threshold > old.threshold, &format!("tiers.{at}.threshold"));
         less(old, tier, at, &mut worse);
-        // Chữ thì không so được, trừ khi bỏ trống hẳn.
-        let silent = old.benefits.is_some() && tier.benefits.is_none();
-        worse(silent, &format!("tiers.{at}.benefits"));
     }
     // Người ở một mức chi tiêu có thể rơi vào hạng KHÁC hạng cũ (chen thêm hạng ở giữa): so theo từng mức mà hạng đổi, ở bộ này hay bộ kia.
     for amount in before.tiers.iter().chain(&after.tiers).map(|tier| tier.threshold) {
@@ -76,6 +73,9 @@ fn less(old: &Tier, tier: &Tier, at: usize, worse: &mut impl FnMut(bool, &str)) 
     // Bảng giá khác thì không biết có đắt hơn không; bỏ hẳn thì chắc chắn là mất.
     let lost = old.price_list_id.is_some() && tier.price_list_id.is_none();
     worse(lost, &format!("tiers.{at}.price_list_id"));
+    // Chữ thì không so được, trừ khi bỏ trống hẳn.
+    let silent = old.benefits.is_some() && tier.benefits.is_none();
+    worse(silent, &format!("tiers.{at}.benefits"));
 }
 
 /// Hạng cao nhất mà mức `amount` đạt được, và chỗ của nó.

@@ -173,7 +173,8 @@ impl People {
             _ => return Ok(()),
         }
         let status = customer.status.clone();
-        save_profile(transaction, tenant, customer, &profile, status, customer.typed()).await?;
+        let (typed, machine) = (customer.typed(), customer.machine_typed(&profile, false));
+        save_profile(transaction, tenant, customer, &profile, status, typed, machine).await?;
         self.tell_changed(transaction, tenant, customer, field(subject)).await
     }
 

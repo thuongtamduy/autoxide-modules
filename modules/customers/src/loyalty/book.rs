@@ -464,6 +464,14 @@ pub(crate) async fn events_of(transaction: &TenantTx, customer: Uuid) -> Result<
     Ok(events)
 }
 
+/// Đầu khoá của dòng sổ do một file nhập ghi.
+pub(crate) const IMPORTED: &str = "import:";
+
+/// Khoá của dòng sổ mà file `key` từng ghi cho hồ sơ `from`, sau khi hồ sơ đó gộp vào người khác. Gộp tiếp thì giữ nguyên.
+pub(crate) fn carried(from: Uuid, key: &str) -> String {
+    format!("from:{}:{key}", from.simple())
+}
+
 /// Chuyển mọi dòng sổ, việc và đơn của `source` sang `target`, hai dòng khách đã khoá; lần tham gia `eras.0` nay là lần `eras.1`. Sau đó mở sổ của `target` và gọi [`Book::joined`].
 pub(crate) async fn join(
     transaction: &TenantTx,
@@ -483,7 +491,17 @@ pub(crate) async fn join(
     update.filter(PointsOrder::ERA.eq(eras.0)).exec().await?;
     let update = transaction.update::<PointsOrder>().set(PointsOrder::CUSTOMER_ID, target);
     update.filter(PointsOrder::CUSTOMER_ID.eq(source)).exec().await?;
-    // Khoá của lệnh điều chỉnh, của file nhập đi theo, để gửi lại vẫn không cộng hai lần. Khoá mà hai bên cùng có (hai dòng của một file) thì của đích ở lại.
+    // Dòng của một file nhập mang theo tên hồ sơ cũ: nó không nói hồ sơ này đã nhận dòng CỦA MÌNH trong file đó hay chưa (`balances.rs`).
+    let find = transaction.find::<Entry>().filter(Entry::CUSTOMER_ID.eq(source));
+    let find = find
+        .filter(Entry::KIND.eq(kind::IMPORT.to_owned()))
+        .filter(Entry::REQUEST_KEY.is_not_null());
+    for (id, key) in find.select((Entry::ID, Entry::REQUEST_KEY)).all().await? {
+        let Some(key) = key.filter(|key| key.starts_with(IMPORTED)) else { continue };
+        let update = transaction.update::<Entry>().filter(Entry::ID.eq(id));
+        update.set(Entry::REQUEST_KEY, Some(carried(source, &key))).exec().await?;
+    }
+    // Khoá của lệnh điều chỉnh đi theo, để gửi lại vẫn không cộng hai lần. Khoá mà hai bên cùng có thì của đích ở lại.
     let keys = async |of: Uuid| {
         let find = transaction.find::<Entry>().filter(Entry::CUSTOMER_ID.eq(of));
         let find = find.filter(Entry::REQUEST_KEY.is_not_null());
