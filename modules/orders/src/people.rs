@@ -250,6 +250,24 @@ impl EventHandler for People {
     }
 }
 
+/// `customers` xoá hẳn một hồ sơ. Đơn nhân viên nhập trước khi hồ sơ nối với tài khoản chỉ mang ID hồ sơ, không mang ID tài khoản: người đó xoá tài khoản thì chỉ tin này nói tới đơn ấy.
+pub(crate) const CUSTOMER_DELETED: &str = "customers.customer_deleted";
+
+pub(crate) struct Deleted;
+
+#[autoxide_kernel::async_trait]
+impl EventHandler for Deleted {
+    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
+        let gone = event.payload["customer_id"].as_str().and_then(|raw| Uuid::parse_str(raw).ok());
+        let gone = gone.ok_or_else(|| Error::internal("a deleted customer has no id"))?;
+        // Cửa hàng xoá hồ sơ thì đơn còn nguyên; chỉ người đó đòi xoá dữ liệu (hay xoá tài khoản) thì đơn mới ẩn danh.
+        if event.payload["erased"].as_bool() != Some(true) {
+            return Ok(());
+        }
+        erase(&event.tenant, || Order::CUSTOMER_ID.eq(Some(gone))).await
+    }
+}
+
 /// `customers` gộp hai hồ sơ: đơn của hồ sơ đã mất nay thuộc hồ sơ ở lại, để lọc, xuất, xoá theo khách không sót đơn nào.
 pub(crate) const CUSTOMER_MERGED: &str = "customers.customer_merged";
 

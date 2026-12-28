@@ -130,6 +130,8 @@ impl Module for OrdersModule {
         let merged =
             Subscription::new(people::CUSTOMER_MERGED, Arc::new(people::Merged(service.clone())));
         context.subscribe(merged.allowed_while_read_only())?;
+        let deleted = Subscription::new(people::CUSTOMER_DELETED, Arc::new(people::Deleted));
+        context.subscribe(deleted.allowed_while_read_only())?;
         context.routes(http::routes(&service)?)?;
         context.tools(tools::all(&service))?;
         context.provide::<dyn api::Orders>(Arc::new(provided::Provided(service, teller)))

@@ -87,7 +87,7 @@ const ALL: [&str; 12] = [
     "orders.manage",
 ];
 /// Quyền ở module khác để dựng hàng, kho, khách.
-const SHOP: [&str; 12] = [
+const SHOP: [&str; 13] = [
     "catalog.manage",
     "catalog.read",
     "catalog.write",
@@ -98,6 +98,7 @@ const SHOP: [&str; 12] = [
     "inventory.manage",
     "customers.read",
     "customers.write",
+    "customers.delete",
     "customers.groups.manage",
     "kernel.settings.manage",
 ];

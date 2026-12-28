@@ -194,6 +194,44 @@ async fn dia_chi_tren_don_cua_nguoi_khac() {
     .unwrap();
 }
 
+/// Đơn nhân viên nhập cho một hồ sơ chưa nối với tài khoản chỉ mang ID hồ sơ. Người đó đòi xoá dữ liệu (hay xoá tài khoản nối sau này) thì `customers` nói hồ sơ nào đã mất, và liên hệ trên đơn đã đóng mất theo; cửa hàng tự xoá hồ sơ thì đơn còn nguyên.
+#[tokio::test]
+async fn ho_so_mat_thi_don_nhap_ho_an_danh() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 108_000, 20).await;
+        let mut sold = Vec::new();
+        for name in ["ada", "minh"] {
+            let customer = json!({"name": "Ada Example", "email": format!("{name}@example.com"), "org_id": root(&store).as_uuid()});
+            let customer = id(&ok(&store, "boss", "POST", "/customers", Some(customer)).await);
+            let own = json!({"key": name, "org_id": root(&store).as_uuid(), "customer_id": customer, "phone": "0912345678", "note": NOTE,
+                "lines": [{"variant_id": pan, "quantity": 1}], "shipping_method": store.pickup, "payment_method": "cod"});
+            let order = ok(&store, "boss", "POST", "/orders", Some(own)).await;
+            store.step(&order, "cancel").await;
+            assert_eq!(row(&store, &order).await.user_id, None);
+            sold.push((customer, order));
+        }
+        let [(erased, order), (dropped, kept)] = sold.try_into().unwrap();
+        // Email trên hồ sơ đã đổi: đơn cũ không còn nối với người đó bằng email nữa.
+        let renamed = json!({"email": "ada.moi@example.com"});
+        ok(&store, "boss", "PATCH", &format!("/customers/{erased}"), Some(renamed)).await;
+        ok(&store, "boss", "DELETE", &format!("/customers/{dropped}"), None).await;
+        erase(&store, &Subject::Email("ada.moi@example.com".to_owned())).await;
+        let before = store.seen(&order).await["amounts"].clone();
+        drain(&store).await;
+        let after = row(&store, &order).await;
+        assert_eq!((after.buyer_email, after.buyer_phone, after.note), (None, None, None));
+        assert_eq!(after.buyer_name, "Ada Example", "tên ở lại theo hạn giữ chứng từ");
+        assert_eq!(store.seen(&order).await["amounts"], before);
+        let after = row(&store, &kept).await;
+        assert_eq!(after.buyer_email.as_deref(), Some("minh@example.com"), "cửa hàng dọn hồ sơ");
+        assert_eq!((after.buyer_phone.is_some(), after.note.as_deref()), (true, Some(NOTE)));
+        audit(&store).await;
+    })
+    .await
+    .unwrap();
+}
+
 /// Chỗ đứng của một module mà module này khai là cần: có tên, không làm gì.
 struct Stub(&'static str);
 

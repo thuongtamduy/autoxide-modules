@@ -506,6 +506,18 @@ async fn nguoi_mua_xoa_tai_khoan_o_khach_cu_sau_khi_tach() {
         let own = id(&call(&app, "mua", "PATCH", "/customers/me", me).await);
         let card = json!({"name": "Lan Example", "org_id": north});
         let card = id(&call(&app, "boss", "POST", "/customers", card).await);
+        let sell = async |who: &str, key: &str| {
+            let order = json!({"key": key, "org_id": north, "customer_id": card, "name": "Lan Example", "phone": "0912345679",
+                "address": {"province_code": "01", "commune_code": "00004", "line": "1"}, "shipping_fee_minor": 0,
+                "lines": [{"variant_id": variant, "quantity": 1}], "payment_method": "cod"});
+            let order = id(&call(&app, who, "POST", "/orders", order).await);
+            for step in ["confirm", "ship", "deliver"] {
+                call(&app, who, "POST", &format!("/orders/{order}/{step}"), json!({})).await;
+            }
+            order
+        };
+        // Nhân viên nhập đơn này khi hồ sơ CHƯA nối với tài khoản nào: đơn chỉ mang ID hồ sơ.
+        let early = sell("boss", "0").await;
         let merge = json!({"source_id": own, "source_version": "*", "account_verified": true});
         call(&app, "boss", "POST", &format!("/customers/{card}/merge"), merge).await;
         let seen = call(&app, "boss", "GET", &format!("/customers/{card}"), Value::Null).await;
@@ -514,17 +526,7 @@ async fn nguoi_mua_xoa_tai_khoan_o_khach_cu_sau_khi_tach() {
         let split = app.split_tenant("acme", OrgId::from_uuid(north), "acme-north", "spare").await.unwrap();
         app.users().set("north", all(0xd91).in_tenant(split.id()));
         // Đơn này ký với công ty MỚI, sau khi tách.
-        let sell = async |key: &str| {
-            let order = json!({"key": key, "org_id": north, "customer_id": card, "name": "Lan Example", "phone": "0912345679",
-                "address": {"province_code": "01", "commune_code": "00004", "line": "1"}, "shipping_fee_minor": 0,
-                "lines": [{"variant_id": variant, "quantity": 1}], "payment_method": "cod"});
-            let order = id(&call(&app, "north", "POST", "/orders", order).await);
-            for step in ["confirm", "ship", "deliver"] {
-                call(&app, "north", "POST", &format!("/orders/{order}/{step}"), json!({})).await;
-            }
-            order
-        };
-        let order = sell("1").await;
+        let order = sell("north", "1").await;
         two_days_later(&app).await;
         let before = call(&app, "north", "GET", &format!("/orders/{order}"), Value::Null).await;
         let (known, _) = raw(&app, "north", "GET", &format!("/customers/{card}"), Value::Null).await;
@@ -542,6 +544,10 @@ async fn nguoi_mua_xoa_tai_khoan_o_khach_cu_sau_khi_tach() {
         assert_eq!((&left["email"], &left["phone"]), (&Value::Null, &Value::Null), "{left}");
         // Đơn vẫn còn, với tên trên chứng từ.
         assert_eq!(left["name"], before["buyer"]["name"]);
+        let early = call(&app, "north", "GET", &format!("/orders/{early}"), Value::Null).await;
+        let left = &early["buyer"];
+        assert_eq!(left["name"], "Lan Example");
+        assert_eq!((&left["email"], &left["phone"]), (&Value::Null, &Value::Null), "đơn nhập trước khi nối: {left}");
     })
     .await
     .unwrap();
