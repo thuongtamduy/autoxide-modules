@@ -1,5 +1,6 @@
 //! Lỗi dùng ở nhiều chỗ của module. Mã nào cũng có bản dịch ở `locales/vi.json` và một mục ở `ERRORS.md`.
 
+use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_kernel::error::{Error, FieldError};
 use uuid::Uuid;
 
@@ -66,10 +67,56 @@ pub(crate) fn held_for_orders(variant_id: Uuid) -> Error {
     .with_param("variant_id", variant_id)
 }
 
+/// Hàng ra mà không nói chiếc nào, trong khi những chiếc còn lại đều đã ghi số.
+pub(crate) fn serials_required(variant_id: Uuid, missing: i64) -> Error {
+    Error::conflict(
+        "inventory.serials_required",
+        "Name the serial numbers that leave: {missing} more of the variant `{variant_id}` leave than there are without a number.",
+    )
+    .with_param("variant_id", variant_id)
+    .with_param("missing", missing)
+}
+
 pub(crate) fn too_large() -> Error {
     Error::conflict(
         "inventory.quantity_too_large",
         "The stock would become larger than this system counts.",
+    )
+}
+
+pub(crate) fn supplier_not_found(id: Uuid) -> Error {
+    Error::not_found("inventory.supplier_not_found", "There is no supplier `{id}`.")
+        .with_param("id", id)
+}
+
+pub(crate) fn purchase_not_found(id: Uuid) -> Error {
+    Error::not_found("inventory.purchase_not_found", "There is no purchase `{id}`.")
+        .with_param("id", id)
+}
+
+pub(crate) fn serial_not_found(id: Uuid) -> Error {
+    Error::not_found("inventory.serial_not_found", "There is no serial number `{id}`.")
+        .with_param("id", id)
+}
+
+/// Việc sửa tồn hay giá vốn ở chỗ không có bước duyệt: AI agent, và mọi chương trình gọi qua MCP (tài khoản dịch vụ, app cũng vậy), thì không.
+pub(crate) fn by_a_person(principal: &Principal) -> Result<(), Error> {
+    if principal.via_mcp() || principal.actor_kind() == ActorKind::Agent {
+        return Err(needs_person());
+    }
+    Ok(())
+}
+
+/// Lệnh mà AI agent phải chờ người duyệt. Chỉ REST có bước duyệt (lõi bắt agent chờ, duyệt xong thì gửi lại cũng qua REST), nên lệnh tới qua MCP thì không ai duyệt
+/// được, dù chương trình đó cầm phiên của người, tài khoản dịch vụ hay app.
+pub(crate) fn approvable(principal: &Principal) -> Result<(), Error> {
+    if principal.via_mcp() { Err(needs_person()) } else { Ok(()) }
+}
+
+fn needs_person() -> Error {
+    Error::forbidden(
+        "inventory.needs_a_person",
+        "Nobody can approve this command here: an agent, and any program over MCP, may not correct stock, costs or serial numbers by itself. Send it to its REST endpoint, where a person approves what an agent asks for.",
     )
 }
 

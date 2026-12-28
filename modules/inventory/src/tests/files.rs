@@ -56,6 +56,12 @@ async fn import(
     (view["data"]["rows_written"].as_i64().unwrap(), errors.collect())
 }
 
+/// Điền ô `counted` của một dòng trong file `inventory.stock` (người xuất có quyền xem giá vốn, hàng chưa có giá: ba ô sau nó là `0,,`).
+fn fill(line: &str, counted: &str) -> String {
+    let start = line.strip_suffix(",0,,").unwrap_or_else(|| panic!("{line}"));
+    format!("{start}{counted},0,,")
+}
+
 async fn export(app: &TestApp, who: &str, exporter: &str) -> String {
     let (_, made) =
         call(app, who, "POST", "/kernel/exports", "*", Some(json!({"exporter": exporter}))).await;
@@ -136,7 +142,7 @@ async fn xuat_dien_so_dem_roi_nhap_lai() {
         assert_eq!((lines.len(), file.contains("KHO-B")), (3, false), "{file}");
         assert_eq!(
             lines[0],
-            "warehouse,sku,name,lot,manufactured_on,expires_on,expected,sequence,reserved,counted"
+            "warehouse,sku,name,location,lot,manufactured_on,expires_on,expected,sequence,reserved,counted,cost_known,cost,currency"
         );
         // Bán 2 cái sau lúc xuất; đếm lúc xuất thấy 9 và 6. Dòng không điền thì không đổi gì.
         let mut sold = receipt(&a, &pan, 2);
@@ -147,8 +153,8 @@ async fn xuat_dien_so_dem_roi_nhap_lai() {
             .enumerate()
             .map(|(at, line)| match at {
                 0 => format!("{line}\n"),
-                _ if line.contains("CHAO") => format!("{line}9\n"),
-                _ => format!("{line}6\n"),
+                _ if line.contains("CHAO") => format!("{}\n", fill(line, "9")),
+                _ => format!("{}\n", fill(line, "6")),
             })
             .collect();
         let kept: String = lines.iter().map(|line| format!("{line}\n")).collect();
@@ -240,6 +246,139 @@ async fn nham_lo_khi_dang_giu_het() {
         refused(&app, "ada", "POST", &post, Some(json!({})), (409, "inventory.held_for_orders")).await;
         ok(&app, "ada", "PUT", &format!("/counts/{own}/lines"), lines(3, 7)).await;
         ok(&app, "ada", "POST", &post, Some(json!({}))).await;
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Khi mới dùng: khai giá vốn, nhà cung cấp, số sê-ri bằng file. Chạy thử không ghi, lỗi đúng dòng đúng cột, nhập lại không ghi trùng.
+#[tokio::test]
+async fn gia_von_nha_cung_cap_so_se_ri() {
+    TestDatabase::run(async |test| {
+        let (app, tree) = world(test).await;
+        let a = warehouse(&app, "KHO-A", json!({"org_id": tree.a.as_uuid()})).await;
+        let (pan, milk) = (goods(&app, "CHAO").await, milk(&app, "SUA").await);
+        post(&app, receipt(&a, &pan, 3)).await;
+        post(&app, lot_receipt(&a, &milk, 2, "L1", "2099-01-01")).await;
+        let costs = "warehouse,sku,lot,unit_cost,currency,reference\n\
+            KHO-A,CHAO,,1500,VND,HD-1\nKHO-A,SUA,L1,700,VND,HD-1\n\
+            KHO-A,SUA,L2,700,VND,\nKHO-A,CHAO,,-1,VN,\nKHO-A,CHAO,,1,USD,\n";
+        let errors = ["4 - inventory.lot_not_found", "5 unit_cost range", "5 currency invalid", "6 lines.0.currency currency"];
+        for (dry_run, written) in [(true, 0), (false, 2), (false, 2)] {
+            let (wrote, mut found) = import(&app, "north", "inventory.costs", costs, dry_run).await;
+            let mut errors = errors.map(str::to_owned).to_vec();
+            found.sort();
+            errors.sort();
+            assert_eq!((wrote, found), (written, errors));
+        }
+        assert_eq!(stock(&app, &a, &pan).await["cost"]["amount_minor"], 4_500);
+        assert_eq!(stock(&app, &a, &milk).await["cost"]["amount_minor"], 1_400);
+
+        let suppliers = "code,name,tax_code,lead_days,active\nncc-1,Một,0101234567,3,\nNCC-1,Trùng,,,\nNCC-2,Hai,,,false\nx y,Ba,,999,\n";
+        let (wrote, mut errors) = import(&app, "north", "inventory.suppliers", suppliers, false).await;
+        errors.sort();
+        assert_eq!((wrote, errors), (2, ["3 - inventory.supplier_code_taken", "5 code characters", "5 lead_days range"] .map(str::to_owned).to_vec()));
+        let mine = listed(&app, "north", "/suppliers").await;
+        assert_eq!((mine.len(), &mine[0]["org_id"], &mine[1]["active"]), (2, &json!(tree.a.as_uuid()), &json!(false)));
+
+        let serials = "warehouse,sku,lot,serial\nKHO-A,CHAO,,s1\nKHO-A,CHAO,,S1\nKHO-A,CHAO,,s2\nKHO-A,SUA,L1,m1\nKHO-A,SUA,L1,m2\nKHO-A,SUA,L1,m3\n";
+        let (wrote, mut errors) = import(&app, "north", "inventory.serials", serials, false).await;
+        errors.sort();
+        assert_eq!((wrote, errors), (4, ["3 - inventory.serial_in_stock", "7 - inventory.more_serials_than_goods"].map(str::to_owned).to_vec()));
+        let file = export(&app, "north", "inventory.serials").await;
+        assert_eq!(file.lines().count(), 5, "{file}");
+        // Người không có quyền đổi giá vốn thì không nhập được giá; người không xem được giá thì file xuất bỏ trống.
+        let uri = format!("{IMPORTS}?importer=inventory.costs");
+        assert_eq!(call(&app, "kim", "POST", &uri, "*", None).await.0, StatusCode::FORBIDDEN);
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// File xuất có bộ lọc, đúng chi nhánh, và không lộ giá vốn cho người không được xem.
+#[tokio::test]
+async fn xuat_co_loc_va_giau_gia() {
+    const SECRET: &str = "7310459";
+    TestDatabase::run(async |test| {
+        let (app, tree) = world(test).await;
+        let a = warehouse(&app, "KHO-A", json!({"org_id": tree.a.as_uuid()})).await;
+        let b = warehouse(&app, "KHO-B", json!({"org_id": tree.b.as_uuid()})).await;
+        let pan = goods(&app, "CHAO").await;
+        let cost: i64 = SECRET.parse().unwrap();
+        for house in [&a, &b] {
+            post(&app, priced(house, &pan, 1, cost)).await;
+        }
+        post(&app, adjustment(&b, &pan, 1)).await;
+        let order = |house: &str| json!({"warehouse_id": house, "reference": "PO-7", "lines": [{"variant_id": pan, "quantity": 1, "unit_cost_minor": cost}]});
+        for house in [&a, &b] {
+            ok(&app, "ada", "POST", "/purchases", Some(order(house))).await;
+        }
+        let sending = json!({"from_warehouse_id": b, "to_warehouse_id": a, "lines": [{"variant_id": pan, "quantity": 1}]});
+        ok(&app, "ada", "POST", "/transfers", Some(sending)).await;
+        let filtered = async |who: &str, exporter: &str, filters: Value| {
+            let body = json!({"exporter": exporter, "filters": filters});
+            let (status, made) = call(&app, who, "POST", "/kernel/exports", "*", Some(body)).await;
+            assert!(status.is_success(), "{made}");
+            let own = format!("/kernel/exports/{}", id(&made["data"]));
+            drain(&app).await;
+            let (_, done) = call(&app, who, "GET", &own, "*", None).await;
+            assert_eq!(done["data"]["status"], "succeeded", "{done}");
+            let file = app.get(&format!("/api/v1{own}/download")).token(who).send().await.unwrap();
+            file.text().lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+        };
+        for (exporter, filters, rows) in [
+            ("inventory.stock", json!({"warehouse_id": a}), 1),
+            ("inventory.stock", json!({"org_id": tree.b.as_uuid(), "in_stock": true}), 1),
+            ("inventory.stock", json!({"level": "out_of_stock"}), 0),
+            ("inventory.stock", json!({"location": "Z"}), 0),
+            ("inventory.ledger", json!({"warehouse_id": b}), 3),
+            ("inventory.ledger", json!({"kind": "receipt"}), 2),
+            ("inventory.ledger", json!({"org_id": tree.a.as_uuid(), "created_from": "2020-01-01", "created_to": "2020-01-02"}), 0),
+            ("inventory.purchases", json!({"warehouse_id": a, "status": "open"}), 1),
+            ("inventory.purchases", json!({}), 2),
+            ("inventory.transfers", json!({"warehouse_id": a, "status": "in_transit", "discrepancy": false}), 1),
+            ("inventory.transfers", json!({"created_from": "2999-01-01"}), 0),
+        ] {
+            let file = filtered("ada", exporter, filters.clone()).await;
+            assert_eq!(file.len(), rows, "{exporter} {filters}: {file:?}");
+        }
+        // Người của nhánh A không lọc ra được kho B.
+        assert!(filtered("north", "inventory.stock", json!({"warehouse_id": b})).await.is_empty());
+        for exporter in ["inventory.stock", "inventory.ledger", "inventory.purchases", "inventory.transfers"] {
+            assert!(filtered("ada", exporter, json!({})).await.join("\n").contains(SECRET), "{exporter}");
+            let file = filtered("bob", exporter, json!({})).await.join("\n");
+            assert!(!file.is_empty() && !file.contains(SECRET), "{exporter}: {file}");
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// Đếm bằng file: phiếu chuyển bị lệch được giải quyết sau lúc xuất file thì số sổ trong file đã cũ.
+#[tokio::test]
+async fn giai_quyet_phieu_chuyen_sau_khi_xuat_file() {
+    TestDatabase::run(async |test| {
+        let (app, _) = world(test).await;
+        let from = warehouse(&app, "K1", json!({})).await;
+        let to = warehouse(&app, "K2", json!({})).await;
+        let pan = goods(&app, "CHAO").await;
+        post(&app, receipt(&from, &pan, 20)).await;
+        let lines = json!([{"variant_id": pan, "quantity": 5}]);
+        let sending = json!({"from_warehouse_id": from, "to_warehouse_id": to, "lines": lines});
+        let sent = ok(&app, "ada", "POST", "/transfers", Some(sending)).await;
+        let own = format!("/transfers/{}", id(&sent));
+        let more = json!({"accept_extra": true, "lines": [{"line_id": sent["lines"][0]["id"], "received": 7}]});
+        ok(&app, "ada", "POST", &format!("{own}/receive"), Some(more)).await;
+        let file = export(&app, "ada", "inventory.stock").await;
+        let head = file.lines().next().unwrap();
+        let line = file.lines().find(|line| line.starts_with("K1,CHAO")).unwrap();
+        let filled = format!("{head}\n{}\n", fill(line, "13"));
+        ok(&app, "ada", "POST", &format!("{own}/settle"), Some(json!({"deduct_extra": true}))).await;
+        let (written, errors) = import(&app, "ada", "inventory.stock_count", &filled, false).await;
+        assert_eq!((written, errors), (0, vec!["2 - inventory.corrected_since_counted".to_owned()]));
+        assert_eq!(numbers(&app, &from, &pan).await.0, 13);
         audit(&app).await;
     })
     .await

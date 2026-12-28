@@ -250,11 +250,14 @@ impl ShippingService {
         // Hãng trả mã cho kiện sau khi kiện được lập, nên chuyện xảy ra trước đó không phải của nó, dù không thấy kiện nào khác: mã được cấp lại, mà kiện trước mang mã người gõ hay đã nhả mã ra. Mã người gõ thì khác: hàng có
         // thể đã đi rồi người ta mới lập kiện.
         let before = parcel.code_given && said.at + TOLD_BY_DAY < parcel.created_at;
-        if before || (!sure && said.at + CLOCKS_DIFFER < known) {
+        if !sure && said.at + CLOCKS_DIFFER < known {
             return Ok(Spread::Waits);
         }
         if forgotten(said) {
             return Ok(Spread::Old);
+        }
+        if before {
+            return Ok(Spread::Waits);
         }
         Ok(match self.record(from, tenant, voice, said, parcel).await {
             Ok(Taken::Done(row)) => Spread::Done(row),

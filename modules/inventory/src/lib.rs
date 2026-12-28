@@ -1,16 +1,18 @@
-//! Module `inventory`: warehouses, stock, lots with expiry dates, the stock ledger, goods held for orders, transfers and stock counts. API
-//! only; the admin screens and the website call it.
+//! Module `inventory`: warehouses, stock, lots with expiry dates, serial numbers, the stock ledger with what goods cost, goods held for orders,
+//! suppliers and purchases, transfers and stock counts. API only; the admin screens and the website call it.
 //!
 //! A module crate shows two things to the outside: `pub mod api` (what other modules may use) and `pub fn module()`
 //! (for the server). Everything else stays private.
 //!
-//! Đọc theo thứ tự: `entity.rs` (bảng) → `book.rs` (chỗ duy nhất ghi số tồn và sổ) → `standing.rs` (lần giữ đang ở đâu) → `holds.rs`, `movements.rs`, `transfers.rs`, `counts.rs` (các
-//! lệnh dùng nó) → `availability.rs` (bán được bao nhiêu).
+//! Đọc theo thứ tự: `entity.rs` (bảng) → `worth.rs` (phép tính giá vốn) → `book.rs` (chỗ duy nhất ghi số tồn, giá vốn và sổ) → `sellable.rs` (lô nào bán được, lấy lô nào trước) → `serials.rs` (từng chiếc) → `standing.rs` (lần giữ đang ở
+//! đâu) → `holds.rs`, `hold_parts.rs`, `leaving.rs`, `movements.rs`, `purchases.rs`, `transfers.rs`, `settle.rs`, `counts.rs`, `costs.rs` (các lệnh dùng nó) → `availability.rs` (bán được bao nhiêu).
 
 pub mod api;
 mod availability;
 mod book;
+mod costs;
 mod counts;
+mod covered;
 mod daily;
 mod entity;
 mod errors;
@@ -19,9 +21,12 @@ mod expiry;
 mod files;
 mod find;
 mod goods;
+mod hold_parts;
 mod holds;
 mod http;
 mod keys;
+mod landed;
+mod leaving;
 mod migration;
 mod moderation;
 mod movements;
@@ -29,17 +34,24 @@ mod notice;
 mod people;
 mod permissions;
 mod provided;
+mod purchases;
 mod reconcile;
 mod relocation;
 mod replay;
+mod requests;
 mod returns;
+mod sellable;
+mod serials;
 mod service;
+mod settle;
 mod staff_holds;
 mod standing;
 mod stock;
+mod suppliers;
 mod tools;
 mod transfers;
 mod warehouses;
+mod worth;
 
 #[cfg(test)]
 mod tests;
@@ -80,7 +92,8 @@ impl Module for InventoryModule {
     fn manifest(&self) -> Manifest {
         let manifest = Manifest::new(
             "inventory",
-            "Inventory: warehouses, stock with lots and expiry dates, a stock ledger, goods held for orders, transfers, stock counts.",
+            "Inventory: warehouses, stock with lots, expiry dates and serial numbers, a stock ledger with costs, goods held for orders, suppliers and \
+             purchases, transfers, stock counts.",
         )
         .depends_on(["content", "catalog"])
         .migrations(migration::all)
@@ -101,6 +114,12 @@ impl Module for InventoryModule {
             RecordInfo::of::<entity::Count>(),
             RecordInfo::of::<entity::CountLine>(),
             RecordInfo::of::<replay::Replayed>(),
+            RecordInfo::of::<entity::Supplier>(),
+            RecordInfo::of::<entity::Purchase>(),
+            RecordInfo::of::<entity::PurchaseLine>(),
+            RecordInfo::of::<entity::Serial>(),
+            RecordInfo::of::<entity::SerialMove>(),
+            RecordInfo::of::<entity::Request>(),
         ])
         .permissions(permissions::all())
         .events(events::all())
@@ -109,8 +128,14 @@ impl Module for InventoryModule {
         .error_docs(ERROR_DOCS)
         .retention([RetentionPolicy::new(
             "inventory.doers",
-            "The account that wrote a line of the stock ledger, or made or closed a movement, a hold, a transfer or a stock count: kept with it \
+            "The account that wrote a line of the stock ledger, or made or closed a movement, a purchase, a hold, a transfer or a stock count: kept with it \
              until that account is deleted. The quantities stay: they are the books of the shop.",
+            DataCategory::Basic,
+            Keep::UntilDeleted,
+        ), RetentionPolicy::new(
+            "inventory.suppliers",
+            "Code, name and tax code of a supplier: about a person only when the supplier trades in their own name. Kept with the purchases until staff \
+             overwrites them.",
             DataCategory::Basic,
             Keep::UntilDeleted,
         )])

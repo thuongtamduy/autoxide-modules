@@ -2,16 +2,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use autoxide_kernel::db::{Queries as _, TenantLatest, sum};
+use autoxide_kernel::db::{Queries as _, TenantLatest};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::{OrgTree, TenantContext};
 use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
 use crate::api::{Availability, MAX_IDS, Place, StockLevel, StockQuery};
-use crate::book::{available, level_of, today};
 use crate::entity::{Lot, Stock, Warehouse, level};
 use crate::goods::{Goods, bundles};
+use crate::sellable::{available, is_expired, level_of, today, unsellable};
 use crate::service::InventoryService;
 use crate::warehouses::usable;
 
@@ -22,16 +22,40 @@ pub(crate) fn too_many() -> Error {
     ])
 }
 
-/// Số nằm ở lô đã hết hạn của mỗi dòng tồn trong `stocks`. Dòng không có lô nào hết hạn thì vắng mặt.
-pub(crate) async fn expired_of(
+/// Hàng nằm trong kho mà không giữ cho đơn mới được.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Unsellable {
+    /// Ở lô đã hết hạn.
+    pub expired: i64,
+    /// Chưa giữ cho ai, ở lô còn quá ít ngày (`Stock::min_days_left`).
+    pub short_dated: i64,
+}
+
+impl Unsellable {
+    pub(crate) fn total(self) -> i64 {
+        self.expired + self.short_dated
+    }
+}
+
+/// Phần không bán được của mỗi dòng tồn trong `stocks`. Dòng không có lô nào như vậy thì vắng mặt.
+pub(crate) async fn unsellable_of(
     read: &TenantLatest<'_>,
     stocks: impl IntoIterator<Item = Uuid>,
     today: Date,
-) -> Result<HashMap<Uuid, i64>, Error> {
+) -> Result<HashMap<Uuid, Unsellable>, Error> {
     let find = read.find::<Lot>().filter(Lot::STOCK_ID.is_in(stocks));
-    let find = find.filter(Lot::EXPIRES_ON.lt(Some(today)));
-    let rows = find.select((Lot::STOCK_ID, sum(Lot::ON_HAND))).group_by(Lot::STOCK_ID).all();
-    Ok(rows.await?.into_iter().collect())
+    let find = find.filter(Lot::SELL_UNTIL.lt(Some(today))).filter(Lot::ON_HAND.gt(0));
+    let mut found: HashMap<Uuid, Unsellable> = HashMap::new();
+    for lot in find.all().await? {
+        let own = found.entry(lot.stock_id).or_default();
+        let part = unsellable(&lot, today);
+        if is_expired(lot.expires_on, today) {
+            own.expired += part
+        } else {
+            own.short_dated += part
+        }
+    }
+    Ok(found)
 }
 
 /// Phần của một biến thể ở các kho phục vụ nơi bán.
@@ -182,8 +206,8 @@ async fn shelves(
         .filter(Stock::WAREHOUSE_ID.is_in(houses.iter().map(|house| house.id)))
         .filter(Stock::VARIANT_ID.is_in(variants));
     let stocks = find.all().await?;
-    let expired = expired_of(read, stocks.iter().map(|stock| stock.id), today(Timestamp::now()));
-    let expired = expired.await?;
+    let ids = stocks.iter().map(|stock| stock.id);
+    let unsellable = unsellable_of(read, ids, today(Timestamp::now())).await?;
     let mut by_house: BTreeMap<(Uuid, Uuid), Stock> = BTreeMap::new();
     for stock in stocks {
         by_house.insert((stock.variant_id, stock.warehouse_id), stock);
@@ -196,7 +220,7 @@ async fn shelves(
             shelf.backorder |=
                 stock.and_then(|stock| stock.allow_backorder).unwrap_or(house.allow_backorder);
             let Some(stock) = stock else { continue };
-            let gone = expired.get(&stock.id).copied().unwrap_or(0);
+            let gone = unsellable.get(&stock.id).map_or(0, |one| one.total());
             // Kho đang âm (đã hứa quá số có) không ăn vào hàng của kho khác: đơn lấy ở từng kho.
             let left = available(stock, gone).max(0);
             shelf.plenty |= level_of(left, stock.low_threshold) == level::IN_STOCK;

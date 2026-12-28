@@ -16,11 +16,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::choice;
+use super::serials::{PiecesRequest, pieces};
 use crate::api::{Hold, Quantity};
 use crate::entity::hold_status;
 use crate::permissions::{INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE};
 use crate::service::InventoryService;
-use crate::staff_holds::{HoldFilter, StaffHold, StaffReturn};
+use crate::staff_holds::{HoldFilter, StaffChange, StaffHold, StaffReturn};
 
 pub(super) fn routes(service: Arc<InventoryService>) -> Routes {
     routes![
@@ -31,7 +32,9 @@ pub(super) fn routes(service: Arc<InventoryService>) -> Routes {
         release_hold,
         free_hold_key,
         commit_hold,
-        return_hold
+        commit_hold_part,
+        change_hold,
+        return_hold,
     ]
     .with_state(service)
 }
@@ -46,7 +49,7 @@ pub(crate) struct HoldLineRequest {
     quantity: i64,
 }
 
-fn quantities(lines: Vec<HoldLineRequest>) -> Vec<Quantity> {
+pub(crate) fn quantities(lines: Vec<HoldLineRequest>) -> Vec<Quantity> {
     let lines = lines.into_iter();
     lines.map(|line| Quantity { variant_id: line.variant_id, quantity: line.quantity }).collect()
 }
@@ -85,6 +88,53 @@ impl From<CreateHoldRequest> for StaffHold {
     }
 }
 
+/// Goods of a hold that leave now.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CommitPartRequest {
+    /// Your own key of this part, at most 60 letters, digits, `-`, `_`, `.` and `:`: the same key with the same goods again takes out nothing more. Each hold
+    /// has part keys of its own.
+    #[schema(example = "pos-0041-part-1")]
+    pub(crate) key: String,
+    /// Variants as in the `lines` of the hold: what a bundle contains, not the bundle.
+    #[schema(inline, min_items = 1, max_items = 200)]
+    pub(crate) lines: Vec<HoldLineRequest>,
+}
+
+/// What to hold from now on.
+#[derive(Debug, Deserialize, Validate, Schema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ChangeHoldRequest {
+    /// Everything the hold is for, also what already left: 1 to 200 lines.
+    #[schema(inline, min_items = 1, max_items = 200)]
+    lines: Vec<HoldLineRequest>,
+    /// Goods that are added come only from this warehouse. Give the one the hold was made with.
+    warehouse_id: Option<Uuid>,
+    /// `false`: goods are added only from the warehouse that has all the rest of the hold, or nothing changes. Goods held already never move to another
+    /// warehouse. Default `true`: goods that are added may come from several.
+    split: Option<bool>,
+}
+
+impl ChangeHoldRequest {
+    pub(crate) fn new(
+        lines: Vec<HoldLineRequest>,
+        warehouse_id: Option<Uuid>,
+        split: Option<bool>,
+    ) -> Self {
+        ChangeHoldRequest { lines, warehouse_id, split }
+    }
+}
+
+impl From<ChangeHoldRequest> for StaffChange {
+    fn from(input: ChangeHoldRequest) -> Self {
+        StaffChange {
+            lines: quantities(input.lines),
+            warehouse_id: input.warehouse_id,
+            split: input.split.unwrap_or(true),
+        }
+    }
+}
+
 /// Until when to hold.
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
@@ -105,6 +155,9 @@ pub(crate) struct ReturnHoldRequest {
     lines: Vec<HoldLineRequest>,
     /// Where the goods are now; omitted: the warehouse they came from.
     warehouse_id: Option<Uuid>,
+    /// Which pieces came back, of goods with serial numbers.
+    #[schema(inline, max_items = 200)]
+    serials: Option<Vec<PiecesRequest>>,
 }
 
 impl ReturnHoldRequest {
@@ -112,15 +165,17 @@ impl ReturnHoldRequest {
         key: String,
         lines: Vec<HoldLineRequest>,
         warehouse_id: Option<Uuid>,
+        serials: Option<Vec<PiecesRequest>>,
     ) -> Self {
-        ReturnHoldRequest { key, lines, warehouse_id }
+        ReturnHoldRequest { key, lines, warehouse_id, serials }
     }
 }
 
 impl From<ReturnHoldRequest> for StaffReturn {
     fn from(input: ReturnHoldRequest) -> Self {
-        let ReturnHoldRequest { key, lines, warehouse_id } = input;
-        StaffReturn { key, lines: quantities(lines), warehouse_id }
+        let ReturnHoldRequest { key, lines, warehouse_id, serials } = input;
+        let serials = pieces(serials.unwrap_or_default());
+        StaffReturn { key, lines: quantities(lines), warehouse_id, serials }
     }
 }
 
@@ -134,8 +189,8 @@ pub(crate) struct HoldLineResponse {
     quantity: i64,
     /// How many of them came back after they went out.
     returned: i64,
-    /// `held`, `committed`, `released` or `expired`. The lines differ only after a branch was split off into a tenant of its own and merged
-    /// back.
+    /// `held`, `committed`, `released` or `expired`. The lines differ when only a part left so far, or after a branch was split off into a tenant of
+    /// its own and merged back.
     status: String,
 }
 
@@ -154,7 +209,7 @@ pub(crate) struct HoldResponse {
     /// `held` while any line is held, else `committed` when the goods of any line left, else `released` or `expired`.
     status: String,
     until: Option<Timestamp>,
-    /// `true`: it is held or went out without all its goods. Some were let go, or are in a warehouse of a branch that became a tenant of its own.
+    /// `true`: it is held or went out without all its goods. Some were let go after others left, or are in a warehouse of a branch that became a tenant of its own.
     incomplete: bool,
     lines: Vec<HoldLineResponse>,
 }
@@ -336,11 +391,11 @@ async fn release_hold(
 /// unit that sells is not here any more: the order may have held its goods again under the same key there, and two holds with one key stop the two
 /// tenants from being merged. The hold keeps its lines and gets a key nobody can use, so its order no longer finds it, not even after the merge: do it only when a
 /// merge was refused because of the key. Goods that an `incomplete` hold still has at the other tenant come back with the merge; from then on they are let
-/// go or taken out here, by staff. Again: nothing more happens.
+/// go or taken out here, by staff. Again: nothing more happens. An AI agent's call waits for a person's approval.
 #[endpoint(
     post,
     path = "/holds/{id}/free-key",
-    permission = "inventory.manage",
+    permission = "inventory.manage", approval = "agent",
     params(("id" = Uuid, Path, description = "Id of the hold.")),
     responses(
         (status = 200, description = "The hold, with its new key.", body = Data<HoldResponse>),
@@ -369,7 +424,7 @@ async fn free_hold_key(
     responses(
         (status = 200, description = "The hold, with the lots that really went out.", body = Data<HoldResponse>),
         (status = 404, description = "No hold with this id; code `inventory.hold_not_found`.", body = Problem),
-        (status = 409, description = "The hold was let go, wholly (`inventory.hold_closed`) or in part (`inventory.hold_incomplete`), the goods are not in the warehouse yet or any more (`inventory.goods_not_here`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
+        (status = 409, description = "The hold was let go, wholly (`inventory.hold_closed`) or in part (`inventory.hold_incomplete`), the goods are not in the warehouse yet or any more (`inventory.goods_not_here`), the pieces that leave must be picked first (`inventory.serials_required`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
     )
 )]
 async fn commit_hold(
@@ -380,6 +435,65 @@ async fn commit_hold(
 ) -> Result<Data<HoldResponse>, Error> {
     principal.may_attempt(&INVENTORY_WRITE)?;
     Ok(Data { data: service.commit_staff_hold(&tenant, &principal, id).await?.into() })
+}
+
+/// Take a part of the held goods out of the warehouse.
+///
+/// Requires `inventory.write` at the unit that sells. For an order handed over in several parts: the rest stays held. The last part, or `commit`, takes out what
+/// is left; `release` lets it go.
+#[endpoint(
+    post,
+    path = "/holds/{id}/commit-part",
+    permission = "inventory.write",
+    params(("id" = Uuid, Path, description = "Id of the hold.")),
+    request_body = CommitPartRequest,
+    responses(
+        (status = 200, description = "The hold: the lines that left are `committed`, the others `held`.", body = Data<HoldResponse>),
+        (status = 404, description = "No hold with this id; code `inventory.hold_not_found`.", body = Problem),
+        (status = 409, description = "More leaves than is still held (`inventory.part_too_large`), the key was used for another part (`inventory.part_key_reused`), nothing is held any more (`inventory.hold_closed`), a part was let go (`inventory.hold_incomplete`), the goods are not in the warehouse yet or any more (`inventory.goods_not_here`), the pieces that leave must be picked first (`inventory.serials_required`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
+        (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn commit_hold_part(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+    ValidJson(input): ValidJson<CommitPartRequest>,
+) -> Result<Data<HoldResponse>, Error> {
+    principal.may_attempt(&INVENTORY_WRITE)?;
+    let lines = quantities(input.lines);
+    let hold = service.commit_staff_part(&tenant, &principal, id, &input.key, &lines).await?;
+    Ok(Data { data: hold.into() })
+}
+
+/// Change what is held.
+///
+/// Requires `inventory.write` at the unit that sells. What you send replaces everything the hold is for: what is added is held, what is taken away is let go,
+/// all of it or nothing. Again with the same lines: nothing more happens.
+#[endpoint(
+    put,
+    path = "/holds/{id}/lines",
+    permission = "inventory.write",
+    params(("id" = Uuid, Path, description = "Id of the hold.")),
+    request_body = ChangeHoldRequest,
+    responses(
+        (status = 200, description = "The hold.", body = Data<HoldResponse>),
+        (status = 404, description = "No hold (`inventory.hold_not_found`), variant (`inventory.variant_not_found`) or warehouse that serves the unit (`inventory.warehouse_not_found`) like that.", body = Problem),
+        (status = 409, description = "Not enough stock: nothing changed, `errors` has an entry for each variant that is short (`inventory.not_enough_stock`). More of a variant already left than you ask for (`inventory.part_already_left`), nothing is held any more (`inventory.hold_closed`), a part was let go or is at another tenant (`inventory.hold_incomplete`), a bundle contains nothing (`inventory.bundle_empty`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
+        (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
+    )
+)]
+async fn change_hold(
+    State(service): State<Arc<InventoryService>>,
+    tenant: TenantContext,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+    ValidJson(input): ValidJson<ChangeHoldRequest>,
+) -> Result<Data<HoldResponse>, Error> {
+    principal.may_attempt(&INVENTORY_WRITE)?;
+    let hold = service.change_staff_hold(&tenant, &principal, id, input.into()).await?;
+    Ok(Data { data: hold.into() })
 }
 
 /// Take back goods that went out.
@@ -395,7 +509,7 @@ async fn commit_hold(
     responses(
         (status = 200, description = "The hold, with how many came back.", body = Data<HoldResponse>),
         (status = 404, description = "No hold (`inventory.hold_not_found`) or warehouse (`inventory.warehouse_not_found`) with this id.", body = Problem),
-        (status = 409, description = "The goods never left (`inventory.hold_not_committed`), more comes back than went out (`inventory.returned_too_much`), the key was used for another return (`inventory.return_key_reused`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
+        (status = 409, description = "The goods never left (`inventory.hold_not_committed`), more comes back than went out (`inventory.returned_too_much`), the key was used for another return (`inventory.return_key_reused`), a piece did not leave with this hold (`inventory.serial_did_not_leave`), or the hold belongs to an order of this system (`inventory.hold_owned`).", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]

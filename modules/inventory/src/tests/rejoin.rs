@@ -10,25 +10,25 @@ use crate::entity::Reservation;
 use crate::standing::{agrees, lines_of};
 
 /// Gốc có kho tổng 4 cái, nhánh A có kho 3 cái; `orders:lon` giữ 5: 3 ở nhánh, 2 ở gốc.
-struct World {
-    app: TestApp,
-    acme: TenantContext,
-    tree: Tree,
+pub(super) struct World {
+    pub(super) app: TestApp,
+    pub(super) acme: TenantContext,
+    pub(super) tree: Tree,
     /// Kho của nhánh, kho tổng.
-    branch: String,
-    top: String,
-    pan: String,
+    pub(super) branch: String,
+    pub(super) top: String,
+    pub(super) pan: String,
     start: Timestamp,
 }
 
-const BIG: &str = "orders:lon";
+pub(super) const BIG: &str = "orders:lon";
 
 fn boss() -> Principal {
     Principal::new(Uuid::from_u128(ADA), everything().into_iter().map(str::to_owned))
 }
 
 impl World {
-    async fn new(test: &TestDatabase) -> World {
+    pub(super) async fn new(test: &TestDatabase) -> World {
         let app = TestApp::builder(test)
             .setting("APP_CATALOG_LAW_PACK", "none")
             .tenant("acme")
@@ -61,7 +61,7 @@ impl World {
         assert!(matches!(held, Held::Held(_)), "{held:?}");
     }
 
-    async fn split(&self) -> TenantContext {
+    pub(super) async fn split(&self) -> TenantContext {
         let north = self.app.split_tenant("acme", self.tree.a, "acme-a", "spare").await.unwrap();
         self.app.users().set("north", boss().in_tenant(north.id()));
         audit_tenant(&self.acme).await;
@@ -69,7 +69,7 @@ impl World {
         north
     }
 
-    async fn merge(&self) {
+    pub(super) async fn merge(&self) {
         self.app.merge_tenant("acme-a", "acme", self.tree.root).await.unwrap();
         drain(&self.app).await;
         audit_tenant(&self.acme).await;
@@ -81,7 +81,7 @@ impl World {
         }
     }
 
-    async fn commit(&self, tenant: &TenantContext) -> Result<Hold, String> {
+    pub(super) async fn commit(&self, tenant: &TenantContext) -> Result<Hold, String> {
         let answer = orders(&self.app).commit(tenant, Actor::system(), named(BIG)).await;
         answer.map_err(|error| error.code().to_owned())
     }
@@ -96,12 +96,12 @@ impl World {
         answer.map_err(|error| error.code().to_owned())
     }
 
-    async fn find(&self, tenant: &TenantContext, key: &str) -> Hold {
+    pub(super) async fn find(&self, tenant: &TenantContext, key: &str) -> Hold {
         orders(&self.app).find_hold(tenant, named(key)).await.unwrap().unwrap()
     }
 
     /// (có sẵn, đang giữ) ở kho nhánh và kho tổng, hỏi ở khách cũ.
-    async fn both(&self) -> [(i64, i64); 2] {
+    pub(super) async fn both(&self) -> [(i64, i64); 2] {
         let (branch, top) = (
             numbers(&self.app, &self.branch, &self.pan).await,
             numbers(&self.app, &self.top, &self.pan).await,

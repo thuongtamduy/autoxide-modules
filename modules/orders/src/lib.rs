@@ -61,6 +61,7 @@ use autoxide_kernel::privacy::{
     DataCategory, Keep, PersonalData, RetentionPolicy, SensitiveReads, SubjectData, USER_DELETED,
 };
 use autoxide_kernel::secret::SecretKey;
+use inventory::api::Inventory;
 
 use crate::jobs::{Expire, ExpireDue, Reconcile, StartDay};
 use crate::people::People;
@@ -103,38 +104,8 @@ impl Module for OrdersModule {
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
-        let service = Arc::new(OrderService {
-            catalog: context.require::<dyn catalog::api::Catalog>()?,
-            content: context.require::<dyn content::api::Content>()?,
-            customers: context.require::<dyn customers::api::Customers>()?,
-            inventory: context.require::<dyn inventory::api::Inventory>()?,
-            addresses: context.require::<dyn AdministrativeUnits>()?,
-            outbox: context.kernel()?,
-            jobs: context.kernel()?,
-            reads: (*context.require::<SensitiveReads>()?).clone(),
-            secret: context.require::<SecretKey>()?,
-            plugs: plugs::Plugs::new(context),
-        });
-        let expire = Arc::new(Expire(service.clone()));
-        context.job(JobRegistration::new(ExpireDue::KIND, expire.clone()))?;
-        context.job(JobRegistration::new(jobs::RECONCILE, Arc::new(Reconcile(service.clone()))))?;
-        context.job(JobRegistration::new(jobs::START_DAY, Arc::new(StartDay(service.clone()))))?;
-        // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, đơn vừa sang không tự hết hạn cho tới lượt đầu ngày.
-        let moved = Subscription::new(relocation::FINISHED, expire);
-        context.subscribe(moved.allowed_while_read_only())?;
-        let teller = notice::start(context, &service)?;
-        find::start(context, &service)?;
-        context.contribute::<dyn PersonalData>(Arc::new(People))?;
-        context.contribute::<dyn SubjectData>(Arc::new(People))?;
-        context.subscribe(Subscription::new(USER_DELETED, Arc::new(People)))?;
-        let merged =
-            Subscription::new(people::CUSTOMER_MERGED, Arc::new(people::Merged(service.clone())));
-        context.subscribe(merged.allowed_while_read_only())?;
-        let deleted = Subscription::new(people::CUSTOMER_DELETED, Arc::new(people::Deleted));
-        context.subscribe(deleted.allowed_while_read_only())?;
-        context.routes(http::routes(&service)?)?;
-        context.tools(tools::all(&service))?;
-        context.provide::<dyn api::Orders>(Arc::new(provided::Provided(service, teller)))
+        let inventory = context.require::<dyn Inventory>()?;
+        start_with(context, inventory).map(drop)
     }
 
     // Module bị tắt vẫn phải xuất, xoá dữ liệu cá nhân nó đang giữ.
@@ -143,6 +114,46 @@ impl Module for OrdersModule {
         context.subject_data(Arc::new(People))?;
         context.on_user_deleted(Arc::new(People))
     }
+}
+
+/// Dựng module trên kho `inventory`. Tách riêng để test đưa vào một kho biết dừng, biết hỏng đúng chỗ (`tests/late.rs`).
+fn start_with(
+    context: &mut StartContext<'_>,
+    inventory: Arc<dyn Inventory>,
+) -> Result<Arc<OrderService>, Error> {
+    let service = Arc::new(OrderService {
+        catalog: context.require::<dyn catalog::api::Catalog>()?,
+        content: context.require::<dyn content::api::Content>()?,
+        customers: context.require::<dyn customers::api::Customers>()?,
+        inventory,
+        addresses: context.require::<dyn AdministrativeUnits>()?,
+        outbox: context.kernel()?,
+        jobs: context.kernel()?,
+        reads: (*context.require::<SensitiveReads>()?).clone(),
+        secret: context.require::<SecretKey>()?,
+        plugs: plugs::Plugs::new(context),
+    });
+    let expire = Arc::new(Expire(service.clone()));
+    context.job(JobRegistration::new(ExpireDue::KIND, expire.clone()))?;
+    context.job(JobRegistration::new(jobs::RECONCILE, Arc::new(Reconcile(service.clone()))))?;
+    context.job(JobRegistration::new(jobs::START_DAY, Arc::new(StartDay(service.clone()))))?;
+    // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, đơn vừa sang không tự hết hạn cho tới lượt đầu ngày.
+    let moved = Subscription::new(relocation::FINISHED, expire);
+    context.subscribe(moved.allowed_while_read_only())?;
+    let teller = notice::start(context, &service)?;
+    find::start(context, &service)?;
+    context.contribute::<dyn PersonalData>(Arc::new(People))?;
+    context.contribute::<dyn SubjectData>(Arc::new(People))?;
+    context.subscribe(Subscription::new(USER_DELETED, Arc::new(People)))?;
+    let merged =
+        Subscription::new(people::CUSTOMER_MERGED, Arc::new(people::Merged(service.clone())));
+    context.subscribe(merged.allowed_while_read_only())?;
+    let deleted = Subscription::new(people::CUSTOMER_DELETED, Arc::new(people::Deleted));
+    context.subscribe(deleted.allowed_while_read_only())?;
+    context.routes(http::routes(&service)?)?;
+    context.tools(tools::all(&service))?;
+    context.provide::<dyn api::Orders>(Arc::new(provided::Provided(service.clone(), teller)))?;
+    Ok(service)
 }
 
 /// Giữ gì, tới bao giờ (`docs/DECISIONS.md`, mục Module `orders`).

@@ -92,6 +92,30 @@ async fn tin_co_truoc_khi_lap_kien() {
     }
 }
 
+/// Bộ nối đưa một giờ vô nghĩa, cũ hơn cả sổ tin: lý do là quá cũ, và tin không có tiền thì đóng ngay chứ không chờ 60 ngày.
+#[tokio::test]
+async fn gio_vo_nghia_la_qua_cu() {
+    TestDatabase::run(async |test| {
+        let (app, acme, tree) = acme(test).await;
+        let b = shop(&app, tree.b.as_uuid(), "B").await;
+        let hook = hook_of(&app, "boss").await;
+        next_code(&app, "X1");
+        let (order, _) = packed(&app, "boss", &b, None).await;
+        let when = now(&app).await - Duration::from_days(400);
+        let walk = json!([{"id": "0", "code": "X1", "status": "in_transit", "at": when, "collected": null}]);
+        for said in [walk, cash_at("1", "X1", 125_000, when)] {
+            assert_eq!(send(&app, &hook, acme.id(), &said).await.0.as_u16(), 200);
+        }
+        drain(&app).await;
+        let old = Some("shipping.update_too_old".to_owned());
+        let row = |state: &str| (state.to_owned(), None, old.clone());
+        assert_eq!(rows(&acme).await, [row("refused"), row("waiting")]);
+        assert_eq!(paid(&app, "boss", &order).await, 0);
+    })
+    .await
+    .unwrap();
+}
+
 /// Hàng gửi ở trang của hãng, hai ngày sau người ta mới lập kiện và gõ mã: tiền hãng đã báo trước đó vẫn là của kiện này.
 #[tokio::test]
 async fn lap_kien_sau_khi_hang_di() {
