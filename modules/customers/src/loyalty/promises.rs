@@ -9,7 +9,7 @@ use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::time::Date;
 use uuid::Uuid;
 
-use super::entity::Version;
+use super::entity::{Tier, Version};
 use super::program::{Rules, tiers_of};
 
 /// Các trường của `after` (bộ đứng ngay sau `before`) lấy bớt điều `before` đã hứa.
@@ -17,7 +17,7 @@ pub(super) fn taken_away(before: &Rules, after: &Rules) -> Vec<String> {
     let (was, now) = (&before.version, &after.version);
     let mut found = Vec::new();
     let mut worse = |yes: bool, field: &str| {
-        if yes {
+        if yes && !found.iter().any(|known| known == field) {
             found.push(field.to_owned());
         }
     };
@@ -47,13 +47,32 @@ pub(super) fn taken_away(before: &Rules, after: &Rules) -> Vec<String> {
         };
         let tier = &after.tiers[at];
         worse(tier.threshold > old.threshold, &format!("tiers.{at}.threshold"));
-        worse(tier.earn_percent < old.earn_percent, &format!("tiers.{at}.earn_percent"));
-        // Bảng giá khác thì không biết có đắt hơn không; bỏ hẳn thì chắc chắn là mất.
-        let lost = old.price_list_id.is_some() && tier.price_list_id.is_none();
-        worse(lost, &format!("tiers.{at}.price_list_id"));
+        less(old, tier, at, &mut worse);
     }
-    found.dedup();
+    // Người ở một mức chi tiêu có thể rơi vào hạng KHÁC hạng cũ (chen thêm hạng ở giữa): so theo từng mức mà hạng đổi, ở bộ này hay bộ kia.
+    for amount in before.tiers.iter().chain(&after.tiers).map(|tier| tier.threshold) {
+        let old = reached(&before.tiers, amount);
+        // Hạng cũ bị bỏ hẳn thì đã báo ở trên.
+        let kept = old.filter(|(_, old)| after.tier(Some(old.tier_id)).is_some());
+        if let (Some((_, old)), Some((at, tier))) = (kept, reached(&after.tiers, amount)) {
+            less(old, tier, at, &mut worse);
+        }
+    }
     found
+}
+
+/// Hạng `tier` (thứ `at` trong bộ mới) cho ít hơn hạng `old` ở điểm nào.
+fn less(old: &Tier, tier: &Tier, at: usize, worse: &mut impl FnMut(bool, &str)) {
+    worse(tier.earn_percent < old.earn_percent, &format!("tiers.{at}.earn_percent"));
+    // Bảng giá khác thì không biết có đắt hơn không; bỏ hẳn thì chắc chắn là mất.
+    let lost = old.price_list_id.is_some() && tier.price_list_id.is_none();
+    worse(lost, &format!("tiers.{at}.price_list_id"));
+}
+
+/// Hạng cao nhất mà mức `amount` đạt được, và chỗ của nó.
+fn reached(tiers: &[Tier], amount: i64) -> Option<(usize, &Tier)> {
+    let within = tiers.iter().enumerate().filter(|(_, tier)| tier.threshold <= amount);
+    within.max_by_key(|(_, tier)| tier.threshold)
 }
 
 /// Mọi bộ quy tắc từ bộ đang chạy trở đi, bỏ `except`, theo ngày bắt đầu.

@@ -311,7 +311,17 @@ async fn quy_tac_moi_khong_lay_bot() {
             tiers[at][field] = value;
             json!({ "tiers": tiers })
         };
+        // Hạng mới chen lên trên mà kém hạng dưới: ai chi tiêu tới đó thì mất phần đang có.
+        let above = |percent: i64| {
+            let mut above = tiers[1].clone();
+            above["tier_id"] = Value::Null;
+            above["name"] = json!("Bạch kim");
+            above["threshold"] = json!(9_000_000_000_i64);
+            above["earn_percent"] = json!(percent);
+            json!({"tiers": [tiers[0], tiers[1], above]})
+        };
         for (change, field) in [
+            (above(199), "tiers.2.earn_percent"),
             (json!({"ends_on": "2026-12-30"}), "ends_on"),
             (json!({"max_redeem_percent": 0}), "max_redeem_percent"),
             (json!({"min_redeem_points": 1_000_000_000}), "min_redeem_points"),
@@ -333,7 +343,8 @@ async fn quy_tac_moi_khong_lay_bot() {
             assert_eq!(problems, [format!("{field}:worse")], "{change}");
         }
         let better = json!({"earn_points": 2, "earn_per_minor": 15_000, "expiry_months": null, "worse_reason": "không cần"});
-        let made = next(&tiers, better);
+        let mut made = next(&tiers, better);
+        made["tiers"] = above(200)["tiers"].clone();
         let made = ok(&club, "POST", "/loyalty/versions", "boss", Some(made)).await;
         assert_eq!(made["worse_reason"], Value::Null);
         // Sau ngày kết thúc đã công bố thì tích thế nào là tuỳ; điểm đã có vẫn phải dùng được như cũ.
