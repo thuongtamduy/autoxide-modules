@@ -52,7 +52,7 @@ pub(crate) struct AiSettingsResponse {
     /// Most calls per day (Vietnam time): checks, suggestions and tests together.
     daily_limit: i32,
     used_today: i32,
-    /// Records that wait for a check. At the daily limit they go on the next day.
+    /// Records that wait for a check. At the daily limit they go on the next day. 0 while the state is `off`: nothing is checked then.
     waiting: i64,
     /// Records whose check failed several times; they are checked again once they change.
     failed: i64,

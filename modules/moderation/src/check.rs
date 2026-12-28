@@ -312,6 +312,7 @@ impl EventHandler for AfterMove {
     async fn handle(&self, event: &Delivered) -> Result<(), Error> {
         let transaction = event.tenant.db().begin_write().await?;
         rescan::start(&self.0, &transaction, &event.tenant, Reason::Moved).await?;
+        crate::notice::renew(&self.0.jobs, &transaction, &event.tenant).await?;
         transaction.commit().await
     }
 }
@@ -329,6 +330,7 @@ impl JobHandler for Reconcile {
         let tenant = tenant.ok_or_else(|| Error::internal("a missed check needs its tenant"))?;
         let transaction = tenant.db().begin_write().await?;
         rescan::start(&self.0, &transaction, tenant, Reason::Missed).await?;
+        crate::notice::renew(&self.0.jobs, &transaction, tenant).await?;
         transaction.commit().await
     }
 }

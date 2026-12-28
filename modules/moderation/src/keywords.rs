@@ -365,7 +365,8 @@ impl ModerationService {
         let mut there: BTreeMap<String, KeywordRow> =
             there.into_iter().map(|row| (row.phrase_key.clone(), row)).collect();
         let total = there.len() + lines.keys().filter(|key| !there.contains_key(*key)).count();
-        if total > KEYWORDS_MAX {
+        // Đã quá trần từ trước (bản cũ cộng từ khoá của hai khách khi gộp) thì vẫn sửa được từ đang có: chỉ không thêm từ mới.
+        if total > KEYWORDS_MAX && total > there.len() {
             return Err(full());
         }
         let (now, mut done, mut new) = (Timestamp::now(), Imported::default(), Vec::new());

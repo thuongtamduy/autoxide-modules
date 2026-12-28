@@ -14,6 +14,7 @@ mod ai_scan;
 mod ai_settings;
 mod flow;
 mod keywords;
+mod moves;
 mod notices;
 mod plans;
 mod rescans;

@@ -351,3 +351,42 @@ async fn tran_so_tu_khi_them_dong_thoi() {
     .await
     .unwrap();
 }
+
+/// Khách đang có hơn 500 từ (gộp khách ở bản trước để lại): file chỉ sửa từ đã có vẫn nhập được, để còn đường bớt; file thêm từ mới thì không.
+#[tokio::test]
+async fn qua_tran_van_sua_duoc_bang_file() {
+    TestDatabase::run(async |test| {
+        let (app, _) = app(test).await;
+        let tenant = app.default_tenant();
+        let now = autoxide_kernel::time::Timestamp::now();
+        let rows = (0..501).map(|n| {
+            let phrase = format!("tu so {n}");
+            crate::entity::KeywordRow {
+                id: crate::ids::of("moderation_keyword", &phrase),
+                tenant_id: autoxide_kernel::db::TenantKey::new(tenant.id()),
+                phrase_key: phrase.clone(),
+                phrase,
+                group_code: None,
+                match_accents: false,
+                except_phrases: "[]".to_owned(),
+                enabled: true,
+                created_at: now,
+                updated_at: now,
+            }
+        });
+        let write = tenant.db().begin_write().await.unwrap();
+        write.insert_many(rows).exec().await.unwrap();
+        write.commit().await.unwrap();
+        let import = async |csv: &str| {
+            let body = Some(json!({"csv": csv}));
+            send(&app, "ada", "POST", "/keywords/import", "", body).await
+        };
+        let (status, answer) = import("phrase,enabled\ntừ số 1,no").await;
+        assert_eq!((status, &answer["data"]["changed"]), (StatusCode::OK, &json!(1)), "{answer}");
+        let (status, answer) = import("phrase,enabled\ntừ số 2,no\ntừ mới,yes").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert_eq!(text(&answer, "code"), "moderation.keywords_full");
+    })
+    .await
+    .unwrap();
+}

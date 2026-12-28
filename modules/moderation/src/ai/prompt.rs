@@ -323,18 +323,27 @@ pub(crate) fn matching(
     found
 }
 
-/// Bỏ email và dãy từ 9 chữ số trở lên (số điện thoại, số tài khoản, số giấy tờ; các số cách nhau bằng dấu cách, chấm, phẩy, gạch cũng tính là một dãy).
+/// Ký tự không cắt một dãy số ra làm hai: dấu cách, chấm, phẩy, mọi loại gạch, hai chấm, ngoặc, hình trang trí, dấu không nhìn thấy… Dấu phần trăm, tiền, độ,
+/// inch thì nói rằng số đã hết.
+fn joins(character: char) -> bool {
+    !character.is_alphanumeric()
+        && !matches!(character, '%' | '％' | '₫' | '$' | '€' | '°' | '"' | '″' | '=')
+}
+
+/// Bỏ email và dãy từ 9 chữ số trở lên (số điện thoại, số tài khoản, số giấy tờ), dù các số cách nhau bằng gì ([`joins`]) và viết bằng chữ số nào (`０９`, `①`).
 /// AI không cần chúng để biết một món hàng là gì, nên không gửi: Luật 91/2025/QH15 Điều 30 khoản 1, chỉ xử lý trong phạm vi cần thiết.
 pub(crate) fn mask(text: &str) -> String {
     let words = text.split(char::is_whitespace).map(|word| {
-        let email = word.split_once('@').is_some_and(|(name, host)| {
-            !name.is_empty() && host.contains('.') && !host.starts_with('.')
+        // `＠`, `．`: dạng toàn chiều rộng của bàn phím Nhật, Trung.
+        let dot = |character| matches!(character, '.' | '．');
+        let email = word.split_once(['@', '＠']).is_some_and(|(name, host)| {
+            !name.is_empty() && host.contains(dot) && !host.starts_with(dot)
         });
         if email { "[email]" } else { word }
     });
     let text = words.collect::<Vec<_>>().join(" ");
     let mut out = String::with_capacity(text.len());
-    // Dãy số đang đọc, và bao nhiêu byte đầu của nó kết thúc bằng chữ số (phần đuôi chỉ là dấu cách thì trả lại).
+    // Dãy số đang đọc, và bao nhiêu byte đầu của nó kết thúc bằng chữ số (phần đuôi sau chữ số cuối thì trả lại).
     let (mut run, mut end, mut digits) = (String::new(), 0, 0);
     let flush = |run: &mut String, end: &mut usize, digits: &mut usize, out: &mut String| {
         if *digits >= 9 {
@@ -347,10 +356,10 @@ pub(crate) fn mask(text: &str) -> String {
         (*end, *digits) = (0, 0);
     };
     for character in text.chars() {
-        if character.is_ascii_digit() {
+        if character.is_numeric() {
             run.push(character);
             (end, digits) = (run.len(), digits + 1);
-        } else if digits > 0 && matches!(character, ' ' | '.' | ',' | '-' | '/' | '_' | '(' | ')') {
+        } else if digits > 0 && joins(character) {
             run.push(character);
         } else {
             flush(&mut run, &mut end, &mut digits, &mut out);
@@ -440,6 +449,25 @@ mod tests {
             ("+84 900 000 001", "+[number]"),
             ("0900/000/001", "[number]"),
             ("Gọi\u{a0}0900\u{a0}000\u{a0}001 nhé", "Gọi [number] nhé"),
+            // Gạch dài, gạch toán học, hai chấm, dấu giữa dòng, và dấu không nhìn thấy.
+            ("0900–000–001", "[number]"),
+            ("0900 — 000 — 001", "[number]"),
+            ("0900\u{2212}000\u{2011}001", "[number]"),
+            ("0900:000:001", "[number]"),
+            ("0900·000•001", "[number]"),
+            ("0900\u{200b}000\u{200b}001", "[number]"),
+            ("09\u{ad}00\u{feff}000\u{2060}001", "[number]"),
+            // Chữ số và dấu toàn chiều rộng.
+            ("Zalo ０９００００００01", "Zalo [number]"),
+            ("（０９００）　０００．００１", "（[number]"),
+            ("an＠example．com", "[email]"),
+            // Chữ số đóng khung, hình trang trí ở giữa.
+            ("0\u{fe0f}\u{20e3}9\u{fe0f}\u{20e3}0\u{fe0f}\u{20e3}0 000 001", "[number]"),
+            ("Gọi 0900🔥000🔥001!", "Gọi [number]!"),
+            ("0900|000~001*2", "[number]"),
+            ("Giảm 30% 40% 50% 60% 70%", "Giảm 30% 40% 50% 60% 70%"),
+            ("100.000₫, 200.000₫, 300.000₫", "100.000₫, 200.000₫, 300.000₫"),
+            ("Mở cửa 08:00 – 21:00", "Mở cửa 08:00 – 21:00"),
             ("Pod 2% 6000 hơi, 30ml", "Pod 2% 6000 hơi, 30ml"),
             ("Giá 1.200.000đ", "Giá 1.200.000đ"),
             ("size 38 39 40", "size 38 39 40"),

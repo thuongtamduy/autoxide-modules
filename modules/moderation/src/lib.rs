@@ -46,6 +46,7 @@ use autoxide_kernel::privacy::{DataCategory, DataProcessors, Keep, RetentionPoli
 use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::{OnSplit, Relocation};
 use autoxide_kernel::unstable::content::{ContentChecker, Contents};
+use autoxide_kernel::unstable::tenancy::{OnMerge, TablePolicy};
 use autoxide_notifications::api::Notifier;
 
 use crate::ai::Ai;
@@ -81,14 +82,19 @@ const ERROR_DOCS: &str =
 /// Event của core, ghi ở khách NHẬN dữ liệu khi lượt tách / gộp đã xong.
 const RELOCATED: &str = "kernel.relocation_finished";
 
-/// Tách / gộp khách. Mục đi theo nút của bản ghi. Từ khoá và từ đã tắt là vốn chung: bên mới có bản chép. Lượt quét lại, thông báo thì mỗi
-/// khách tự lập ([`AfterMove`]).
+/// Tách / gộp khách. Mục đi theo nút của bản ghi. Lượt quét lại, thông báo thì mỗi khách tự lập ([`AfterMove`]).
+///
+/// Từ khoá và nhóm từ đã tắt là cài đặt của CẢ một khách: tách thì khách mới có bản chép, gộp thì cài đặt của khách nhận giữ nguyên và của khách kia bỏ.
+/// `copy_on_split` thì khác: nó cộng hai bên lại, nên một nhóm mà bên kia tắt sẽ tắt ở cả khách nhận.
 fn relocation() -> Relocation {
+    let own_settings =
+        || TablePolicy::TenantWide { on_split: OnSplit::Copy, on_merge: OnMerge::Skip };
     Relocation::new()
         .by_org(&["moderation_item"])
-        .copy_on_split(&["moderation_keyword", "moderation_switch"])
+        .table("moderation_keyword", own_settings())
+        .table("moderation_switch", own_settings())
         .by_org(&["moderation_ai_check"])
-        .one_per_tenant(&["moderation_state"], OnSplit::Stay)
+        .one_per_tenant_combined("moderation_state", OnSplit::Stay, Arc::new(notice::KeepUntold))
         // Khoá AI là hợp đồng, tiền và quyết định của một cửa hàng: tách hay gộp đều KHÔNG sang khách khác, kể cả khi bên nhận chưa có gì. Bên nhận
         // tự gắn khoá và tự xác nhận lưu ý.
         .ephemeral(&["moderation_ai"])

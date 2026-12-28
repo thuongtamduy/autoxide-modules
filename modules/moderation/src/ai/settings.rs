@@ -183,9 +183,16 @@ impl ModerationService {
     ) -> Result<AiView, Error> {
         let read = tenant.db().read_latest();
         let hint = allows(principal, &read, &MODERATION_AI, scope::root(tenant)).await?;
-        let waiting = read.find::<AiCheck>().filter(AiCheck::DUE_AT.is_not_null()).count().await?;
+        let settings = self.ai_settings(tenant).await?;
+        // Đang tắt thì không ai làm việc đang chờ (hàng của một khách khác vừa gộp vào mang theo việc của nó): kể ra thì trang báo "còn việc" mãi. Dòng vẫn
+        // ở đó, bật lên là chạy tiếp.
+        let mut waiting = 0;
+        if settings.as_ref().is_some_and(|row| row.texts || row.pictures) {
+            let due = read.find::<AiCheck>().filter(AiCheck::DUE_AT.is_not_null());
+            waiting = due.count().await?;
+        }
         let failed = read.find::<AiCheck>().filter(AiCheck::FAILED.eq(true)).count().await?;
-        Ok(AiView { settings: self.ai_settings(tenant).await?, hint, waiting, failed })
+        Ok(AiView { settings, hint, waiting, failed })
     }
 
     /// Đặt mọi phần của cài đặt. `expected`: phiên bản đã đọc (`If-Match`).

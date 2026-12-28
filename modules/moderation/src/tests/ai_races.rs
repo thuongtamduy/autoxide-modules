@@ -84,8 +84,9 @@ async fn tat_trong_luc_dang_chuan_bi_thi_khong_goi() {
         settle(&stage.app).await;
         assert!(stage.robot.take().is_empty());
         let status = stage.status().await;
-        assert_eq!((&status["used_today"], &status["waiting"]), (&json!(0), &json!(1)));
-        // Bật lại thì món đó vẫn còn chờ, không bị mất.
+        // Đang tắt thì không kể việc nào là đang chờ, nhưng nó vẫn còn đó: bật lại là được làm.
+        assert_eq!((&status["used_today"], &status["waiting"]), (&json!(0), &json!(0)));
+        assert_eq!(stage.checks().await.iter().filter(|row| row.due_at.is_some()).count(), 1);
         stage.turn_on(json!({})).await;
         stage.wait(Duration::from_secs(31)).await;
         assert_eq!(stage.robot.take().len(), 1);
