@@ -47,8 +47,8 @@ pub(crate) const REASONS: [&str; 13] = [
     "display",
     "other",
 ];
-/// Hàng mất đi mà không có chứng từ nào đối chiếu được: người ghi được, AI agent thì phải có người duyệt (`adjust_stock`).
-const UNPROVEN: [&str; 3] = ["damage", "expired", "other"];
+/// Hàng mất đi (`other`: hay thêm vào) mà không có chứng từ nào đối chiếu được: người ghi được, AI agent thì phải có người duyệt (`adjust_stock`).
+pub(crate) const UNPROVEN: [&str; 3] = ["damage", "expired", "other"];
 
 /// Lý do hệ thống tự ghi.
 pub(crate) mod reason {

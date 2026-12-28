@@ -25,7 +25,7 @@ use crate::events::{TransferChanged, TransferSnapshot};
 use crate::movements::{
     LotInput, NOTE_MAX, REFERENCE_MAX, check_line_count, check_lot, check_quantity, reason,
 };
-use crate::permissions::{INVENTORY_READ, INVENTORY_WRITE};
+use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ, INVENTORY_WRITE};
 use crate::requests::{Once, TRANSFER};
 use crate::serials::{
     arrive, change_state, check_codes, come_back, leave, lock_codes, take_named, travelling,
@@ -409,8 +409,8 @@ impl InventoryService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Huỷ phiếu đang đi đường: mọi thứ CHƯA nhận về đúng lô ở kho đi. Đã nhận một phần thì đây là nói phần còn lại đi đâu, như giải quyết chênh lệch: phải là
-    /// người. `despite_correction`: như ở [`Settling`](crate::settle::Settling), cũng phải là người nói.
+    /// Huỷ phiếu đang đi đường: mọi thứ CHƯA nhận về đúng lô ở kho đi. Đã nhận một phần thì đây là nói phần còn lại đi đâu, như giải quyết chênh lệch; `despite_correction`
+    /// (như ở [`Settling`](crate::settle::Settling)) cũng vậy. Hai việc đó cần `inventory.adjust` ở kho đi, và phải là người: lệnh này không có bước duyệt.
     pub(crate) async fn cancel_transfer(
         &self,
         tenant: &TenantContext,
@@ -427,13 +427,15 @@ impl InventoryService {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let (row, lines) = self.transfer_to_close(&transaction, principal, id, false).await?;
-            unchanged(expected, row.updated_at)?;
             // Bấm nhận một chuyến không có cái nào thì vẫn là chưa nhận gì.
             let nothing = |line: &TransferLine| line.received.unwrap_or(0) == 0 && line.extra == 0;
             let untouched = lines.iter().all(nothing);
-            if !untouched {
+            if despite_correction || !untouched {
                 by_a_person(principal)?;
+                let at = scope::target(row.org_id);
+                principal.require_write_at(&transaction, &INVENTORY_ADJUST, at).await?;
             }
+            unchanged(expected, row.updated_at)?;
             let find = transaction.find::<Warehouse>();
             let house = find.filter(Warehouse::ID.eq(row.from_warehouse_id)).for_share().one();
             let house = house.await?.ok_or_else(|| warehouse_not_found(row.from_warehouse_id))?;

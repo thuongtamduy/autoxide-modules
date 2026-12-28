@@ -91,7 +91,7 @@ async fn nhan_nhieu_lan() {
         let sent = way.send(5).await;
         way.receive(&sent, 2, json!({"more_coming": true})).await;
         let own = format!("/transfers/{}", id(&sent));
-        let got = ok(&way.app, "kim", "POST", &format!("{own}/cancel"), None).await;
+        let got = ok(&way.app, "ada", "POST", &format!("{own}/cancel"), None).await;
         assert_eq!(
             (&got["status"], &got["discrepancy"], parts(&got)),
             (&json!("received"), &json!(false), [2, 0, 3, 0, 0])

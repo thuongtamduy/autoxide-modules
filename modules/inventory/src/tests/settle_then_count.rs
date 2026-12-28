@@ -282,3 +282,58 @@ case!(dem_roi_moi_ghi_hang_hong, |w| {
         w.close(&w.a, &own, left).await;
     }
 });
+// Huỷ mà bỏ qua câu hỏi "lần sửa sổ kia đã gồm hàng này chưa", hay huỷ phần còn lại của phiếu nhận dở, là quyết định như giải quyết chênh lệch: cần `inventory.adjust`.
+case!(huy_bo_qua_cau_hoi_can_quyen_dieu_chinh, |w| {
+    let denied = (403, "permission_denied");
+    let sure = || Some(json!({"despite_correction": true}));
+    let cancel = |sent: &Value| format!("/transfers/{}/cancel", id(sent));
+    let (whole, part, plain) = (w.send(5).await, w.send(4).await, w.send(3).await);
+    let one = json!({"lines": [{"line_id": part["lines"][0]["id"], "received": 1}]});
+    part_came(&w.app, "kim", &id(&part), one).await;
+    // Chưa ai sửa sổ mà đã nói trước "không sao đâu" thì cũng vậy.
+    refused(&w.app, "kim", "POST", &cancel(&whole), sure(), denied).await;
+    ok(&w.app, "kim", "POST", &cancel(&plain), Some(json!({"despite_correction": false}))).await;
+    post(&w.app, adjustment(&w.a, &w.pan, 1)).await;
+    let asks = (409, "inventory.corrected_since_sent");
+    refused(&w.app, "kim", "POST", &cancel(&whole), None, asks).await;
+    refused(&w.app, "kim", "POST", &cancel(&whole), sure(), denied).await;
+    refused(&w.app, "kim", "POST", &cancel(&part), None, denied).await;
+    refused(&w.app, "kim", "POST", &cancel(&part), sure(), denied).await;
+    assert_eq!(w.on_hand(&w.a).await, 12);
+    ok(&w.app, "ada", "POST", &cancel(&whole), sure()).await;
+    ok(&w.app, "ada", "POST", &cancel(&part), sure()).await;
+    assert_eq!(w.on_hand(&w.a).await, 20);
+    audit(&w.app).await;
+});
+// Phiếu nhập / xuất với lý do không có chứng từ nào đối chiếu được cũng là người ta sửa sổ theo hàng thật.
+case!(phieu_ghi_tay_roi_huy_hay_tru, |w| {
+    let by_hand = async |kind: &str, reason: &str| {
+        let mut paper = receipt(&w.a, &w.pan, 2);
+        (paper["kind"], paper["reason"], paper["note"]) = (json!(kind), json!(reason), json!("x"));
+        post(&w.app, paper).await;
+    };
+    let sent = w.send(2).await;
+    by_hand("receipt", "other").await;
+    asked(&w, &format!("/transfers/{}/cancel", id(&sent)), json!({}), 22).await;
+    let mut left = 22;
+    for reason in ["other", "damage", "expired"] {
+        let sent = w.send(1).await;
+        w.receive(&sent, 2).await;
+        by_hand("issue", reason).await;
+        left -= 4;
+        let settle = format!("/transfers/{}/settle", id(&sent));
+        asked(&w, &settle, json!({"deduct_extra": true}), left).await;
+    }
+});
+// Trừ phần thừa mà chỉ có người THÊM vào sổ (hay xuất hàng bình thường) sau lúc gửi: không thể đã gồm phần trừ này, nên không hỏi.
+case!(sua_nguoc_chieu_roi_tru_phan_thua, |w| {
+    let sent = w.send(10).await;
+    w.receive(&sent, 12).await;
+    post(&w.app, adjustment(&w.a, &w.pan, 3)).await;
+    let mut out = receipt(&w.a, &w.pan, 1);
+    (out["kind"], out["reason"]) = (json!("issue"), json!("sample"));
+    post(&w.app, out).await;
+    w.settle(&sent, json!({"deduct_extra": true})).await;
+    assert_eq!(w.on_hand(&w.a).await, 10);
+    audit(&w.app).await;
+});

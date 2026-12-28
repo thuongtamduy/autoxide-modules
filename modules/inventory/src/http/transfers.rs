@@ -166,7 +166,8 @@ pub(crate) struct SettleTransferRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CancelTransferRequest {
     /// `true`: the stock of the warehouse the goods left was corrected after they were sent (by a stock count, for example), and that correction did NOT cover
-    /// these goods. Default `false`: such a correction is answered with `inventory.corrected_since_sent`. An AI agent, or a call over MCP, may not send it.
+    /// these goods. Default `false`: such a correction is answered with `inventory.corrected_since_sent`. Requires `inventory.adjust` at that warehouse;
+    /// an AI agent, or a call over MCP, may not send it.
     pub(crate) despite_correction: Option<bool>,
 }
 
@@ -444,8 +445,8 @@ async fn receive_transfer(
 
 /// Take back goods that are on their way.
 ///
-/// Requires `inventory.write` at the warehouse they left and the `If-Match` header. What has not arrived returns to the lots it
-/// came from; when some was received already, the transfer is `received` with that part.
+/// Requires `inventory.write` at the warehouse they left and the `If-Match` header; also `inventory.adjust` there when some of the goods were received already, or
+/// with `despite_correction`. What has not arrived returns to the lots it came from; when some was received already, the transfer is `received` with that part.
 /// When a stock count posted since then already found the goods on the shelf, do not cancel (`inventory.corrected_since_sent` asks about that): they would be in
 /// the stock twice. Have the transfer received with 0 of them instead, and settle it without naming them as returned. An AI agent, or a call over MCP,
 /// may only cancel a transfer of which nothing was received; for the rest of another one it lets the warehouse receive and settle it.
@@ -459,7 +460,7 @@ async fn receive_transfer(
     responses(
         (status = 200, description = "The transfer.", body = Data<TransferResponse>, etag),
         (status = 404, description = "No transfer with this id; code `inventory.transfer_not_found`.", body = Problem),
-        (status = 403, description = "An AI agent, or a call over MCP, takes back the rest of a transfer that was received in part, or sends `despite_correction`; code `inventory.needs_a_person`.", body = Problem),
+        (status = 403, description = "The rest of a transfer that was received in part, or `despite_correction`: `inventory.adjust` is missing (`permission_denied`), or an AI agent or a call over MCP asks for it (`inventory.needs_a_person`).", body = Problem),
         (status = 409, description = "It was already received or cancelled (`inventory.transfer_closed`); the stock of the goods was corrected after they were sent (`inventory.corrected_since_sent`).", body = Problem),
         (status = 412, description = "The transfer changed since you read it; code `precondition_failed`.", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),

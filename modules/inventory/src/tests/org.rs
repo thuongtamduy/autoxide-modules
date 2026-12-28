@@ -259,3 +259,42 @@ async fn khoa_rieng_tung_noi() {
     .await
     .unwrap();
 }
+
+/// Huỷ phiếu nhận dở hay kèm `despite_correction` cần quyền điều chỉnh ở kho ĐI: có quyền đó ở kho đến, hay ở nút trên mà không gồm nút dưới, thì không tính.
+#[tokio::test]
+async fn huy_can_quyen_o_kho_di() {
+    TestDatabase::run(async |test| {
+        let tree = Tree::planned();
+        let write = ("inventory.write", Scope::Subtree);
+        let app = builder(test)
+            .member("tren", 0x1, tree.a, &[write, ("inventory.adjust", Scope::Unit)])
+            .member("duoi", 0x2, tree.a1, &[write, ("inventory.adjust", Scope::Subtree)])
+            .build()
+            .await
+            .unwrap();
+        let tree = tree.plant(&app.default_tenant()).await;
+        let top = warehouse(&app, "A", json!({"org_id": tree.a.as_uuid()})).await;
+        let below = warehouse(&app, "A1", json!({"org_id": tree.a1.as_uuid()})).await;
+        let pan = goods(&app, "CHAO").await;
+        let sure = || Some(json!({"despite_correction": true}));
+        for (from, to, may) in [(&below, &top, "duoi"), (&top, &below, "tren")] {
+            post(&app, receipt(from, &pan, 9)).await;
+            let body = json!({"from_warehouse_id": from, "to_warehouse_id": to, "lines": [{"variant_id": pan, "quantity": 2}]});
+            let whole = ok(&app, "ada", "POST", "/transfers", Some(body.clone())).await;
+            let part = ok(&app, "ada", "POST", "/transfers", Some(body)).await;
+            let one = json!({"lines": [{"line_id": part["lines"][0]["id"], "received": 1}]});
+            part_came(&app, "ada", &id(&part), one).await;
+            for (sent, body) in [(&whole, sure()), (&part, None)] {
+                let uri = format!("/inventory/transfers/{}/cancel", id(sent));
+                let other = if may == "duoi" { "tren" } else { "duoi" };
+                let (status, answer) = call(&app, other, "POST", &uri, "*", body.clone()).await;
+                assert!([403, 404].contains(&status.as_u16()), "{other}: {status} {answer}");
+                let (status, answer) = call(&app, may, "POST", &uri, "*", body).await;
+                assert_eq!(status, StatusCode::OK, "{may}: {answer}");
+            }
+        }
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
+}

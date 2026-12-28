@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::book::{Book, Slot};
 use crate::entity::{Entry, TransferLine, kind};
-use crate::movements::reason;
+use crate::movements::{UNPROVEN, reason};
 
 /// Hàng của phiếu làm sổ của kho đi đổi chiều nào.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +39,7 @@ pub(crate) async fn refuse_covered(
     }
     // `Lot::corrected` tính cả phiếu chuyển khác vừa huỷ: chỉ hỏi lại khi có người sửa số thật.
     let kinds = [kind::COUNT, kind::ADJUSTMENT].map(str::to_owned);
-    let reasons = reason::CORRECTIONS.map(str::to_owned);
+    let reasons = reason::CORRECTIONS.into_iter().chain(UNPROVEN).map(str::to_owned);
     let by_hand = Cond::any().with(Entry::KIND.is_in(kinds)).with(Entry::REASON.is_in(reasons));
     let find = transaction.find::<Entry>().filter(Entry::STOCK_ID.eq(lot.stock_id));
     let find = find.filter(Entry::SEQUENCE.gt(sent)).filter(Entry::LOT_ID.eq(lot.id));
@@ -56,7 +56,7 @@ pub(crate) async fn refuse_covered(
 fn corrected_since_sent(variant_id: Uuid, lot: &str) -> Error {
     Error::conflict(
         "inventory.corrected_since_sent",
-        "The stock of the variant `{variant_id}` (lot `{lot}`) was corrected after the transfer was sent, and that may have covered these goods already. If it did not, send `despite_correction`.",
+        "The stock of the variant `{variant_id}` (lot `{lot}`) was corrected after the transfer was sent, and that may have covered these goods already. A person has to decide this: if it did not, they send `despite_correction`.",
     )
     .with_param("variant_id", variant_id)
     .with_param("lot", lot)
