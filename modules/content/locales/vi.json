@@ -62,7 +62,7 @@
   "content.schedule_not_allowed": "Chỉ người đăng nhập thẳng vào website này mới hẹn giờ được: truy cập hỗ trợ, uỷ quyền, nhân sự nền tảng hay \"xem như\" thì không, vì lịch chạy sau khi họ đã rời đi.",
   "content.schedule_not_found": "Mục nội dung này không có lịch `{id}`.",
   "content.schedule_not_pending": "Lịch `{id}` không còn chờ (đang ở trạng thái `{status}`).",
-  "content.schedule_owner_deleted": "Lịch đã bị huỷ vì tài khoản hẹn giờ đã bị xoá.",
+  "content.schedule_owner_deleted": "Lịch không chạy vì tài khoản hẹn giờ đã bị xoá. Hãy hẹn lại từ một tài khoản khác.",
   "content.schedule_run_failed": "Lịch không chạy được do lỗi máy chủ sau nhiều lần thử; hãy hẹn lại.",
   "content.schedule_superseded": "Lịch đã bị huỷ vì mục được đăng, gỡ, lưu trữ hay ẩn vì lý do pháp lý bằng tay.",
   "content.site_invalid": "`site` phải là khoá website: chữ thường a-z, số và `-`, tối đa 40 ký tự.",
@@ -280,6 +280,6 @@
   "content.reviews_waiting.body": "Có người vừa gửi bài viết hoặc trang để duyệt. Chúng chưa lên website cho tới khi một người có quyền đăng xem rồi đăng, hoặc từ chối. Mở danh sách để xem các mục đang chờ.",
   "content.reviews_waiting.short": "Có bài viết hoặc trang đang chờ duyệt",
   "content.schedules_failed.title": "Một bài hẹn giờ đã không được đăng hoặc gỡ",
-  "content.schedules_failed.body": "Một lịch hẹn không chạy được đúng giờ, nên có bài viết hoặc trang chưa được đăng, hoặc vẫn còn trên website. Mở danh sách lịch hỏng để xem mục nào và vì sao, rồi đăng, gỡ hoặc hẹn lại.",
+  "content.schedules_failed.body": "Một lịch hẹn không chạy được đúng giờ, hoặc sẽ không chạy vì tài khoản hẹn giờ đã bị xoá, nên có bài viết hoặc trang không được đăng, hoặc vẫn còn trên website. Mở danh sách lịch hỏng để xem mục nào và vì sao, rồi đăng, gỡ hoặc hẹn lại.",
   "content.schedules_failed.short": "Một bài hẹn giờ đã không được đăng hoặc gỡ"
 }

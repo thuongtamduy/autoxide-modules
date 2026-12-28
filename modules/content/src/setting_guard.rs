@@ -5,7 +5,7 @@
 //! - Chỉ từ chối điều lệnh này làm hỏng (`modules_common::settings::introduced`).
 //! - **Vẫn phải chịu được bộ sai lúc chạy** (`addresses.rs`): cấu hình của chương trình đổi, khách được tách / gộp, hay một trang được đăng đúng
 //!   lúc cài đặt đang lưu thì không đi qua đây.
-//! - Bản nháp nằm ở tiền tố thì không cản: nó không đăng vào đó được. Người đổi cài đặt có thể không đọc được nó, nên cũng không nói;
+//! - Bản nháp nằm ở tiền tố thì không cản: lệnh đăng từ chối nó (`publish.rs`). Người đổi cài đặt có thể không đọc được nó, nên cũng không nói;
 //!   `POST /addresses/check` nói với người đọc được.
 
 use autoxide_kernel::db::{Queries as _, TenantTx};

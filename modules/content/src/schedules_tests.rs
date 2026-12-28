@@ -423,9 +423,9 @@ async fn lam_tay_huy_lich() {
     .unwrap();
 }
 
-/// Xoá tài khoản: lịch còn chờ của người đó bị huỷ, mọi lịch bỏ dấu người hẹn (cả khi module tắt).
+/// Xoá tài khoản: lịch còn chờ của người đó hỏng ngay, mọi lịch bỏ dấu người hẹn (cả khi module tắt).
 #[tokio::test]
-async fn xoa_tai_khoan_huy_lich() {
+async fn xoa_tai_khoan_thi_lich_hong() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
         let tenant = app.default_tenant();
@@ -442,13 +442,13 @@ async fn xoa_tai_khoan_huy_lich() {
             json!({"before": {"id": Uuid::from_u128(ADA)}}),
         );
         crate::people::People::offline().handle(&deleted).await.unwrap();
-        let canceled = stored(&tenant, &pending).await;
-        assert_eq!(canceled.status, "canceled");
-        assert_eq!(canceled.error_code.as_deref(), Some("content.schedule_owner_deleted"));
-        assert_eq!(canceled.created_by, None);
-        assert_eq!(canceled.requested_by, None);
+        let ended = stored(&tenant, &pending).await;
+        assert_eq!(ended.status, "failed");
+        assert_eq!(ended.error_code.as_deref(), Some("content.schedule_owner_deleted"));
+        assert_eq!(ended.created_by, None);
+        assert_eq!(ended.requested_by, None);
         assert_eq!(stored(&tenant, &done).await.created_by, None);
-        // Chạy hai lần an toàn; job của lịch đã huỷ bỏ qua.
+        // Chạy hai lần an toàn; job của lịch đã hỏng bỏ qua.
         crate::people::People::offline().handle(&deleted).await.unwrap();
         assert!(later(&app, 31).await >= 1);
         assert_eq!(entry(&tenant, &id).await.status, "published");

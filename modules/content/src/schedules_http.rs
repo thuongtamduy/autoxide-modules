@@ -48,8 +48,9 @@ pub(crate) struct ScheduleResponse {
     /// schedule it again.
     entry_version: Option<String>,
     /// Why it failed (the code of the error publishing or taking down by hand would have given, e.g.
-    /// `content.path_has_redirect`), or why the server canceled it (`content.schedule_superseded`,
-    /// `content.schedule_owner_deleted`). `permission_revoked`, `actor_revoked` or `credential_revoked`: the person who
+    /// `content.path_has_redirect`), or why the server canceled it (`content.schedule_superseded`).
+    /// `content.schedule_owner_deleted`: the account that made it was deleted, which ends its waiting schedules at once,
+    /// before `run_at`. `permission_revoked`, `actor_revoked` or `credential_revoked`: the person who
     /// made it lost the permission, their account was locked or deleted, or the API key they used was revoked. `null`
     /// otherwise. `content.schedule_missed`: the server could not publish within a day of `run_at`, so it did not publish
     /// that late (a take-down runs however late).

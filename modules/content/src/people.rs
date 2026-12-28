@@ -124,9 +124,9 @@ impl People {
             .filter(Entry::CREATED_BY.eq(Some(user_id)))
             .exec()
             .await?;
-        // Lịch người đó hẹn: lịch còn chờ bị huỷ (không chạy như người đã bị xoá), bỏ dấu người hẹn. TRƯỚC phiên bản: câu
-        // này chờ lịch của họ đang chạy dở, mà lịch đó ghi một phiên bản mang id họ.
-        schedules::forget_user(&transaction, user_id).await?;
+        // Lịch người đó hẹn: lịch còn chờ thành `failed` (không chạy như người đã bị xoá) và báo người đăng bài, bỏ dấu người hẹn.
+        // TRƯỚC phiên bản: câu này chờ lịch của họ đang chạy dở, mà lịch đó ghi một phiên bản mang id họ.
+        schedules::forget_user(&transaction, tenant, self.outbox.as_ref(), user_id).await?;
         // Phiên bản người đó lưu: nội dung ở lại, chỉ bỏ dấu người lưu (như mục).
         revisions::forget_user(&transaction, user_id).await?;
         // Hồ sơ tác giả liên kết với tài khoản là dữ liệu cá nhân của chính họ: xoá hẳn, cùng transaction. Sau mọi khoá trên

@@ -165,6 +165,8 @@ mod publish_tests;
 #[cfg(test)]
 mod redirects_auto_tests;
 #[cfg(test)]
+mod redirects_language_tests;
+#[cfg(test)]
 mod redirects_scope_tests;
 #[cfg(test)]
 mod redirects_tests;
@@ -369,7 +371,7 @@ impl Module for ContentModule {
                 "content.entries",
                 "Posts and pages with the account that created each, the schedules set for them with the account that \
                  set each, and review requests with the account that sent each: kept until the entry is deleted; the \
-                 account is removed from them, and its waiting schedules are canceled, when it is deleted.",
+                 account is removed from them, and its waiting schedules fail, when it is deleted.",
                 DataCategory::Basic,
                 Keep::UntilDeleted,
             )])

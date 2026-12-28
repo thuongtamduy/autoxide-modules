@@ -13,7 +13,7 @@ use autoxide_kernel::db::{Queries as _, TenantRead};
 use autoxide_kernel::error::{Error, ErrorKind};
 use autoxide_kernel::tenancy::TenantContext;
 
-use crate::addresses::{self, Address, PREFIXED};
+use crate::addresses::{self, Address, PREFIXED, Place};
 use crate::api::SiteChoice;
 use crate::entity::EntryListing;
 use crate::prefix_history;
@@ -244,7 +244,7 @@ impl Lookup<'_> {
                     true => self.address.prefixes.full(&redirect.scope, &url),
                     false => url,
                 };
-                let href = self.address.redirect_href(self.locale, &location);
+                let Place { path: location, href } = self.address.target(self.locale, &location);
                 Ok(Resolved::Redirect(Moved { status: redirect.status_code, location, href }))
             }
             _ => Err(gone(self.path)),

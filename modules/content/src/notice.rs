@@ -65,8 +65,9 @@ pub(crate) const SCHEDULES_FAILED: NotificationKind = NotificationKind::new(
     NotificationTemplate::new(
         "content.schedules_failed",
         "A scheduled post or page was not published or taken down",
-        "A schedule could not run at its time, so a post or page was not published, or is still on the website. Open the \
-         list of failed schedules to see which one and why, then publish, take down or schedule it again.",
+        "A schedule could not run at its time, or will not run because the account that made it was deleted. A post or page \
+         is not published, or stays on the website. Open the list of failed schedules to see which one and why, then \
+         publish, take down or schedule it again.",
         "A scheduled post or page was not published or taken down",
     ),
 )

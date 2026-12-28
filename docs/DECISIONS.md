@@ -201,8 +201,8 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
 ## Vận hành
 
 - **Đêm đầu sau khi lên core 0.9.0, dữ liệu của người đã mất tài khoản bị dọn ở MỌI module** (27/12/2026). Job `privacy.forget_gone` (02:00 giờ Việt Nam) hỏi từng module đang giữ dấu của ai (`PersonalData::people`), rồi cho mọi module xoá phần của người không còn tài khoản ở khách nào. Trước đó job chỉ nhìn sổ của
-  `privacy`. Dọn rồi không lấy lại được: hồ sơ khách gắn với tài khoản đó, cả điểm và hạng; email, số điện thoại, ghi chú trên đơn đã đóng của họ; giỏ hàng; bài gửi form lúc đăng nhập; đăng ký bản tin; bình luận; hồ sơ tác giả kèm ảnh; và tên họ ở chỗ người lập đơn, lập phiếu kho, viết ghi chú, sửa điểm, đặt hạng, soạn quy tắc điểm. Lịch đăng bài đang chờ mà họ
-  đặt thì bị huỷ, đợt bản tin họ hẹn thì không gửi: đúng như lúc xoá một tài khoản ở chính khách này.
+  `privacy`. Dọn rồi không lấy lại được: hồ sơ khách gắn với tài khoản đó, cả điểm và hạng; email, số điện thoại, ghi chú trên đơn đã đóng của họ; giỏ hàng; bài gửi form lúc đăng nhập; đăng ký bản tin; bình luận; hồ sơ tác giả kèm ảnh; và tên họ ở chỗ người lập đơn, lập phiếu kho, viết ghi chú, sửa điểm, đặt hạng, soạn quy tắc điểm. Lịch đăng, gỡ bài đang chờ mà họ
+  đặt thì hỏng và người đăng bài được báo, đợt bản tin họ hẹn thì không gửi: đúng như lúc xoá một tài khoản ở chính khách này.
   - **Trước đêm đó, người vận hành phải chắc bảng tài khoản đủ.** Database chính từng khôi phục từ bản sao lưu cũ, hay từng chuyển tài khoản giữa hai hệ thống, thì phải có lại đủ tài khoản TRƯỚC khi job chạy; chưa chắc thì tắt module `privacy` tới khi xong.
   - Khôi phục database về sau cũng vậy: có lại tài khoản trước, rồi mới bật worker.
   - **Khách đã TÁCH ra dựa vào tài khoản ở khách cũ.** Tách nhánh chỉ mang theo tài khoản có vai trò trong nhánh; tài khoản của người mua ở lại khách cũ, còn hồ sơ và đơn của họ sang khách mới và vẫn mang ID đó. Từ bản này, người mua xoá tài khoản ở khách cũ thì trong một ngày khách mới cũng bỏ hồ sơ và liên hệ trên đơn đã
@@ -443,7 +443,9 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     `APP_CONTENT_TAG_PREFIX`). Chỉ bài viết được không có tiền tố (`/`): `/<slug>` của chuyên mục sẽ lẫn với địa chỉ của trang.
   - **`path` và `href`:** mọi response công khai trả cả hai cho bài, bản dịch, chuyên mục, thẻ, chuyển hướng (`location` / `href`). `path` không
     có tiền tố ngôn ngữ (như trước), `href` có: đặt thẳng vào link. Menu trả `href` như vậy. Link người quản trị GÕ TAY (mục menu, banner,
-    canonical) giữ nguyên như gõ; đích `/…` của chuyển hướng tay là địa chỉ trong ngôn ngữ của nó nên `href` thêm tiền tố, trừ khi đã gõ sẵn.
+    canonical) giữ nguyên như gõ; đích `/…` của chuyển hướng tay (phạm vi `site`) là địa chỉ trong ngôn ngữ của nó, `href` thêm tiền tố. Gõ sẵn tiền tố của
+    chính ngôn ngữ đó (`/en/y`) thì lúc lưu bỏ đi, để hai cách gõ là MỘT đích và kiểm vòng không sót; dòng lưu từ trước còn mang nó thì đọc, kiểm vòng đều hiểu như nhau. Tiền tố của
+    ngôn ngữ khác thì giữ.
   - **`resolve`** nhận cả chuyên mục và thẻ (`result: term`; chưa có bài đang đăng thì 404, cùng số câu truy vấn với slug không có). `locale` bỏ
     trống thì `path` là đúng địa chỉ người đọc gõ, ngôn ngữ lấy từ tiền tố của nó.
   - **Đổi tiền tố thì địa chỉ cũ TỰ chuyển hướng (301)**, không thì website mất thứ hạng tìm kiếm. Không viết lại dòng nào: bài, chuyên mục và
@@ -461,8 +463,8 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     trên (website không hỏng vì cài đặt). **Lưu cài đặt mà làm ra chỗ sai thì bị từ chối** (`setting_guard.rs`, `SettingGuard` của core): cùng luật và mã lỗi với
     `POST /content/addresses/check` (422 `content.prefix_duplicate`, `content.prefix_is_locale`, `content.prefix_in_module`; 409 `content.prefix_is_page`), cộng 422 khi ngôn ngữ mặc định ra ngoài danh sách. Chỉ từ chối điều lệnh này làm hỏng, nên
     chỗ sai có từ trước vẫn sửa dần được. `check` còn để thử trước khi lưu. Bộ sai vẫn có thể có vì đổi cấu hình chương trình, tách / gộp khách, hay trang được đăng đúng lúc đang lưu: `GET /content/addresses` liệt kê quy ước, tiền tố cũ, chỗ sai của từng website (tool MCP cùng tên).
-  - **Trang không được ở địa chỉ của một tiền tố hay dưới nó** (422 `content.path_is_prefix`: tạo, đổi slug, chuyển, dịch; cả trang con đi theo), xét tiền
-    tố của mọi website trong khách. Trang có sẵn từ trước vẫn thắng bài viết ở cùng địa chỉ. Trang danh sách ở đúng `/bai-viet` là việc của giao diện.
+  - **Trang không được ở địa chỉ của một tiền tố hay dưới nó** (422 `content.path_is_prefix`: tạo, đổi slug, chuyển, dịch, và lúc ĐĂNG một bản nháp có từ trước khi tiền tố đó
+    được đặt; cả trang con đi theo), xét tiền tố của mọi website trong khách. Lúc đăng chỉ kiểm khi địa chỉ đang đăng là mới hay đổi: trang đang hiện ở đó từ trước vẫn sửa và đăng lại được, và vẫn thắng bài viết ở cùng địa chỉ. Trang danh sách ở đúng `/bai-viet` là việc của giao diện.
   - **Địa chỉ của module khác trên cùng website (K13, `neighbours.rs`):** module có trang riêng (`catalog`) đăng ký với `content` lúc khởi động (`Content::keep_addresses`, trait `AddressOwner`), nên `content` hỏi được
     "ai đang dùng tiền tố nào" mà không phụ thuộc nó. Trang không vào được đó (422 `content.path_in_module`: như `path_is_prefix`, và cả lúc ĐĂNG một bản nháp có từ trước), `POST /content/addresses/check` từ chối tiền tố trùng, nằm trên hay
     nằm dưới tiền tố kia (422 `content.prefix_in_module`). Slug tự sinh thì tránh ra. Phía `catalog` và hai lệnh cùng lúc: mục "Địa chỉ và ảnh" của `catalog`.
@@ -1210,9 +1212,10 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   việc của họ thì bài vẫn lên — hẹn giờ là để không phải ngồi đó; nghi tài khoản bị chiếm thì khoá tài khoản hay huỷ lịch
   (`GET /schedules?status=pending`), chỉ đăng xuất là chưa đủ. Quyền bị rút đúng khoảnh khắc giữa lần kiểm và lúc ghi
   (vài mili giây) thì lịch vẫn chạy, như một lệnh tay đang chạy dở. Lối vào tạm (hỗ trợ, uỷ quyền, nhân sự nền tảng, "xem
-  như") không hẹn được (403 `content.schedule_not_allowed`); xoá tài khoản thì lịch còn chờ của họ bị huỷ ngay
-  (`content.schedule_owner_deleted`) và mọi lịch bỏ `created_by` (không phát event `content.schedule_canceled` cho việc
-  này: đường xoá tài khoản chạy cả khi module ngủ, không có outbox). Hẹn tối đa một năm: xa hơn nhiều khả năng là gõ nhầm.
+  như") không hẹn được (403 `content.schedule_not_allowed`); xoá tài khoản thì lịch còn chờ của họ, cả lịch GỠ, thành `failed` ngay
+  (`content.schedule_owner_deleted`), kèm event `content.schedule_failed` và tin báo người đăng bài như mọi lịch hỏng, và mọi lịch bỏ `created_by`. Lịch gỡ không tự chạy thay người đã xoá: cùng luật với
+  người mất quyền, và người bị cho nghỉ có thể đã hẹn gỡ cả website. Báo ngay lúc xoá chứ không đợi tới giờ hẹn, để còn kịp hẹn lại; im lặng thì bài hết hạn nằm lại mãi (tới 28/12/2026 lịch bị
+  huỷ mà không ai được báo). Module đang tắt thì không có event, tin báo gửi khi module bật lại. Hẹn tối đa một năm: xa hơn nhiều khả năng là gõ nhầm.
 - `published_at`: đăng theo lịch y như đăng tay — lần đăng đầu thì là giờ chạy THẬT (không phải giờ hẹn; job có thể trễ
   vài chục giây hay lâu hơn khi máy chủ dừng), đã từng đăng thì giữ ngày đăng đầu. Không có đặt `published_at` tay.
 - Việc tay thắng lịch, cùng transaction của việc tay: đăng tay huỷ lịch đăng còn chờ (đã đăng sớm hơn; lịch gỡ ở lại),

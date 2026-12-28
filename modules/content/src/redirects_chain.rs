@@ -14,6 +14,10 @@
 //! đăng (bản đăng thắng mọi chuyển hướng ở đó), và mục thôi đăng thì nó thành 410. Nhưng nó có thể khép một vòng trên dữ
 //! liệu (chuyển hướng tay ở địa chỉ mới của bài, bị bài che), nên mỗi địa chỉ chỉ đi qua một lần.
 //!
+//! Chỉ đi trong một ngôn ngữ: đích `/…` của một chuyển hướng luôn ở ngôn ngữ của nó, trừ khi gõ sẵn tiền tố của ngôn ngữ khác, và từ
+//! ngôn ngữ không mặc định thì không trỏ sang ngôn ngữ khác bằng `/…` được (`href` thêm tiền tố của chính nó), nên không có vòng nào
+//! qua hai ngôn ngữ.
+//!
 //! Giới hạn: tính theo tiền tố lúc ghi. Khách đổi tiền tố sau đó thì các chuyển hướng cũ không kiểm lại.
 
 use std::collections::HashSet;
@@ -21,7 +25,7 @@ use std::collections::HashSet;
 use autoxide_kernel::db::{Cond, Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 
-use crate::addresses::{Mounts, PREFIXED};
+use crate::addresses::{Mounts, PREFIXED, without_language};
 use crate::redirects::{Redirect, SITE};
 
 /// Số chuyển hướng liên tiếp tối đa người đọc phải đi qua (kể cả chuyển hướng đang ghi). Chuỗi dài làm chậm trang và
@@ -78,9 +82,12 @@ pub(crate) async fn check(
     Ok(())
 }
 
-/// Đích của `row` khi ở trong site, dạng địa chỉ đầy đủ.
+/// Đích của `row` khi ở trong site, dạng địa chỉ đầy đủ như người đọc được dẫn tới: không kể tiền tố ngôn ngữ gõ sẵn (`/en/a` ở bản
+/// tiếng Anh là `/a`; dòng ghi từ trước còn mang nó).
 fn targets(mounts: &Mounts, row: &Redirect) -> Vec<String> {
-    row.to_path.as_deref().map(|path| mounts.full(&row.scope, path)).unwrap_or_default()
+    let Some(path) = row.to_path.as_deref() else { return Vec::new() };
+    let full = mounts.full(&row.scope, path);
+    full.iter().map(|address| without_language(&row.locale, address)).collect()
 }
 
 struct Walk<'a> {
@@ -103,7 +110,14 @@ impl Walk<'_> {
 
     /// Các chuyển hướng khác có đích ở một địa chỉ trong `level`.
     async fn arriving(&self, level: &HashSet<String>) -> Result<Vec<Redirect>, Error> {
-        let stored = self.stored(level).into_iter().map(Some);
+        let mut stored = self.stored(level);
+        // Dòng ghi từ trước còn mang tiền tố ngôn ngữ trong đích.
+        let language = &self.row.locale;
+        stored.extend(level.iter().map(|address| match address.as_str() {
+            "/" => format!("/{language}"),
+            address => format!("/{language}{address}"),
+        }));
+        let stored = stored.into_iter().map(Some);
         let mut found = self.find(Redirect::TO_PATH.is_in(stored)).await?;
         found.retain(|found| targets(self.mounts, found).iter().any(|to| level.contains(to)));
         Ok(found)

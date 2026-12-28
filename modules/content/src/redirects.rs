@@ -23,7 +23,7 @@ use autoxide_kernel::version;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::addresses::{AddressBook, Mounts};
+use crate::addresses::{AddressBook, Mounts, without_language};
 use crate::config;
 use crate::permissions::{CONTENT_MANAGE, CONTENT_READ};
 use crate::redirects_chain;
@@ -256,6 +256,7 @@ impl RedirectService {
         let (Some(locale), Some(from_path), true) = (locale, from_path, problems.is_empty()) else {
             return Err(Error::validation(problems));
         };
+        let target = target.map(|target| in_language(target, &locale));
         let org = scope::unit_for_new(tenant, principal, &CONTENT_MANAGE, input.org_id).await?;
         let now = Timestamp::now();
         let redirect = Redirect {
@@ -424,7 +425,13 @@ impl RedirectService {
         }
         // Ghép thay đổi vào bản hiện tại rồi kiểm cặp mã / đích một lần nữa trên kết quả.
         let status_code = status_code.unwrap_or(before.status_code);
+        let language = locale.unwrap_or_else(|| before.locale.clone());
         let (to_url, to_path) = match target {
+            // Địa chỉ dưới một tiền tố (chuyển hướng tự động của bài) không mang tiền tố ngôn ngữ: `/en` ở đó là slug của bài.
+            Some(Some(target)) if before.scope == SITE => {
+                let target = in_language(target, &language);
+                (Some(target.url), target.path)
+            }
             Some(Some(target)) => (Some(target.url), target.path),
             // Lỗi của `to_url` đã báo ở trên; nhánh này không tới.
             Some(None) => (None, None),
@@ -436,7 +443,7 @@ impl RedirectService {
             return Err(Error::validation(problems));
         }
         let merged = Redirect {
-            locale: locale.unwrap_or_else(|| before.locale.clone()),
+            locale: language,
             from_path: from_path.flatten().unwrap_or_else(|| before.from_path.clone()),
             to_url,
             to_path,
@@ -645,6 +652,18 @@ fn check_to(raw: &str, problems: &mut Vec<FieldError>) -> Option<Target> {
             );
             None
         }
+    }
+}
+
+/// Đích trong site của chuyển hướng ngôn ngữ `locale`, lưu không kèm tiền tố của chính ngôn ngữ đó: website thêm nó lúc trả
+/// (`Address::target`), và phép chặn vòng so được với nguồn.
+fn in_language(target: Target, locale: &str) -> Target {
+    match target.path {
+        Some(path) => Target {
+            url: without_language(locale, &target.url),
+            path: Some(without_language(locale, &path)),
+        },
+        None => target,
     }
 }
 
