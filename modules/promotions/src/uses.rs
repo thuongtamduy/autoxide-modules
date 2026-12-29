@@ -246,7 +246,9 @@ impl PromotionService {
     async fn follow_customer(&self, tenant: &TenantContext, known: Uuid) -> Result<(), Error> {
         match self.customer_now(tenant, known).await? {
             Some(now) if now == known => Ok(()),
-            now => move_customer(tenant, &[known], now, false).await,
+            Some(now) => move_customer(tenant, &[known], Some(now), false).await,
+            // Hồ sơ vừa bị xoá, mà không biết là cửa hàng xoá hay chính người đó đòi xoá: bỏ cả tài khoản.
+            None => move_customer(tenant, &[known], None, true).await,
         }
     }
 

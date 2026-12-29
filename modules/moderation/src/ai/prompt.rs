@@ -323,50 +323,121 @@ pub(crate) fn matching(
     found
 }
 
-/// Ký tự không cắt một dãy số ra làm hai: dấu cách, chấm, phẩy, mọi loại gạch, hai chấm, ngoặc, hình trang trí, dấu không nhìn thấy… Dấu phần trăm, tiền, độ,
-/// inch thì nói rằng số đã hết.
-fn joins(character: char) -> bool {
-    !character.is_alphanumeric()
-        && !matches!(character, '%' | '％' | '₫' | '$' | '€' | '°' | '"' | '″' | '=')
+/// Ký tự nằm giữa các chữ số mà vẫn là MỘT số: dấu cách, chấm, phẩy, gạch ngắn, gạch chéo, ngoặc (cả dạng toàn chiều rộng), khung quanh chữ số, và thứ không nhìn thấy.
+fn inside_number(character: char) -> bool {
+    matches!(
+        character,
+        ' ' | '.' | ',' | '-' | '/' | '_' | '(' | ')' | '．' | '，' | '－' | '／' | '＿' | '（' | '）' | '\u{3000}'
+            | '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{fe0e}' | '\u{fe0f}' | '\u{20e3}'
+    )
 }
 
-/// Bỏ email và dãy từ 9 chữ số trở lên (số điện thoại, số tài khoản, số giấy tờ), dù các số cách nhau bằng gì ([`joins`]) và viết bằng chữ số nào (`０９`, `①`).
-/// AI không cần chúng để biết một món hàng là gì, nên không gửi: Luật 91/2025/QH15 Điều 30 khoản 1, chỉ xử lý trong phạm vi cần thiết.
+/// `digits` bắt đầu như một số điện thoại Việt Nam (`09…`, `028…`, `849…`): số đó dài bao nhiêu chữ số.
+fn phone_length(digits: &str) -> Option<usize> {
+    let (code, local) = match digits.strip_prefix('0') {
+        Some(local) => (1, local),
+        None => (2, digits.strip_prefix("84")?),
+    };
+    match local.chars().next()? {
+        '3' | '5' | '7' | '8' | '9' => Some(code + 9),
+        '2' => Some(code + 10),
+        _ => None,
+    }
+}
+
+/// Một số trong dòng chữ, viết liền hay cách bằng [`inside_number`].
+struct Digits {
+    /// Vị trí trong dòng, từ chữ số đầu tới hết chữ số cuối.
+    from: usize,
+    to: usize,
+    /// Chỉ các chữ số, dạng `0`–`9`; dạng khác không đổi được thì `?`.
+    value: String,
+}
+
+/// Các số trong `text`, theo thứ tự.
+fn numbers(text: &str) -> Vec<Digits> {
+    let mut found: Vec<Digits> = Vec::new();
+    let mut open = false;
+    for (at, character) in text.char_indices() {
+        if character.is_numeric() {
+            if !open {
+                found.push(Digits { from: at, to: at, value: String::new() });
+            }
+            open = true;
+            if let Some(last) = found.last_mut() {
+                last.to = at + character.len_utf8();
+                last.value.push(plain_digit(character));
+            }
+        } else if !inside_number(character) {
+            open = false;
+        }
+    }
+    found
+}
+
+/// Chữ số toàn chiều rộng, đóng khung thành chữ số thường.
+fn plain_digit(character: char) -> char {
+    let from = |zero: char| u32::from(character).checked_sub(u32::from(zero)).filter(|n| *n < 10);
+    let circled = u32::from(character).checked_sub(u32::from('①')).filter(|n| *n < 9);
+    let digit = from('0').or_else(|| from('０')).or_else(|| circled.map(|n| n + 1));
+    let digit = digit.or(if character == '⓪' { Some(0) } else { None });
+    digit.and_then(|digit| char::from_digit(digit, 10)).unwrap_or('?')
+}
+
+/// Dãy số bắt đầu ở `all[0]` là số phải che thì gồm mấy số: một số từ 9 chữ số; hay một số điện thoại bị cắt bằng dấu bất kỳ (`0900–000–001`, `0900🔥000🔥001`). Cắt như vậy thì phải đúng
+/// là số điện thoại: khoảng giá, khoảng ngày, kích thước cũng là nhiều số cách nhau bằng gạch, dấu nhân, vạch đứng.
+fn secret(text: &str, all: &[Digits]) -> Option<usize> {
+    let first = all.first()?;
+    if first.value.len() >= 9 {
+        return Some(1);
+    }
+    let mut value = String::new();
+    for (count, one) in all.iter().enumerate() {
+        let before = count.checked_sub(1).and_then(|last| all.get(last));
+        let between = before.and_then(|before| text.get(before.to..one.from)).unwrap_or_default();
+        if between.chars().any(char::is_alphanumeric) {
+            return None;
+        }
+        value.push_str(&one.value);
+        // Chưa đủ chữ số để biết đầu số thì đọc tiếp.
+        let wanted = match phone_length(&value) {
+            Some(wanted) => wanted,
+            None if value.len() < 3 => continue,
+            None => return None,
+        };
+        if value.len() >= wanted {
+            return (value.len() == wanted).then_some(count + 1);
+        }
+    }
+    None
+}
+
+/// Bỏ email, số từ 9 chữ số trở lên và số điện thoại bị cắt ([`secret`]). AI không cần chúng để biết một món hàng là gì, nên không gửi: Luật 91/2025/QH15 Điều 30 khoản 1, chỉ xử lý trong
+/// phạm vi cần thiết.
 pub(crate) fn mask(text: &str) -> String {
     let words = text.split(char::is_whitespace).map(|word| {
         // `＠`, `．`: dạng toàn chiều rộng của bàn phím Nhật, Trung.
-        let dot = |character| matches!(character, '.' | '．');
-        let email = word.split_once(['@', '＠']).is_some_and(|(name, host)| {
+        let dot = |character| matches!(character, '.' | '．' | '。');
+        let email = word.rsplit_once(['@', '＠', '﹫']).is_some_and(|(name, host)| {
             !name.is_empty() && host.contains(dot) && !host.starts_with(dot)
         });
         if email { "[email]" } else { word }
     });
     let text = words.collect::<Vec<_>>().join(" ");
+    let all = numbers(&text);
     let mut out = String::with_capacity(text.len());
-    // Dãy số đang đọc, và bao nhiêu byte đầu của nó kết thúc bằng chữ số (phần đuôi sau chữ số cuối thì trả lại).
-    let (mut run, mut end, mut digits) = (String::new(), 0, 0);
-    let flush = |run: &mut String, end: &mut usize, digits: &mut usize, out: &mut String| {
-        if *digits >= 9 {
-            out.push_str("[number]");
-            out.push_str(&run[*end..]);
-        } else {
-            out.push_str(run);
-        }
-        run.clear();
-        (*end, *digits) = (0, 0);
-    };
-    for character in text.chars() {
-        if character.is_numeric() {
-            run.push(character);
-            (end, digits) = (run.len(), digits + 1);
-        } else if digits > 0 && joins(character) {
-            run.push(character);
-        } else {
-            flush(&mut run, &mut end, &mut digits, &mut out);
-            out.push(character);
-        }
+    let (mut done, mut at) = (0, 0);
+    while let Some(first) = all.get(at) {
+        let Some(count) = secret(&text, &all[at..]) else {
+            at += 1;
+            continue;
+        };
+        at += count;
+        out.push_str(&text[done..first.from]);
+        out.push_str("[number]");
+        done = all[at - 1].to;
     }
-    flush(&mut run, &mut end, &mut digits, &mut out);
+    out.push_str(&text[done..]);
     out
 }
 
@@ -463,10 +534,23 @@ mod tests {
             ("an＠example．com", "[email]"),
             // Chữ số đóng khung, hình trang trí ở giữa.
             ("0\u{fe0f}\u{20e3}9\u{fe0f}\u{20e3}0\u{fe0f}\u{20e3}0 000 001", "[number]"),
+            ("⓪⑨⓪⓪🔥000🔥001", "[number]"),
             ("Gọi 0900🔥000🔥001!", "Gọi [number]!"),
-            ("0900|000~001*2", "[number]"),
+            ("0900|000~001*2", "[number]*2"),
             ("Giảm 30% 40% 50% 60% 70%", "Giảm 30% 40% 50% 60% 70%"),
             ("100.000₫, 200.000₫, 300.000₫", "100.000₫, 200.000₫, 300.000₫"),
+            ("0900=000=001", "[number]"),
+            ("Gọi 0900–000–001 | 0911–000–002", "Gọi [number] | [number]"),
+            ("028–0000–0001", "[number]"),
+            ("Zalo @shop:an@example.com", "Zalo [email]"),
+            ("an@example。com", "[email]"),
+            // Khoảng giá, khoảng ngày, kích thước, dãy cỡ, bảng giá: không phải số điện thoại.
+            ("Giá 1.200.000 – 1.500.000", "Giá 1.200.000 – 1.500.000"),
+            ("1200×600×750 mm", "1200×600×750 mm"),
+            ("Từ 01/01/2027 – 31/01/2027", "Từ 01/01/2027 – 31/01/2027"),
+            ("Từ 03/02/2027 – 10/03/2027", "Từ 03/02/2027 – 10/03/2027"),
+            ("Size 36 | 37 | 38 | 39 | 40", "Size 36 | 37 | 38 | 39 | 40"),
+            ("100.000 | 200.000 | 300.000", "100.000 | 200.000 | 300.000"),
             ("Mở cửa 08:00 – 21:00", "Mở cửa 08:00 – 21:00"),
             ("Pod 2% 6000 hơi, 30ml", "Pod 2% 6000 hơi, 30ml"),
             ("Giá 1.200.000đ", "Giá 1.200.000đ"),

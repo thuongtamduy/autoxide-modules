@@ -9,7 +9,7 @@ use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Date;
 use catalog::api::MAX_IDS;
 use inventory::api::StockQuery;
-use modules_money::{Money, RoundingMode, RuleBook, TaxTreatment, Taxed};
+use modules_money::{Money, Ratio, RoundingMode, RuleBook, TaxTreatment, Taxed};
 use uuid::Uuid;
 
 use super::Line;
@@ -18,12 +18,20 @@ use crate::law;
 use crate::service::PromotionService;
 use crate::sums;
 
+/// Nhóm thuế của hàng thông thường trong bảng của `modules_money`.
+const USUAL_TAX: &str = "vat.standard";
+
 /// Mức thuế, chỉ để chia đồng lẻ như `orders` chia. Chưa biết thì như không chịu thuế, cũng như ở đó.
 fn tax(category: Option<&str>, day: Date) -> TaxTreatment {
     let known = category.and_then(|category| {
         RuleBook::vietnam().and_then(|book| book.treatment_on(category, day)).ok()
     });
     known.unwrap_or(TaxTreatment::NotSubject)
+}
+
+/// Thuế suất thông thường, cho món mà cửa hàng chưa nói thuộc nhóm thuế nào.
+fn usual_tax(day: Date) -> Ratio {
+    tax(Some(USUAL_TAX), day).rate()
 }
 
 impl PromotionService {
@@ -71,12 +79,13 @@ impl PromotionService {
     /// Điền giá vốn vào `items`, theo hàng đang có ở các kho mà nút `org` bán. Không có module `inventory`, gói của khách không gồm nó, hay kho không biết giá vốn của món nào thì món đó giữ
     /// nguyên `None`.
     ///
-    /// Giá vốn của kho không gồm thuế được khấu trừ, còn luật nói giá "phải thanh toán để mua": cộng thuế theo thuế suất của chính món đó, làm tròn lên.
+    /// Giá vốn của kho không gồm thuế được khấu trừ, còn luật nói giá "phải thanh toán để mua": cộng thuế ([`Self::tax_paid`]), làm tròn lên.
     pub(super) async fn put_costs(
         &self,
         tenant: &TenantContext,
         org: Uuid,
         currency: Currency,
+        day: Date,
         items: &mut [Item],
     ) -> Result<(), Error> {
         let Some(inventory) = self.inventory.for_tenant(tenant).await? else { return Ok(()) };
@@ -89,13 +98,59 @@ impl PromotionService {
             let found = found.filter(|cost| cost.currency == currency);
             costs.extend(found.map(|cost| (cost.variant_id, cost.amount_minor)));
         }
+        let rates = self.tax_paid(tenant, costs.keys().copied().collect(), day).await?;
         for item in items {
             let Some(each) = costs.get(&item.variant_id) else { continue };
-            let net = Money::new(sums::times(currency, *each, item.quantity)?, currency);
-            let paid = Taxed::from_net(net, item.tax.rate(), RoundingMode::Up);
-            item.cost = Some(paid.map_err(sums::unexpected)?.gross().minor());
+            // Quá lớn để tính thì chắc chắn hơn giá đang bán: luật cho lấy giá đang bán.
+            let gross = sums::times(currency, *each, item.quantity).ok().and_then(|net| {
+                let rate = rates.get(&item.variant_id).copied().unwrap_or_else(|| usual_tax(day));
+                Some(
+                    Taxed::from_net(Money::new(net, currency), rate, RoundingMode::Up)
+                        .ok()?
+                        .gross(),
+                )
+            });
+            item.cost = Some(gross.map_or(i64::MAX, Money::minor));
         }
         Ok(())
+    }
+
+    /// Thuế suất cửa hàng đã trả khi mua từng món vào. Combo không có thuế suất riêng: lấy mức cao nhất trong các món nó chứa. Món chưa xếp nhóm thuế thì như hàng thông thường. Cả hai đều
+    /// nghiêng về phía giá vốn cao hơn, tức là hạn mức chặt hơn.
+    async fn tax_paid(
+        &self,
+        tenant: &TenantContext,
+        variants: Vec<Uuid>,
+        day: Date,
+    ) -> Result<HashMap<Uuid, Ratio>, Error> {
+        let mut parts: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+        for ids in variants.chunks(MAX_IDS) {
+            for set in self.catalog.bundle_components(tenant, ids).await? {
+                let inside = set.components.iter().map(|part| part.variant_id).collect();
+                parts.insert(set.variant_id, inside);
+            }
+        }
+        let every: BTreeSet<Uuid> =
+            variants.iter().chain(parts.values().flatten()).copied().collect();
+        let every: Vec<Uuid> = every.into_iter().collect();
+        let mut own = HashMap::new();
+        for ids in every.chunks(MAX_IDS) {
+            for info in self.catalog.variants(tenant, ids, None).await? {
+                let rate = match info.tax_category.as_deref() {
+                    Some(category) => tax(Some(category), day).rate(),
+                    None => usual_tax(day),
+                };
+                own.insert(info.id, rate);
+            }
+        }
+        let of = |id: &Uuid| match parts.get(id) {
+            Some(inside) if !inside.is_empty() => {
+                let rates = inside.iter().map(|part| own.get(part).copied());
+                rates.map(|rate| rate.unwrap_or_else(|| usual_tax(day))).max()
+            }
+            _ => own.get(id).copied(),
+        };
+        Ok(variants.iter().filter_map(|id| Some((*id, of(id)?))).collect())
     }
 
     /// Mọi thứ một chương trình có thể nêu để nói tới từng sản phẩm: chính nó, danh mục (kể cả danh mục cha), thương hiệu.

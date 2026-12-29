@@ -91,10 +91,20 @@ async fn takes(store: &Store, program: &str, customer: &str) {
 }
 
 async fn takes_by(service: &PromotionService, store: &Store, program: &str, customer: &str) {
+    takes_as(service, store, program, customer, None).await;
+}
+
+async fn takes_as(
+    service: &PromotionService,
+    store: &Store,
+    program: &str,
+    customer: &str,
+    account: Option<Uuid>,
+) {
     let applied = [::orders::api::AppliedDiscount::new(Some(program.to_owned()), 10_000, None)];
     let vnd = autoxide_kernel::currency::Currency::VND;
     let mut uses = ::orders::api::DiscountUse::new(root(store), vnd, 90_000, &applied);
-    uses.customer_id = Some(uuid(customer));
+    (uses.customer_id, uses.user_id) = (Some(uuid(customer)), account);
     service.take_uses(&store.default_tenant(), Uuid::now_v7(), uses).await.unwrap();
 }
 
@@ -307,8 +317,14 @@ async fn ho_so_doi_trong_khe_luc_ghi_luot() {
         let stays = Some(uuid(&two));
         assert_eq!(named(&store).await, [stays, stays]);
         let delete = overtaken(("DELETE", format!("/customers/{two}"), None));
-        takes_by(&delete, &store, &program, &two).await;
+        takes_as(&delete, &store, &program, &two, Some(Uuid::from_u128(LAN))).await;
         assert_eq!(named(&store).await, [None; 4]);
+        // Có thể chính người đó đòi xoá: tài khoản cũng không ở lại.
+        let tenant = store.default_tenant();
+        let read = tenant.db().read_latest();
+        assert!(!read.find::<Use>().filter(Use::USER_ID.is_not_null()).exists().await.unwrap());
+        let left = read.find::<UsedOrder>().filter(UsedOrder::USER_ID.is_not_null());
+        assert!(!left.exists().await.unwrap());
         // ID không ai biết (đơn cũ, module ngoài) thì giữ nguyên như `orders` nói.
         let nobody = Uuid::now_v7();
         takes(&store, &program, &nobody.to_string()).await;

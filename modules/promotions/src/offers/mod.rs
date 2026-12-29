@@ -107,7 +107,7 @@ impl PromotionService {
         let mut items = self.items(tenant, org, lines, young, with_parts, day).await?;
         let by_cost = |one: &load::Opened| one.program.exemption == law::GIFT_AT_COST;
         if self.config.law && (!codes.is_empty() || found.programs.iter().any(by_cost)) {
-            self.put_costs(tenant, org, currency, &mut items).await?;
+            self.put_costs(tenant, org, currency, day, &mut items).await?;
         }
         let mut basket = Basket::new(currency, policy, items);
         let Sharing { max_percent, max_codes } = found.sharing;

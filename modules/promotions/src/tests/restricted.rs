@@ -117,10 +117,14 @@ async fn khong_soan_khong_bat_duoc() {
             let without = json!({"include": one(kind, target), "exclude": one(kind, target)});
             store.runs(without).await;
         }
+        // Đang bị loại ra mà sửa thành được nêu thì cũng là nêu mới.
+        let without = store.drafts(json!({"exclude": one("product", &product)})).await;
         let plain = store.drafts(json!({"include": one("variant", &pan)})).await;
-        let body = json!({"program": plan(json!({"include": one("product", &product)}))});
-        let answer = refused(&store, "boss", "PUT", &format!("/promotions/programs/{plain}"), Some(body), (422, "validation_failed")).await;
-        assert_eq!(problems(&answer), ["include.0.id:goods_not_promotable"]);
+        for made in [without, plain] {
+            let body = json!({"program": plan(json!({"include": one("product", &product)}))});
+            let answer = refused(&store, "boss", "PUT", &format!("/promotions/programs/{made}"), Some(body), (422, "validation_failed")).await;
+            assert_eq!(problems(&answer), ["include.0.id:goods_not_promotable"]);
+        }
     })
     .await
     .unwrap();

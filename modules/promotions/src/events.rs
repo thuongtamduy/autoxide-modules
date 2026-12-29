@@ -184,6 +184,8 @@ pub(crate) struct SettingsChanged {
     pub org_id: Uuid,
     pub max_percent: Option<String>,
     pub max_codes: Option<i32>,
+    /// How many entries of goods nobody may promote the unit itself declares now.
+    pub restricted_goods: i64,
 }
 
 impl Event for SettingsChanged {

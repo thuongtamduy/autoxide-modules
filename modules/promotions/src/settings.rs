@@ -266,6 +266,7 @@ impl PromotionService {
                 org_id: org,
                 max_percent: after.max_percent.map(text::percent_text),
                 max_codes: after.max_codes,
+                restricted_goods: restricted::all_in([&after])?.len() as i64,
             };
             let subject = Some(format!("promotions.settings:{org}"));
             let actor = Actor::from(principal);

@@ -9,8 +9,10 @@ use autoxide_kernel::time::Timestamp;
 use catalog::api::{MAX_IDS, PageKind, PageRef};
 use uuid::Uuid;
 
-use super::Target;
 use super::input::ProgramInput;
+use super::service::targets_of;
+use super::{Target, from_json};
+use crate::entity::Program;
 use crate::service::{PromotionService, day_of};
 
 /// Ngôn ngữ để hỏi hàng nào đang hiện; hàng người soạn đọc được bằng quyền của họ thì ngôn ngữ nào cũng được.
@@ -18,6 +20,17 @@ const LOCALE: &str = "vi";
 
 fn page(target: &Target) -> Option<PageRef> {
     PageKind::parse(&target.kind).map(|kind| PageRef { kind, id: target.id })
+}
+
+/// Thứ `program` đang nêu đích danh để khuyến mại: `include`, `gifts`, trừ thứ nó loại ra.
+fn named_by(program: &Program) -> Result<BTreeSet<Target>, Error> {
+    let of = |raw: &str| from_json::<Vec<Target>>(raw);
+    let mut named: BTreeSet<Target> = of(&program.include)?.into_iter().collect();
+    named.extend(of(&program.gifts)?);
+    for out in of(&program.exclude)? {
+        named.remove(&out);
+    }
+    Ok(named)
 }
 
 impl PromotionService {
@@ -29,15 +42,16 @@ impl PromotionService {
         principal: &Principal,
         org: Uuid,
         input: &ProgramInput,
-        before: &BTreeSet<Target>,
+        before: Option<&Program>,
     ) -> Result<(), Error> {
+        let (known_before, named_before) = match before {
+            Some(program) => (targets_of(program)?, named_by(program)?),
+            None => Default::default(),
+        };
         let lists =
             [("include", &input.include), ("exclude", &input.exclude), ("gifts", &input.gifts)];
         let all = lists.iter().flat_map(|(_, targets)| targets.iter());
-        let new: BTreeSet<&Target> = all.filter(|target| !before.contains(target)).collect();
-        if new.is_empty() {
-            return Ok(());
-        }
+        let new: BTreeSet<&Target> = all.filter(|target| !known_before.contains(target)).collect();
         let known = self.known_targets(tenant, principal, org, &new).await?;
         let mut problems = Vec::new();
         for (field, targets) in lists {
@@ -59,8 +73,8 @@ impl PromotionService {
         let day = day_of(Timestamp::now().max(input.starts_at));
         let named = lists.iter().filter(|(field, _)| *field != "exclude");
         let named = named.flat_map(|(_, targets)| targets.iter());
-        let named: BTreeSet<&Target> =
-            named.filter(|one| new.contains(one) && !input.exclude.contains(one)).collect();
+        let named = named.filter(|one| !input.exclude.contains(one));
+        let named: BTreeSet<&Target> = named.filter(|one| !named_before.contains(one)).collect();
         let banned = self.banned_targets(tenant, org, &named, day).await?;
         let mut problems = Vec::new();
         for (field, targets) in lists.iter().filter(|(field, _)| *field != "exclude") {

@@ -202,7 +202,7 @@ impl PromotionService {
         };
         principal.require_at(&read, &PROMOTIONS_WRITE, scope::target(org)).await?;
         let (input, checked) = check(input)?;
-        self.check_targets(tenant, principal, org, &input, &BTreeSet::new()).await?;
+        self.check_targets(tenant, principal, org, &input, None).await?;
         let currency = self.catalog.currency(tenant).await?;
         let maker = Maker::of(principal);
         let now = Timestamp::now();
@@ -288,7 +288,7 @@ impl PromotionService {
         let read = tenant.db().read_latest();
         principal.require_at(&read, &PROMOTIONS_WRITE, scope::target(seen.org_id)).await?;
         let (input, checked) = &check(input)?;
-        self.check_targets(tenant, principal, seen.org_id, input, &targets_of(&seen)?).await?;
+        self.check_targets(tenant, principal, seen.org_id, input, Some(&seen)).await?;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_program(&transaction, id).await?;

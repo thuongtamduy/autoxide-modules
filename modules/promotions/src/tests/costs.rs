@@ -194,3 +194,54 @@ async fn tach_gop_khach_van_kiem_gia_von() {
     .await
     .unwrap();
 }
+
+/// Quà là combo, hay món chưa xếp nhóm thuế: thuế đã trả khi mua vào vẫn phải tính. Cả ba món quà đều tốn 54.000 hay hơn, quá hạn mức 50.000.
+#[tokio::test]
+async fn qua_khong_co_nhom_thue_rieng() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let a = store.goods("A", 100_000).await;
+        let single = costing(&store, &store.house, "MOT", 90_000, 50_000).await;
+        let x = costing(&store, &store.house, "X", 50_000, 25_000).await;
+        let y = costing(&store, &store.house, "Y", 50_000, 25_000).await;
+        let body = json!({"kind": "bundle", "translations": [{"locale": "vi", "name": "Bộ"}], "variants": [{"sku": "BO", "price": {"amount_minor": 90_000}}]});
+        let made = ok(&store, "boss", "POST", "/catalog/products", Some(body)).await;
+        let (uri, set) = (format!("/catalog/products/{}", id(&made)), id(&made["variants"][0]));
+        let inside = json!({"components": [{"variant_id": x, "quantity": 1}, {"variant_id": y, "quantity": 1}]});
+        ok(&store, "boss", "PUT", &format!("{uri}/variants/{set}/components"), Some(inside)).await;
+        ok(&store, "boss", "POST", &format!("{uri}/put-on-sale"), None).await;
+        for given in [&single, &set] {
+            declares(&store, root(&store).as_uuid(), &a, given).await;
+            let trial = store.tries(&[(&a, 1), (given, 1)], json!({})).await;
+            assert_eq!(minor(&trial, "discount_minor"), 45_000, "{trial}");
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// Quà có bị hạ hay không thì ai thử giỏ cũng thấy, nên ai soạn được chương trình tuỳ ý mà khai được theo giá vốn thì dò ra giá vốn: phải là người được xem giá vốn.
+#[tokio::test]
+async fn khai_theo_gia_von_thi_phai_duoc_xem_gia_von() {
+    TestDatabase::run(async |test| {
+        let own = ["promotions.read", "promotions.write", "promotions.publish", "catalog.read"];
+        let app = people(builder(test)).user("mkt", 0x3333, &own);
+        let store = stock_up(app.build().await.unwrap()).await;
+        let a = store.goods("A", 100_000).await;
+        let given = costing(&store, &store.house, "QUA", 90_000, 46_297).await;
+        let change = json!({"include": only(&[&a]), "gifts": only(&[&given]),
+            "benefit": {"kind": "buy_get", "percent": null, "buy_quantity": 1, "get_quantity": 1}});
+        let body = json!({"program": plan(change)});
+        let made = id(&ok(&store, "mkt", "POST", "/promotions/programs", Some(body)).await);
+        let uri = format!("/promotions/programs/{made}/legal");
+        let legal = json!({"exemption": "gift_at_cost", "exemption_reference": "HD-01"});
+        let (status, answer) = call(&store, "mkt", "PUT", &uri, Some(legal.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        // Khai trường hợp khác thì không cần; người xem được giá vốn thì khai được, và người kia giữ nguyên lời khai đó được.
+        ok(&store, "mkt", "PUT", &uri, Some(json!({"exemption": null}))).await;
+        ok(&store, "boss", "PUT", &uri, Some(legal.clone())).await;
+        ok(&store, "mkt", "PUT", &uri, Some(legal)).await;
+    })
+    .await
+    .unwrap();
+}
