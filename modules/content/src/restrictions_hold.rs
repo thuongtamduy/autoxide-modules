@@ -7,8 +7,10 @@
 //!
 //! Hai lớp:
 //! - **Không ai vào đúng địa chỉ đó** ([`ensure_free`]), kể cả khi mục bị ẩn đang thắng: xét chung mọi website, vì địa chỉ là chung cả khách.
-//! - **Không thay đổi nào làm 451 thành thứ khác** ([`ensure_moves`], [`ensure_redirect`], [`ensure_mounts`]): chính mục rời đi để lộ thứ nó
-//!   đang che, thứ khác vào một tiền tố từng dùng, website đổi tiền tố. Tính lại câu trả lời của từng website (`restrictions_view.rs`).
+//! - **Không thay đổi nào làm 451 thành thứ khác** ([`ensure_moves`], [`ensure_redirect`], [`ensure_transfer`], [`ensure_mounts`]): chính mục rời đi để
+//!   lộ thứ nó đang che, thứ khác vào một tiền tố từng dùng hay sang nút của website khác, website đổi tiền tố. Tính lại câu trả lời của từng website (`restrictions_view.rs`).
+//!
+//! Chuyên mục / thẻ không cần chặn: `public_resolve.rs` để 451 thắng chúng. Vẫn từ chối việc đưa TRANG của chúng vào địa chỉ đó, để người làm biết.
 //!
 //! Giới hạn: chuyển hướng tay đặt ở địa chỉ cũ TRƯỚC lúc ẩn vẫn thắng. Không qua đây: người vận hành đổi tiền tố bằng biến môi trường, gộp hai
 //! khách, dời nút trong cây tổ chức, website chỉ gắn tên miền mà không khai trong `content.sites`. Đổi ngôn ngữ mặc định thì địa chỉ không có mã
@@ -29,7 +31,7 @@ use crate::public::PublishedListing;
 use crate::redirects::{AUTO, Redirect};
 use crate::redirects_auto::{AddressMove, path_reserved};
 use crate::restrictions::{Restriction, entry_restricted};
-use crate::restrictions_view::{Answer, Content, Edit, Leaving, Stored, Website};
+use crate::restrictions_view::{Answer, Content, Edit, Leaving, Seen, Stored, Website};
 use crate::scope;
 
 /// Các mục ở ngôn ngữ `locale` đang bị ẩn: id → nút. Đi trong index một phần của lệnh chưa gỡ, thường không dòng nào.
@@ -179,6 +181,40 @@ pub(crate) async fn ensure_redirect(
     ensure_answers(transaction, tenant, mounts, of, &touched, &Edit::Redirect(row)).await
 }
 
+/// Như [`ensure_moves`], cho các mục `ids` sắp sang nút `org`: địa chỉ của chúng giữ nguyên, nhưng website của nút đó bắt đầu thấy chúng. `published`:
+/// bản đăng của chúng.
+pub(crate) async fn ensure_transfer(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+    mounts: &Mounts,
+    published: &[PublishedListing],
+    ids: &[Uuid],
+    org: Uuid,
+) -> Result<(), Error> {
+    let former: Vec<(String, String, String)> = transaction
+        .find::<Redirect>()
+        .filter(Redirect::ENTRY_ID.is_in(ids.iter().map(|id| Some(*id))))
+        .filter(Redirect::SOURCE.eq(AUTO.to_owned()))
+        .select((Redirect::LOCALE, Redirect::SCOPE, Redirect::FROM_PATH))
+        .all()
+        .await?;
+    let live = published
+        .iter()
+        .map(|row| (row.locale.clone(), scope_of(&row.kind).to_owned(), row.path.clone()));
+    let mut touched: BTreeMap<String, HashSet<Stored>> = BTreeMap::new();
+    for (locale, scope, path) in live.chain(former) {
+        touched.entry(locale).or_default().insert((scope, path));
+    }
+    for (locale, touched) in &touched {
+        let hidden = hidden(transaction, locale).await?;
+        if !hidden.is_empty() {
+            let edit = Edit::Transfer { ids, org };
+            ensure_answers(transaction, tenant, mounts, (locale, &hidden), touched, &edit).await?;
+        }
+    }
+    Ok(())
+}
+
 /// `edit` sửa nội dung ở các chỗ `touched` mà không website nào thôi trả 451 để hiện thứ khác.
 async fn ensure_answers(
     transaction: &TenantTx,
@@ -221,10 +257,11 @@ async fn ensure_answers(
             after.follow(changes);
         }
         Edit::Redirect(row) => after.redirect(row),
+        Edit::Transfer { ids, org } => after.transfer(ids, *org),
     }
     for (website, address) in asked {
-        let now = |terms| before.answer(website, locale, hidden, &address, terms);
-        if uncovers(now, after.answer(website, locale, hidden, &address, true)) {
+        let now = before.answer(website, locale, hidden, &address);
+        if uncovers(now, after.answer(website, locale, hidden, &address)) {
             return Err(address_used(&address));
         }
     }
@@ -236,12 +273,15 @@ fn addresses(website: &Website, kept: &[Kept]) -> BTreeSet<String> {
     kept.iter().flat_map(|one| website.addresses(&one.scope, &one.path)).collect()
 }
 
-/// Một địa chỉ đang trả 451 mà `after` là thứ khác. `now`: câu trả lời hiện tại, có hay không tính chuyên mục / thẻ. Chuyên mục chưa có bài đang đứng
-/// trước mục bị ẩn thì không phải do thay đổi này.
-fn uncovers(now: impl Fn(bool) -> Answer, after: Answer) -> bool {
-    matches!(after, Answer::Shown(_) | Answer::Term(_))
-        && now(false) == Answer::Hidden
-        && now(true) != after
+/// Thay đổi làm một địa chỉ đang trả 451 trả thứ khác, hay đưa trang của một chuyên mục / thẻ vào một địa chỉ phải trả 451 (người đọc mất trang
+/// đó mà không ai biết). Trang đã ở đó từ trước thì không phải do thay đổi này.
+fn uncovers(now: Seen, after: Seen) -> bool {
+    now.answer == Answer::Hidden
+        && match after.answer {
+            Answer::Shown => true,
+            Answer::Nothing => after.term,
+            Answer::Hidden => after.page.is_some() && after.page != now.page,
+        }
 }
 
 /// Đổi cài đặt website từ `old` sang `new` làm thứ khác hiện ra ở một địa chỉ của mục đang bị ẩn (chuyên mục nhận tiền tố cũ của bài viết, bài
@@ -292,8 +332,8 @@ pub(crate) async fn ensure_mounts(
         let content = Content::read(transaction, locale, &places).await?;
         for (before, after) in &pairs {
             for address in addresses(before, &kept) {
-                let now = |terms| content.answer(before, locale, hidden, &address, terms);
-                if uncovers(now, content.answer(after, locale, hidden, &address, true)) {
+                let now = content.answer(before, locale, hidden, &address);
+                if uncovers(now, content.answer(after, locale, hidden, &address)) {
                     return Err(address_used(&address));
                 }
             }

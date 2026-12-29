@@ -5,7 +5,8 @@
 //! riêng nó, nên gộp chung thì vừa sót vừa từ chối oan. Đổi thứ tự tra ở đó thì đổi cả ở đây; test ngẫu nhiên trong
 //! `restrictions_hold_tests.rs` so hai bên.
 //!
-//! Chuyên mục / thẻ chưa có bài thì `resolve` không trả, nhưng có bài là nó hiện, nên ở đây nó là "có thể hiện" ([`Answer::Term`]).
+//! Chuyên mục / thẻ nhường mục bị ẩn: `resolve` trả 451 ở đó dù chúng đứng trước, vì chúng tự hiện khi có bài đầu tiên (đăng, chuyển nút, gỡ
+//! ẩn bài khác), quá nhiều đường để chặn từng cái. Nên ở đây chúng để riêng ([`Seen`]): có bài hay chưa đều tính là "có thể hiện".
 
 use std::collections::{HashMap, HashSet};
 
@@ -40,10 +41,11 @@ pub(crate) struct Website {
     old: Vec<Stored>,
 }
 
-/// Một bước tra: thứ đang hiện, hay chuyển hướng, ở một địa chỉ trong bảng.
+/// Một bước tra ở một địa chỉ trong bảng: thứ đang hiện ở đó, thứ đang hiện dưới một tiền tố từng dùng (thành 301), hay chuyển hướng.
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
     Live(Stored),
+    Former(Stored),
     Moved(Stored),
 }
 
@@ -126,7 +128,7 @@ impl Website {
                 continue;
             }
             if let Some(part) = addresses::part(prefix, address) {
-                steps.push(Step::Live((scope.clone(), part.clone())));
+                steps.push(Step::Former((scope.clone(), part.clone())));
                 steps.push(Step::Moved((scope.clone(), part)));
             }
         }
@@ -138,7 +140,7 @@ impl Website {
         let steps = self.steps(address).into_iter();
         steps
             .map(|step| match step {
-                Step::Live(place) | Step::Moved(place) => place,
+                Step::Live(place) | Step::Former(place) | Step::Moved(place) => place,
             })
             .collect()
     }
@@ -148,16 +150,24 @@ impl Website {
     }
 }
 
-/// Người đọc nhận gì ở một địa chỉ.
+/// Người đọc nhận gì ở một địa chỉ, không kể chuyên mục / thẻ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Answer {
     Nothing,
     /// 451.
     Hidden,
     /// Mục hay chuyển hướng này.
-    Shown(Uuid),
-    /// Chuyên mục / thẻ này, khi nó có bài.
-    Term(Uuid),
+    Shown,
+}
+
+/// Người đọc nhận gì ở một địa chỉ, khi các chuyên mục / thẻ ở đó có bài.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Seen {
+    pub answer: Answer,
+    /// Chuyên mục / thẻ có trang ở chính địa chỉ này, trước `answer`: mục bị ẩn ở đây thì trang đó cũng trả 451.
+    pub page: Option<Uuid>,
+    /// Có chuyên mục / thẻ (trang của nó hay 301 tới nó) trước `answer`.
+    pub term: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -168,7 +178,6 @@ struct Live {
 
 #[derive(Debug, Clone)]
 struct Moved {
-    id: Uuid,
     org: Uuid,
     owner: Option<Owner>,
     auto: bool,
@@ -195,6 +204,11 @@ pub(crate) struct Leaving<'a> {
 pub(crate) enum Edit<'a> {
     Moves(&'a [Leaving<'a>]),
     Redirect(&'a Redirect),
+    /// Các mục `ids`, cùng địa chỉ cũ của chúng, sang nút `org`.
+    Transfer {
+        ids: &'a [Uuid],
+        org: Uuid,
+    },
 }
 
 impl Content {
@@ -273,7 +287,6 @@ impl Content {
     /// Chuyển hướng `row` được ghi, thay dòng đang ở nguồn của nó.
     pub(crate) fn redirect(&mut self, row: &Redirect) {
         let moved = Moved {
-            id: row.id,
             org: row.org_id,
             owner: Owner::of(row),
             auto: row.source == AUTO,
@@ -326,60 +339,72 @@ impl Content {
             }
             let Some(old) = change.old.map(|old| place(change.scope, old)) else { continue };
             if self.moved.get(&old).is_none_or(|row| row.auto) {
-                let (id, org, owner) = (Uuid::nil(), change.org, Some(change.owner));
-                self.moved.insert(old, Moved { id, org, owner, auto: true, gone });
+                let (org, owner) = (change.org, Some(change.owner));
+                self.moved.insert(old, Moved { org, owner, auto: true, gone });
             }
         }
     }
 
-    /// Người đọc ngôn ngữ `locale` nhận gì ở `address` của `website`. `hidden`: các mục đang bị ẩn; `terms`: có tính chuyên mục, thẻ không.
+    /// Như `transfer.rs::set_unit` sẽ ghi: các mục `ids` và chuyển hướng tự động của chúng sang nút `org`, địa chỉ giữ nguyên.
+    pub(crate) fn transfer(&mut self, ids: &[Uuid], org: Uuid) {
+        let goes = |owner: Owner| owner.entry().is_some_and(|id| ids.contains(&id));
+        for live in self.live.values_mut().filter(|live| goes(live.owner)) {
+            live.org = org;
+        }
+        for row in self.moved.values_mut().filter(|row| row.auto && row.owner.is_some_and(goes)) {
+            row.org = org;
+        }
+    }
+
+    /// Người đọc ngôn ngữ `locale` nhận gì ở `address` của `website`. `hidden`: các mục đang bị ẩn.
     pub(crate) fn answer(
         &self,
         website: &Website,
         locale: &str,
         hidden: &HashMap<Uuid, Uuid>,
         address: &str,
-        terms: bool,
-    ) -> Answer {
+    ) -> Seen {
+        let mut seen = Seen { answer: Answer::Nothing, page: None, term: false };
         if !website.mounted.address.locales.allows(locale) {
-            return Answer::Nothing;
+            return seen;
         }
-        let is_hidden = |owner: Owner| owner.entry().is_some_and(|id| hidden.contains_key(&id));
+        let entry = |id: Uuid| match hidden.contains_key(&id) {
+            true => Answer::Hidden,
+            false => Answer::Shown,
+        };
         for step in website.steps(address) {
-            match step {
-                Step::Live(place) => {
-                    let Some(live) = self.live.get(&place).filter(|live| website.sees(live.org))
-                    else {
-                        continue;
-                    };
-                    match live.owner {
-                        owner if is_hidden(owner) => return Answer::Hidden,
-                        Owner::Entry(id) => return Answer::Shown(id),
-                        Owner::Term(id) if terms => return Answer::Term(id),
-                        Owner::Term(_) => {}
+            let answer = match &step {
+                Step::Live(place) | Step::Former(place) => {
+                    let live = self.live.get(place).filter(|live| website.sees(live.org));
+                    match live.map(|live| live.owner) {
+                        None => continue,
+                        Some(Owner::Entry(id)) => entry(id),
+                        Some(Owner::Term(id)) => {
+                            seen.term = true;
+                            if matches!(step, Step::Live(_)) {
+                                seen.page = seen.page.or(Some(id));
+                            }
+                            continue;
+                        }
                     }
                 }
                 Step::Moved(place) => {
-                    let Some(row) = self.moved.get(&place).filter(|row| website.sees(row.org))
-                    else {
-                        continue;
-                    };
-                    let owner = row.owner.filter(|_| row.auto);
-                    match owner {
-                        Some(owner) if is_hidden(owner) => return Answer::Hidden,
+                    let row = self.moved.get(place).filter(|row| website.sees(row.org));
+                    let Some(row) = row else { continue };
+                    match row.owner.filter(|_| row.auto) {
+                        Some(Owner::Entry(id)) if entry(id) == Answer::Hidden => Answer::Hidden,
                         // 410 tự động của một trang nhường mọi thứ sau nó.
-                        _ if row.auto && row.gone && place.0 == SITE => {}
-                        Some(Owner::Term(id)) if !row.gone => {
-                            if terms {
-                                return Answer::Term(id);
-                            }
+                        _ if row.auto && row.gone && place.0 == SITE => continue,
+                        Some(Owner::Term(_)) if !row.gone => {
+                            seen.term = true;
+                            continue;
                         }
-                        Some(Owner::Entry(id)) => return Answer::Shown(id),
-                        _ => return Answer::Shown(row.id),
+                        _ => Answer::Shown,
                     }
                 }
-            }
+            };
+            return Seen { answer, ..seen };
         }
-        Answer::Nothing
+        seen
     }
 }

@@ -143,9 +143,14 @@ async fn chu_tu_xoa_dung_han_phan_con_lai_o_lai() {
         assert!(row(&app, "ada", authority).await.is_some());
         app.clock().set(day(2034, 6, 11));
         run(&app).await;
-        for order in [complaint, authority, early] {
+        for order in [authority, early] {
             assert_eq!(row(&app, "ada", order).await, None);
         }
+        // Nguyên văn của lệnh này bị xoá sớm mới chín tháng: dấu vết của việc đó ở lại cho đủ 12.
+        assert!(row(&app, "ada", complaint).await.is_some());
+        app.clock().set(day(2034, 9, 13));
+        run(&app).await;
+        assert_eq!(row(&app, "ada", complaint).await, None);
         assert_eq!(row(&app, "ada", active).await.as_ref(), Some(&before[2]));
     })
     .await
@@ -196,6 +201,39 @@ async fn chu_tu_xoa_dung_han_qua_tach_va_gop() {
 }
 
 /// Người khiếu nại đòi xoá: chữ của hồ sơ ở lại, bản xuất nói rõ vì sao. Sổ không còn chữ thì không nói gì.
+/// Nguyên văn bị xoá sớm gần cuối hạn của sổ: ai xoá, vì sao vẫn còn đủ 12 tháng, rồi cả dòng mới đi.
+#[tokio::test]
+async fn dau_vet_xoa_som_con_du_han() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        app.clock().set(day(2031, 1, 15));
+        let mut orders = Vec::new();
+        for slug in ["mot", "hai"] {
+            let new = json!({"kind": "post", "locale": "vi", "title": "Bài", "slug": slug});
+            let post = id(&made(&app, "/entries", "ada", new).await);
+            publish(&app, "ada", &post).await;
+            let order = hide(&app, "ada", &post, "complaint").await;
+            show(&app, "ada", &order).await;
+            orders.push(order);
+        }
+        app.clock().set(day(2032, 12, 20));
+        run(&app).await;
+        let uri = format!("/restrictions/{}/erase-content", orders[0]);
+        let why = json!({"erase_reason": NAME});
+        assert!(call(&app, "POST", &uri, "ada", Some(why)).await.0.is_success());
+        app.clock().set(day(2033, 1, 17));
+        run(&app).await;
+        let kept = row(&app, "ada", &orders[0]).await.expect("việc xoá mới được 4 tuần");
+        assert_eq!(kept["restriction"]["erase_reason"], json!(NAME));
+        assert_eq!(row(&app, "ada", &orders[1]).await, None, "lệnh kia hết hạn thì đi");
+        app.clock().set(day(2033, 12, 22));
+        run(&app).await;
+        assert_eq!(row(&app, "ada", &orders[0]).await, None);
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn yeu_cau_xoa_khong_cham_chu_va_ban_xuat_noi_ro() {
     TestDatabase::run(async |test| {
@@ -219,7 +257,8 @@ async fn yeu_cau_xoa_khong_cham_chu_va_ban_xuat_noi_ro() {
         let before = row(&app, "ada", &order).await.unwrap();
         for subject in [&person, &contact] {
             let found = export(subject).await;
-            assert!(found["kept_after_erasure"].is_string(), "{found}");
+            let why = found["kept_after_erasure"].as_str().unwrap();
+            assert!(why.contains("erases them 12 months after"), "đúng hạn đang đặt: {why}");
             assert!(!found.to_string().contains(NAME), "không đưa chữ của hồ sơ ra: {found}");
             people.erase(&tenant, subject).await.unwrap();
         }

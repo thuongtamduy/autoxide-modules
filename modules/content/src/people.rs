@@ -7,7 +7,7 @@
 //! - Người không có tài khoản: hồ sơ tác giả (khách mời viết bài) là "person record" của kernel, tra theo id hồ sơ
 //!   (`Subject::Contact`). Module không có cột email hay số điện thoại nào.
 //! - Người khiếu nại có thể được nêu tên trong chữ tự do của sổ ẩn: phần đó là hồ sơ pháp lý, không xoá theo yêu cầu mà tự xoá khi hết hạn
-//!   (`restrictions_clean.rs`); bản xuất nói rõ ([`KEPT_BY_LAW`]).
+//!   (`restrictions_clean.rs`); bản xuất nói rõ ([`kept_text`]).
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Cond, Queries as _};
@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::ai_label::EntryAi;
+use crate::api::RESTRICTION_MONTHS;
 use crate::authors::{self, Author};
 use crate::authors_erased;
 use crate::entity::{Entry, EntryListing};
@@ -30,25 +31,33 @@ use crate::schedules::Schedule;
 use crate::{ai_label, revisions, schedules, tree};
 
 /// Nói trước phần sẽ còn lại sau khi xoá, và vì sao (Luật 91/2025/QH15 Điều 14 khoản 2, 5).
-const KEPT_BY_LAW: &str = "The record of content hidden for a legal reason is kept as the law requires, and is not erased on \
-     request. Its basis, reference, note and reasons may name the person who complained; they erase themselves some months \
-     after the restriction is lifted (12 unless the server sets another number), the rest of the record after 24.";
+/// `text_months`: hạn chữ tự do đang đặt trên máy chủ. Mức của luật và mức của chương trình để riêng: đừng nói cả 24 tháng là luật đòi.
+fn kept_text(text_months: u32) -> String {
+    format!(
+        "The record of content hidden for a legal reason is not erased on request: the law wants it kept for at least 12 \
+         months, and it is a legal record. Its basis, reference, note and reasons may name the person who complained; this \
+         server erases them {text_months} months after the restriction is lifted, and the rest of the record after \
+         {RESTRICTION_MONTHS} months."
+    )
+}
 
 pub(crate) struct People {
     /// `None`: module đang tắt.
     outbox: Option<Outbox>,
     held: HeldFiles,
+    /// Số tháng giữ chữ tự do của sổ ẩn (`restrictions_clean.rs`).
+    text_months: u32,
 }
 
 impl People {
-    pub(crate) fn new(outbox: Option<Outbox>, held: HeldFiles) -> Self {
-        People { outbox, held }
+    pub(crate) fn new(outbox: Option<Outbox>, held: HeldFiles, text_months: u32) -> Self {
+        People { outbox, held, text_months }
     }
 
     /// Như khi module tắt và không có `files`.
     #[cfg(test)]
     pub(crate) fn offline() -> Self {
-        People::new(None, HeldFiles::default())
+        People::new(None, HeldFiles::default(), crate::api::RESTRICTION_TEXT_MONTHS)
     }
 
     /// Đóng ảnh của các hồ sơ `authors` (đọc bản mới nhất), trước transaction xoá chúng. Đóng đích danh: người trong ảnh đòi xoá dữ liệu của họ,
@@ -84,10 +93,10 @@ impl People {
 
     /// Lời báo cho người không có tài khoản. Module không tìm được một người trong chữ tự do của sổ ẩn, nên báo khi sổ còn chữ: nhân sự xử lý
     /// yêu cầu tự tra sổ. Không báo khi sổ không có gì, để câu trả lời "không giữ gì" vẫn đúng.
-    async fn kept_by_law(&self, tenant: &TenantContext) -> Result<Option<&'static str>, Error> {
+    async fn kept_by_law(&self, tenant: &TenantContext) -> Result<Option<String>, Error> {
         let read = tenant.db().read_latest();
         let find = read.find::<Restriction>().filter(restrictions_clean::with_text());
-        Ok(find.exists().await?.then_some(KEPT_BY_LAW))
+        Ok(find.exists().await?.then(|| kept_text(self.text_months)))
     }
 
     /// Hồ sơ tác giả trong bản xuất. `photo_public_url`: địa chỉ ai cũng mở được của ảnh — nhân sự xử lý yêu cầu xoá thử lại nó sau
@@ -223,6 +232,7 @@ impl PersonalData for People {
             .order_asc(Restriction::ID)
             .all()
             .await?;
+        let kept = kept_text(self.text_months);
         Ok(json!({
             "authors": profiles,
             "entries": entries.iter().map(|entry| json!({
@@ -262,8 +272,8 @@ impl PersonalData for People {
                     .content_erased_at
                     .filter(|_| row.content_erased_by == Some(user_id)),
                 // Trong từng dòng, không ở cấp ngoài: `privacy` của core đếm mỗi chữ ở cấp ngoài là một mục còn giữ, nên người không còn gì ở
-                // đây cũng thành "còn dữ liệu".
-                "kept_after_erasure": KEPT_BY_LAW,
+                // đây cũng thành "còn dữ liệu". Vì vậy người khiếu nại CÓ tài khoản không thấy lời này: họ có nó ở danh mục lưu trữ của `privacy`.
+                "kept_after_erasure": kept,
             })).collect::<Vec<_>>(),
         }))
     }

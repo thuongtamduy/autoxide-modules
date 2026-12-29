@@ -5,7 +5,8 @@
 //! (`post`, `category`, `tag`; đích `/…` ghép lại tiền tố); rồi, địa chỉ nằm dưới một tiền tố website từng dùng
 //! (`prefix_history.rs`), 301 tới địa chỉ hiện tại. Chuyển hướng 410 → lỗi 410 `content.public_gone`; không có gì → 404
 //! `content.public_not_found`. Mục đang bị ẩn vì lý do pháp lý (`restrictions.rs`): 451 `content.public_restricted` ở mọi địa
-//! chỉ của nó, cả dưới tiền tố cũ.
+//! chỉ của nó, cả dưới tiền tố cũ. Chuyên mục / thẻ đứng trước nó ở địa chỉ đó cũng nhường: chúng tự hiện khi có bài đầu tiên, nên không
+//! thì 451 mất lúc nào không ai biết (`restrictions_view.rs` tính cùng luật).
 //!
 //! Chuyên mục / thẻ chưa có bài đang đăng báo như không có, ở địa chỉ hiện tại lẫn địa chỉ cũ.
 
@@ -18,12 +19,14 @@ use crate::api::SiteChoice;
 use crate::entity::EntryListing;
 use crate::prefix_history;
 use crate::public::{
-    PublicEntry, PublicService, TermKey, TermView, checked_locale, live_term, restricted,
+    PublicEntry, PublicService, RESTRICTED, TermKey, TermView, checked_locale, live_term,
+    restricted,
 };
 use crate::public_load;
 use crate::publish::Published;
 use crate::redirects::{self, AUTO, GONE, Redirect};
 use crate::redirects_check::{self, URL_MAX_BYTES};
+use crate::restrictions::Restriction;
 use crate::service::EntryKind;
 use crate::sites::{self, Site};
 
@@ -97,18 +100,33 @@ impl PublicService {
             locale: &locale,
             path,
         };
+        let (found, by_term) = lookup.steps(true).await?;
+        if by_term && lookup.any_restricted().await? {
+            // Không kể chuyên mục / thẻ mà là 451 thì 451 thắng.
+            match lookup.steps(false).await {
+                Err(error) if error.code() == RESTRICTED => return Err(error),
+                _ => {}
+            }
+        }
+        Ok(found)
+    }
+}
 
+impl Lookup<'_> {
+    /// Đi hết các bước. `terms`: có kể chuyên mục / thẻ không. Kèm kết quả: nó là trang của một chuyên mục / thẻ hay dẫn tới đó.
+    async fn steps(&self, terms: bool) -> Result<(Resolved, bool), Error> {
+        let Lookup { address, path, .. } = *self;
         // 1. Đang hiện: trang ở đúng địa chỉ, rồi thứ ở phần sau từng tiền tố.
-        if let Some(live) = lookup.live(redirects::SITE, path).await? {
-            return lookup.show(live).await;
+        if let Some(live) = self.live(redirects::SITE, path, terms).await? {
+            return self.show(live).await;
         }
         let parts: Vec<(&str, String)> = PREFIXED
             .into_iter()
             .filter_map(|scope| Some((scope, addresses::part(address.prefixes.of(scope), path)?)))
             .collect();
         for (scope, part) in &parts {
-            if let Some(live) = lookup.live(scope, part).await? {
-                return lookup.show(live).await;
+            if let Some(live) = self.live(scope, part, terms).await? {
+                return self.show(live).await;
             }
         }
 
@@ -116,55 +134,63 @@ impl PublicService {
         //    này) nhường các bước sau: một bài viết sau đó dùng lại địa chỉ rồi đổi slug thì địa chỉ này dẫn tới bài viết,
         //    không phải "đã gỡ".
         let mut taken_down = false;
-        if let Some(redirect) = lookup.redirect(redirects::SITE, path).await? {
-            lookup.ensure_not_restricted(&redirect).await?;
+        if let Some(redirect) = self.redirect(redirects::SITE, path).await? {
+            self.ensure_not_restricted(&redirect).await?;
             if redirect.source == AUTO && redirect.status_code == GONE {
                 taken_down = true;
             } else {
-                return lookup.follow(redirect);
+                return Ok((self.follow(redirect)?, false));
             }
         }
 
         // 3. Chuyển hướng của phần sau tiền tố.
         for (scope, part) in &parts {
-            if let Some(found) = lookup.moved(scope, part).await? {
+            if let Some(found) = self.moved(scope, part, terms).await? {
                 return Ok(found);
             }
         }
 
         // 4. Địa chỉ dưới tiền tố website từng dùng.
-        let units = match lookup.site {
+        let units = match self.site {
             Some(site) => site.chain.clone(),
-            None => vec![addresses::tenant_unit(tenant)],
+            None => vec![addresses::tenant_unit(self.tenant)],
         };
-        for old in prefix_history::of_units(&read, units).await? {
+        for old in prefix_history::of_units(self.read, units).await? {
             let scope = old.scope.as_str();
             if address.prefixes.of(scope) == old.prefix {
                 continue;
             }
             let Some(part) = addresses::part(&old.prefix, path) else { continue };
-            if let Some(live) = lookup.live(scope, &part).await? {
-                return lookup.point_to(live);
+            if let Some(live) = self.live(scope, &part, terms).await? {
+                return self.point_to(live);
             }
-            if let Some(found) = lookup.moved(scope, &part).await? {
+            if let Some(found) = self.moved(scope, &part, terms).await? {
                 return Ok(found);
             }
         }
         Err(if taken_down { gone(path) } else { not_found(path) })
     }
-}
 
-impl Lookup<'_> {
+    /// Có mục nào của ngôn ngữ này đang bị ẩn. Đi trong index một phần của lệnh chưa gỡ, thường không dòng nào.
+    async fn any_restricted(&self) -> Result<bool, Error> {
+        self.read
+            .find::<Restriction>()
+            .filter(Restriction::LIFTED_AT.is_null())
+            .filter(Restriction::LOCALE.eq(self.locale.to_owned()))
+            .exists()
+            .await
+    }
+
     /// Thứ đang hiện ở `path` của phạm vi `scope`. Của nhánh khác (website không thấy) coi như không có. Mục tra một dòng
     /// qua unique `(tenant_id, kind, locale, path)`; mục đang bị ẩn vẫn trả ra (người gọi báo 451).
-    async fn live(&self, scope: &str, path: &str) -> Result<Option<Live>, Error> {
+    async fn live(&self, scope: &str, path: &str, terms: bool) -> Result<Option<Live>, Error> {
         let kind = match scope {
             redirects::SITE => EntryKind::Page,
             redirects::POSTS => EntryKind::Post,
             kind => {
                 // Slug là một đoạn: `/a/b` dưới tiền tố không phải địa chỉ của chuyên mục nào.
                 let slug = &path[1..];
-                if slug.is_empty() || slug.contains('/') {
+                if !terms || slug.is_empty() || slug.contains('/') {
                     return Ok(None);
                 }
                 return self.term(kind, TermKey::Slug(slug)).await;
@@ -188,20 +214,21 @@ impl Lookup<'_> {
     }
 
     /// Trả thứ đang hiện `live` cho người đọc.
-    async fn show(&self, live: Live) -> Result<Resolved, Error> {
+    async fn show(&self, live: Live) -> Result<(Resolved, bool), Error> {
         match live {
             Live::Entry(entry) if entry.restricted => Err(restricted()),
             Live::Entry(entry) => {
                 let entry =
                     self.service.decorate_entry(self.read, self.site, *entry, self.address).await?;
-                Ok(Resolved::Entry(Box::new(entry)))
+                Ok((Resolved::Entry(Box::new(entry)), false))
             }
-            Live::Term(term) => Ok(Resolved::Term(term)),
+            Live::Term(term) => Ok((Resolved::Term(term), true)),
         }
     }
 
     /// 301 tới địa chỉ hiện tại của `live`.
-    fn point_to(&self, live: Live) -> Result<Resolved, Error> {
+    fn point_to(&self, live: Live) -> Result<(Resolved, bool), Error> {
+        let by_term = matches!(live, Live::Term(_));
         let place = match live {
             Live::Entry(entry) if entry.restricted => return Err(restricted()),
             Live::Entry(entry) => {
@@ -210,7 +237,8 @@ impl Lookup<'_> {
             }
             Live::Term(term) => term.place,
         };
-        Ok(Resolved::Redirect(Moved { status: MOVED, location: place.path, href: place.href }))
+        let moved = Moved { status: MOVED, location: place.path, href: place.href };
+        Ok((Resolved::Redirect(moved), by_term))
     }
 
     /// Chuyển hướng website thấy được ở nguồn `path` của phạm vi `scope`.
@@ -222,16 +250,22 @@ impl Lookup<'_> {
 
     /// Chuyển hướng ở `path` của phạm vi `scope` (có tiền tố). Chuyển hướng tự động của chuyên mục / thẻ chỉ có tác dụng khi
     /// trang đích đang hiện, và luôn tới địa chỉ hiện tại của nó.
-    async fn moved(&self, scope: &str, path: &str) -> Result<Option<Resolved>, Error> {
+    async fn moved(
+        &self,
+        scope: &str,
+        path: &str,
+        terms: bool,
+    ) -> Result<Option<(Resolved, bool)>, Error> {
         let Some(redirect) = self.redirect(scope, path).await? else { return Ok(None) };
         self.ensure_not_restricted(&redirect).await?;
         let term = redirect.term_id.filter(|_| redirect.source == AUTO);
         match term {
+            Some(_) if redirect.status_code != GONE && !terms => Ok(None),
             Some(term) if redirect.status_code != GONE => {
                 let live = self.term(scope, TermKey::Id(term)).await?;
                 live.map(|live| self.point_to(live)).transpose()
             }
-            _ => self.follow(redirect).map(Some),
+            _ => Ok(Some((self.follow(redirect)?, false))),
         }
     }
 

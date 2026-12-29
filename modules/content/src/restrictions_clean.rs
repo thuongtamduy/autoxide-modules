@@ -1,6 +1,6 @@
 //! Job dọn hằng ngày của sổ lệnh ẩn, mọi khách. Lệnh chưa gỡ không bao giờ bị dọn. Chạy lại vô hại. Con số: `api/takedown_law.rs`.
 //!
-//! - Lệnh gỡ đã quá hạn giữ sổ: xoá cả dòng, kèm nguyên văn trong đó.
+//! - Lệnh gỡ đã quá hạn giữ sổ: xoá cả dòng, kèm nguyên văn trong đó. Nguyên văn vừa bị xoá sớm thì dòng ở lại thêm cho đủ hạn của việc xoá đó.
 //! - Trước đó, quá [`TEXT_MONTHS`]: chỉ xoá chữ người xử lý tự gõ, vì có thể nêu tên người khiếu nại. ID, trạng thái, mốc giờ, loại, tên cơ quan
 //!   yêu cầu và nguyên văn bài ở lại. Mốc đếm là lúc GỠ ẨN; riêng lý do xoá nguyên văn sớm đếm từ lúc xoá, vì nó được ghi sau.
 //!
@@ -77,18 +77,30 @@ impl JobHandler for Clean {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let now = Timestamp::now();
         let everyone = job.sweep_all_tenants(&SWEEP)?;
-        delete_old(&everyone, restrictions_kept_since(now)?).await?;
-        erase_text(&everyone, restriction_text_kept_since(now, self.text_months)?).await
+        let text = restriction_text_kept_since(now, self.text_months)?;
+        delete_old(&everyone, restrictions_kept_since(now)?, text).await?;
+        erase_text(&everyone, text).await
     }
 }
 
-/// Xoá hẳn lệnh gỡ trước `expired`.
-async fn delete_old(everyone: &AllTenants<'_>, expired: Timestamp) -> Result<(), Error> {
+/// Xoá hẳn lệnh gỡ trước `expired`. Nguyên văn bị xoá sớm sau `text` thì khoan: việc xoá đó cũng là một lần xử lý, dấu vết của nó (ai, lúc nào, vì
+/// sao) phải còn đủ hạn như chữ tự do.
+async fn delete_old(
+    everyone: &AllTenants<'_>,
+    expired: Timestamp,
+    text: Timestamp,
+) -> Result<(), Error> {
+    let settled = || {
+        Cond::any()
+            .with(Restriction::CONTENT_ERASED_AT.is_null())
+            .with(Restriction::CONTENT_ERASED_AT.lt(Some(text)))
+    };
     loop {
         let transaction = everyone.begin_write().await?;
         let old: Vec<(Uuid,)> = transaction
             .find::<Restriction>()
             .filter(Restriction::LIFTED_AT.lt(Some(expired)))
+            .filter(settled())
             .order_asc(Restriction::LIFTED_AT)
             .limit(BATCH)
             .select((Restriction::ID,))

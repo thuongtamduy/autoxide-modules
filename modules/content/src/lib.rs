@@ -194,6 +194,8 @@ mod restrictions_public_tests;
 #[cfg(test)]
 mod restrictions_sites_tests;
 #[cfg(test)]
+mod restrictions_terms_tests;
+#[cfg(test)]
 mod restrictions_tests;
 #[cfg(test)]
 mod restrictions_text_tests;
@@ -418,10 +420,11 @@ impl Module for ContentModule {
             .retention([RetentionPolicy::new(
                 "content.restrictions",
                 "Legal restrictions of posts and pages: the request, the legal basis, the original content, and the \
-                 accounts that hid it and showed it again. Kept because the law requires it, also after such an account \
-                 or the entry is deleted, until 24 months after the restriction is lifted. Its free text (basis, \
-                 reference, note, reasons), which may name the person who complained, is not erased on request either: \
-                 it erases itself 12 months after the restriction is lifted (`APP_CONTENT_RESTRICTION_TEXT_MONTHS`).",
+                 accounts that hid it and showed it again. A legal record: the law wants it kept for at least \
+                 12 months, this program keeps it until 24 months after the restriction is lifted, also after such an \
+                 account or the entry is deleted. Its free text (basis, reference, note, reasons), which may name the \
+                 person who complained, is not erased on request either: it erases itself as many months after the \
+                 restriction is lifted as `APP_CONTENT_RESTRICTION_TEXT_MONTHS` says, 12 to 24 (12 by default).",
                 DataCategory::Basic,
                 Keep::UntilDeleted,
             )])
@@ -496,7 +499,11 @@ impl Module for ContentModule {
             context.subscribe(settle.allowed_while_read_only())?;
         }
         // Dữ liệu về người: tài khoản bị xoá (event của `auth`), xuất, yêu cầu của người không có tài khoản.
-        let people = Arc::new(People::new(Some(context.kernel()?), held.clone()));
+        let people = Arc::new(People::new(
+            Some(context.kernel()?),
+            held.clone(),
+            self.restriction_text_months,
+        ));
         context
             .subscribe(Subscription::new(autoxide_kernel::privacy::USER_DELETED, people.clone()))?;
         context.contribute::<dyn PersonalData>(people.clone())?;
@@ -636,7 +643,7 @@ impl Module for ContentModule {
         )
         .with_closer(Closer::new(RecordFiles::dormant(context)));
         context.relocation_check(Arc::new(relocation_check::SharedRows));
-        let people = Arc::new(People::new(None, held));
+        let people = Arc::new(People::new(None, held, self.restriction_text_months));
         context.personal_data(people.clone())?;
         context.subject_data(people.clone())?;
         context.on_user_deleted(people)

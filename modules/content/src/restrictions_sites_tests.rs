@@ -1,7 +1,7 @@
 //! 451 của mục đang bị ẩn khi khách có nhiều website, mỗi website một bộ tiền tố và một lịch sử tiền tố (`restrictions_view.rs`): không thay đổi nào
 //! để thứ khác hiện ra ở đó, và không từ chối thay đổi vô hại. Chạy trên SQLite và PostgreSQL.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use autoxide_kernel::tenancy::OrgId;
@@ -19,7 +19,7 @@ use crate::support_tests::SqlQueries as _;
 const USED: &str = "content.restricted_address_used";
 
 /// Đặt cài đặt; `Err`: câu trả lời khi bị từ chối.
-async fn set(world: &World, name: &str, value: &str) -> Result<(), String> {
+pub(crate) async fn set(world: &World, name: &str, value: &str) -> Result<(), String> {
     let put = world.app.put(&format!("/api/v1/kernel/settings/{name}")).token("boss");
     let answer = put.json(json!({"value": value})).send().await.unwrap();
     let ok = answer.status_code().is_success();
@@ -27,7 +27,7 @@ async fn set(world: &World, name: &str, value: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err(answer.text()) }
 }
 
-async fn at(world: &World, site: &str, path: &str) -> (u16, Value) {
+pub(crate) async fn at(world: &World, site: &str, path: &str) -> (u16, Value) {
     let site = if site.is_empty() { String::new() } else { format!("&site={site}") };
     let (status, body) = world.resolve("boss", &format!("{path}{site}")).await;
     (status.as_u16(), body)
@@ -84,7 +84,7 @@ async fn tien_to_moi_cua_khach_khong_doi_451_o_website_rieng() {
     .unwrap();
 }
 
-/// Tiền tố từng dùng của chuyên mục mới hơn tiền tố từng dùng của bài: bài rời tiền tố thì địa chỉ dẫn tới chuyên mục.
+/// Tiền tố từng dùng của chuyên mục mới hơn tiền tố từng dùng của bài: bài rời tiền tố thì chuyển hướng tới chuyên mục đứng trước, mà vẫn 451.
 #[tokio::test]
 async fn tien_to_tung_dung_cua_chuyen_muc_moi_hon() {
     TestDatabase::run(async |test| {
@@ -101,17 +101,18 @@ async fn tien_to_tung_dung_cua_chuyen_muc_moi_hon() {
         }
         restrict(&world.app, "boss", &post).await;
         assert_eq!(at(&world, "", "/bai-viet/q").await.0, 451);
-        let refused = set(&world, "content.post_prefix", "/tin").await.unwrap_err();
-        assert!(refused.contains(USED), "{refused}");
+        set(&world, "content.post_prefix", "/tin").await.unwrap();
         assert_eq!(at(&world, "", "/bai-viet/q").await.0, 451);
+        assert_eq!(at(&world, "", "/chuyen-muc/q").await.0, 200, "trang của chuyên mục không mất");
     })
     .await
     .unwrap();
 }
 
-/// Chuyên mục mới, sau khi bài đã bị ẩn, có địa chỉ cũ dưới tiền tố chuyên mục từng dùng trùng địa chỉ cũ của bài.
+/// Chuyên mục mới, sau khi bài đã bị ẩn, có địa chỉ dưới tiền tố chuyên mục từng dùng trùng địa chỉ cũ của bài: chỉ địa chỉ đó 451, trang của nó
+/// ở tiền tố hiện tại vẫn chạy nên không từ chối. Đưa chính trang của nó vào địa chỉ đó thì từ chối.
 #[tokio::test]
-async fn chuyen_muc_moi_khong_vao_tien_to_tung_dung() {
+async fn chuyen_muc_moi_nhuong_dia_chi_dang_giu() {
     TestDatabase::run(async |test| {
         let world = World::new(test).await;
         let post = world.post("boss", world.root, "q", &[], &[]).await;
@@ -122,14 +123,25 @@ async fn chuyen_muc_moi_khong_vao_tien_to_tung_dung() {
         assert_eq!(at(&world, "", "/bai-viet/q").await.0, 451);
         let new = |slug: &str| json!({"kind": "category", "translations": [{"locale": "vi", "name": "Q", "slug": slug}]});
         let (status, body) = call(&world.app, "POST", "/terms", "boss", Some(new("q"))).await;
-        assert_eq!((status, &body["code"]), (StatusCode::CONFLICT, &json!(USED)), "{body}");
-        // Slug khác thì được; đổi về slug đó thì không.
-        let (status, made) = call(&world.app, "POST", "/terms", "boss", Some(new("r"))).await;
-        assert!(status.is_success(), "{made}");
-        let uri = format!("/terms/{}", made["data"]["id"].as_str().unwrap());
-        let change = json!({"translations": [{"locale": "vi", "name": "Q", "slug": "q"}]});
-        let (status, body) = call(&world.app, "PATCH", &uri, "boss", Some(change)).await;
-        assert_eq!((status, &body["code"]), (StatusCode::CONFLICT, &json!(USED)), "{body}");
+        assert!(status.is_success(), "{body}");
+        let q = body["data"]["id"].as_str().unwrap().to_owned();
+        world.post("boss", world.root, "nuoi", &[&q], &[]).await;
+        assert_eq!(at(&world, "", "/bai-viet/q").await.0, 451);
+        assert_eq!(at(&world, "", "/chuyen-muc/q").await.0, 200);
+        let refused = set(&world, "content.category_prefix", "/bai-viet").await.unwrap_err();
+        assert!(refused.contains(USED), "{refused}");
+        // Không còn chuyên mục nào ở đó thì tiền tố dùng được; tạo mới hay đổi slug vào đó thì từ chối.
+        let change = |slug: &str| json!({"translations": [{"locale": "vi", "name": "Q", "slug": slug}]});
+        let uri = format!("/terms/{q}");
+        let (status, body) =
+            call(&world.app, "PATCH", &uri, "boss", Some(change("r"))).await;
+        assert!(status.is_success(), "{body}");
+        set(&world, "content.category_prefix", "/bai-viet").await.unwrap();
+        for (method, uri, body) in [("POST", "/terms", new("q")), ("PATCH", &uri, change("q"))] {
+            let (status, body) = call(&world.app, method, uri, "boss", Some(body)).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{body}");
+            assert!([USED, "content.entry_restricted"].map(|code| json!(code)).contains(&body["code"]), "{body}");
+        }
         assert_eq!(at(&world, "", "/bai-viet/q").await.0, 451);
     })
     .await
@@ -281,6 +293,25 @@ fn uncovered(before: &Seen, after: &Seen) -> Vec<String> {
     now.filter(|(_, now)| now.0 != 451).map(|(key, now)| format!("{key:?}: {now:?}")).collect()
 }
 
+/// Trang chuyên mục / thẻ đang có bài mà địa chỉ của nó trả 451, vì địa chỉ đó cũng là của một mục đang bị ẩn.
+async fn blocked_terms(world: &World) -> BTreeSet<(&'static str, String, String)> {
+    let mut blocked = BTreeSet::new();
+    for site in SITES {
+        for kind in ["category", "tag"] {
+            for slug in ["x", "y", "z"] {
+                let own = if site.is_empty() { String::new() } else { format!("&site={site}") };
+                let uri = format!("/public/terms/{kind}/{slug}?locale=vi{own}");
+                let (_, page) = call(&world.app, "GET", &uri, "boss", None).await;
+                let Some(path) = page["data"]["term"]["path"].as_str() else { continue };
+                if at(world, site, path).await.0 == 451 {
+                    blocked.insert((site, format!("{kind} {slug}"), path.to_owned()));
+                }
+            }
+        }
+    }
+    blocked
+}
+
 /// Ghi thẳng cài đặt, không qua lượt kiểm, để biết điều gì xảy ra nếu nó không bị từ chối.
 async fn force(world: &World, name: &str, value: Option<&str>) {
     let acme = world.tenant("acme").await;
@@ -331,7 +362,7 @@ async fn random_walk(seed: u64, steps: usize) -> (usize, usize) {
             set(&world, name, value).await.unwrap();
         }
         let units = [world.root, world.north, world.south];
-        let (mut entries, mut terms) = (Vec::new(), Vec::new());
+        let (mut entries, mut terms, mut feeders) = (Vec::new(), Vec::new(), Vec::new());
         for kind in ["page", "post"] {
             for slug in SLUGS {
                 let unit = rng.pick(&units).as_uuid();
@@ -344,7 +375,9 @@ async fn random_walk(seed: u64, steps: usize) -> (usize, usize) {
             for slug in SLUGS {
                 let unit = *rng.pick(&units);
                 let one = term(&world.app, "boss", unit.as_uuid(), kind, slug, None).await;
-                world.post("boss", unit, &format!("nuoi-{kind}-{slug}"), &[&one], &[]).await;
+                let feeder = format!("nuoi-{kind}-{slug}");
+                let feeder = world.post("boss", unit, &feeder, &[&one], &[]).await;
+                feeders.push((feeder, one.clone()));
                 terms.push(one);
             }
         }
@@ -353,7 +386,7 @@ async fn random_walk(seed: u64, steps: usize) -> (usize, usize) {
         let (mut held, mut refusals) = (0, 0);
         for step in 0..steps {
             let mut setting = None;
-            let (what, done) = match rng.below(12) {
+            let (what, done) = match rng.below(16) {
                 kind @ 0..=4 => {
                     let (name, value) = if kind < 2 {
                         let scope = *rng.pick(&["post", "category", "tag"]);
@@ -407,6 +440,35 @@ async fn random_walk(seed: u64, steps: usize) -> (usize, usize) {
                     let done = if status.is_success() { Ok(()) } else { Err(body.to_string()) };
                     (format!("chuyên mục / thẻ {one} sang {slug}"), done)
                 }
+                11 => {
+                    let one = rng.pick(&entries).clone();
+                    let body = json!({"org_id": rng.pick(&units).as_uuid()});
+                    let uri = format!("/entries/{one}/transfer");
+                    let (status, body) = call(&world.app, "POST", &uri, "boss", Some(body)).await;
+                    let done = if status.is_success() { Ok(()) } else { Err(body.to_string()) };
+                    (format!("chuyển nút {one}"), done)
+                }
+                12 | 13 => {
+                    // Chuyên mục hết bài rồi lại có bài.
+                    let (feeder, one) = rng.pick(&feeders).clone();
+                    let held = if rng.below(2) == 0 { vec![] } else { vec![one] };
+                    let uri = format!("/entries/{feeder}/terms");
+                    let body = Some(json!({"term_ids": held}));
+                    let (status, body) = call(&world.app, "PUT", &uri, "boss", body).await;
+                    let done = if status.is_success() { Ok(()) } else { Err(body.to_string()) };
+                    (format!("chuyên mục {held:?} của {feeder}"), done)
+                }
+                14 => {
+                    let uri = "/redirects?source=manual&limit=50";
+                    let (_, all) = call(&world.app, "GET", uri, "boss", None).await;
+                    let Some(rows) = all["data"].as_array().filter(|rows| !rows.is_empty()) else {
+                        continue;
+                    };
+                    let uri = format!("/redirects/{}", rng.pick(rows)["id"].as_str().unwrap());
+                    let (status, body) = call(&world.app, "DELETE", &uri, "boss", None).await;
+                    let done = if status.is_success() { Ok(()) } else { Err(body.to_string()) };
+                    (format!("xoá {uri}"), done)
+                }
                 _ => {
                     let prefix = rng.pick(&PREFIXES).trim_end_matches('/');
                     let from = format!("{prefix}/{}", rng.pick(&SLUGS));
@@ -429,9 +491,18 @@ async fn random_walk(seed: u64, steps: usize) -> (usize, usize) {
                 }
                 (Err(why), Some((name, value))) if why.contains(USED) => {
                     refusals += 1;
+                    // Chuyên mục chưa có bài cũng tính là có trang: cho mọi chuyên mục một bài rồi mới so.
+                    for (feeder, one) in &feeders {
+                        let uri = format!("/entries/{feeder}/terms");
+                        let body = Some(json!({"term_ids": [one]}));
+                        call(&world.app, "PUT", &uri, "boss", body).await;
+                    }
+                    let blocked = blocked_terms(&world).await;
                     force(&world, &name, Some(&value)).await;
                     let after = everything(&world).await;
-                    assert!(!uncovered(&before, &after).is_empty(), "từ chối oan, {at}: {why}");
+                    let hurt = !uncovered(&before, &after).is_empty()
+                        || !blocked_terms(&world).await.is_subset(&blocked);
+                    assert!(hurt, "từ chối oan, {at}: {why}");
                     force(&world, &name, settings.get(&name).map(String::as_str)).await;
                     before = everything(&world).await;
                 }

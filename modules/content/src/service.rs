@@ -16,7 +16,7 @@ use autoxide_kernel::version;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::addresses::AddressBook;
+use crate::addresses::{AddressBook, Mounts};
 use crate::api::{Content, PublishedEntry, TermInfo};
 use crate::authors;
 use crate::canonical::Websites;
@@ -159,6 +159,11 @@ impl EntryService {
             prefixes: mounts.prefixes(),
             taken: self.websites.neighbours().taken(tenant).await?,
         })
+    }
+
+    /// Nơi nội dung của khách được gắn, ở mọi website. Đọc cài đặt: gọi ngoài transaction.
+    pub(crate) async fn mounts(&self, tenant: &TenantContext) -> Result<Mounts, Error> {
+        self.book.mounts(tenant).await
     }
 
     /// Dùng `sites` (cài đặt `content.sites` của khách) cho `Content::site`.
