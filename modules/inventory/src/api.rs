@@ -10,7 +10,7 @@
 //!   [`hold`](Inventory::hold): after a crash, call again with the same key. A hold with an end lets the goods go by itself when you never
 //!   come back.
 
-use autoxide_kernel::access::ScopedPermission;
+use autoxide_kernel::access::{Risk, ScopedPermission};
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
@@ -19,7 +19,11 @@ use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
 /// The permission to see what goods cost, at the unit that sells them. A module whose answers depend on [`Inventory::unit_costs`] asks for it first.
-pub const COSTS_READ: ScopedPermission = crate::permissions::INVENTORY_COSTS_READ;
+pub const COSTS_READ: ScopedPermission = ScopedPermission::new(
+    "inventory.costs.read",
+    "See what goods cost: on receipts, in the stock ledger, on purchases and as an average.",
+)
+.with_risk(Risk::SensitiveData);
 
 /// Most variants per question; more is a validation error on `variant_ids`.
 pub const MAX_IDS: usize = 500;

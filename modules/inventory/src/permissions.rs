@@ -40,11 +40,7 @@ pub(crate) const INVENTORY_COSTS_MANAGE: ScopedPermission =
         .with_risk(Risk::Money);
 
 /// Giá nhập là bí mật kinh doanh: người đếm hàng không cần biết.
-pub(crate) const INVENTORY_COSTS_READ: ScopedPermission = ScopedPermission::new(
-    "inventory.costs.read",
-    "See what goods cost: on receipts, in the stock ledger, on purchases and as an average.",
-)
-.with_risk(Risk::SensitiveData);
+pub(crate) const INVENTORY_COSTS_READ: ScopedPermission = crate::api::COSTS_READ;
 
 pub(crate) fn all() -> Vec<Permission> {
     vec![

@@ -262,11 +262,17 @@ impl PromotionService {
             };
             transaction.delete::<Settings>().filter(Settings::ORG_ID.eq(org)).exec().await?;
             transaction.insert(after.clone()).exec().await?;
+            let declared_before = restricted::all_in(&rows)?;
+            let declared = restricted::all_in([&after])?;
+            let missing = |all: &[Restricted], from: &[Restricted]| {
+                all.iter().filter(|one| !from.contains(one)).count() as i64
+            };
             let event = SettingsChanged {
                 org_id: org,
                 max_percent: after.max_percent.map(text::percent_text),
                 max_codes: after.max_codes,
-                restricted_goods: restricted::all_in([&after])?.len() as i64,
+                restricted_added: missing(&declared, &declared_before),
+                restricted_removed: missing(&declared_before, &declared),
             };
             let subject = Some(format!("promotions.settings:{org}"));
             let actor = Actor::from(principal);

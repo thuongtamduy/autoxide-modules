@@ -242,21 +242,6 @@ impl PromotionService {
     }
 
     /// Ghi lời khai với pháp luật. Chỉ một người tự tay làm: đây là lời cam đoan của cửa hàng, không phải việc của AI hay một chương trình.
-    /// Lời khai này được đối chiếu với giá vốn của kho, và quà có bị hạ hay không thì ai thử giỏ cũng thấy: người soạn được chương trình tuỳ ý mà khai được nó thì dò ra giá vốn. Nên phải là
-    /// người vốn được xem giá vốn. Không có kho thì không có gì để đối chiếu.
-    async fn may_declare_cost(
-        &self,
-        tenant: &TenantContext,
-        principal: &Principal,
-        org: Uuid,
-    ) -> Result<(), Error> {
-        if self.inventory.for_tenant(tenant).await?.is_none() {
-            return Ok(());
-        }
-        let read = tenant.db().read_latest();
-        principal.require_at(&read, &inventory::api::COSTS_READ, scope::target(org)).await
-    }
-
     pub(crate) async fn record_legal(
         &self,
         tenant: &TenantContext,
@@ -265,7 +250,7 @@ impl PromotionService {
         input: LegalInput,
         expected: Option<Timestamp>,
     ) -> Result<Program, Error> {
-        let seen = self.get_program(tenant, principal, id).await?;
+        self.get_program(tenant, principal, id).await?;
         if !caller::is_person(principal) || principal.api_key_id().is_some() {
             return Err(Error::forbidden(
                 "promotions.person_required",
@@ -286,9 +271,7 @@ impl PromotionService {
             problems.push(FieldError::new("notified_on", "future", "must not be in the future"));
         }
         text::finish(problems)?;
-        if exemption == law::GIFT_AT_COST && seen.exemption != law::GIFT_AT_COST {
-            self.may_declare_cost(tenant, principal, seen.org_id).await?;
-        }
+        let costs_known = self.inventory.for_tenant(tenant).await?.is_some();
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_program(&transaction, id).await?;
@@ -296,6 +279,14 @@ impl PromotionService {
             UNIT.require_write_at(principal, &transaction, permission, org, program_not_found)
                 .await?;
             unchanged(expected, before.updated_at)?;
+            // Lời khai này được đối chiếu với giá vốn của kho, và quà có bị hạ hay không thì ai thử giỏ cũng thấy: người soạn được chương trình tuỳ ý mà khai được nó thì dò ra giá vốn. Nên
+            // phải là người vốn được xem giá vốn, ở nút GỐC: nút nào cũng có thể bán từ kho của nút trên hay kho phục vụ mọi nút. Phí giao thì không hỏi kho. Xét trên dòng đã khoá: lệnh sửa
+            // nội dung vừa xoá lời khai thì lệnh này là khai mới, không phải giữ lời khai cũ.
+            let new = *exemption == law::GIFT_AT_COST && before.exemption != law::GIFT_AT_COST;
+            if new && costs_known && !benefit_of(&before)?.is_on_shipping() {
+                let root = scope::target(scope::root(tenant));
+                principal.require_at(&transaction, &inventory::api::COSTS_READ, root).await?;
+            }
             // Đổi trong lúc chạy là đổi hạn mức của đơn đang đặt mà không ai kiểm lại.
             match before.status.as_str() {
                 status::DRAFT | status::PAUSED => {}

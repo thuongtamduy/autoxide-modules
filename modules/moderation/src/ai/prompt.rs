@@ -323,53 +323,83 @@ pub(crate) fn matching(
     found
 }
 
-/// Ký tự nằm giữa các chữ số mà vẫn là MỘT số: dấu cách, chấm, phẩy, gạch ngắn, gạch chéo, ngoặc (cả dạng toàn chiều rộng), khung quanh chữ số, và thứ không nhìn thấy.
-fn inside_number(character: char) -> bool {
+/// Khung quanh chữ số, dấu gạch nối mềm, và mọi thứ không nhìn thấy: không cắt một cụm chữ số ra.
+fn unseen(character: char) -> bool {
     matches!(
         character,
-        ' ' | '.' | ',' | '-' | '/' | '_' | '(' | ')' | '．' | '，' | '－' | '／' | '＿' | '（' | '）' | '\u{3000}'
-            | '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{fe0e}' | '\u{fe0f}' | '\u{20e3}'
+        '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{fe0e}' | '\u{fe0f}' | '\u{20e3}'
     )
 }
 
-/// `digits` bắt đầu như một số điện thoại Việt Nam (`09…`, `028…`, `849…`): số đó dài bao nhiêu chữ số.
-fn phone_length(digits: &str) -> Option<usize> {
-    let (code, local) = match digits.strip_prefix('0') {
-        Some(local) => (1, local),
-        None => (2, digits.strip_prefix("84")?),
-    };
-    match local.chars().next()? {
-        '3' | '5' | '7' | '8' | '9' => Some(code + 9),
-        '2' => Some(code + 10),
-        _ => None,
-    }
+/// Dấu thường dùng giữa các cụm của MỘT số: dấu cách, chấm, phẩy, gạch ngắn, gạch chéo, ngoặc, cả dạng toàn chiều rộng.
+fn inside_number(character: char) -> bool {
+    matches!(
+        character,
+        ' ' | '.'
+            | ','
+            | '-'
+            | '/'
+            | '_'
+            | '('
+            | ')'
+            | '．'
+            | '，'
+            | '－'
+            | '／'
+            | '＿'
+            | '（'
+            | '）'
+            | '\u{3000}'
+    )
 }
 
-/// Một số trong dòng chữ, viết liền hay cách bằng [`inside_number`].
+/// Dài nhất của một số điện thoại Việt Nam, kể cả `0084`.
+const PHONE_MAX: usize = 14;
+
+/// Các chữ số `0`–`9` này đúng là một số điện thoại Việt Nam: `09…`, `028…`, có thể thay số 0 đầu bằng `84`, `840`, `0084`.
+fn is_phone(digits: &str) -> bool {
+    ["0084", "840", "84", "0"].iter().filter_map(|code| digits.strip_prefix(code)).any(|local| {
+        let length = match local.chars().next() {
+            Some('3' | '5' | '7' | '8' | '9') => 9,
+            Some('2') => 10,
+            _ => return false,
+        };
+        local.len() == length
+    })
+}
+
+/// Một cụm chữ số viết liền.
 struct Digits {
     /// Vị trí trong dòng, từ chữ số đầu tới hết chữ số cuối.
     from: usize,
     to: usize,
-    /// Chỉ các chữ số, dạng `0`–`9`; dạng khác không đổi được thì `?`.
+    /// Các chữ số, dạng `0`–`9`; dạng khác không đổi được thì `?`.
     value: String,
+    /// Cách cụm trước chỉ bằng [`inside_number`].
+    follows: bool,
+    /// Giữa nó và cụm trước không có chữ nào.
+    near: bool,
 }
 
-/// Các số trong `text`, theo thứ tự.
+/// Các cụm chữ số trong `text`, theo thứ tự.
 fn numbers(text: &str) -> Vec<Digits> {
     let mut found: Vec<Digits> = Vec::new();
-    let mut open = false;
+    // Từ cụm trước tới đây: còn trong cụm, chỉ có dấu của một số, chưa có chữ.
+    let (mut inside, mut follows, mut near) = (false, false, false);
     for (at, character) in text.char_indices() {
         if character.is_numeric() {
-            if !open {
-                found.push(Digits { from: at, to: at, value: String::new() });
+            if !inside {
+                found.push(Digits { from: at, to: at, value: String::new(), follows, near });
             }
-            open = true;
             if let Some(last) = found.last_mut() {
                 last.to = at + character.len_utf8();
                 last.value.push(plain_digit(character));
             }
-        } else if !inside_number(character) {
-            open = false;
+            (inside, follows, near) = (true, true, true);
+        } else if !unseen(character) {
+            inside = false;
+            follows &= inside_number(character);
+            near &= !character.is_alphanumeric();
         }
     }
     found
@@ -384,58 +414,63 @@ fn plain_digit(character: char) -> char {
     digit.and_then(|digit| char::from_digit(digit, 10)).unwrap_or('?')
 }
 
-/// Dãy số bắt đầu ở `all[0]` là số phải che thì gồm mấy số: một số từ 9 chữ số; hay một số điện thoại bị cắt bằng dấu bất kỳ (`0900–000–001`, `0900🔥000🔥001`). Cắt như vậy thì phải đúng
-/// là số điện thoại: khoảng giá, khoảng ngày, kích thước cũng là nhiều số cách nhau bằng gạch, dấu nhân, vạch đứng.
-fn secret(text: &str, all: &[Digits]) -> Option<usize> {
+/// Số phải che bắt đầu ở `all[0]` thì gồm mấy cụm: một số từ 9 chữ số, các cụm cách nhau bằng dấu thường dùng; hay một số điện thoại bị cắt bằng dấu bất kỳ (`0900–000–001`,
+/// `0900🔥000🔥001`). Cắt như vậy thì phải đúng là số điện thoại, và cụm đầu là đầu số: khoảng giá, khoảng ngày, kích thước cũng là nhiều số cách nhau bằng gạch, dấu nhân, vạch đứng.
+fn secret(all: &[Digits]) -> Option<usize> {
     let first = all.first()?;
-    if first.value.len() >= 9 {
-        return Some(1);
+    let one = 1 + all.iter().skip(1).take_while(|next| next.follows).count();
+    if all.iter().take(one).map(|cluster| cluster.value.len()).sum::<usize>() >= 9 {
+        return Some(one);
+    }
+    if first.value.len() < 3 && first.value != "84" {
+        return None;
     }
     let mut value = String::new();
-    for (count, one) in all.iter().enumerate() {
-        let before = count.checked_sub(1).and_then(|last| all.get(last));
-        let between = before.and_then(|before| text.get(before.to..one.from)).unwrap_or_default();
-        if between.chars().any(char::is_alphanumeric) {
+    for (at, cluster) in all.iter().enumerate() {
+        if at > 0 && !cluster.near {
             return None;
         }
-        value.push_str(&one.value);
-        // Chưa đủ chữ số để biết đầu số thì đọc tiếp.
-        let wanted = match phone_length(&value) {
-            Some(wanted) => wanted,
-            None if value.len() < 3 => continue,
-            None => return None,
-        };
-        if value.len() >= wanted {
-            return (value.len() == wanted).then_some(count + 1);
+        value.push_str(&cluster.value);
+        if is_phone(&value) {
+            return Some(at + 1);
+        }
+        if value.len() >= PHONE_MAX {
+            return None;
         }
     }
     None
 }
 
+/// `word` có một địa chỉ email: dấu @ nào đó có tên đứng trước và tên miền đứng sau. Kể cả dạng toàn chiều rộng của bàn phím Nhật, Trung.
+fn has_email(word: &str) -> bool {
+    let dot = |character| matches!(character, '.' | '．' | '。');
+    let mut parts = word.split(['@', '＠', '﹫']);
+    let mut named = parts.next().is_some_and(|name| !name.is_empty());
+    parts.any(|host| {
+        let email = named && host.contains(dot) && !host.starts_with(dot);
+        named |= !host.is_empty();
+        email
+    })
+}
+
 /// Bỏ email, số từ 9 chữ số trở lên và số điện thoại bị cắt ([`secret`]). AI không cần chúng để biết một món hàng là gì, nên không gửi: Luật 91/2025/QH15 Điều 30 khoản 1, chỉ xử lý trong
 /// phạm vi cần thiết.
 pub(crate) fn mask(text: &str) -> String {
-    let words = text.split(char::is_whitespace).map(|word| {
-        // `＠`, `．`: dạng toàn chiều rộng của bàn phím Nhật, Trung.
-        let dot = |character| matches!(character, '.' | '．' | '。');
-        let email = word.rsplit_once(['@', '＠', '﹫']).is_some_and(|(name, host)| {
-            !name.is_empty() && host.contains(dot) && !host.starts_with(dot)
-        });
-        if email { "[email]" } else { word }
-    });
+    let words = text.split(char::is_whitespace);
+    let words = words.map(|word| if has_email(word) { "[email]" } else { word });
     let text = words.collect::<Vec<_>>().join(" ");
     let all = numbers(&text);
     let mut out = String::with_capacity(text.len());
     let (mut done, mut at) = (0, 0);
     while let Some(first) = all.get(at) {
-        let Some(count) = secret(&text, &all[at..]) else {
+        let Some(last) = secret(&all[at..]).and_then(|count| all.get(at + count - 1)) else {
             at += 1;
             continue;
         };
-        at += count;
         out.push_str(&text[done..first.from]);
         out.push_str("[number]");
-        done = all[at - 1].to;
+        done = last.to;
+        at += all[at..].iter().take_while(|cluster| cluster.to <= done).count();
     }
     out.push_str(&text[done..]);
     out
@@ -542,6 +577,17 @@ mod tests {
             ("0900=000=001", "[number]"),
             ("Gọi 0900–000–001 | 0911–000–002", "Gọi [number] | [number]"),
             ("028–0000–0001", "[number]"),
+            // Con số khác đứng cạnh số bị cắt.
+            ("0900–000–001 / 0900–000–002", "[number] / [number]"),
+            ("0900–000–001 (8h–17h)", "[number] (8h–17h)"),
+            ("0900–000–001 24/7", "[number] 24/7"),
+            ("Mở cửa 8-17, 0900–000–001", "Mở cửa 8-17, [number]"),
+            ("Zalo: 0900–000–001. 100% chính hãng", "Zalo: [number]. 100% chính hãng"),
+            ("0900–000–001 0911 000 002", "[number] [number]"),
+            ("+84 (0)900–000–001", "+[number]"),
+            ("0084 900–000–001", "[number]"),
+            ("an@example.com,@shop an@example.com@", "[email] [email]"),
+            ("@shop.example", "@shop.example"),
             ("Zalo @shop:an@example.com", "Zalo [email]"),
             ("an@example。com", "[email]"),
             // Khoảng giá, khoảng ngày, kích thước, dãy cỡ, bảng giá: không phải số điện thoại.
@@ -549,6 +595,8 @@ mod tests {
             ("1200×600×750 mm", "1200×600×750 mm"),
             ("Từ 01/01/2027 – 31/01/2027", "Từ 01/01/2027 – 31/01/2027"),
             ("Từ 03/02/2027 – 10/03/2027", "Từ 03/02/2027 – 10/03/2027"),
+            ("Từ 03/02 – 10/03/27", "Từ 03/02 – 10/03/27"),
+            ("0,3 | 0,5 | 0,8 | 1,0 | 1,2", "0,3 | 0,5 | 0,8 | 1,0 | 1,2"),
             ("Size 36 | 37 | 38 | 39 | 40", "Size 36 | 37 | 38 | 39 | 40"),
             ("100.000 | 200.000 | 300.000", "100.000 | 200.000 | 300.000"),
             ("Mở cửa 08:00 – 21:00", "Mở cửa 08:00 – 21:00"),

@@ -338,7 +338,7 @@ async fn delete_program(
 /// Declare why a promotion may exceed the limit, and what the authorities were told.
 ///
 /// Requires `promotions.publish` at its unit and the `If-Match` header, by a signed-in person: it is a statement of the shop, not of a program. Only while the promotion is
-/// a draft or paused. `gift_at_cost` is compared with what `inventory` says the gift cost, so declaring it also requires `inventory.costs.read` there. This server files
+/// a draft or paused. `gift_at_cost` is compared with what `inventory` says the gift cost, so declaring it for a gift also requires `inventory.costs.read` at the root unit. This server files
 /// nothing with the authorities.
 #[endpoint(
     put,

@@ -1,4 +1,5 @@
 //! Quà khai theo giá vốn (Thông tư 39/2025 Điều 3 khoản 3): `inventory` biết giá vốn thì lời khai được kiểm, và giá vốn không ra khỏi phép tính.
+use autoxide_kernel::access::{Principal, Scope};
 use autoxide_testkit::FakePlans;
 
 use super::*;
@@ -160,7 +161,7 @@ async fn tach_gop_khach_van_kiem_gia_von() {
     TestDatabase::run(async |test| {
         let boss = || {
             let rights = everything().into_iter().map(str::to_owned);
-            autoxide_kernel::access::Principal::new(Uuid::from_u128(BOSS), rights)
+            Principal::new(Uuid::from_u128(BOSS), rights)
         };
         let app = builder(test).tenant("acme").placement("spare");
         let app = app.principal_in("acme", "boss", boss()).publish_users().build().await.unwrap();
@@ -240,7 +241,77 @@ async fn khai_theo_gia_von_thi_phai_duoc_xem_gia_von() {
         // Khai trường hợp khác thì không cần; người xem được giá vốn thì khai được, và người kia giữ nguyên lời khai đó được.
         ok(&store, "mkt", "PUT", &uri, Some(json!({"exemption": null}))).await;
         ok(&store, "boss", "PUT", &uri, Some(legal.clone())).await;
-        ok(&store, "mkt", "PUT", &uri, Some(legal)).await;
+        ok(&store, "mkt", "PUT", &uri, Some(legal.clone())).await;
+        // Miễn phí giao không được đối chiếu với kho.
+        let free = json!({"benefit": {"kind": "shipping_percent", "percent": "100"}});
+        let body = json!({"program": plan(free)});
+        let made = id(&ok(&store, "mkt", "POST", "/promotions/programs", Some(body)).await);
+        ok(&store, "mkt", "PUT", &format!("/promotions/programs/{made}/legal"), Some(legal)).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Kho ở nút gốc phục vụ cả nhánh, nên chỉ được xem giá vốn ở nhánh thì chưa đủ.
+#[tokio::test]
+async fn xem_gia_von_o_nhanh_thi_chua_khai_duoc() {
+    TestDatabase::run(async |test| {
+        let tree = Tree::planned();
+        let own = [
+            "promotions.read",
+            "promotions.write",
+            "promotions.publish",
+            "catalog.read",
+            "inventory.costs.read",
+        ];
+        let own = own.map(|name| (name, Scope::Subtree));
+        let app = people(builder(test)).member("north", 0x4444, tree.a, &own);
+        let store = stock_up(app.build().await.unwrap()).await;
+        let org = tree.plant(&store.default_tenant()).await.a.as_uuid();
+        let a = store.goods("A", 100_000).await;
+        let given = costing(&store, &store.house, "QUA", 90_000, 46_297).await;
+        let change = json!({"include": only(&[&a]), "gifts": only(&[&given]),
+            "benefit": {"kind": "buy_get", "percent": null, "buy_quantity": 1, "get_quantity": 1}});
+        let body = json!({"org_id": org, "program": plan(change)});
+        let made = id(&ok(&store, "north", "POST", "/promotions/programs", Some(body)).await);
+        let uri = format!("/promotions/programs/{made}/legal");
+        let legal = json!({"exemption": "gift_at_cost", "exemption_reference": "HD-01"});
+        let (status, answer) = call(&store, "north", "PUT", &uri, Some(legal.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        ok(&store, "boss", "PUT", &uri, Some(legal)).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Người không được xem giá vốn sửa nội dung và "giữ lời khai" cùng một lúc: lời khai không bao giờ dính vào nội dung họ vừa soạn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sua_va_giu_loi_khai_dong_thoi() {
+    TestDatabase::run(async |test| {
+        let own = ["promotions.read", "promotions.write", "promotions.publish", "catalog.read"];
+        let app = people(builder(test)).user("mkt", 0x3333, &own);
+        let store = stock_up(app.build().await.unwrap()).await;
+        let a = store.goods("A", 100_000).await;
+        let given = costing(&store, &store.house, "QUA", 90_000, 46_297).await;
+        let content = |buy: i64| {
+            let change = json!({"include": only(&[&a]), "gifts": only(&[&given]),
+                "benefit": {"kind": "buy_get", "percent": null, "buy_quantity": buy, "get_quantity": 1}});
+            Some(json!({"program": plan(change)}))
+        };
+        let made = id(&ok(&store, "boss", "POST", "/promotions/programs", content(1)).await);
+        let uri = format!("/promotions/programs/{made}");
+        let legal_uri = format!("{uri}/legal");
+        let legal = json!({"exemption": "gift_at_cost", "exemption_reference": "HD-01"});
+        for buy in 2..22 {
+            ok(&store, "boss", "PUT", &legal_uri, Some(legal.clone())).await;
+            tokio::join!(
+                ok(&store, "mkt", "PUT", &uri, content(buy)),
+                call(&store, "mkt", "PUT", &legal_uri, Some(legal.clone())),
+            );
+            let seen = get(&store, &uri).await;
+            assert_eq!(seen["benefit"]["buy_quantity"], json!(buy));
+            assert_eq!(seen["legal"]["exemption"], "none", "{buy}");
+        }
     })
     .await
     .unwrap();
