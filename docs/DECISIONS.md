@@ -896,6 +896,16 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     24 tháng sau khi gỡ ẩn rồi job `content.clean_restrictions` xoá; ID người làm ở lại cả khi tài khoản bị xoá, tới hết hạn đó. Event mang ID, nguồn, loại, hạn và địa chỉ
     đã đăng (để xoá cache); căn cứ, cơ quan, lý do, ghi chú không ra webhook / nhật ký. `POST /restrictions/{id}/erase-content` xoá hẳn bản gốc trước hạn cho người có quyền
     đòi huỷ bỏ: chỉ sau khi đã gỡ ẩn (trước đó là chứng cứ), phải nêu lý do, sổ ghi ai xoá. Địa chỉ trong event đã phát thì không thu lại được.
+  - **Chữ tự do trong sổ: giữ làm hồ sơ pháp lý, có thời hạn tự xoá (chủ dự án, 29/12/2026).** Căn cứ, số văn bản, ghi chú, lý do gỡ, căn cứ hiện lại, lý do xoá có thể nêu tên người khiếu nại. Yêu cầu xoá dữ liệu cá nhân và
+    `erase-content` không xoá chúng. Cách làm (`restrictions_clean.rs`):
+    - Job `content.clean_restrictions` (mỗi ngày, mọi khách, mọi database) làm rỗng các ô đó 12 tháng sau khi GỠ ẨN; `APP_CONTENT_RESTRICTION_TEXT_MONTHS` nhận 12–24. Đếm từ lúc gỡ vì lệnh còn hiệu lực thì vụ việc chưa xong; lệnh chưa gỡ không bao
+      giờ bị xoá chữ. Lý do xoá nguyên văn được ghi sau lúc gỡ nên đếm riêng, từ lúc nguyên văn bị xoá.
+    - Ở lại tới hạn 24 tháng của cả sổ: ID, nguồn, loại vi phạm (danh sách đóng), kênh, mọi mốc giờ, người xử lý, tiêu đề, địa chỉ, nguyên văn bài, và tên cơ quan khi chính cơ quan yêu cầu. Ô `authority` của lệnh theo khiếu nại hay tự phát hiện cũng là chữ gõ
+      tuỳ ý nên xoá cùng. Câu trả lời có `text_erased`; không thêm cột, vì căn cứ bắt buộc phải khai nên ô đó rỗng nghĩa là đã xoá.
+    - Tách, gộp: sổ đi theo nút nên mỗi lệnh chỉ ở một khách, và hạn vẫn đếm từ lúc gỡ ẩn.
+    - Bản xuất nói rõ (`kept_after_erasure`): trong từng dòng sổ với tài khoản đã xử lý; với người không có tài khoản thì báo khi sổ còn chữ, để nhân sự tự tra sổ: máy không biết tên ai nằm trong ghi chú. Không đưa chữ trong sổ ra bản xuất. Danh mục
+      lưu trữ của `privacy` (`content.restrictions`) cũng ghi vậy.
+    - Bản sao lưu của database còn chữ cũ tới khi bản sao lưu hết hạn.
   - **Lùi m0024** gỡ hẳn các mục đang ẩn khỏi website (bản cũ không biết cờ nên sẽ hiện lại chúng) và mất sổ: xuất sổ ra trước. Trang con đang đăng của một trang
     bị gỡ như vậy vẫn đọc được, nhưng phải đăng lại trang cha trước khi đăng lại trang con.
   - **Ảnh của bài bị ẩn** thôi mở được bằng địa chỉ riêng (mục "Đóng ảnh theo bản ghi"); câu trả lời của lệnh ẩn nêu ảnh nào vẫn mở (`visible_images`) để người
@@ -917,7 +927,9 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     | [Luật SHTT hợp nhất](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/10/160-vbhn-vpqh.signed.pdf) Điều 198b (01/4/2026); [NĐ 17/2023 hợp nhất](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/9/6154-vbhn-bvhttdl.signed.pdf) Điều 110–114 | Quy trình gỡ 72 giờ, phản đối, khôi phục cho bên lưu trữ nội dung DO NGƯỜI DÙNG đưa lên | Suy luận: không buộc website tự đăng bài, nên không tự khôi phục; loại `intellectual_property`, hạn 48 giờ như mọi khiếu nại |
     | Luật 91/2025/QH15 Điều 14, 16; NĐ 356/2025 Điều 5 khoản 4 (01/01/2026) | Đăng trên website là công khai dữ liệu cá nhân; yêu cầu xoá: phản hồi 02 ngày làm việc, xong trong 20 ngày | Loại `privacy`: ẩn trước, sửa hay xoá sau; sổ yêu cầu ở `privacy` của core |
     | [Luật TMĐT 122/2025/QH15](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/27/122signed-17694826033991158478619.pdf) Điều 15, 16 và [NĐ 248/2026](https://congbaocdn.chinhphu.vn/180507251028987904/2026/7/18/469983-1784195076_v1_1784336573_signed.pdf) (01/7/2026); [NĐ 342/2025](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/22/342cpsigned-1769065009231106015785.pdf) Điều 18 khoản 2 (15/02/2026) | Thông tin hàng hoá vi phạm, quảng cáo vi phạm: gỡ trong 24 giờ khi cơ quan yêu cầu | Cùng hạn 24 giờ |
-    | NĐ 333/2026 Điều 16 khoản 6, Điều 20 khoản 3 | Giữ nhật ký xử lý thông tin được đăng tải ít nhất 12 tháng | Giữ sổ 24 tháng (chọn cho khớp `engage`); không cho xoá mục đang bị ẩn |
+    | NĐ 333/2026 Điều 16 khoản 6, Điều 20 khoản 3 | Giữ nhật ký xử lý thông tin được đăng tải ít nhất 12 tháng | Giữ sổ 24 tháng (chọn cho khớp `engage`); không cho xoá mục đang bị ẩn. Chữ tự do: 12 tháng, không cho đặt ngắn hơn (do AI rà 29/12/2026, đọc bản Công báo) |
+    | Luật 91/2025/QH15 Điều 3 khoản 3, Điều 14 khoản 1 điểm b, c (01/01/2026) (do AI rà 29/12/2026, đọc bản Công báo) | Chỉ lưu dữ liệu cá nhân trong thời gian phù hợp với mục đích; xoá khi xong mục đích hay hết hạn lưu. Luật và NĐ 356/2025 không nêu số tháng cho hồ sơ gỡ nội dung | Mặc định đúng mức tối thiểu 12 tháng của NĐ 333/2026, trần là hạn của cả sổ |
+    | Luật 91/2025/QH15 Điều 14 khoản 2, 5, Điều 19 khoản 1 (01/01/2026) (do AI rà 29/12/2026, đọc bản Công báo) | Được không xoá theo yêu cầu khi thuộc trường hợp ở Điều 19; không xoá được vì lý do chính đáng thì phải báo cho người đó | Coi sổ ẩn thuộc điểm a (bảo vệ quyền, lợi ích hợp pháp) và điểm c (phục vụ quản lý nhà nước): suy luận. Bản xuất báo phần được giữ |
     | NĐ 330/2026 Điều 12, 29, 32 (19/8/2026; mức cá nhân, tổ chức gấp đôi) | Trang không gỡ khi cơ quan yêu cầu: 20–30 triệu, có thể đình chỉ 01–03 tháng; chủ quản hệ thống không xoá: 25–50; doanh nghiệp dịch vụ mạng quá hạn: 50–70 | Hạn nằm trong sổ (`due_at`) |
 
     [Luật Báo chí 126/2025/QH15](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/26/l126signed-17694142428611017432254.pdf) Điều 34–36 chỉ buộc cơ quan báo chí. Không tìm

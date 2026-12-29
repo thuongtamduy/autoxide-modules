@@ -5,7 +5,9 @@
 //! - Người có tài khoản: hồ sơ tác giả liên kết bị xoá; mục, phiên bản, lịch, yêu cầu duyệt họ làm ở lại (thuộc website),
 //!   chỉ bỏ dấu người làm. Riêng sổ ẩn vì lý do pháp lý giữ ID người xử lý tới hết hạn luật đặt (`restrictions.rs`).
 //! - Người không có tài khoản: hồ sơ tác giả (khách mời viết bài) là "person record" của kernel, tra theo id hồ sơ
-//!   (`Subject::Contact`). Module không giữ email hay số điện thoại nào.
+//!   (`Subject::Contact`). Module không có cột email hay số điện thoại nào.
+//! - Người khiếu nại có thể được nêu tên trong chữ tự do của sổ ẩn: phần đó là hồ sơ pháp lý, không xoá theo yêu cầu mà tự xoá khi hết hạn
+//!   (`restrictions_clean.rs`); bản xuất nói rõ ([`KEPT_BY_LAW`]).
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Cond, Queries as _};
@@ -22,9 +24,15 @@ use crate::authors_erased;
 use crate::entity::{Entry, EntryListing};
 use crate::held_files::HeldFiles;
 use crate::restrictions::Restriction;
+use crate::restrictions_clean;
 use crate::revisions::{Revision, RevisionListing};
 use crate::schedules::Schedule;
 use crate::{ai_label, revisions, schedules, tree};
+
+/// Nói trước phần sẽ còn lại sau khi xoá, và vì sao (Luật 91/2025/QH15 Điều 14 khoản 2, 5).
+const KEPT_BY_LAW: &str = "The record of content hidden for a legal reason is kept as the law requires, and is not erased on \
+     request. Its basis, reference, note and reasons may name the person who complained; they erase themselves some months \
+     after the restriction is lifted (12 unless the server sets another number), the rest of the record after 24.";
 
 pub(crate) struct People {
     /// `None`: module đang tắt.
@@ -72,6 +80,14 @@ impl People {
                 ),
             }
         }
+    }
+
+    /// Lời báo cho người không có tài khoản. Module không tìm được một người trong chữ tự do của sổ ẩn, nên báo khi sổ còn chữ: nhân sự xử lý
+    /// yêu cầu tự tra sổ. Không báo khi sổ không có gì, để câu trả lời "không giữ gì" vẫn đúng.
+    async fn kept_by_law(&self, tenant: &TenantContext) -> Result<Option<&'static str>, Error> {
+        let read = tenant.db().read_latest();
+        let find = read.find::<Restriction>().filter(restrictions_clean::with_text());
+        Ok(find.exists().await?.then_some(KEPT_BY_LAW))
     }
 
     /// Hồ sơ tác giả trong bản xuất. `photo_public_url`: địa chỉ ai cũng mở được của ảnh — nhân sự xử lý yêu cầu xoá thử lại nó sau
@@ -245,6 +261,9 @@ impl PersonalData for People {
                 "content_erased_at": row
                     .content_erased_at
                     .filter(|_| row.content_erased_by == Some(user_id)),
+                // Trong từng dòng, không ở cấp ngoài: `privacy` của core đếm mỗi chữ ở cấp ngoài là một mục còn giữ, nên người không còn gì ở
+                // đây cũng thành "còn dữ liệu".
+                "kept_after_erasure": KEPT_BY_LAW,
             })).collect::<Vec<_>>(),
         }))
     }
@@ -265,13 +284,21 @@ impl PersonalData for People {
 #[autoxide_kernel::async_trait]
 impl SubjectData for People {
     async fn export(&self, tenant: &TenantContext, subject: &Subject) -> Result<Value, Error> {
-        let Subject::Contact(id) = subject else { return Ok(Value::Null) };
-        let read = tenant.db().read();
-        let author = read.find::<Author>().filter(Author::ID.eq(*id)).one().await?;
-        match author {
-            Some(author) => Ok(json!({"authors": [self.profile(tenant, &author).await?]})),
-            None => Ok(Value::Null),
+        let author = match subject {
+            Subject::Contact(id) => {
+                tenant.db().read().find::<Author>().filter(Author::ID.eq(*id)).one().await?
+            }
+            Subject::Email(_) | Subject::Phone(_) => None,
+            _ => return Ok(Value::Null),
+        };
+        let mut found = serde_json::Map::new();
+        if let Some(author) = author {
+            found.insert("authors".to_owned(), json!([self.profile(tenant, &author).await?]));
         }
+        if let Some(kept) = self.kept_by_law(tenant).await? {
+            found.insert("kept_after_erasure".to_owned(), json!(kept));
+        }
+        Ok(if found.is_empty() { Value::Null } else { Value::Object(found) })
     }
 
     /// Xoá hồ sơ tác giả của người đó và gỡ khỏi mọi mục; bài viết ở lại.

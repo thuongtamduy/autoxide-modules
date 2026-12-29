@@ -21,6 +21,7 @@ pub use takedown::{
     restrictions_kept_since,
 };
 pub use takedown_law::Source as TakedownSource;
+pub(crate) use takedown_law::{KEPT_MONTHS, TEXT_MONTHS, months_before};
 
 /// A public picture and the smaller versions of it, enough to write a `srcset`: each of `sizes` as `<url> <width>w`, then the
 /// picture itself the same way when its `width` is known. Ask again for each page instead of storing it: smaller versions are

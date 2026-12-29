@@ -196,6 +196,8 @@ mod restrictions_sites_tests;
 #[cfg(test)]
 mod restrictions_tests;
 #[cfg(test)]
+mod restrictions_text_tests;
+#[cfg(test)]
 mod review_tests;
 #[cfg(test)]
 mod revisions_restore_tests;
@@ -284,6 +286,7 @@ pub fn module() -> impl Module {
         config: Config::default(),
         preview: preview::PreviewConfig::default(),
         revisions_keep: revisions::KEEP_DEFAULT,
+        restriction_text_months: api::TEXT_MONTHS,
         prefixes: addresses::Prefixes::default(),
         site: site::SiteConfig::default(),
     }
@@ -296,6 +299,8 @@ struct ContentModule {
     preview: preview::PreviewConfig,
     /// Số phiên bản giữ mỗi mục (`APP_CONTENT_REVISIONS_KEEP`); khách đặt riêng được.
     revisions_keep: u32,
+    /// Số tháng giữ chữ tự do của lệnh ẩn đã gỡ (`APP_CONTENT_RESTRICTION_TEXT_MONTHS`).
+    restriction_text_months: u32,
     /// Tiền tố địa chỉ của bài viết, chuyên mục, thẻ (`APP_CONTENT_POST_PREFIX`…); khách và website đặt riêng được.
     prefixes: addresses::Prefixes,
     /// Địa chỉ, tên website và số bài của feed (`APP_CONTENT_SITE_URL`…); khách đặt riêng được.
@@ -413,8 +418,10 @@ impl Module for ContentModule {
             .retention([RetentionPolicy::new(
                 "content.restrictions",
                 "Legal restrictions of posts and pages: the request, the legal basis, the original content, and the \
-                 accounts that hid it and showed it again. Kept, also after such an account or the entry is deleted, \
-                 until 24 months after the restriction is lifted.",
+                 accounts that hid it and showed it again. Kept because the law requires it, also after such an account \
+                 or the entry is deleted, until 24 months after the restriction is lifted. Its free text (basis, \
+                 reference, note, reasons), which may name the person who complained, is not erased on request either: \
+                 it erases itself 12 months after the restriction is lifted (`APP_CONTENT_RESTRICTION_TEXT_MONTHS`).",
                 DataCategory::Basic,
                 Keep::UntilDeleted,
             )])
@@ -425,6 +432,7 @@ impl Module for ContentModule {
         self.config = Config::read(reader)?;
         self.preview = preview::PreviewConfig::read(reader)?;
         self.revisions_keep = revisions::read_keep(reader)?;
+        self.restriction_text_months = restrictions_clean::read_text_months(reader)?;
         self.prefixes = addresses::Prefixes::read(reader, self.config.server())?;
         self.site = site::SiteConfig::read(reader)?;
         Ok(())
@@ -530,7 +538,7 @@ impl Module for ContentModule {
         context.tools(restrictions_http::tools(&service))?;
         context.job(JobRegistration::new(
             restrictions_clean::CLEAN,
-            Arc::new(restrictions_clean::Clean),
+            Arc::new(restrictions_clean::Clean { text_months: self.restriction_text_months }),
         ))?;
         context.tools(tools_history::restrictions(&service))?;
         context.tools(terms_http::tools(&terms))?;

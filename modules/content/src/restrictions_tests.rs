@@ -384,7 +384,7 @@ async fn so_ban_goc_va_don_het_han() {
         transaction.commit().await.unwrap();
         let kind = crate::restrictions_clean::CLEAN;
         let job = JobContext::for_database(app.database().clone(), kind, Value::Null, 1);
-        crate::restrictions_clean::Clean
+        crate::restrictions_clean::Clean { text_months: 12 }
             .run(&job.declared_by(&crate::module().manifest()))
             .await
             .unwrap();
