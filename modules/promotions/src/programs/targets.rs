@@ -67,8 +67,11 @@ impl PromotionService {
             for (at, target) in targets.iter().enumerate() {
                 if let Some(basis) = banned.get(target) {
                     let field = format!("{field}.{at}.id");
-                    let text = "may not be promoted by law ({article})";
-                    let problem = FieldError::new(field, "goods_not_promotable", text);
+                    let problem = FieldError::new(
+                        field,
+                        "goods_not_promotable",
+                        "may not be promoted by law ({article})",
+                    );
                     problems.push(problem.with_param("article", basis.article.clone()));
                 }
             }

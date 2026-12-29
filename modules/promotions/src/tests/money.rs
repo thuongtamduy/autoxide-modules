@@ -159,12 +159,11 @@ async fn hang_cam_moi_duong() {
         let ids = [uuid(&wine), uuid(&cup), uuid(&set_v)];
         let banned = service.not_promotable(&store.default_tenant(), ids, &[], day).await.unwrap();
         assert!(banned.contains(&uuid(&wine)) && banned.contains(&uuid(&set_v)) && !banned.contains(&uuid(&cup)), "{banned:?}");
-        // Nêu combo có rượu, hay rượu làm quà: không bật được.
-        for change in [json!({"include": [{"kind": "variant", "id": set_v}]}),
-            json!({"include": [{"kind": "variant", "id": cup}], "gifts": [{"kind": "variant", "id": wine}], "benefit": {"kind": "buy_get", "percent": null, "buy_quantity": 2, "get_quantity": 1}})] {
-            let made = id(&ok(&store, "boss", "POST", "/promotions/programs", Some(json!({"program": plan(change)}))).await);
-            let (status, answer) = call(&store, "boss", "POST", &format!("/promotions/programs/{made}/activate"), None).await;
-            assert_eq!((status.as_u16(), problems(&answer)), (409, vec!["program:goods_not_promotable".to_owned()]));
+        // Nêu combo có rượu, hay rượu làm quà: không soạn được.
+        for (field, change) in [("include", json!({"include": [{"kind": "variant", "id": set_v}]})),
+            ("gifts", json!({"include": [{"kind": "variant", "id": cup}], "gifts": [{"kind": "variant", "id": wine}], "benefit": {"kind": "buy_get", "percent": null, "buy_quantity": 2, "get_quantity": 1}}))] {
+            let (status, answer) = call(&store, "boss", "POST", "/promotions/programs", Some(json!({"program": plan(change)}))).await;
+            assert_eq!((status.as_u16(), problems(&answer)), (422, vec![format!("{field}.0.id:goods_not_promotable")]));
         }
     })
     .await
