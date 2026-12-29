@@ -49,3 +49,13 @@ pub(super) async fn suggested(app: &TestApp, q: &str, more: &str) -> (Vec<String
 pub(super) fn terms(terms: &[&str]) -> Option<Value> {
     Some(json!({ "terms": terms }))
 }
+
+/// Một nút của `tenant` vừa đổi cha: giao event của core cho bên tính lại danh sách, rồi chạy hết việc nó xếp.
+pub(crate) async fn unit_moved(app: &TestApp, tenant: &autoxide_kernel::tenancy::TenantContext) {
+    use super::refresh::{Moved, Refresher, UNIT_MOVED};
+    use autoxide_kernel::event::{Delivered, EventHandler as _};
+    let jobs = autoxide_kernel::job::JobQueue::new("catalog");
+    let event = Delivered::new(tenant.clone(), "organizations", UNIT_MOVED, json!({}));
+    Moved(Refresher::new(jobs)).handle(&event).await.unwrap();
+    crate::tests::moves::settle(app).await;
+}

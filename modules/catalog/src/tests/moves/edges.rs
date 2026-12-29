@@ -4,11 +4,6 @@ use super::*;
 use crate::tests::{ok, on_sale, send, simple};
 use autoxide_kernel::db::Queries as _;
 
-fn at(mut body: Value, org: autoxide_kernel::tenancy::OrgId) -> Value {
-    body["org_id"] = json!(org.as_uuid());
-    body
-}
-
 /// Nút trên và nhánh cùng xếp danh mục dùng chung vào một nhóm hàng của luật: tách nhánh vẫn phải được.
 #[tokio::test]
 async fn cung_nhom_o_hai_nut_van_tach_duoc() {
@@ -275,6 +270,44 @@ async fn danh_muc_chep_sang_tra_duoc_dang_hien_gi() {
             format!("/categories/{shared}/shown-at?at={}", app.clock().now().to_json_string());
         let found = ok_as(&app, "north", "GET", &uri, None).await;
         assert_ne!(found["shown"], Value::Null, "{found}");
+    })
+    .await
+    .unwrap();
+}
+
+/// Hàng đang bán của nhánh vừa gộp về nay theo cả quy tắc ở nút trên: phải được xét lại trong vài phút như khi đặt quy tắc, dù lượt kiểm đầu ngày
+/// của khách nhận đã chạy từ trước.
+#[tokio::test]
+async fn gop_ve_thi_xet_lai_hang_dang_ban() {
+    TestDatabase::run(async |test| {
+        use autoxide_kernel::job::JobQueue;
+        use autoxide_kernel::time::Duration;
+        test.clock().set(crate::rules::tests::morning(1, 2));
+        let (app, tree) = acme(test).await;
+        let branch = on_sale(&app, "ada", at(simple("Hàng nhánh", "NHANH"), tree.a)).await;
+        let other = on_sale(&app, "ada", at(simple("Hàng ở lại", "OLAI"), tree.b)).await;
+        settle(&app).await;
+        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
+        settle(&app).await;
+        for tenant in [&app.tenant("acme").await.unwrap(), &north] {
+            crate::readiness::job::plan(&JobQueue::new("catalog"), tenant).await.unwrap();
+        }
+        settle(&app).await;
+        ok(&app, "POST", "/rules", Some(json!({"kind": "ban", "reason": "cam"}))).await;
+        app.clock().advance(Duration::from_mins(5));
+        settle(&app).await;
+        let status = async |made: &Value| {
+            ok(&app, "GET", &format!("/products/{}", id(made)), None).await["status"].clone()
+        };
+        assert_eq!(status(&other).await, "inactive", "đối chứng: quy tắc cấm có tác dụng");
+
+        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
+        settle(&app).await;
+        app.clock().advance(Duration::from_mins(5));
+        settle(&app).await;
+        assert_eq!(status(&branch).await, "inactive");
+        let (_, list) = page(&app, "acme", "/products?locale=vi").await;
+        assert_eq!(list["data"], json!([]));
     })
     .await
     .unwrap();

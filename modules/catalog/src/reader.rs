@@ -121,7 +121,7 @@ impl Reader {
             (product.kind == Kind::Bundle.as_str()).then_some((row.id, product.org_id))
         });
         let of_bundles: HashMap<Uuid, Uuid> = of_bundles.collect();
-        let hidden = Hidden::at(&read, None).await?;
+        let hidden = Hidden::at(&read, tenant.id(), None).await?;
         let broken = bundles::broken(&read, tenant.id(), &of_bundles, &hidden).await?;
         let infos = rows.into_iter().filter_map(|row| {
             let full = products.get(&row.product_id)?;
@@ -210,7 +210,7 @@ async fn hidden_from_buyers(tenant: &TenantContext, org: Option<OrgId>) -> Resul
     match org {
         Some(org) => {
             let units = scope::chain(&read, tenant, org.as_uuid()).await?;
-            Hidden::at(&read, Some(&units)).await
+            Hidden::at(&read, tenant.id(), Some(&units)).await
         }
         None => Hidden::anywhere(&read).await,
     }
@@ -300,7 +300,7 @@ impl Catalog for Reader {
         let find = find.select((Product::ID, Product::ORG_ID, Product::TAX_CATEGORY));
         let products: Vec<(Uuid, Uuid, Option<String>)> = find.all().await?;
         // Bị ẩn ở nơi bán này thì không bán ở đây, như hàng của nhánh khác.
-        let hidden = Hidden::at(&read, Some(&units)).await?;
+        let hidden = Hidden::at(&read, tenant.id(), Some(&units)).await?;
         let shown = products.into_iter().filter(|(id, ..)| !hidden.ordered(*id));
         let products: HashMap<Uuid, (Uuid, Option<String>)> =
             shown.map(|(id, org, category)| (id, (org, category))).collect();
@@ -347,7 +347,7 @@ impl Catalog for Reader {
         let products = assemble(&read, find.order_asc(Product::ID).all().await?).await?;
         let starts = products.iter().flat_map(|full| full.category_ids.iter().copied());
         let known = tree::with_ancestors(&read, starts).await?;
-        let hidden = Hidden::at(&read, None).await?;
+        let hidden = Hidden::at(&read, tenant.id(), None).await?;
         let infos = products.into_iter().map(|full| {
             let paths = full.category_ids.iter().filter_map(|id| tree::path(&known, *id));
             let all: BTreeSet<Uuid> = paths.flatten().map(|row| row.id).collect();

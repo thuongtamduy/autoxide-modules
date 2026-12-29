@@ -8,6 +8,7 @@ use autoxide_testkit::{TestApp, TestDatabase};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::entity::Variant;
 use crate::price_spans::tests::every_write::exact;
 use crate::rules::tests::World;
 use crate::tests::categories::category;
@@ -231,6 +232,116 @@ async fn ghi_ban_dau_cung_luc_sua_danh_muc() {
             }
         }
         assert_eq!(wrong, Vec::<String>::new());
+    })
+    .await
+    .unwrap();
+}
+
+/// Xoá hàng, xoá và dời danh mục, đổi tên hãng: chen với lệnh đổi giá hàng loạt, sửa hàng, ghi bản đã đăng. Database báo kẹt khoá thì lệnh chạy lại, không
+/// trả 5xx cho người dùng.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn xoa_va_doi_danh_muc_chen_voi_lenh_khac() {
+    TestDatabase::run(async |test| {
+        let app = crate::tests::app(test).await;
+        let app = &app;
+        let mut failed = Vec::new();
+        for round in 0..15_usize {
+            let brand = ok(app, "POST", "/brands", Some(json!({"name": format!("Hãng {round}")}))).await;
+            let top = category(app, &format!("Trên {round}"), None).await;
+            let (one, two) = (
+                category(app, &format!("Một {round}"), Some(&top)).await,
+                category(app, &format!("Hai {round}"), Some(&top)).await,
+            );
+            let mut goods = Vec::new();
+            for n in 0..3 {
+                let mut body = simple(&format!("H{round}-{n}"), &format!("H{round}-{n}"));
+                body["category_ids"] = json!([one, two]);
+                body["brand_id"] = brand["id"].clone();
+                goods.push(crate::tests::on_sale(app, "ada", body).await);
+            }
+            let prices = |goods: Vec<&Value>| {
+                let items = goods.iter().map(|one| json!({"variant_id": one["variants"][0]["id"], "amount_minor": 1000 + round}));
+                Some(json!({"items": items.collect::<Vec<_>>()}))
+            };
+            let run = |method: &'static str, uri: String, body: Option<Value>| async move {
+                let (status, answer) = send(app, "ada", method, &uri, "*", body).await;
+                (method, uri, status.as_u16(), answer)
+            };
+            let at = |n: usize| format!("/products/{}", id(&goods[n]));
+            let done = tokio::join!(
+                run("DELETE", at(0), None),
+                run("DELETE", at(1), None),
+                run("POST", "/price-changes".into(), prices(goods.iter().collect())),
+                run("POST", "/price-changes".into(), prices(goods.iter().rev().collect())),
+                run("PATCH", format!("/brands/{}", id(&brand)), Some(json!({"name": format!("Hãng mới {round}")}))),
+                run("POST", format!("/categories/{one}/move"), Some(json!({"parent_id": two}))),
+                run("POST", format!("/categories/{two}/move"), Some(json!({"parent_id": one}))),
+                run("DELETE", format!("/categories/{two}"), None),
+                run("PATCH", at(2), Some(json!({"category_ids": [two, one]}))),
+                app.run_jobs(),
+            );
+            for (method, uri, status, answer) in
+                [done.0, done.1, done.2, done.3, done.4, done.5, done.6, done.7, done.8]
+            {
+                if status >= 500 {
+                    failed.push(format!("vòng {round} {method} {uri}: {status} {}", answer["code"]));
+                }
+            }
+        }
+        assert_eq!(failed, Vec::<String>::new());
+        while app.deliver_events().await.unwrap() + app.run_jobs().await.unwrap() > 0 {}
+        exact(&app.default_tenant(), "sau khi ghi chen nhau").await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Xoá hẳn một sản phẩm khoá nhiều biến thể. Bên khác đang giữ chúng theo thứ tự ngược lại (tin tồn kho kể lại, chẳng hạn) thì một bên phải làm lại: người xoá
+/// không nhận 5xx. Chưa kịp kẹt vì máy chậm thì test vẫn đạt, không đỏ oan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn xoa_han_gap_ben_giu_khoa_nguoc_thu_tu() {
+    TestDatabase::run(async |test| {
+        let app = crate::tests::app(test).await;
+        let tenant = app.default_tenant();
+        for reversed in [false, true] {
+            let names = |code: &str| json!({"code": code, "names": {"vi": code}});
+            let variant = |code: &str| json!({"sku": format!("{code}-{reversed}"), "options": {"co": code}, "price": {"amount_minor": 1000}});
+            let body = json!({"kind": "physical", "translations": [{"locale": "vi", "name": format!("H {reversed}")}],
+                "options": [{"code": "co", "names": {"vi": "Cỡ"}, "values": [names("a"), names("b")]}],
+                "variants": [variant("a"), variant("b")]});
+            let made = ok(&app, "POST", "/products", Some(body)).await;
+            let mut ids: Vec<Uuid> = made["variants"].as_array().unwrap().iter().map(|one| id(one).parse().unwrap()).collect();
+            ids.sort();
+            if reversed {
+                ids.reverse();
+            }
+            let uri = format!("/products/{}", id(&made));
+            ok(&app, "DELETE", &uri, None).await;
+            let hold = tenant.db().begin_write().await.unwrap();
+            let lock = async |id: Uuid| {
+                let find = hold.find::<Variant>().only_deleted().filter(Variant::ID.eq(id));
+                find.for_update().all().await.map(|rows| rows.len())
+            };
+            assert_eq!(lock(ids[0]).await.unwrap(), 1);
+            let trash = format!("/trash{uri}");
+            let purge = send(&app, "ada", "DELETE", &trash, "*", None);
+            let other = async {
+                tokio::time::sleep(Wait::from_millis(400)).await;
+                // Database có thể chọn huỷ bên này thay cho lệnh xoá.
+                let _ = lock(ids[1]).await;
+            };
+            let mut purge = std::pin::pin!(purge);
+            let early = tokio::select! {
+                answer = &mut purge => Some(answer),
+                () = other => None,
+            };
+            hold.rollback().await.unwrap();
+            let (status, answer) = match early {
+                Some(answer) => answer,
+                None => purge.await,
+            };
+            assert_eq!(status.as_u16(), 204, "{answer}");
+        }
     })
     .await
     .unwrap();

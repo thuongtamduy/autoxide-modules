@@ -170,7 +170,7 @@ impl CategoryService {
         transaction.insert(category.clone()).exec().await?;
         let texts = write_texts(transaction, tenant, principal, (category.id, org), texts).await?;
         let created = CategoryFull { category, texts };
-        former::category(transaction, None, Some(&created)).await?;
+        former::category(transaction, (tenant, &self.shops), None, Some(&created)).await?;
         versions::keep_category(transaction, tenant, None, Some(&created)).await?;
         self.record(transaction, tenant, principal, &created, |after| {
             CategoryCreated(Change::created(after))
@@ -323,10 +323,16 @@ impl CategoryService {
         parent: Option<Uuid>,
         expected: Option<Timestamp>,
     ) -> Result<CategoryFull, Error> {
-        let transaction = tenant.db().begin_write().await?;
-        let after = self.move_within(&transaction, tenant, principal, id, parent, expected).await?;
-        self.recheck(&transaction, tenant).await?;
-        transaction.commit().await?;
+        // Kẹt khoá với lệnh khác thì database huỷ một bên: chạy lại bên đó, từ đầu.
+        let attempt = async || {
+            let transaction = tenant.db().begin_write().await?;
+            let after =
+                self.move_within(&transaction, tenant, principal, id, parent, expected).await?;
+            self.recheck(&transaction, tenant).await?;
+            transaction.commit().await?;
+            Ok(after)
+        };
+        let after = tenant.db().write_with_retry(attempt).await?;
         self.images.settle_category_now(tenant, Actor::from(principal), id).await;
         Ok(after)
     }
@@ -390,6 +396,21 @@ impl CategoryService {
         id: Uuid,
         expected: Option<Timestamp>,
     ) -> Result<(), Error> {
+        let attempt = || self.delete_once(tenant, principal, id, expected);
+        tenant.db().write_with_retry(attempt).await?;
+        let actor = Actor::from(principal);
+        self.images.withdraw_now(tenant, actor, closing::CATEGORY_KIND, id).await;
+        Ok(())
+    }
+
+    /// Một lượt xoá trong transaction của nó; chạy lại được.
+    async fn delete_once(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+        expected: Option<Timestamp>,
+    ) -> Result<(), Error> {
         let transaction = tenant.db().begin_write().await?;
         tree::lock(&transaction).await?;
         let before = self.lock_for_write(&transaction, principal, id, expected).await?;
@@ -420,16 +441,13 @@ impl CategoryService {
             .await?;
         // Hàng vừa được mở bán ngay trong lúc này.
         recheck_soon(&self.jobs, &transaction, tenant).await?;
-        former::category(&transaction, Some(&before), None).await?;
+        former::category(&transaction, (tenant, &self.shops), Some(&before), None).await?;
         versions::keep_category(&transaction, tenant, Some(&before), None).await?;
         self.record(&transaction, tenant, principal, &before, |before| {
             CategoryDeleted(Change::deleted(before))
         })
         .await?;
-        transaction.commit().await?;
-        let actor = Actor::from(principal);
-        self.images.withdraw_now(tenant, actor, closing::CATEGORY_KIND, id).await;
-        Ok(())
+        transaction.commit().await
     }
 
     /// Khoá dòng danh mục, kiểm quyền quản lý ở nút của nó, rồi phiên bản.
@@ -458,7 +476,7 @@ impl CategoryService {
         before: CategoryFull,
         after: CategoryFull,
     ) -> Result<CategoryFull, Error> {
-        former::category(transaction, Some(&before), Some(&after)).await?;
+        former::category(transaction, (tenant, &self.shops), Some(&before), Some(&after)).await?;
         versions::keep_category(transaction, tenant, Some(&before), Some(&after)).await?;
         let before = snapshot(&before);
         self.record(transaction, tenant, principal, &after, |after| {

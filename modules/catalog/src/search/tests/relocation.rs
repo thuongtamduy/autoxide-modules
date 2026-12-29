@@ -1,7 +1,6 @@
 //! Tách một nhánh rồi gộp về, và chuyển nút: thứ tự theo giá và ô tìm ở khách nhận phải đúng sau khi job chạy.
 
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::event::{Delivered, EventHandler as _};
 use autoxide_kernel::tenancy::{OrgTree, root_of};
 use autoxide_testkit::relocation_violations;
 use uuid::Uuid;
@@ -10,7 +9,6 @@ use super::*;
 use crate::price_plans::tests::{at, variant};
 use crate::price_spans::tests::every_write::exact;
 use crate::public_list::tests::walk;
-use crate::search::refresh::{Moved, Refresher, UNIT_MOVED};
 use crate::tests::ALL;
 
 #[tokio::test]
@@ -126,10 +124,7 @@ async fn chuyen_nut() {
         let write = autoxide_testkit::all_tenants(tenant.database()).begin_write().await.unwrap();
         OrgTree::move_subtree(&write, tenant.id(), tree.a1, tree.b, 8).await.unwrap();
         write.commit().await.unwrap();
-        let jobs = autoxide_kernel::job::JobQueue::new("catalog");
-        let event = Delivered::new(tenant.clone(), "organizations", UNIT_MOVED, json!({}));
-        Moved(Refresher::new(jobs)).handle(&event).await.unwrap();
-        settle(app).await;
+        unit_moved(app, &tenant).await;
         assert_eq!(price().await, 100_000);
         exact(&tenant, "chuyển nút").await;
         assert_eq!(walk(app, "&price_max=90000&site=a1").await, []);

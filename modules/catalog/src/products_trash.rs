@@ -35,6 +35,21 @@ impl ProductService {
         id: Uuid,
         expected: Option<Timestamp>,
     ) -> Result<(), Error> {
+        // Kẹt khoá với lệnh khác thì database huỷ một bên: chạy lại bên đó.
+        let attempt = || self.delete_once(tenant, principal, id, expected);
+        tenant.db().write_with_retry(attempt).await?;
+        self.images.settle_product_now(tenant, Actor::from(principal), id).await;
+        Ok(())
+    }
+
+    /// Một lượt xoá trong transaction của nó; chạy lại được.
+    async fn delete_once(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+        expected: Option<Timestamp>,
+    ) -> Result<(), Error> {
         let transaction = tenant.db().begin_write().await?;
         let found = transaction.find::<Product>().filter(Product::ID.eq(id)).for_update().one();
         let product = found.await?.ok_or_else(|| not_found(id))?;
@@ -55,9 +70,7 @@ impl ProductService {
         let (subject, actor) = (product_subject(id), Actor::from(principal));
         self.outbox.record(&transaction, tenant, actor, subject, &event).await?;
         closing::queue_product(&transaction, tenant, id).await?;
-        transaction.commit().await?;
-        self.images.settle_product_now(tenant, actor, id).await;
-        Ok(())
+        transaction.commit().await
     }
 
     /// Lấy sản phẩm ra khỏi thùng rác, trạng thái như lúc xoá. SKU, mã vạch hay slug đã bị sản phẩm khác lấy: 409, và nó ở lại
@@ -143,11 +156,15 @@ impl ProductService {
         principal: &Principal,
         id: Uuid,
     ) -> Result<(), Error> {
-        let transaction = tenant.db().begin_write().await?;
-        let full = trashed(&transaction, principal, id).await?;
         let actor = Actor::from(principal);
-        self.erase(&transaction, tenant, actor, vec![full]).await?;
-        transaction.commit().await?;
+        // Khoá nhiều dòng của một sản phẩm: có thể kẹt với bên đang giữ chúng theo thứ tự khác, khi đó làm lại cả lượt.
+        let attempt = async || {
+            let transaction = tenant.db().begin_write().await?;
+            let full = trashed(&transaction, principal, id).await?;
+            self.erase(&transaction, tenant, actor, vec![full]).await?;
+            transaction.commit().await
+        };
+        tenant.db().write_with_retry(attempt).await?;
         self.images.settle_product_now(tenant, actor, id).await;
         Ok(())
     }
@@ -171,7 +188,6 @@ impl ProductService {
             let of_variants = PricePlan::VARIANT_ID.is_in(chunk.to_vec());
             transaction.delete::<PricePlan>().filter(of_variants).exec().await?;
         }
-        stock::erase(transaction, &variants).await?;
         facets::erase(transaction, &variants).await?;
         bundles::erase(transaction, &ids).await?;
         digital::erase(transaction, tenant, &ids).await?;
@@ -183,6 +199,7 @@ impl ProductService {
         transaction.delete::<AttributeValue>().filter(of_products).exec().await?;
         let of_products = Variant::PRODUCT_ID.is_in(ids.clone());
         transaction.delete::<Variant>().filter(of_products).exec().await?;
+        stock::erase(transaction, &variants).await?;
         let of_products = ProductText::PRODUCT_ID.is_in(ids.clone());
         transaction.delete::<ProductText>().filter(of_products).exec().await?;
         let of_products = ProductCategory::PRODUCT_ID.is_in(ids.clone());
@@ -222,15 +239,19 @@ impl Purge for ProductService {
         ids: &[Uuid],
         trashed_before: Timestamp,
     ) -> Result<(), Error> {
-        let transaction = tenant.db().begin_write().await?;
-        let due: Cond<Product> = Product::DELETED_AT.lt(Some(trashed_before));
-        let find = transaction.find::<Product>().only_deleted();
-        let find = find.filter(Product::ID.is_in(ids.to_vec())).filter(due);
-        let products = find.order_asc(Product::ID).for_update().all().await?;
-        let count = products.len();
-        let products = assemble(&transaction, products).await?;
-        self.erase(&transaction, tenant, Actor::system(), products).await?;
-        transaction.commit().await?;
+        let attempt = async || {
+            let transaction = tenant.db().begin_write().await?;
+            let due: Cond<Product> = Product::DELETED_AT.lt(Some(trashed_before));
+            let find = transaction.find::<Product>().only_deleted();
+            let find = find.filter(Product::ID.is_in(ids.to_vec())).filter(due);
+            let products = find.order_asc(Product::ID).for_update().all().await?;
+            let count = products.len();
+            let products = assemble(&transaction, products).await?;
+            self.erase(&transaction, tenant, Actor::system(), products).await?;
+            transaction.commit().await?;
+            Ok(count)
+        };
+        let count = tenant.db().write_with_retry(attempt).await?;
         tracing::info!(count, "trashed products deleted for good");
         Ok(())
     }

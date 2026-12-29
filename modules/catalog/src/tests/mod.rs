@@ -16,7 +16,7 @@ pub(crate) mod images;
 mod law_gaps;
 mod leaks;
 mod migration;
-mod moves;
+pub(crate) mod moves;
 mod one_price;
 mod org;
 mod products;

@@ -15,10 +15,11 @@ use autoxide_kernel::error::{Error, ErrorKind, FieldError};
 use autoxide_kernel::event::{Actor, Outbox};
 use autoxide_kernel::job::JobQueue;
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::time::{Duration, Timestamp};
+use autoxide_kernel::time::Timestamp;
 use modules_money::{Money, MoneyError, Ratio, Rounding, RoundingMode};
 use uuid::Uuid;
 
+use super::checks::{check, check_times, items_length, out_of_range};
 use super::entity::{PriceList, PricePlan, RUNNING, WAITING};
 use super::job;
 use super::ledger::{Ledger, ListChange};
@@ -36,8 +37,6 @@ use crate::{price_spans, scope};
 pub(crate) const ITEMS_MAX: usize = 500;
 /// Số giá chưa kết thúc tối đa của một biến thể tại một nút cho một bảng giá: mỗi lượt tính giá đọc hết chúng.
 const OPEN_MAX: usize = 20;
-/// Hẹn xa nhất: chặn gõ nhầm năm.
-const YEARS_AHEAD: i64 = 5;
 
 /// Lệnh đặt giá, chưa kiểm.
 #[derive(Debug, Clone)]
@@ -98,13 +97,13 @@ struct Target<'a> {
 
 /// Phần trăm tăng / giảm, tới hai chữ số lẻ, giữ bằng số nguyên phần vạn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Percent(i64);
+pub(super) struct Percent(i64);
 
 impl Percent {
     const LEAST: i64 = -100 * 100;
     const MOST: i64 = 1_000 * 100;
 
-    fn parse(raw: &str) -> Option<Percent> {
+    pub(super) fn parse(raw: &str) -> Option<Percent> {
         let (sign, digits) = match raw.trim().strip_prefix('-') {
             Some(digits) => (-1, digits),
             None => (1, raw.trim()),
@@ -364,47 +363,6 @@ impl PriceService {
         transaction.commit().await?;
         Ok(stopped)
     }
-
-    /// Ghi sổ giá đã tới giờ của tối đa `limit` sản phẩm trong khách, mỗi sản phẩm một transaction. Trả số sản phẩm đã xem.
-    pub(super) async fn settle_due(
-        &self,
-        tenant: &TenantContext,
-        limit: u64,
-    ) -> Result<usize, Error> {
-        let read = tenant.db().read_latest();
-        let find = read.find::<PricePlan>().filter(PricePlan::DUE_AT.lte(Some(Timestamp::now())));
-        let due = find.order_asc(PricePlan::DUE_AT).limit(limit).all().await?;
-        let due: BTreeSet<Uuid> = due.into_iter().map(|plan| plan.product_id).collect();
-        for id in &due {
-            tenant.db().write_with_retry(|| self.settle_one(tenant, *id)).await?;
-        }
-        Ok(due.len())
-    }
-
-    /// Lúc phải ghi sổ lần tới, sau bây giờ.
-    pub(super) async fn next_due(
-        &self,
-        tenant: &TenantContext,
-    ) -> Result<Option<Timestamp>, Error> {
-        let read = tenant.db().read_latest();
-        let find = read.find::<PricePlan>().filter(PricePlan::DUE_AT.is_not_null());
-        Ok(find.order_asc(PricePlan::DUE_AT).limit(1).one().await?.and_then(|plan| plan.due_at))
-    }
-
-    async fn settle_one(&self, tenant: &TenantContext, product_id: Uuid) -> Result<(), Error> {
-        let transaction = tenant.db().begin_write().await?;
-        let find = transaction.find::<Product>().with_deleted().filter(Product::ID.eq(product_id));
-        let products = find.for_update().all().await?;
-        if products.is_empty() {
-            // Không còn sản phẩm: không còn gì để ghi, đừng để job tìm thấy nó mãi.
-            let update = transaction.update::<PricePlan>().set(PricePlan::DUE_AT, None);
-            update.filter(PricePlan::PRODUCT_ID.eq(product_id)).exec().await?;
-        }
-        let (outbox, actor, now) = (&self.outbox, Actor::system(), Timestamp::now());
-        let ledger = Ledger { transaction: &transaction, tenant, outbox, actor, now };
-        ledger.settle(products).await?;
-        transaction.commit().await
-    }
 }
 
 impl Target<'_> {
@@ -418,120 +376,6 @@ impl Target<'_> {
             plan,
         }
     }
-}
-
-/// Kiểm những gì không cần database.
-fn check(input: &NewPrices, selling: Currency) -> Result<Currency, Error> {
-    let mut problems = Vec::new();
-    let currency = prices::currency(input.currency.as_deref(), selling, &mut problems);
-    for problem in &mut problems {
-        // `prices::currency` gọi tên trường theo thân của sản phẩm.
-        problem.field = "currency".to_owned();
-    }
-    // Giá của một bảng giá chỉ người trong nhóm thấy, không phải giá niêm yết: chưa gồm thuế được, và chỉ áp dụng khi gồm thuế rồi vẫn thấp hơn
-    // giá mọi người (`priority::decide`).
-    let for_all = input.price_list_id.is_none();
-    if for_all && input.tax_included.is_some_and(|given| !prices::chargeable(currency, given)) {
-        problems.push(FieldError::new(
-            "tax_included",
-            "required",
-            "must be `true`: a price in VND for every buyer includes tax; only that of a price list may leave it out",
-        ));
-    }
-    let by_percent = input.items.iter().any(|item| item.change_percent.is_some());
-    for (field, given) in [
-        ("round_to_minor", input.round_to_minor.is_some()),
-        ("round_mode", input.round_mode.is_some()),
-    ] {
-        if given && !by_percent {
-            problems.push(FieldError::new(field, "not_allowed", "only goes with `change_percent`"));
-        }
-    }
-    if input.round_to_minor.is_some_and(|step| !(1..=AMOUNT_MAX).contains(&step)) {
-        problems.push(
-            FieldError::new(
-                "round_to_minor",
-                "range",
-                "must be 1 to {amount_max}, in the smallest unit of the currency",
-            )
-            .with_param("amount_max", AMOUNT_MAX),
-        );
-    }
-    if !(1..=ITEMS_MAX).contains(&input.items.len()) {
-        problems.push(items_length("items"));
-    }
-    let mut seen = HashSet::new();
-    for (at, item) in input.items.iter().enumerate() {
-        if !seen.insert(item.variant_id) {
-            let field = format!("items[{at}].variant_id");
-            problems.push(FieldError::new(field, "duplicate", "lists the same id twice"));
-        }
-        let given = [
-            item.amount_minor.is_some(),
-            item.change_minor.is_some(),
-            item.change_percent.is_some(),
-        ];
-        if given.into_iter().filter(|given| *given).count() != 1 {
-            problems.push(FieldError::new(
-                format!("items[{at}].amount_minor"),
-                "required",
-                "send exactly one of `amount_minor`, `change_minor` and `change_percent`",
-            ));
-        }
-        if item.change_percent.as_deref().is_some_and(|raw| Percent::parse(raw).is_none()) {
-            problems.push(FieldError::new(
-                format!("items[{at}].change_percent"),
-                "invalid",
-                "must be a percentage from -100 to 1000 with at most two decimals, such as `-10` or `7.5`",
-            ));
-        }
-        if item.amount_minor.is_some_and(|amount| !(0..=AMOUNT_MAX).contains(&amount)) {
-            problems.push(out_of_range(format!("items[{at}].amount_minor")));
-        }
-    }
-    fail_if(problems)?;
-    Ok(currency)
-}
-
-fn items_length(field: &'static str) -> FieldError {
-    FieldError::new(field, "length", "must have 1 to {items_max} entries")
-        .with_param("items_max", ITEMS_MAX)
-}
-
-fn out_of_range(field: String) -> FieldError {
-    FieldError::new(
-        field,
-        "range",
-        "must be 0 to {amount_max}, in the smallest unit of the currency",
-    )
-    .with_param("amount_max", AMOUNT_MAX)
-}
-
-/// Kiểm khung giờ so với `now` (giờ sau khi khoá). Trả lúc bắt đầu.
-fn check_times(input: &NewPrices, now: Timestamp) -> Result<Timestamp, Error> {
-    let mut problems = Vec::new();
-    let latest = now + Duration::from_days(YEARS_AHEAD * 366);
-    if input.starts_at.is_some_and(|start| start <= now) {
-        problems.push(FieldError::new(
-            "starts_at",
-            "past",
-            "must be later than now; leave it out to start now",
-        ));
-    }
-    let start = input.starts_at.unwrap_or(now);
-    if input.ends_at.is_some_and(|end| end <= start) {
-        problems.push(FieldError::new("ends_at", "too_early", "must be later than the start"));
-    }
-    for (field, at) in [("starts_at", input.starts_at), ("ends_at", input.ends_at)] {
-        if at.is_some_and(|at| at > latest) {
-            problems.push(
-                FieldError::new(field, "range", "must be within {years} years")
-                    .with_param("years", YEARS_AHEAD),
-            );
-        }
-    }
-    fail_if(problems)?;
-    Ok(start)
 }
 
 /// Sản phẩm của các biến thể `ids` còn sống.

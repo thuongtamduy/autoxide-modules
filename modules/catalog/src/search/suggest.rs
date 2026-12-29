@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use autoxide_kernel::db::{Cond, Queries as _};
 use autoxide_kernel::error::Error;
@@ -27,8 +27,8 @@ use crate::text;
 
 const PRODUCTS_MAX: usize = 8;
 const BRANDS_MAX: usize = 4;
-/// Số thương hiệu khớp chữ được xét xem có hàng đang bán không.
-const BRANDS_TRIED: u64 = 20;
+/// Số thương hiệu khớp chữ được xét mỗi lô.
+const BRANDS_BATCH: u64 = 200;
 /// Dưới chừng này chữ thì gần như thứ gì cũng khớp: không tìm.
 const LETTERS_MIN: usize = 2;
 /// Gợi ý trễ hơn thì người gõ đã gõ tiếp.
@@ -129,22 +129,40 @@ impl PublicService {
             let inside = Brand::NAME_FOLDED.contains_verbatim(&format!(" {word}"));
             all.with(Cond::any().with(starts).with(inside))
         });
-        let mut find = read.find::<Brand>().filter(named);
-        if let Some(units) = &view.units {
-            find = find.filter(Brand::ORG_ID.is_in(units.clone()));
+        // Xét từng lô tới khi đủ: nhiều hãng khớp chữ mà chưa bán gì thì hãng đang bán đứng sau vẫn phải ra. Hết giờ thì trả phần đã tìm được.
+        let started = Instant::now();
+        let mut after: Option<(String, Uuid)> = None;
+        let mut found = Vec::new();
+        loop {
+            let left = TIME_LIMIT.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Ok(found);
+            }
+            let mut find = read.find::<Brand>().filter(named.clone());
+            if let Some(units) = &view.units {
+                find = find.filter(Brand::ORG_ID.is_in(units.clone()));
+            }
+            if let Some((name, id)) = &after {
+                let same =
+                    Cond::all().with(Brand::NAME_FOLDED.eq(name.clone())).with(Brand::ID.gt(*id));
+                let later = Brand::NAME_FOLDED.gt(name.clone());
+                find = find.filter(Cond::any().with(later).with(same));
+            }
+            let find = find.order_asc(Brand::NAME_FOLDED).order_asc(Brand::ID).limit(BRANDS_BATCH);
+            let brands = find.within(left).all().await?;
+            let Some(last) = brands.last() else { return Ok(found) };
+            after = Some((last.name_folded.clone(), last.id));
+            let whole = brands.len() as u64 == BRANDS_BATCH;
+            let ids: Vec<Option<Uuid>> = brands.iter().map(|brand| Some(brand.id)).collect();
+            let find = read.find::<Product>().filter(view.on_sale(&read, None, &[]));
+            let find = find.filter(Product::BRAND_ID.is_in(ids)).within(left);
+            let sold = find.select((Product::BRAND_ID,)).group_by(Product::BRAND_ID).all().await?;
+            let sold: BTreeSet<Uuid> = sold.into_iter().filter_map(|(id,)| id).collect();
+            found.extend(brands.into_iter().filter(|brand| sold.contains(&brand.id)));
+            found.truncate(BRANDS_MAX);
+            if !whole || found.len() == BRANDS_MAX {
+                return Ok(found);
+            }
         }
-        let find = find.order_asc(Brand::NAME_FOLDED).order_asc(Brand::ID).limit(BRANDS_TRIED);
-        let mut brands = find.within(TIME_LIMIT).all().await?;
-        if brands.is_empty() {
-            return Ok(brands);
-        }
-        let ids: Vec<Option<Uuid>> = brands.iter().map(|brand| Some(brand.id)).collect();
-        let find = read.find::<Product>().filter(view.on_sale(&read, None, &[]));
-        let find = find.filter(Product::BRAND_ID.is_in(ids)).within(TIME_LIMIT);
-        let sold = find.select((Product::BRAND_ID,)).group_by(Product::BRAND_ID).all().await?;
-        let sold: BTreeSet<Uuid> = sold.into_iter().filter_map(|(id,)| id).collect();
-        brands.retain(|brand| sold.contains(&brand.id));
-        brands.truncate(BRANDS_MAX);
-        Ok(brands)
     }
 }

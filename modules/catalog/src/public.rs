@@ -28,7 +28,7 @@ use crate::entity::{
 };
 use crate::images::{ProductImages, Urls};
 use crate::price_plans::resolve::{self, Listed, Place as SellingPlace, Prices};
-use crate::price_spans::{self, PriceRange};
+use crate::price_spans::{self, PriceRange, PriceSpan};
 use crate::products::{Kind, ProductFull, Status, assemble_lines, assemble_one};
 use crate::restrictions::{self, Hidden};
 use crate::rules::display::undisplayed;
@@ -87,7 +87,7 @@ impl View {
         Tenant: AcceptedBy<D::Access>,
     {
         let law = undisplayed(db, &self.tenant, &self.shop, Some(&units)).await?;
-        let hidden = Hidden::at(db, Some(&units)).await?.and(law);
+        let hidden = Hidden::at(db, self.tenant.id(), Some(&units)).await?.and(law);
         let place = SellingPlace::Unit(units.clone());
         Ok(View { place, units: Some(units), hidden, ..self })
     }
@@ -118,26 +118,39 @@ impl View {
     }
 
     /// Biến thể người mua mua được: đang bật, có giá trả được ở tiền tệ bán, và (combo) mọi thành phần đang bán.
-    pub(crate) fn sellable(&self, read: &TenantRead<'_>) -> Cond<Variant> {
+    pub(crate) fn sellable<D: Queries>(&self, read: &D) -> Cond<Variant>
+    where
+        Tenant: AcceptedBy<D::Access>,
+    {
         let mut priced =
             read.sub(Price::ID).filter(Price::CURRENCY.eq(self.currency.code().to_owned()));
         // Cùng luật với `VariantFull::sale_price`: khách đổi tiền tệ bán thì giá chưa gồm thuế có sẵn không được hiện ra.
         if !prices::untaxed_allowed(self.currency) {
             priced = priced.filter(Price::TAX_INCLUDED.eq(true));
         }
-        Cond::all()
+        let sold = Cond::all()
             .with(Variant::ACTIVE.eq(true))
             .with(Variant::ID.exists_in(priced, Price::VARIANT_ID))
-            .with(!bundles::has_broken_part(read, self.units.as_deref(), &self.hidden))
+            .with(!bundles::has_broken_part(read, self.units.as_deref(), &self.hidden));
+        if self.units.is_some() {
+            return sold;
+        }
+        // Website của cả khách không xét nút của món: combo có món ngoài tầm với thì không có dòng giá (`price_spans::sync`).
+        let priced = read.sub(PriceSpan::ID).filter(PriceSpan::WHOLE.eq(false));
+        let priced = priced.filter(PriceSpan::AT_HOME.ne(false));
+        sold.with(Variant::ID.exists_in(priced, PriceSpan::VARIANT_ID))
     }
 
     /// Sản phẩm website này hiện ở ngôn ngữ này, có một biến thể mua được đạt mọi điều kiện `picked`. `q`: chữ tìm (`search.rs`).
-    pub(crate) fn on_sale(
+    pub(crate) fn on_sale<D: Queries>(
         &self,
-        read: &TenantRead<'_>,
+        read: &D,
         q: Option<&str>,
         picked: &[Picked],
-    ) -> Cond<Product> {
+    ) -> Cond<Product>
+    where
+        Tenant: AcceptedBy<D::Access>,
+    {
         if picked.is_empty() {
             let offer = price_spans::on_offer(read, self, Product::ID);
             return self.offered(read, q).with(offer);
@@ -150,13 +163,19 @@ impl View {
     }
 
     /// Phần của [`on_sale`](Self::on_sale) không nói về biến thể: đang mở bán, có chữ ở ngôn ngữ này (khớp `q`), của nút website thấy.
-    pub(crate) fn offered(&self, read: &TenantRead<'_>, q: Option<&str>) -> Cond<Product> {
+    pub(crate) fn offered<D: Queries>(&self, read: &D, q: Option<&str>) -> Cond<Product>
+    where
+        Tenant: AcceptedBy<D::Access>,
+    {
         self.on_shelf(read)
             .with(Product::ID.exists_in(self.texts(read, q), ProductText::PRODUCT_ID))
     }
 
     /// Đang mở bán, của nút website thấy, không bị ẩn vì lý do pháp lý: thứ đọc được ngay ở dòng sản phẩm.
-    pub(crate) fn on_shelf(&self, read: &TenantRead<'_>) -> Cond<Product> {
+    pub(crate) fn on_shelf<D: Queries>(&self, read: &D) -> Cond<Product>
+    where
+        Tenant: AcceptedBy<D::Access>,
+    {
         let mut shown = Cond::all().with(Product::STATUS.eq(Status::Active.as_str().to_owned()));
         if let Some(units) = &self.units {
             shown = shown.with(Product::ORG_ID.is_in(units.clone()));
@@ -168,7 +187,10 @@ impl View {
     }
 
     /// Chữ ở ngôn ngữ đang hỏi, khớp `q`.
-    pub(crate) fn texts(&self, read: &TenantRead<'_>, q: Option<&str>) -> Sub<ProductText, Uuid> {
+    pub(crate) fn texts<D: Queries>(&self, read: &D, q: Option<&str>) -> Sub<ProductText, Uuid>
+    where
+        Tenant: AcceptedBy<D::Access>,
+    {
         let texts = read.sub(ProductText::ID).filter(ProductText::LOCALE.eq(self.locale.clone()));
         match q {
             Some(q) => texts.filter(search::matching(q)),
@@ -306,7 +328,7 @@ impl PublicService {
         let prefixes = settled.prefixes;
         let read = tenant.db().read();
         let law = undisplayed(&read, tenant, &shop, units.as_deref()).await?;
-        let hidden = Hidden::at(&read, units.as_deref()).await?.and(law);
+        let hidden = Hidden::at(&read, tenant.id(), units.as_deref()).await?.and(law);
         Ok(View {
             place: units.clone().map_or(SellingPlace::OwnUnits, SellingPlace::Unit),
             units,
@@ -588,11 +610,14 @@ pub(crate) async fn path_to(
 }
 
 /// [`path_to`] của nhiều danh mục; cái website không hiện thì không có trong kết quả. Số truy vấn không theo số danh mục.
-pub(crate) async fn paths_to(
-    read: &TenantRead<'_>,
+pub(crate) async fn paths_to<D: Queries + Sync>(
+    read: &D,
     view: &View,
     ids: impl IntoIterator<Item = Uuid>,
-) -> Result<HashMap<Uuid, Vec<PublicCategory>>, Error> {
+) -> Result<HashMap<Uuid, Vec<PublicCategory>>, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     let ids: Vec<Uuid> = ids.into_iter().collect();
     let known = tree::with_ancestors(read, ids.iter().copied()).await?;
     let paths = ids.into_iter().filter_map(|id| Some((id, tree::path(&known, id)?)));

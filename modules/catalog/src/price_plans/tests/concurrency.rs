@@ -1,5 +1,7 @@
 //! Hai người đổi giá, đổi hàng loạt chồng lên sửa tay, job chạy hai lần cùng lúc: không mất lượt nào, sổ không ghi trùng.
 
+use std::collections::BTreeMap;
+
 use super::*;
 
 /// Chạy cùng lúc hai lệnh `POST` của `ada`; trả mã HTTP đã sắp.
@@ -119,8 +121,8 @@ async fn job_chay_hai_lan() {
             world.go(at(hour, 20));
             let add = json!({"items": [{"variant_id": variant(&pan), "change_minor": 1}]});
             let (one, two, added) = tokio::join!(
-                service.settle_due(&tenant, 10),
-                service.settle_due(&tenant, 10),
+                async { service.settle_due(&tenant, 10, &mut BTreeMap::new()).await },
+                async { service.settle_due(&tenant, 10, &mut BTreeMap::new()).await },
                 send(&world.app, "ada", "POST", "/price-changes", "*", Some(add)),
             );
             one.unwrap();

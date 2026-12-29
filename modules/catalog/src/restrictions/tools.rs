@@ -240,7 +240,8 @@ pub(super) fn all(service: &Arc<RestrictionService>) -> Vec<Tool> {
         Tool::new(
             "erase_catalog_restriction_evidence",
             "Erase the evidence kept with a lifted legal restriction of a product or category, for good, for someone who has the \
-             right to have it destroyed. The rest of the record stays.",
+             right to have it destroyed. The rest of the record stays, and so do the names of licence holders, which other records \
+             may still cite: erase one with erase_document_holder.",
             move |tenant: TenantContext, principal: Principal, input: EraseCatalogEvidenceInput| {
                 let service = erase.clone();
                 async move {

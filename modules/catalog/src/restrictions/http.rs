@@ -487,7 +487,8 @@ async fn get_catalog_restriction(
 /// Requires `catalog.restrictions.lift` and `catalog.read`. Erases the kept copy (with its name and slugs) for good, before its
 /// retention period ends: for someone who has the right to have it destroyed (personal data, honor). Only after the restriction was
 /// lifted: until then it is evidence. The rest of the record stays, with who erased it and why. The product, and its published
-/// versions, are not touched. Again does nothing. Sends `catalog.restriction_evidence_erased`.
+/// versions, are not touched; the name of whom a document was issued to is erased with `POST /documents/{id}/erase-holder`. Again does
+/// nothing. Sends `catalog.restriction_evidence_erased`.
 #[endpoint(
     post,
     path = "/restrictions/{id}/erase-evidence",

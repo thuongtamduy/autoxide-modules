@@ -103,9 +103,10 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   (`migration_tests.rs`): schema phải đúng y bước trước, dòng và giá trị còn nguyên trừ thứ migration cố ý đổi. Bảng mới mà chưa có dữ liệu
   mẫu ở `fill` thì test đỏ. Lùi m0003 đưa mọi mục về nháp: bản trước không có bản đã đăng, để `published` thì nâng lại quản trị thấy
   "đang đăng" mà website 404 (chỉ sửa `down`, `up` và schema không đổi).
-- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ HAI chỗ. Chỗ thứ nhất, mọi module: `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
-  của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Chỗ thứ hai, chỉ `moderation/src/lib.rs`: `unstable::tenancy::{TablePolicy, OnMerge}` để khai "chép khi tách, giữ bản của
-  khách nhận khi gộp" cho từ khoá và nhóm từ đã tắt; phần ổn định chỉ có `copy_on_split`, gộp thì cộng hai bên (`CORE-REQUESTS.md`; do AI chọn 28/12/2026). Vì vậy cả mười module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
+- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ BA chỗ. Chỗ thứ hai: `unstable::tenancy::RelocationCheck` ở `catalog/src/relocation/{copying,merging,splitting}.rs`, vì không có phần ổn định nào cho module thấy dòng bị bỏ lúc gộp khách, hay hỏi cây của khách cũ trong transaction chép lúc tách, mà thiếu nó thì một nhánh có thể mất điều kiện bán hay lệnh ẩn theo luật (28/12/2026).
+  Chỗ thứ ba: `unstable::tenancy::{TablePolicy, OnMerge}` ở `moderation/src/lib.rs`, để khai "chép khi tách, giữ bản của khách nhận khi gộp" cho từ khoá và nhóm từ đã tắt; phần ổn định chỉ có `copy_on_split`, gộp thì cộng hai bên (`CORE-REQUESTS.md`; do AI chọn 28/12/2026).
+  Chỗ thứ nhất: `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
+  của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả mười module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
   thử nghiệm khác: người xem lại phải giữ. Nâng core thì đọc kỹ phần này trước.
   Ngoài ra chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::storage::Storage` (kho file trong bộ nhớ), `unstable::config::ConfigSource` (đọc cấu hình giả),
   `unstable::access::StepUp` (người phải xác nhận lại đăng nhập), `unstable::access::PermissionHolders` (gửi thật qua `notifications`), `unstable::migration::Migrator` (lùi /
@@ -248,7 +249,9 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 
 1. Chạy thử (`--dry-run`), sửa hết xung đột và đọc cảnh báo. `taken`: nhánh khác của cùng khách đã tách vào database đó và hai bên dùng chung một ảnh
    hay tài khoản; chọn database khác.
-2. Gói dịch vụ mặc định của khách mới phải có `content`, `menus`, `engage`, `catalog`, `customers`, `inventory`, `orders`, `promotions`, `shipping`, `moderation`. Thiếu thì dữ liệu vẫn đi đúng nhưng việc đến giờ không chạy.
+2. Gói dịch vụ mặc định của khách mới phải có `content`, `menus`, `engage`, `catalog`, `customers`, `inventory`, `orders`, `promotions`, `shipping`, `moderation`. Bản chạy thử không báo khi thiếu.
+   Thiếu thì dòng vẫn sang đủ, nhưng các việc phải làm ngay sau khi tách không chạy: module đang tắt không nghe được event nào. Thêm module vào gói sau đó thì `catalog` tự làm bù trong vòng một giờ (Module `catalog`, "Khi module từng tắt"); thứ đang bị ẩn vì pháp lý thì ẩn ngay
+   từ yêu cầu đầu tiên, không đợi làm bù. Các module còn lại, trừ `engage` ở dòng dưới, không hứa như vậy: thêm đủ TRƯỚC khi tách.
    Riêng `engage` còn một việc phải làm ngay khi dữ liệu vừa sang (bỏ email ở bản chép của danh sách không gửi, dừng đợt bản tin đã hẹn): thiếu module thì email mất ở lượt dọn đêm đầu tiên, không ai ở khách mới đọc được trong lúc chờ; phần còn lại làm
    trong vòng một giờ sau khi thêm module vào gói.
 3. Ghi lại những thứ ở nút trên mà website của nhánh đang hiện nhờ: menu, vị trí và banner, trang chung, chuyển hướng (dòng "ở lại" trong bảng).
@@ -294,6 +297,9 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 
 ### GỘP: trước
 
+0. **Không gộp hai nhánh từng tách từ CÙNG một khách vào một khách THỨ BA.** Mỗi nhánh mang một bản chép của danh mục, thương hiệu, thuộc tính, chuyên mục… ở nút trên cũ, cùng ID; core giữ bản tới trước, bản đó nằm ở nút của nhánh kia, nên website của nhánh tới sau không còn danh mục, thương hiệu, bộ lọc.
+   Gộp từng nhánh về khách cũ của nó, rồi gộp cả khách đó vào khách thứ ba. Bản chạy thử báo `catalog.merge_shared_rows_elsewhere` kèm số dòng khi gặp: dừng lại. Lỡ gộp rồi thì lập lại các danh mục, thương hiệu, thuộc tính ở nút của nhánh tới sau và gắn lại hàng.
+   Riêng quy tắc bán và nhóm hàng theo luật thì `catalog` tự giữ đủ cho từng nhánh, nên hàng có giới hạn tuổi hay bị cấm không bán sai. Từ khách thứ ba tách tiếp nhánh đó ra rồi gộp về khách GỐC thì bản tự giữ nằm cạnh bản của nút trên, cùng nội dung: không hại lúc này, nhưng sau này gỡ quy tắc ở nút trên thì phải gỡ cả ở nhánh (`GET /catalog/rules`).
 1. Gộp nhiều nhánh từng tách ra khỏi nhau: gộp nhánh trên trước nhánh dưới, không thì dòng chặn của nhánh trên bị thay bằng bản chép (mất email, ghi chú).
    Chạy thử. Slug, địa chỉ chuyển hướng, khoá form, khoá danh sách bản tin, hồ sơ tác giả của cùng một tài khoản mà hai bên cùng có thì báo `unique` và lượt
    không chạy, không ghi đè gì: đổi ở một bên. Báo ở `engage_newsletter_blocked` thì xoá dòng đó ở khách SẮP GỘP (tìm theo email ở
@@ -309,9 +315,9 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 5. `shipping`: xử lý hết kiện đang đặt, đang huỷ ở hãng, và xem lại bảng phí nếu khách sắp gộp còn dùng bảng của `orders` (mục "Người vận hành, trước khi tách / gộp" ở Module `shipping`).
 6. `inventory`: hai bên cùng có một mã kho thì báo `unique` ở `inventory_warehouse`; đổi mã ở một bên rồi gộp. Gộp nhánh dưới trước nhánh trên (ngược mục 1) thì nhà cung cấp dùng chung rơi về nút dưới, các
    kho khác không chọn được nó nữa: lập lại nhà cung cấp ở nút trên.
-
 7. `engage`: hai nhánh từng tách từ cùng một khách mà nay cùng gộp vào một khách THỨ BA thì mỗi nhánh mang một bản chép, cùng ID, của các lệnh đặt ở nút trên. Core coi đó là một dòng và giữ bản sang trước, nên nhánh gộp SAU không còn lệnh đó ở nút của nó.
    Trước khi gộp nhánh thứ hai, ở nhánh đó: gỡ rồi đặt lại các lệnh chặn bình luận do nút trên đặt (`GET /engage/comment-blocks`; đặt lại thì hạn tính từ hôm nay). Danh sách không gửi không cần làm gì: nó có hiệu lực trong cả khách, một dòng là đủ. Gộp về đúng khách cũ cũng không cần.
+8. `catalog`: khách nhận đã xoá sớm nguyên văn của một lệnh ẩn theo yêu cầu (`GET /catalog/restrictions`, `content_erased_at`) mà khách sắp gộp còn giữ bản chép của lệnh đó: xoá ở khách sắp gộp trước, không thì nguyên văn quay lại.
 
 ### GỘP: sau
 
@@ -322,6 +328,8 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
    gộp còn chặn. Cố ý: thà thiếu một thư. Muốn gửi lại thì bỏ chặn lần nữa.
 4. Chuyên mục, tác giả, danh mục, thương hiệu, thuộc tính, quy tắc hai bên cùng có (chép từ một lần tách trước) thì giữ bản của khách nhận. Giá trị thuộc tính của sản phẩm thì theo
    sản phẩm.
+   `catalog`: chữ và SEO của danh mục ở một ngôn ngữ mà chỉ khách vừa gộp có thì vẫn sang (dòng chữ đó khách nhận chưa có), nên website có thể có thêm trang ở ngôn ngữ ấy: xem lại danh mục dùng chung. Từ đồng nghĩa mà khách nhận đã xoá trong lúc tách thì sống lại nếu khách vừa gộp còn giữ: xoá lần nữa.
+   Hàng vừa sang nay theo cả quy tắc bán ở các nút trên nó: được xét lại trong vài phút, thiếu gì thì ngừng bán (`GET /catalog/sale-issues`).
 5. `promotions`: hai khách cùng có chương trình ở nút gốc thì chương trình của khách vừa gộp chỉ áp dụng ở nút mà khách đó trở thành. Lượt của đơn đã huỷ ở khách kia tự trả trong vài phút.
 6. `customers`: điểm sang nguyên giá trị, quy tắc và hạng theo khách nhận: báo cho hội viên vừa sang. Người có ở cả hai bên thành hai hồ sơ nghi trùng. Lượt kiểm 07:30 sáng hôm sau đánh dấu và báo người gộp được; hồ sơ của khách nhận giữ email và số, nên hồ sơ CÒN tài khoản của khách vừa gộp mà email trùng thì về "chưa kiểm": xoá theo email chỉ gỡ email ở đó, nhân viên gộp hai hồ sơ rồi xác nhận lại. Người đã gỡ tài khoản ở "GỘP: trước": gộp hồ sơ ID đã ghi VÀO hồ sơ còn tài khoản (`account_verified: true`), điểm sang đúng hạn từng khoản, chi tiêu cộng lại để xét hạng.
 7. `moderation`: từ khoá, nhóm từ đã tắt của khách nhận giữ nguyên; của khách vừa gộp KHÔNG sang. Muốn dùng tiếp thì xuất file từ khoá ở khách sắp gộp TRƯỚC khi gộp (`moderation.keywords`), gộp xong nhập vào khách nhận (`POST /moderation/keywords/import`), rồi tắt lại nhóm nào cần tắt. Dữ liệu vừa sang tự được quét lại theo từ khoá của khách nhận.
@@ -1886,7 +1894,7 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
 ### Combo và gợi ý mua kèm
 
 - **Thành phần khai ở từng BIẾN THỂ của combo** (combo hai cỡ có hai bộ món), mỗi thứ là một biến thể của sản phẩm khác và số lượng (tối đa 20 món, mỗi món 1–1.000).
-  Là một phần của khối sản phẩm combo: `Edit::Components`, cùng phiên bản. Món phải ở nút của combo hay nút trên nó, như danh mục; người đặt không cần đọc được nút trên.
+  Là một phần của khối sản phẩm combo: `Edit::Components`, cùng phiên bản. Món phải ở nút của combo hay nút trên nó, như danh mục; người đặt không cần đọc được nút trên, trừ hàng chưa từng mở bán: đặt nó mà không đọc được thì trả lời y như ID không có.
 - **Gộp hai khách có thể ra combo chứa combo** (khách kia đã đổi loại hàng ở nút trên): món là combo thì tính như không bán được, combo ngoài không mua được tới khi thay món.
 - **Combo không chứa combo:** kho chỉ phải trừ một tầng. Đặt món giữ khoá chia sẻ trên sản phẩm của món, đổi loại giữ khoá ghi, nên hai lệnh cùng lúc không lách được (có test đồng thời).
   Loại `bundle` không đổi được (vào hay ra) từ lần mở bán đầu: đơn và kho đã tính theo nó. Món đang nằm trong một combo, kể cả combo ở thùng rác, không thành combo được.
@@ -1898,9 +1906,9 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
 - **Món đã mất (xoá hẳn, ở lại khách cũ sau lượt tách) thì giữ chỗ trống**, combo không bán được cho tới khi thay món. Bỏ dòng đi thì combo lặng lẽ thành combo ít món mà giá như cũ.
 - **Hàng chưa từng mở bán không vào được combo từng mở bán** (422 `never_on_sale`), vì trang của combo đó công khai cả khi đang ngừng hay đang thiếu món. Trang đó cũng bỏ qua món là
   biến thể đang tắt, như trang của chính sản phẩm ấy.
-- **Dời một nhánh trong cây tổ chức:** món không còn ở nút của combo hay nút trên thì tính như đã mất. Website của cả khách không xét nút trong danh sách, nên chỉ sau khi dời nhánh, combo đó còn nằm trong danh sách ấy với trang ghi
-  `unavailable`; `VariantInfo::sellable` vẫn từ chối.
-- Người đặt món của nút trên thấy lại SKU và tình trạng bán của món, dù không đọc được sản phẩm đó: họ phải biết sẵn ID của nó, và cần biết món nào đang làm combo không bán được.
+- **Dời một nhánh trong cây tổ chức:** món không còn ở nút của combo hay nút trên thì tính như đã mất. Danh sách, trang và `VariantInfo::sellable` cùng nói không bán,
+  kể cả ở website của cả khách (mục "Khi có dòng hỏng hay lệnh chen nhau"). Thay món hay dời về thì bán lại.
+- Người đặt món của nút trên thấy lại SKU và tình trạng bán của món, dù không đọc được sản phẩm đó: họ cần biết món nào đang làm combo không bán được. Kể cả món nháp do người có quyền ở nút trên đặt vào combo của chi nhánh: đặt vào đó là cho chi nhánh biết món ấy. Tự họ thì không đặt, không dò được hàng nháp của nút trên.
 - **Giá combo là giá niêm yết của chính nó.** Không cộng, không so với tổng giá các món, không hiện "tiết kiệm", không chia tiền trên giá đang hiện.
 - **`Catalog::split_bundles`** chia số tiền ĐÃ THU của một dòng combo về từng món, cho hoá đơn nhiều thuế suất và trả lại một món. Trọng số là giá mọi người đang trả khi mua lẻ món đó tại nút bán, nhân số lượng; tổng các phần luôn bằng số đưa vào, số âm (hoàn tiền) là gương. Một món không có giá ở đó, hay mọi món giá 0,
   thì combo đó không có trong câu trả lời: không đoán. `orders` gọi lúc bán và giữ kết quả trong đơn, vì giá lẻ đổi. Suy luận: luật không nêu cách chia giá combo; theo giá lẻ là lựa chọn (cùng ví dụ chủ dự án duyệt).
@@ -2008,6 +2016,7 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
   Vài phút đầu sau khi nâng, khách có nhiều hàng có thể thấy bộ lọc `in_stock` chưa đủ hàng.
   **Giới hạn:** gỡ module kho mà giữ `catalog` thì bộ lọc đứng yên ở số cuối đã nghe: khi đó website đừng dùng `in_stock`.
 - Tách, gộp khách: theo nút của kho, như chính kho đó.
+- Tin tới sau khi biến thể đã bị xoá hẳn thì bỏ: dòng tạo ra lúc đó không còn lệnh nào xoá. Hàng trong thùng rác vẫn nhận tin.
 
 ### Tra nhiều SKU một lần
 
@@ -2203,10 +2212,11 @@ Căn cứ, nguồn, thời hạn 6 / 24 / 48 giờ, luật nhập liệu và h�
 - **Sổ** giữ nguyên văn thứ người mua đang thấy lúc ẩn (cùng dạng với bản đã đăng, không giá), còn cả khi danh mục đã bị xoá. Event `catalog.product_restricted`, `catalog.category_restricted` mang địa chỉ để xoá cache,
   không mang căn cứ, cơ quan, ghi chú. Không tự gỡ khi hết hạn nào: `due_at` là hạn phải ẩn xong.
 - **Ảnh** đóng như khi vào thùng rác (`closing.rs`), danh mục thì cả ảnh của nhánh dưới; ẩn ở một chi nhánh thì ảnh còn mở vì website khác còn hiện. `visible_images` nêu ảnh còn mở được.
-- **Tách / gộp khách:** lệnh đi theo thứ bị ẩn, danh mục chép sang thì lệnh chép theo; khách mới tự gỡ được bản của mình. Lệnh chỉ dành cho nhánh khác thì không theo sang. Bản chép
+- **Tách / gộp khách:** lệnh đi theo thứ bị ẩn, danh mục chép sang thì lệnh chép theo; khách mới tự gỡ được bản của mình. Lệnh đặt ở một nút GIỮA danh mục và nhánh tách đi đang ẩn danh mục ở website của nhánh, nên theo sang và thành lệnh cho mọi website của khách mới: đổi nơi áp dụng ngay trong lượt chép (`relocation/splitting.rs`), vì sau đó khách mới không còn biết nút giữa từng nằm trên mình. Lệnh chỉ dành cho nhánh khác thì không theo sang. Bản chép
   nhận ID mới, nên khi gộp về, lệnh mà bên này chưa gỡ còn hiệu lực ở nhánh đó dù bên kia đã gỡ. Nhánh đã tách đi thì lệnh của nó trên thứ ở lại nằm yên trong sổ, mang một nút không
   còn trong cây: KHÔNG gắn chúng vào nút khác khi dọn nút lạc (`autoxide tenant stray-units`), không thì thứ đó bị ẩn ở nơi không ai ra lệnh. Lượt tách phải xử lý xong event
   trước khi gộp lại (core đợi; event hỏng hẳn thì sửa trước). `origin_id` nối các bản của một lệnh nên tách rồi gộp nhiều lần không nhân đôi sổ.
+  Việc xoá sớm nguyên văn (`erase`) làm trên TỪNG lệnh, của từng khách: bản chép ở khách kia là sổ của khách đó, có khi còn phải giữ làm chứng cứ, nên không tự xoá theo. Trước khi gộp thì xoá ở cả hai bên; quên thì nguyên văn theo bản của nhánh về lại sổ, xoá lần nữa ở đó.
 - **Dữ liệu cá nhân trong sổ:** căn cứ, số văn bản, ghi chú không xoá sớm được, nên không ghi thông tin của người khiếu nại vào đó (mô tả trường trong API nói rõ).
 - **Lùi m0024** (mất sổ): sản phẩm đang bị ẩn về lại bản nháp, danh mục đang bị ẩn thành không hiện, để bản cũ không cho chúng hiện lại; xuất sổ ra trước.
 
@@ -2224,7 +2234,7 @@ Căn cứ, nguồn, thời hạn 6 / 24 / 48 giờ, luật nhập liệu và h�
   điểm c, luật viết cho chủ nền tảng, ta áp cho mọi cửa hàng). Luật tính từ lúc đăng; ta tính từ lúc thay, nên không ngắn hơn. Job `catalog.clean_versions` dọn mỗi ngày; bản đang công khai không bao giờ bị dọn.
 - **Ai xem:** người có `catalog.read` ở nút của sản phẩm; số giấy, nơi cấp, người đứng tên cần thêm `catalog.documents.read`. Không endpoint công khai. Không endpoint, tool nào sửa hay xoá một bản.
 - **Dữ liệu cá nhân:** bản không ghi ai sửa. Tên người đứng tên giấy tờ để ở bảng riêng (`catalog_document_holder`), bản chỉ trỏ tới, nên `POST /documents/{id}/erase-holder` xoá khỏi mọi bản cũ và chứng cứ mà không sửa
-  bản nào; tên không còn bản hay chứng cứ nào trỏ tới thì tự mất; tên giấy đang phải hiện thì phải thôi dùng giấy hay đổi tên trước. Tên người gõ thẳng vào mô tả, dòng nhãn thì không tách ra được: mất khi hết hạn giữ (suy luận: luật buộc lưu là căn cứ giữ lại dù có yêu cầu xoá).
+  bản nào; tên cũ hơn hạn giữ (60 tháng) mà không còn bản hay chứng cứ nào trỏ tới thì job dọn xoá, xoá một bản hay chứng cứ không kéo tên mất theo (hàng của một nhánh đã tách có thể còn trỏ tới nó); tên giấy đang phải hiện thì phải thôi dùng giấy hay đổi tên trước. Tên người gõ thẳng vào mô tả, dòng nhãn thì không tách ra được: mất khi hết hạn giữ (suy luận: luật buộc lưu là căn cứ giữ lại dù có yêu cầu xoá).
 - **Giới hạn:** ảnh chỉ giữ ID file, file bị xoá thì bản cũ không còn hình (cách giữ file làm chứng cứ của core chưa dùng, lý do ở `CORE-REQUESTS.md`). Hàng đã mở bán từ trước m0024: bản đầu được ghi ở lần sửa đầu tiên, giờ bắt đầu
   là lần sửa trước đó, dòng nhãn là dòng lúc ghi. Tách khách: tên trên giấy tờ của nút trên ở lại khách cũ, bản cũ bên khách mới chỉ còn số giấy, và ở khác database thì
   tên đó chỉ mất khi có yêu cầu xoá hay quá 60 tháng (job dọn quét cả tên không còn bản nào nhắc). Bản danh mục ghi cờ hiện của chính nó, không ghi cha nó có ẩn không. Danh mục được chép khi tách thì bản cũ của nó ở lại khách cũ, khách mới có bản đầu, giờ bắt đầu là lần sửa cuối trước khi tách;
@@ -2287,6 +2297,22 @@ Căn cứ, nguồn, thời hạn 6 / 24 / 48 giờ, luật nhập liệu và h�
 ### Code giống `content`
 
 - Slug, bỏ dấu, cách khai ngôn ngữ, phạm vi theo nút: ở crate `modules-common` (mục "Crate dùng chung").
+
+### Khi module từng tắt (28/12/2026)
+
+- Module tắt với một khách (gói chưa có nó lúc tách là ca thường gặp) thì core bỏ mọi event tới lúc đó. Bật lại thì core xếp job `catalog.catch_up` (`Manifest::after_missed_events`), chạy trong vòng `AUTOXIDE_JOBS_BLOCKED_DELAY_SECONDS` (mặc định một giờ). Core không nói đã lỡ event nào, nên job làm mọi việc mà một lượt
+  tách, một lượt gộp, một lần dời nút để lại; việc nào cũng đọc tình trạng lúc này, chạy lại không đổi gì.
+- **Tách hay gộp không cần biết:** nơi áp dụng của lệnh ẩn được sửa theo từng dòng (nút ghi trong dòng còn thuộc cây của khách này không), nên job làm bù và lượt nghe event dùng chung một hàm.
+- **Không hở trong lúc chờ:** lệnh ẩn "mọi website" mang nút của khách cũ được coi là áp dụng cho cả khách nhờ cờ ghi trong dòng; lệnh của chính nhánh hay của một nút trên nó thì nằm ở nút gốc của khách mới. Vì vậy trang trả 451 ngay từ yêu cầu đầu tiên, dù lệnh đặt ở độ sâu nào (có test mọi độ sâu, có và không có module trong gói).
+  Khách chưa từng bật module mà gộp về, kể cả dưới một nút khác, thì lệnh của nó vẫn theo về nhánh đó (`relocation/merging.rs`).
+- **Giới hạn:** tin tồn kho lỡ trong lúc tắt không hỏi lại được từ đây (`catalog` không gọi `inventory`): sau khi bật lại thì gọi `POST /inventory/replay`.
+
+### Khi có dòng hỏng hay lệnh chen nhau (28/12/2026)
+
+- Lượt ghi sổ giá gặp một sản phẩm không ghi được thì ghi hết các sản phẩm khác rồi mới báo lỗi, để core chạy lại. Hết lượt chạy lại mà vẫn hỏng thì thử tiếp mỗi 6 giờ tới khi ghi được: hết hỏng là tự ghi bù, không cần ai xếp việc. Giá người mua trả không đợi việc này.
+- Gợi ý thương hiệu xét từng lô 200 hãng khớp chữ tới khi đủ, trong giới hạn thời gian của câu trả lời, không dừng ở 20 hãng đầu.
+- Combo có món mà nút của combo không còn thấy (nút vừa dời chỗ) thì không có dòng trong bảng giá theo giờ, nên cả website của cả khách cũng không bán nó; dời về hay thay món thì bán lại.
+- Địa chỉ cũ của thứ mà luật cấm trưng bày giữ chỗ như địa chỉ của thứ có lệnh ẩn (`catalog.address_reserved`).
 
 ### Căn cứ pháp lý (do AI rà 23/12/2026)
 

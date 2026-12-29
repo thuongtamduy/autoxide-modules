@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use autoxide_kernel::access::{Decision, Principal};
-use autoxide_kernel::db::{Queries as _, TenantRead};
+use autoxide_kernel::db::{AcceptedBy, Queries, Tenant};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::{OrgId, TenantContext};
 use autoxide_kernel::time::Timestamp;
@@ -125,7 +125,7 @@ impl PublicService {
         match self.view(tenant, SiteChoice::Tenant, locale).await {
             Ok(view) => {
                 let view = view.in_units(&read, units).await?;
-                let shown = shown(&tenant.db().read(), &view, unread).await?;
+                let shown = shown(&read, &view, unread).await?;
                 linkable.extend(shown.into_iter().map(|one| one.page));
             }
             Err(error) if serves_nothing(&error) => {}
@@ -136,11 +136,14 @@ impl PublicService {
 }
 
 /// Các trang trong `pages` mà website của `view` đang hiện ở ngôn ngữ của nó.
-async fn shown(
-    read: &TenantRead<'_>,
+async fn shown<D: Queries + Sync>(
+    read: &D,
     view: &View,
     pages: impl IntoIterator<Item = PageRef>,
-) -> Result<Vec<PublicPage>, Error> {
+) -> Result<Vec<PublicPage>, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     let mut found = Vec::new();
     for (kind, ids) in by_kind(pages) {
         let mut push = |id: Uuid, name: String, slug: &str, until: Option<Timestamp>| {

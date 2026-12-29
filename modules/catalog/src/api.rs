@@ -190,6 +190,8 @@ pub const PUBLIC_PAGE_EVENTS: &[&str] = &[
     "catalog.price_plan_changed",
     "catalog.category_updated",
     "catalog.category_deleted",
+    // Nhóm mà luật cấm trưng bày: danh mục đóng, hay mở lại, ngay lúc đó.
+    "catalog.category_groups_changed",
     "catalog.brand_updated",
     "catalog.brand_deleted",
     "catalog.collection_updated",

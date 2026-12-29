@@ -83,7 +83,8 @@ async fn chung_cu_va_don() {
             (409, "catalog.restriction_active".to_owned())
         );
         lift(&app, &fresh).await;
-        // Tên người đứng tên giấy tờ mà chỉ chứng cứ này còn trỏ tới thì mất cùng nó.
+        // Tên người đứng tên giấy tờ nằm ở bảng riêng: xoá chứng cứ không xoá nó, vì hàng của một nhánh đã tách có thể còn cần. Muốn xoá ngay thì
+        // `erase-holder`; không thì job dọn xoá khi hết hạn giữ.
         let tenant = app.default_tenant();
         let holder = Uuid::now_v7();
         let holders = async || {
@@ -120,7 +121,7 @@ async fn chung_cu_va_don() {
         for _ in 0..2 {
             ok(&app, "POST", &erase, why()).await;
         }
-        assert_eq!(holders().await, 0);
+        assert_eq!(holders().await, 1);
         cite(&old, Uuid::now_v7()).await;
         let kept = ok(&app, "GET", &one, None).await;
         assert!(
@@ -159,7 +160,18 @@ async fn chung_cu_va_don() {
             .run(&job.declared_by(&crate::module().manifest()))
             .await
             .unwrap();
-        assert_eq!(holders().await, 0, "job dọn sổ cũng dọn tên");
+        assert_eq!(holders().await, 2, "job dọn sổ không động tới tên");
+        let clean_names = async || {
+            let kind = crate::versions::clean::CLEAN;
+            let job = JobContext::for_database(app.database().clone(), kind, Value::Null, 1);
+            let job = job.declared_by(&crate::module().manifest());
+            crate::versions::clean::Clean.run(&job).await.unwrap();
+        };
+        clean_names().await;
+        assert_eq!(holders().await, 2, "chưa hết hạn giữ");
+        app.clock().advance(Duration::from_days(61 * 31));
+        clean_names().await;
+        assert_eq!(holders().await, 0, "hết hạn, không gì còn trỏ tới");
         let left = ok(&app, "GET", "/restrictions?order=asc", None).await;
         let left: Vec<String> = left.as_array().unwrap().iter().map(id).collect();
         assert_eq!(left, [&fresh, &hidden, &active].map(|one| id(&one["restriction"])));

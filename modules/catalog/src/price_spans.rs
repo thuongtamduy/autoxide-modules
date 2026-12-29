@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use autoxide_kernel::currency::Currency;
 use autoxide_kernel::db::{
-    Col, Cond, Executor, Queries as _, Record, TenantKey, TenantRead, TenantTx,
+    AcceptedBy, Col, Cond, Executor, Queries, Record, Tenant, TenantKey, TenantRead, TenantTx,
 };
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, TenantId, root_of};
@@ -205,7 +205,13 @@ async fn sync_some(
         let variants: HashMap<Uuid, Uuid> = variants.into_iter().collect();
         let of = Price::VARIANT_ID.is_in(variants.keys().copied());
         let rows = transaction.find::<Price>().filter(of).all().await?;
-        for price in rows.into_iter().filter(chargeable) {
+        let homes = sold.iter().filter(|one| one.kind == Kind::Bundle.as_str());
+        let homes: HashMap<Uuid, Uuid> = homes.map(|one| (one.id, one.org_id)).collect();
+        let combos = variants.iter().filter_map(|(id, of)| Some((*id, *homes.get(of)?)));
+        // Nút của món không còn là nút của combo hay nút trên nó: không website nào bán được combo.
+        let away = bundles::with_part_away(transaction, tenant.id(), &combos.collect()).await?;
+        let held = |price: &Price| chargeable(price) && !away.contains(&price.variant_id);
+        for price in rows.into_iter().filter(held) {
             if let Some(product) = variants.get(&price.variant_id) {
                 prices.entry(*product).or_default().push(price);
             }
@@ -507,24 +513,33 @@ fn at_home() -> Cond<PriceSpan> {
 }
 
 /// Dòng của biến thể combo đang thiếu món.
-fn broken(read: &TenantRead<'_>, view: &View) -> Cond<PriceSpan> {
+fn broken<D: Queries>(read: &D, view: &View) -> Cond<PriceSpan>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     let parts = bundles::broken_parts(read, view.units.as_deref(), &view.hidden);
     PriceSpan::VARIANT_ID.exists_in(parts, BundleItem::VARIANT_ID)
 }
 
 /// Dòng `whole` còn mua được. Dạng HOẶC chỉ cho dòng `whole`: PostgreSQL chưa `ANALYZE` khỏi dò combo cho từng hàng thường. Ở dòng của biến thể thì dạng
 /// này làm PostgreSQL ước chi phí quá cao rồi đọc hết thay vì đi theo thứ tự (đo 30.000 sản phẩm: 580 ms so với 25 ms).
-fn whole_part(read: &TenantRead<'_>, view: &View) -> Cond<PriceSpan> {
+fn whole_part<D: Queries>(read: &D, view: &View) -> Cond<PriceSpan>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     Cond::any().with(PriceSpan::VARIANT_ID.eq(Uuid::nil())).with(!broken(read, view))
 }
 
 /// Sản phẩm ở cột `product` của bảng `R` có biến thể mua được ở website của `view`: cùng nghĩa với "có biến thể `View::sellable`", đọc một bảng
 /// thay vì ba. PostgreSQL vừa nạp dữ liệu mà chưa `ANALYZE` thì nối ba bảng ấy theo kế hoạch rất chậm.
-pub(crate) fn on_offer<R: Record>(
-    read: &TenantRead<'_>,
+pub(crate) fn on_offer<D: Queries, R: Record>(
+    read: &D,
     view: &View,
     product: Col<R, Uuid>,
-) -> Cond<R> {
+) -> Cond<R>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     // Ở nút của sản phẩm lúc nào cũng có giá, nên không phải hỏi giờ.
     let spans = read.sub(PriceSpan::ID).filter(PriceSpan::WHOLE.eq(true));
     let spans = spans.filter(at_home());
