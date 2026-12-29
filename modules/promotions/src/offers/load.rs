@@ -220,9 +220,9 @@ impl PromotionService {
                 false => Ok(None),
             };
             let (legal_cap, cut_cap) = (cap(Form::of(&benefit))?, cap(Form::PriceCut)?);
-            // Khai theo giá vốn: luật bỏ trần theo giá bán, còn trần thường thì đo trên giá vốn.
+            // Khai theo giá vốn: luật bỏ trần theo giá bán, còn trần thường thì đo trên giá vốn, nếu lời khai được đối chiếu.
             let at_cost = benefit.is_gift() && legal_cap.is_none() && cut_cap.is_some();
-            let cost_cap = match at_cost {
+            let cost_cap = match at_cost && program.cost_compared {
                 true => Some(law::plain_cap(Form::Gift, day)?.0),
                 false => None,
             };

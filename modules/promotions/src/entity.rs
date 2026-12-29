@@ -146,6 +146,8 @@ pub(crate) struct Program {
     pub exemption: String,
     /// Quyết định, văn bản, hoá đơn làm căn cứ cho lời khai đó.
     pub exemption_reference: Option<String>,
+    /// Lời khai quà theo giá vốn được đối chiếu với giá vốn của kho: người khai đã được xét là xem được giá vốn ở mọi nút, và quà được nêu từng món.
+    pub cost_compared: bool,
     /// Đã thông báo cho cơ quan nhà nước, khi luật đòi hay cửa hàng tự làm.
     pub notified_on: Option<Date>,
     pub notice_reference: Option<String>,

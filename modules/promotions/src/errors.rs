@@ -29,6 +29,14 @@ pub(crate) fn program_finished() -> Error {
     )
 }
 
+/// Có quyền xem giá vốn ở nút gốc nhưng không ở mọi nút dưới.
+pub(crate) fn costs_of_all_units_needed() -> Error {
+    Error::forbidden(
+        "promotions.costs_of_all_units_needed",
+        "Stating this needs `inventory.costs.read` at the root unit and every unit below it: what a gift cost may come from the warehouse of any unit.",
+    )
+}
+
 /// Một câu cho mọi lý do: không có mã đó, chưa tới hay hết hạn, đã tắt, hết lượt, không dành cho người này. Nói rõ hơn là cho người lạ dò mã.
 pub(crate) fn code_not_usable() -> Error {
     Error::conflict(

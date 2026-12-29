@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use autoxide_kernel::access::Principal;
-use autoxide_kernel::db::Queries as _;
+use autoxide_kernel::access::{Grant, Principal, Scope};
+use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::{Actor, Change};
 use autoxide_kernel::tenancy::TenantContext;
@@ -18,7 +18,7 @@ use super::service::{save, targets_of};
 use super::{Target, from_json};
 use crate::engine::{Benefit, TierPrice};
 use crate::entity::{Code, Program, status, trigger};
-use crate::errors::{program_finished, program_not_found};
+use crate::errors::{costs_of_all_units_needed, program_finished, program_not_found};
 use crate::events::{ProgramSnapshot, ProgramUpdated, program_subject};
 use crate::law::{self, Basis, Form, NO_EXEMPTION};
 use crate::permissions::PROMOTIONS_PUBLISH;
@@ -176,6 +176,18 @@ impl PromotionService {
             );
             add(true, problem, Some(&one.basis));
         }
+        if program.exemption == law::GIFT_AT_COST
+            && !program.cost_compared
+            && gives_goods(program)?
+            && self.inventory.for_tenant(tenant).await?.is_some()
+        {
+            let problem = FieldError::new(
+                "program",
+                "cost_not_compared",
+                "What the gift cost is known here but not compared with the limit: a person who may see costs at every unit can record the exemption again.",
+            );
+            add(false, problem, exemption.map(|one| &one.basis));
+        }
         let (needs_notice, basis) = law::notice(form, first)?;
         if needs_notice && program.notified_on.is_none_or(|day| day >= first) {
             let problem = FieldError::new(
@@ -279,23 +291,26 @@ impl PromotionService {
             UNIT.require_write_at(principal, &transaction, permission, org, program_not_found)
                 .await?;
             unchanged(expected, before.updated_at)?;
-            // Lời khai này được đối chiếu với giá vốn của kho, và quà có bị hạ hay không thì ai thử giỏ cũng thấy: người soạn được chương trình tuỳ ý mà khai được nó thì dò ra giá vốn. Nên
-            // phải là người vốn được xem giá vốn, ở nút GỐC: nút nào cũng có thể bán từ kho của nút trên hay kho phục vụ mọi nút. Phí giao thì không hỏi kho. Xét trên dòng đã khoá: lệnh sửa
-            // nội dung vừa xoá lời khai thì lệnh này là khai mới, không phải giữ lời khai cũ.
-            let new = *exemption == law::GIFT_AT_COST && before.exemption != law::GIFT_AT_COST;
-            if new && costs_known && !benefit_of(&before)?.is_on_shipping() {
-                let root = scope::target(scope::root(tenant));
-                principal.require_at(&transaction, &inventory::api::COSTS_READ, root).await?;
-            }
             // Đổi trong lúc chạy là đổi hạn mức của đơn đang đặt mà không ai kiểm lại.
             match before.status.as_str() {
                 status::DRAFT | status::PAUSED => {}
                 status::ENDED => return Err(program_finished()),
                 _ => return Err(crate::errors::program_running()),
             }
+            // Xét trên dòng đã khoá: lệnh sửa nội dung vừa xoá lời khai thì lệnh này là khai mới, không phải giữ lời khai cũ.
+            let compared = match *exemption == law::GIFT_AT_COST && gives_goods(&before)? {
+                false => false,
+                true if before.cost_compared => true,
+                true if !costs_known => false,
+                true => {
+                    let new = before.exemption != law::GIFT_AT_COST;
+                    may_compare(&transaction, tenant, principal, &before, new).await?
+                }
+            };
             let after = Program {
                 exemption: exemption.clone(),
                 exemption_reference: reference.clone().filter(|_| exemption != NO_EXEMPTION),
+                cost_compared: compared,
                 notified_on: input.notified_on,
                 notice_reference: notice.clone(),
                 updated_at: next_version(before.updated_at),
@@ -310,6 +325,73 @@ impl PromotionService {
             Ok(after)
         };
         tenant.db().write_with_retry(work).await
+    }
+}
+
+/// Quà là hàng, không phải phí giao: chỉ khi đó lời khai theo giá vốn mới được đối chiếu với kho.
+fn gives_goods(program: &Program) -> Result<bool, Error> {
+    let benefit = benefit_of(program)?;
+    Ok(benefit.is_gift() && !benefit.is_on_shipping())
+}
+
+/// Lời khai `gift_at_cost` của `program` có được đối chiếu với giá vốn của kho không.
+///
+/// Quà có bị hạ hay không thì ai thử giỏ cũng thấy, nên người khai phải là người vốn được xem giá vốn, ở mọi nút: nơi bán lấy hàng từ kho của bất kỳ nút nào. Quà phải nêu từng món:
+/// danh mục, thương hiệu thì người sửa danh mục thêm được món mà người khai chưa xét.
+///
+/// `new`: lời khai mới thì không được thì là lỗi. Lời khai có từ trước (lúc gói chưa có kho) thì vẫn giữ được, chỉ là vẫn không đối chiếu.
+async fn may_compare(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+    principal: &Principal,
+    program: &Program,
+    new: bool,
+) -> Result<bool, Error> {
+    let is_narrow = |error: &Error| {
+        scope::is_scope_error(error) || error.code() == costs_of_all_units_needed().code()
+    };
+    match sees_all_costs(transaction, tenant, principal).await {
+        Ok(()) => {}
+        Err(error) if !new && is_narrow(&error) => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    let of = |raw: &str| from_json::<Vec<Target>>(raw);
+    // Không nêu quà riêng thì quà là chính những món phải mua.
+    let gifts = Some(of(&program.gifts)?).filter(|gifts| !gifts.is_empty());
+    let gifts = gifts.map_or_else(|| of(&program.include), Ok)?;
+    let one_by_one = |one: &Target| matches!(one.kind.as_str(), "product" | "variant");
+    let named = !gifts.is_empty() && gifts.iter().all(one_by_one);
+    if !named && new {
+        let problem = FieldError::new(
+            "exemption",
+            "gifts_not_named",
+            "needs each gift named as a product or a variant",
+        );
+        text::finish(vec![problem])?;
+    }
+    Ok(named)
+}
+
+/// Người gọi xem được giá vốn ở nút gốc VÀ mọi nút dưới. `require_at` chỉ trả lời cho riêng nút gốc: quyền có độ sâu `unit` hay `own` ở đó cũng qua.
+async fn sees_all_costs(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+    principal: &Principal,
+) -> Result<(), Error> {
+    let (permission, root) = (&inventory::api::COSTS_READ, scope::root(tenant));
+    principal.require_at(transaction, permission, scope::target(root)).await?;
+    let covers = |grant: &Grant| match grant.scope {
+        Scope::Tenant => true,
+        Scope::Subtree => grant.org.as_uuid() == root,
+        _ => false,
+    };
+    // `None`: người có mọi quyền.
+    let all = principal.grant_map().is_none_or(|map| {
+        map.get(permission.name()).is_some_and(|grants| grants.iter().any(covers))
+    });
+    match all && principal.fence().is_none() {
+        true => Ok(()),
+        false => Err(costs_of_all_units_needed()),
     }
 }
 

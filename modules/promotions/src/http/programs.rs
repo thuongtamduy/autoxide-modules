@@ -338,7 +338,8 @@ async fn delete_program(
 /// Declare why a promotion may exceed the limit, and what the authorities were told.
 ///
 /// Requires `promotions.publish` at its unit and the `If-Match` header, by a signed-in person: it is a statement of the shop, not of a program. Only while the promotion is
-/// a draft or paused. `gift_at_cost` is compared with what `inventory` says the gift cost, so declaring it for a gift also requires `inventory.costs.read` at the root unit. This server files
+/// a draft or paused. `gift_at_cost` is compared with what `inventory` says the gift cost, so declaring it for a gift also requires `inventory.costs.read` at the root unit
+/// and every unit below it, and gifts named one by one. This server files
 /// nothing with the authorities.
 #[endpoint(
     put,
@@ -348,7 +349,7 @@ async fn delete_program(
     request_body = DeclareProgramLegalRequest,
     responses(
         (status = 200, description = "The promotion after the change.", body = Data<ProgramResponse>, etag),
-        (status = 403, description = "Not a signed-in person; code `promotions.person_required`.", body = Problem),
+        (status = 403, description = "Not a signed-in person; code `promotions.person_required`. Or you may not see costs at every unit; code `promotions.costs_of_all_units_needed`.", body = Problem),
         (status = 404, description = "Nothing with this id; code `promotions.program_not_found`.", body = Problem),
         (status = 409, description = "It is turned on (`promotions.program_running`) or over (`promotions.program_finished`).", body = Problem),
         (status = 412, description = "It changed since you read it; code `precondition_failed`.", body = Problem),

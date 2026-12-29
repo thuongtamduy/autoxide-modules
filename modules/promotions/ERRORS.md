@@ -17,6 +17,7 @@ A value that is not valid is a `422` with `errors`, one entry per problem, each 
 | `reason` | `required`, `choice` | A running promotion stops only with a reason; not one of the documented ones. |
 | `notified_on` | `future` | Later than today. |
 | `code`, `prefix`, `key`, `exclusion_group`, `variant_ids` | `format` | Not written the documented way. |
+| `exemption` | `gifts_not_named` | `gift_at_cost` needs each gift named as a product or a variant, not as a category, a brand or everything. |
 | `status`, `trigger`, `exemption`, `benefit.kind` and other choices | `choice` | Not one of the documented values. |
 | `lines`, `codes`, `group_ids`, `include` | `length`, `repeated` | None or too many; the same one twice. |
 | `customer_id` | `not_found` | No such customer. |
@@ -32,6 +33,7 @@ While buyers look at a cart nothing is refused: `refused_codes` of the quote has
 | <a id="promotions.batch_not_found"></a>`promotions.batch_not_found` | 404 | No batch of codes with this id where you may look. | List the batches again. |
 | <a id="promotions.site_not_found"></a>`promotions.site_not_found` | 404 | The tenant setting `content.sites` has no such website. | Check the `site` parameter. |
 | <a id="promotions.person_required"></a>`promotions.person_required` | 403 | What the shop declares about the law is stated by a signed-in person: not by an API key, app or AI agent. | Ask a person who holds `promotions.publish` to do it. |
+| <a id="promotions.costs_of_all_units_needed"></a>`promotions.costs_of_all_units_needed` | 403 | `gift_at_cost` for a gift is compared with what the gift cost in any warehouse the unit sells from, and you may see costs at the root unit only. | Ask a person who holds `inventory.costs.read` at the root unit with the units below it to state it. |
 | <a id="promotions.import_needs_person"></a>`promotions.import_needs_person` | 403 | An AI agent tried to import discount codes from a file, which would go around the approval that adding codes needs. | Let the agent add codes with `create_code` or `create_code_batch`, or a person import the file. |
 | <a id="promotions.not_ready"></a>`promotions.not_ready` | 409 | The promotion cannot be turned on yet. `errors` has one entry per reason with the codes of `GET /promotions/programs/{id}/check`, which also gives the legal basis. | Put right what blocks, then turn it on again. |
 | <a id="promotions.program_running"></a>`promotions.program_running` | 409 | It is turned on, so it cannot be changed: buyers see it. | Pause it first. |

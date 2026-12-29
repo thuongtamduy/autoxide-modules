@@ -420,7 +420,7 @@ impl BasisResponse {
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub(crate) struct FindingResponse {
     /// `already_over`, `no_codes`, `above_legal_limit`, `outside_periods`, `exemption_without_reference`, `notice_missing`, `seller_missing`, `limit_not_announced` or
-    /// `goods_not_promotable`.
+    /// `goods_not_promotable`, `cost_not_compared`.
     code: String,
     /// `true`: it cannot be turned on before this is put right.
     blocks: bool,

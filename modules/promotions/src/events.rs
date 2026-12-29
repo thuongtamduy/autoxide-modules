@@ -30,6 +30,8 @@ pub(crate) struct ProgramSnapshot {
     /// Why it may go above the usual legal limit; `none`: it may not.
     pub exemption: String,
     pub exemption_reference: Option<String>,
+    /// Whether `gift_at_cost` is compared with what the gift cost in stock.
+    pub cost_compared: bool,
     pub notified_on: Option<Date>,
     /// Why it was stopped early: a code.
     pub stop_reason: Option<String>,
@@ -52,6 +54,7 @@ impl ProgramSnapshot {
             budget_minor: row.budget_minor,
             exemption: row.exemption.clone(),
             exemption_reference: row.exemption_reference.clone(),
+            cost_compared: row.cost_compared,
             notified_on: row.notified_on,
             stop_reason: row.stop_reason.clone(),
         }

@@ -128,6 +128,7 @@ pub(crate) async fn save(transaction: &TenantTx, after: &Program) -> Result<(), 
         .set(Program::CLOSED_AT, after.closed_at)
         .set(Program::EXEMPTION, after.exemption.clone())
         .set(Program::EXEMPTION_REFERENCE, after.exemption_reference.clone())
+        .set(Program::COST_COMPARED, after.cost_compared)
         .set(Program::NOTIFIED_ON, after.notified_on)
         .set(Program::NOTICE_REFERENCE, after.notice_reference.clone())
         .set(Program::STOP_REASON, after.stop_reason.clone())
@@ -250,6 +251,7 @@ impl PromotionService {
             closed_at: None,
             exemption: NO_EXEMPTION.to_owned(),
             exemption_reference: None,
+            cost_compared: false,
             notified_on: None,
             notice_reference: None,
             stop_reason: None,
@@ -299,6 +301,7 @@ impl PromotionService {
             // Thông báo đã gửi và lời khai được vượt hạn mức nói về nội dung cũ: "toàn thực phẩm tươi" không còn đúng khi đổi sang bán chảo.
             (after.notified_on, after.notice_reference) = (None, None);
             (after.exemption, after.exemption_reference) = (NO_EXEMPTION.to_owned(), None);
+            after.cost_compared = false;
             // Hạn mới thì nhắc lại từ đầu.
             after.told = 0;
             after.updated_at = next_version(before.updated_at);

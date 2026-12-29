@@ -1,5 +1,5 @@
 //! Quà khai theo giá vốn (Thông tư 39/2025 Điều 3 khoản 3): `inventory` biết giá vốn thì lời khai được kiểm, và giá vốn không ra khỏi phép tính.
-use autoxide_kernel::access::{Principal, Scope};
+use autoxide_kernel::access::{Grant, Principal, Scope};
 use autoxide_testkit::FakePlans;
 
 use super::*;
@@ -27,6 +27,25 @@ async fn costing_at(
         "lines": [{"variant_id": variant, "quantity": 100, "unit_cost": {"amount_minor": cost, "currency": "VND"}}]});
     ok(app, "boss", "POST", "/inventory/movements", Some(body)).await;
     variant
+}
+
+fn at_cost() -> Value {
+    json!({"exemption": "gift_at_cost", "exemption_reference": "HD-01"})
+}
+
+/// Thân lệnh soạn "mua 1 `bought` tặng 1 `given`" ở nút gốc.
+fn gives(bought: &str, given: &str) -> Value {
+    let change = json!({"include": only(&[bought]), "gifts": only(&[given]),
+        "benefit": {"kind": "buy_get", "percent": null, "buy_quantity": 1, "get_quantity": 1}});
+    json!({"program": plan(change)})
+}
+
+async fn drafts(app: &TestApp, who: &str, body: Value) -> String {
+    id(&ok(app, who, "POST", "/promotions/programs", Some(body)).await)
+}
+
+async fn get_as(app: &TestApp, who: &str, uri: &str) -> Value {
+    ok(app, who, "GET", uri, None).await
 }
 
 /// "Mua 1 `bought` tặng 1 `given`", khai theo giá vốn, đã bật.
@@ -311,6 +330,129 @@ async fn sua_va_giu_loi_khai_dong_thoi() {
             let seen = get(&store, &uri).await;
             assert_eq!(seen["benefit"]["buy_quantity"], json!(buy));
             assert_eq!(seen["legal"]["exemption"], "none", "{buy}");
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// Giá vốn là bình quân của mọi kho mà nơi bán lấy được hàng, có cả kho của chi nhánh: được xem giá vốn ở riêng nút gốc thì chưa đủ, phải là ở gốc và mọi nút dưới.
+#[tokio::test]
+async fn xem_gia_von_o_rieng_nut_goc_thi_chua_khai_duoc() {
+    TestDatabase::run(async |test| {
+        let app = people(builder(test)).publish_users().build().await.unwrap();
+        let tenant = app.default_tenant();
+        let tree = Tree::planned().plant(&tenant).await;
+        for (who, user, depth) in [
+            ("unit", 0x4441, Scope::Unit),
+            ("own", 0x4442, Scope::Own),
+            ("below", 0x4443, Scope::Subtree),
+        ] {
+            let own = ["promotions.read", "promotions.write", "promotions.publish", "catalog.read"];
+            let own = own.map(|name| (name.to_owned(), Grant::new(tree.root, Scope::Subtree)));
+            let costs = ("inventory.costs.read".to_owned(), Grant::new(tree.root, depth));
+            let person =
+                Principal::with_grants(Uuid::from_u128(user), own.into_iter().chain([costs]));
+            app.users().set(who, person.in_tenant(tenant.id()));
+        }
+        let store = stock_up(app).await;
+        let branch = tree.a.as_uuid();
+        // Kho của chi nhánh, phục vụ mọi nút: người chỉ xem được giá vốn ở gốc thì kho không cho thấy giá ở đây.
+        let body = json!({"code": "KA", "name": "Kho A", "org_id": branch, "serves": "everyone"});
+        let house = id(&ok(&store, "boss", "POST", "/inventory/warehouses", Some(body)).await);
+        let a = store.goods("A", 100_000).await;
+        let given = costing(&store, &house, "QUA", 90_000, 46_297).await;
+        let asked = format!("/inventory/unit-costs?variant_ids={given}");
+        assert_eq!(get_as(&store, "unit", &asked).await, json!([]));
+        let made = drafts(&store, "boss", gives(&a, &given)).await;
+        let uri = format!("/promotions/programs/{made}/legal");
+        for who in ["unit", "own"] {
+            let (status, answer) = call(&store, who, "PUT", &uri, Some(at_cost())).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{who}: {answer}");
+            assert_eq!(answer["code"], "promotions.costs_of_all_units_needed", "{who}");
+        }
+        ok(&store, "below", "PUT", &uri, Some(at_cost())).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Khai lúc gói chưa có kho thì không ai xét quyền xem giá vốn, nên thêm kho vào gói rồi thì lời khai đó vẫn đứng một mình. Người được xem giá vốn khai lại thì mới đối chiếu.
+#[tokio::test]
+async fn khai_truoc_khi_co_kho_thi_khong_doi_chieu() {
+    TestDatabase::run(async |test| {
+        let plans = FakePlans::default();
+        let own = ["promotions.read", "promotions.write", "promotions.publish", "catalog.read"];
+        let app = builder(test).tenant("acme").plans(&plans);
+        let app = app.user_in("acme", "boss", BOSS, &everything());
+        let app = app.user_in("acme", "mkt", 0x3333, &own).build().await.unwrap();
+        let tenant = app.tenant("acme").await.unwrap();
+        let org = root_of(tenant.id()).as_uuid();
+        let store = stock_up_at(app, org).await;
+        let a = store.goods("A", 100_000).await;
+        let given = costing(&store, &store.house, "QUA", 90_000, 46_297).await;
+        let without = ["content", "catalog", "customers", "orders", "promotions"];
+        let with = ["content", "catalog", "customers", "inventory", "orders", "promotions"];
+        plans.set_modules(tenant.id(), &without);
+        let mut change = gives(&a, &given);
+        change["org_id"] = json!(org);
+        let made = drafts(&store, "mkt", change).await;
+        let uri = format!("/promotions/programs/{made}");
+        ok(&store, "mkt", "PUT", &format!("{uri}/legal"), Some(at_cost())).await;
+        ok(&store, "mkt", "POST", &format!("{uri}/activate"), None).await;
+        plans.set_modules(tenant.id(), &with);
+        let off = async || {
+            let lines =
+                json!([{"variant_id": a, "quantity": 1}, {"variant_id": given, "quantity": 1}]);
+            let body = json!({"org_id": org, "lines": lines});
+            let seen = ok(&store, "mkt", "POST", "/promotions/evaluate", Some(body)).await;
+            minor(&seen, "discount_minor")
+        };
+        assert_eq!(off().await, 90_000, "lời khai chưa ai xét quyền thì không được đối chiếu");
+        // Giữ lời khai không phải là xét lại quyền.
+        let paused = Some(json!({"reason": "other"}));
+        ok(&store, "mkt", "POST", &format!("{uri}/pause"), paused.clone()).await;
+        ok(&store, "mkt", "PUT", &format!("{uri}/legal"), Some(at_cost())).await;
+        ok(&store, "mkt", "POST", &format!("{uri}/activate"), None).await;
+        assert_eq!(off().await, 90_000);
+        let check = get_as(&store, "mkt", &format!("{uri}/check")).await;
+        assert!(check.to_string().contains("cost_not_compared"), "{check}");
+        // Người được xem giá vốn khai lại, rồi người kia giữ nguyên: vẫn đối chiếu.
+        for who in ["boss", "mkt"] {
+            ok(&store, "mkt", "POST", &format!("{uri}/pause"), paused.clone()).await;
+            ok(&store, who, "PUT", &format!("{uri}/legal"), Some(at_cost())).await;
+            ok(&store, "mkt", "POST", &format!("{uri}/activate"), None).await;
+            assert_eq!(off().await, 45_000, "{who}");
+        }
+        let check = get_as(&store, "mkt", &format!("{uri}/check")).await;
+        assert!(!check.to_string().contains("cost_not_compared"), "{check}");
+    })
+    .await
+    .unwrap();
+}
+
+/// Quà nêu theo danh mục thì người sửa danh mục thêm được món vào, và món mới cũng bị đối chiếu với giá vốn mà người khai chưa từng xét: phải nêu từng món.
+#[tokio::test]
+async fn qua_theo_danh_muc_thi_khong_khai_theo_gia_von() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let a = store.goods("A", 100_000).await;
+        let body = json!({"translations": [{"locale": "vi", "name": "Quà"}]});
+        let kind = id(&ok(&store, "boss", "POST", "/catalog/categories", Some(body)).await);
+        let group = json!([{"kind": "category", "id": kind}]);
+        let mut wide = gives(&a, &a);
+        wide["program"]["gifts"] = group.clone();
+        // Không nêu quà riêng: quà là chính những món phải mua.
+        let mut same = gives(&a, &a);
+        (same["program"]["gifts"], same["program"]["include"]) = (json!([]), group);
+        let mut every = same.clone();
+        every["program"]["include"] = json!([]);
+        for body in [wide, same, every] {
+            let made = drafts(&store, "boss", body).await;
+            let uri = format!("/promotions/programs/{made}/legal");
+            let (status, answer) = call(&store, "boss", "PUT", &uri, Some(at_cost())).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+            assert_eq!(problems(&answer), ["exemption:gifts_not_named"]);
         }
     })
     .await
