@@ -103,8 +103,9 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   (`migration_tests.rs`): schema phải đúng y bước trước, dòng và giá trị còn nguyên trừ thứ migration cố ý đổi. Bảng mới mà chưa có dữ liệu
   mẫu ở `fill` thì test đỏ. Lùi m0003 đưa mọi mục về nháp: bản trước không có bản đã đăng, để `published` thì nâng lại quản trị thấy
   "đang đăng" mà website 404 (chỉ sửa `down`, `up` và schema không đổi).
-- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ MỘT chỗ: `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
-  của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả mười module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
+- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ HAI chỗ. Chỗ thứ nhất, mọi module: `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
+  của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Chỗ thứ hai, chỉ `moderation/src/lib.rs`: `unstable::tenancy::{TablePolicy, OnMerge}` để khai "chép khi tách, giữ bản của
+  khách nhận khi gộp" cho từ khoá và nhóm từ đã tắt; phần ổn định chỉ có `copy_on_split`, gộp thì cộng hai bên (`CORE-REQUESTS.md`; do AI chọn 28/12/2026). Vì vậy cả mười module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
   thử nghiệm khác: người xem lại phải giữ. Nâng core thì đọc kỹ phần này trước.
   Ngoài ra chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::storage::Storage` (kho file trong bộ nhớ), `unstable::config::ConfigSource` (đọc cấu hình giả),
   `unstable::access::StepUp` (người phải xác nhận lại đăng nhập), `unstable::access::PermissionHolders` (gửi thật qua `notifications`), `unstable::migration::Migrator` (lùi /
@@ -323,7 +324,9 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
    sản phẩm.
 5. `promotions`: hai khách cùng có chương trình ở nút gốc thì chương trình của khách vừa gộp chỉ áp dụng ở nút mà khách đó trở thành. Lượt của đơn đã huỷ ở khách kia tự trả trong vài phút.
 6. `customers`: điểm sang nguyên giá trị, quy tắc và hạng theo khách nhận: báo cho hội viên vừa sang. Người có ở cả hai bên thành hai hồ sơ nghi trùng. Lượt kiểm 07:30 sáng hôm sau đánh dấu và báo người gộp được; hồ sơ của khách nhận giữ email và số, nên hồ sơ CÒN tài khoản của khách vừa gộp mà email trùng thì về "chưa kiểm": xoá theo email chỉ gỡ email ở đó, nhân viên gộp hai hồ sơ rồi xác nhận lại. Người đã gỡ tài khoản ở "GỘP: trước": gộp hồ sơ ID đã ghi VÀO hồ sơ còn tài khoản (`account_verified: true`), điểm sang đúng hạn từng khoản, chi tiêu cộng lại để xét hạng.
-7. `shipping`: đổi khoá ký hay địa chỉ nhận tin ở trang của hãng (mục "Sau khi gộp" ở Module `shipping`), và xem lại phí của các vùng hai bên cùng có.
+7. `moderation`: từ khoá, nhóm từ đã tắt của khách nhận giữ nguyên; của khách vừa gộp KHÔNG sang. Muốn dùng tiếp thì xuất file từ khoá ở khách sắp gộp TRƯỚC khi gộp (`moderation.keywords`), gộp xong nhập vào khách nhận (`POST /moderation/keywords/import`), rồi tắt lại nhóm nào cần tắt. Dữ liệu vừa sang tự được quét lại theo từ khoá của khách nhận.
+8. `promotions`: hàng cấm khuyến mại do khách vừa gộp khai vẫn theo nút của nó; phần chép từ nút trên lúc tách thì bỏ, nút trên nói thay.
+9. `shipping`: đổi khoá ký hay địa chỉ nhận tin ở trang của hãng (mục "Sau khi gộp" ở Module `shipping`), và xem lại phí của các vùng hai bên cùng có.
 
 ### Link trong thư cũ
 
@@ -2613,6 +2616,8 @@ Trong `modules/<module>/src/moderation.rs`:
   (thường vài giây). Đếm chính xác thì phải nạp mọi bản ghi.
 - **Xuất từ khoá** qua khung xuất của core (exporter `moderation.keywords`, `POST /kernel/exports`), thay `GET /moderation/keywords/export` và tool `export_keywords`: từ khoá không phải dữ liệu cá nhân nên file nằm 7 ngày không sao, và core lo việc
   chỉ người yêu cầu tải được, nhật ký, hạn xoá. Tên cột giữ nguyên nên file nhập lại được bằng `POST /moderation/keywords/import`. Từ khoá là của cả khách: người chỉ có `moderation.read` ở một nhánh thì lượt xuất báo `failed`.
+- **Gộp khách: cài đặt của khách nhận thắng** (do AI chọn 28/12/2026). Từ khoá, nhóm từ đã tắt là quyết định của cả một khách: cộng hai bên lại thì một nhóm bên kia tắt sẽ tắt luôn ở khách nhận, và hai bên cùng có một từ thì lượt gộp bị chặn. Tách thì khách mới có bản chép, như trước. Người vận hành: "GỘP: sau" mục 7.
+- **File từ khoá** chỉ sửa từ đã có thì nhận được cả khi khách đã đủ trần 500 từ: trần chỉ tính từ MỚI.
 - Module không giữ dữ liệu cá nhân: ai đã đánh dấu thì có trong nhật ký (event `moderation.item_reviewed`), không có trong bảng.
 
 ### Khi nào quét
@@ -2631,6 +2636,7 @@ Trong `modules/<module>/src/moderation.rs`:
 
 - Qua `notifications` của core, "nếu có", loại `moderation.items_waiting`, người nhận tắt được. Gộp: chờ 10 phút sau mục đầu, rồi tối đa một tin mỗi người mỗi 24 giờ, bao nhiêu nút cũng vậy (`HoldersAcross`). Mục mở ra trong đúng
   một phút trước giờ gửi có thể được nhắc lại ở lượt sau: thà thừa một lần còn hơn sót.
+- **Tách, gộp lúc tin đang hẹn:** khách nhận dữ liệu tự hẹn lại nếu còn mục chưa báo; gộp thì lấy mốc "đã báo tới đâu" CŨ hơn của hai bên. Vì vậy sau một lần tách hay gộp có thể có một tin nhắc lại: thà thừa còn hơn sót.
 - `moderation.ai_stopped` (AI phải ngừng): một tin cho người giữ `moderation.ai` ở nút gốc, mỗi lần ngừng một lần.
 - Người nhận của `items_waiting`: ai giữ `moderation.read` với tới một nút có mục mới. Không nêu tên hàng, không nêu số lượng: quyền xem từng thứ chỉ kiểm được khi mở danh sách. Người
   giữ `moderation.read` mà không đọc được loại dữ liệu đó có thể nhận tin rồi thấy danh sách trống.
@@ -2651,7 +2657,7 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
 - **Gửi gì:** chỉ trường khai `ContentField::outside`, của bản ghi đang CÔNG KHAI (`ContentRecord::public`): hàng nháp, bài chưa đăng, phần sửa
   chưa đăng của bài đang đăng (`ContentText::public`), hàng hay danh mục đang có lệnh ẩn không ra khỏi máy chủ. "Công khai" là điều website đang hiện: tính cả
   danh mục cha, ngày hiện, luật cấm trưng bày (danh mục chung mà một nhánh xếp vào nhóm cấm thì cả bản ghi không gửi), thuộc tính không hiện hay chưa hàng đang bán nào mang, menu của nhánh theo website của nhánh, biến thể đang tắt, chuyên mục chưa có bài, đích của mục menu, ngôn ngữ đang bật và
-  file ảnh đã công khai hay chưa. Thứ thành công khai mà không có lần lưu nào của chính nó (tới ngày, đích vừa đăng) được xem ở lần lưu hay lượt quét hằng ngày sau đó. Che email và dãy từ 9 chữ số: chỉ GIẢM rủi ro,
+  file ảnh đã công khai hay chưa. Thứ thành công khai mà không có lần lưu nào của chính nó (tới ngày, đích vừa đăng) được xem ở lần lưu hay lượt quét hằng ngày sau đó. Che email và dãy từ 9 chữ số, dù các số cách nhau bằng dấu gì (gạch dài, hai chấm, hình trang trí, ký tự không nhìn thấy) và viết bằng chữ số toàn chiều rộng hay đóng khung; dấu phần trăm, tiền, độ thì kết thúc một số nên bảng giá không bị che: chỉ GIẢM rủi ro,
   tên người, địa chỉ, ảnh có người trong chữ và ảnh công khai vẫn đi; không được coi là đã hết dữ liệu cá nhân. Tối đa 24.000 ký tự, 400
   dòng, 3 ảnh đầu, mỗi ảnh 4 MB (PNG, JPEG, WebP, GIF); phần quá trần AI không xem. Không gửi ID, giá, tên cửa hàng.
 - **Gợi ý lúc nhập** (`POST /catalog/products/group-suggestions`, tool `catalog.suggest_product_groups`; quyền sửa hàng): đặt ở `catalog` vì quyền là của `catalog`; phần tìm ở
@@ -2667,7 +2673,7 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
   lệnh lừa nhiều nhất là che được chính món chứa nó; từ khoá vẫn quét món đó.
 - **Kết quả** lưu dạng (mã nhóm, dấu băm của đúng dòng hay ảnh đó), không có chữ. Hiện ở `ai_matches` của mục, cạnh `matches` của từ khoá. Dòng đổi thì kết luận cũ hết hiệu lực ngay, mục đóng nếu không còn
   gì. "Không sao", quyền xem, tắt nhóm: cùng luật với từ khoá. Dòng mà từ khoá cùng nhóm đã báo thì không báo lần nữa.
-- **Tắt** thì ngừng gửi ngay (lượt đang chuẩn bị cũng bỏ; lượt đã gửi đi rồi thì không rút lại được), giữ khoá và kết quả; bật lại phải xác nhận lưu ý lần nữa. **Xoá** (`DELETE /moderation/ai`) bỏ cả khoá lẫn kết quả, trở lại như chưa từng bật.
+- **Tắt** thì ngừng gửi ngay, số đang chờ (`waiting`) về 0 (lượt đang chuẩn bị cũng bỏ; lượt đã gửi đi rồi thì không rút lại được), giữ khoá và kết quả; bật lại phải xác nhận lưu ý lần nữa. **Xoá** (`DELETE /moderation/ai`) bỏ cả khoá lẫn kết quả, trở lại như chưa từng bật.
 - **Tách, gộp khách:** khoá và cài đặt không bao giờ sang khách khác, kể cả khi gộp vào một khách chưa đặt gì: bên đó chưa ai đồng ý gửi dữ liệu đi. Kết quả đi theo bản ghi.
 - **Giới hạn:** AI nhầm cả hai chiều. Ảnh hỏi lại theo bản mới nhất ngay trước lúc gửi (`Files::public_now`, 27/12/2026): vừa có ảnh nào thôi công khai thì lượt đó không gửi gì, lượt sau xem lại. Còn lại đúng khoảng giữa câu hỏi và lúc gửi. Ảnh đi cùng bản ghi bị ẩn hay thu hồi thì không: `files` từ chối mở theo bản mới nhất. Ảnh chưa quét virus xong hay chưa công khai thì chưa gửi, xem ở lần lưu hay lượt quét hằng ngày sau đó. Ảnh không đọc được thì thử ba lần rồi bỏ qua ảnh,
   phần chữ vẫn được xem. Chưa thử với nhà cung cấp thật (test dùng bên giả và máy chủ HTTP giả).
@@ -3039,7 +3045,7 @@ Do phiên thiết kế `promotions` chốt 26/12/2026.
 
 | Thuộc `promotions` | Thuộc module khác |
 | --- | --- |
-| Chương trình khuyến mại, mã giảm giá, điều kiện, giới hạn lượt và ngân sách, sổ lượt dùng, hạn mức của luật, thông tin luật buộc công khai, giá sau khuyến mại của một món | Giá bán, giá tạm thời của hàng, danh mục, thương hiệu, nhóm hàng theo luật: `catalog`. Nhóm khách: `customers`. Thuế, tổng tiền, bản chép trong đơn, giảm tay: `orders`. Làm tròn, chia tiền: `modules-money` |
+| Chương trình khuyến mại, mã giảm giá, điều kiện, giới hạn lượt và ngân sách, sổ lượt dùng, hạn mức của luật, thông tin luật buộc công khai, giá sau khuyến mại của một món | Giá bán, giá tạm thời của hàng, danh mục, thương hiệu, nhóm hàng theo luật: `catalog`. Giá vốn: `inventory` (nếu có). Nhóm khách: `customers`. Thuế, tổng tiền, bản chép trong đơn, giảm tay: `orders`. Làm tròn, chia tiền: `modules-money` |
 
 - Cắm vào `orders` qua `provide::<dyn orders::api::Discounts>`. `orders` không biết gì về chương trình; module này không bao giờ sửa đơn.
 - `catalog` cũng giảm giá được (giá tạm thời). Khác nhau: giá tạm thời là GIÁ của hàng, ai xem cũng thấy, không điều kiện; khuyến mại có điều kiện, có giới hạn, hiện thành một dòng riêng trong đơn. Hai thứ dùng cùng lúc thì hạn mức của luật tính chung.
@@ -3099,7 +3105,7 @@ Do phiên thiết kế `promotions` chốt 26/12/2026.
 ### Sáu thứ, và vì sao
 
 - **MCP:** mọi endpoint của nhân viên có tool cùng tên. Phần công khai không có tool: nhân viên có `list_programs`, `evaluate_basket` nói nhiều hơn.
-- **AI:** quét tên và thể lệ hiện cho người mua; chỉ ra ngoài khi chương trình đang công khai.
+- **AI:** quét tên và thể lệ hiện cho người mua; chỉ ra ngoài khi chương trình đang công khai, tức là đã bật VÀ đã tới ngày bắt đầu. Tới ngày thì lượt quét hằng ngày xem nó.
 - **Thông báo:** sắp hết hạn (trước `APP_PROMOTIONS_NOTICE_DAYS` ngày), vừa hết lượt hay gần hết ngân sách; mỗi việc một lần cho mỗi chương trình, gửi người bật tắt được nó.
 - **Tìm kiếm chung:** chương trình theo tên. **Không** có mã: chữ gõ ở ô chung nằm trong địa chỉ request, tức là trong nhật ký truy cập. Tra mã ở `POST /promotions/codes/search`.
 - **Nhập file:** mã. Chương trình thì không: vài cái một, có điều kiện lồng nhau, và phải qua phép kiểm luật trước khi bật.
@@ -3115,8 +3121,8 @@ Hạn mức, trường hợp vượt, đợt tập trung, hàng cấm, thủ t�
 | TT 39/2025 Điều 3 khoản 1, 2 [G] | Quà không quá 50% giá một đơn vị hàng được khuyến mại, và không quá 50% tổng giá trị hàng | Trần trên đúng những món phải MUA để có quà, không phải mọi món cùng loại trong giỏ; quà của nhiều chương trình trên cùng món cộng lại. Mua 1 tặng 1 vì vậy không bật được, mua 2 tặng 1 thì vừa đúng |
 | TT 39/2025 Điều 3 khoản 4, 5, Điều 4 khoản 2 [G]; QĐ 2210/QĐ-BCT 10/9/2026 [G] | Khuyến mại tập trung: tới 100%. Gồm chương trình do cơ quan nhà nước quyết định, 30 ngày trước Tết, ngày lễ. 11/11, 12/12, Black Friday KHÔNG phải | Khai `concentrated_period` (mọi ngày chạy phải nằm trong đợt có tên trong gói; có ngày ở ngoài thì không bật được, trừ khi mức giảm biết trước là vẫn trong hạn mức thường) hay `official_program` (ghi số quyết định) |
 | TT 39/2025 Điều 4 khoản 3 [G] | Bình ổn giá, thực phẩm tươi sống, phá sản / giải thể / đổi địa điểm: không có hạn mức giảm giá | Ba lời khai tương ứng, có ghi văn bản khi cần |
-| TT 39/2025 Điều 3 khoản 3 [G] | Giá trị quà: giá mua vào, giá thành, hay giá thị trường lúc công bố | Tính theo giá đang bán của món quà, trước các khuyến mại ở đây. Người mua có giá riêng của hạng hội viên thì vẫn tính theo giá mọi người đang trả. Quà mua vào rẻ hơn thì lời khai `gift_at_cost`, ghi chứng từ. Module không biết giá vốn nên không cộng được nó với quà khác. Vì vậy, xét theo DÒNG hàng: dòng nào đã mang quà khác thì không tính vào điều kiện (giá trị, số lượng tối thiểu) của một quà hay một khoản miễn phí giao khai như vậy; và khi nó đã áp dụng thì mọi dòng của nó không mang thêm quà nào |
-| NĐ 81/2018/NĐ-CP Điều 5; Luật Thương mại Điều 100 [G] | Cấm khuyến mại rượu mọi độ cồn, thuốc lá, sữa thay thế sữa mẹ, thuốc kê đơn, hàng cấm kinh doanh | Theo nhóm hàng của `catalog`: không bao giờ được giảm, tặng, tính vào điều kiện; combo có một món như vậy cũng thế |
+| TT 39/2025 Điều 3 khoản 3 [G] | Giá trị quà: giá mua vào, giá thành, hay giá thị trường lúc công bố | Tính theo giá đang bán của món quà, trước các khuyến mại ở đây. Người mua có giá riêng của hạng hội viên thì vẫn tính theo giá mọi người đang trả. Quà mua vào rẻ hơn thì lời khai `gift_at_cost`, ghi chứng từ. Kho có trong gói thì giá vốn được đối chiếu (mục "Quà theo giá vốn" ở dưới). Quà khai như vậy vẫn không cộng với quà khác, xét theo DÒNG hàng: dòng nào đã mang quà khác thì không tính vào điều kiện (giá trị, số lượng tối thiểu) của một quà hay một khoản miễn phí giao khai như vậy; và khi nó đã áp dụng thì mọi dòng của nó không mang thêm quà nào |
+| NĐ 81/2018/NĐ-CP Điều 5; Luật Thương mại Điều 100 [G] | Cấm khuyến mại rượu mọi độ cồn, bia từ 15 độ, thuốc lá, sữa thay thế sữa mẹ, thuốc kê đơn, xổ số, khám chữa bệnh và giáo dục của cơ sở công lập, hàng cấm hay chưa được phép lưu hành | Theo nhóm hàng của `catalog` và lời khai của cửa hàng (mục "Hàng cấm khuyến mại" ở dưới): không bao giờ được giảm, tặng, tính vào điều kiện; combo có một món như vậy cũng thế |
 | NĐ 81/2018 Điều 17, 21 sửa bởi NĐ 239/2026/NĐ-CP (26/6/2026) [G] | Giảm giá, tặng kèm, phiếu mua hàng: không phải thông báo, đăng ký, báo cáo. Bỏ giới hạn 120 ngày mỗi năm | Không đòi gì; vẫn có chỗ ghi ngày và số thông báo, và file `promotions.programs` đủ số liệu cho hồ sơ nếu luật đổi lại |
 | NĐ 81/2018 Điều 22 [G] | Không dừng trước hạn đã công bố, trừ bất khả kháng, hết số lượng đã công bố, cơ quan nhà nước yêu cầu | Dừng phải nêu lý do, giữ lại; nhắc công bố khi có giới hạn lượt hay ngân sách. Không cản: đặt nhầm giá thì phải dừng được ngay |
 | Luật Thương mại 36/2005/QH11 Điều 97 [G] | Công khai tên, địa chỉ, điện thoại thương nhân, địa bàn, thời gian, điều kiện | Chưa khai đủ thì không bật được; `GET /promotions/public/programs` trả đủ |
@@ -3133,7 +3139,29 @@ Cách hiểu đã chọn, vì văn bản không nói thẳng:
 - **Giảm giá cùng với quà:** hai hạn mức riêng, và tặng trước hay giảm trước cũng ra một số. Tiền còn lại của cả bộ không bao giờ dưới nửa giá của những món phải trả tiền.
 - **Giảm một phần phí giao** vẫn là quà như miễn hẳn, dù "giảm 90% cho món B" thì là giảm giá: phí giao là khoản đi kèm việc mua hàng, giảm một phần không thể bị coi nặng hơn miễn hẳn.
 
-Giới hạn (cửa hàng phải tự lo): bia từ 15 độ bị cấm như rượu, và vé xổ số bị cấm, mà `catalog` không có nhóm riêng cho chúng; hàng Nhà nước định giá có giá sàn, giá tối thiểu (NĐ 81 Điều 10 khoản 2, 3). Với những hàng này: đừng đưa vào chương trình, hay khai vào `exclude`; `exclude` tính cả món nằm trong combo. Bia với người CHƯA BIẾT tuổi (khách vãng lai, hồ sơ không có ngày sinh) vẫn được giảm: luật cấm với người dưới 18, mà chương trình không hỏi tuổi; không muốn vậy thì khai danh mục bia vào `exclude`. Người đã biết là chưa đủ 18 thì không chương trình nào của module này giảm hay tặng bia cho họ. Đợt giá tạm thời đặt ở `catalog` và khoản nhân viên giảm tay trên đơn thì không xét tuổi: đừng đặt đợt giá cho bia, và đừng giảm tay bia cho người chưa đủ 18.
+#### Quà theo giá vốn (do AI rà 28/12/2026)
+
+Căn cứ: TT 39/2025/TT-BCT Điều 3 khoản 1, 2 (quà không quá 50%) và khoản 3 (giá trị quà là số tiền cửa hàng phải trả để có nó, hay giá thị trường lúc công bố; hàng tự sản xuất, tự nhập khẩu thì giá thành, giá nhập khẩu). Đã đọc bản Công báo.
+
+- Chỉ dùng cho chương trình khai `gift_at_cost`. Quà của chương trình khác vẫn tính theo giá đang bán, như trước: luật cho chọn một trong hai cách, và cách này không phải hỏi kho.
+- Giá vốn lấy của `inventory::api` ở nút bán, cộng thuế theo thuế suất của món (cửa hàng đã trả cả thuế; làm tròn LÊN), so với giá đang bán rồi lấy số nhỏ hơn. Cửa hàng không được khấu trừ thuế thì đúng, được khấu trừ thì hơi cao hơn thật: chặt hơn, không lỏng hơn.
+- **Trong hạn mức:** tặng hẳn. **Vượt:** quà hạ xuống như một quà không khai gì, tức theo giá đang bán; máy chủ ở chế độ cảnh báo thì vẫn tặng và ghi là vượt. Hạ theo giá bán chứ không theo giá vốn để người mua không tính ngược ra giá vốn; họ vẫn biết được một điều là quà đó có vượt hay không.
+- **Chưa biết giá vốn** (gói không có `inventory`, hàng không theo kho, chưa nhập lần nào): lời khai và chứng từ của cửa hàng đứng một mình, như trước khi có kho. Không chặn, vì cửa hàng khai theo hoá đơn mua vào là đúng luật; không có hoá đơn thì đừng khai.
+- Giá vốn không ra API, log, event hay câu trả lời nào của module này. Miễn phí giao khai `gift_at_cost` thì vẫn chỉ theo lời khai: kho không biết phí trả cho hãng.
+
+#### Hàng cấm khuyến mại (do AI rà 28/12/2026)
+
+Căn cứ: Luật Thương mại 36/2005/QH11 Điều 100 khoản 1, 2, 4 (khoản 4 sửa bởi Luật 44/2019/QH14, từ 01/01/2020: bia từ 15 độ); NĐ 81/2018/NĐ-CP Điều 5 khoản 1, bản đã sửa bởi NĐ 239/2026/NĐ-CP (26/6/2026). Đọc ở văn bản hợp nhất đăng Công báo. Danh sách nằm ở `law/vn.json` với ngày hiệu lực từng loại: `banned` (nhóm hàng của `catalog` nói được) và `declared` (không nhóm nào nói được: `strong_beer`, `lottery`, `public_healthcare`, `public_education`, `not_allowed_on_market`).
+
+- **Cửa hàng khai** món, biến thể, danh mục (cả cây dưới nó) hay thương hiệu nào thuộc loại đó: `restricted_goods` của `PUT /promotions/settings/{org_id}`, quyền `promotions.manage`. Đặt ở đây chứ không thêm nhóm vào gói luật của `catalog`: phần lớn các loại này chỉ khác hàng thường ở việc khuyến mại, và module tự đủ khi `catalog` chưa có nhóm.
+- **Ba chỗ chặn:** soạn hay sửa chương trình nêu đích danh nó (kể cả làm quà) thì 422 `goods_not_promotable`, trước đây chỉ chặn lúc bật và cũng áp cho hàng theo nhóm của `catalog`; chương trình soạn từ trước thì không bật được; chương trình đang chạy thì từ đơn kế tiếp không giảm, không tặng, không đếm món đó. Đơn đã đặt giữ nguyên. Chương trình chưa chạy thì xét theo ngày bắt đầu.
+- Nêu một danh mục hay thương hiệu có LẪN hàng cấm thì vẫn được: món cấm tự bị bỏ qua. Loại nó ra bằng `exclude` cũng được.
+- **Lời khai cộng lại, không phải nút gần thắng:** nút dưới thêm được mà không gỡ được của nút trên. Nó cũng đi theo hàng: hàng do chi nhánh lập, bán ở nút gốc, thì lời khai của chi nhánh vẫn có hiệu lực.
+- `PUT` không nhắc tới `restricted_goods` thì giữ nguyên, khác các trường kia (vắng là bỏ): giao diện viết trước trường này không vô tình gỡ một lệnh cấm. `[]` mới là gỡ. `restricted_kinds` trong câu trả lời là các loại khai được hôm nay, kèm căn cứ.
+- `APP_PROMOTIONS_LAW_PACK=none`: không chặn gì.
+- Khoản nhân viên giảm tay trên đơn và giá tạm thời của `catalog` không hỏi danh sách này.
+
+Giới hạn (cửa hàng phải tự lo): phải tự khai các loại ở mục trên, module không đoán từ tên hàng; hàng Nhà nước định giá có giá sàn, giá tối thiểu (NĐ 81 Điều 10 khoản 2, 3) thì đừng đưa vào chương trình, hay khai vào `exclude`; `exclude` tính cả món nằm trong combo. Bia với người CHƯA BIẾT tuổi (khách vãng lai, hồ sơ không có ngày sinh) vẫn được giảm: luật cấm với người dưới 18, mà chương trình không hỏi tuổi; không muốn vậy thì khai danh mục bia vào `exclude`. Người đã biết là chưa đủ 18 thì không chương trình nào của module này giảm hay tặng bia cho họ. Đợt giá tạm thời đặt ở `catalog` và khoản nhân viên giảm tay trên đơn thì không xét tuổi: đừng đặt đợt giá cho bia, và đừng giảm tay bia cho người chưa đủ 18.
 Rượu không tính vào điều kiện nào, nhưng phí giao là của cả đơn: đơn có rượu mà hàng khác đủ điều kiện thì phí giao vẫn được giảm.
 
 **Tra lại:** 06/01/2027 (hết chương trình quốc gia; thêm đợt mới vào gói khi Bộ Công Thương công bố), 01/02/2027 (NĐ 444), 01/3/2027 (ngày lễ mới 27/7, 24/11), 01/7/2027 (Luật Cạnh tranh sửa đổi), và mỗi khi Thủ tướng công bố lịch nghỉ Tết, Quốc khánh. Gói không có đợt nào cho một ngày thì hạn mức là 50%: quên cập nhật thì chặt hơn, không bao giờ lỏng hơn.
@@ -3141,7 +3169,8 @@ Rượu không tính vào điều kiện nào, nhưng phí giao là của cả �
 ### Tách, gộp khách, giao diện cần có
 
 - Chương trình đi theo nút của nó cùng mã, lượt, công tắc. Đơn của nhánh dùng chương trình ở nút TRÊN: đơn đi, lượt ở lại. Đơn giữ khoản giảm; huỷ đơn ở khách mới thì chương trình ở khách cũ vẫn đếm lượt đó (đếm dư, không bao giờ cho dư), gộp về thì tự khớp.
-- Mức giảm tối đa, số mã, thương nhân của các nút trên được chép xuống nút gốc mới (`binding_below`): tách không gỡ giới hạn nào, nút gần nhất vẫn thắng. Gộp vào khách khác thì nút trên ở đó nói thay; chỗ nào các nút đó không đặt gì thì giữ giá trị cũ thành cài đặt của nhánh.
+- Mức giảm tối đa, số mã, thương nhân của các nút trên được chép xuống nút gốc mới (`binding_below`): tách không gỡ giới hạn nào, nút gần nhất vẫn thắng; hàng cấm khuyến mại cũng chép xuống, và ở đó thì cộng. Gộp vào khách khác thì nút trên ở đó nói thay; chỗ nào các nút đó không đặt gì thì giữ giá trị cũ thành cài đặt của nhánh.
+- Hai hồ sơ khách gộp làm một thì lượt đã dùng của cả hai tính chung NGAY (event `customers.customer_merged`, và `merged_ids` của hồ sơ), kể cả khi việc gộp xảy ra đúng lúc một đơn đang lấy lượt; trước đây có trường hợp chờ tới lượt khớp hằng tuần. Còn một khe vài giây, từ lúc `customers` gộp xong tới lúc event tới nơi. Xoá hồ sơ đã nhận gộp thì bỏ cả ID của các hồ sơ từng gộp vào nó.
 - Người đòi xoá dữ liệu theo hồ sơ khách thì sổ bỏ cả ID hồ sơ lẫn ID tài khoản khỏi các đơn của họ, như `orders`. Khi `orders` bỏ tên một đơn (hết hạn giữ, hay tài khoản bị xoá đúng lúc đang đặt) thì lượt khớp hằng tuần bỏ theo.
 - Hồ sơ khách gộp hay xoá ở một bên trong lúc tách, hay lúc module đang tắt: gộp về, bật lại, và mỗi Chủ nhật, sổ khớp lại theo `orders` và `customers`. Hồ sơ không tìm thấy thì để nguyên ID, vì có thể nó ở khách khác; bỏ ID là cho người đó thêm một lượt.
 - Bản chép cài đặt nhận ID mới ngay sau khi tách xong, để hai nhánh của một khách ở chung một database được. Tách nhánh thứ hai vào cùng database mà kế hoạch báo `taken` ở `promotions_settings` thì chờ vài phút cho việc nền của khách tách trước chạy xong.

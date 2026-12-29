@@ -9,7 +9,19 @@ fn only(ids: &[&str]) -> Value {
 
 /// Hàng giá `price` đang có `count` cái trong kho `house`, mỗi cái nhập giá `cost` chưa thuế; trả ID biến thể.
 async fn costing(app: &TestApp, house: &str, sku: &str, price: i64, cost: i64) -> String {
-    let (_, variant) = goods_at(app, sku, price, None, json!({})).await;
+    costing_at(app, None, house, sku, price, cost).await
+}
+
+/// Như trên, hàng của nút `org`.
+async fn costing_at(
+    app: &TestApp,
+    org: Option<OrgId>,
+    house: &str,
+    sku: &str,
+    price: i64,
+    cost: i64,
+) -> String {
+    let (_, variant) = goods_at(app, sku, price, org, json!({})).await;
     let body = json!({"warehouse_id": house, "kind": "receipt", "reason": "purchase",
         "lines": [{"variant_id": variant, "quantity": 100, "unit_cost": {"amount_minor": cost, "currency": "VND"}}]});
     ok(app, "boss", "POST", "/inventory/movements", Some(body)).await;
@@ -137,6 +149,47 @@ async fn goi_khong_co_kho_thi_theo_loi_khai() {
             &["content", "catalog", "customers", "inventory", "orders", "promotions"],
         );
         assert_eq!(off().await, 45_000);
+    })
+    .await
+    .unwrap();
+}
+
+/// Tách chi nhánh khi chương trình của nó đang chạy: khách mới vẫn kiểm bằng giá vốn trong kho đi theo; gộp về cũng vậy.
+#[tokio::test]
+async fn tach_gop_khach_van_kiem_gia_von() {
+    TestDatabase::run(async |test| {
+        let boss = || {
+            let rights = everything().into_iter().map(str::to_owned);
+            autoxide_kernel::access::Principal::new(Uuid::from_u128(BOSS), rights)
+        };
+        let app = builder(test).tenant("acme").placement("spare");
+        let app = app.principal_in("acme", "boss", boss()).publish_users().build().await.unwrap();
+        app.clock().set(at(OPENING));
+        let acme = app.tenant("acme").await.unwrap();
+        let tree = Tree::planned().plant(&acme).await;
+        let branch = tree.a.as_uuid();
+        settle_in(&app, tree.root.as_uuid(), json!({})).await;
+        let body = json!({"code": "KA", "name": "Kho A", "org_id": branch});
+        let house = id(&ok(&app, "boss", "POST", "/inventory/warehouses", Some(body)).await);
+        let bought = costing_at(&app, Some(tree.a), &house, "A", 100_000, 10_000).await;
+        let within = costing_at(&app, Some(tree.a), &house, "VUA", 90_000, 46_296).await;
+        let beyond = costing_at(&app, Some(tree.a), &house, "QUA", 90_000, 46_297).await;
+        for given in [&within, &beyond] {
+            declares(&app, branch, &bought, given).await;
+        }
+        let off = async |who: &str, given: &str| {
+            let lines = json!([{"variant_id": bought, "quantity": 1}, {"variant_id": given, "quantity": 1}]);
+            let body = json!({"org_id": branch, "lines": lines});
+            minor(&ok(&app, who, "POST", "/promotions/evaluate", Some(body)).await, "discount_minor")
+        };
+        assert_eq!((off("boss", &within).await, off("boss", &beyond).await), (90_000, 45_000));
+        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
+        app.users().set("north", boss().in_tenant(north.id()));
+        drain(&app).await;
+        assert_eq!((off("north", &within).await, off("north", &beyond).await), (90_000, 45_000));
+        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
+        drain(&app).await;
+        assert_eq!((off("boss", &within).await, off("boss", &beyond).await), (90_000, 45_000));
     })
     .await
     .unwrap();

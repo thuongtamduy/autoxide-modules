@@ -86,6 +86,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** người vận hành đặt lại lệnh ở nhánh gộp sau (`DECISIONS.md`, "GỘP: trước" mục 7).
 - **Ngày ghi / báo điều phối:** 28/12/2026
 
+### Chép khi tách, giữ bản của khách nhận khi gộp, ở hạng ổn định
+
+- **Cần gì:** một cách khai ổn định trong `Relocation` cho bảng cài đặt của cả khách: tách thì khách mới nhận bản chép, gộp thì dòng của khách nhận giữ nguyên và dòng của khách kia bỏ (nay là `TablePolicy::TenantWide { on_split: Copy, on_merge: Skip }` ở `unstable::tenancy`).
+- **Vì sao chung:** module nào có danh sách cài đặt mức khách (không theo nút) cũng phải trả lời câu "gộp thì theo bên nào"; không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `moderation` (ngay: từ khoá, nhóm từ đã tắt); module có danh sách mức khách về sau.
+- **Tạm thời trong module:** dùng bản thử nghiệm, chỉ hai kiểu này (`DECISIONS.md`, mục Cách làm).
+- **Ngày ghi / báo điều phối:** 28/12/2026
+
 ### Câu lỗi của tool MCP chỉ nêu tên trường
 
 - **Cần gì:** khi thân lệnh của một tool không đọc được (sai kiểu), câu lỗi nêu trường và kiểu cần có, như lỗi của REST theo từng trường, chứ không chép giá trị đã gửi.

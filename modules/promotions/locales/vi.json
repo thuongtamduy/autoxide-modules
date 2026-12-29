@@ -23,6 +23,7 @@
   "field:must be at most 64 characters": "không quá 64 ký tự",
   "field:must be at most {max} letters A to Z and digits": "không quá {max} chữ cái không dấu và chữ số",
   "field:must be more than in the step before": "phải lớn hơn bậc trước",
+  "field:may not be promoted by law ({article})": "không được khuyến mại theo luật ({article})",
   "field:must be one of: {choices}": "phải là một trong: {choices}",
   "field:must be the `version` you read, or `*`": "phải là `version` đã đọc, hoặc `*`",
   "field:must be within 3 years of `starts_at`": "phải trong vòng 3 năm kể từ `starts_at`",

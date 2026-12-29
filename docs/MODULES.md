@@ -118,7 +118,7 @@ chiếu với kho. Thêm cột dữ liệu cá nhân thì thêm vào `people.rs`
 ## `promotions`
 
 **Phép tính ở `engine/`** là hàm thuần: không database, không đồng hồ, mọi phép tính tiền gọi `modules-money`. Loại khuyến mại mới thì thêm ở đó cùng test số tính tay, và cho bộ sinh ngẫu nhiên của `tests/engine.rs` biết nó. **Số đếm lượt chỉ đổi ở `uses.rs`.** Luật ở `law/vn.json`, có ngày
-hiệu lực; không viết số vào code. Mã giảm giá không bao giờ vào event, log, câu lỗi, địa chỉ request. Test mới gọi `audit` ở cuối: nó đối chiếu số đếm, sổ lượt và khoản giảm trong từng đơn. Thêm cột dữ liệu cá nhân thì thêm vào `people.rs`. Thứ tự khoá ghi ở đầu `service.rs`.
+hiệu lực; không viết số vào code. Hàng cấm khuyến mại mà nhóm của `catalog` không nói được thì cửa hàng khai (`restricted.rs`). Giá vốn hỏi `inventory` "nếu có" (`offers/goods.rs`), không bao giờ ra câu trả lời. Mã giảm giá không bao giờ vào event, log, câu lỗi, địa chỉ request. Test mới gọi `audit` ở cuối: nó đối chiếu số đếm, sổ lượt và khoản giảm trong từng đơn. Thêm cột dữ liệu cá nhân thì thêm vào `people.rs`. Thứ tự khoá ghi ở đầu `service.rs`.
 
 | Thứ | Ở module này |
 | --- | --- |
