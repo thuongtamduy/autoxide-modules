@@ -16,7 +16,8 @@ pub(crate) const SCHEDULE_CANCELED: EventInfo = EventInfo::of::<ScheduleCanceled
     "A waiting schedule was canceled, by hand or because the entry was published, taken down or archived by hand.",
 ).about_unit();
 pub(crate) const SCHEDULE_FAILED: EventInfo = EventInfo::of::<ScheduleFailed>(
-    "A schedule could not run at its time; `after.error_code` says why.",
+    "A schedule could not run at its time, or will not run because the account that made it was deleted; \
+     `after.error_code` says why.",
 )
 .about_unit();
 

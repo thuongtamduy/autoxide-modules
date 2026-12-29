@@ -1,11 +1,11 @@
 //! Kiểm ngôn ngữ và địa chỉ của các website lúc lưu cài đặt (`SettingGuard` của core): core kiểm từng giá trị, còn ở đây thấy cả bộ và dữ
 //! liệu của khách. Từ chối (không lưu gì) khi lệnh làm hai tiền tố trùng nhau, trùng một ngôn ngữ, trùng tiền tố của module khác, trùng một
-//! trang đang đăng, website dùng ngôn ngữ khách chưa bật, hay ngôn ngữ mặc định ra ngoài danh sách.
+//! trang đang đăng, để thứ khác hiện ra ở địa chỉ của mục đang bị ẩn vì lý do pháp lý (`restrictions_hold.rs`), website dùng ngôn ngữ khách chưa bật, hay ngôn ngữ mặc định ra ngoài danh sách.
 //!
 //! - Chỉ từ chối điều lệnh này làm hỏng (`modules_common::settings::introduced`).
 //! - **Vẫn phải chịu được bộ sai lúc chạy** (`addresses.rs`): cấu hình của chương trình đổi, khách được tách / gộp, hay một trang được đăng đúng
 //!   lúc cài đặt đang lưu thì không đi qua đây.
-//! - Bản nháp nằm ở tiền tố thì không cản: nó không đăng vào đó được. Người đổi cài đặt có thể không đọc được nó, nên cũng không nói;
+//! - Bản nháp nằm ở tiền tố thì không cản: lệnh đăng từ chối nó (`publish.rs`). Người đổi cài đặt có thể không đọc được nó, nên cũng không nói;
 //!   `POST /addresses/check` nói với người đọc được.
 
 use autoxide_kernel::db::{Queries as _, TenantTx};
@@ -18,6 +18,7 @@ use crate::addresses_view::{all_of, not_enabled, page_there, problem_error};
 use crate::config::{self, Config, LocaleResolver};
 use crate::neighbours::{self, Taken, WeakNeighbours};
 use crate::public::PublishedListing;
+use crate::restrictions_hold;
 use crate::scope;
 use crate::service::EntryKind;
 use crate::sites::TENANT_SITES;
@@ -58,6 +59,7 @@ impl SettingGuard for Guard {
         }
         let old = AddressBook::new(old, self.prefixes.clone(), Some(before));
         let new = AddressBook::new(new, self.prefixes.clone(), Some(after));
+        restrictions_hold::ensure_mounts(transaction, tenant, &old, &new).await?;
         // Tắt một ngôn ngữ của cả khách mà website còn khai nó thì được: website thôi phục vụ ngôn ngữ đó.
         let sites = proposed.name() == TENANT_SITES.name();
         let taken = self.neighbours.get()?.taken(tenant).await?;

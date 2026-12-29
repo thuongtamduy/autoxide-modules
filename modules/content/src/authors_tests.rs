@@ -454,6 +454,7 @@ async fn xuat_du_lieu_ca_nhan_cua_tac_gia() {
             PersonalData::export(&People::offline(), &tenant, Uuid::from_u128(BOB)).await.unwrap();
         let nothing = json!({
             "authors": [], "entries": [], "schedules": [], "review_requests": [], "restrictions": [],
+            "revisions": [],
         });
         assert_eq!(nobody, nothing);
     })

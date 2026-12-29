@@ -11,7 +11,8 @@
 //!   bằng cách sửa bài đã hẹn. Lịch gỡ không ghim: gỡ không đưa nội dung nào lên.
 //! - Job (`schedules_run.rs`) chạy như người hẹn (ảnh chụp quyền `PrincipalSnapshot` lưu trong lịch, bỏ khi lịch thôi
 //!   chờ) sau khi KIỂM LẠI quyền họ còn giữ: event và phiên bản ghi tên họ; quyền bị rút, tài khoản bị khoá hay key bị thu
-//!   hồi sau khi hẹn thì không chạy, lịch thành `failed` với mã của core (`permission_revoked`…). Tài khoản bị xoá thì lịch còn chờ của họ bị huỷ (`content.schedule_owner_deleted`).
+//!   hồi sau khi hẹn thì không chạy, lịch thành `failed` với mã của core (`permission_revoked`…). Tài khoản bị xoá thì lịch còn
+//!   chờ của họ thành `failed` ngay (`content.schedule_owner_deleted`), người đăng bài được báo ([`forget_user`]).
 //! - Đăng / gỡ / lưu trữ / xoá tay huỷ lịch còn chờ ([`after_manual_change`]): đăng tay huỷ lịch đăng (đã đăng sớm
 //!   hơn), gỡ và lưu trữ huỷ mọi lịch, xoá mục xoá lịch.
 //! - Lỗi nghiệp vụ lúc chạy (`content.path_has_redirect`, `content.slug_taken`…) giữ `error_code` trong lịch, không thử
@@ -40,7 +41,7 @@ use crate::permissions::CONTENT_READ;
 use crate::publish::{Action, PUBLISHED};
 use crate::publish_own::{self, PublishRight};
 pub(crate) use crate::schedules_events::events;
-use crate::schedules_events::{ScheduleCanceled, ScheduleCreated, snapshot};
+use crate::schedules_events::{ScheduleCanceled, ScheduleCreated, ScheduleFailed, snapshot};
 use crate::schedules_run::{RunSchedule, SECOND_RUN_AFTER};
 use crate::scope;
 use crate::service::{EntryService, not_found};
@@ -444,9 +445,19 @@ pub(crate) async fn delete_for_entry(transaction: &TenantTx, entry_id: Uuid) -> 
     transaction.delete::<Schedule>().filter(Schedule::ENTRY_ID.eq(entry_id)).exec().await
 }
 
-/// Tài khoản `user_id` bị xoá: lịch còn chờ của họ bị huỷ (job không chạy như người đã bị xoá), mọi lịch bỏ dấu người
-/// hẹn và ảnh chụp quyền. Gọi sau khi đã khoá cây và dòng mục (`service::forget_user`). Chạy hai lần an toàn.
-pub(crate) async fn forget_user(transaction: &TenantTx, user_id: Uuid) -> Result<u64, Error> {
+/// Tài khoản `user_id` bị xoá: lịch còn chờ của họ thành `failed` ngay (`content.schedule_owner_deleted`), kèm event và tin báo người
+/// đăng bài như mọi lịch hỏng; mọi lịch bỏ dấu người hẹn và ảnh chụp quyền. Cả lịch GỠ cũng không chạy nữa, như khi người hẹn mất
+/// quyền: không ai còn chịu trách nhiệm cho lệnh đó, và người bị cho nghỉ có thể đã hẹn gỡ cả website. Nhưng phải có người biết, vì
+/// bài hết hạn sẽ nằm lại; báo ngay chứ không đợi tới giờ hẹn thì họ còn kịp hẹn lại.
+///
+/// `outbox` là `None` khi module đang tắt: không có event, còn job báo tin nằm chờ tới khi module được bật lại. Gọi sau khi đã khoá cây
+/// và dòng mục (`People::forget_user`). Chạy hai lần an toàn.
+pub(crate) async fn forget_user(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+    outbox: Option<&Outbox>,
+    user_id: Uuid,
+) -> Result<(), Error> {
     // Thứ tự khoá chung: dòng mục trước dòng lịch. Khoá các mục có lịch chờ của người đó (theo id, một thứ tự cố định)
     // rồi mới đổi lịch — không thì câu `UPDATE` dưới đây khoá dòng lịch theo thứ tự quét, ngược với lệnh tay đang giữ
     // dòng mục và khoá lịch của nó, và PostgreSQL có thể báo kẹt khoá.
@@ -470,15 +481,25 @@ pub(crate) async fn forget_user(transaction: &TenantTx, user_id: Uuid) -> Result
             .all()
             .await?;
     }
-    let canceled = transaction
-        .update::<Schedule>()
-        .set(Schedule::STATUS, CANCELED.to_owned())
-        .set(Schedule::ERROR_CODE, Some(owner_deleted().code().to_owned()))
-        .set(Schedule::FINISHED_AT, Some(Timestamp::now()))
+    let waiting = transaction
+        .find::<Schedule>()
         .filter(Schedule::CREATED_BY.eq(Some(user_id)))
         .filter(Schedule::STATUS.eq(PENDING.to_owned()))
-        .exec()
+        .order_asc(Schedule::ID)
+        .for_update()
+        .all()
         .await?;
+    let code = owner_deleted().code().to_owned();
+    for before in &waiting {
+        let after = finish(transaction, before, FAILED, Some(&code)).await?;
+        if let Some(outbox) = outbox {
+            let change = Change::updated(snapshot(before), snapshot(&after));
+            let (about, event) = (crate::events::subject(before.entry_id), ScheduleFailed(change));
+            outbox.record(transaction, tenant, Actor::system(), about, &event).await?;
+        }
+        // Người hẹn không còn để nhận tin riêng.
+        crate::notice::schedule_failed(transaction, tenant, &after, None).await?;
+    }
     transaction
         .update::<Schedule>()
         .set(Schedule::CREATED_BY, None)
@@ -486,7 +507,13 @@ pub(crate) async fn forget_user(transaction: &TenantTx, user_id: Uuid) -> Result
         .filter(Schedule::CREATED_BY.eq(Some(user_id)))
         .exec()
         .await?;
-    Ok(canceled)
+    if !waiting.is_empty() {
+        tracing::warn!(
+            schedules = waiting.len(),
+            "waiting content schedules failed: the account that made them was deleted"
+        );
+    }
+    Ok(())
 }
 
 /// Chỉ người vào khách TRỰC TIẾP mới hẹn được: lối vào tạm (hỗ trợ, uỷ quyền, nhân sự nền tảng, "xem như") chỉ đúng lúc
@@ -513,11 +540,11 @@ fn superseded() -> Error {
     )
 }
 
-/// Lý do lưu trong lịch bị huỷ (hay không chạy được): tài khoản hẹn đã bị xoá.
+/// Lý do lưu trong lịch không chạy được: tài khoản hẹn đã bị xoá.
 pub(crate) fn owner_deleted() -> Error {
     Error::conflict(
         "content.schedule_owner_deleted",
-        "The schedule was canceled because the account that made it was deleted.",
+        "The schedule will not run because the account that made it was deleted. Schedule it again from another account.",
     )
 }
 

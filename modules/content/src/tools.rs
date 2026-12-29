@@ -55,11 +55,11 @@ pub(crate) struct CreateDraftInput {
     kind: String,
     /// Language code (BCP 47), one of the languages enabled for the website. Omitted: the default language.
     locale: Option<String>,
-    /// Title, 1 to 200 characters.
+    /// Title, 1 to 200 characters, no line breaks or invisible characters.
     title: String,
     /// Lower-case letters a-z and digits joined by `-`, at most 200 characters. Omitted: made from the title.
     slug: Option<String>,
-    /// Short summary, at most 1000 characters.
+    /// Short summary, at most 1000 characters, no invisible characters.
     excerpt: Option<String>,
     /// The body: a ProseMirror / Tiptap JSON document (`{"type": "doc", "content": [...]}`), at most 512 KiB, with
     /// the nodes and marks the REST API accepts (`POST /api/v1/content/entries`). Omitted: empty.
@@ -96,7 +96,7 @@ pub(crate) struct UpdateEntryInput {
     /// The `version` of the entry you read (`get_entry`), or `*`. If someone changed the entry since, the error is
     /// `precondition_failed`: read it again and reapply.
     version: String,
-    /// New title, 1 to 200 characters.
+    /// New title, 1 to 200 characters, no line breaks or invisible characters.
     title: Option<String>,
     /// New slug, same rules as on creation.
     slug: Option<String>,
@@ -180,6 +180,10 @@ pub(crate) struct ListEntriesInput {
     count: Option<bool>,
     /// Only the entries of this unit of the organization tree (still within your scope of `content.read`).
     org_id: Option<Uuid>,
+    /// `true`: only the entries of `org_id` (required) and the units below it that use a category, tag or author of a
+    /// unit that is not above theirs, because a unit was moved in the organization tree. The website of their unit does
+    /// not show those: choose others.
+    lost_links: Option<bool>,
 }
 
 pub(crate) fn all(service: &Arc<EntryService>) -> Vec<Tool> {
@@ -203,6 +207,7 @@ pub(crate) fn all(service: &Arc<EntryService>) -> Vec<Tool> {
                     let filter = EntryFilter {
                         q: crate::search::query(input.q.as_deref())?,
                         org_id: input.org_id,
+                        lost_links: input.lost_links.unwrap_or(false),
                         ..EntryFilter::default()
                     };
                     let request = PageInput::new(input.limit, input.cursor, input.order)

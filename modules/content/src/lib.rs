@@ -9,6 +9,7 @@ mod addresses_view;
 mod ai_label;
 pub mod api;
 mod authors;
+mod authors_erased;
 mod authors_http;
 mod banners;
 mod banners_events;
@@ -30,6 +31,7 @@ mod http;
 mod images;
 mod migration;
 mod moderation;
+mod moved_units;
 mod neighbours;
 mod notice;
 mod people;
@@ -56,12 +58,15 @@ mod redirects_chain;
 mod redirects_check;
 mod redirects_http;
 mod relocation;
+mod relocation_check;
+mod relocation_images;
 mod restrictions;
 mod restrictions_clean;
 mod restrictions_events;
 mod restrictions_hold;
 mod restrictions_http;
 mod restrictions_images;
+mod restrictions_view;
 mod review;
 mod review_http;
 mod revisions;
@@ -87,6 +92,7 @@ mod sitemap_terms;
 mod sitemap_terms_tests;
 mod sites;
 mod slug;
+mod split_mark;
 mod terms;
 mod terms_check;
 mod terms_http;
@@ -96,6 +102,7 @@ mod terms_read;
 mod terms_seo;
 mod terms_seo_http;
 mod terms_write;
+mod text_check;
 mod tools;
 mod tools_authors;
 mod tools_history;
@@ -145,6 +152,8 @@ mod live_label_tests;
 #[cfg(test)]
 mod migration_tests;
 #[cfg(test)]
+mod moved_units_tests;
+#[cfg(test)]
 mod notice_tests;
 #[cfg(test)]
 mod org_domain_tests;
@@ -165,15 +174,31 @@ mod publish_tests;
 #[cfg(test)]
 mod redirects_auto_tests;
 #[cfg(test)]
+mod redirects_language_tests;
+#[cfg(test)]
 mod redirects_scope_tests;
 #[cfg(test)]
 mod redirects_tests;
 #[cfg(test)]
+mod relocation_images_tests;
+#[cfg(test)]
+mod relocation_rounds_tests;
+#[cfg(test)]
+mod relocation_shared_tests;
+#[cfg(test)]
 mod relocation_tests;
+#[cfg(test)]
+mod restrictions_hold_tests;
 #[cfg(test)]
 mod restrictions_public_tests;
 #[cfg(test)]
+mod restrictions_sites_tests;
+#[cfg(test)]
+mod restrictions_terms_tests;
+#[cfg(test)]
 mod restrictions_tests;
+#[cfg(test)]
+mod restrictions_text_tests;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]
@@ -238,11 +263,12 @@ use autoxide_kernel::config::{ConfigReader, Invalid};
 use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
-use autoxide_kernel::job::JobRegistration;
+use autoxide_kernel::job::{Job as _, JobRegistration};
 use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, Keep, PersonalData, RetentionPolicy, SubjectData};
 use autoxide_kernel::tenancy::SettingGuard;
 use autoxide_kernel::unstable::content::ContentSource;
+use autoxide_kernel::unstable::tenancy::RelocationCheck;
 
 use crate::addresses::AddressBook;
 use crate::addresses_view::AddressViews;
@@ -262,6 +288,7 @@ pub fn module() -> impl Module {
         config: Config::default(),
         preview: preview::PreviewConfig::default(),
         revisions_keep: revisions::KEEP_DEFAULT,
+        restriction_text_months: api::RESTRICTION_TEXT_MONTHS,
         prefixes: addresses::Prefixes::default(),
         site: site::SiteConfig::default(),
     }
@@ -274,6 +301,8 @@ struct ContentModule {
     preview: preview::PreviewConfig,
     /// Số phiên bản giữ mỗi mục (`APP_CONTENT_REVISIONS_KEEP`); khách đặt riêng được.
     revisions_keep: u32,
+    /// Số tháng giữ chữ tự do của lệnh ẩn đã gỡ (`APP_CONTENT_RESTRICTION_TEXT_MONTHS`).
+    restriction_text_months: u32,
     /// Tiền tố địa chỉ của bài viết, chuyên mục, thẻ (`APP_CONTENT_POST_PREFIX`…); khách và website đặt riêng được.
     prefixes: addresses::Prefixes,
     /// Địa chỉ, tên website và số bài của feed (`APP_CONTENT_SITE_URL`…); khách đặt riêng được.
@@ -298,6 +327,7 @@ impl Module for ContentModule {
             .migrations(migration::all)
             // Bảng đi theo thế nào khi tách / gộp khách.
             .relocation(relocation::relocation())
+            .after_missed_events(relocation_check::CATCH_UP)
             .records([
                 RecordInfo::of::<entity::Entry>(),
                 RecordInfo::of::<entity::EntryListing>(),
@@ -305,6 +335,8 @@ impl Module for ContentModule {
                 RecordInfo::of::<public::PublishedListing>(),
                 RecordInfo::of::<authors::Author>(),
                 RecordInfo::of::<authors::EntryAuthor>(),
+                RecordInfo::of::<authors_erased::ErasedAuthor>(),
+                RecordInfo::of::<split_mark::SplitMark>(),
                 RecordInfo::of::<terms_model::Term>(),
                 RecordInfo::of::<terms_model::TermText>(),
                 RecordInfo::of::<terms_model::TermName>(),
@@ -359,7 +391,9 @@ impl Module for ContentModule {
             .retention([RetentionPolicy::new(
                 "content.authors",
                 "Author profiles (name, biography, id of the photo, linked account): kept until a content editor \
-                 deletes them; a profile linked to a user account is deleted when that account is deleted. The photo \
+                 deletes them; a profile linked to a user account is deleted when that account is deleted. Of a \
+                 profile erased at the request of its person only its random id is kept, so that merging a tenant that \
+                 still holds a copy does not bring it back. The photo \
                  itself is a file of the `files` module: with the profile it stops being public, unless another record \
                  shows it, and one uploaded by someone else stays there until it is deleted.",
                 DataCategory::Basic,
@@ -369,7 +403,7 @@ impl Module for ContentModule {
                 "content.entries",
                 "Posts and pages with the account that created each, the schedules set for them with the account that \
                  set each, and review requests with the account that sent each: kept until the entry is deleted; the \
-                 account is removed from them, and its waiting schedules are canceled, when it is deleted.",
+                 account is removed from them, and its waiting schedules fail, when it is deleted.",
                 DataCategory::Basic,
                 Keep::UntilDeleted,
             )])
@@ -386,8 +420,11 @@ impl Module for ContentModule {
             .retention([RetentionPolicy::new(
                 "content.restrictions",
                 "Legal restrictions of posts and pages: the request, the legal basis, the original content, and the \
-                 accounts that hid it and showed it again. Kept, also after such an account or the entry is deleted, \
-                 until 24 months after the restriction is lifted.",
+                 accounts that hid it and showed it again. A legal record: the law wants it kept for at least \
+                 12 months, this program keeps it until 24 months after the restriction is lifted, also after such an \
+                 account or the entry is deleted. Its free text (basis, reference, note, reasons), which may name the \
+                 person who complained, is not erased on request either: it erases itself as many months after the \
+                 restriction is lifted as `APP_CONTENT_RESTRICTION_TEXT_MONTHS` says, 12 to 24 (12 by default).",
                 DataCategory::Basic,
                 Keep::UntilDeleted,
             )])
@@ -398,6 +435,7 @@ impl Module for ContentModule {
         self.config = Config::read(reader)?;
         self.preview = preview::PreviewConfig::read(reader)?;
         self.revisions_keep = revisions::read_keep(reader)?;
+        self.restriction_text_months = restrictions_clean::read_text_months(reader)?;
         self.prefixes = addresses::Prefixes::read(reader, self.config.server())?;
         self.site = site::SiteConfig::read(reader)?;
         Ok(())
@@ -461,7 +499,11 @@ impl Module for ContentModule {
             context.subscribe(settle.allowed_while_read_only())?;
         }
         // Dữ liệu về người: tài khoản bị xoá (event của `auth`), xuất, yêu cầu của người không có tài khoản.
-        let people = Arc::new(People::new(Some(context.kernel()?), held.clone()));
+        let people = Arc::new(People::new(
+            Some(context.kernel()?),
+            held.clone(),
+            self.restriction_text_months,
+        ));
         context
             .subscribe(Subscription::new(autoxide_kernel::privacy::USER_DELETED, people.clone()))?;
         context.contribute::<dyn PersonalData>(people.clone())?;
@@ -469,7 +511,7 @@ impl Module for ContentModule {
         notice::start(context)?;
         find::start(context)?;
         figures::start(context)?;
-        let authors = Arc::new(AuthorService::new(context.kernel()?, held));
+        let authors = Arc::new(AuthorService::new(context.kernel()?, held.clone()));
         for event in authors::watched_events() {
             let settle = Subscription::new(event, authors.clone());
             context.subscribe(settle.allowed_while_read_only())?;
@@ -503,7 +545,7 @@ impl Module for ContentModule {
         context.tools(restrictions_http::tools(&service))?;
         context.job(JobRegistration::new(
             restrictions_clean::CLEAN,
-            Arc::new(restrictions_clean::Clean),
+            Arc::new(restrictions_clean::Clean { text_months: self.restriction_text_months }),
         ))?;
         context.tools(tools_history::restrictions(&service))?;
         context.tools(terms_http::tools(&terms))?;
@@ -516,6 +558,16 @@ impl Module for ContentModule {
             RecordImages::new(terms_seo::RECORD_KIND, files.clone(), attachments.clone())
                 .with_closer(closer.clone()),
         ));
+        // Gộp / tách khách: chuyên mục, tác giả hai khách cùng giữ một bản chép.
+        context.contribute::<dyn RelocationCheck>(Arc::new(relocation_check::SharedRows))?;
+        let tidy = Arc::new(relocation_check::AfterSplit);
+        let split = Subscription::new(relocation_check::FINISHED, tidy.clone());
+        context.subscribe(split.allowed_while_read_only())?;
+        let missed = JobRegistration::new(relocation_check::CATCH_UP, tidy);
+        context.job(missed)?;
+        let merged = relocation_images::Settle { held, terms: term_seo.clone() };
+        let merged = JobRegistration::new(relocation_images::SettleMerged::KIND, Arc::new(merged));
+        context.job(merged.allowed_while_read_only())?;
         for event in terms_seo::watched_events() {
             let settle = Subscription::new(event, term_seo.clone());
             context.subscribe(settle.allowed_while_read_only())?;
@@ -590,7 +642,8 @@ impl Module for ContentModule {
             context.api::<dyn autoxide_files::api::Files>(),
         )
         .with_closer(Closer::new(RecordFiles::dormant(context)));
-        let people = Arc::new(People::new(None, held));
+        context.relocation_check(Arc::new(relocation_check::SharedRows));
+        let people = Arc::new(People::new(None, held, self.restriction_text_months));
         context.personal_data(people.clone())?;
         context.subject_data(people.clone())?;
         context.on_user_deleted(people)

@@ -23,11 +23,13 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::ai_label::{self, AiLabel, LiveEdit};
+use crate::authors_erased;
 use crate::entity::EntryListing;
 use crate::held_files::{HeldFiles, PublicPhoto};
 use crate::permissions::{CONTENT_MANAGE, CONTENT_READ};
 use crate::scope;
 use crate::slug;
+use crate::text_check::reject_invisible;
 
 /// "Không có cột chủ" cho `Principal::scope`.
 const NO_OWNER: Option<autoxide_kernel::db::Col<Author, Uuid>> = None;
@@ -639,6 +641,8 @@ pub(crate) async fn erase(
     // bảng nối, nên không còn dòng nối mồ côi.
     let ids: Vec<Uuid> = authors.iter().map(|author| author.id).collect();
     transaction.delete::<Author>().filter(Author::ID.is_in(ids.iter().copied())).exec().await?;
+    // Nhớ ID, cùng transaction: gộp về một nhánh còn giữ bản chép của hồ sơ thì nó không trở lại.
+    authors_erased::remember(transaction, tenant.id(), ids.iter().copied()).await?;
     transaction.delete::<EntryAuthor>().filter(EntryAuthor::AUTHOR_ID.is_in(ids)).exec().await?;
     let Some(outbox) = outbox else { return Ok(()) };
     for author in authors {
@@ -670,8 +674,7 @@ pub(crate) fn watched_events() -> [&'static str; 2] {
 
 fn check_name(name: &str, problems: &mut Vec<FieldError>) -> String {
     let name = name.trim();
-    // PostgreSQL không lưu được ký tự NUL (SQLite thì được): từ chối ở cả hai để hai database cùng hành vi.
-    if !(1..=NAME_MAX_LENGTH).contains(&name.chars().count()) || name.contains('\0') {
+    if !(1..=NAME_MAX_LENGTH).contains(&name.chars().count()) {
         problems.push(
             FieldError::new(
                 "name",
@@ -681,6 +684,7 @@ fn check_name(name: &str, problems: &mut Vec<FieldError>) -> String {
             .with_param("name_max_length", NAME_MAX_LENGTH),
         );
     }
+    reject_invisible("name", name, false, problems);
     name.to_owned()
 }
 
@@ -700,12 +704,13 @@ fn check_slug(slug: &str, problems: &mut Vec<FieldError>) -> String {
 
 fn check_bio(bio: &str, problems: &mut Vec<FieldError>) -> String {
     let bio = bio.trim();
-    if bio.chars().count() > BIO_MAX_LENGTH || bio.contains('\0') {
+    if bio.chars().count() > BIO_MAX_LENGTH {
         problems.push(
             FieldError::new("bio", "length", "must be at most {bio_max_length} characters")
                 .with_param("bio_max_length", BIO_MAX_LENGTH),
         );
     }
+    reject_invisible("bio", bio, true, problems);
     bio.to_owned()
 }
 

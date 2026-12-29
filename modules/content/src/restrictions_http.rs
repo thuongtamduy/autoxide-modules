@@ -26,6 +26,7 @@ use crate::permissions::{
     CONTENT_PUBLISH, CONTENT_READ, CONTENT_RESTRICTIONS_LIFT, CONTENT_RESTRICTIONS_MANAGE,
 };
 use crate::restrictions::{Lift, Restricted, Restriction, RestrictionFilter};
+use crate::restrictions_clean::text_erased;
 use crate::service::EntryService;
 use crate::tools::expected_version;
 
@@ -161,6 +162,7 @@ pub(crate) struct RestrictionResponse {
     /// `illegal`, `false_information`, `defamation`, `privacy`, `intellectual_property` or `other`.
     #[schema(example = "defamation")]
     reason: String,
+    /// The law or decision it is hidden under; empty once `text_erased`.
     basis: String,
     /// The authority that asked for it.
     authority: Option<String>,
@@ -188,11 +190,16 @@ pub(crate) struct RestrictionResponse {
     content_erased_by: Option<Uuid>,
     content_erased_by_kind: Option<String>,
     erase_reason: Option<String>,
+    /// Whether the free text of the record (`basis`, `reference`, `note`, `lift_reason`, `lift_basis`, and `authority` unless the
+    /// source is one) was erased at the end of its retention period: some months after `lifted_at`, 12 unless the server sets
+    /// another number. `erase_reason` goes that long after `content_erased_at`; the record itself is not deleted before.
+    text_erased: bool,
 }
 
 impl From<Restriction> for RestrictionResponse {
     fn from(row: Restriction) -> Self {
         RestrictionResponse {
+            text_erased: text_erased(&row),
             id: row.id,
             org_id: row.org_id,
             entry_id: row.entry_id,
@@ -318,8 +325,9 @@ pub(crate) struct RestrictionsQuery {
 /// but cannot be published again, deleted or transferred until the restriction is lifted; a waiting publish schedule is
 /// canceled. An entry can have several restrictions: it is hidden while one is in force. Translations are entries of
 /// their own: hide each one. The pictures of the entry stop being public at their own addresses, until the restriction is
-/// lifted; `visible_images` in the answer names those that something else keeps open. Works while the tenant is read-only.
-/// Sends `content.entry_restricted`.
+/// lifted; `visible_images` in the answer names those that something else keeps open. A category or tag whose page is at one of
+/// the addresses of the entry, now or formerly, answers `451` there too: give it another slug. Works while the tenant is
+/// read-only. Sends `content.entry_restricted`.
 #[endpoint(
     post,
     path = "/entries/{id}/restrictions",
@@ -489,7 +497,8 @@ async fn get_restriction(
 ///
 /// Requires `content.restrictions.lift` and `content.read`. Erases the kept copy (with its title and address) for good,
 /// before its retention period ends: for someone who has the right to have it destroyed (personal data, honor). Only after
-/// the restriction was lifted: until then it is evidence. The rest of the record stays, with who erased it and why. The
+/// the restriction was lifted: until then it is evidence. The rest of the record stays, with who erased it and why: its free
+/// text is a legal record, erased at the end of its own retention period (`text_erased`). The
 /// entry itself, its published version and its revisions are not touched: change or delete them with their own
 /// endpoints. Again does nothing. Sends `content.restriction_content_erased`.
 #[endpoint(

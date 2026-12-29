@@ -1,4 +1,5 @@
-//! Báo người có việc phải làm, qua module `notifications` của core ("nếu có"): bài chờ duyệt, lịch đăng / gỡ không chạy được.
+//! Báo người có việc phải làm, qua module `notifications` của core ("nếu có"): bài chờ duyệt, lịch đăng / gỡ không chạy được, bài mất
+//! chuyên mục vì dời nút (`moved_units.rs`).
 //!
 //! - **Gộp theo khoảng, không cần bảng:** việc đầu tiên trong một khoảng ([`REVIEWS`], [`FAILURES`]) xếp một job chạy lúc hết khoảng, cùng
 //!   transaction với việc đó; khoá duy nhất của job là khoảng nên việc sau trong khoảng không xếp thêm. Khoá còn giữ sau khi job xong
@@ -13,13 +14,13 @@
 use std::sync::Arc;
 
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::db::{Queries as _, TenantTx};
+use autoxide_kernel::db::{AcceptedBy, Queries, Tenant, TenantTx};
 use autoxide_kernel::error::{Error, ErrorKind};
 use autoxide_kernel::job::{
     EnqueueOptions, Job, JobContext, JobHandler, JobQueue, JobRegistration,
 };
 use autoxide_kernel::module::StartContext;
-use autoxide_kernel::tenancy::TenantContext;
+use autoxide_kernel::tenancy::{TenantContext, root_of};
 use autoxide_kernel::time::{Duration, Timestamp};
 use autoxide_notifications::api::{
     Category, Channel, HolderUnits, MAX_UNITS, Notification, NotificationKind,
@@ -37,9 +38,12 @@ use crate::scope;
 /// Bài chờ duyệt: tối đa một tin mỗi giờ.
 const REVIEWS: Duration = Duration::from_hours(1);
 /// Lịch hỏng: báo sớm hơn, vì bài đáng ra đang trên website. Đủ để gộp các bài hẹn cùng giờ.
-const FAILURES: Duration = Duration::from_mins(10);
+pub(crate) const FAILURES: Duration = Duration::from_mins(10);
 /// Chờ thêm sau khi hết khoảng: việc ghi giờ trước khi commit.
 const GRACE: Duration = Duration::from_mins(1);
+
+/// Khách vừa tách ra nhìn lại chừng này trước lúc tách ([`after_split`]): đủ một khoảng dài nhất đang chờ cộng thời gian chép dữ liệu.
+const BEFORE_SPLIT: Duration = Duration::from_hours(3);
 
 const CHANNELS: &[Channel] = &[Channel::InApp, Channel::Email];
 /// Trang quản trị mở từ thông báo. Giao diện phải có hai trang này; chúng đọc `GET /reviews` và `GET /schedules?status=failed`.
@@ -65,29 +69,44 @@ pub(crate) const SCHEDULES_FAILED: NotificationKind = NotificationKind::new(
     NotificationTemplate::new(
         "content.schedules_failed",
         "A scheduled post or page was not published or taken down",
-        "A schedule could not run at its time, so a post or page was not published, or is still on the website. Open the \
-         list of failed schedules to see which one and why, then publish, take down or schedule it again.",
+        "A schedule could not run at its time, or will not run because the account that made it was deleted. A post or page \
+         is not published, or stays on the website. Open the list of failed schedules to see which one and why, then \
+         publish, take down or schedule it again.",
         "A scheduled post or page was not published or taken down",
+    ),
+)
+.server_only();
+
+pub(crate) const LINKS_LOST: NotificationKind = NotificationKind::new(
+    Category::Transactional,
+    CHANNELS,
+    NotificationTemplate::new(
+        "content.links_lost",
+        "Posts no longer show some of their categories or authors",
+        "A unit was moved in the organization tree. Posts or pages there use categories, tags or authors of a unit that is \
+         no longer above theirs, so the website of their unit does not show them. Open the list, then choose other \
+         categories and authors. If the unit is moved back, they show again.",
+        "Posts no longer show some of their categories or authors",
     ),
 )
 .server_only();
 
 /// Khoảng gộp `[from, to)` chứa một thời điểm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-struct Span {
+pub(crate) struct Span {
     from: Timestamp,
     to: Timestamp,
 }
 
 impl Span {
-    fn around(at: Timestamp, length: Duration) -> Span {
+    pub(crate) fn around(at: Timestamp, length: Duration) -> Span {
         let seconds = at.as_unix_seconds();
         let every = length.as_secs().max(1);
         let from = Timestamp::from_unix_seconds(seconds - seconds.rem_euclid(every)).unwrap_or(at);
         Span { from, to: from + length }
     }
 
-    fn options(self, what: &str) -> EnqueueOptions {
+    pub(crate) fn options(self, what: &str) -> EnqueueOptions {
         let key = format!("{what}:{}", self.from.as_unix_seconds());
         EnqueueOptions::default().run_at(self.to + GRACE).unique_key(key)
     }
@@ -153,21 +172,51 @@ pub(crate) async fn schedule_failed(
     Ok(())
 }
 
+/// Khách `tenant` tách ra lúc `split_at`. Lượt báo đang chờ ở khách cũ ở lại đó và không thấy bài của nhánh nữa, nên khách mới xếp lại cho việc còn dở:
+/// bài gửi duyệt và lịch hỏng từ [`BEFORE_SPLIT`] trước lúc tách tới giờ (module có thể bật lại nhiều ngày sau), và bài mất chuyên mục vì dời nút trước lúc tách. Việc khách cũ đã báo ngay
+/// trước lúc tách thì được nhắc lại: thừa một tin còn hơn sót.
+pub(crate) async fn after_split(
+    transaction: &TenantTx,
+    tenant: &TenantContext,
+    split_at: Timestamp,
+) -> Result<(), Error> {
+    let now = Timestamp::now();
+    for (what, length, key) in
+        [(What::Reviews, REVIEWS, "reviews"), (What::Failures, FAILURES, "failures")]
+    {
+        let current = Span::around(now, length);
+        let span = Span { from: split_at.min(current.from) - BEFORE_SPLIT, to: current.to };
+        let units = match what {
+            What::Reviews => reviews(transaction, span).await?,
+            What::Failures => failures(transaction, span).await?,
+        };
+        if !units.is_empty() {
+            // Khoá của khoảng hiện tại: việc mới trong khoảng này không xếp thêm lượt nữa, lượt này nói luôn cho nó.
+            let options = current.options(key);
+            queue().enqueue(transaction, tenant, &TellPublishers { what, span }, options).await?;
+        }
+    }
+    let root = root_of(tenant.id()).as_uuid();
+    crate::moved_units::queue(transaction, tenant, root).await
+}
+
 fn queue() -> JobQueue {
     JobQueue::new("content")
 }
 
-/// Khai hai loại thông báo và hai job. Không có `notifications` thì job vẫn chạy và không làm gì.
+/// Khai các loại thông báo và job của chúng. Không có `notifications` thì job vẫn chạy và không làm gì.
 pub(crate) fn start(context: &mut StartContext<'_>) -> Result<(), Error> {
     let notifier = context.optional::<dyn Notifier>()?;
     if let Some(notifier) = &notifier {
         notifier.declare(REVIEWS_WAITING)?;
         notifier.declare(SCHEDULES_FAILED)?;
+        notifier.declare(LINKS_LOST)?;
     }
     // Chạy cả khi gói của khách chỉ đọc: bài vẫn đang chờ, lịch vẫn hỏng.
     let publishers = Arc::new(ToPublishers(notifier.clone()));
     let publishers = JobRegistration::new(TellPublishers::KIND, publishers);
     context.job(publishers.allowed_while_read_only())?;
+    crate::moved_units::start(context, notifier.clone())?;
     let scheduler = JobRegistration::new(TellScheduler::KIND, Arc::new(ToScheduler(notifier)));
     context.job(scheduler.allowed_while_read_only())
 }
@@ -181,8 +230,8 @@ impl JobHandler for ToPublishers {
         let TellPublishers { what, span } =
             serde_json::from_value(job.payload.clone()).map_err(Error::internal)?;
         let units = match what {
-            What::Reviews => reviews(tenant, span).await?,
-            What::Failures => failures(tenant, span).await?,
+            What::Reviews => reviews(&tenant.db().read_latest(), span).await?,
+            What::Failures => failures(&tenant.db().read_latest(), span).await?,
         };
         // Đã duyệt, rút hay xoá hết trong lúc chờ: không có gì để báo.
         if units.is_empty() {
@@ -192,26 +241,39 @@ impl JobHandler for ToPublishers {
             What::Reviews => (REVIEWS_WAITING, REVIEWS_PAGE),
             What::Failures => (SCHEDULES_FAILED, FAILURES_PAGE),
         };
-        let units =
-            modules_common::scope::standing(&tenant.db().read_latest(), tenant, units).await?;
-        let mut parts = Parts::new(&units, MAX_UNITS);
-        while let Some(part) = parts.next_part() {
-            let people =
-                part.items.iter().fold(HolderUnits::new(CONTENT_PUBLISH.name()), |all, unit| {
-                    all.unit(UnitShare::new(*unit))
-                });
-            let key = format!("{}:{}", job.id, part.name);
-            let people = Recipient::HoldersAcross(people);
-            let sent = send(notifier.as_ref(), tenant, key, kind, people, page).await?;
-            if sent == Sent::TooMany && !parts.halve(&part) {
-                tracing::warn!(
-                    kind = kind.key(),
-                    "too many people at one unit: a content notice was not sent"
-                );
-            }
-        }
-        Ok(())
+        tell(notifier.as_ref(), tenant, job.id, &units, kind, page).await
     }
+}
+
+/// Báo người giữ `content.publish` với tới một trong các nút `units`: mỗi người một tin dù bao nhiêu nút. `job`: job đang gửi, làm khoá chống
+/// gửi hai lần.
+pub(crate) async fn tell(
+    notifier: &dyn Notifier,
+    tenant: &TenantContext,
+    job: Uuid,
+    units: &[Uuid],
+    kind: NotificationKind,
+    page: &str,
+) -> Result<(), Error> {
+    let latest = tenant.db().read_latest();
+    let units = modules_common::scope::standing(&latest, tenant, units.iter().copied()).await?;
+    let mut parts = Parts::new(&units, MAX_UNITS);
+    while let Some(part) = parts.next_part() {
+        let people =
+            part.items.iter().fold(HolderUnits::new(CONTENT_PUBLISH.name()), |all, unit| {
+                all.unit(UnitShare::new(*unit))
+            });
+        let key = format!("{job}:{}", part.name);
+        let people = Recipient::HoldersAcross(people);
+        let sent = send(notifier, tenant, key, kind, people, page).await?;
+        if sent == Sent::TooMany && !parts.halve(&part) {
+            tracing::warn!(
+                kind = kind.key(),
+                "too many people at one unit: a content notice was not sent"
+            );
+        }
+    }
+    Ok(())
 }
 
 struct ToScheduler(Option<Arc<dyn Notifier>>);
@@ -264,8 +326,10 @@ async fn send(
 }
 
 /// Nút có mục gửi duyệt trong `span` mà vẫn đang chờ.
-async fn reviews(tenant: &TenantContext, span: Span) -> Result<Vec<Uuid>, Error> {
-    let read = tenant.db().read_latest();
+async fn reviews<D: Queries>(read: &D, span: Span) -> Result<Vec<Uuid>, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     let find = read.find::<EntryAi>().filter(EntryAi::REVIEW_PENDING.eq(true));
     let find = find.filter(EntryAi::REVIEW_REQUESTED_AT.gte(Some(span.from)));
     let find = find.filter(EntryAi::REVIEW_REQUESTED_AT.lt(Some(span.to)));
@@ -275,8 +339,10 @@ async fn reviews(tenant: &TenantContext, span: Span) -> Result<Vec<Uuid>, Error>
 }
 
 /// Nút có lịch hỏng trong `span`.
-async fn failures(tenant: &TenantContext, span: Span) -> Result<Vec<Uuid>, Error> {
-    let read = tenant.db().read_latest();
+async fn failures<D: Queries>(read: &D, span: Span) -> Result<Vec<Uuid>, Error>
+where
+    Tenant: AcceptedBy<D::Access>,
+{
     let find = read.find::<Schedule>().filter(Schedule::STATUS.eq(FAILED.to_owned()));
     let find = find.filter(Schedule::FINISHED_AT.gte(Some(span.from)));
     let find = find.filter(Schedule::FINISHED_AT.lt(Some(span.to)));

@@ -138,6 +138,11 @@ fn chan_link_scheme_nguy_hiem() {
         "",
         "/a\"onmouseover=\"alert(1)",
         "https://example.com/<script>",
+        "https://example.com/\u{202E}gpj.exe",
+        "/a\u{200B}b",
+        "https://bank.example@evil.example",
+        "http://user:pass@evil.example/x",
+        "https://@evil.example",
     ] {
         assert!(!safe_link(href), "{href:?}");
         assert_eq!(
@@ -155,6 +160,7 @@ fn chan_link_scheme_nguy_hiem() {
         "https://example.com",
         "HTTPS://example.com/a?b=c#d",
         "http://example.com:8080/x",
+        "https://example.com/@ten?a=b@c#d@e",
         "mailto:ban@example.com",
         "tel:+84000000000",
         "/",

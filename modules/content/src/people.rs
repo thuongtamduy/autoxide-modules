@@ -5,7 +5,9 @@
 //! - Người có tài khoản: hồ sơ tác giả liên kết bị xoá; mục, phiên bản, lịch, yêu cầu duyệt họ làm ở lại (thuộc website),
 //!   chỉ bỏ dấu người làm. Riêng sổ ẩn vì lý do pháp lý giữ ID người xử lý tới hết hạn luật đặt (`restrictions.rs`).
 //! - Người không có tài khoản: hồ sơ tác giả (khách mời viết bài) là "person record" của kernel, tra theo id hồ sơ
-//!   (`Subject::Contact`). Module không giữ email hay số điện thoại nào.
+//!   (`Subject::Contact`). Module không có cột email hay số điện thoại nào.
+//! - Người khiếu nại có thể được nêu tên trong chữ tự do của sổ ẩn: phần đó là hồ sơ pháp lý, không xoá theo yêu cầu mà tự xoá khi hết hạn
+//!   (`restrictions_clean.rs`); bản xuất nói rõ ([`kept_text`]).
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Cond, Queries as _};
@@ -17,29 +19,45 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::ai_label::EntryAi;
+use crate::api::RESTRICTION_MONTHS;
 use crate::authors::{self, Author};
+use crate::authors_erased;
 use crate::entity::{Entry, EntryListing};
 use crate::held_files::HeldFiles;
 use crate::restrictions::Restriction;
-use crate::revisions::Revision;
+use crate::restrictions_clean;
+use crate::revisions::{Revision, RevisionListing};
 use crate::schedules::Schedule;
 use crate::{ai_label, revisions, schedules, tree};
+
+/// Nói trước phần sẽ còn lại sau khi xoá, và vì sao (Luật 91/2025/QH15 Điều 14 khoản 2, 5).
+/// `text_months`: hạn chữ tự do đang đặt trên máy chủ. Mức của luật và mức của chương trình để riêng: đừng nói cả 24 tháng là luật đòi.
+fn kept_text(text_months: u32) -> String {
+    format!(
+        "The record of content hidden for a legal reason is not erased on request: the law wants it kept for at least 12 \
+         months, and it is a legal record. Its basis, reference, note and reasons may name the person who complained; this \
+         server erases them {text_months} months after the restriction is lifted, and the rest of the record after \
+         {RESTRICTION_MONTHS} months."
+    )
+}
 
 pub(crate) struct People {
     /// `None`: module đang tắt.
     outbox: Option<Outbox>,
     held: HeldFiles,
+    /// Số tháng giữ chữ tự do của sổ ẩn (`restrictions_clean.rs`).
+    text_months: u32,
 }
 
 impl People {
-    pub(crate) fn new(outbox: Option<Outbox>, held: HeldFiles) -> Self {
-        People { outbox, held }
+    pub(crate) fn new(outbox: Option<Outbox>, held: HeldFiles, text_months: u32) -> Self {
+        People { outbox, held, text_months }
     }
 
     /// Như khi module tắt và không có `files`.
     #[cfg(test)]
     pub(crate) fn offline() -> Self {
-        People::new(None, HeldFiles::default())
+        People::new(None, HeldFiles::default(), crate::api::RESTRICTION_TEXT_MONTHS)
     }
 
     /// Đóng ảnh của các hồ sơ `authors` (đọc bản mới nhất), trước transaction xoá chúng. Đóng đích danh: người trong ảnh đòi xoá dữ liệu của họ,
@@ -71,6 +89,14 @@ impl People {
                 ),
             }
         }
+    }
+
+    /// Lời báo cho người không có tài khoản. Module không tìm được một người trong chữ tự do của sổ ẩn, nên báo khi sổ còn chữ: nhân sự xử lý
+    /// yêu cầu tự tra sổ. Không báo khi sổ không có gì, để câu trả lời "không giữ gì" vẫn đúng.
+    async fn kept_by_law(&self, tenant: &TenantContext) -> Result<Option<String>, Error> {
+        let read = tenant.db().read_latest();
+        let find = read.find::<Restriction>().filter(restrictions_clean::with_text());
+        Ok(find.exists().await?.then(|| kept_text(self.text_months)))
     }
 
     /// Hồ sơ tác giả trong bản xuất. `photo_public_url`: địa chỉ ai cũng mở được của ảnh — nhân sự xử lý yêu cầu xoá thử lại nó sau
@@ -124,9 +150,9 @@ impl People {
             .filter(Entry::CREATED_BY.eq(Some(user_id)))
             .exec()
             .await?;
-        // Lịch người đó hẹn: lịch còn chờ bị huỷ (không chạy như người đã bị xoá), bỏ dấu người hẹn. TRƯỚC phiên bản: câu
-        // này chờ lịch của họ đang chạy dở, mà lịch đó ghi một phiên bản mang id họ.
-        schedules::forget_user(&transaction, user_id).await?;
+        // Lịch người đó hẹn: lịch còn chờ thành `failed` (không chạy như người đã bị xoá) và báo người đăng bài, bỏ dấu người hẹn.
+        // TRƯỚC phiên bản: câu này chờ lịch của họ đang chạy dở, mà lịch đó ghi một phiên bản mang id họ.
+        schedules::forget_user(&transaction, tenant, self.outbox.as_ref(), user_id).await?;
         // Phiên bản người đó lưu: nội dung ở lại, chỉ bỏ dấu người lưu (như mục).
         revisions::forget_user(&transaction, user_id).await?;
         // Hồ sơ tác giả liên kết với tài khoản là dữ liệu cá nhân của chính họ: xoá hẳn, cùng transaction. Sau mọi khoá trên
@@ -157,8 +183,8 @@ impl EventHandler for People {
 
 #[autoxide_kernel::async_trait]
 impl PersonalData for People {
-    /// Hồ sơ tác giả liên kết với tài khoản, mục người đó tạo, lịch họ hẹn, yêu cầu duyệt họ gửi, lệnh ẩn vì lý do pháp lý họ đặt / gỡ. Phiên bản chỉ mang id
-    /// người lưu của những mục đó nên không liệt kê (`docs/DECISIONS.md`).
+    /// Hồ sơ tác giả liên kết với tài khoản, mục người đó tạo, phiên bản họ lưu (kể cả ở mục người khác tạo), lịch họ hẹn, yêu cầu duyệt họ gửi, lệnh
+    /// ẩn vì lý do pháp lý họ đặt / gỡ.
     async fn export(&self, tenant: &TenantContext, user_id: Uuid) -> Result<Value, Error> {
         let read = tenant.db().read();
         let authors = read
@@ -175,6 +201,12 @@ impl PersonalData for People {
             .find::<EntryListing>()
             .filter(EntryListing::CREATED_BY.eq(Some(user_id)))
             .order_asc(EntryListing::ID)
+            .all()
+            .await?;
+        let revisions = read
+            .find::<RevisionListing>()
+            .filter(RevisionListing::CREATED_BY.eq(Some(user_id)))
+            .order_asc(RevisionListing::ID)
             .all()
             .await?;
         let schedules = read
@@ -200,6 +232,7 @@ impl PersonalData for People {
             .order_asc(Restriction::ID)
             .all()
             .await?;
+        let kept = kept_text(self.text_months);
         Ok(json!({
             "authors": profiles,
             "entries": entries.iter().map(|entry| json!({
@@ -209,6 +242,13 @@ impl PersonalData for People {
                 "title": entry.title,
                 "status": entry.status,
                 "created_at": entry.created_at,
+            })).collect::<Vec<_>>(),
+            // Việc người đó làm, không kèm nội dung: mục có thể của người khác.
+            "revisions": revisions.iter().map(|revision| json!({
+                "id": revision.id,
+                "entry_id": revision.entry_id,
+                "reason": revision.reason,
+                "created_at": revision.created_at,
             })).collect::<Vec<_>>(),
             "schedules": schedules.iter().map(|schedule| json!({
                 "id": schedule.id,
@@ -231,6 +271,9 @@ impl PersonalData for People {
                 "content_erased_at": row
                     .content_erased_at
                     .filter(|_| row.content_erased_by == Some(user_id)),
+                // Trong từng dòng, không ở cấp ngoài: `privacy` của core đếm mỗi chữ ở cấp ngoài là một mục còn giữ, nên người không còn gì ở
+                // đây cũng thành "còn dữ liệu". Vì vậy người khiếu nại CÓ tài khoản không thấy lời này: họ có nó ở danh mục lưu trữ của `privacy`.
+                "kept_after_erasure": kept,
             })).collect::<Vec<_>>(),
         }))
     }
@@ -251,13 +294,21 @@ impl PersonalData for People {
 #[autoxide_kernel::async_trait]
 impl SubjectData for People {
     async fn export(&self, tenant: &TenantContext, subject: &Subject) -> Result<Value, Error> {
-        let Subject::Contact(id) = subject else { return Ok(Value::Null) };
-        let read = tenant.db().read();
-        let author = read.find::<Author>().filter(Author::ID.eq(*id)).one().await?;
-        match author {
-            Some(author) => Ok(json!({"authors": [self.profile(tenant, &author).await?]})),
-            None => Ok(Value::Null),
+        let author = match subject {
+            Subject::Contact(id) => {
+                tenant.db().read().find::<Author>().filter(Author::ID.eq(*id)).one().await?
+            }
+            Subject::Email(_) | Subject::Phone(_) => None,
+            _ => return Ok(Value::Null),
+        };
+        let mut found = serde_json::Map::new();
+        if let Some(author) = author {
+            found.insert("authors".to_owned(), json!([self.profile(tenant, &author).await?]));
         }
+        if let Some(kept) = self.kept_by_law(tenant).await? {
+            found.insert("kept_after_erasure".to_owned(), json!(kept));
+        }
+        Ok(if found.is_empty() { Value::Null } else { Value::Object(found) })
     }
 
     /// Xoá hồ sơ tác giả của người đó và gỡ khỏi mọi mục; bài viết ở lại.
@@ -265,16 +316,18 @@ impl SubjectData for People {
         let Subject::Contact(id) = subject else { return Ok(()) };
         let read = tenant.db().read_latest();
         let found = read.find::<Author>().filter(Author::ID.eq(*id)).all().await?;
-        if found.is_empty() {
-            return Ok(());
-        }
         self.drop_photos(tenant, &found).await?;
         let transaction = tenant.db().begin_write().await?;
         // Khoá: lệnh xoá tay cùng hồ sơ chạy song song thì bên sau thấy không còn gì, không phát event lần hai.
         let author =
             transaction.find::<Author>().filter(Author::ID.eq(*id)).for_update().all().await?;
         authors::erase(&transaction, tenant, self.outbox.as_ref(), &author).await?;
+        // Kể cả khi không thấy hồ sơ: người quản lý có thể đã xoá tay nó trước khi người đó đòi, mà một nhánh đã tách còn giữ bản chép.
+        authors_erased::remember(&transaction, tenant.id(), [*id]).await?;
         transaction.commit().await?;
+        if author.is_empty() {
+            return Ok(());
+        }
         tracing::info!(author_id = %id, "content author erased on request");
         self.report_photos(tenant, &author).await;
         Ok(())

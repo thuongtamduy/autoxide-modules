@@ -249,7 +249,7 @@ pub(crate) struct CreateEntryRequest {
     /// default language.
     #[schema(example = "vi")]
     locale: Option<String>,
-    /// Title, 1 to 200 characters.
+    /// Title, 1 to 200 characters, no line breaks or invisible characters.
     #[schema(example = "Đường đến Đà Lạt")]
     title: String,
     /// Lower-case letters a-z and digits joined by `-`, at most 200 characters. Omitted: made from the title
@@ -257,7 +257,7 @@ pub(crate) struct CreateEntryRequest {
     slug: Option<String>,
     /// Parent page (pages only): a page in the same language, at most 5 levels deep in all. Omitted: at the top.
     parent_id: Option<Uuid>,
-    /// Short summary, at most 1000 characters.
+    /// Short summary, at most 1000 characters, no invisible characters.
     excerpt: Option<String>,
     /// The body: a ProseMirror / Tiptap JSON document, at most 512 KiB. Omitted or `null`: empty. Only these are accepted
     /// (anything else is refused, every problem reported at once with its place, e.g. `body.content[2].attrs.href`):
@@ -267,7 +267,7 @@ pub(crate) struct CreateEntryRequest {
     /// `caption`), `embed` (`url`: `https://www.youtube.com/embed/<id>`, `https://www.youtube-nocookie.com/embed/<id>`
     /// or `https://player.vimeo.com/video/<id>`), `text`; marks `bold`, `italic`,
     /// `underline`, `strike`, `code`, `link` (`href`: a path starting with `/`, a `#fragment`, or an `http:`, `https:`,
-    /// `mailto:` or `tel:` address; `target` `_blank`; `rel`). At most 32 levels deep and 20000 nodes.
+    /// `mailto:` or `tel:` address (no invisible characters, no `user@` before the host); `target` `_blank`; `rel`). At most 32 levels deep and 20000 nodes.
     #[schema(value_type = Option<Object>)]
     body: Option<Value>,
     /// Unit of the organization tree (website) of the new entry. Left out: the only unit where you may create entries
@@ -294,7 +294,7 @@ impl From<CreateEntryRequest> for NewEntry {
 #[serde(deny_unknown_fields)]
 #[validate(max_items = 20_000)]
 pub(crate) struct UpdateEntryRequest {
-    /// New title, 1 to 200 characters.
+    /// New title, 1 to 200 characters, no line breaks or invisible characters.
     title: Option<String>,
     /// New slug, same rules as on creation.
     slug: Option<String>,
@@ -320,6 +320,10 @@ pub(crate) struct EntryListQuery {
     q: Option<String>,
     /// Only the entries of this unit of the organization tree (still within your scope of `content.read`).
     org_id: Option<Uuid>,
+    /// `true`: only the entries of `org_id` (required) and the units below it that use a category, tag or author of a
+    /// unit that is not above theirs, because a unit was moved in the organization tree. The website of their unit does
+    /// not show those: choose others.
+    lost_links: Option<bool>,
 }
 
 /// List posts and pages.
@@ -349,6 +353,7 @@ async fn list_entries(
         parent_id: filter.parent_id,
         q: crate::search::query(filter.q.as_deref())?,
         org_id: filter.org_id,
+        lost_links: filter.lost_links.unwrap_or(false),
     };
     let page = service.list_filtered(&tenant, &principal, &filter, &request).await?;
     Ok(page.map(EntrySummary::from))

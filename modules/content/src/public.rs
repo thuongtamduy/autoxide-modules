@@ -447,6 +447,9 @@ fn locale_not_found(locale: &str) -> Error {
     .with_param("locale", locale)
 }
 
+/// Mã của [`restricted`].
+pub(crate) const RESTRICTED: &str = "content.public_restricted";
+
 /// 451 (RFC 7725) cho người đọc: không nói lý do, căn cứ hay cơ quan nào yêu cầu, không nhắc lại địa chỉ.
 pub(crate) fn restricted() -> Error {
     Error::new(

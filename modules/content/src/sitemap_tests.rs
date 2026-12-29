@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::addresses::AddressBook;
 use crate::public::PublicService;
 use crate::public_tests::{PUBLISHER, act, author, entry, published, put, send, term};
+use crate::publish::Published;
 use crate::redirects::RedirectService;
 use crate::service::EntryKind;
 use crate::site::{SiteConfig, SiteResolver};
@@ -484,7 +485,7 @@ async fn feed_thoat_xml_du_lieu_doc() {
         let app = app(test).await;
         set(&app, "ada", "content.site_url", "https://example.com").await;
         set(&app, "ada", "content.site_name", "A&B <Tin> \"nhanh\" 'gọn' ]]>").await;
-        let poison = "]]><script>alert('x')</script> &amp; \"q\" \u{1}\u{FFFE}";
+        let poison = "]]><script>alert('x')</script> &amp; \"q\"";
         let body = json!({"kind": "post", "locale": "vi", "title": format!("T {poison}"), "slug": "doc",
             "excerpt": format!("E {poison}"),
             "body": {"type": "doc", "content": [{"type": "paragraph", "content": [
@@ -497,6 +498,16 @@ async fn feed_thoat_xml_du_lieu_doc() {
         let tag = term(&app, "tag", &[("vi", "\"><img src=x onerror=1>", "the")]).await;
         put(&app, &format!("/api/v1/content/entries/{id}/terms"), json!({"term_ids": [tag]})).await;
         act(&app, &id, "publish").await;
+        // Chữ lưu từ trước khi có `text_check.rs` còn ký tự điều khiển: API nay từ chối nên ghi thẳng.
+        let old = app.default_tenant().db().begin_write().await.unwrap();
+        old.update::<Published>()
+            .set(Published::TITLE, format!("T {poison} \u{1}\u{FFFE}"))
+            .set(Published::EXCERPT, format!("E {poison} \u{1}\u{FFFE}"))
+            .filter(Published::ENTRY_ID.eq(id.parse::<Uuid>().unwrap()))
+            .exec()
+            .await
+            .unwrap();
+        old.commit().await.unwrap();
 
         let (status, _, xml) = fetch(&app, FEED).await;
         assert_eq!(status, StatusCode::OK, "{xml}");

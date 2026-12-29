@@ -34,7 +34,6 @@ use crate::canonical::Addresses;
 use crate::closing;
 use crate::entity::Entry;
 use crate::images::CheckedImages;
-use crate::neighbours;
 use crate::permissions::{CONTENT_PUBLISH, CONTENT_WRITE};
 use crate::public::PublishedListing;
 use crate::publish_own::{self, PublishRight};
@@ -44,6 +43,7 @@ use crate::revisions;
 use crate::schedules;
 use crate::scope;
 use crate::service::{EntryKind, EntryService, not_found, slug_taken};
+use crate::slug;
 use crate::tree;
 
 /// Trạng thái của mục.
@@ -251,6 +251,7 @@ impl EntryService {
         // Không có địa chỉ website (việc dựng tay trong test): không tiền tố nào để so.
         let none = Mounts::default();
         let mounts = images.addresses().map_or(&none, Addresses::mounts);
+        let taken = images.addresses().map_or(&[][..], Addresses::taken);
         let now = Timestamp::now();
         let mut after = before.clone();
         after.updated_at = now;
@@ -263,10 +264,10 @@ impl EntryService {
                 // Địa chỉ đã đăng: dưới địa chỉ đã đăng của trang cha (cha chưa đăng: 409).
                 let path = tree::published_path(transaction, &before).await?;
                 let moves = old.as_ref().is_none_or(|old| old.path != path);
-                // Bản nháp có thể có từ trước khi module khác lấy tiền tố đó: không để nó hiện ra ở đấy.
+                // Bản nháp có thể có từ trước khi một website, hay module khác, lấy tiền tố đó: không để nó hiện ra ở đấy, vì trang thắng bài
+                // viết ở cùng địa chỉ. Trang đang đăng sẵn ở đó thì sửa rồi đăng lại vẫn được.
                 if is_page && moves {
-                    let taken = images.addresses().map_or(&[][..], Addresses::taken);
-                    neighbours::check_path(taken, &path)?;
+                    slug::check_path(&mounts.prefixes(), taken, &path)?;
                 }
                 if right == PublishRight::Own && is_page && moves {
                     publish_own::ensure_hides_no_post(transaction, mounts, &before, &path).await?;
@@ -335,6 +336,9 @@ impl EntryService {
                     // Địa chỉ của trang con là của người viết trang con: chỉ `_own` thì không đổi được.
                     if right == PublishRight::Own && !rebuilt.published.is_empty() {
                         return Err(publish_own::subpages_would_move(id));
+                    }
+                    for moved in &rebuilt.published {
+                        slug::check_path(&mounts.prefixes(), taken, &moved.path)?;
                     }
                     path_changes.extend(rebuilt.published);
                 }

@@ -72,7 +72,7 @@ impl Owner {
     }
 
     /// Chủ của chuyển hướng tự động `row`.
-    fn of(row: &Redirect) -> Option<Owner> {
+    pub(crate) fn of(row: &Redirect) -> Option<Owner> {
         row.entry_id.map(Owner::Entry).or_else(|| row.term_id.map(Owner::Term))
     }
 }
@@ -139,7 +139,8 @@ pub(crate) async fn follow(
         })
         .collect();
     restrictions_hold::ensure_free(transaction, writer.principal, mounts, locale, &wanted).await?;
-    restrictions_hold::ensure_kept(transaction, mounts, kind, locale, &moves).await?;
+    restrictions_hold::ensure_moves(transaction, writer.tenant, mounts, kind, locale, &moves)
+        .await?;
     // Bước 1, cho mọi địa chỉ mới trước: địa chỉ mới của mục này không bao giờ là địa chỉ cũ của mục khác trong cùng
     // việc (phần cuối địa chỉ là slug đã đăng, duy nhất), nhưng làm hai bước thì không phụ thuộc điều đó.
     free_new_addresses(&place, writer, &moves).await?;

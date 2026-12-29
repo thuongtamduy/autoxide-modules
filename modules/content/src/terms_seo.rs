@@ -252,6 +252,18 @@ impl TermSeoService {
     }
 }
 
+impl TermSeoService {
+    /// Gỡ liên kết file của term `id` mà SEO của nó không dùng.
+    pub(crate) async fn settle_images(
+        &self,
+        tenant: &TenantContext,
+        principal: &Principal,
+        id: Uuid,
+    ) -> Result<(), Error> {
+        self.images.reconcile(tenant, principal, id, images_of(tenant, id)).await
+    }
+}
+
 /// Một lần thay SEO: của term nào, ngôn ngữ nào, thành gì, và SEO lúc đọc trước.
 struct Edit<'a> {
     id: Uuid,
@@ -285,7 +297,7 @@ impl EventHandler for TermSeoService {
             return Ok(());
         };
         let actor = modules_common::caller::doer(&event.actor, event.tenant.id());
-        self.images.reconcile(&event.tenant, &actor, id, images_of(&event.tenant, id)).await
+        self.settle_images(&event.tenant, &actor, id).await
     }
 }
 

@@ -286,16 +286,33 @@ pub(crate) fn part(prefix: &str, path: &str) -> Option<String> {
 /// Mọi tiền tố đang dùng ở các website của khách. Kiểm lúc GHI (chuyển hướng, địa chỉ của mục đang bị ẩn, slug của trang) xét
 /// hết các website một lần: địa chỉ là chung cả khách, và người ghi thường không biết website nào sẽ hỏi.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Mounts(Vec<Prefixes>);
+pub(crate) struct Mounts {
+    /// Mỗi bộ tiền tố một lần.
+    all: Vec<Prefixes>,
+    websites: Vec<Mounted>,
+}
+
+/// Quy ước địa chỉ của một website, hay của cả khách khi không nêu website nào (`key`, `org` đều `None`).
+#[derive(Debug, Clone)]
+pub(crate) struct Mounted {
+    pub key: Option<String>,
+    pub org: Option<Uuid>,
+    pub address: Address,
+}
 
 impl Mounts {
+    /// Cả khách trước, rồi từng website khai trong `content.sites`.
+    pub(crate) fn websites(&self) -> &[Mounted] {
+        &self.websites
+    }
+
     /// Các tiền tố của phạm vi `scope`, mỗi cái một lần. Địa chỉ của website không có tiền tố.
     fn of<'a>(&'a self, scope: &str) -> Vec<&'a str> {
         if !PREFIXED.contains(&scope) {
             return vec![""];
         }
         let mut found: Vec<&str> = Vec::new();
-        for prefixes in &self.0 {
+        for prefixes in &self.all {
             let prefix = prefixes.of(scope);
             if !found.contains(&prefix) {
                 found.push(prefix);
@@ -339,7 +356,7 @@ impl Mounts {
 
     /// Có website nào đặt bài viết ngay ở gốc không.
     pub(crate) fn posts_at_root(&self) -> bool {
-        self.0.iter().any(|prefixes| prefixes.post.is_empty())
+        self.all.iter().any(|prefixes| prefixes.post.is_empty())
     }
 }
 
@@ -399,15 +416,26 @@ impl Address {
         format!("{}{path}", self.locales.prefix(locale))
     }
 
-    /// Như [`href`](Self::href) cho đích của một chuyển hướng: URL `http(s)` giữ nguyên, và đường dẫn mà người quản trị đã
-    /// ghi kèm tiền tố ngôn ngữ thì không thêm lần nữa (slug ở cấp đầu không bao giờ là mã ngôn ngữ).
-    pub(crate) fn redirect_href(&self, locale: &str, target: &str) -> String {
-        let prefix = self.locales.prefix(locale);
-        let written = !prefix.is_empty()
-            && target
-                .strip_prefix(prefix.as_str())
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']));
-        if !target.starts_with('/') || written { target.to_owned() } else { prefix + target }
+    /// Địa chỉ của đích `target` (đầy đủ trong site) của một chuyển hướng ở ngôn ngữ `locale`: URL `http(s)` giữ nguyên, và tiền tố
+    /// ngôn ngữ người quản trị đã gõ sẵn thì không thêm lần nữa.
+    pub(crate) fn target(&self, locale: &str, target: &str) -> Place {
+        if !target.starts_with('/') {
+            return Place { path: target.to_owned(), href: target.to_owned() };
+        }
+        let path = without_language(locale, target);
+        Place { href: self.href(locale, &path), path }
+    }
+}
+
+/// `target` (địa chỉ đầy đủ trong site, có thể kèm `?…`, `#…`) bỏ tiền tố của chính ngôn ngữ `locale`: `/en/a` ở bản tiếng Anh là
+/// `/a`. Đúng ở mọi website của khách, dù ngôn ngữ nào là mặc định: slug ở cấp đầu không bao giờ là mã ngôn ngữ. Tiền tố của ngôn
+/// ngữ KHÁC giữ nguyên.
+pub(crate) fn without_language(locale: &str, target: &str) -> String {
+    let rest = target.strip_prefix('/').and_then(|rest| rest.strip_prefix(locale));
+    match rest.filter(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#'])) {
+        // Một `/` thôi: `/en//a` mà cắt thành `//a` thì trình duyệt đi sang site `a`.
+        Some(rest) => format!("/{}", rest.trim_start_matches('/')),
+        None => target.to_owned(),
     }
 }
 
@@ -523,7 +551,13 @@ pub(crate) fn mounts_of(base: &Address, declared: &[Declared]) -> Mounts {
             all.push(site.address.prefixes.clone());
         }
     }
-    Mounts(all)
+    let whole = Mounted { key: None, org: None, address: base.clone() };
+    let declared = declared.iter().map(|site| Mounted {
+        key: Some(site.key.clone()),
+        org: Some(site.entry.org_id),
+        address: site.address.clone(),
+    });
+    Mounts { all, websites: std::iter::once(whole).chain(declared).collect() }
 }
 
 /// Quy ước của một website đặt riêng `own` và `languages`, trên quy ước `base` của khách. Tiền tố xét với mọi ngôn ngữ của
@@ -631,7 +665,7 @@ mod tests {
     #[test]
     fn nhieu_website_nhieu_tien_to() {
         let other = Prefixes { post: String::new(), ..Prefixes::default() };
-        let mounts = Mounts(vec![Prefixes::default(), other]);
+        let mounts = Mounts { all: vec![Prefixes::default(), other], websites: Vec::new() };
         assert_eq!(mounts.full(POSTS, "/a"), ["/bai-viet/a", "/a"]);
         assert_eq!(mounts.full(TAGS, "/a"), ["/the/a"]);
         assert_eq!(mounts.full(SITE, "/a"), ["/a"]);
@@ -663,10 +697,31 @@ mod tests {
         let address = Address::default();
         assert_eq!(address.href("vi", "/a"), "/a");
         assert_eq!(address.href("en", "/a"), "/en/a");
-        assert_eq!(address.redirect_href("en", "/a"), "/en/a");
-        assert_eq!(address.redirect_href("en", "/en/a"), "/en/a");
-        assert_eq!(address.redirect_href("en", "/end"), "/en/end");
-        assert_eq!(address.redirect_href("vi", "/en/a"), "/en/a");
-        assert_eq!(address.redirect_href("en", "https://example.com/a"), "https://example.com/a");
+        let href = |locale: &str, target: &str| address.target(locale, target).href;
+        assert_eq!(href("en", "/a"), "/en/a");
+        assert_eq!(href("en", "/en/a"), "/en/a");
+        assert_eq!(href("en", "/end"), "/en/end");
+        assert_eq!(href("vi", "/en/a"), "/en/a");
+        assert_eq!(href("vi", "/vi/a"), "/a");
+        assert_eq!(address.target("en", "/en/a?x=1").path, "/a?x=1");
+        assert_eq!(href("en", "https://example.com/en/a"), "https://example.com/en/a");
+    }
+
+    #[test]
+    fn bo_tien_to_ngon_ngu_cua_dich() {
+        for (target, bare) in [
+            ("/en", "/"),
+            ("/en/", "/"),
+            ("/en?x=1", "/?x=1"),
+            ("/en#dau", "/#dau"),
+            ("/en/a/b", "/a/b"),
+            // Không thành `//evil.example`: trình duyệt hiểu đó là site khác.
+            ("/en//evil.example", "/evil.example"),
+            ("/a", "/a"),
+            ("/end/a", "/end/a"),
+            ("/a/en", "/a/en"),
+        ] {
+            assert_eq!(without_language("en", target), bare, "{target}");
+        }
     }
 }

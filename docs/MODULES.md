@@ -14,7 +14,7 @@ PostgreSQL ở `ci.yml`, khai `src/moderation.rs` và thêm vào `server/tests/m
 | --- | --- |
 | MCP | Có: mọi việc quản trị của REST |
 | AI | Có: khai ở `moderation.rs` |
-| Thông báo | Có (`notice.rs`): bài chờ duyệt, lịch đăng / gỡ hỏng; gộp. Trang quản trị phải có hai trang nêu ở `DECISIONS.md` |
+| Thông báo | Có (`notice.rs`): bài chờ duyệt, lịch đăng / gỡ hỏng, bài mất chuyên mục hay tác giả vì nút dời chỗ; gộp. Trang quản trị phải có ba trang nêu ở `DECISIONS.md` |
 | Nhập / xuất file | Có, CSV: bài, trang, chuyên mục, thẻ; chạy thử, lỗi theo dòng. Xuất: khung của core, có bộ lọc (exporter `content.entries`, `content.terms`). Chuyển hướng, vị trí, banner, tác giả: chưa làm, vì vài chục dòng và có ảnh hay tài khoản đi kèm; đọc / ghi qua API và MCP |
 | Tìm kiếm chung | Có (`find.rs`): bài, trang, chuyên mục, thẻ, cùng tập với danh sách của module. Tác giả, chuyển hướng, vị trí, banner: không cần, vài chục dòng và mở từ màn hình của chúng |
 | Số liệu tổng quan | Có (`figures.rs`): bài chờ duyệt; lịch đăng / gỡ hỏng trong 7 ngày. Số bài đang đăng: không cần, vì không phải việc phải làm và phải đếm cả bảng |

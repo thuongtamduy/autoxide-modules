@@ -16,7 +16,7 @@ use autoxide_kernel::version;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::addresses::AddressBook;
+use crate::addresses::{AddressBook, Mounts};
 use crate::api::{Content, PublishedEntry, TermInfo};
 use crate::authors;
 use crate::canonical::Websites;
@@ -27,6 +27,7 @@ use crate::events;
 pub(crate) use crate::events::snapshot;
 use crate::held_files::HeldFiles;
 use crate::images::FilesApi;
+use crate::moved_units;
 use crate::permissions::CONTENT_READ;
 use crate::publish;
 use crate::revisions::{self, Save};
@@ -86,6 +87,8 @@ pub(crate) struct EntryFilter {
     pub q: Option<String>,
     /// Chỉ mục của đúng nút này (trong phạm vi đọc của người gọi).
     pub org_id: Option<Uuid>,
+    /// Chỉ mục mà website của nó không hiện một chuyên mục, thẻ hay tác giả đang gắn (`moved_units.rs`); ở `org_id` và các nút dưới.
+    pub lost_links: bool,
 }
 
 /// Thay đổi một mục: trường `None` giữ nguyên.
@@ -156,6 +159,11 @@ impl EntryService {
             prefixes: mounts.prefixes(),
             taken: self.websites.neighbours().taken(tenant).await?,
         })
+    }
+
+    /// Nơi nội dung của khách được gắn, ở mọi website. Đọc cài đặt: gọi ngoài transaction.
+    pub(crate) async fn mounts(&self, tenant: &TenantContext) -> Result<Mounts, Error> {
+        self.book.mounts(tenant).await
     }
 
     /// Dùng `sites` (cài đặt `content.sites` của khách) cho `Content::site`.
@@ -316,13 +324,18 @@ impl EntryService {
         page: &PageRequest,
     ) -> Result<Page<EntryListing>, Error> {
         // Phạm vi `content.read` của người gọi (nút + nhánh): index `(tenant_id, org_id, id)`.
-        let scope = principal.scope(&CONTENT_READ, EntryListing::ORG_ID, NO_OWNER)?;
+        let scope = || principal.scope(&CONTENT_READ, EntryListing::ORG_ID, NO_OWNER);
         // `read()` trả một handle tạm; giữ nó trong biến để `find` (mượn handle) sống đủ lâu — luật mượn của Rust.
         let read = tenant.db().read();
         // `EntryListing`: không đọc cột `body`.
-        let mut find = read.find::<EntryListing>().filter(scope);
-        if let Some(org) = filter.org_id {
-            find = find.filter(EntryListing::ORG_ID.eq(org));
+        let mut find = read.find::<EntryListing>().filter(scope()?);
+        match filter.org_id {
+            _ if filter.lost_links => {
+                find =
+                    find.filter(moved_units::filter(&read, tenant, filter.org_id, &scope).await?);
+            }
+            Some(org) => find = find.filter(EntryListing::ORG_ID.eq(org)),
+            None => {}
         }
         if let Some(kind) = filter.kind {
             // Index `(tenant_id, kind, id)` phục vụ; không lọc thì `(tenant_id, id)`.

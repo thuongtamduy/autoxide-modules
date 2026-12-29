@@ -147,6 +147,12 @@ pub fn restrictions_kept_since(now: Timestamp) -> Result<Timestamp, Error> {
     takedown_law::kept_since(now)
 }
 
+/// The free text of the records of restrictions lifted before this moment is past its retention period of `months`
+/// (from `RESTRICTION_TEXT_MONTHS` to `RESTRICTION_MONTHS`).
+pub fn restriction_text_kept_since(now: Timestamp, months: u32) -> Result<Timestamp, Error> {
+    takedown_law::months_before(now, months)
+}
+
 // `char::is_control` chỉ gồm nhóm Cc nên phải liệt kê thêm nhóm Cf hay gặp.
 /// Whether `c` shows nothing or changes the direction of the text around it: used to pass one text off as another.
 pub fn is_invisible(c: char) -> bool {
@@ -154,18 +160,21 @@ pub fn is_invisible(c: char) -> bool {
         c,
         '\u{00AD}'
             | '\u{061C}'
-            | '\u{180E}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{206F}'
             | '\u{034F}'
             | '\u{115F}'
             | '\u{1160}'
+            | '\u{2800}'
             | '\u{3164}'
             | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
             | '\u{FFA0}'
-            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
             | '\u{1D173}'..='\u{1D17A}'
             | '\u{E0000}'..='\u{E0FFF}'
     )

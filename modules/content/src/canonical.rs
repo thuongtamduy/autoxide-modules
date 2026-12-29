@@ -75,7 +75,7 @@ impl Websites {
         let base = self.book.tenant(tenant).await?;
         let declared = self.book.declared(tenant, &base).await?;
         let mounts = addresses::mounts_of(&base, &declared);
-        let used = prefix_history::in_use(&self.book, tenant).await?;
+        let used = prefix_history::used(&mounts, tenant);
         // Chưa đặt địa chỉ website: chỉ nhận ra canonical dạng đường dẫn `/…`.
         let main = self.site.url(tenant).await?.unwrap_or_default();
         let mut websites = Vec::with_capacity(declared.len() + 1);

@@ -104,10 +104,12 @@ impl TermService {
         let org = scope::unit_for_new(tenant, principal, &CONTENT_MANAGE, input.org_id).await?;
         let term = NewRow { kind: input.kind, parent: input.parent_id, org };
         // Mỗi ngôn ngữ một slug: hai lệnh ghi chúng ngược thứ tự thì chờ nhau, database huỷ một bên và bên đó chạy lại.
+        let mounts = self.book.mounts(tenant).await?;
         let attempt = async || {
             let transaction = tenant.db().begin_write().await?;
             let texts = texts.clone();
-            let created = self.create_in(&transaction, tenant, principal, term, texts).await?;
+            let created =
+                self.create_in(&transaction, tenant, principal, term, texts, &mounts).await?;
             transaction.commit().await?;
             Ok(created)
         };

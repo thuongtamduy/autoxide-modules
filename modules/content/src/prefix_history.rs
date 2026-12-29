@@ -22,14 +22,14 @@ use autoxide_kernel::tenancy::{OrgId, OrgTree, SettingChanged, TenantContext};
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
-use crate::addresses::{self, AddressBook, PREFIXED};
+use crate::addresses::{self, AddressBook, Mounts, PREFIXED};
 use crate::sites::TENANT_SITES;
 
 /// Event của core: một cài đặt của khách vừa được đặt hay bỏ.
 pub(crate) const SETTING_CHANGED: &str = SettingChanged::NAME;
 
 /// Số tiền tố cũ đọc tối đa mỗi lần tra (mới trước): người quản trị đổi tiền tố vài lần trong đời một website.
-const READ_MAX: u64 = 200;
+pub(crate) const READ_MAX: u64 = 200;
 
 /// Một tiền tố website của nút `org_id` đã (hay đang) dùng cho một loại địa chỉ.
 #[derive(Record, Clone, Debug, PartialEq, Eq)]
@@ -51,24 +51,29 @@ pub(crate) type Used = (Uuid, &'static str, String);
 
 /// Các tiền tố đang dùng của khách và của từng website. Đọc cài đặt: gọi ngoài transaction.
 pub(crate) async fn in_use(book: &AddressBook, tenant: &TenantContext) -> Result<Vec<Used>, Error> {
-    let base = book.tenant(tenant).await?;
-    let mut used: Vec<Used> = PREFIXED
-        .into_iter()
-        .map(|scope| (addresses::tenant_unit(tenant), scope, base.prefixes.of(scope).to_owned()))
-        .collect();
-    for site in book.declared(tenant, &base).await? {
+    Ok(used(&book.mounts(tenant).await?, tenant))
+}
+
+/// Như [`in_use`], từ quy ước đã đọc.
+pub(crate) fn used(mounts: &Mounts, tenant: &TenantContext) -> Vec<Used> {
+    let Some((base, sites)) = mounts.websites().split_first() else { return Vec::new() };
+    let base = &base.address.prefixes;
+    let root = addresses::tenant_unit(tenant);
+    let mut used: Vec<Used> =
+        PREFIXED.into_iter().map(|scope| (root, scope, base.of(scope).to_owned())).collect();
+    for site in sites {
         for scope in PREFIXED {
             // Theo tiền tố của khách thì dòng ở nút gốc đã đủ: website thấy nút gốc.
             let prefix = site.address.prefixes.of(scope);
-            let row = (site.entry.org_id, scope, prefix.to_owned());
-            if prefix != base.prefixes.of(scope) && !used.contains(&row) {
+            let row = (site.org.unwrap_or(root), scope, prefix.to_owned());
+            if prefix != base.of(scope) && !used.contains(&row) {
                 used.push(row);
             }
         }
     }
     // Thứ tự ghi cố định: hai lần ghi cùng lúc không chờ chéo nhau trên unique index.
     used.sort_unstable();
-    Ok(used)
+    used
 }
 
 /// Ghi các tiền tố `used` chưa có. Gọi SAU mọi khoá khác của transaction.

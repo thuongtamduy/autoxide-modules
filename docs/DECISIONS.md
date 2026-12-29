@@ -103,7 +103,7 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   (`migration_tests.rs`): schema phải đúng y bước trước, dòng và giá trị còn nguyên trừ thứ migration cố ý đổi. Bảng mới mà chưa có dữ liệu
   mẫu ở `fill` thì test đỏ. Lùi m0003 đưa mọi mục về nháp: bản trước không có bản đã đăng, để `published` thì nâng lại quản trị thấy
   "đang đăng" mà website 404 (chỉ sửa `down`, `up` và schema không đổi).
-- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ BA chỗ. Chỗ thứ hai: `unstable::tenancy::RelocationCheck` ở `catalog/src/relocation/{copying,merging,splitting}.rs`, vì không có phần ổn định nào cho module thấy dòng bị bỏ lúc gộp khách, hay hỏi cây của khách cũ trong transaction chép lúc tách, mà thiếu nó thì một nhánh có thể mất điều kiện bán hay lệnh ẩn theo luật (28/12/2026).
+- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ BA chỗ. Chỗ thứ hai: `unstable::tenancy::RelocationCheck` ở `catalog/src/relocation/{copying,merging,splitting}.rs` và `content/src/relocation_check.rs`, vì không có phần ổn định nào cho module thấy dòng bị bỏ hay bỏ lại một dòng lúc gộp khách, hay hỏi cây của khách cũ trong transaction chép lúc tách, mà thiếu nó thì một nhánh có thể mất điều kiện bán hay lệnh ẩn theo luật, hồ sơ tác giả đã xoá theo yêu cầu trở lại, và chuyên mục của khách nhận bị khách kia đổi (28/12/2026).
   Chỗ thứ ba: `unstable::tenancy::{TablePolicy, OnMerge}` ở `moderation/src/lib.rs`, để khai "chép khi tách, giữ bản của khách nhận khi gộp" cho từ khoá và nhóm từ đã tắt; phần ổn định chỉ có `copy_on_split`, gộp thì cộng hai bên (`CORE-REQUESTS.md`; do AI chọn 28/12/2026).
   Chỗ thứ nhất: `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
   của core chưa có bản ổn định và module nào cũng phải khai (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả mười module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
@@ -203,8 +203,8 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
 ## Vận hành
 
 - **Đêm đầu sau khi lên core 0.9.0, dữ liệu của người đã mất tài khoản bị dọn ở MỌI module** (27/12/2026). Job `privacy.forget_gone` (02:00 giờ Việt Nam) hỏi từng module đang giữ dấu của ai (`PersonalData::people`), rồi cho mọi module xoá phần của người không còn tài khoản ở khách nào. Trước đó job chỉ nhìn sổ của
-  `privacy`. Dọn rồi không lấy lại được: hồ sơ khách gắn với tài khoản đó, cả điểm và hạng; email, số điện thoại, ghi chú trên đơn đã đóng của họ; giỏ hàng; bài gửi form lúc đăng nhập; đăng ký bản tin; bình luận; hồ sơ tác giả kèm ảnh; và tên họ ở chỗ người lập đơn, lập phiếu kho, viết ghi chú, sửa điểm, đặt hạng, soạn quy tắc điểm. Lịch đăng bài đang chờ mà họ
-  đặt thì bị huỷ, đợt bản tin họ hẹn thì không gửi: đúng như lúc xoá một tài khoản ở chính khách này.
+  `privacy`. Dọn rồi không lấy lại được: hồ sơ khách gắn với tài khoản đó, cả điểm và hạng; email, số điện thoại, ghi chú trên đơn đã đóng của họ; giỏ hàng; bài gửi form lúc đăng nhập; đăng ký bản tin; bình luận; hồ sơ tác giả kèm ảnh; và tên họ ở chỗ người lập đơn, lập phiếu kho, viết ghi chú, sửa điểm, đặt hạng, soạn quy tắc điểm. Lịch đăng, gỡ bài đang chờ mà họ
+  đặt thì hỏng và người đăng bài được báo, đợt bản tin họ hẹn thì không gửi: đúng như lúc xoá một tài khoản ở chính khách này.
   - **Trước đêm đó, người vận hành phải chắc bảng tài khoản đủ.** Database chính từng khôi phục từ bản sao lưu cũ, hay từng chuyển tài khoản giữa hai hệ thống, thì phải có lại đủ tài khoản TRƯỚC khi job chạy; chưa chắc thì tắt module `privacy` tới khi xong.
   - Khôi phục database về sau cũng vậy: có lại tài khoản trước, rồi mới bật worker.
   - **Khách đã TÁCH ra dựa vào tài khoản ở khách cũ.** Tách nhánh chỉ mang theo tài khoản có vai trò trong nhánh; tài khoản của người mua ở lại khách cũ, còn hồ sơ và đơn của họ sang khách mới và vẫn mang ID đó. Từ bản này, người mua xoá tài khoản ở khách cũ thì trong một ngày khách mới cũng bỏ hồ sơ và liên hệ trên đơn đã
@@ -226,7 +226,8 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 | Dữ liệu | Khi tách |
 | --- | --- |
 | Mọi thứ của website trong nhánh: bài, trang, bản nháp, phiên bản, lịch hẹn, chuyển hướng, vị trí và banner, sổ lệnh ẩn, menu, form và bài gửi, bản tin, bình luận | Đi. Lịch hẹn chạy đúng một lần, ở khách mới, bằng quyền người hẹn đang có ở đó |
-| Chuyên mục, thẻ, tác giả ở nút TRÊN nhánh | Thứ bài của nhánh đang gắn (và các chuyên mục trên nó) được chép sang, từ đó mỗi bên sửa bản của mình. Còn lại ở lại |
+| Chuyên mục, thẻ, tác giả ở nút TRÊN nhánh | Thứ bài của nhánh đang gắn (và các chuyên mục trên nó, địa chỉ cũ của chúng) được chép sang, từ đó mỗi bên sửa bản của mình. Còn lại ở lại |
+| Sổ hồ sơ tác giả đã xoá theo yêu cầu (chỉ ID) | Chép sang hết: hồ sơ đó không trở lại ở bên nào |
 | Lệnh chặn người bình luận, địa chỉ không gửi bản tin ở nút trên | Chép sang hết: tách không gỡ lệnh chặn nào. Bản chép của địa chỉ không gửi chỉ giữ HMAC (nhận ra địa chỉ khi gặp lại, không đọc ra được) |
 | Ảnh | Theo bài, tác giả, banner, chuyên mục, menu giữ nó. Hai bên cùng dùng thì mỗi bên một bản. Địa chỉ đã phát ra vẫn mở được; ảnh đang bị đóng vẫn đóng |
 | Hàng hoá của nhánh (`catalog`): sản phẩm, biến thể, giá niêm yết, giá đặt riêng, sổ giá, combo, gợi ý, bộ sưu tập, giấy tờ, địa chỉ cũ | Đi. Bảng giá theo giờ và khoá tìm tính lại ở khách mới |
@@ -300,11 +301,18 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 0. **Không gộp hai nhánh từng tách từ CÙNG một khách vào một khách THỨ BA.** Mỗi nhánh mang một bản chép của danh mục, thương hiệu, thuộc tính, chuyên mục… ở nút trên cũ, cùng ID; core giữ bản tới trước, bản đó nằm ở nút của nhánh kia, nên website của nhánh tới sau không còn danh mục, thương hiệu, bộ lọc.
    Gộp từng nhánh về khách cũ của nó, rồi gộp cả khách đó vào khách thứ ba. Bản chạy thử báo `catalog.merge_shared_rows_elsewhere` kèm số dòng khi gặp: dừng lại. Lỡ gộp rồi thì lập lại các danh mục, thương hiệu, thuộc tính ở nút của nhánh tới sau và gắn lại hàng.
    Riêng quy tắc bán và nhóm hàng theo luật thì `catalog` tự giữ đủ cho từng nhánh, nên hàng có giới hạn tuổi hay bị cấm không bán sai. Từ khách thứ ba tách tiếp nhánh đó ra rồi gộp về khách GỐC thì bản tự giữ nằm cạnh bản của nút trên, cùng nội dung: không hại lúc này, nhưng sau này gỡ quy tắc ở nút trên thì phải gỡ cả ở nhánh (`GET /catalog/rules`).
+   Chuyên mục, thẻ, tác giả của `content` cũng không mất: chúng tự lên nút chung gần nhất của hai nhánh ("GỘP: sau" mục 4).
 1. Gộp nhiều nhánh từng tách ra khỏi nhau: gộp nhánh trên trước nhánh dưới, không thì dòng chặn của nhánh trên bị thay bằng bản chép (mất email, ghi chú).
    Chạy thử. Slug, địa chỉ chuyển hướng, khoá form, khoá danh sách bản tin, hồ sơ tác giả của cùng một tài khoản mà hai bên cùng có thì báo `unique` và lượt
    không chạy, không ghi đè gì: đổi ở một bên. Báo ở `engage_newsletter_blocked` thì xoá dòng đó ở khách SẮP GỘP (tìm theo email ở
    `POST /engage/newsletter/blocked/search`): dòng của khách nhận chặn cả khách nên không lời từ chối nào mất. Báo ở `content_term_text` hay
    `content_term_seo` (chuyên mục có từ trước bản này, dùng chung, một bên đã bỏ một ngôn ngữ rồi thêm lại): bên kia cũng bỏ ngôn ngữ đó rồi thêm lại.
+   `content`, đọc cảnh báo của bản chạy thử: `content.merge_shared_terms_kept` là số bản dịch, SEO mà khách sắp gộp đã thêm hay đổi ở chuyên mục dùng chung và sẽ KHÔNG sang, chép tay thứ còn cần sang khách nhận;
+   `content.merge_shared_rows_lifted` là số chuyên mục, tác giả sẽ lên nút chung (xem "GỘP: sau"); `content.merge_erased_authors_left_out` là số hồ sơ khách nhận đã xoá theo yêu cầu nên không sang;
+   `content.merge_erased_authors_kept` là số hồ sơ khách sắp gộp đã xoá theo yêu cầu mà khách nhận còn giữ: hỏi lại yêu cầu đó có gửi cho cả hai không, có thì xoá ở khách nhận.
+   `content.merge_old_addresses_dropped` là số địa chỉ cũ của chuyên mục sẽ không sang vì khách nhận từng dùng đúng địa chỉ ấy cho một chuyên mục khác (mỗi địa chỉ chỉ dẫn tới một nơi).
+   Gộp không kiểm địa chỉ của bài đang bị ẩn vì lý do pháp lý: hai bên có bài bị ẩn thì mở lại địa chỉ của chúng sau khi gộp, phải vẫn là 451.
+   Từ chối với `content.merge_terms_too_deep`: ghép hai cây lại thì có chuyên mục sâu quá 5 cấp; dời nó lên cao hơn ở một bên rồi gộp.
 2. Website của khách NHẬN: khai trong `content.sites` của khách nhận và cho website gửi `site`, hay gắn tên miền với nút. Phải làm TRƯỚC, vì website không
    nêu `site` hiện nội dung của CẢ khách, tức cả bài đã đăng vừa gộp vào. Bản nháp không hiện ở đâu.
 3. Ghi lại cài đặt `content.*`, `engage.*`, `catalog.*` của khách SẮP GỘP: chúng không sang. Slug sản phẩm, danh mục, thương hiệu, SKU, mã vạch hai bên cùng có thì cũng báo `unique`.
@@ -328,6 +336,8 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
    gộp còn chặn. Cố ý: thà thiếu một thư. Muốn gửi lại thì bỏ chặn lần nữa.
 4. Chuyên mục, tác giả, danh mục, thương hiệu, thuộc tính, quy tắc hai bên cùng có (chép từ một lần tách trước) thì giữ bản của khách nhận. Giá trị thuộc tính của sản phẩm thì theo
    sản phẩm.
+   Chuyên mục, thẻ của `content` hai bên cùng có thì giữ TRỌN bản của khách nhận: tên, mọi ngôn ngữ, SEO, địa chỉ cũ. Khách vừa gộp đã đổi địa chỉ chuyên mục đó trong lúc tách thì địa chỉ ấy thành 404: lập chuyển hướng tay nếu còn người vào.
+   Khách nhận đang để chuyên mục, tác giả dùng chung ở một nhánh khác (hai nhánh từng tách ra khỏi nhau cùng gộp vào một khách thứ ba) thì chúng, cùng các chuyên mục trên chúng, lên nút chung gần nhất của hai nhánh để bài hai bên đều còn. Từ đó chỉ người có quyền ở nút đó sửa được.
    `catalog`: chữ và SEO của danh mục ở một ngôn ngữ mà chỉ khách vừa gộp có thì vẫn sang (dòng chữ đó khách nhận chưa có), nên website có thể có thêm trang ở ngôn ngữ ấy: xem lại danh mục dùng chung. Từ đồng nghĩa mà khách nhận đã xoá trong lúc tách thì sống lại nếu khách vừa gộp còn giữ: xoá lần nữa.
    Hàng vừa sang nay theo cả quy tắc bán ở các nút trên nó: được xét lại trong vài phút, thiếu gì thì ngừng bán (`GET /catalog/sale-issues`).
 5. `promotions`: hai khách cùng có chương trình ở nút gốc thì chương trình của khách vừa gộp chỉ áp dụng ở nút mà khách đó trở thành. Lượt của đơn đã huỷ ở khách kia tự trả trong vài phút.
@@ -350,7 +360,8 @@ loại job mới mà quên khai thì test `khai_du_moi_bang` đỏ. Test tách v
 - **Lùi `m0004` của `customers`** là mất dấu email, số chưa ai kiểm ở hồ sơ đã gỡ tài khoản, dấu do máy ghi và dấu từng có tài khoản; nâng lại thì chúng được coi là đã kiểm, nên yêu cầu xuất hay xoá theo email có thể
   trúng trọn hồ sơ của người từng gõ nhầm email đó. Chỉ lùi khi chưa gỡ tài khoản nào; đã lùi thì nhân viên xem lại email, số của các hồ sơ đã gỡ trước khi trả lời yêu cầu về dữ liệu cá nhân.
 - **Lùi migration sau lượt tách đầu tiên:** lùi `m0006` của `engage` là mất sổ khách cũ, HMAC của người đã từ chối rồi xoá dữ liệu không còn khớp: đừng lùi. Lùi
-  `m0007` của `engage`, `m0031` của `content` báo lỗi khi hai khách trong một database cùng giữ một dòng chép.
+  `m0007` của `engage`, `m0031` của `content` báo lỗi khi hai khách trong một database cùng giữ một dòng chép. Lùi `m0033` của `content` là mất sổ hồ sơ tác giả đã xoá theo yêu cầu:
+  gộp một khách còn bản chép thì hồ sơ đó trở lại, đừng lùi khi còn khách từng tách ra.
 - `created_by`, người viết bình luận… giữ ID tài khoản của khách cũ. Tài khoản đó xoá ở khách cũ (và không còn ở khách nào) thì lượt dọn mỗi đêm của core cũng dọn ở khách mới: xem mục "Vận hành". Tài khoản liên kết của hồ sơ tác giả thì không (người ta gõ vào, module không nêu): khách mới tự xử lý yêu cầu gửi tới mình.
 - Menu của nhánh trỏ tới một chuyên mục ở nút trên mà không bài nào của nhánh gắn: chuyên mục đó ở lại, website bỏ qua mục menu. Mục trỏ tới hàng hoá (`catalog`) cũng vậy: hàng của
   nhánh đi cùng và giữ ID nên mục vẫn đúng; danh mục, thương hiệu ở nút trên mà hàng của nhánh đang dùng được chép sang với ID cũ nên mục cũng đúng; sản phẩm, bộ sưu tập ở nút trên ở lại
@@ -462,7 +473,9 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     `APP_CONTENT_TAG_PREFIX`). Chỉ bài viết được không có tiền tố (`/`): `/<slug>` của chuyên mục sẽ lẫn với địa chỉ của trang.
   - **`path` và `href`:** mọi response công khai trả cả hai cho bài, bản dịch, chuyên mục, thẻ, chuyển hướng (`location` / `href`). `path` không
     có tiền tố ngôn ngữ (như trước), `href` có: đặt thẳng vào link. Menu trả `href` như vậy. Link người quản trị GÕ TAY (mục menu, banner,
-    canonical) giữ nguyên như gõ; đích `/…` của chuyển hướng tay là địa chỉ trong ngôn ngữ của nó nên `href` thêm tiền tố, trừ khi đã gõ sẵn.
+    canonical) giữ nguyên như gõ; đích `/…` của chuyển hướng tay (phạm vi `site`) là địa chỉ trong ngôn ngữ của nó, `href` thêm tiền tố. Gõ sẵn tiền tố của
+    chính ngôn ngữ đó (`/en/y`) thì lúc lưu bỏ đi, để hai cách gõ là MỘT đích và kiểm vòng không sót; dòng lưu từ trước còn mang nó thì đọc, kiểm vòng đều hiểu như nhau. Tiền tố của
+    ngôn ngữ khác thì giữ.
   - **`resolve`** nhận cả chuyên mục và thẻ (`result: term`; chưa có bài đang đăng thì 404, cùng số câu truy vấn với slug không có). `locale` bỏ
     trống thì `path` là đúng địa chỉ người đọc gõ, ngôn ngữ lấy từ tiền tố của nó.
   - **Đổi tiền tố thì địa chỉ cũ TỰ chuyển hướng (301)**, không thì website mất thứ hạng tìm kiếm. Không viết lại dòng nào: bài, chuyên mục và
@@ -480,8 +493,8 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     trên (website không hỏng vì cài đặt). **Lưu cài đặt mà làm ra chỗ sai thì bị từ chối** (`setting_guard.rs`, `SettingGuard` của core): cùng luật và mã lỗi với
     `POST /content/addresses/check` (422 `content.prefix_duplicate`, `content.prefix_is_locale`, `content.prefix_in_module`; 409 `content.prefix_is_page`), cộng 422 khi ngôn ngữ mặc định ra ngoài danh sách. Chỉ từ chối điều lệnh này làm hỏng, nên
     chỗ sai có từ trước vẫn sửa dần được. `check` còn để thử trước khi lưu. Bộ sai vẫn có thể có vì đổi cấu hình chương trình, tách / gộp khách, hay trang được đăng đúng lúc đang lưu: `GET /content/addresses` liệt kê quy ước, tiền tố cũ, chỗ sai của từng website (tool MCP cùng tên).
-  - **Trang không được ở địa chỉ của một tiền tố hay dưới nó** (422 `content.path_is_prefix`: tạo, đổi slug, chuyển, dịch; cả trang con đi theo), xét tiền
-    tố của mọi website trong khách. Trang có sẵn từ trước vẫn thắng bài viết ở cùng địa chỉ. Trang danh sách ở đúng `/bai-viet` là việc của giao diện.
+  - **Trang không được ở địa chỉ của một tiền tố hay dưới nó** (422 `content.path_is_prefix`: tạo, đổi slug, chuyển, dịch, và lúc ĐĂNG một bản nháp có từ trước khi tiền tố đó
+    được đặt; cả trang con đi theo), xét tiền tố của mọi website trong khách. Lúc đăng chỉ kiểm khi địa chỉ đang đăng là mới hay đổi: trang đang hiện ở đó từ trước vẫn sửa và đăng lại được, và vẫn thắng bài viết ở cùng địa chỉ. Trang danh sách ở đúng `/bai-viet` là việc của giao diện.
   - **Địa chỉ của module khác trên cùng website (K13, `neighbours.rs`):** module có trang riêng (`catalog`) đăng ký với `content` lúc khởi động (`Content::keep_addresses`, trait `AddressOwner`), nên `content` hỏi được
     "ai đang dùng tiền tố nào" mà không phụ thuộc nó. Trang không vào được đó (422 `content.path_in_module`: như `path_is_prefix`, và cả lúc ĐĂNG một bản nháp có từ trước), `POST /content/addresses/check` từ chối tiền tố trùng, nằm trên hay
     nằm dưới tiền tố kia (422 `content.prefix_in_module`). Slug tự sinh thì tránh ra. Phía `catalog` và hai lệnh cùng lúc: mục "Địa chỉ và ảnh" của `catalog`.
@@ -631,6 +644,21 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   `published_entries` không đọc thân bài (khách vãng lai gọi được qua menu, đếm bình luận).
 - **Tách / gộp khách** (`relocation.rs`; việc người vận hành và cái gì đi ở mục "Tách / gộp khách"): mục, chuyển hướng, vị trí, tiền tố từng dùng, sổ
   lệnh ẩn đi theo nút; phần của mục (kể cả hai bảng nối) theo mục; chữ, SEO của chuyên mục theo chuyên mục; ba dòng khoá ở lại, khách mới tự tạo.
+  - **Hồ sơ tác giả đã xoá theo yêu cầu không trở lại (28/12/2026):** hai đường xoá theo yêu cầu (của người trong hồ sơ, hay của tài khoản liên kết) ghi ID vào sổ `content_author_erased` (m0033); lượt gộp bỏ lại hồ sơ có trong sổ cùng dòng nối của nó, ảnh thì đóng sau đó. Sổ chỉ có ID ngẫu nhiên và lúc xoá,
+    không giữ gì về người đó, nên giữ không hạn. Xoá tay (`DELETE /authors/{id}`) không phải yêu cầu của người trong hồ sơ nên không ghi; người đó đòi xoá sau khi hồ sơ đã bị xoá tay thì vẫn ghi ID nhận được, nên sổ có thể có ID của một liên hệ chưa từng là tác giả. Giới hạn: hồ sơ bị xoá tay TRƯỚC, rồi tài khoản liên kết mới bị xoá, thì bản chép ở nhánh vẫn sang khi gộp. Không ghi ID tài khoản để chặn: tách khách chép tài khoản với cùng ID nên người đó có thể còn làm việc ở nhánh, chặn là mất hồ sơ của họ; người đó đòi xoá thì xử lý hồ sơ ở cả hai khách. Khách bị gộp mang sổ của mình theo; khách nhận đang giữ hồ sơ có trong sổ đó thì không tự xoá (bài của họ đang dùng), bản chạy thử nhắc.
+    Ảnh của hồ sơ bị bỏ lại được đóng đích danh như lúc chính người đó đòi xoá: bài khác còn đặt ảnh ấy, hay người khác tải nó lên, thì cũng thôi mở được. Ảnh thừa của hồ sơ hai bên cùng có thì chỉ đóng khi không nơi nào khác dùng.
+    Mỗi khách trả lời yêu cầu gửi tới mình: xoá ở khách cũ không xoá bản chép ở khách đã tách ra.
+  - **Chuyên mục, thẻ hai khách cùng giữ (28/12/2026):** gộp giữ trọn bản của khách nhận (`relocation_check.rs`), không ghép chữ hai bên: ghép thì trang của khách nhận có thêm ngôn ngữ và SEO mà không ai ở đó duyệt. Bản chạy thử báo số dòng không sang.
+  - **Hai nhánh cùng gốc gộp vào một khách thứ ba (28/12/2026):** nhánh sang sau dùng lại bản nhánh trước đem tới (cùng ID), nên bản đó được đưa lên nút chung gần nhất. Chọn vậy thay vì từ chối: từ chối thì người vận hành phải gộp cả hai về khách cũ trước, mà khách cũ có thể không còn.
+    Không có event cho từng dòng: `kernel.relocation_finished` đã bảo nơi giữ bản sao đọc lại cả khách.
+  - **Trần 5 cấp:** gộp làm cây sâu quá trần thì từ chối trước khi chép gì; để qua thì trang của chuyên mục trên cùng thiếu bài ở cấp sáu mà không ai được báo.
+  - Địa chỉ cũ do máy ghi khi đổi địa chỉ chuyên mục ở nút trên được chép theo chuyên mục. Chuyển hướng người ta tự lập ở nút trên thì ở lại.
+  - Khách nhận đã xoá hẳn một chuyên mục (địa chỉ cũ trả 410) mà khách kia còn thì chuyên mục trở lại cùng bài dùng nó, ở địa chỉ hiện tại; địa chỉ cũ vẫn 410.
+- **Dời nút trong cây tổ chức (`moved_units.rs`, 28/12/2026):** bài của nút dời đi thôi hiện chuyên mục, tác giả ở nhánh cũ (website chỉ thấy thứ ở nút của nó và nút trên). Dòng nối được GIỮ, dời về thì hiện lại. Không tự đưa chuyên mục lên nút chung: người quản lý nhánh cũ sẽ mất quyền sửa thứ của mình.
+  - Người giữ `content.publish` ở nút có bài bị vậy nhận MỘT tin `content.links_lost` (xếp 10 phút, để dời nhầm rồi dời về thì không ai nhận gì), mở danh sách `GET /entries?lost_links=true&org_id=<nút>` (tool đọc danh sách mục cùng tham số). Bộ lọc này bắt buộc có `org_id` và gồm cả nút dưới, khác `org_id` đứng một mình.
+    Các nút thấy cùng một bộ chuyên mục, tác giả được hỏi chung một câu; một lượt nêu tối đa 100 nhóm như vậy trong phạm vi người gọi đọc được, sửa xong thì các nhóm sau hiện ra. Khách chỉ đặt chuyên mục, tác giả ở nút gốc thì không tốn câu nào trên bài.
+  - Tin KHÔNG nói về chuyên mục có cha ở nhánh cũ: trang của nó vẫn mở, chỉ không nằm dưới cha.
+  - Tách một nút đã dời như vậy: thứ của nhánh cũ ở lại, nên khách mới bỏ các dòng nối không còn trỏ đâu (bản chạy thử báo số lượng) và đưa chuyên mục mất cha lên cấp một (khi event báo tách xong, hay khi module được bật lại nếu lúc tách nó đang tắt). Vì thế gộp về không gắn lại chúng.
   - Sổ lệnh ẩn theo nút chứ không theo mục: nó phải còn đủ hạn luật định cả khi mục đã xoá. Bài đang bị ẩn vẫn 451 ở khách mới.
   - Khoá chính (khách, id) ở chuyên mục, chữ, SEO của nó và tác giả (m0031): bản chép giữ nguyên `id`, nên hai nhánh dùng chung một chuyên mục tách được vào cùng một
     database.
@@ -856,7 +884,12 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   - **Đang ẩn thì không** đăng, xoá, chuyển nút, dịch, phát link xem trước (409 `content.entry_restricted`). Sửa nháp, gỡ, lưu trữ, chuyển trang
     được: không đưa nội dung trở lại. Lịch đăng đang chờ bị huỷ, lịch gỡ giữ nguyên. Địa chỉ đang đăng và các địa chỉ cũ của mục đang ẩn
     bị giữ (`restrictions_hold.rs`, so theo địa chỉ đầy đủ, qua cả trang, bài viết và hai phạm vi chuyển hướng): không đăng mục khác, không đặt / sửa / xoá chuyển
-    hướng ở đó được, và chính mục đó không rời đi nếu làm lộ một chuyển hướng tay đang bị nó che. Chuyển hướng tay đặt ở địa chỉ cũ từ TRƯỚC lúc ẩn vẫn thắng. Không chặn được việc chép chữ sang một bài mới ở địa chỉ khác.
+    hướng ở đó được, và chính mục đó không rời đi nếu làm lộ thứ đang bị nó che: bài viết cùng địa chỉ, chuyển hướng tay, chuyển hướng tự động của trang khác
+    (409 `content.restricted_address_used`; đổi địa chỉ hay xoá thứ kia trước). Đổi tiền tố website mà để thứ khác hiện ra ở địa chỉ của mục đang ẩn cũng bị từ chối với mã đó. Bị từ chối thì bài vẫn trả 451, không hiện ra.
+    Trước khi ghi, máy chủ tính lại câu trả lời ở từng địa chỉ đang giữ cho TỪNG website (`restrictions_view.rs`: tiền tố, nút thấy được, tiền tố từng dùng của riêng nó), nên thứ của website khác không cản việc gỡ. Chuyển mục sang nút khác cũng qua kiểm này: địa chỉ giữ nguyên nhưng website kia bắt đầu thấy nó và các địa chỉ cũ của nó.
+    Chuyên mục / thẻ nhường mục bị ẩn ngay lúc tra (`public_resolve.rs`): ở địa chỉ phải trả 451 thì vẫn 451 dù chuyên mục đứng trước. Không chặn ở lúc ghi vì chuyên mục tự hiện khi có bài đầu tiên (đăng, gắn chuyên mục, chuyển nút, gỡ ẩn bài khác), mà gỡ ẩn thì
+    không được từ chối. Cái giá: chuyên mục có TRANG ở đúng địa chỉ đó (chỉ khi nó nhận tiền tố bài viết từng dùng, và trùng slug) trả 451 tới khi gỡ ẩn; đổi slug là hiện lại. Tạo, đổi slug hay đổi cài đặt mà đưa trang chuyên mục vào đó thì vẫn từ chối, để người làm biết.
+    Không qua kiểm này: người vận hành đổi tiền tố bằng biến môi trường, gộp hai khách, dời nút trong cây tổ chức, và website chỉ gắn tên miền mà không khai trong `content.sites`. Đổi ngôn ngữ mặc định thì được, dù địa chỉ không có mã ngôn ngữ khi đó dẫn tới bản dịch không bị ẩn. Chuyển hướng tay đặt ở địa chỉ cũ từ TRƯỚC lúc ẩn vẫn thắng. Không chặn được việc chép chữ sang một bài mới ở địa chỉ khác.
   - **Khắc phục:** `lift-and-publish` gỡ ẩn và đăng bản nháp đã sửa trong một transaction, nên bản vi phạm không hiện lại. Tách endpoint với `lift` vì
     đăng là biên tập thường, không được chạy khi khách chỉ đọc.
   - **Quyền:** `content.restrictions.manage` (ẩn) tách khỏi `content.publish`; `content.restrictions.lift` (gỡ ẩn, xoá bản gốc) là quyền riêng, mức rủi ro cao. Đọc sổ:
@@ -868,6 +901,19 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     24 tháng sau khi gỡ ẩn rồi job `content.clean_restrictions` xoá; ID người làm ở lại cả khi tài khoản bị xoá, tới hết hạn đó. Event mang ID, nguồn, loại, hạn và địa chỉ
     đã đăng (để xoá cache); căn cứ, cơ quan, lý do, ghi chú không ra webhook / nhật ký. `POST /restrictions/{id}/erase-content` xoá hẳn bản gốc trước hạn cho người có quyền
     đòi huỷ bỏ: chỉ sau khi đã gỡ ẩn (trước đó là chứng cứ), phải nêu lý do, sổ ghi ai xoá. Địa chỉ trong event đã phát thì không thu lại được.
+  - **Chữ tự do trong sổ: giữ làm hồ sơ pháp lý, có thời hạn tự xoá (chủ dự án, 29/12/2026).** Căn cứ, số văn bản, ghi chú, lý do gỡ, căn cứ hiện lại, lý do xoá có thể nêu tên người khiếu nại. Yêu cầu xoá dữ liệu cá nhân và
+    `erase-content` không xoá chúng. Cách làm (`restrictions_clean.rs`):
+    - Job `content.clean_restrictions` (mỗi ngày, mọi khách, mọi database) làm rỗng các ô đó 12 tháng sau khi GỠ ẨN; `APP_CONTENT_RESTRICTION_TEXT_MONTHS` nhận 12–24. Đếm từ lúc gỡ vì lệnh còn hiệu lực thì vụ việc chưa xong; lệnh chưa gỡ không bao
+      giờ bị xoá chữ. Lý do xoá nguyên văn được ghi sau lúc gỡ nên đếm riêng, từ lúc nguyên văn bị xoá; cả dòng chờ nó, kể cả quá 24 tháng.
+    - Ở lại tới hạn 24 tháng của cả sổ: ID, nguồn, loại vi phạm (danh sách đóng), kênh, mọi mốc giờ, người xử lý, tiêu đề, địa chỉ, nguyên văn bài, và tên cơ quan khi chính cơ quan yêu cầu. Ô `authority` của lệnh theo khiếu nại hay tự phát hiện cũng là chữ gõ
+      tuỳ ý nên xoá cùng. Câu trả lời có `text_erased`; không thêm cột, vì căn cứ bắt buộc phải khai nên ô đó rỗng nghĩa là đã xoá.
+    - Khác `catalog`: sổ ẩn của `catalog` giữ chữ tới khi xoá cả dòng, 24 tháng sau khi gỡ ẩn, cũng là có thời hạn và trên mức luật đòi. `content` xoá chữ sớm hơn vì khiếu nại về bài viết (danh dự, đời tư) hay nêu tên người, còn sổ của `catalog` nói về hàng hoá.
+    - Tách, gộp: sổ đi theo nút nên mỗi lệnh chỉ ở một khách, và hạn vẫn đếm từ lúc gỡ ẩn.
+    - Bản xuất nói rõ (`kept_after_erasure`): trong từng dòng sổ với tài khoản đã xử lý; với người không có tài khoản thì báo khi sổ còn chữ, để nhân sự tự tra sổ: máy không biết tên ai nằm trong ghi chú. Không đưa chữ trong sổ ra bản xuất. Danh mục
+      lưu trữ của `privacy` (`content.restrictions`) cũng ghi vậy. Lời báo nêu hạn đang đặt trên máy chủ, và tách mức luật (ít nhất 12 tháng) với mức chương trình chọn (24).
+    - Còn hở: người khiếu nại CÓ tài khoản không thấy lời báo đó trong bản xuất của mình, chỉ có danh mục lưu trữ nói. Core đếm mỗi chữ ở cấp ngoài bản xuất tài khoản là một mục chưa xoá, nên đặt lời báo ở đó thì mọi tài khoản đều thành "còn dữ liệu". Người xử lý
+      yêu cầu xoá của họ tra sổ ẩn và báo cho họ (Luật 91/2025/QH15 Điều 14 khoản 5).
+    - Bản sao lưu của database còn chữ cũ tới khi bản sao lưu hết hạn.
   - **Lùi m0024** gỡ hẳn các mục đang ẩn khỏi website (bản cũ không biết cờ nên sẽ hiện lại chúng) và mất sổ: xuất sổ ra trước. Trang con đang đăng của một trang
     bị gỡ như vậy vẫn đọc được, nhưng phải đăng lại trang cha trước khi đăng lại trang con.
   - **Ảnh của bài bị ẩn** thôi mở được bằng địa chỉ riêng (mục "Đóng ảnh theo bản ghi"); câu trả lời của lệnh ẩn nêu ảnh nào vẫn mở (`visible_images`) để người
@@ -889,18 +935,20 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     | [Luật SHTT hợp nhất](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/10/160-vbhn-vpqh.signed.pdf) Điều 198b (01/4/2026); [NĐ 17/2023 hợp nhất](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/9/6154-vbhn-bvhttdl.signed.pdf) Điều 110–114 | Quy trình gỡ 72 giờ, phản đối, khôi phục cho bên lưu trữ nội dung DO NGƯỜI DÙNG đưa lên | Suy luận: không buộc website tự đăng bài, nên không tự khôi phục; loại `intellectual_property`, hạn 48 giờ như mọi khiếu nại |
     | Luật 91/2025/QH15 Điều 14, 16; NĐ 356/2025 Điều 5 khoản 4 (01/01/2026) | Đăng trên website là công khai dữ liệu cá nhân; yêu cầu xoá: phản hồi 02 ngày làm việc, xong trong 20 ngày | Loại `privacy`: ẩn trước, sửa hay xoá sau; sổ yêu cầu ở `privacy` của core |
     | [Luật TMĐT 122/2025/QH15](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/27/122signed-17694826033991158478619.pdf) Điều 15, 16 và [NĐ 248/2026](https://congbaocdn.chinhphu.vn/180507251028987904/2026/7/18/469983-1784195076_v1_1784336573_signed.pdf) (01/7/2026); [NĐ 342/2025](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/22/342cpsigned-1769065009231106015785.pdf) Điều 18 khoản 2 (15/02/2026) | Thông tin hàng hoá vi phạm, quảng cáo vi phạm: gỡ trong 24 giờ khi cơ quan yêu cầu | Cùng hạn 24 giờ |
-    | NĐ 333/2026 Điều 16 khoản 6, Điều 20 khoản 3 | Giữ nhật ký xử lý thông tin được đăng tải ít nhất 12 tháng | Giữ sổ 24 tháng (chọn cho khớp `engage`); không cho xoá mục đang bị ẩn |
+    | NĐ 333/2026 Điều 16 khoản 6, Điều 20 khoản 3 | Doanh nghiệp cung cấp dịch vụ trên mạng viễn thông, Internet: giữ nhật ký xử lý thông tin được đăng tải ít nhất 12 tháng | Áp cho mọi khách cho chắc. Giữ sổ 24 tháng (chọn cho khớp `engage`); không cho xoá mục đang bị ẩn. Chữ tự do: 12 tháng, không cho đặt ngắn hơn (do AI rà 29/12/2026, đọc bản Công báo) |
+    | Luật 91/2025/QH15 Điều 3 khoản 3, Điều 14 khoản 1 điểm b, c (01/01/2026) (do AI rà 29/12/2026, đọc bản Công báo) | Chỉ lưu dữ liệu cá nhân trong thời gian phù hợp với mục đích; xoá khi xong mục đích hay hết hạn lưu. Luật và NĐ 356/2025 không nêu số tháng cho hồ sơ gỡ nội dung | Mặc định đúng mức tối thiểu 12 tháng của NĐ 333/2026, trần là hạn của cả sổ |
+    | Luật 91/2025/QH15 Điều 14 khoản 2, 5, Điều 19 khoản 1 (01/01/2026) (do AI rà 29/12/2026, đọc bản Công báo) | Được không xoá theo yêu cầu khi thuộc trường hợp ở Điều 19; không xoá được vì lý do chính đáng thì phải báo cho người đó | Coi sổ ẩn thuộc điểm a (bảo vệ quyền, lợi ích hợp pháp) và điểm c (phục vụ quản lý nhà nước): suy luận. Bản xuất báo phần được giữ |
     | NĐ 330/2026 Điều 12, 29, 32 (19/8/2026; mức cá nhân, tổ chức gấp đôi) | Trang không gỡ khi cơ quan yêu cầu: 20–30 triệu, có thể đình chỉ 01–03 tháng; chủ quản hệ thống không xoá: 25–50; doanh nghiệp dịch vụ mạng quá hạn: 50–70 | Hạn nằm trong sổ (`due_at`) |
 
     [Luật Báo chí 126/2025/QH15](https://congbaocdn.chinhphu.vn/180507251028987904/2026/1/26/l126signed-17694142428611017432254.pdf) Điều 34–36 chỉ buộc cơ quan báo chí. Không tìm
     thấy quy định bắt báo lý do cho người đọc, hay cấm nói có yêu cầu gỡ: chọn không nói. Không thấy văn bản 11–12/2026 nào sửa các văn bản trên (Công báo tới số 438, danh
     sách của Chính phủ tới 447); [NĐ 444/2026](https://datafiles.chinhphu.vn/cpp/files/vbpq/2026/12/444_2026_ndcp_17122026-signed.signed.pdf) (đọc bản ký 26/12/2026) chỉ thay NĐ 98/2020, NĐ 24/2025 và bỏ Điều 3 NĐ 17/2022, không sửa văn bản nào ở trên; tên các số 408, 446 chưa thấy, vbpl.vn không vào được từ môi trường này.
 
-- **Thông báo** (`notice.rs`, 24/12/2026; qua `notifications` "nếu có", hộp thư ứng dụng và email): `content.reviews_waiting` (bài chờ duyệt) và `content.schedules_failed` (lịch đăng / gỡ không chạy được). Không nêu tiêu đề, không nêu số lượng.
+- **Thông báo** (`notice.rs`, 24/12/2026; qua `notifications` "nếu có", hộp thư ứng dụng và email): `content.reviews_waiting` (bài chờ duyệt) `content.schedules_failed` (lịch đăng / gỡ không chạy được) và `content.links_lost` (mục "Dời nút"). Không nêu tiêu đề, không nêu số lượng.
   - **Gộp không cần bảng:** việc đầu tiên trong một khung (1 giờ với bài chờ duyệt, 10 phút với lịch hỏng) xếp một job chạy một phút sau khi hết khung; khoá của job là khung đó nên tối đa một lượt báo mỗi khung mỗi loại. Nhịp một giờ: (chủ dự án, 24/12/2026)
   - **Người nhận:** người giữ `content.publish` với tới một nút có việc, mỗi người một tin dù bao nhiêu nút. Ai lúc hẹn không giữ `content.publish` (chỉ có `publish_own`) thì nhận tin riêng khi lịch của mình hỏng.
-  - Vẫn báo khi gói của khách chỉ đọc. Tách khách: lượt báo đang chờ ở lại khách cũ.
-  - **Trang quản trị phải có** `/content/reviews` và `/content/schedules?status=failed`.
+  - Vẫn báo khi gói của khách chỉ đọc. Tách khách: lượt báo đang chờ ở lại khách cũ và không thấy bài của nhánh nữa, nên khách mới tự xếp lại một lượt cho bài gửi duyệt, lịch hỏng từ 3 giờ trước lúc tách và bài đang mất chuyên mục vì dời nút. Đúng một lần cho mỗi lượt tách, kể cả khi module được bật lại muộn: lượt tách để lại một dấu (`content_split`, m0034) và việc dọn sau tách lấy nó đi. Việc khách cũ vừa báo xong thì được nhắc lần nữa: thừa một tin còn hơn sót.
+  - **Trang quản trị phải có** `/content/reviews`, `/content/schedules?status=failed` và `/content/entries?lost_links=true&org_id=<nút>`.
 - **Nhập / xuất CSV** (`sheets.rs`, 24/12/2026): nhập bằng `POST /entries/import`, `POST /terms/import` và hai tool MCP; xuất bằng khung của core, exporter `content.entries`, `content.terms`.
   - Không dùng khung nhập của core (lý do và điều kiện chuyển sang: mục "Sáu thứ phủ đủ"). **Một transaction cho cả file,** tối đa 500 dòng và 10 MiB; có dòng sai thì không ghi gì, lỗi `lines.<dòng>.<cột>`, tối đa 100 lỗi. Chạy thử là ghi thật rồi bỏ.
   - **Khớp dòng:** bài và trang theo (loại, ngôn ngữ, slug); chuyên mục và thẻ theo khoá, mỗi ngôn ngữ một dòng. Khoá là slug ở ngôn ngữ mặc định; thứ chưa có tên ở ngôn ngữ đó thì `en:<slug>`, vì slug chỉ duy nhất trong một ngôn ngữ. Ô trống giữ nguyên, nên file không xoá được giá trị nào. Nhập lại cùng file không đổi gì, không có event.
@@ -1006,10 +1054,13 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   Chính người trong ảnh tác giả đòi xoá dữ liệu thì ảnh bị đóng đích danh, dù hồ sơ chỉ mượn. Tối đa 200 ảnh gắn mỗi lệnh. Khe hẹp khi bỏ rồi thêm lại ảnh đúng lúc đối chiếu:
   như SEO, lần đăng sau giữ lại. Gỡ theo event của module. Bài có trước bản này: ảnh được giữ từ lần sửa
   thân bài hay đăng lại kế tiếp (chưa phát hành nên không có bước gắn bù).
+- **Chữ hiển thị** (tiêu đề, tóm tắt, tên và mô tả chuyên mục / thẻ, tên và giới thiệu tác giả; `text_check.rs`, 28/12/2026) từ chối ký tự điều khiển và ký tự vô hình / đảo chiều, cùng danh sách với SEO, banner. Tóm tắt, mô tả, giới thiệu được xuống dòng. Biểu tượng cảm xúc
+  ghép từ nhiều ký tự (`❤️`, `👨‍👩‍👧`) vẫn nhận khi đúng thứ tự của chúng; ký tự ẩn trong lá cờ chỉ nhận ba lá có thật (Anh, Scotland, Wales), vì dãy khác giấu được chữ. Chữ nổi Braille trống (`U+2800`) bị chặn. Chữ đã lưu từ trước vẫn hiện như cũ, chỉ bị hỏi khi sửa đúng ô đó hay tạo bản dịch từ nó. Link trong thân bài từ chối thêm các ký tự đó và phần `người dùng@` trước tên miền, thứ làm người đọc tưởng đang tới một trang khác. Chữ
+  trong thân bài thì không chặn: chữ nhiều ngôn ngữ và dán từ nơi khác cần chúng.
 - Thân bài cần mảng tới 20000 phần tử, nên request tạo / sửa mục nâng giới hạn mảng của core (mặc định 1000) lên 20000
   (`#[validate(max_items)]`).
 - **Dữ liệu về người** (`people.rs`, một kiểu cho cả khi module bật và khi tắt): bản xuất của một tài khoản gồm hồ sơ tác giả liên
-  kết, mục họ tạo, lịch họ hẹn, yêu cầu duyệt họ gửi. Xoá tài khoản bỏ dấu họ ở mọi bảng, kể cả khoá API đã tạo mục
+  kết, mục họ tạo, phiên bản họ lưu (kể cả ở bài của người khác: ID bài, lý do lưu, lúc lưu, không có chữ của bài), lịch họ hẹn, yêu cầu duyệt họ gửi. Xoá tài khoản bỏ dấu họ ở mọi bảng, kể cả khoá API đã tạo mục
   (`content_entry_ai.creator_key_id`: nối được các mục của một người). Tác giả khách mời không có tài khoản là
   `Subject::Contact(<id hồ sơ>)` của kernel (`SubjectData`): nhân sự xuất / xoá được theo yêu cầu của người đó; module không
   giữ email hay số điện thoại nào. Hồ sơ bị xoá theo cả hai đường đều phát `content.author_deleted` (khi module bật) để nơi giữ
@@ -1229,9 +1280,10 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   việc của họ thì bài vẫn lên — hẹn giờ là để không phải ngồi đó; nghi tài khoản bị chiếm thì khoá tài khoản hay huỷ lịch
   (`GET /schedules?status=pending`), chỉ đăng xuất là chưa đủ. Quyền bị rút đúng khoảnh khắc giữa lần kiểm và lúc ghi
   (vài mili giây) thì lịch vẫn chạy, như một lệnh tay đang chạy dở. Lối vào tạm (hỗ trợ, uỷ quyền, nhân sự nền tảng, "xem
-  như") không hẹn được (403 `content.schedule_not_allowed`); xoá tài khoản thì lịch còn chờ của họ bị huỷ ngay
-  (`content.schedule_owner_deleted`) và mọi lịch bỏ `created_by` (không phát event `content.schedule_canceled` cho việc
-  này: đường xoá tài khoản chạy cả khi module ngủ, không có outbox). Hẹn tối đa một năm: xa hơn nhiều khả năng là gõ nhầm.
+  như") không hẹn được (403 `content.schedule_not_allowed`); xoá tài khoản thì lịch còn chờ của họ, cả lịch GỠ, thành `failed` ngay
+  (`content.schedule_owner_deleted`), kèm event `content.schedule_failed` và tin báo người đăng bài như mọi lịch hỏng, và mọi lịch bỏ `created_by`. Lịch gỡ không tự chạy thay người đã xoá: cùng luật với
+  người mất quyền, và người bị cho nghỉ có thể đã hẹn gỡ cả website. Báo ngay lúc xoá chứ không đợi tới giờ hẹn, để còn kịp hẹn lại; im lặng thì bài hết hạn nằm lại mãi (tới 28/12/2026 lịch bị
+  huỷ mà không ai được báo). Module đang tắt thì không có event, tin báo gửi khi module bật lại. Hẹn tối đa một năm: xa hơn nhiều khả năng là gõ nhầm.
 - `published_at`: đăng theo lịch y như đăng tay — lần đăng đầu thì là giờ chạy THẬT (không phải giờ hẹn; job có thể trễ
   vài chục giây hay lâu hơn khi máy chủ dừng), đã từng đăng thì giữ ngày đăng đầu. Không có đặt `published_at` tay.
 - Việc tay thắng lịch, cùng transaction của việc tay: đăng tay huỷ lịch đăng còn chờ (đã đăng sớm hơn; lịch gỡ ở lại),

@@ -1,7 +1,8 @@
 //! Tách một nhánh thành khách riêng, gộp hai khách (`Manifest::relocation` của core): từng bảng, từng loại job đi theo thế nào. Lý do
 //! và việc người vận hành làm trước / sau: `docs/DECISIONS.md`, mục "Tách / gộp khách".
 //!
-//! Core đổi `tenant_id`, giữ khoá và mọi ID trỏ nhau, chuyển job đang chờ theo bản ghi, nên module không phải làm gì sau đó. Người
+//! Core đổi `tenant_id`, giữ khoá và mọi ID trỏ nhau, chuyển job đang chờ theo bản ghi. Thứ hai khách cùng giữ một bản chép thì khai từng bảng
+//! không đủ: `relocation_check.rs`. Người
 //! hẹn lịch được chụp quyền ở khách cũ: đổi sang khách mới lúc lịch chạy (`schedules_run.rs`). Ảnh đi theo liên kết file
 //! (`held_files.rs`, `seo.rs`…), không khai ở đây.
 
@@ -9,7 +10,9 @@ use autoxide_kernel::job::Job as _;
 use autoxide_kernel::tenancy::{OnSplit, Relocation};
 
 use crate::closing::SettleFiles;
+use crate::moved_units::TellMoved;
 use crate::notice::{TellPublishers, TellScheduler};
+use crate::relocation_images::SettleMerged;
 use crate::restrictions_clean::CLEAN;
 use crate::revisions::PruneRevisions;
 use crate::schedules_run::RunSchedule;
@@ -30,6 +33,10 @@ pub(crate) fn relocation() -> Relocation {
         // không sang.
         .shared_tree_from_above("content_term", "parent_id", &[("content_entry_term", "term_id")])
         .shared_from_above("content_author", &[("content_entry_author", "author_id")])
+        // Sổ hồ sơ đã xoá: tách thì hai bên cùng nhớ, gộp thì sổ của khách bị gộp sang theo.
+        .copy_on_split(&["content_author_erased"])
+        // Dấu của chính lượt tách (`split_mark.rs`): khách mới có dấu của mình, không nhận của ai.
+        .ephemeral(&["content_split"])
         // Phần của một mục: đi đúng lúc mục đi, không bao giờ tách rời.
         .follow("content_published", "entry_id", "content_entry")
         .follow("content_seo", "entry_id", "content_entry")
@@ -50,8 +57,10 @@ pub(crate) fn relocation() -> Relocation {
         .follow_jobs(RunSchedule::KIND, "schedule_id", "content_schedule")
         .follow_jobs(PruneRevisions::KIND, "entry_id", "content_entry")
         .follow_jobs(SettleFiles::KIND, "entry_id", "content_entry")
-        // Lượt báo gộp của khách cũ ở lại: khách mới tự báo từ việc tiếp theo.
-        .stay_jobs(&[TellPublishers::KIND, TellScheduler::KIND])
+        // Lượt báo gộp của khách cũ ở lại; khách mới tự xếp lượt của mình cho việc còn dở (`notice::after_split`).
+        .stay_jobs(&[TellPublishers::KIND, TellScheduler::KIND, TellMoved::KIND])
+        // Việc nốt của một lượt gộp ở khách đã nhận.
+        .stay_jobs(&[SettleMerged::KIND])
         // Job dọn của cả database, không của khách nào.
         .ephemeral_jobs(&[CLEAN])
 }

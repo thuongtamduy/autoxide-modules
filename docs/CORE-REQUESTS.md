@@ -100,8 +100,8 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Cần gì:** hai nhánh từng tách từ cùng một khách, cùng gộp vào một khách thứ ba, thì dòng chép từ nút trên của MỖI nhánh đều được giữ. Hai cách đều dùng được: (a) lúc gộp, dòng trùng khoá chính với một dòng khách nhận đang giữ ở nút KHÔNG nằm trên nhánh vừa về thì chèn với ID mới,
   các dòng đi cùng nó trỏ sang ID đó; (b) lúc tách, dòng chép nhận ID suy ra từ (ID gốc, khách nhận), kèm một cách biết dòng gốc của nó. Gộp về đúng khách cũ thì vẫn là một dòng như nay.
 - **Vì sao chung:** `copy_on_split`, `copy_referenced`, `binding_below` giữ nguyên ID là việc của core; module nào có dữ liệu hay lệnh đặt ở nút trên cũng gặp. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `catalog` (ngay: danh mục, thương hiệu, thuộc tính, quy tắc bán, nhóm hàng), `engage` (ngay: lệnh chặn người bình luận); `content`, `customers`, `inventory`, `promotions`, `shipping` (sau).
-- **Tạm thời trong module:** `catalog` tự chèn lại quy tắc bán, nhóm hàng và lệnh ẩn, bản chạy thử cảnh báo với danh mục, thương hiệu, thuộc tính (`relocation/merging.rs`); `engage` nhờ người vận hành đặt lại lệnh ở nhánh gộp sau; người vận hành được dặn không gộp như vậy (`DECISIONS.md`, "GỘP: trước" mục 0 và 7).
+- **Module dùng:** `catalog` (ngay: danh mục, thương hiệu, thuộc tính, quy tắc bán, nhóm hàng), `engage` (ngay: lệnh chặn người bình luận), `content` (ngay: chuyên mục, thẻ, tác giả); `customers`, `inventory`, `promotions`, `shipping` (sau).
+- **Tạm thời trong module:** `catalog` tự chèn lại quy tắc bán, nhóm hàng và lệnh ẩn, bản chạy thử cảnh báo với danh mục, thương hiệu, thuộc tính (`relocation/merging.rs`); `engage` nhờ người vận hành đặt lại lệnh ở nhánh gộp sau; `content` đưa chuyên mục, tác giả dùng chung lên nút chung gần nhất (`relocation_check.rs`); người vận hành được dặn không gộp như vậy (`DECISIONS.md`, "GỘP: trước" mục 0 và 7).
 - **Ngày ghi / báo điều phối:** 28/12/2026
 
 ### Gộp khách: dòng con của dòng chép theo dòng cha
@@ -109,7 +109,7 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Cần gì:** cách khai "dòng con chỉ chèn khi dòng cha cũng được chèn": khách nhận đã giữ dòng cha (bản của lần tách trước) thì dòng con của khách bị gộp không sang.
 - **Vì sao chung:** bản ghi nhiều ngôn ngữ để chữ và SEO ở bảng con; hai bên cùng giữ một bản ghi thì phải chọn trọn bản của một bên. Không thuộc ngành nào; không phụ thuộc database.
 - **Module dùng:** `catalog`, `content` (ngay).
-- **Tạm thời trong module:** giữ hợp của hai bên: ngôn ngữ chỉ khách kia có thì vẫn sang; ghi cho người vận hành ở "GỘP: sau".
+- **Tạm thời trong module:** `catalog` giữ hợp của hai bên: ngôn ngữ chỉ khách kia có thì vẫn sang; ghi cho người vận hành ở "GỘP: sau". `content` tự bỏ lại chữ và SEO của khách bị gộp bằng `RelocationCheck` thử nghiệm.
 - **Ngày ghi / báo điều phối:** 28/12/2026
 
 ### Tách / gộp khách: chép khi tách, bỏ khi gộp về
@@ -132,8 +132,8 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 - **Cần gì:** đưa `unstable::tenancy::RelocationCheck` cùng `RelocationContext`, `RelocationKind`, `Narrowed`, `context.contribute` cho nó, `DormantContext::relocation_check`, và phần đọc bản chạy thử trong test (`TenantRelocations::plan`, `RelocationInput`) ra hạng ổn định.
 - **Vì sao chung:** module nào có luật riêng về dữ liệu ở nút trên cũng cần góp ý vào bản chạy thử hay làm nốt trong transaction chép. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `catalog` (ngay); `content`, `customers` (sau).
-- **Tạm thời trong module:** dùng bản thử nghiệm ở ba file (`DECISIONS.md`, "Cách làm").
+- **Module dùng:** `catalog`, `content` (ngay); `customers` (sau).
+- **Tạm thời trong module:** dùng bản thử nghiệm ở bốn file (`DECISIONS.md`, "Cách làm").
 - **Ngày ghi / báo điều phối:** 28/12/2026
 
 ## Core đã có, module chưa dùng

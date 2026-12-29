@@ -10,7 +10,8 @@
 //!   `content.transfer_links_not_visible` — người dùng gỡ trước, không gỡ ngầm.
 //! - Còn lịch đăng / gỡ đang chờ: 409 `content.transfer_has_schedule` — lịch chạy bằng quyền và phiên bản lúc hẹn, chuyển
 //!   xong là hỏng; không huỷ ngầm (mất lịch gỡ là bài ở lại mãi).
-//! - Địa chỉ duy nhất trong cả khách nên không đụng mục khác; đụng chuyển hướng TAY của website đích thì 409 như khi đăng.
+//! - Địa chỉ duy nhất trong cả khách nên không đụng mục khác; đụng chuyển hướng TAY của website đích thì 409 như khi đăng;
+//!   mục sang đó mà hiện ra ở địa chỉ của một mục đang bị ẩn vì lý do pháp lý thì 409 `content.restricted_address_used`.
 //!   Chuyển hướng tự động của mục (địa chỉ cũ của nó) đi theo mục.
 //! - Mọi bảng chép nút của mục (`content_published`, `content_entry_ai`, `content_schedule`) đổi cùng transaction; mỗi mục
 //!   một event `content.entry_transferred`.
@@ -41,6 +42,7 @@ use crate::publish::{PUBLISHED, Published};
 use crate::redirects::{self, AUTO, MANUAL, Redirect};
 use crate::redirects_auto;
 use crate::restrictions::Restriction;
+use crate::restrictions_hold;
 use crate::schedules::{PENDING, Schedule};
 use crate::scope;
 use crate::service::{EntryService, not_found};
@@ -63,6 +65,8 @@ impl EntryService {
         org: Uuid,
         expected: Option<Timestamp>,
     ) -> Result<Entry, Error> {
+        // Đọc cài đặt: ngoài transaction.
+        let mounts = self.mounts(tenant).await?;
         let transaction = tenant.db().begin_write().await?;
         tree::lock_tree(&transaction, tenant).await?;
         let entry = transaction
@@ -121,6 +125,8 @@ impl EntryService {
         ensure_links_visible(&transaction, &ids, &chain).await?;
         redirects::lock(&transaction, tenant).await?;
         ensure_addresses_free(&transaction, tenant, principal, &published, org, &chain).await?;
+        restrictions_hold::ensure_transfer(&transaction, tenant, &mounts, &published, &ids, org)
+            .await?;
 
         let now = Timestamp::now();
         set_unit(&transaction, &ids, org, now).await?;

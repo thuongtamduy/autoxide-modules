@@ -7,7 +7,7 @@ use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, TenantId};
 use autoxide_kernel::time::Duration;
 use autoxide_testkit::http::StatusCode;
-use autoxide_testkit::{TestApp, TestDatabase, relocation_violations};
+use autoxide_testkit::{TestApp, TestAppBuilder, TestDatabase, relocation_violations};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -22,33 +22,38 @@ const BOSS: u128 = 0xb055;
 const TEMP: u128 = 0x7e4b;
 
 /// Khách `acme`: gốc → Bắc → Cửa hàng; gốc → Nam. Khách `other` ở database riêng, một nút gốc.
-struct World {
-    app: TestApp,
-    root: OrgId,
-    north: OrgId,
-    shop: OrgId,
-    south: OrgId,
+pub(crate) struct World {
+    pub(crate) app: TestApp,
+    pub(crate) root: OrgId,
+    pub(crate) north: OrgId,
+    pub(crate) shop: OrgId,
+    pub(crate) south: OrgId,
 }
 
-fn boss() -> Principal {
+pub(crate) fn boss() -> Principal {
     let more = ["kernel.settings.manage", "files.upload", "files.share", "files.share_permanent"];
     let names = ALL.iter().chain(&more).map(|name| (*name).to_owned());
     Principal::new(Uuid::from_u128(BOSS), names)
 }
 
 impl World {
-    async fn new(test: &TestDatabase) -> World {
+    pub(crate) async fn new(test: &TestDatabase) -> World {
         Self::with(test, false).await
     }
 
     /// `files`: kèm module `files` của core.
-    async fn with(test: &TestDatabase, files: bool) -> World {
+    pub(crate) async fn with(test: &TestDatabase, files: bool) -> World {
         let builder = TestApp::builder(test);
         let builder = if files { builder.module(autoxide_files::module()) } else { builder };
+        Self::build(builder).await
+    }
+
+    pub(crate) async fn build(builder: TestAppBuilder<'_>) -> World {
         let app = builder
             .tenant("acme")
             .tenant_dedicated("other")
             .placement("spare")
+            .placement("spare2")
             .principal_in("acme", "boss", boss())
             .principal_in("other", "other", boss())
             // Có đủ quyền ở `acme` nhưng không có tài khoản ở khách nào khác.
@@ -74,30 +79,36 @@ impl World {
         World { app, root, north, shop, south }
     }
 
-    async fn split(&self) -> TenantContext {
-        let moved = self.app.split_tenant("acme", self.north, "acme-north", "spare").await.unwrap();
-        self.app.users().set("north", boss().in_tenant(moved.id()));
+    pub(crate) async fn split(&self) -> TenantContext {
+        self.split_off(self.north, "north", "spare").await
+    }
+
+    /// Tách nút `unit` thành khách `acme-<who>`; `who`: người quản trị khách mới.
+    pub(crate) async fn split_off(&self, unit: OrgId, who: &str, placement: &str) -> TenantContext {
+        let slug = format!("acme-{who}");
+        let moved = self.app.split_tenant("acme", unit, &slug, placement).await.unwrap();
+        self.app.users().set(who, boss().in_tenant(moved.id()));
         moved
     }
 
-    async fn tenant(&self, slug: &str) -> TenantContext {
+    pub(crate) async fn tenant(&self, slug: &str) -> TenantContext {
         self.app.tenant(slug).await.unwrap()
     }
 
     /// `GET` thành công của `who`, trả cả thân.
-    async fn get(&self, who: &str, uri: &str) -> Value {
+    pub(crate) async fn get(&self, who: &str, uri: &str) -> Value {
         let (status, body) = call(&self.app, "GET", uri, who, None).await;
         assert_eq!(status, StatusCode::OK, "{uri}: {body}");
         body
     }
 
     /// Địa chỉ công khai `path` ở khách của `who`.
-    async fn resolve(&self, who: &str, path: &str) -> (StatusCode, Value) {
+    pub(crate) async fn resolve(&self, who: &str, path: &str) -> (StatusCode, Value) {
         call(&self.app, "GET", &format!("/public/resolve?locale=vi&path={path}"), who, None).await
     }
 
     /// Đặt website theo nút của khách `who`.
-    async fn sites(&self, who: &str, sites: Value) {
+    pub(crate) async fn sites(&self, who: &str, sites: Value) {
         let put = self.app.put("/api/v1/kernel/settings/content.sites").token(who);
         let answer = put.json(json!({"value": sites.to_string()})).send().await.unwrap();
         assert!(answer.status_code().is_success(), "{}", answer.text());
@@ -112,17 +123,17 @@ struct Website {
     uris: Vec<String>,
 }
 
-async fn put(app: &TestApp, who: &str, uri: &str, body: Value) {
+pub(crate) async fn put(app: &TestApp, who: &str, uri: &str, body: Value) {
     let (status, answer) = call(app, "PUT", uri, who, Some(body)).await;
     assert!(status.is_success(), "{uri}: {status} {answer}");
 }
 
-async fn draft(app: &TestApp, who: &str, org: Uuid, kind: &str, slug: &str) -> String {
+pub(crate) async fn draft(app: &TestApp, who: &str, org: Uuid, kind: &str, slug: &str) -> String {
     let body = json!({"kind": kind, "locale": "vi", "title": format!("Bài {slug}"), "slug": slug, "org_id": org});
     id(&made(app, "/entries", who, body).await)
 }
 
-async fn term(
+pub(crate) async fn term(
     app: &TestApp,
     who: &str,
     org: Uuid,
@@ -228,7 +239,7 @@ impl Website {
 }
 
 /// Bảng của module có dữ liệu cấp khách, trừ hàng đợi.
-const TABLES: [&str; 16] = [
+const TABLES: [&str; 18] = [
     "content_entry",
     "content_published",
     "content_seo",
@@ -241,6 +252,8 @@ const TABLES: [&str; 16] = [
     "content_term_text",
     "content_term_seo",
     "content_author",
+    "content_author_erased",
+    "content_split",
     "content_redirect",
     "content_placement",
     "content_banner",

@@ -68,17 +68,20 @@ impl TopLevel {
         &self,
         paths: impl IntoIterator<Item = &'a str>,
     ) -> Result<(), Error> {
-        for path in paths {
-            let taken = self.prefixes.iter().find(|prefix| {
-                path.strip_prefix(prefix.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-            });
-            if let Some(prefix) = taken {
-                return Err(path_is_prefix(path, prefix));
-            }
-            neighbours::check_path(&self.taken, path)?;
-        }
-        Ok(())
+        paths.into_iter().try_for_each(|path| check_path(&self.prefixes, &self.taken, path))
+    }
+}
+
+/// `path` (của trang) không là một tiền tố và không nằm dưới tiền tố nào: `prefixes` của chính module (422 `content.path_is_prefix`),
+/// `taken` của module khác (422 `content.path_in_module`).
+pub(crate) fn check_path(prefixes: &[String], taken: &[Taken], path: &str) -> Result<(), Error> {
+    let inside = prefixes.iter().find(|prefix| {
+        path.strip_prefix(prefix.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    });
+    match inside {
+        Some(prefix) => Err(path_is_prefix(path, prefix)),
+        None => neighbours::check_path(taken, path),
     }
 }
 

@@ -102,7 +102,8 @@ pub(crate) struct CreateRedirectRequest {
     #[schema(example = "/tin-cu")]
     from_path: String,
     /// Where readers go: a path starting with a single `/`, or an `http://` / `https://` address. Required unless
-    /// `status_code` is 410; not allowed with 410.
+    /// `status_code` is 410; not allowed with 410. A path is an address in the language of the redirect: the prefix
+    /// of that language (`/en/a` on an `en` redirect) is dropped, readers get it back.
     #[schema(example = "/tin-moi")]
     to_url: Option<String>,
     /// 301 (default), 302, 307, 308, or 410.

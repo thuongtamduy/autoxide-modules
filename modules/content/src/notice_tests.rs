@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::org_tests::{Tree, app_with};
 use crate::schedules_tests::{at, later, schedule};
+use crate::support_tests::{Auth, delete_account};
 use crate::tests::create;
 use autoxide_testkit::FakePlans;
 
@@ -71,7 +72,8 @@ async fn bai_cho_duyet_gop_mot_tin_moi_gio() {
     TestDatabase::run(async |test| {
         let notifier = Arc::new(FakeNotifier::new());
         let (app, tree) = app(test, &notifier).await;
-        assert_eq!(notifier.kinds(), ["content.reviews_waiting", "content.schedules_failed"]);
+        let kinds = ["content.reviews_waiting", "content.schedules_failed", "content.links_lost"];
+        assert_eq!(notifier.kinds(), kinds);
         let reviews =
             |sent: &[Notification]| units(sent, "content.reviews_waiting", "/content/reviews");
         for n in 0..3 {
@@ -171,6 +173,47 @@ async fn lich_hong_bao_nguoi_dang_va_nguoi_tu_hen() {
             .collect();
         assert_eq!(people, [&Recipient::User(Uuid::from_u128(WRITER))]);
         assert_eq!(notifier.calls().len(), sent.len());
+    })
+    .await
+    .unwrap();
+}
+
+/// Tài khoản hẹn giờ bị xoá: lịch GỠ còn chờ không chạy nữa thì người đăng bài được báo NGAY, không đợi tới giờ hẹn; bài hết hạn mà
+/// không ai biết sẽ nằm lại trên website. Lịch thành `failed`, có event, người đã xoá không nhận tin.
+#[tokio::test]
+async fn xoa_tai_khoan_hen_gio_thi_bao_ngay() {
+    TestDatabase::run(async |test| {
+        let notifier = Arc::new(FakeNotifier::new());
+        let mine = notifier.clone();
+        let (app, tree) =
+            app_with(test, |builder, _| builder.module(Auth).provide::<dyn Notifier>(mine)).await;
+        app.clock().set(Timestamp::from_utc(2031, 5, 1, 8, 0, 0).unwrap());
+        later(&app, 0).await;
+        let (promo, _) = draft(&app, "north", "Khuyến mãi", tree.a).await;
+        crate::org_tests::publish(&app, "north", &promo).await;
+        let body = json!({"action": "unpublish", "run_at": at(24 * 60)});
+        let (status, made) = schedule(&app, "north", &promo, Some("*"), body).await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        later(&app, 60).await;
+        assert_eq!(notifier.calls().len(), 0, "đối chứng: lịch đang chờ thì không báo");
+
+        delete_account(&app, 1).await;
+        crate::support_tests::deliver(&app).await;
+        later(&app, 15).await;
+        let page = "/content/schedules?status=failed";
+        assert_eq!(units(&notifier.sent(), "content.schedules_failed", page), sorted(&[tree.a]));
+        assert_eq!(notifier.sent().len(), 1, "không gửi cho người đã xoá");
+        let list = format!("/api/v1/content/entries/{promo}/schedules");
+        let list = app.get(&list).token("boss").send().await.unwrap().json();
+        let kept = &list["data"][0];
+        assert_eq!(
+            (&kept["status"], &kept["error_code"]),
+            (&json!("failed"), &json!("content.schedule_owner_deleted"))
+        );
+        assert!(crate::tests::events(&app).await.contains(&"content.schedule_failed".to_owned()));
+        // Đến giờ hẹn: không gỡ, không báo lại.
+        later(&app, 25 * 60).await;
+        assert_eq!(notifier.sent().len(), 1);
     })
     .await
     .unwrap();
