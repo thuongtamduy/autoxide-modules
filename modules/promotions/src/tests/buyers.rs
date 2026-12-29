@@ -205,6 +205,83 @@ impl ::customers::api::Customers for Overtaken {
     }
 }
 
+/// `real`, hỏi hồ sơ khách ở `customers`.
+fn asking(
+    real: &PromotionService,
+    customers: impl ::customers::api::Customers + 'static,
+) -> PromotionService {
+    PromotionService {
+        catalog: real.catalog.clone(),
+        content: real.content.clone(),
+        customers: Arc::new(customers),
+        orders: real.orders.clone(),
+        inventory: real.inventory.clone(),
+        outbox: real.outbox.clone(),
+        jobs: real.jobs.clone(),
+        guesses: crate::guard::Guesses::new().unwrap(),
+        config: real.config,
+    }
+}
+
+/// `customers` thật, mà câu trả lời thứ `misses` không thấy ai: nó hỏi "đã gộp chưa" rồi mới hỏi hồ sơ, nên hồ sơ gộp xong đúng giữa hai câu thì vắng ở cả hai.
+struct Blinks {
+    real: Arc<dyn ::customers::api::Customers>,
+    asked: std::sync::atomic::AtomicUsize,
+    misses: usize,
+}
+
+#[autoxide_kernel::async_trait]
+impl ::customers::api::Customers for Blinks {
+    async fn customers(
+        &self,
+        tenant: &TenantContext,
+        ids: &[Uuid],
+    ) -> Result<std::collections::HashMap<Uuid, ::customers::api::Customer>, Error> {
+        match self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == self.misses {
+            true => Ok(std::collections::HashMap::new()),
+            false => self.real.customers(tenant, ids).await,
+        }
+    }
+
+    async fn by_account(
+        &self,
+        tenant: &TenantContext,
+        user: Uuid,
+    ) -> Result<Option<::customers::api::Customer>, Error> {
+        self.real.by_account(tenant, user).await
+    }
+
+    async fn address(
+        &self,
+        tenant: &TenantContext,
+        customer: Uuid,
+        which: ::customers::api::AddressChoice,
+    ) -> Result<Option<::customers::api::CustomerAddress>, Error> {
+        self.real.address(tenant, customer, which).await
+    }
+}
+
+/// Một câu trả lời hụt không phải là hồ sơ đã xoá: lượt vẫn mang tên hồ sơ ở lại, không thì người đó được thêm một lượt.
+#[tokio::test]
+async fn ho_so_vang_trong_mot_cau_tra_loi() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let program = store.runs(json!({})).await;
+        let (one, two) = (customer(&store, "mot").await, customer(&store, "hai").await);
+        merged(&store, &one, &two).await;
+        drain(&store).await;
+        let real = service(&store);
+        for misses in [1, 2] {
+            let (customers, asked) = (real.customers.clone(), 0.into());
+            let blinks = asking(&real, Blinks { real: customers, asked, misses });
+            takes_by(&blinks, &store, &program, &one).await;
+        }
+        assert_eq!(named(&store).await, [Some(uuid(&two)); 4]);
+    })
+    .await
+    .unwrap();
+}
+
 /// Hồ sơ bị gộp, bị xoá đúng khe giữa lúc hỏi hồ sơ và lúc ghi lượt: event đã giao xong trước khi lượt có trong sổ, nên lượt tự hỏi lại.
 #[tokio::test]
 async fn ho_so_doi_trong_khe_luc_ghi_luot() {
@@ -213,21 +290,16 @@ async fn ho_so_doi_trong_khe_luc_ghi_luot() {
         let program = store.runs(json!({})).await;
         let (one, two) = (customer(&store, "mot").await, customer(&store, "hai").await);
         let real = service(&store);
-        let overtaken = |then| PromotionService {
-            catalog: real.catalog.clone(),
-            content: real.content.clone(),
-            customers: Arc::new(Overtaken {
-                real: real.customers.clone(),
-                asked: false.into(),
-                store: store.clone(),
-                then,
-            }),
-            orders: real.orders.clone(),
-            inventory: real.inventory.clone(),
-            outbox: real.outbox.clone(),
-            jobs: real.jobs.clone(),
-            guesses: crate::guard::Guesses::new().unwrap(),
-            config: real.config,
+        let overtaken = |then| {
+            asking(
+                &real,
+                Overtaken {
+                    real: real.customers.clone(),
+                    asked: false.into(),
+                    store: store.clone(),
+                    then,
+                },
+            )
         };
         let merge = json!({"source_id": one, "source_version": "*"});
         let merge = overtaken(("POST", format!("/customers/{two}/merge"), Some(merge)));

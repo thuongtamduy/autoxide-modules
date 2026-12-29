@@ -121,6 +121,9 @@ fn status_of(order: &OrderInfo) -> &'static str {
     }
 }
 
+/// Hỏi mấy lần rồi mới tin là không có hồ sơ.
+const ASKS: usize = 3;
+
 impl PromotionService {
     /// Đơn `order` lấy lượt của mọi khoản giảm của nó, tất cả hay không gì cả.
     pub(crate) async fn take_uses(
@@ -227,8 +230,15 @@ impl PromotionService {
 
     /// Hồ sơ mà `id` đang trỏ tới: chính nó, hay hồ sơ nó đã gộp vào. `None`: không có hồ sơ đó.
     async fn customer_now(&self, tenant: &TenantContext, id: Uuid) -> Result<Option<Uuid>, Error> {
-        let found = self.customers.customers(tenant, &[id]).await?;
-        Ok(found.get(&id).map(|customer| customer.id))
+        // `customers` xem sổ gộp trước, hồ sơ sau: hồ sơ được gộp xong đúng giữa hai câu thì vắng ở cả hai. Vắng thật thì lần nào cũng vắng; vắng vì gộp thì lần sau thấy hồ sơ ở lại (hụt nữa
+        // là vì nó vừa gộp tiếp).
+        for _ in 0..ASKS {
+            let found = self.customers.customers(tenant, &[id]).await?;
+            if let Some(customer) = found.get(&id) {
+                return Ok(Some(customer.id));
+            }
+        }
+        Ok(None)
     }
 
     /// Hồ sơ `known` bị gộp hay xoá đúng lúc lượt đang được ghi thì event có thể đã tới TRƯỚC khi lượt có trong sổ, và không tới lần nữa. Hỏi lại sau khi ghi: đổi trước lúc hỏi thì thấy ở
