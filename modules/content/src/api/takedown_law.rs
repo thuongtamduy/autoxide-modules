@@ -29,14 +29,17 @@ const DEADLINES: &[Deadlines] = &[Deadlines {
     self_found: 24,
 }];
 
-/// Giữ sổ và bản gốc 24 tháng sau khi gỡ ẩn. Luật đòi nhật ký xử lý thông tin được đăng ít nhất 12 tháng (NĐ 333/2026 Điều 16
-/// khoản 6, Điều 20 khoản 3); lấy 24 cho khớp `engage`.
-pub(crate) const KEPT_MONTHS: u32 = 24;
+// Giữ sổ và bản gốc 24 tháng sau khi gỡ ẩn. Luật đòi nhật ký xử lý thông tin được đăng ít nhất 12 tháng (NĐ 333/2026 Điều 16
+// khoản 6, Điều 20 khoản 3); lấy 24 cho khớp `engage`.
+/// Months the record of a restriction is kept after it is lifted, with the original content.
+pub const RESTRICTION_MONTHS: u32 = 24;
 
-/// Chữ người xử lý tự gõ trong sổ (căn cứ, số văn bản, ghi chú, lý do) có thể nêu tên người khiếu nại: là hồ sơ pháp lý nên không xoá theo yêu
-/// cầu, nhưng tự xoá sau ngần này tháng kể từ lúc gỡ ẩn (`restrictions_clean.rs`). Mặc định đúng mức tối thiểu của luật (hai điều trên): Luật
-/// 91/2025/QH15 Điều 3 khoản 3, Điều 14 khoản 1 không cho giữ dữ liệu cá nhân lâu hơn mức cần. Người vận hành đặt lâu hơn được, tới hạn của cả sổ.
-pub(crate) const TEXT_MONTHS: u32 = 12;
+// Chữ người xử lý tự gõ trong sổ (căn cứ, số văn bản, ghi chú, lý do) có thể nêu tên người khiếu nại: là hồ sơ pháp lý nên không xoá theo yêu
+// cầu, nhưng tự xoá sau ngần này tháng kể từ lúc gỡ ẩn (`restrictions_clean.rs`). Mặc định đúng mức tối thiểu của luật (hai điều trên): Luật
+// 91/2025/QH15 Điều 3 khoản 3, Điều 14 khoản 1 không cho giữ dữ liệu cá nhân lâu hơn mức cần. Người vận hành đặt lâu hơn được, tới hạn của cả sổ.
+/// The fewest months the free text of a record (basis, reference, note, reasons) is kept after its restriction is lifted. It may
+/// name the person who complained: erase it then, and never later than [`RESTRICTION_MONTHS`].
+pub const RESTRICTION_TEXT_MONTHS: u32 = 12;
 
 /// Who said that something breaks the law: it sets how soon it has to be hidden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,11 +89,11 @@ impl Source {
 
 /// Lệnh ẩn đã gỡ trước mốc này thì hết hạn giữ.
 pub(super) fn kept_since(now: Timestamp) -> Result<Timestamp, Error> {
-    months_before(now, KEPT_MONTHS)
+    months_before(now, RESTRICTION_MONTHS)
 }
 
 /// Mốc `months` tháng trước `now`.
-pub(crate) fn months_before(now: Timestamp, months: u32) -> Result<Timestamp, Error> {
+pub(super) fn months_before(now: Timestamp, months: u32) -> Result<Timestamp, Error> {
     let months = i32::try_from(months).map_err(|_| out_of_range())?;
     now.checked_add_months(-months).ok_or_else(out_of_range)
 }

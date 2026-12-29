@@ -17,7 +17,8 @@ use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
 use crate::api::{
-    KEPT_MONTHS, TEXT_MONTHS as TEXT_MONTHS_MIN, months_before, restrictions_kept_since,
+    RESTRICTION_MONTHS, RESTRICTION_TEXT_MONTHS, restriction_text_kept_since,
+    restrictions_kept_since,
 };
 use crate::restrictions::Restriction;
 
@@ -39,7 +40,9 @@ pub(crate) const TEXT_MONTHS: Setting = Setting::new(
 
 /// Đọc `APP_CONTENT_RESTRICTION_TEXT_MONTHS` (ở `Module::configure`).
 pub(crate) fn read_text_months(reader: &mut ConfigReader<'_>) -> Result<u32, Invalid> {
-    reader.get_with(&TEXT_MONTHS, |raw| parse_in_range(raw.trim(), TEXT_MONTHS_MIN, KEPT_MONTHS))
+    reader.get_with(&TEXT_MONTHS, |raw| {
+        parse_in_range(raw.trim(), RESTRICTION_TEXT_MONTHS, RESTRICTION_MONTHS)
+    })
 }
 
 /// Chữ tự do của `row` đã bị xoá vì hết hạn giữ.
@@ -75,7 +78,7 @@ impl JobHandler for Clean {
         let now = Timestamp::now();
         let everyone = job.sweep_all_tenants(&SWEEP)?;
         delete_old(&everyone, restrictions_kept_since(now)?).await?;
-        erase_text(&everyone, months_before(now, self.text_months)?).await
+        erase_text(&everyone, restriction_text_kept_since(now, self.text_months)?).await
     }
 }
 
@@ -172,7 +175,7 @@ mod tests {
             let months = read_text_months(&mut reader);
             reader.finish(months).map(|(months, _)| months).map_err(|error| error.to_string())
         };
-        assert_eq!(read(None).unwrap(), TEXT_MONTHS_MIN);
+        assert_eq!(read(None).unwrap(), RESTRICTION_TEXT_MONTHS);
         assert_eq!([read(Some("12")).unwrap(), read(Some(" 24 ")).unwrap()], [12, 24]);
         for wrong in ["11", "25", "0", "-12", "một năm"] {
             let error = read(Some(wrong)).unwrap_err();

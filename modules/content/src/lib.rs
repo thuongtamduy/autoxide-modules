@@ -286,7 +286,7 @@ pub fn module() -> impl Module {
         config: Config::default(),
         preview: preview::PreviewConfig::default(),
         revisions_keep: revisions::KEEP_DEFAULT,
-        restriction_text_months: api::TEXT_MONTHS,
+        restriction_text_months: api::RESTRICTION_TEXT_MONTHS,
         prefixes: addresses::Prefixes::default(),
         site: site::SiteConfig::default(),
     }

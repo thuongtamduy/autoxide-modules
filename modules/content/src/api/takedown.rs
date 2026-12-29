@@ -147,6 +147,12 @@ pub fn restrictions_kept_since(now: Timestamp) -> Result<Timestamp, Error> {
     takedown_law::kept_since(now)
 }
 
+/// The free text of the records of restrictions lifted before this moment is past its retention period of `months`
+/// (from `RESTRICTION_TEXT_MONTHS` to `RESTRICTION_MONTHS`).
+pub fn restriction_text_kept_since(now: Timestamp, months: u32) -> Result<Timestamp, Error> {
+    takedown_law::months_before(now, months)
+}
+
 // `char::is_control` chỉ gồm nhóm Cc nên phải liệt kê thêm nhóm Cf hay gặp.
 /// Whether `c` shows nothing or changes the direction of the text around it: used to pass one text off as another.
 pub fn is_invisible(c: char) -> bool {

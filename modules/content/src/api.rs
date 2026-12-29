@@ -18,10 +18,9 @@ mod takedown;
 mod takedown_law;
 pub use takedown::{
     Takedown, TakedownRequest, check_erase_reason, check_lift, ensure_lift_basis, is_invisible,
-    restrictions_kept_since,
+    restriction_text_kept_since, restrictions_kept_since,
 };
-pub use takedown_law::Source as TakedownSource;
-pub(crate) use takedown_law::{KEPT_MONTHS, TEXT_MONTHS, months_before};
+pub use takedown_law::{RESTRICTION_MONTHS, RESTRICTION_TEXT_MONTHS, Source as TakedownSource};
 
 /// A public picture and the smaller versions of it, enough to write a `srcset`: each of `sizes` as `<url> <width>w`, then the
 /// picture itself the same way when its `width` is known. Ask again for each page instead of storing it: smaller versions are
