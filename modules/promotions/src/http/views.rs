@@ -274,6 +274,8 @@ pub(crate) struct ProgramLegalResponse {
     notified_on: Option<Date>,
     /// Number of that notice.
     notice_reference: Option<String>,
+    /// Whether `gift_at_cost` is compared with what the gift cost in stock; `false`: it stands on the document alone.
+    cost_compared: bool,
 }
 
 /// A promotion.
@@ -349,6 +351,7 @@ impl TryFrom<Program> for ProgramResponse {
                 exemption_reference: row.exemption_reference,
                 notified_on: row.notified_on,
                 notice_reference: row.notice_reference,
+                cost_compared: row.cost_compared,
             },
             id: row.id,
             org_id: row.org_id,
@@ -419,8 +422,8 @@ impl BasisResponse {
 /// Something to look at before a promotion is turned on.
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub(crate) struct FindingResponse {
-    /// `already_over`, `no_codes`, `above_legal_limit`, `outside_periods`, `exemption_without_reference`, `notice_missing`, `seller_missing`, `limit_not_announced` or
-    /// `goods_not_promotable`, `cost_not_compared`.
+    /// `already_over`, `no_codes`, `above_legal_limit`, `outside_periods`, `exemption_without_reference`, `notice_missing`, `seller_missing`, `limit_not_announced`,
+    /// `goods_not_promotable` or `cost_not_compared`.
     code: String,
     /// `true`: it cannot be turned on before this is put right.
     blocks: bool,

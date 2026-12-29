@@ -431,6 +431,46 @@ async fn khai_truoc_khi_co_kho_thi_khong_doi_chieu() {
     .unwrap();
 }
 
+/// Lời khai có từ khi gói chưa có kho mà quà nêu theo danh mục: ghi lại cũng chưa đối chiếu, và lời nhắc nói phải nêu từng món; sửa như vậy rồi khai lại thì đối chiếu.
+#[tokio::test]
+async fn loi_khai_cu_cua_qua_theo_danh_muc() {
+    TestDatabase::run(async |test| {
+        let plans = FakePlans::default();
+        let app = builder(test).tenant("acme").plans(&plans);
+        let app = app.user_in("acme", "boss", BOSS, &everything()).build().await.unwrap();
+        let tenant = app.tenant("acme").await.unwrap();
+        let org = root_of(tenant.id()).as_uuid();
+        let store = stock_up_at(app, org).await;
+        let a = store.goods("A", 100_000).await;
+        let given = costing(&store, &store.house, "QUA", 90_000, 46_297).await;
+        let body = json!({"translations": [{"locale": "vi", "name": "Quà"}]});
+        let kind = id(&ok(&store, "boss", "POST", "/catalog/categories", Some(body)).await);
+        plans
+            .set_modules(tenant.id(), &["content", "catalog", "customers", "orders", "promotions"]);
+        let mut wide = gives(&a, &given);
+        wide["org_id"] = json!(org);
+        wide["program"]["gifts"] = json!([{"kind": "category", "id": kind}]);
+        let uri = format!("/promotions/programs/{}", drafts(&store, "boss", wide).await);
+        let legal = format!("{uri}/legal");
+        ok(&store, "boss", "PUT", &legal, Some(at_cost())).await;
+        plans.set_modules(
+            tenant.id(),
+            &["content", "catalog", "customers", "inventory", "orders", "promotions"],
+        );
+        let seen = ok(&store, "boss", "PUT", &legal, Some(at_cost())).await;
+        assert_eq!(seen["legal"]["cost_compared"], false);
+        let check = get_as(&store, "boss", &format!("{uri}/check")).await.to_string();
+        assert!(check.contains("cost_not_compared") && check.contains("name each gift"), "{check}");
+        ok(&store, "boss", "PUT", &uri, Some(gives(&a, &given))).await;
+        let seen = ok(&store, "boss", "PUT", &legal, Some(at_cost())).await;
+        assert_eq!(seen["legal"]["cost_compared"], true);
+        let check = get_as(&store, "boss", &format!("{uri}/check")).await.to_string();
+        assert!(!check.contains("cost_not_compared"), "{check}");
+    })
+    .await
+    .unwrap();
+}
+
 /// Quà nêu theo danh mục thì người sửa danh mục thêm được món vào, và món mới cũng bị đối chiếu với giá vốn mà người khai chưa từng xét: phải nêu từng món.
 #[tokio::test]
 async fn qua_theo_danh_muc_thi_khong_khai_theo_gia_von() {

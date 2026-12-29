@@ -171,7 +171,7 @@ async fn loi_khai() {
         let made = draft(&store, json!({})).await;
         let told = json!({"notified_on": "2026-08-19", "notice_reference": "TB-01"});
         let (_, seen) = declare(&store, "boss", &made, told.clone()).await;
-        assert_eq!(seen["data"]["legal"], json!({"exemption": "none", "exemption_reference": null, "notified_on": "2026-08-19", "notice_reference": "TB-01"}));
+        assert_eq!(seen["data"]["legal"], json!({"exemption": "none", "exemption_reference": null, "notified_on": "2026-08-19", "notice_reference": "TB-01", "cost_compared": false}));
         let (status, wrong) = declare(&store, "boss", &made, json!({"exemption": "x", "notified_on": "2026-08-21"})).await;
         assert_eq!((status.as_u16(), problems(&wrong)), (422, vec!["exemption:choice".to_owned(), "notified_on:future".to_owned()]));
         let client = store.mcp("boss").await.unwrap();

@@ -8,7 +8,7 @@
   "field:Something it names may not be promoted. Goods like that never get a discount, so take them out.": "Có món được nêu tên mà luật không cho khuyến mại. Hàng như vậy không bao giờ được giảm, nên hãy bỏ ra.",
   "field:The authorities have to be notified before it starts: do it, then record the day (`notified_on`).": "Phải thông báo cho cơ quan nhà nước trước khi bắt đầu: hãy thông báo rồi ghi lại ngày (`notified_on`).",
   "field:The end is in the past: set a later one.": "Ngày kết thúc đã qua: hãy đặt muộn hơn.",
-  "field:What the gift cost is known here but not compared with the limit: a person who may see costs at every unit can record the exemption again.": "Kho biết giá vốn của quà nhưng chưa đối chiếu với hạn mức: người được xem giá vốn ở mọi nút có thể ghi lại lời khai.",
+  "field:What the gift cost is known here but not compared with the limit: name each gift as a product or a variant, then let a person who may see costs at every unit record the exemption again.": "Kho biết giá vốn của quà nhưng chưa đối chiếu với hạn mức: hãy nêu từng món quà là sản phẩm hay biến thể nào, rồi nhờ người được xem giá vốn ở mọi nút ghi lại lời khai.",
   "field:are the goods to buy: leave this out to give one of the same goods": "chính là hàng phải mua: hãy bỏ trống để tặng một món cùng loại",
   "field:does not belong to this kind of promotion: leave it out": "không thuộc loại khuyến mại này: hãy bỏ trống",
   "field:is not a customer": "không phải là khách",

@@ -184,7 +184,7 @@ impl PromotionService {
             let problem = FieldError::new(
                 "program",
                 "cost_not_compared",
-                "What the gift cost is known here but not compared with the limit: a person who may see costs at every unit can record the exemption again.",
+                "What the gift cost is known here but not compared with the limit: name each gift as a product or a variant, then let a person who may see costs at every unit record the exemption again.",
             );
             add(false, problem, exemption.map(|one| &one.basis));
         }
