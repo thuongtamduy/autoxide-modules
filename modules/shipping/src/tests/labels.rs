@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::carrier::{FakeCarrier, Mood};
+use super::carrier::Mood;
 use super::*;
 
 async fn with_files(test: &TestDatabase) -> Store {

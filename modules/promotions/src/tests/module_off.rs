@@ -1,15 +1,18 @@
 //! Module bị tắt trên máy chủ một thời gian giữa vòng đời của đơn rồi bật lại: event lúc đó lỡ hết, sổ phải tự khớp lại.
+use super::privacy::Stub;
 use super::*;
 
-/// Mở lại trên cùng database; `on`: module này có chạy không.
+/// Mở lại trên cùng database; `on`: module này có bật không.
 async fn reopened(test: &TestDatabase, on: bool) -> TestApp {
-    let base = depended(TestApp::builder(test)).setting("APP_CATALOG_LAW_PACK", "none");
-    let base = if on {
-        with_module(base)
+    let base = TestApp::builder(test).setting("APP_CATALOG_LAW_PACK", "none");
+    let app = if on {
+        with_module(depended(base))
     } else {
-        base.module_turned_off(crate::PromotionsModule::default())
+        // Có module đang TẮT thì kernel kiểm đủ phụ thuộc: module của core chỉ cần có tên.
+        let core = base.module(Stub("auth")).module(Stub("address")).module(Stub("mail"));
+        depended(core).module_turned_off(crate::module())
     };
-    people(base).build().await.unwrap()
+    people(app).build().await.unwrap()
 }
 
 /// Lần đặt hỏng vì thiếu hàng trả lượt; rồi ba đơn, tắt module mới giao, trả hàng, huỷ, gọi lại lệnh cũ, bán đơn mới; bật lại thì chỉ lượt của đơn đã huỷ được trả.
@@ -68,7 +71,8 @@ async fn ca_vong_doi_don_luc_tat() {
 
         let app = reopened(test, true).await;
         assert_eq!(used(&app).await, (3, 3));
-        catch_up(&app, &app.default_tenant()).await;
+        // Core thấy module lỡ event thì tự xếp `CatchUp`.
+        drain(&app).await;
         assert_eq!(used(&app).await, (2, 2), "lượt của đơn huỷ lúc module tắt phải về");
         assert_eq!(audit_tenant(&app.default_tenant()).await, 4);
     })
@@ -114,7 +118,7 @@ async fn ho_so_doi_luc_tat() {
 
         let app = reopened(test, true).await;
         let tenant = app.default_tenant();
-        catch_up(&app, &tenant).await;
+        drain(&app).await;
         assert_eq!(audit_tenant(&tenant).await, 1);
         let read = tenant.db().read_latest();
         let of = |customer: &str| Use::CUSTOMER_ID.eq(Some(uuid(customer)));

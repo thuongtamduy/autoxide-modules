@@ -1,11 +1,5 @@
 //! Hàng luật cấm khuyến mại do cửa hàng khai: chặn lúc soạn, lúc bật, lúc áp; theo cây tổ chức.
-use autoxide_kernel::access::Principal;
-
 use super::*;
-
-fn boss() -> Principal {
-    Principal::new(Uuid::from_u128(BOSS), everything().into_iter().map(str::to_owned))
-}
 
 fn uri(org: Uuid) -> String {
     format!("/promotions/settings/{org}")

@@ -137,13 +137,12 @@ async fn khong_biet_gia_von_thi_theo_loi_khai() {
     .unwrap();
 }
 
-/// Mở lại chương trình trên cùng database; `stock`: có `inventory` không.
-async fn reopened(test: &TestDatabase, stock: bool) -> TestApp {
-    let base = TestApp::builder(test);
-    let base = if stock { depended(base) } else { depended_but_stock(base) };
-    let app = with_module(base).setting("APP_CATALOG_LAW_PACK", "none");
-    let own = ["promotions.read", "promotions.write", "promotions.publish", "catalog.read"];
-    people(app).user("mkt", 0x3333, &own).build().await.unwrap()
+/// Như lời khai bản cũ ghi, khi chưa có gì đối chiếu nó với kho.
+async fn not_compared(app: &TestApp, program: &str) {
+    let write = app.default_tenant().db().begin_write().await.unwrap();
+    let update = write.update::<Program>().set(Program::COST_COMPARED, false);
+    update.filter(Program::ID.eq(uuid(program))).exec().await.unwrap();
+    write.commit().await.unwrap();
 }
 
 /// Số tiền `who` thử ra được cho một món `a` kèm món `given`.
@@ -151,25 +150,6 @@ async fn off_with(app: &TestApp, who: &str, a: &str, given: &str) -> i64 {
     let lines = json!([{"variant_id": a, "quantity": 1}, {"variant_id": given, "quantity": 1}]);
     let body = json!({"org_id": root(app).as_uuid(), "lines": lines});
     minor(&ok(app, who, "POST", "/promotions/evaluate", Some(body)).await, "discount_minor")
-}
-
-/// Máy chủ chạy không có `inventory` thì chỉ còn lời khai. Có lại thì kiểm lại.
-#[tokio::test]
-async fn khong_co_kho_thi_theo_loi_khai() {
-    TestDatabase::run(async |test| {
-        let store = store(test).await;
-        let a = store.goods("A", 100_000).await;
-        let beyond = costing(&store, &store.house, "QUA", 90_000, 46_297).await;
-        declares(&store, root(&store).as_uuid(), &a, &beyond).await;
-        assert_eq!(off_with(&store, "boss", &a, &beyond).await, 45_000);
-        drop(store);
-        let app = reopened(test, false).await;
-        assert_eq!(off_with(&app, "boss", &a, &beyond).await, 90_000);
-        drop(app);
-        assert_eq!(off_with(&reopened(test, true).await, "boss", &a, &beyond).await, 45_000);
-    })
-    .await
-    .unwrap();
 }
 
 /// Hàng, kho và chương trình đều của chi nhánh: vẫn kiểm bằng giá vốn trong kho đó.
@@ -359,46 +339,44 @@ async fn xem_gia_von_o_rieng_nut_goc_thi_chua_khai_duoc() {
     .unwrap();
 }
 
-/// Khai lúc máy chủ chưa có kho thì không ai xét quyền xem giá vốn, nên có kho rồi thì lời khai đó vẫn đứng một mình. Người được xem giá vốn khai lại thì mới đối chiếu.
+/// Lời khai của bản cũ chưa ai xét quyền xem giá vốn, nên vẫn đứng một mình. Người được xem giá vốn khai lại thì mới đối chiếu.
 #[tokio::test]
-async fn khai_truoc_khi_co_kho_thi_khong_doi_chieu() {
+async fn loi_khai_cu_khong_doi_chieu() {
     TestDatabase::run(async |test| {
-        let store = store(test).await;
+        let own = ["promotions.read", "promotions.write", "promotions.publish", "catalog.read"];
+        let app = people(builder(test)).user("mkt", 0x3333, &own).build().await.unwrap();
+        let store = stock_up(app).await;
         let a = store.goods("A", 100_000).await;
         let given = costing(&store, &store.house, "QUA", 90_000, 46_297).await;
-        drop(store);
-        let app = reopened(test, false).await;
-        let made = drafts(&app, "mkt", gives(&a, &given)).await;
+        let made = declares(&store, root(&store).as_uuid(), &a, &given).await;
         let uri = format!("/promotions/programs/{made}");
-        ok(&app, "mkt", "PUT", &format!("{uri}/legal"), Some(at_cost())).await;
-        ok(&app, "mkt", "POST", &format!("{uri}/activate"), None).await;
-        drop(app);
-        let app = reopened(test, true).await;
-        let off = async || off_with(&app, "mkt", &a, &given).await;
+        let off = async || off_with(&store, "mkt", &a, &given).await;
+        assert_eq!(off().await, 45_000);
+        not_compared(&store, &made).await;
         assert_eq!(off().await, 90_000, "lời khai chưa ai xét quyền thì không được đối chiếu");
         // Giữ lời khai không phải là xét lại quyền.
         let paused = Some(json!({"reason": "other"}));
-        ok(&app, "mkt", "POST", &format!("{uri}/pause"), paused.clone()).await;
-        ok(&app, "mkt", "PUT", &format!("{uri}/legal"), Some(at_cost())).await;
-        ok(&app, "mkt", "POST", &format!("{uri}/activate"), None).await;
+        ok(&store, "mkt", "POST", &format!("{uri}/pause"), paused.clone()).await;
+        ok(&store, "mkt", "PUT", &format!("{uri}/legal"), Some(at_cost())).await;
+        ok(&store, "mkt", "POST", &format!("{uri}/activate"), None).await;
         assert_eq!(off().await, 90_000);
-        let check = get_as(&app, "mkt", &format!("{uri}/check")).await;
+        let check = get_as(&store, "mkt", &format!("{uri}/check")).await;
         assert!(check.to_string().contains("cost_not_compared"), "{check}");
         // Người được xem giá vốn khai lại, rồi người kia giữ nguyên: vẫn đối chiếu.
         for who in ["boss", "mkt"] {
-            ok(&app, "mkt", "POST", &format!("{uri}/pause"), paused.clone()).await;
-            ok(&app, who, "PUT", &format!("{uri}/legal"), Some(at_cost())).await;
-            ok(&app, "mkt", "POST", &format!("{uri}/activate"), None).await;
+            ok(&store, "mkt", "POST", &format!("{uri}/pause"), paused.clone()).await;
+            ok(&store, who, "PUT", &format!("{uri}/legal"), Some(at_cost())).await;
+            ok(&store, "mkt", "POST", &format!("{uri}/activate"), None).await;
             assert_eq!(off().await, 45_000, "{who}");
         }
-        let check = get_as(&app, "mkt", &format!("{uri}/check")).await;
+        let check = get_as(&store, "mkt", &format!("{uri}/check")).await;
         assert!(!check.to_string().contains("cost_not_compared"), "{check}");
     })
     .await
     .unwrap();
 }
 
-/// Lời khai có từ khi máy chủ chưa có kho mà quà nêu theo danh mục: ghi lại cũng chưa đối chiếu, và lời nhắc nói phải nêu từng món; sửa như vậy rồi khai lại thì đối chiếu.
+/// Lời khai của bản cũ mà quà nêu theo danh mục: ghi lại cũng chưa đối chiếu, và lời nhắc nói phải nêu từng món; sửa như vậy rồi khai lại thì đối chiếu.
 #[tokio::test]
 async fn loi_khai_cu_cua_qua_theo_danh_muc() {
     TestDatabase::run(async |test| {
@@ -407,23 +385,25 @@ async fn loi_khai_cu_cua_qua_theo_danh_muc() {
         let given = costing(&store, &store.house, "QUA", 90_000, 46_297).await;
         let body = json!({"translations": [{"locale": "vi", "name": "Quà"}]});
         let kind = id(&ok(&store, "boss", "POST", "/catalog/categories", Some(body)).await);
-        drop(store);
-        let app = reopened(test, false).await;
-        let mut wide = gives(&a, &given);
-        wide["program"]["gifts"] = json!([{"kind": "category", "id": kind}]);
-        let uri = format!("/promotions/programs/{}", drafts(&app, "boss", wide).await);
+        let made = drafts(&store, "boss", gives(&a, &given)).await;
+        let uri = format!("/promotions/programs/{made}");
         let legal = format!("{uri}/legal");
-        ok(&app, "boss", "PUT", &legal, Some(at_cost())).await;
-        drop(app);
-        let app = reopened(test, true).await;
-        let seen = ok(&app, "boss", "PUT", &legal, Some(at_cost())).await;
+        ok(&store, "boss", "PUT", &legal, Some(at_cost())).await;
+        // Bản cũ nhận lời khai cho quà nêu theo danh mục; nay API từ chối, nên đặt thẳng vào dòng.
+        not_compared(&store, &made).await;
+        let gifts = json!([{"kind": "category", "id": kind}]).to_string();
+        let write = store.default_tenant().db().begin_write().await.unwrap();
+        let update = write.update::<Program>().set(Program::GIFTS, gifts);
+        update.filter(Program::ID.eq(uuid(&made))).exec().await.unwrap();
+        write.commit().await.unwrap();
+        let seen = ok(&store, "boss", "PUT", &legal, Some(at_cost())).await;
         assert_eq!(seen["legal"]["cost_compared"], false);
-        let check = get_as(&app, "boss", &format!("{uri}/check")).await.to_string();
+        let check = get_as(&store, "boss", &format!("{uri}/check")).await.to_string();
         assert!(check.contains("cost_not_compared") && check.contains("name each gift"), "{check}");
-        ok(&app, "boss", "PUT", &uri, Some(gives(&a, &given))).await;
-        let seen = ok(&app, "boss", "PUT", &legal, Some(at_cost())).await;
+        ok(&store, "boss", "PUT", &uri, Some(gives(&a, &given))).await;
+        let seen = ok(&store, "boss", "PUT", &legal, Some(at_cost())).await;
         assert_eq!(seen["legal"]["cost_compared"], true);
-        let check = get_as(&app, "boss", &format!("{uri}/check")).await.to_string();
+        let check = get_as(&store, "boss", &format!("{uri}/check")).await.to_string();
         assert!(!check.contains("cost_not_compared"), "{check}");
     })
     .await

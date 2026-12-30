@@ -113,7 +113,7 @@ async fn ho_so_khach() {
 }
 
 /// Chỗ đứng của một module mà module này khai là cần: có tên, không làm gì.
-struct Stub(&'static str);
+pub(super) struct Stub(pub(super) &'static str);
 
 impl Module for Stub {
     fn manifest(&self) -> Manifest {

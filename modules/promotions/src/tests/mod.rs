@@ -153,11 +153,6 @@ fn with_module(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
 
 /// Thứ module cần, dạng giả, và mọi module nó đứng trên.
 fn depended(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
-    depended_but_stock(builder).module(::inventory::module())
-}
-
-/// Như [`depended`], không có kho.
-fn depended_but_stock(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
     let (notifier, mailer) = (Arc::new(FakeNotifier::new()), Arc::new(FakeMailer::new()));
     builder
         .provide::<dyn AdministrativeUnits>(Arc::new(FakeAdministrativeUnits::sample()))
@@ -167,6 +162,7 @@ fn depended_but_stock(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
         .module(content::module())
         .module(::catalog::module())
         .module(::customers::module())
+        .module(::inventory::module())
         .module(::orders::module())
 }
 

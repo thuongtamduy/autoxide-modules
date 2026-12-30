@@ -1,7 +1,7 @@
 //! `m0003_one_tenant`: nâng database của bản trước, bản mà một kiện có thể đặt bằng tài khoản hãng của khách khác, lên bản mỗi khách một tài khoản.
 
 use autoxide_kernel::database::Database;
-use autoxide_kernel::db::{Queries as _, Record, TenantKey};
+use autoxide_kernel::db::{Record, TenantKey};
 use uuid::Uuid;
 
 use super::*;

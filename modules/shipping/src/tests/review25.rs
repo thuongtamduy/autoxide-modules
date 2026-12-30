@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::shop::{acme, fix, next_code, packed, paid, rows, see, shop, twin};
 use super::*;
 use crate::api::CarrierUpdate;
-use crate::entity::{Parcel, Update};
+use crate::entity::Update;
 use crate::moves::lock_parcel;
 use crate::updates::{claim, note};
 

@@ -8,6 +8,7 @@ use super::shop::{
 };
 use super::*;
 use crate::api::ParcelStatus as Status;
+use crate::entity::Parcel;
 use crate::moves::Step;
 
 /// Bước mà tin X1 của hãng ghi vào kiện 1.

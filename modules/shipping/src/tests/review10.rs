@@ -3,12 +3,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::inbound::{InboundRequest, InboundWebhook};
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 
-use self::outside::SqlQueries as _;
 use super::carrier::{FakeCarrier, Mood};
 use super::*;
 use crate::api::{
@@ -17,11 +15,6 @@ use crate::api::{
 };
 use crate::entity::{Parcel, Update};
 use crate::moves::Step;
-
-#[cfg(test)]
-mod outside {
-    pub(super) use autoxide_kernel::unstable::db::SqlQueries;
-}
 
 fn news(id: &str, code: &str, status: &str, at: &str, collected: Option<i64>) -> Value {
     json!([{"id": id, "code": code, "status": status, "at": at, "collected": collected}])

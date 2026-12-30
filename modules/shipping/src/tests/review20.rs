@@ -7,7 +7,7 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 
 use super::carrier::{FakeCarrier, Mood};
-use super::shop::{acme, delivered, news, next_code, packed, paid, rows, see, shop, split, turn};
+use super::shop::{acme, delivered, news, next_code, packed, paid, rows, see, shop};
 use super::*;
 use crate::api::{
     BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierQuote, QuoteRequest,

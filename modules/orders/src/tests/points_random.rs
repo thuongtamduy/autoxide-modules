@@ -510,8 +510,12 @@ async fn orders_tat_roi_bat_lai() {
             earth.settle(&id(&second), &["confirm", "ship", "deliver", "pay", "complete"]).await;
             (ada, kept, first, Timestamp::now())
         };
-        fn names(app: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
-            app.tenant("acme").principal_in("acme", "acme", host_principal())
+        // Khách `acme` đã có trong database: chỉ mở lại, không khai lần nữa.
+        async fn open(app: TestAppBuilder<'_>) -> TestApp {
+            let app = app.multi_tenant().publish_users().build().await.unwrap();
+            let acme = app.tenant("acme").await.unwrap();
+            app.users().set("acme", host_principal().in_tenant(acme.id()));
+            app
         }
         {
             let core = TestApp::builder(test)
@@ -519,7 +523,7 @@ async fn orders_tat_roi_bat_lai() {
                 .module(Named("address"))
                 .module(Named("mail"));
             let app = depended(core).module_turned_off(crate::module());
-            let app = names(app).build().await.unwrap();
+            let app = open(app).await;
             app.clock().set(clock + Duration::from_mins(1));
             drain(&app).await;
             let body = json!({"source_id": ada, "source_version": "*"});
@@ -527,7 +531,7 @@ async fn orders_tat_roi_bat_lai() {
             ok(&app, "acme", "POST", &uri, Some(body)).await;
             drain(&app).await;
         }
-        let app = names(builder(test)).build().await.unwrap();
+        let app = open(builder(test)).await;
         app.clock().set(clock + Duration::from_mins(5));
         drain(&app).await;
         pass(&app, Duration::from_hours(2)).await;
