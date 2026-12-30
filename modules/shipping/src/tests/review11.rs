@@ -209,20 +209,15 @@ async fn kien_da_huy_nhan_tin_cua_kien_khac() {
     .unwrap();
 }
 
-/// `refused` mà có mã của hãng; hãng nói không huỷ được: còn lối ra.
+/// Vận đơn đã đặt mà hãng nói không huỷ được, người bấm huỷ hay đơn bị huỷ: còn lối ra.
 #[tokio::test]
-async fn huy_refused_co_ma() {
+async fn hang_khong_chiu_huy() {
     TestDatabase::run(async |test| {
         let store = store(test).await;
         let pan = store.goods("CHAO", 100_000, 9).await;
         for order_cancelled in [false, true] {
             store.carrier().set(Mood::Kind);
             let (order, parcel) = store.packed(&store.fake, &pan).await;
-            let tenant = store.default_tenant();
-            let write = tenant.db().begin_write().await.unwrap();
-            let update = write.update::<Parcel>().set(Parcel::BOOKING, "refused".to_owned());
-            update.filter(Parcel::ID.eq(uuid(&id(&parcel)))).exec().await.unwrap();
-            write.commit().await.unwrap();
             store.carrier().set(Mood::Refuses);
             let uri = format!("/shipping/parcels/{}/cancel", id(&parcel));
             if order_cancelled {
