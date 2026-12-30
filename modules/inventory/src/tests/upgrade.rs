@@ -419,7 +419,8 @@ async fn lan_giu_thieu_mot_phan_thi_dung() {
         let tenant_id = TenantKey::new(TenantId::from_uuid(org));
         let write = autoxide_testkit::all_tenants(database).begin_write().await.unwrap();
         // Trạng thái, số đã giữ, các dòng ở đây.
-        let holds: [(&str, i64, &[(&str, i64)]); 7] = [
+        type Lines = &'static [(&'static str, i64)];
+        let holds: [(&str, i64, Lines); 7] = [
             ("held", 5, &[("held", 5)]),
             ("held", 5, &[("held", 2)]),
             ("committed", 5, &[("committed", 2)]),
