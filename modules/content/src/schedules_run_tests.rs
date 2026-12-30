@@ -338,7 +338,7 @@ async fn quyen_bi_rut_thi_khong_chay() {
 }
 
 /// Lịch hẹn ở bản 0.9 rồi đổi khách thì bản chụp quyền còn mang khách cũ. Người hẹn còn quyền đăng ở khách này thì lịch chạy, nhất là lịch GỠ; mất
-/// quyền thì lịch hỏng và người đăng bài được báo. Không lịch nào nằm chờ mãi.
+/// quyền thì lịch hỏng. Không lịch nào nằm chờ mãi.
 #[tokio::test]
 async fn ban_chup_quyen_mang_khach_cu() {
     TestDatabase::run(async |test| {

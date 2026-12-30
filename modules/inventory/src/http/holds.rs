@@ -309,7 +309,7 @@ async fn create_hold(
 
 /// Get a hold.
 ///
-/// Requires `inventory.read` at the unit that sells.
+/// Requires `inventory.read` at the unit that sells; when that unit is not in this tenant any more, at one of the warehouses of the hold.
 #[endpoint(
     get,
     path = "/holds/{id}",

@@ -482,7 +482,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   - Tin KHÔNG nói về chuyên mục có cha ở nhánh cũ: trang của nó vẫn mở, chỉ không nằm dưới cha.
 - Sổ lệnh ẩn theo nút chứ không theo mục: nó phải còn đủ hạn luật định cả khi mục đã xoá.
 - Khoá chính (khách, id) ở chuyên mục, chữ, SEO của nó và tác giả (m0031) là của thời core còn tách khách; giữ nguyên, vì đổi lại phải dựng lại bảng mà không ai được gì.
-- Bản chụp quyền của người hẹn lịch được core kiểm lại lúc lịch CHẠY; không còn tài khoản hay quyền thì lịch `failed` kèm mã, bài không lên. Lịch còn chờ mà mang bản chụp của khách khác (theo mục sang khi tách, gộp ở bản 0.9) thì chạy theo quyền người đó còn giữ ở khách này (`schedules_run.rs`, `asked_here`): lịch GỠ mà nằm chờ mãi thì bài phải xuống vẫn ở lại.
+- Bản chụp quyền của người hẹn lịch được core kiểm lại lúc lịch CHẠY; không còn tài khoản hay quyền thì lịch `failed` kèm mã, bài không lên. Lịch còn chờ mà mang bản chụp của khách khác (theo mục sang khi tách, gộp ở bản 0.9) thì chạy theo quyền người đó có lúc hẹn và còn giữ ở khách này (`schedules_run.rs`, `asked_here`): lịch GỠ mà nằm chờ mãi thì bài phải xuống vẫn ở lại.
 - **Trang chuyên mục cha gồm cả cây con (chủ dự án, 23/12/2026):** `GET /public/terms/category/{slug}`, `GET /public/entries?term=`
   và feed lọc theo chuyên mục trả bài đang đăng của chính chuyên mục và mọi chuyên mục dưới nó, mỗi bài một lần, keyset theo ngày
   đăng như trước. Trang tồn tại khi cây con có ít nhất một bài website thấy được (đúng ngôn ngữ, đúng nút, không bị ẩn); không có
@@ -2667,7 +2667,7 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
 - **Đổi thứ đang giữ** (`change`): nêu TẤT CẢ những gì đơn cần, kể cả phần đã đi; thêm thì giữ thêm, bớt thì nhả phần chưa có hay đã mất hàng trước, trong một transaction, thiếu một món thì không gì đổi. Không giữ ít hơn số đã đi.
   Chỉ bớt (hay không đổi gì) thì không tìm kho, nên kho đã tắt hay thôi phục vụ nơi bán đó không cản được; nêu tên đúng kho đang giữ thì cũng vậy. Cấm chia kho (`split: false`) xét cả phần đang giữ: hàng thêm phải lấy được ở kho đang giữ mọi dòng của đơn. Hàng đang giữ KHÔNG bị dời sang kho khác: đơn đang nằm ở hai kho
   thì bớt được, thêm mà cấm chia thì là thiếu hàng; muốn dời thì nhả rồi giữ lại bằng khoá mới. Gọi lại đúng lệnh đổi vừa xong thì ra câu trả lời cũ, kể cả khi đơn đã giao hết từ lúc đó; đã nhả hay hết hạn thì vẫn là 409, để bên gọi không tưởng hàng còn để dành.
-- Lần giữ của module khác (`orders`) không nhả hay trừ tay qua REST được: chỉ module đó biết đơn đang ở đâu. REST chỉ đụng lần giữ do REST lập (bên giữ `api`).
+- Lần giữ của module khác (`orders`) không nhả hay trừ tay qua REST được: chỉ module đó biết đơn đang ở đâu. REST chỉ đụng lần giữ do REST lập (bên giữ `api`). Trừ lần giữ mà nút bán không còn ở khách này (khách từng tách ở bản 0.9): người ghi được ở mọi kho của nó nhả được, không thì lần giữ không hạn giữ hàng mãi.
 - `orders` không giữ hàng trong transaction của mình được (khác module): ghi đơn kèm khoá trước, gọi giữ, rồi xác nhận; đứt giữa chừng thì gọi lại cùng khoá, hay để lần giữ tự hết hạn.
 
 ### Điều chỉnh, kiểm kê, chuyển kho
@@ -2713,7 +2713,7 @@ Event, cùng transaction: `inventory.stock_changed` (kèm số thứ tự để 
   Đơn mua có dòng khuất thì dòng đó không nhận được, 404 `inventory.variant_not_found`; các dòng khác vẫn nhận được.
 - Trang quản trị phải có `/inventory/stock`, `/inventory/lots`, `/inventory/purchases` (nhận `org_id`), `/inventory/transfers` và `/inventory/transfers/{id}`, là chỗ thông báo mở tới.
 - **Khi nâng qua `m0004_costs_and_papers`:** dừng hết máy chủ bản cũ trước. Bản cũ trừ hàng mà không trừ giá vốn, nên lệnh của nó bị database từ chối hoặc để sổ lệch. Phiếu chuyển cũ nhận thiếu được coi là đã mất phần thiếu, không mở ra chờ giải quyết.
-- **Khi nâng qua `m0005_one_tenant`:** dừng hết máy chủ bản cũ trước: bản cũ còn đọc hai cột đã bỏ của lần giữ. Phiếu chuyển trạng thái `handed_over` thành `received`.
+- **Khi nâng qua `m0005_one_tenant`:** dừng hết máy chủ bản cũ trước: bản cũ còn đọc hai cột đã bỏ của lần giữ. Phiếu chuyển trạng thái `handed_over` thành `received`. Còn lần giữ đang mở mà một phần ở kho của khách khác thì bản nâng cấp dừng và nêu nó: tổng số đã giữ, cột bị bỏ, là thứ duy nhất nói đơn thiếu hàng.
 - **Giới hạn đã biết:** giá vốn đi theo hàng, nên người xem giá ở kho nhận (chuyển tới, hoàn về) biết giá của phần vừa tới dù nó từ kho họ không xem được giá; người khai được giá vốn mà không có quyền xem vẫn dò ra được giá, nên giao hai quyền cùng nhau; đơn đã giữ thật mà mất hàng được chừa phần thay ở lô còn đủ ngày, nên đơn đặt trước có thể phải đợi đơn đó đi trước dù còn lô ít ngày hơn; giá vốn không tính lại lùi thời gian; chi phí mua về chỉ chia theo giá trị (không theo cân nặng); `promotions` chưa dùng giá vốn cho quà tặng.
 
 ## Module `orders`

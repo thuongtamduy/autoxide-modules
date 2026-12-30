@@ -8,11 +8,12 @@
 //!
 //! Lùi: hai cột tính lại từ dữ liệu đang có; phiếu nào từng là `handed_over` thì không còn biết, nên để nguyên `received`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use autoxide_kernel::db::{MigrationDb, Queries as _, Record, TenantKey};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::migration::prelude::*;
+use autoxide_kernel::tenancy::TenantId;
 use uuid::Uuid;
 
 pub(crate) struct OneTenant;
@@ -84,6 +85,7 @@ struct Line {
     tenant_id: TenantKey,
     reservation_id: Uuid,
     quantity: i64,
+    status: String,
 }
 
 #[autoxide_kernel::async_trait]
@@ -97,12 +99,24 @@ impl DataStep for Parted {
             let holds = find.all().await?;
             let Some(last) = holds.last() else { break };
             after = last.id;
+            // Kèm khách: chỉ mục của dòng giữ bắt đầu bằng cột đó.
+            let tenants: BTreeSet<Uuid> =
+                holds.iter().map(|hold| hold.tenant_id.as_uuid()).collect();
+            let tenants = tenants.into_iter().map(|id| TenantKey::new(TenantId::from_uuid(id)));
             let own = Line::RESERVATION_ID.is_in(holds.iter().map(|hold| hold.id));
-            let mut here: BTreeMap<Uuid, i64> = BTreeMap::new();
-            for line in db.find::<Line>().filter(own).all().await? {
-                *here.entry(line.reservation_id).or_default() += line.quantity;
+            let own = db.find::<Line>().filter(Line::TENANT_ID.is_in(tenants)).filter(own);
+            // Tổng của các dòng, và còn dòng nào đang giữ không.
+            let mut here: BTreeMap<Uuid, (i64, bool)> = BTreeMap::new();
+            for line in own.all().await? {
+                let sum = here.entry(line.reservation_id).or_default();
+                sum.0 += line.quantity;
+                sum.1 |= line.status == "held";
             }
-            let short = |hold: &Hold| here.get(&hold.id).copied().unwrap_or(0) < hold.quantity;
+            // Có dòng mà không dòng nào còn giữ: trạng thái của lần giữ chỉ là bản tóm tắt chưa kịp tính lại, ở đây không còn hàng nào để giao thiếu.
+            let short = |hold: &Hold| {
+                let (sum, held) = here.get(&hold.id).copied().unwrap_or((0, true));
+                held && sum < hold.quantity
+            };
             left.extend(holds.into_iter().filter(short).map(|hold| {
                 let (id, tenant) = (hold.id, hold.tenant_id.as_uuid());
                 format!("hold `{id}` (`{}` of `{}`, tenant `{tenant}`)", hold.key, hold.owner)
@@ -114,8 +128,9 @@ impl DataStep for Parted {
         Err(Error::internal(format!(
             "some holds have a part of their goods in a warehouse of another tenant, and this version would take them for complete: \
              their orders would be sent without those goods. Nothing was changed: go back to the previous version. Where the order is, \
-             send it out, which holds all its goods again or says what is short, or cancel it; where only the goods are, let them go with \
-             `POST /api/v1/inventory/holds/{{id}}/release`. Then upgrade again. {}",
+             send it out, which holds all its goods again or says what is short, or cancel it; where only the goods are, or when the hold is \
+             of `api`, let them go with `POST /api/v1/inventory/holds/{{id}}/release`. A suspended or read-only tenant must be opened first. Then \
+             upgrade again. {}",
             left.join("; ")
         )))
     }

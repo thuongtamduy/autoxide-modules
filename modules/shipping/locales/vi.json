@@ -104,7 +104,7 @@
   "shipping.too_many_services": "Một đơn vị có tối đa {max} cách giao.",
   "shipping.too_many_tariffs": "Một cách giao giữ tối đa {max} bảng phí.",
   "shipping.too_many_zones": "Một đơn vị có tối đa {max} vùng giao.",
-  "shipping.tracking_code_taken": "Một kiện khác của hãng này đã có mã vận đơn đó.",
+  "shipping.tracking_code_taken": "Một kiện khác của hãng này đã có mã vận đơn đó, hoặc vận đơn này đặt bằng một tài khoản khác của hãng. Vận đơn có thật thì đừng xoá mã: hãy tự ghi trạng thái, hoặc huỷ ở trang của hãng trước.",
   "shipping.unit_not_found": "Không có đơn vị này.",
   "shipping.update_waiting.body": "Hãng vận chuyển báo tin về vận đơn {code}, có thể kèm tiền đã thu, nhưng chưa chắc đó là kiện nào. Hãy sửa mã vận đơn gõ nhầm, hoặc hỏi hãng rồi ghi tay.",
   "shipping.update_waiting.short": "Tin về vận đơn {code} đang chờ bạn",

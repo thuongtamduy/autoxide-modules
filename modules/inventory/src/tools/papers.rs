@@ -269,7 +269,8 @@ pub(super) fn holds(service: &Arc<InventoryService>) -> Vec<Tool> {
         .idempotent(),
         Tool::new(
             "release_hold",
-            "Let held goods go: the order will not have them any more.",
+            "Let held goods go: the order will not have them any more. A hold whose unit is not in this tenant any more is let go by who may write \
+             at all its warehouses, whoever made it.",
             move |tenant: TenantContext, principal: Principal, input: IdInput| {
                 let service = release.clone();
                 async move {
