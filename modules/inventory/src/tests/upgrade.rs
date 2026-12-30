@@ -475,6 +475,76 @@ async fn lan_giu_thieu_mot_phan_thi_dung() {
     assert_eq!(named, [2, 4], "{error}");
 }
 
+/// Bản 0.9 CHÉP lần giữ, cùng ID, sang khách tách ra; dòng thì theo kho của nó. Hai bản cộng lại là đủ nhưng bản nào cũng thiếu: mỗi khách xét riêng, kể cả khi
+/// hai bản nằm ở hai lượt đọc.
+#[tokio::test]
+async fn lan_giu_chep_o_hai_khach_thi_dung() {
+    let released = ["m0001_base", "m0002_hold_parts", "m0003_replay", "m0004_costs_and_papers"];
+    for before in [0_u128, 499] {
+        let seed = async |database: &Database| {
+            let now = Timestamp::now();
+            let write = autoxide_testkit::all_tenants(database).begin_write().await.unwrap();
+            let mut holds = Vec::new();
+            let mut lines = Vec::new();
+            let mut add = |tenant: u128, id: u128, quantity: i64, status: &str, here: i64| {
+                let tenant_id = TenantKey::new(TenantId::from_uuid(Uuid::from_u128(tenant)));
+                holds.push(OldHold {
+                    id: Uuid::from_u128(id),
+                    tenant_id,
+                    org_id: Uuid::from_u128(1),
+                    key: format!("don-{id}"),
+                    owner: "orders".to_owned(),
+                    space: Uuid::nil(),
+                    status: status.to_owned(),
+                    asked: "[]".to_owned(),
+                    quantity,
+                    expires_at: None,
+                    created_by_kind: "system".to_owned(),
+                    created_at: now,
+                    updated_at: now,
+                });
+                let line = Uuid::from_u128(id * 10 + tenant);
+                lines.push(OldHoldLine {
+                    id: line,
+                    tenant_id,
+                    org_id: Uuid::from_u128(1),
+                    reservation_id: Uuid::from_u128(id),
+                    stock_id: line,
+                    warehouse_id: Uuid::from_u128(3),
+                    variant_id: Uuid::from_u128(4),
+                    lot_id: line,
+                    quantity: here,
+                    returned: 0,
+                    sequence: 1,
+                    status: status.to_owned(),
+                    expires_at: None,
+                });
+            };
+            for n in 0..before {
+                add(1, 1_000 + n, 1, "held", 1);
+            }
+            add(1, 5_000, 5, "held", 2);
+            add(2, 5_000, 5, "held", 3);
+            // Một bên đã giao phần của mình: chỉ bên còn giữ mới giao thiếu được.
+            add(1, 6_000, 5, "committed", 2);
+            add(2, 6_000, 5, "held", 3);
+            write.insert_many(holds).exec().await.unwrap();
+            write.insert_many(lines).exec().await.unwrap();
+            write.commit().await.unwrap();
+        };
+        let done =
+            TestDatabase::run_upgrade(crate::module(), &released, seed, async |_, (): &()| ());
+        let error = format!("{:?}", done.await.unwrap_err());
+        let named = |id: u128, tenant: u128| {
+            let tenant = Uuid::from_u128(tenant);
+            error.contains(&format!("(`don-{id}` of `orders`, tenant `{tenant}`)"))
+        };
+        let named = [(5_000, 1), (5_000, 2), (6_000, 1), (6_000, 2)].map(|(id, at)| named(id, at));
+        assert_eq!(named, [true, true, false, true], "{error}");
+        assert!(!error.contains("don-1000"), "{error}");
+    }
+}
+
 /// Lùi `m0005`: tổng đã giữ và hạn của từng dòng tính lại từ dữ liệu đang có.
 #[tokio::test]
 async fn lui_thi_hai_cot_dung_so() {
