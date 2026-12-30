@@ -1,7 +1,7 @@
 //! Mục trỏ tới trang của `catalog`: địa chỉ và tên theo bản hiện tại, thứ website không hiện thì menu cũng không, và người sửa menu không
 //! chọn được thứ mình không được xem.
 
-use autoxide_kernel::access::{Principal, Scope};
+use autoxide_kernel::access::Scope;
 use autoxide_kernel::tenancy::{OrgId, OrgTree};
 use autoxide_kernel::time::{Duration, Timestamp};
 use autoxide_testkit::TestAppBuilder;

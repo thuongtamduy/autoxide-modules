@@ -6,7 +6,7 @@ use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_kernel::tenancy::{OrgId, OrgTree};
 use autoxide_kernel::time::Duration;
 
-
+use super::fill::put_setting;
 use super::*;
 use crate::price_plans::tests::{at as hour, variant};
 use crate::price_spans::tests::every_write::exact;
@@ -77,6 +77,7 @@ async fn tat_roi_bat_lai_thi_duoi_kip() {
         OrgTree::move_subtree(&write, tenant.id(), tree.a1, tree.b, 8).await.unwrap();
         write.commit().await.unwrap();
         // Core chỉ xếp job làm bù cho khách có event bị lỡ.
+        put_setting(&off, "content.site_url", "https://example.com").await;
         off.clock().set(hour(9, 5));
         settle(&off).await;
         drop((off, tenant));
