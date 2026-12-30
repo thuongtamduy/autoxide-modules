@@ -75,7 +75,7 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Cần gì:** một cách khai cho tool / endpoint đã có `requires_approval_for_agent` rằng mọi lệnh qua MCP (`Principal::via_mcp`) cũng phải chờ duyệt, dù bên gọi là phiên của người, tài khoản dịch vụ hay app; và để người gọi
   qua MCP tạo được yêu cầu duyệt ngay từ tool, không phải đi vòng qua REST.
 - **Vì sao chung:** `modules_common::caller` đã coi lệnh qua MCP là của agent; module nào có lệnh cần người chốt cũng gặp; không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `inventory` (ngay: điều chỉnh, chốt kiểm kê, chênh lệch chuyển kho, giá vốn, gỡ số sê-ri, trả khoá của lần giữ); `content`, `catalog` (ngay: gỡ ẩn, xoá chứng cứ).
+- **Module dùng:** `inventory` (ngay: điều chỉnh, chốt kiểm kê, chênh lệch chuyển kho, giá vốn, gỡ số sê-ri); `content`, `catalog` (ngay: gỡ ẩn, xoá chứng cứ).
 - **Tạm thời trong module:** `inventory` từ chối mọi lệnh qua MCP ở cả chỗ có và chỗ không có bước duyệt, agent đi qua REST; `content`, `catalog` theo core ở chỗ có bước duyệt. Hướng dẫn vận hành: khoá của agent phải là loại agent.
 - **Ngày ghi / báo điều phối:** 27/12/2026
 

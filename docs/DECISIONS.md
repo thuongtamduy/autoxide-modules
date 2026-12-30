@@ -637,7 +637,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     trước 01/3/2027.
   - Còn hở (ghi để làm sau): lịch đăng do agent hẹn cho mục `ai_generated` được nhận rồi mới hỏng lúc chạy
     (`content.ai_review_required` trong `error_code`); lệnh agent được người duyệt qua lớp duyệt của core vẫn tính là
-    agent (core chưa có hàm ổn định cho biết lệnh đã được duyệt); tài khoản dịch vụ, app, SCIM cũng bị coi như agent
+    agent (core chưa có hàm ổn định cho biết lệnh đã được duyệt); tài khoản dịch vụ, app cũng bị coi như agent
     (gắn nhãn `ai_generated`) — chọn thừa hơn thiếu; một người có `content.manage` xoá thứ mang nhãn (hồ sơ, một ngôn
     ngữ của chuyên mục, bài) rồi tạo lại bằng đúng chữ đó thì chữ mới không có nhãn: module không biết nguồn gốc chữ một
     người gửi lên.
@@ -1095,7 +1095,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   cũng phải hẹn lại. `Standing` chứ không `Acting`: người hẹn đăng xuất, đổi mật khẩu, hay lịch chạy ngoài khung giờ làm
   việc của họ thì bài vẫn lên — hẹn giờ là để không phải ngồi đó; nghi tài khoản bị chiếm thì khoá tài khoản hay huỷ lịch
   (`GET /schedules?status=pending`), chỉ đăng xuất là chưa đủ. Quyền bị rút đúng khoảnh khắc giữa lần kiểm và lúc ghi
-  (vài mili giây) thì lịch vẫn chạy, như một lệnh tay đang chạy dở. Lối vào tạm (hỗ trợ, uỷ quyền, nhân sự nền tảng, "xem
+  (vài mili giây) thì lịch vẫn chạy, như một lệnh tay đang chạy dở. Lối vào tạm (hỗ trợ, nhân sự nền tảng, "xem
   như") không hẹn được (403 `content.schedule_not_allowed`); xoá tài khoản thì lịch còn chờ của họ, cả lịch GỠ, thành `failed` ngay
   (`content.schedule_owner_deleted`), kèm event `content.schedule_failed` và tin báo người đăng bài như mọi lịch hỏng, và mọi lịch bỏ `created_by`. Lịch gỡ không tự chạy thay người đã xoá: cùng luật với
   người mất quyền, và người bị cho nghỉ có thể đã hẹn gỡ cả website. Báo ngay lúc xoá chứ không đợi tới giờ hẹn, để còn kịp hẹn lại; im lặng thì bài hết hạn nằm lại mãi (tới 28/12/2026 lịch bị
@@ -2364,7 +2364,7 @@ Mỗi lần đọc hồ sơ, địa chỉ, ghi chú, xuất file ghi vào nhật
 - Không trả nhóm, nhãn, trạng thái, ghi chú, dấu nghi trùng. Không có tool MCP: đường này không dành cho AI.
 - Khách bị chặn vẫn xem, sửa được hồ sơ của mình (quyền của người có dữ liệu); `orders` mới là chỗ từ chối bán.
 
-### Sáu thứ, và vì sao
+### MCP và các phần tuỳ chọn đã làm
 
 - **AI: chỉ quét chữ của chương trình** (tên, thể lệ, tên và quyền lợi của hạng), vì mọi người mua đọc. Hồ sơ, địa chỉ, ghi chú là dữ liệu cá nhân nên không gửi cho nhà cung cấp AI, và không ra trang nào cho người khác đọc. Tên nhóm, nhãn chỉ nhân viên thấy. Vẫn khai đủ từng trường kèm lý do ở `moderation.rs`.
 - **Tìm kiếm chung** chỉ trả lời khi gõ TRỌN một email hay một số điện thoại, và ghi nhật ký đọc. Ô chung hỏi mọi module mỗi lần gõ: tìm theo tên thì gõ tên để tìm bài viết cũng thành đọc dữ liệu của người mang tên đó. Tìm theo tên: `POST /customers/search`, chữ tìm nằm trong
@@ -2822,7 +2822,7 @@ giao hàng không cần `orders.read`. Người mua không cần permission nào
 - Email, số trên đơn của MỘT TÀI KHOẢN do chủ tài khoản gõ: người nêu địa chỉ đó chỉ được biết có mấy đơn nhắc tới nó, không nhận nội dung; yêu cầu xoá thì gỡ đúng địa chỉ đó khỏi các đơn đã đóng. Giới hạn: đơn của người khác còn đang làm lúc yêu cầu thì giữ số người nhận tới khi đóng, và không tự gỡ sau đó; yêu cầu lại là gỡ. Luật này còn nguyên sau khi tài khoản bị xoá (`by_account`).
 - Event, thông báo không mang tên, liên hệ, địa chỉ, ghi chú: chỉ ID, số đơn, trạng thái, số tiền.
 
-### Sáu thứ, và vì sao
+### MCP và các phần tuỳ chọn đã làm
 
 - **MCP:** mọi endpoint của nhân viên, trừ xuất file (cả danh sách người mua trong lịch sử của agent là bản sao không lệnh xoá nào chạm tới). Phần của người mua không có tool: chỉ phiên của chính họ được vào.
 - **AI:** không trường nào được quét. Chữ trong đơn là dữ liệu cá nhân của một người, chỉ người đó và cửa hàng đọc.
@@ -2929,7 +2929,7 @@ Do phiên thiết kế `promotions` chốt 26/12/2026.
 - AI agent bật chương trình, bật tắt ở một nút, đổi mức giảm tối đa, thêm, sửa, bỏ, sinh mã: chờ người duyệt. Nhập mã từ file thì agent không được làm, vì tool nhập file của core không có bước duyệt. Lời khai với pháp luật: chỉ một người đang đăng nhập; sửa nội dung chương trình thì lời khai và ngày thông báo bị xoá, phải khai lại.
 - **Máy chủ chạy không có `promotions`** (không ghép vào, hay bị tắt): đơn mới không được giảm, mã nào cũng bị từ chối; đơn đã giảm vẫn xem, giao, huỷ được. Chạy lại thì sổ tự khớp theo `orders`: lượt của đơn huỷ lúc đó được trả.
 
-### Sáu thứ, và vì sao
+### MCP và các phần tuỳ chọn đã làm
 
 - **MCP:** mọi endpoint của nhân viên có tool cùng tên. Phần công khai không có tool: nhân viên có `list_programs`, `evaluate_basket` nói nhiều hơn.
 - **AI:** quét tên và thể lệ hiện cho người mua; chỉ ra ngoài khi chương trình đang công khai, tức là đã bật VÀ đã tới ngày bắt đầu. Tới ngày thì lượt quét hằng ngày xem nó.
@@ -3119,7 +3119,7 @@ Theo nút BÁN của đơn: `shipping.read` (không có dữ liệu người mua
 
 ID nhân viên: xuất cho họ, bỏ khi tài khoản bị xoá. Ghi chú có thể nhắc tới người mua: tự bỏ 90 ngày sau khi kiện đóng; tin của hãng, của file nhập: 60 ngày sau khi làm xong. Event, thông báo chỉ có ID, số, trạng thái, số tiền. Nơi gửi là địa chỉ cửa hàng.
 
-### Sáu thứ, và vì sao
+### MCP và các phần tuỳ chọn đã làm
 
 - **MCP:** mọi endpoint của nhân viên trừ nhãn (tên, địa chỉ người mua không đi vào hội thoại của agent). Phần của người mua, của hãng không có tool.
 - **AI:** không trường nào được quét: ghi chú chỉ nhân viên đọc, chữ về cách giao do người quản lý viết.
