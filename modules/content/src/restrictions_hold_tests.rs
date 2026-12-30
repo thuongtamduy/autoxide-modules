@@ -6,9 +6,9 @@ use autoxide_testkit::{TestApp, TestDatabase};
 use serde_json::{Value, json};
 
 use crate::org_tests::{call, entry as entry_at, id, publish};
-use crate::relocation_tests::{put, term};
 use crate::restrictions_public_tests::{app, resolve, restrict};
 use crate::support_tests::stored;
+use crate::world_tests::{put, term};
 
 async fn go(app: &TestApp, uri: &str) -> (StatusCode, Value) {
     call(app, "POST", uri, "ada", None).await

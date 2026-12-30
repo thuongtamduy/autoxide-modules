@@ -310,10 +310,8 @@ struct SettleFilesJob {
     files: FilesApi,
 }
 
-/// Chạy cả khi khách chỉ đọc: đóng ảnh theo lệnh pháp lý có hạn luật đặt.
 pub(crate) fn job(closer: Closer, files: FilesApi) -> JobRegistration {
     JobRegistration::new(SettleFiles::KIND, Arc::new(SettleFilesJob { closer, files }))
-        .allowed_while_read_only()
 }
 
 #[autoxide_kernel::async_trait]

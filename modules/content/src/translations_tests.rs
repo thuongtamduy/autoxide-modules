@@ -553,14 +553,14 @@ async fn tool_mcp_tao_liet_ke_go_ban_dich() {
     .unwrap();
 }
 
-/// Hai khách, một database chung, một database riêng: không khách nào dịch, liệt kê hay gỡ được mục của khách kia.
+/// Hai khách: không khách nào dịch, liệt kê hay gỡ được mục của khách kia.
 #[tokio::test]
 async fn khach_khong_thay_ban_dich_cua_nhau() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .setting("APP_CONTENT_LOCALES", "vi,en,ja")
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &PUBLISHER)
             .user_in("own", "token-own", ADA, &PUBLISHER)
             .module(crate::module())

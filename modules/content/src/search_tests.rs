@@ -419,7 +419,7 @@ async fn so_truy_van_tim_kiem_khong_tang_theo_so_bai() {
     .unwrap();
 }
 
-/// Hai khách chung database và một khách database riêng, cùng tiêu đề: tìm (quản trị và công khai) chỉ ra mục của
+/// Ba khách, cùng tiêu đề: tìm (quản trị và công khai) chỉ ra mục của
 /// chính khách đó.
 #[tokio::test]
 async fn tim_kiem_khong_lo_sang_khach_khac() {
@@ -428,7 +428,7 @@ async fn tim_kiem_khong_lo_sang_khach_khac() {
         let app = TestApp::builder(test)
             .tenant("shared")
             .tenant("neighbour")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &PUBLISHER)
             .user_in("neighbour", "token-neighbour", ADA, &PUBLISHER)
             .user_in("own", "token-own", ADA, &PUBLISHER)

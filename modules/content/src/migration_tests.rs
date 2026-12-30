@@ -10,7 +10,6 @@
 use std::collections::BTreeMap;
 
 use autoxide_kernel::config::DatabaseBackend;
-use autoxide_kernel::privacy::{Subject, SubjectData as _};
 use autoxide_testkit::http::StatusCode;
 use autoxide_testkit::{SchemaSnapshot, TableSnapshot, TestApp, TestDatabase};
 use serde_json::{Value, json};
@@ -254,10 +253,6 @@ async fn fill(app: &TestApp) {
     let first = id(&made(app, "/authors", WHO, author).await);
     let second = id(&made(app, "/authors", WHO, json!({"name": "Người khác"})).await);
     put(app, &format!("/entries/{post}/authors"), json!({"author_ids": [second, first]})).await;
-    // Một hồ sơ xoá theo yêu cầu: chỉ còn trong sổ.
-    let gone = id(&made(app, "/authors", WHO, json!({"name": "Đòi xoá"})).await);
-    let gone = Subject::Contact(gone.parse().unwrap());
-    crate::people::People::offline().erase(&app.default_tenant(), &gone).await.unwrap();
     let seo = json!({"meta_title": "Tiêu đề tìm kiếm", "noindex": true});
     put(app, &format!("/entries/{post}/seo"), seo).await;
     let hidden = entry("post", "vi-pham", json!({})).await;
@@ -272,11 +267,6 @@ async fn fill(app: &TestApp) {
     made(app, "/placements", WHO, json!({"key": "home.hero", "name": "Đầu trang"})).await;
     let banner = json!({"locale": "vi", "title": "Khuyến mãi", "link_url": "/khuyen-mai"});
     made(app, "/placements/home.hero/banners", WHO, banner).await;
-    // Khách vừa tách ra mà việc dọn chưa chạy.
-    let tenant = app.default_tenant();
-    let transaction = tenant.db().begin_write().await.unwrap();
-    crate::split_mark::put(&transaction, tenant.id()).await.unwrap();
-    transaction.commit().await.unwrap();
 }
 
 /// Lùi từng migration từ mới nhất về database trống, mỗi bước lùi – nâng – lùi (đầu file).

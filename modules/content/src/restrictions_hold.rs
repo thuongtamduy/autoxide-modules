@@ -12,8 +12,8 @@
 //!
 //! Chuyên mục / thẻ không cần chặn: `public_resolve.rs` để 451 thắng chúng. Vẫn từ chối việc đưa TRANG của chúng vào địa chỉ đó, để người làm biết.
 //!
-//! Giới hạn: chuyển hướng tay đặt ở địa chỉ cũ TRƯỚC lúc ẩn vẫn thắng. Không qua đây: người vận hành đổi tiền tố bằng biến môi trường, gộp hai
-//! khách, dời nút trong cây tổ chức, website chỉ gắn tên miền mà không khai trong `content.sites`. Đổi ngôn ngữ mặc định thì địa chỉ không có mã
+//! Giới hạn: chuyển hướng tay đặt ở địa chỉ cũ TRƯỚC lúc ẩn vẫn thắng. Không qua đây: người vận hành đổi tiền tố bằng biến môi trường,
+//! dời nút trong cây tổ chức, website chỉ gắn tên miền mà không khai trong `content.sites`. Đổi ngôn ngữ mặc định thì địa chỉ không có mã
 //! ngôn ngữ dẫn tới bản dịch khác, là nội dung không bị ẩn: được phép.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

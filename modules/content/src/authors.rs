@@ -23,7 +23,6 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::ai_label::{self, AiLabel, LiveEdit};
-use crate::authors_erased;
 use crate::entity::EntryListing;
 use crate::held_files::{HeldFiles, PublicPhoto};
 use crate::permissions::{CONTENT_MANAGE, CONTENT_READ};
@@ -641,8 +640,6 @@ pub(crate) async fn erase(
     // bảng nối, nên không còn dòng nối mồ côi.
     let ids: Vec<Uuid> = authors.iter().map(|author| author.id).collect();
     transaction.delete::<Author>().filter(Author::ID.is_in(ids.iter().copied())).exec().await?;
-    // Nhớ ID, cùng transaction: gộp về một nhánh còn giữ bản chép của hồ sơ thì nó không trở lại.
-    authors_erased::remember(transaction, tenant.id(), ids.iter().copied()).await?;
     transaction.delete::<EntryAuthor>().filter(EntryAuthor::AUTHOR_ID.is_in(ids)).exec().await?;
     let Some(outbox) = outbox else { return Ok(()) };
     for author in authors {

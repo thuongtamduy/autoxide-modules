@@ -1,6 +1,6 @@
 //! Đồ thử cho `PersonalData::people`: hỏi một module đang nêu ai, cho nó nghe tin một tài khoản bị xoá, và soát TỪNG cột giữ ID người (`person_marks!`).
 //!
-//! Hai cách sai mà đọc code khó thấy: thêm cột mà quên nêu (dữ liệu của người đã xoá tài khoản ở khách khác ở lại mãi), và nêu cột mà phần nhận tin không bỏ (người đó bị nêu lại mỗi đêm). Chỉ test dùng.
+//! Hai cách sai mà đọc code khó thấy: thêm cột mà quên nêu (dữ liệu của người đã xoá tài khoản ở lại mãi khi tin báo bị lỡ), và nêu cột mà phần nhận tin không bỏ (người đó bị nêu lại mỗi đêm). Chỉ test dùng.
 
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
@@ -29,41 +29,6 @@ pub async fn deleted(
 ) -> Result<(), Error> {
     let payload = json!({"before": {"id": user}, "after": null});
     part.handle(&Delivered::new(tenant.clone(), "auth", USER_DELETED, payload)).await
-}
-
-/// Vừa tách `gone` khỏi `stays`, `user` có dấu ở cả hai: mỗi khách nêu người ở dữ liệu của mình. Tài khoản đó không còn với `gone` thì `gone` bỏ dấu và thôi nêu, `stays` không đổi.
-///
-/// # Panics
-///
-/// Khi module nêu sai.
-pub async fn parted<P: PersonalData + EventHandler>(
-    part: &P,
-    (stays, gone): (&TenantContext, &TenantContext),
-    user: Uuid,
-) -> Result<(), Error> {
-    for (tenant, place) in [(gone, "khách mới"), (stays, "khách cũ")] {
-        assert!(listed(part, tenant).await?.contains(&user), "{place} phải nêu người còn dấu ở đó");
-    }
-    deleted(part, gone, user).await?;
-    assert!(!listed(part, gone).await?.contains(&user), "khách mới còn nêu người đã xoá");
-    assert!(listed(part, stays).await?.contains(&user), "xoá ở khách mới đụng tới khách cũ");
-    Ok(())
-}
-
-/// Đã gộp về `tenant`: vẫn nêu `user` ở dữ liệu của mình, và bỏ dấu một lần là hết, kể cả ở dữ liệu vừa sang.
-///
-/// # Panics
-///
-/// Khi module nêu sai.
-pub async fn joined<P: PersonalData + EventHandler>(
-    part: &P,
-    tenant: &TenantContext,
-    user: Uuid,
-) -> Result<(), Error> {
-    assert!(listed(part, tenant).await?.contains(&user), "gộp về thì mất dấu người");
-    deleted(part, tenant, user).await?;
-    assert!(!listed(part, tenant).await?.contains(&user), "còn nêu người đã xoá sau khi gộp");
-    Ok(())
 }
 
 /// Soát từng cột: bỏ hết dấu đang có, đặt một ID mới vào đúng một dòng của cột, module phải nêu đúng ID đó, và thôi nêu sau khi nghe tin tài khoản bị xoá.

@@ -6,9 +6,9 @@ use autoxide_testkit::http::StatusCode;
 use serde_json::{Value, json};
 
 use crate::org_tests::{call, publish};
-use crate::relocation_tests::{World, draft, put, term};
 use crate::restrictions_public_tests::{lift, restrict};
 use crate::restrictions_sites_tests::{at, set};
+use crate::world_tests::{World, draft, put, term};
 
 const USED: &str = "content.restricted_address_used";
 

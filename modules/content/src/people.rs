@@ -21,7 +21,6 @@ use uuid::Uuid;
 use crate::ai_label::EntryAi;
 use crate::api::RESTRICTION_MONTHS;
 use crate::authors::{self, Author};
-use crate::authors_erased;
 use crate::entity::{Entry, EntryListing};
 use crate::held_files::HeldFiles;
 use crate::restrictions::Restriction;
@@ -322,8 +321,6 @@ impl SubjectData for People {
         let author =
             transaction.find::<Author>().filter(Author::ID.eq(*id)).for_update().all().await?;
         authors::erase(&transaction, tenant, self.outbox.as_ref(), &author).await?;
-        // Kể cả khi không thấy hồ sơ: người quản lý có thể đã xoá tay nó trước khi người đó đòi, mà một nhánh đã tách còn giữ bản chép.
-        authors_erased::remember(&transaction, tenant.id(), [*id]).await?;
         transaction.commit().await?;
         if author.is_empty() {
             return Ok(());

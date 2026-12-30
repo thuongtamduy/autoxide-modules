@@ -259,7 +259,7 @@ async fn so_truy_van_khong_tang_theo_so_banner() {
     .unwrap();
 }
 
-/// Ba khách — hai chung một database, một database riêng — cùng khoá vị trí `home.hero`: mỗi khách chỉ thấy banner
+/// Ba khách cùng khoá vị trí `home.hero`: mỗi khách chỉ thấy banner
 /// của mình qua endpoint công khai và API quản trị; khách không có vị trí nhận 404; không route đọc / tool nào lộ dữ
 /// liệu sang khách khác; ghi chéo khách (sửa / xoá banner, sắp lại bằng id của khách khác) không được.
 #[tokio::test]
@@ -270,7 +270,7 @@ async fn khach_khong_thay_banner_cua_nhau() {
             .tenant("shared")
             .tenant("neighbour")
             .tenant("empty")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &MANAGER)
             .user_in("neighbour", "token-neighbour", ADA, &MANAGER)
             .user_in("own", "token-own", ADA, &MANAGER)

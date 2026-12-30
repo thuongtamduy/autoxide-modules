@@ -349,7 +349,7 @@ async fn anh_cong_khai_cua_khach_khac_khong_dung_duoc() {
         let app = TestApp::builder(test)
             .tenant("shared")
             .tenant("neighbour")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &EDITOR)
             .user_in("neighbour", "token-neighbour", ADA, &EDITOR)
             .user_in("own", "token-own", ADA, &EDITOR)

@@ -1,7 +1,7 @@
 //! Xem quy ước địa chỉ của các website và thử trước khi đổi (`GET /addresses`, `POST /addresses/check`, tool MCP).
 //!
 //! Lúc lưu cài đặt, `setting_guard.rs` đã từ chối bộ tiền tố sai. `check` để giao diện xem trước cả bộ (ba tiền tố một lúc, địa chỉ cũ nào sẽ
-//! chuyển hướng). `GET /addresses` nói ra chỗ sai không đi qua lệnh lưu: cấu hình của chương trình đổi, khách được tách / gộp, trang đăng sau
+//! chuyển hướng). `GET /addresses` nói ra chỗ sai không đi qua lệnh lưu: cấu hình của chương trình đổi, trang đăng sau
 //! khi đã đặt tiền tố. Lúc chạy thì tiền tố trùng nhau hay trùng ngôn ngữ bị bỏ qua, trang có sẵn thắng bài viết ở cùng địa chỉ.
 
 use autoxide_kernel::access::Principal;

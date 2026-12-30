@@ -57,8 +57,8 @@ Nguyên văn và lý do ở `CLAUDE.md` của core; tóm lại:
   ghi cùng transaction (`Outbox::record`). Logic ở service; handler chỉ lấy vào → kiểm permission → gọi service → trả
   envelope. Mọi route có `#[endpoint]` + `routes![…]`, dưới `/api/v1/<module>`. Kiểm quyền bằng permission
   `<module>.<việc>`, không tên role. REST và MCP dùng chung service. Crate module chỉ mở `pub mod api` và `pub fn module`.
-- **Sáu thứ phủ đủ mọi module (chủ dự án; luật chung của core):** MCP, AI (bộ quét nội dung), thông báo, nhập / xuất file, tìm kiếm chung, số liệu tổng quan. Thiếu mà không
-  ghi lý do "không cần" thì module chưa xong. Nghĩa của từng thứ, thứ nào đang có hiệu lực: `docs/DECISIONS.md`, "Sáu thứ phủ đủ".
+- **Mỗi module bắt buộc có MCP (chủ dự án, 29/12/2026; luật chung của core):** việc nào làm được qua REST thì có tool cùng quyền, cùng service. AI (bộ quét nội dung), thông báo, nhập / xuất file, tìm kiếm chung,
+  số liệu tổng quan làm khi có nhu cầu, không làm thì khỏi ghi lý do. Cách làm từng thứ: `docs/DECISIONS.md`, "MCP bắt buộc, năm thứ còn lại tuỳ chọn".
 - **Dữ liệu:** ID UUIDv7 sinh trong ứng dụng; tiền là số nguyên đơn vị nhỏ nhất + mã tiền tệ; thời gian UTC. Bảng cấp
   khách có `tenant_id`, truy vấn qua `tenant.db()`. Đọc `read()`, dữ liệu dẫn tới ghi đọc `read_latest()` hay trong
   transaction; transaction ngắn, không gọi mạng. Migration qua `autoxide_kernel::migration`, có `down`; đã phát hành
@@ -75,23 +75,23 @@ Nguyên văn và lý do ở `CLAUDE.md` của core; tóm lại:
 
 ## Gate — định nghĩa "xong"
 
-- `./check.sh` xanh (định dạng, `cargo autoxide check modules`, clippy `-D warnings`, build, test SQLite; có
-  `POSTGRES_URL` thì test cả PostgreSQL). CI chạy đúng file này; commit cuối phải xanh trên CI.
+- `./check.sh` xanh (định dạng, `cargo autoxide check modules`, clippy `-D warnings`, build, test SQLite). CI chạy đúng file này, thêm
+  PostgreSQL; commit cuối phải xanh trên CI.
 - CI chạy tay ở nhánh chỉ test crate bị đụng và crate dùng nó; `full=true` thì chạy đủ, `main` luôn đủ
   (`docs/DECISIONS.md`, "CI chia shard").
 - Gate đỏ thì sửa code — không nới gate, không tắt lint, không bỏ qua test.
 - Code mới có test; test chạm database dùng `TestDatabase::run`, test REST / MCP dùng `TestApp::builder`. Thứ ghi
   đồng thời (slug duy nhất, `If-Match`, tồn kho, số chứng từ) có test đồng thời. Mỗi module có test cách ly khách
   (`leak_check`) và test bảng đúng luật (`schema_ownership_violations`, `schema_tenancy_violations`).
-- Trên máy chỉ chạy phần vừa sửa, trên cả hai database:
-  `CHECK_PACKAGE=<crate> POSTGRES_URL=postgres://…/postgres ./check.sh`. Toàn bộ để CI.
+- **Test PostgreSQL chỉ chạy trên CI** (chủ dự án, 29/12/2026). Trên máy chỉ chạy SQLite, phần vừa sửa: `CHECK_PACKAGE=<crate> ./check.sh`.
+  Postgres trên máy chỉ khi gỡ lỗi chỉ Postgres có (`POSTGRES_URL=postgres://…/postgres`).
 - Lệnh cargo gõ tay luôn kèm `--all-targets` (cả code test). Sắp chạy clippy (hay `./check.sh`) thì không chạy
   `cargo check` trước: clippy làm cả việc đó, chạy cả hai là trả tiền hai lần.
 - **Kiểm độc lập** bắt buộc với thay đổi chạm bảo mật / phân quyền, nội dung người dùng đưa vào rồi hiển thị (lọc
   HTML, link), tiền, thuế, chứng từ, dữ liệu cá nhân, cách ly dữ liệu giữa khách, hay migration xoá dữ liệu; việc khác
   thì không cần (`docs/DECISIONS.md`, "Nhịp làm"). Trước khi push, một agent
-  khác (effort cao) chỉ đọc diff và hợp đồng, không đọc kết luận của người viết. Một vòng; sửa mục chặn / cao / nên
-  sửa; một vòng xem lại chỉ khi có mục chặn hay cao; mục thấp sửa luôn nếu rẻ.
+  khác (effort cao) chỉ đọc diff và hợp đồng, không đọc kết luận của người viết. Lặp tới khi một lượt không còn lỗi chặn / cao (chủ dự án, 29/12/2026), rồi
+  dừng; lỗi vừa / thấp còn lại KHÔNG ghi vào repo, liệt kê trong báo cáo.
 
 ## Phát triển nhanh (chủ dự án)
 
@@ -106,7 +106,7 @@ Nguyên văn và lý do ở `CLAUDE.md` của core; tóm lại:
   việc). Số migration được chia trước để phiên song song không trùng.
 - Nhánh (chủ dự án, 22/12/2026): việc của một module làm trên nhánh `claude/<module>`; mọi phiên của module đó chỉ
   push vào nhánh này (trước khi push: `git fetch origin claude/<module> && git merge --no-edit FETCH_HEAD`, test phần
-  mình xanh trên hai database). Xong cả module mới merge vào `main` một lần, sau khi `./check.sh` đủ trên hai database.
+  mình xanh trên SQLite). Xong cả module mới merge vào `main` một lần, sau khi CI đủ (`full=true`) xanh trên hai database.
   Hotfix: nhánh `claude/hotfix-<tên>` từ `main`. Không mở PR, không force-push, không tag, không phát hành khi chưa được
   giao. Chi tiết: `docs/DECISIONS.md`, mục Cách làm.
 

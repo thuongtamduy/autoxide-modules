@@ -360,7 +360,7 @@ async fn khach_khong_thay_seo_cua_nhau() {
         let app = TestApp::builder(test)
             .tenant("shared")
             .tenant("neighbour")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &MANAGER)
             .user_in("neighbour", "token-neighbour", ADA, &MANAGER)
             .user_in("own", "token-own", ADA, &MANAGER)

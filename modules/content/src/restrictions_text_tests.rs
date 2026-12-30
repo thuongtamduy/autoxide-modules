@@ -1,5 +1,5 @@
 //! Chữ tự do trong sổ lệnh ẩn (`restrictions_clean.rs`): giữ khi có yêu cầu xoá dữ liệu, tự xoá khi hết hạn, phần còn lại của sổ ở lại tới hạn
-//! riêng; đi qua tách / gộp khách; bản xuất nói rõ. Đồng hồ cố định, chạy theo lịch thật của core, trên SQLite và PostgreSQL.
+//! riêng; bản xuất nói rõ. Đồng hồ cố định, chạy theo lịch thật của core, trên SQLite và PostgreSQL.
 
 use autoxide_kernel::privacy::Subject;
 use autoxide_kernel::time::{Duration, Timestamp};
@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::org_tests::{call, id, made, publish};
-use crate::relocation_tests::{World, draft};
 use crate::restrictions_public_tests::app;
 
 /// Người khiếu nại, ở mọi ô chữ gõ tay.
@@ -152,49 +151,6 @@ async fn chu_tu_xoa_dung_han_phan_con_lai_o_lai() {
         run(&app).await;
         assert_eq!(row(&app, "ada", complaint).await, None);
         assert_eq!(row(&app, "ada", active).await.as_ref(), Some(&before[2]));
-    })
-    .await
-    .unwrap();
-}
-
-/// Sổ đi theo website: ở khách mới (database khác) hay sau khi gộp về, chữ vẫn tự xoá đúng hạn đếm từ lúc gỡ ẩn, không đếm lại từ đầu.
-#[tokio::test]
-async fn chu_tu_xoa_dung_han_qua_tach_va_gop() {
-    TestDatabase::run(async |test| {
-        let world = World::new(test).await;
-        let app = &world.app;
-        app.clock().set(day(2031, 1, 15));
-        let mut orders = Vec::new();
-        for (slug, unit) in [("mot", world.north), ("hai", world.north), ("o-lai", world.south)] {
-            let post = draft(app, "boss", unit.as_uuid(), "post", slug).await;
-            publish(app, "boss", &post).await;
-            orders.push(hide(app, "boss", &post, "complaint").await);
-        }
-        let [first, second, stays] = &orders[..] else { unreachable!() };
-        show(app, "boss", first).await;
-        show(app, "boss", stays).await;
-        app.clock().set(day(2031, 5, 15));
-        show(app, "boss", second).await;
-        let before = row(app, "boss", first).await.unwrap();
-        let later = row(app, "boss", second).await.unwrap();
-
-        app.clock().set(day(2031, 12, 1));
-        world.split().await;
-        assert_eq!(row(app, "north", first).await.as_ref(), Some(&before), "chữ đi theo");
-        assert_eq!(row(app, "boss", first).await, None, "khách cũ không giữ bản nào");
-        app.clock().set(day(2032, 1, 16));
-        run(app).await;
-        assert_text_gone(&row(app, "north", first).await.unwrap(), &before);
-        assert_eq!(row(app, "north", second).await.as_ref(), Some(&later), "chưa tới hạn");
-        let left = row(app, "boss", stays).await.unwrap();
-        assert!(!left["restriction"].to_string().contains(NAME), "{left}");
-
-        app.merge_tenant("acme-north", "acme", world.root).await.unwrap();
-        assert_text_gone(&row(app, "boss", first).await.unwrap(), &before);
-        assert_eq!(row(app, "boss", second).await.as_ref(), Some(&later), "chữ đi theo");
-        app.clock().set(day(2032, 5, 16));
-        run(app).await;
-        assert_text_gone(&row(app, "boss", second).await.unwrap(), &later);
     })
     .await
     .unwrap();

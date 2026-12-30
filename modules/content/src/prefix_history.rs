@@ -5,8 +5,8 @@
 //! Không ghi một chuyển hướng cho từng bài: khách nghìn bài đổi tiền tố là nghìn dòng, và chuyển hướng ở quy ước mới lại phải
 //! viết lại.
 //!
-//! Dòng mang nút của website như mọi dữ liệu khác (nút gốc: tiền tố chung của khách), nên đi theo khi tách / gộp khách và
-//! website chỉ nhận tiền tố cũ của nút mình và các nút trên.
+//! Dòng mang nút của website như mọi dữ liệu khác (nút gốc: tiền tố chung của khách); website chỉ nhận tiền tố cũ của nút mình và
+//! các nút trên.
 //!
 //! Ghi ở hai chỗ, cùng một hàm:
 //! - mỗi lần ĐĂNG, trong transaction của việc đăng: địa chỉ nào từng công khai thì tiền tố của nó đã ở đây, kể cả khi sau đó
@@ -94,8 +94,7 @@ pub(crate) async fn remember(
         {
             continue;
         }
-        // Cài đặt còn nêu nút đã tách sang khách khác hay đã xoá: website đó không mở được nữa, mà dòng ghi cho nút ấy sẽ trùng với
-        // dòng đã đi theo nhánh và chặn việc gộp về. Nút gốc luôn được: khách có thể chưa dựng cây.
+        // Cài đặt còn nêu nút đã xoá: website đó không mở được nữa. Nút gốc luôn được: khách có thể chưa dựng cây.
         if *org != addresses::tenant_unit(tenant)
             && !OrgTree::contains(transaction, tenant.id(), OrgId::from_uuid(*org)).await?
         {

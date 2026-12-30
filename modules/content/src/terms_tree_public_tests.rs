@@ -314,7 +314,7 @@ async fn khach_khac_khong_thay_cay() {
         let app = TestApp::builder(test)
             .tenant("shared")
             .tenant("neighbour")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", 1, &PUBLISHER)
             .user_in("neighbour", "token-neighbour", 1, &PUBLISHER)
             .user_in("own", "token-own", 1, &PUBLISHER)

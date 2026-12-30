@@ -228,14 +228,14 @@ async fn thieu_secret_thi_tinh_nang_tat() {
     .unwrap();
 }
 
-/// Hai khách (một khách chung database, một khách database riêng): token của khách này gửi tới khách kia bị từ chối
+/// Hai khách: token của khách này gửi tới khách kia bị từ chối
 /// như token sai; route đọc của khách kia không lộ bài.
 #[tokio::test]
 async fn token_cua_khach_nay_khong_mo_duoc_o_khach_kia() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &EDITOR)
             .user_in("own", "token-own", ADA, &EDITOR)
             .setting("APP_CONTENT_PREVIEW_SECRET", SECRET)

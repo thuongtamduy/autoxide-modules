@@ -45,7 +45,7 @@ const MAX_PER_RUN: usize = 10;
 /// để bài lỡ còn lên trong ngày.
 pub(crate) const SECOND_RUN_AFTER: Duration = Duration::from_hours(1);
 
-/// Lịch đăng trễ tối đa bấy nhiêu mà vẫn đăng (máy chủ dừng, gói của khách đang chỉ đọc…); trễ hơn thì `failed` với
+/// Lịch đăng trễ tối đa bấy nhiêu mà vẫn đăng (máy chủ dừng, module đang tắt…); trễ hơn thì `failed` với
 /// `content.schedule_missed`: một bài bỗng lên website nhiều ngày sau giờ hẹn là điều không ai còn chờ. Một ngày: bài lỡ vì
 /// sự cố ban đêm hay cuối ngày vẫn lên khi máy chủ chạy lại.
 pub(crate) const MAX_LATE: Duration = Duration::from_hours(24);
@@ -196,7 +196,7 @@ impl EntryService {
         schedule: &Schedule,
     ) -> Result<Prepared, Error> {
         let requested_by = schedule.requested_by.as_ref().ok_or_else(owner_deleted)?;
-        let snapshot = asked_here(tenant, requested_by)?;
+        let snapshot = asked(requested_by)?;
         // Không có bộ kiểm lại (service dựng thiếu): đóng, không tin bản chụp quyền.
         let recheck = self.recheck().ok_or_else(|| {
             Error::internal("content schedules cannot run: the service has no permission recheck")
@@ -265,29 +265,18 @@ impl EntryService {
             )
             .await?;
         // Người chỉ đăng được bài của mình không nằm trong nhóm người đăng: báo riêng họ.
-        let asked = before.requested_by.as_deref().and_then(|by| asked_here(tenant, by).ok());
-        let asked = asked.map(|snapshot| snapshot.restore());
-        crate::notice::schedule_failed(&transaction, tenant, &after, asked.as_ref()).await?;
+        let person = before.requested_by.as_deref().and_then(|by| asked(by).ok());
+        let person = person.map(|snapshot| snapshot.restore());
+        crate::notice::schedule_failed(&transaction, tenant, &after, person.as_ref()).await?;
         transaction.commit().await?;
         tracing::warn!(entry_id = %before.entry_id, schedule_id = %id, code, "content schedule failed");
         Ok(())
     }
 }
 
-/// Bản chụp quyền `requested_by` của người hẹn, ở khách `tenant`. Lịch sang khách này khi tách / gộp khách thì bản chụp còn mang
-/// khách cũ: đổi thành của cùng tài khoản đó ở đây — để nguyên thì core từ chối mọi lịch, kể cả của người vẫn quản trị website này.
-///
-/// Không cho thêm quyền: người gọi cắt bản chụp theo quyền tài khoản đó CÒN giữ ở `tenant` (`PrincipalSnapshot::recheck`); không có
-/// tài khoản hay không có quyền đăng ở đây thì lịch hỏng kèm mã lỗi, như khi họ bị thu quyền. Dòng lịch chỉ đổi khách qua core, nên bản
-/// chụp mang khách khác luôn là của lượt tách / gộp.
-fn asked_here(tenant: &TenantContext, requested_by: &str) -> Result<PrincipalSnapshot, Error> {
-    let snapshot: PrincipalSnapshot =
-        serde_json::from_str(requested_by).map_err(Error::internal)?;
-    let person = snapshot.restore();
-    if person.tenant_id() == tenant.id() {
-        return Ok(snapshot);
-    }
-    Ok(person.in_tenant(tenant.id()).snapshot())
+/// Bản chụp quyền `requested_by` của người hẹn. Quyền thật lúc chạy thì core kiểm lại (`PrincipalSnapshot::recheck`).
+fn asked(requested_by: &str) -> Result<PrincipalSnapshot, Error> {
+    serde_json::from_str(requested_by).map_err(Error::internal)
 }
 
 /// Lỗi `code` của mục `entry_id` có thể chỉ do thứ tự: trang cha chưa đăng mà còn lịch đăng đến hạn (không sau

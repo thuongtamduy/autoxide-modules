@@ -513,14 +513,14 @@ async fn tool_mcp_doc_cung_du_lieu() {
     .unwrap();
 }
 
-/// Hai khách trên một server, một ở database chung, một ở database riêng, cùng id người dùng: không khách nào thấy
+/// Hai khách trên một server, cùng id người dùng: không khách nào thấy
 /// gì của khách kia, qua bất kỳ route đọc hay tool nào.
 #[tokio::test]
 async fn khach_khong_thay_nhau() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &EDITOR)
             .user_in("own", "token-own", ADA, &EDITOR)
             .module(crate::module())

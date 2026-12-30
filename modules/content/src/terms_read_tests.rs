@@ -181,7 +181,7 @@ async fn doc_term_khong_lo_sang_khach_khac() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .module(crate::module())
             .build()
             .await

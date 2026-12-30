@@ -251,7 +251,7 @@ async fn so_truy_van_khong_tang_theo_so_bai() {
     .unwrap();
 }
 
-/// Ba khách trên một server — hai chung một database, một database riêng — cùng slug bài / chuyên mục / tác giả: endpoint
+/// Ba khách trên một server cùng slug bài / chuyên mục / tác giả: endpoint
 /// công khai của mỗi khách chỉ thấy dữ liệu của chính nó (thiếu lọc `tenant_id` ở khách chung database sẽ lộ ở đây),
 /// khách không có dữ liệu không thấy gì; không route đọc / tool nào lộ dữ liệu sang khách khác.
 #[tokio::test]
@@ -262,7 +262,7 @@ async fn khach_khong_thay_nhau_qua_endpoint_cong_khai() {
             .tenant("shared")
             .tenant("neighbour")
             .tenant("empty")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &PUBLISHER)
             .user_in("neighbour", "token-neighbour", ADA, &PUBLISHER)
             .user_in("own", "token-own", ADA, &PUBLISHER)

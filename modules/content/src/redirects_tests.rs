@@ -477,14 +477,14 @@ async fn tra_cuu_va_tool_mcp() {
     .unwrap();
 }
 
-/// Hai khách (một ở database chung, một ở database riêng), cùng id người dùng: không thấy, không sửa / xoá được
+/// Hai khách, cùng id người dùng: không thấy, không sửa / xoá được
 /// chuyển hướng của nhau; cùng nguồn ở hai khách vẫn được; chuỗi / vòng không tính chuyển hướng của khách kia.
 #[tokio::test]
 async fn khach_khong_thay_chuyen_huong_cua_nhau() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &MANAGER)
             .user_in("own", "token-own", ADA, &MANAGER)
             .module(crate::module())

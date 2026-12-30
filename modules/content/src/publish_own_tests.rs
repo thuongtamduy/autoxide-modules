@@ -333,7 +333,7 @@ async fn khach_khong_dang_bai_cua_nhau() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "one", WRITER, &AUTHOR)
             .user_in("own", "two", WRITER, &AUTHOR)
             .module(crate::module())

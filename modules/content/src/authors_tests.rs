@@ -358,7 +358,7 @@ async fn xoa_tai_khoan_xoa_ho_so_tac_gia() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &EDITOR)
             .user_in("own", "token-own", ADA, &EDITOR)
             .module(crate::module())
@@ -420,10 +420,10 @@ async fn xoa_tai_khoan_xoa_ho_so_tac_gia() {
         // Khách `own` (cùng id người dùng, tài khoản khác) không bị đụng.
         let own = read("token-own", entries[1].clone()).await;
         assert_eq!(slugs(&own), ["cua-ada", "cua-cam", "khong-tai-khoan"]);
-        // Không còn dòng nối trỏ vào hồ sơ đã xoá (`all_tenants` chỉ thấy database chung: khách `shared`).
+        // Không còn dòng nối trỏ vào hồ sơ đã xoá: hai hồ sơ ở `shared`, ba ở `own`.
         let authors: Vec<Uuid> = all_authors(&app).await.iter().map(|a| a.id).collect();
-        assert_eq!(authors.len(), 2);
-        assert_eq!(all_links(&app).await.len(), 2);
+        assert_eq!(authors.len(), 5);
+        assert_eq!(all_links(&app).await.len(), 5);
         assert!(all_links(&app).await.iter().all(|link| authors.contains(&link.author_id)));
     })
     .await
@@ -462,14 +462,14 @@ async fn xuat_du_lieu_ca_nhan_cua_tac_gia() {
     .unwrap();
 }
 
-/// Hai khách (một ở database chung, một ở database riêng), cùng id người dùng: không thấy tác giả của nhau qua route
+/// Hai khách, cùng id người dùng: không thấy tác giả của nhau qua route
 /// đọc nào; không gắn được tác giả của khách khác vào bài của mình; cùng slug ở hai khách vẫn được.
 #[tokio::test]
 async fn khach_khong_thay_tac_gia_cua_nhau() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &EDITOR)
             .user_in("own", "token-own", ADA, &EDITOR)
             .module(crate::module())

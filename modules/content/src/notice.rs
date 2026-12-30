@@ -20,7 +20,7 @@ use autoxide_kernel::job::{
     EnqueueOptions, Job, JobContext, JobHandler, JobQueue, JobRegistration,
 };
 use autoxide_kernel::module::StartContext;
-use autoxide_kernel::tenancy::{TenantContext, root_of};
+use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration, Timestamp};
 use autoxide_notifications::api::{
     Category, Channel, HolderUnits, MAX_UNITS, Notification, NotificationKind,
@@ -41,9 +41,6 @@ const REVIEWS: Duration = Duration::from_hours(1);
 pub(crate) const FAILURES: Duration = Duration::from_mins(10);
 /// Chờ thêm sau khi hết khoảng: việc ghi giờ trước khi commit.
 const GRACE: Duration = Duration::from_mins(1);
-
-/// Khách vừa tách ra nhìn lại chừng này trước lúc tách ([`after_split`]): đủ một khoảng dài nhất đang chờ cộng thời gian chép dữ liệu.
-const BEFORE_SPLIT: Duration = Duration::from_hours(3);
 
 const CHANNELS: &[Channel] = &[Channel::InApp, Channel::Email];
 /// Trang quản trị mở từ thông báo. Giao diện phải có hai trang này; chúng đọc `GET /reviews` và `GET /schedules?status=failed`.
@@ -172,34 +169,6 @@ pub(crate) async fn schedule_failed(
     Ok(())
 }
 
-/// Khách `tenant` tách ra lúc `split_at`. Lượt báo đang chờ ở khách cũ ở lại đó và không thấy bài của nhánh nữa, nên khách mới xếp lại cho việc còn dở:
-/// bài gửi duyệt và lịch hỏng từ [`BEFORE_SPLIT`] trước lúc tách tới giờ (module có thể bật lại nhiều ngày sau), và bài mất chuyên mục vì dời nút trước lúc tách. Việc khách cũ đã báo ngay
-/// trước lúc tách thì được nhắc lại: thừa một tin còn hơn sót.
-pub(crate) async fn after_split(
-    transaction: &TenantTx,
-    tenant: &TenantContext,
-    split_at: Timestamp,
-) -> Result<(), Error> {
-    let now = Timestamp::now();
-    for (what, length, key) in
-        [(What::Reviews, REVIEWS, "reviews"), (What::Failures, FAILURES, "failures")]
-    {
-        let current = Span::around(now, length);
-        let span = Span { from: split_at.min(current.from) - BEFORE_SPLIT, to: current.to };
-        let units = match what {
-            What::Reviews => reviews(transaction, span).await?,
-            What::Failures => failures(transaction, span).await?,
-        };
-        if !units.is_empty() {
-            // Khoá của khoảng hiện tại: việc mới trong khoảng này không xếp thêm lượt nữa, lượt này nói luôn cho nó.
-            let options = current.options(key);
-            queue().enqueue(transaction, tenant, &TellPublishers { what, span }, options).await?;
-        }
-    }
-    let root = root_of(tenant.id()).as_uuid();
-    crate::moved_units::queue(transaction, tenant, root).await
-}
-
 fn queue() -> JobQueue {
     JobQueue::new("content")
 }
@@ -212,13 +181,10 @@ pub(crate) fn start(context: &mut StartContext<'_>) -> Result<(), Error> {
         notifier.declare(SCHEDULES_FAILED)?;
         notifier.declare(LINKS_LOST)?;
     }
-    // Chạy cả khi gói của khách chỉ đọc: bài vẫn đang chờ, lịch vẫn hỏng.
     let publishers = Arc::new(ToPublishers(notifier.clone()));
-    let publishers = JobRegistration::new(TellPublishers::KIND, publishers);
-    context.job(publishers.allowed_while_read_only())?;
+    context.job(JobRegistration::new(TellPublishers::KIND, publishers))?;
     crate::moved_units::start(context, notifier.clone())?;
-    let scheduler = JobRegistration::new(TellScheduler::KIND, Arc::new(ToScheduler(notifier)));
-    context.job(scheduler.allowed_while_read_only())
+    context.job(JobRegistration::new(TellScheduler::KIND, Arc::new(ToScheduler(notifier))))
 }
 
 struct ToPublishers(Option<Arc<dyn Notifier>>);

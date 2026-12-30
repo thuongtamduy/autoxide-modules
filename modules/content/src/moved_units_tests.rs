@@ -16,8 +16,8 @@ use uuid::Uuid;
 
 use crate::moved_units::{OnMoved, UNIT_MOVED};
 use crate::org_tests::{ALL, app_with, call, id, made, publish};
-use crate::relocation_tests::{draft, put, term};
 use crate::schedules_tests::later;
+use crate::world_tests::{draft, put, term};
 
 /// Dời nút như module tổ chức của core: đổi cây, rồi event.
 async fn move_unit(app: &TestApp, unit: OrgId, from: OrgId, to: OrgId) {

@@ -516,17 +516,17 @@ pub(crate) async fn forget_user(
     Ok(())
 }
 
-/// Chỉ người vào khách TRỰC TIẾP mới hẹn được: lối vào tạm (hỗ trợ, uỷ quyền, nhân sự nền tảng, "xem như") chỉ đúng lúc
+/// Chỉ người vào khách TRỰC TIẾP mới hẹn được: lối vào tạm (hỗ trợ, nhân sự nền tảng, "xem như") chỉ đúng lúc
 /// request, mà job chạy sau không kiểm lại được lối vào đó (`recheck` của core cũng từ chối; ở đây báo sớm lúc hẹn).
 fn check_requester(principal: &Principal) -> Result<(), Error> {
     let temporary = principal.operator_from().is_some()
         || principal.viewer().is_some()
-        || matches!(principal.access(), AccessPath::Delegation(_) | AccessPath::Support(_));
+        || matches!(principal.access(), AccessPath::Support(_));
     if temporary {
         return Err(Error::forbidden(
             "content.schedule_not_allowed",
-            "Only someone who signed in to this website directly can schedule: support, delegated, platform staff and \
-             view-as access cannot, as the schedule runs later without them.",
+            "Only someone who signed in to this website directly can schedule: support, platform staff and view-as \
+             access cannot, as the schedule runs later without them.",
         ));
     }
     Ok(())

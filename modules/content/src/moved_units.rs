@@ -3,7 +3,7 @@
 //!
 //! Không tự sửa. Bỏ dòng nối thì dời nhầm rồi dời lại là mất hết; đưa chuyên mục lên nút chung thì người quản lý nhánh cũ mất quyền sửa chuyên
 //! mục của họ. Dòng nối ở lại (dời lại chỗ cũ là hiện lại), và người đăng bài của các nút đó nhận MỘT tin, kèm danh sách bài phải xem
-//! (`GET /entries?lost_links=true`). Tách một nhánh thành khách riêng thì dòng nối kiểu này bị bỏ (`relocation_check.rs`).
+//! (`GET /entries?lost_links=true`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -97,11 +97,9 @@ pub(crate) fn start(
     context: &mut StartContext<'_>,
     notifier: Option<Arc<dyn Notifier>>,
 ) -> Result<(), Error> {
-    // Module tổ chức của core có thể không có trong chương trình. Chạy cả khi gói của khách chỉ đọc: website đã đổi rồi.
-    let moved = Subscription::optional(UNIT_MOVED, Arc::new(OnMoved));
-    context.subscribe(moved.allowed_while_read_only())?;
-    let tell = JobRegistration::new(TellMoved::KIND, Arc::new(ToMoved(notifier)));
-    context.job(tell.allowed_while_read_only())
+    // Module tổ chức của core có thể không có trong chương trình.
+    context.subscribe(Subscription::optional(UNIT_MOVED, Arc::new(OnMoved)))?;
+    context.job(JobRegistration::new(TellMoved::KIND, Arc::new(ToMoved(notifier))))
 }
 
 /// Các nút cùng thấy một bộ chuyên mục, thẻ và tác giả: bài ở đâu trong nhóm cũng hỏi bằng một điều kiện.

@@ -582,7 +582,7 @@ async fn khach_khong_thay_seo_cua_nhau() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &WRITER)
             .user_in("own", "token-own", ADA, &WRITER)
             .module(autoxide_files::module())

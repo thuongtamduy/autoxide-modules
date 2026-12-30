@@ -36,8 +36,7 @@ The API description is at `http://127.0.0.1:8080/api/v1/openapi.json`.
 
 ```bash
 cargo install --locked --git https://github.com/thuongtamduy/autoxide $(scripts/core-ref.sh) autoxide-cli
-./check.sh                                                                 # SQLite
-POSTGRES_URL=postgres://user:password@127.0.0.1:5432/postgres ./check.sh   # and PostgreSQL 19
+./check.sh   # on SQLite; CI runs it on PostgreSQL 19 too
 ```
 
 Rules for AI agents: [`AGENTS.md`](AGENTS.md).

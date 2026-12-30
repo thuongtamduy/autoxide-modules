@@ -23,8 +23,11 @@ Rules for AI agents of any tool. The full rules (Vietnamese) are in [`CLAUDE.md`
 - **Core upgrades:** the core is pinned in one place (the `autoxide*` lines of `Cargo.toml`, one tag); use only its
   stable Rust API (no `autoxide_kernel::unstable::…`); upgrade with `scripts/upgrade-core.sh` and
   `docs/UPGRADING-CORE.md`.
-- **Done means** `./check.sh` is green (format, `cargo autoxide check modules`, clippy, build, tests on SQLite, and
-  PostgreSQL when `POSTGRES_URL` is set) and CI is green. New code has tests on both databases.
+- **Every module has MCP tools** for what its REST endpoints do, with the same permissions. Content scanning, notifications,
+  import and export, search and dashboard figures are optional: add them when they are needed.
+- **Done means** `./check.sh` is green (format, `cargo autoxide check modules`, clippy, build, tests on SQLite) and CI is green,
+  which adds PostgreSQL. New code has tests that run on both databases. Locally run SQLite only; use PostgreSQL there
+  (`POSTGRES_URL`) only to debug a failure that SQLite does not show.
 - **CI on a branch** (`workflow_dispatch`) tests only the crates you touched and those that use them; pass `full=true`
   to run everything. `main` always runs everything.
 - **Cargo by hand:** always pass `--all-targets`; skip `cargo check` when clippy (or `./check.sh`) runs next.

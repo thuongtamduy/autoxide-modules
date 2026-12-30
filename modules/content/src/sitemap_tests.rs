@@ -601,7 +601,7 @@ async fn so_truy_van_sitemap_va_feed_khong_tang_theo_so_bai() {
     .unwrap();
 }
 
-/// Hai khách chung một database (và một khách database riêng), cùng slug, mỗi khách một địa chỉ website: sitemap và
+/// Ba khách, cùng slug, mỗi khách một địa chỉ website: sitemap và
 /// feed của mỗi khách chỉ có bài và địa chỉ của chính nó; không route đọc nào lộ sang khách khác.
 #[tokio::test]
 async fn khach_khong_thay_nhau_qua_sitemap_va_feed() {
@@ -612,7 +612,7 @@ async fn khach_khong_thay_nhau_qua_sitemap_va_feed() {
         let app = TestApp::builder(test)
             .tenant("shared")
             .tenant("neighbour")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &permissions)
             .user_in("neighbour", "token-neighbour", ADA, &permissions)
             .user_in("own", "token-own", ADA, &permissions)

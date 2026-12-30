@@ -463,7 +463,7 @@ async fn khach_khong_thay_lich_cua_nhau() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &PUBLISHER)
             .user_in("own", "token-own", ADA, &PUBLISHER)
             .publish_users()
@@ -574,7 +574,7 @@ async fn tool_mcp_lich() {
     .unwrap();
 }
 
-/// Lối vào tạm (hỗ trợ, uỷ quyền, nhân sự nền tảng) không hẹn được: job chạy sau không kiểm lại được lối vào đó.
+/// Lối vào tạm (hỗ trợ, nhân sự nền tảng) không hẹn được: job chạy sau không kiểm lại được lối vào đó.
 #[tokio::test]
 async fn loi_vao_tam_khong_hen_duoc() {
     TestDatabase::run(async |test| {
@@ -583,9 +583,8 @@ async fn loi_vao_tam_khong_hen_duoc() {
         let (id, _) = new_post(&app, "ada", "Hỗ trợ").await;
         let run_at = Timestamp::now() + Duration::from_mins(30);
         let support = ada().with_access(AccessPath::Support(Uuid::now_v7()));
-        let delegated = ada().with_access(AccessPath::Delegation(Uuid::now_v7()));
         let staff = ada().operating(TenantId::from_uuid(Uuid::now_v7()));
-        for principal in [support, delegated, staff] {
+        for principal in [support, staff] {
             let error = service(&app)
                 .create_schedule(
                     &tenant,

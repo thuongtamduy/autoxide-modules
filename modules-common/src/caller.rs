@@ -9,8 +9,8 @@ use autoxide_kernel::event::Actor;
 use autoxide_kernel::tenancy::TenantId;
 use uuid::Uuid;
 
-/// Một người đang làm (đăng nhập, API key loại người, nhân viên hỗ trợ), không qua MCP? AI agent, tài khoản dịch vụ, app, SCIM, job hệ
-/// thống thì không.
+/// Một người đang làm (đăng nhập, API key loại người, nhân viên hỗ trợ), không qua MCP? AI agent, tài khoản dịch vụ, app, job hệ thống
+/// thì không.
 pub fn is_person(principal: &Principal) -> bool {
     matches!(kind(principal), ActorKind::Human | ActorKind::Support)
 }

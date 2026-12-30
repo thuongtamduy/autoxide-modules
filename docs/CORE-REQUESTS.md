@@ -48,18 +48,10 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 - **Cần gì:** đưa `unstable::content` (`ContentKind`, `ContentField`, `ContentSource`, `ContentRecord`, `ContentText`, `Want`, `ContentChecker`, `Verdict`…, và `Contents` cho bộ quét), `Manifest::unstable(…).content`, cùng `TestApp::undeclared_content`,
   `unloaded_content` ra hạng ổn định.
-- **Vì sao chung:** luật "sáu thứ" bắt mọi module khai, nên mọi module phải bật feature `unstable` cho mã chạy thật; khi đó trình biên dịch không còn chặn thứ thử nghiệm nào khác. Không thuộc ngành nào; không phụ thuộc database.
+- **Vì sao chung:** module nào nhận chữ hay ảnh của người dùng cũng nên khai, và khai thì phải bật feature `unstable` cho mã chạy thật; khi đó trình biên dịch không còn chặn thứ thử nghiệm nào khác. Không thuộc ngành nào; không phụ thuộc database.
 - **Module dùng:** cả mười module (ngay); mọi module sau.
 - **Tạm thời trong module:** dùng bản thử nghiệm, chỉ phần này (`DECISIONS.md`, mục Cách làm).
 - **Ngày ghi / báo điều phối:** 26/12/2026
-
-### Xoá hẳn một khách không phải là mọi người ở đó xoá tài khoản
-
-- **Cần gì:** `privacy.forget_gone` phân biệt "người đó xoá tài khoản" với "khách nắm tài khoản bị xoá hẳn". Khách đã tách ra còn giữ dữ liệu của những tài khoản chỉ có ở khách cũ thì: chặn hay cảnh báo lúc xoá khách cũ (nêu số người), hoặc chép tài khoản sang trước, hoặc coi họ là người không còn tài khoản mà không dọn.
-- **Vì sao chung:** module nào khai `PersonalData::people` cũng gặp; tách khách là việc của core. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `customers`, `orders`, `engage`, `promotions` (ngay).
-- **Tạm thời trong module:** dặn người vận hành cho khách cũ tạm nghỉ, đừng xoá (`DECISIONS.md`, "Vận hành").
-- **Ngày ghi / báo điều phối:** 27/12/2026
 
 ### Bỏ app thì core bỏ các phần module đã góp
 
@@ -69,14 +61,6 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** giữ `Weak` trong guard; `server/tests/released.rs` canh cả server.
 - **Số đo** (27/12/2026, SQLite, bản debug, 20 bài của `shipping` chạy một luồng): khi còn vòng thì cuối lượt 1,6 GB, 82 luồng, 223 file mở và còn tăng; gỡ vòng thì đứng ở 0,6 GB, 7 luồng, 20 file mở. Mỗi app bị giữ lại tốn chừng 50 MB.
 - **Ngày ghi / báo điều phối:** 27/12/2026
-
-### Đi theo dữ liệu qua hơn 32 khách, hay nói là đã dừng
-
-- **Cần gì:** `TenantDirectory::link_tenants` theo tối đa 32 khách từ một khách rồi dừng, và `LinkTenants::ensure_complete` vẫn trả `Ok`: nó chỉ nói về khách bị bỏ qua vì đang không phục vụ. Cần `ensure_complete` trả lỗi khi lượt đi bị cắt ở trần (đủ để người gọi biết mình chưa hỏi hết), và tốt hơn nữa là không có trần, hay đi tiếp được từ chỗ dừng.
-- **Vì sao chung:** module nào có link, địa chỉ nhận tin hay mã đưa ra ngoài cũng phải hỏi mọi khách mà dữ liệu đã sang trước khi kết luận "không ai có". Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `shipping` (ngay: tưởng đã hỏi đủ thì tiền có thể vào nhầm đơn); `engage` (link trong thư).
-- **Tạm thời trong module:** ghi giới hạn cho người vận hành (`DECISIONS.md`, Module `shipping`, "Tách, gộp khách").
-- **Ngày ghi / báo điều phối:** 28/12/2026
 
 ### Câu lỗi của tool MCP chỉ nêu tên trường
 
@@ -94,47 +78,6 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Module dùng:** `inventory` (ngay: điều chỉnh, chốt kiểm kê, chênh lệch chuyển kho, giá vốn, gỡ số sê-ri, trả khoá của lần giữ); `content`, `catalog` (ngay: gỡ ẩn, xoá chứng cứ).
 - **Tạm thời trong module:** `inventory` từ chối mọi lệnh qua MCP ở cả chỗ có và chỗ không có bước duyệt, agent đi qua REST; `content`, `catalog` theo core ở chỗ có bước duyệt. Hướng dẫn vận hành: khoá của agent phải là loại agent.
 - **Ngày ghi / báo điều phối:** 27/12/2026
-
-### Gộp khách: bản chép cùng ID ở một nhánh khác
-
-- **Cần gì:** hai nhánh từng tách từ cùng một khách, cùng gộp vào một khách thứ ba, thì dòng chép từ nút trên của MỖI nhánh đều được giữ. Hai cách đều dùng được: (a) lúc gộp, dòng trùng khoá chính với một dòng khách nhận đang giữ ở nút KHÔNG nằm trên nhánh vừa về thì chèn với ID mới,
-  các dòng đi cùng nó trỏ sang ID đó; (b) lúc tách, dòng chép nhận ID suy ra từ (ID gốc, khách nhận), kèm một cách biết dòng gốc của nó. Gộp về đúng khách cũ thì vẫn là một dòng như nay.
-- **Vì sao chung:** `copy_on_split`, `copy_referenced`, `binding_below` giữ nguyên ID là việc của core; module nào có dữ liệu hay lệnh đặt ở nút trên cũng gặp. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `catalog` (ngay: danh mục, thương hiệu, thuộc tính, quy tắc bán, nhóm hàng), `engage` (ngay: lệnh chặn người bình luận), `content` (ngay: chuyên mục, thẻ, tác giả); `customers`, `inventory`, `promotions`, `shipping` (sau).
-- **Tạm thời trong module:** `catalog` tự chèn lại quy tắc bán, nhóm hàng và lệnh ẩn, bản chạy thử cảnh báo với danh mục, thương hiệu, thuộc tính (`relocation/merging.rs`); `engage` nhờ người vận hành đặt lại lệnh ở nhánh gộp sau; `content` đưa chuyên mục, tác giả dùng chung lên nút chung gần nhất (`relocation_check.rs`); người vận hành được dặn không gộp như vậy (`DECISIONS.md`, "GỘP: trước" mục 0 và 7).
-- **Ngày ghi / báo điều phối:** 28/12/2026
-
-### Gộp khách: dòng con của dòng chép theo dòng cha
-
-- **Cần gì:** cách khai "dòng con chỉ chèn khi dòng cha cũng được chèn": khách nhận đã giữ dòng cha (bản của lần tách trước) thì dòng con của khách bị gộp không sang.
-- **Vì sao chung:** bản ghi nhiều ngôn ngữ để chữ và SEO ở bảng con; hai bên cùng giữ một bản ghi thì phải chọn trọn bản của một bên. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `catalog`, `content` (ngay).
-- **Tạm thời trong module:** `catalog` giữ hợp của hai bên: ngôn ngữ chỉ khách kia có thì vẫn sang; ghi cho người vận hành ở "GỘP: sau". `content` tự bỏ lại chữ và SEO của khách bị gộp bằng `RelocationCheck` thử nghiệm.
-- **Ngày ghi / báo điều phối:** 28/12/2026
-
-### Tách / gộp khách: chép khi tách, bỏ khi gộp về
-
-- **Cần gì:** một cách khai cho bảng được chép sang khi tách mà lúc gộp về khách cũ thì không chèn dòng từng được chép (dòng khách nhận đã xoá trong lúc tách không trở lại), còn dòng khách kia tự tạo thì vẫn sang.
-- **Vì sao chung:** danh sách nào thuộc cả khách mà mỗi bên tự sửa sau khi tách cũng gặp. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `catalog` (từ đồng nghĩa; ngay); `moderation` (từ khoá, nhóm từ đã tắt; ngay).
-- **Tạm thời trong module:** ghi cho người vận hành ở "GỘP: sau". `moderation` khai `unstable::tenancy::TablePolicy` (chép khi tách, bỏ mọi dòng của khách kia khi gộp).
-- **Ngày ghi / báo điều phối:** 28/12/2026
-
-### Bản chạy thử tách / gộp so gói của hai bên
-
-- **Cần gì:** bản chạy thử cảnh báo khi gói của khách đích thiếu một module mà khách nguồn đang bật và có dữ liệu đi cùng, kèm tên module.
-- **Vì sao chung:** module tắt thì không nghe được event báo đã tách / gộp xong; đúng với mọi module. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** cả mười module (ngay).
-- **Tạm thời trong module:** `catalog` có job làm bù; người vận hành được dặn đặt gói trước ("TÁCH: trước").
-- **Ngày ghi / báo điều phối:** 28/12/2026
-
-### Kiểm và bù khi tách / gộp ở hạng ổn định
-
-- **Cần gì:** đưa `unstable::tenancy::RelocationCheck` cùng `RelocationContext`, `RelocationKind`, `Narrowed`, `context.contribute` cho nó, `DormantContext::relocation_check`, và phần đọc bản chạy thử trong test (`TenantRelocations::plan`, `RelocationInput`) ra hạng ổn định.
-- **Vì sao chung:** module nào có luật riêng về dữ liệu ở nút trên cũng cần góp ý vào bản chạy thử hay làm nốt trong transaction chép. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `catalog`, `content` (ngay); `customers` (sau).
-- **Tạm thời trong module:** dùng bản thử nghiệm ở bốn file (`DECISIONS.md`, "Cách làm").
-- **Ngày ghi / báo điều phối:** 28/12/2026
 
 ## Core đã có, module chưa dùng
 
@@ -161,12 +104,3 @@ Chưa đủ điều kiện, ghi lại để khi có module thứ hai thì xét l
 - **Module dùng:** `content` (ngay, trong `terms.rs`), `catalog` (có thể, sau).
 - **Tạm thời trong module:** `content` tự giữ bảng `content_term*`; khi `catalog` bắt đầu thì xét có đưa lên core hay chép.
 - **Ngày ghi / báo điều phối:** 21/12/2026
-
-### Hỏi một tài khoản có còn ở khách thuê này không
-
-- **Cần gì:** trait ổn định trong kernel, vd `access::Accounts::known(tenant, &[UserId]) -> HashSet<UserId>`: tài khoản nào còn là người dùng của khách thuê này. `autoxide_auth::api::Users::find` trả lời được nhưng crate đó không thuộc phần ổn định; `access::AccountVerification` trả
-  `None` cho cả "chưa có số điện thoại" lẫn "không có tài khoản" nên không phân biệt được.
-- **Vì sao chung:** module nào giữ ID tài khoản cũng gặp sau khi tách khách thuê: dòng dữ liệu đi, tài khoản ở lại. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `customers` (ngay: cho gộp hai hồ sơ khi tài khoản cũ đã ở lại khách kia; xoá theo email tới được hồ sơ của tài khoản không còn ở đây); `content` (sau: tác giả gắn tài khoản).
-- **Tạm thời trong module:** nhân viên tự kiểm rồi gỡ tài khoản khỏi hồ sơ (`DELETE /customers/{id}/account`), quyền riêng.
-- **Ngày ghi / báo điều phối:** 28/12/2026

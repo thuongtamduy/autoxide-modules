@@ -36,9 +36,9 @@ dựng gói.
    changelog; cập nhật `.env.example` nếu core đổi cấu hình.
    Rồi chạy `scripts/same-features.py`: nó nêu thư viện nào (cả core) bị dựng lại khi đổi giữa `-p <module>` và cả
    workspace, và cách sửa.
-5. **Test cả hai database:** `POSTGRES_URL=postgres://…/postgres ./check.sh`.
-6. **Nâng database đã có dữ liệu ở mốc cũ:** `POSTGRES_URL=… scripts/upgrade-check.sh <commit cuối dùng mốc cũ>` — dựng
-   chương trình ở commit cũ, tạo database (SQLite và PostgreSQL), rồi `migrate up` bằng chương trình mới và kiểm không
+5. **Test:** `./check.sh` trên SQLite, từng gói một (`CHECK_PACKAGE=<crate>`); PostgreSQL để CI chạy (`full=true`).
+6. **Nâng database đã có dữ liệu ở mốc cũ:** `scripts/upgrade-check.sh <commit cuối dùng mốc cũ>` — dựng
+   chương trình ở commit cũ, tạo database SQLite (có `POSTGRES_URL` thì cả PostgreSQL), rồi `migrate up` bằng chương trình mới và kiểm không
    còn migration chờ.
 7. **Ghi lại:** sửa mốc nêu trong comment của `Cargo.toml` và trong `docs/DECISIONS.md`; điều gì đổi cách làm thì ghi `docs/DECISIONS.md`;
    yêu cầu lên core đã được core làm thì xoá khỏi `docs/CORE-REQUESTS.md` và bỏ phần tạm trong module.
@@ -48,6 +48,27 @@ dựng gói.
 
 Điều người vận hành và người viết bộ nối phải biết khi lên mốc đó, ngoài ghi chú của core.
 
+### v0.10.0
+
+Core bỏ hẳn: tách / gộp / dời khách thuê, database riêng cho từng khách, sandbox, khách cha–con, gói bật / tắt module và tính năng, GraphQL, SCIM. Các module ở đây bỏ mọi phần phục vụ chúng. Làm theo thứ tự:
+
+1. **Đang ở bản cũ hơn 0.9.1 thì lên 0.9.1 trước.** Cả các module cũng vậy: chạy bản của repo này ghim `v0.9.1` rồi mới lên bản này.
+2. **Khi máy chủ 0.9 còn chạy**, làm nốt thứ bản mới không làm được: lượt dời, tách, gộp dở; khách ở database riêng đưa về database chính; xoá sandbox và rào quyền; sửa gói nào bỏ bớt module hay tính năng. Khách phải bị giữ lại vì chưa trả tiền thì cho tạm nghỉ (`tenant suspend`): sau khi nâng
+   mọi khách có đủ mọi module. `autoxide upgrade --dry-run` của bản mới nêu thứ còn sót.
+3. **Sau lượt tách / gộp cuối cùng, để máy chủ 0.9 chạy thêm một giờ** với đủ module bật, rồi chờ `events_pending` bằng 0. Phần dọn sau khi tách, gộp của `content`, `catalog`, `engage`… chạy bằng job và event; bản mới không còn chúng. Job loại đó còn chờ lúc nâng thì không ai nhận nữa.
+4. **Dừng MỌI máy chủ và worker 0.9.** Không nâng cuốn chiếu được: 0.9 trả 500 trên database đã nâng.
+5. `migrate up` (hay `autoxide upgrade`) bằng bản mới, rồi bật máy chủ mới. Bỏ các biến môi trường mà ghi chú của core kể.
+
+Điều khác đi ở các module:
+
+- **Khách chỉ đọc:** job, lịch và event vẫn chạy; chỉ lệnh ghi bị chặn. Bài đã hẹn vẫn lên, việc đã hẹn vẫn làm. Muốn dừng hẳn thì cho khách tạm nghỉ.
+- **Địa chỉ, link của khách đã tách hay gộp thôi được dẫn sang khách đang giữ dữ liệu:** link huỷ nhận tin, link xác nhận trong thư gửi từ trước khi tách, địa chỉ nhận tin của hãng vận chuyển. Trước khi nâng, lấy địa chỉ của khách ĐANG giữ dữ liệu (`GET /shipping/carriers`) dán vào trang của hãng; người muốn thôi nhận tin mà link cũ báo lỗi
+  thì ghi giúp họ (`POST /engage/newsletter/refusals`).
+- **Lịch đăng bài chép sang lúc tách mà chưa chạy lần nào** thì hỏng (`schedules_failed`), người đăng bài được báo: hẹn lại.
+- **Khách từng tách ra** không còn được báo khi người mua xoá tài khoản ở khách cũ (`DECISIONS.md`, "Vận hành").
+- **Lùi về 0.9:** migration mới của module chỉ bỏ các bảng sổ của việc tách / gộp; lùi thì dựng lại bảng rỗng. Cần dữ liệu cũ thì khôi phục bản sao lưu trước khi nâng.
+- **Viết module ngoài repo này:** `api` của các module không còn gì về tách / gộp; bộ nối bỏ các phần `Manifest`, `Later::for_tenant` theo ghi chú của core.
+
 ### v0.9.1
 
 - **Trước khi nâng, khách có gói liệt kê module** (`modules` khác `["*"]`): thêm module gửi SMS, đẩy web, đẩy di động vào gói (`PATCH /api/v1/kernel/plans/{plan}`; `modules` thay cả danh sách). Thiếu thì sau khi nâng, xác nhận số điện thoại trả `503 auth.sms_unavailable`, còn thông báo qua kênh đó bị bỏ, sửa gói xong cũng không gửi lại.
@@ -56,7 +77,7 @@ dựng gói.
 
 ### v0.9.0
 
-- **Trước đêm đầu tiên:** `docs/DECISIONS.md`, mục "Vận hành": job dọn dữ liệu của người đã mất tài khoản nay chạy qua mọi module. Từng tách khách thuê thì đọc cả phần nói về khách cũ: đừng xoá hẳn nó.
+- **Trước đêm đầu tiên:** `docs/DECISIONS.md`, mục "Vận hành": job dọn dữ liệu của người đã mất tài khoản nay chạy qua mọi module.
 - **Địa chỉ nhận tin của hãng vận chuyển phải dán lại** (`GET /shipping/carriers`): đường dẫn giữ nguyên nhưng phần mã cuối khác. Hãng gửi tới địa chỉ cũ nhận `404`.
 - **Bộ nối tới hãng, cổng thanh toán** (module ngoài repo này) phải sửa cùng lúc:
   - `orders`: bỏ `plug_payments`, `plug_shipping`, `plug_discounts`; đưa phần của mình bằng `context.contribute::<dyn Payments>`, `context.provide::<dyn ShippingRates>` (khai `provides` trong `manifest`), `context.provide::<dyn Discounts>`. Bộ nối không tự hỏi gói của khách nữa.

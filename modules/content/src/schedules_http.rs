@@ -170,7 +170,7 @@ async fn list_schedules(
         (status = 201, description = "Scheduled.", body = Data<ScheduleResponse>),
         (status = 404, description = "No entry with this id; code `content.entry_not_found`.", body = Problem),
         (status = 409, description = "The entry already has a waiting schedule of this kind; code `content.schedule_exists` (`param.id`). An `unpublish` schedule for an entry that is not published and has no earlier `publish` schedule; code `content.not_published`. A `publish` schedule for an entry hidden for legal reasons; code `content.entry_restricted`. With `content.publish_own` only, a `publish` schedule for an entry labelled `ai_generated`; code `content.ai_review_required`.", body = Problem),
-        (status = 403, description = "Support, delegated, platform staff or view-as access cannot schedule; code `content.schedule_not_allowed`. Only `content.publish_own`, and the entry was not created by you; code `permission_denied`.", body = Problem),
+        (status = 403, description = "Support, platform staff or view-as access cannot schedule; code `content.schedule_not_allowed`. Only `content.publish_own`, and the entry was not created by you; code `permission_denied`.", body = Problem),
         (status = 412, description = "The entry changed since you read it; code `precondition_failed`.", body = Problem),
         (status = 422, description = "A value is invalid (e.g. `run_at` more than an hour ago or more than a year ahead); see `errors`.", body = Problem),
         (status = 428, description = "`If-Match` is missing; code `precondition_required`.", body = Problem),

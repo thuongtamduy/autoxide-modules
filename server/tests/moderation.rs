@@ -1,10 +1,9 @@
-//! Bộ quét nội dung ghép với mọi module thật: mọi trường nhập của server đều đã khai, và lưu ở module nào cũng ra mục cần xem lại.
+//! Bộ quét nội dung ghép với mọi module thật: module đã khai thì khai đủ mọi trường nhập, và lưu ở module nào cũng ra mục cần xem lại.
 
 // Cả file dưới `tests/` là mã test: hỏng thì dừng ngay và nói rõ chỗ, như `cli.rs`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;
-use std::process::Command;
 use std::sync::Arc;
 
 use autoxide_address::api::AdministrativeUnits;
@@ -18,22 +17,19 @@ use autoxide_testkit::{
 };
 use serde_json::{Value, json};
 
-/// Phần của core trong tài liệu OpenAPI: trường nhập của chúng do core khai và core tự kiểm.
-const CORE: [&str; 14] = [
-    "address",
-    "antispam",
-    "audit",
-    "auth",
-    "files",
-    "graphql",
-    "kernel",
-    "mail",
-    "mcp",
-    "me",
-    "notifications",
-    "organizations",
-    "privacy",
-    "webhooks",
+/// Các module đã khai trường nhập cho bộ quét. Khai là tuỳ chọn với mỗi module; đã khai thì phải khai đủ, để người dùng bộ quét không tưởng
+/// một trường đang được đọc trong khi không ai đọc nó.
+const DECLARED: [&str; 10] = [
+    "catalog",
+    "content",
+    "customers",
+    "engage",
+    "inventory",
+    "menus",
+    "moderation",
+    "orders",
+    "promotions",
+    "shipping",
 ];
 
 /// Các module của repo, đúng thứ tự `server/src/main.rs`. Module mới thì thêm vào cả hai chỗ.
@@ -61,60 +57,14 @@ fn modules(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
         .module(moderation::module())
 }
 
-/// Các module có endpoint nhận thân request (phần đầu của địa chỉ sau `/api/v1/`).
-fn modules_with_input(openapi: &Value) -> BTreeSet<String> {
-    let paths = openapi["paths"].as_object().unwrap().iter();
-    let with_body = paths.filter(|(_, item)| {
-        let mut operations = item.as_object().unwrap().values();
-        operations.any(|operation| operation.get("requestBody").is_some())
-    });
-    let module =
-        |path: &String| path.strip_prefix("/api/v1/")?.split('/').next().map(str::to_owned);
-    with_body.filter_map(|(path, _)| module(path)).collect()
-}
-
-/// Tài liệu OpenAPI của chính chương trình `axm`, tức là mọi module trong `main.rs`, kể cả module mà test này chưa biết.
-fn openapi(database: &str) -> Value {
-    let place = std::env::temp_dir().join(format!("axm-moderation-{}", std::process::id()));
-    std::fs::create_dir_all(&place).unwrap();
-    let answer = Command::new(env!("CARGO_BIN_EXE_axm"))
-        .arg("openapi")
-        .current_dir(&place)
-        .env("DATABASE_URL", database)
-        .output()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(&place);
-    assert!(answer.status.success(), "{}", String::from_utf8_lossy(&answer.stderr));
-    serde_json::from_slice(&answer.stdout).unwrap()
-}
-
 #[tokio::test]
-async fn moi_truong_nhap_cua_server_da_duoc_khai() {
+async fn module_da_khai_thi_khai_du() {
     TestDatabase::run(async |test| {
         let app = builder(test).build().await.unwrap();
-        let document = openapi(test.url());
-        let modules = modules_with_input(&document);
-        for of_repo in [
-            "catalog",
-            "content",
-            "customers",
-            "engage",
-            "inventory",
-            "menus",
-            "moderation",
-            "orders",
-            "promotions",
-            "shipping",
-        ] {
-            assert!(modules.contains(of_repo), "{of_repo}: {modules:?}");
+        for module in DECLARED {
+            assert_eq!(app.undeclared_content(module), Vec::<String>::new(), "{module}");
         }
-        // Module chưa khai gì, hay chưa được thêm vào [`modules`] ở trên, thì `undeclared_content` cũng báo.
-        let mut found = Vec::new();
-        for module in modules.iter().filter(|module| !CORE.contains(&module.as_str())) {
-            found.extend(app.undeclared_content(module));
-        }
-        assert_eq!(found, Vec::<String>::new());
-        assert!(!app.undeclared_content("khong-co").is_empty());
+        assert!(!app.undeclared_content("khong-co").is_empty(), "module chưa khai thì phải thấy");
     })
     .await
     .unwrap();

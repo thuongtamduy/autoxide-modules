@@ -142,7 +142,7 @@ async fn job_khach_khac_khong_cham_lich() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &PUBLISHER)
             .user_in("own", "token-own", ADA, &PUBLISHER)
             .publish_users()

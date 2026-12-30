@@ -9,7 +9,6 @@ mod addresses_view;
 mod ai_label;
 pub mod api;
 mod authors;
-mod authors_erased;
 mod authors_http;
 mod banners;
 mod banners_events;
@@ -57,9 +56,6 @@ mod redirects_auto;
 mod redirects_chain;
 mod redirects_check;
 mod redirects_http;
-mod relocation;
-mod relocation_check;
-mod relocation_images;
 mod restrictions;
 mod restrictions_clean;
 mod restrictions_events;
@@ -92,7 +88,6 @@ mod sitemap_terms;
 mod sitemap_terms_tests;
 mod sites;
 mod slug;
-mod split_mark;
 mod terms;
 mod terms_check;
 mod terms_http;
@@ -114,7 +109,6 @@ mod translations;
 mod translations_http;
 mod tree;
 mod tree_http;
-mod twin_id;
 mod xml;
 
 #[cfg(test)]
@@ -179,14 +173,6 @@ mod redirects_language_tests;
 mod redirects_scope_tests;
 #[cfg(test)]
 mod redirects_tests;
-#[cfg(test)]
-mod relocation_images_tests;
-#[cfg(test)]
-mod relocation_rounds_tests;
-#[cfg(test)]
-mod relocation_shared_tests;
-#[cfg(test)]
-mod relocation_tests;
 #[cfg(test)]
 mod restrictions_hold_tests;
 #[cfg(test)]
@@ -255,6 +241,8 @@ mod translations_tests;
 mod tree_limit_tests;
 #[cfg(test)]
 mod tree_tests;
+#[cfg(test)]
+mod world_tests;
 
 use std::sync::Arc;
 
@@ -263,12 +251,11 @@ use autoxide_kernel::config::{ConfigReader, Invalid};
 use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
-use autoxide_kernel::job::{Job as _, JobRegistration};
+use autoxide_kernel::job::JobRegistration;
 use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, Keep, PersonalData, RetentionPolicy, SubjectData};
 use autoxide_kernel::tenancy::SettingGuard;
 use autoxide_kernel::unstable::content::ContentSource;
-use autoxide_kernel::unstable::tenancy::RelocationCheck;
 
 use crate::addresses::AddressBook;
 use crate::addresses_view::AddressViews;
@@ -325,9 +312,6 @@ impl Module for ContentModule {
             .depends_on(["auth"])
             .optional::<dyn autoxide_notifications::api::Notifier>()
             .migrations(migration::all)
-            // Bảng đi theo thế nào khi tách / gộp khách.
-            .relocation(relocation::relocation())
-            .after_missed_events(relocation_check::CATCH_UP)
             .records([
                 RecordInfo::of::<entity::Entry>(),
                 RecordInfo::of::<entity::EntryListing>(),
@@ -335,8 +319,6 @@ impl Module for ContentModule {
                 RecordInfo::of::<public::PublishedListing>(),
                 RecordInfo::of::<authors::Author>(),
                 RecordInfo::of::<authors::EntryAuthor>(),
-                RecordInfo::of::<authors_erased::ErasedAuthor>(),
-                RecordInfo::of::<split_mark::SplitMark>(),
                 RecordInfo::of::<terms_model::Term>(),
                 RecordInfo::of::<terms_model::TermText>(),
                 RecordInfo::of::<terms_model::TermName>(),
@@ -391,9 +373,7 @@ impl Module for ContentModule {
             .retention([RetentionPolicy::new(
                 "content.authors",
                 "Author profiles (name, biography, id of the photo, linked account): kept until a content editor \
-                 deletes them; a profile linked to a user account is deleted when that account is deleted. Of a \
-                 profile erased at the request of its person only its random id is kept, so that merging a tenant that \
-                 still holds a copy does not bring it back. The photo \
+                 deletes them; a profile linked to a user account is deleted when that account is deleted. The photo \
                  itself is a file of the `files` module: with the profile it stops being public, unless another record \
                  shows it, and one uploaded by someone else stays there until it is deleted.",
                 DataCategory::Basic,
@@ -451,10 +431,10 @@ impl Module for ContentModule {
         context.contribute::<dyn ContentSource>(declared)?;
         // Quy ước địa chỉ của các website: ngôn ngữ và tiền tố của bài viết, chuyên mục, thẻ.
         let book = AddressBook::new(locales, self.prefixes.clone(), settings.clone());
-        // Tiền tố vừa đổi: nhớ lại để địa chỉ cũ chuyển hướng, cả khi gói của khách đang chỉ đọc.
+        // Tiền tố vừa đổi: nhớ lại để địa chỉ cũ chuyển hướng.
         let history = Arc::new(prefix_history::PrefixHistory(book.clone()));
         let history = Subscription::new(prefix_history::SETTING_CHANGED, history);
-        context.subscribe(history.allowed_while_read_only())?;
+        context.subscribe(history)?;
         // Website theo `site=<khoá>` (cài đặt `content.sites`, C16): dùng chung cho mọi endpoint công khai và cho
         // module khác (`Content::site`).
         let sites = Arc::new(sites::SiteDirectory::new(settings.clone()));
@@ -492,11 +472,10 @@ impl Module for ContentModule {
                 .with_recheck(context.recheck())
                 .with_sites(sites.clone()),
         );
-        // Đối chiếu ảnh sau mỗi lần ghi chạy cả khi khách vừa thành chỉ đọc: event bị bỏ qua thì không giao lại, ảnh của thứ đã xoá
-        // mở mãi.
+        // Đối chiếu ảnh sau mỗi lần ghi.
         for event in service::watched_events() {
             let settle = Subscription::new(event, service.clone());
-            context.subscribe(settle.allowed_while_read_only())?;
+            context.subscribe(settle)?;
         }
         // Dữ liệu về người: tài khoản bị xoá (event của `auth`), xuất, yêu cầu của người không có tài khoản.
         let people = Arc::new(People::new(
@@ -514,7 +493,7 @@ impl Module for ContentModule {
         let authors = Arc::new(AuthorService::new(context.kernel()?, held.clone()));
         for event in authors::watched_events() {
             let settle = Subscription::new(event, authors.clone());
-            context.subscribe(settle.allowed_while_read_only())?;
+            context.subscribe(settle)?;
         }
         let terms = Arc::new(
             TermService::new(context.kernel()?, book.clone()).with_websites(websites.clone()),
@@ -558,19 +537,9 @@ impl Module for ContentModule {
             RecordImages::new(terms_seo::RECORD_KIND, files.clone(), attachments.clone())
                 .with_closer(closer.clone()),
         ));
-        // Gộp / tách khách: chuyên mục, tác giả hai khách cùng giữ một bản chép.
-        context.contribute::<dyn RelocationCheck>(Arc::new(relocation_check::SharedRows))?;
-        let tidy = Arc::new(relocation_check::AfterSplit);
-        let split = Subscription::new(relocation_check::FINISHED, tidy.clone());
-        context.subscribe(split.allowed_while_read_only())?;
-        let missed = JobRegistration::new(relocation_check::CATCH_UP, tidy);
-        context.job(missed)?;
-        let merged = relocation_images::Settle { held, terms: term_seo.clone() };
-        let merged = JobRegistration::new(relocation_images::SettleMerged::KIND, Arc::new(merged));
-        context.job(merged.allowed_while_read_only())?;
         for event in terms_seo::watched_events() {
             let settle = Subscription::new(event, term_seo.clone());
-            context.subscribe(settle.allowed_while_read_only())?;
+            context.subscribe(settle)?;
         }
         context.routes(terms_seo_http::routes(term_seo.clone()))?;
         context.tools(terms_seo_http::tools(&term_seo))?;
@@ -590,7 +559,7 @@ impl Module for ContentModule {
         ));
         for event in banners_images::watched_events() {
             let settle = Subscription::new(event, banners.clone());
-            context.subscribe(settle.allowed_while_read_only())?;
+            context.subscribe(settle)?;
         }
         context.routes(banners_http::routes(banners.clone()))?;
         context.tools(banners_http::tools(&banners))?;
@@ -621,7 +590,7 @@ impl Module for ContentModule {
         );
         for event in seo::watched_events() {
             let settle = Subscription::new(event, seo.clone());
-            context.subscribe(settle.allowed_while_read_only())?;
+            context.subscribe(settle)?;
         }
         context.routes(seo_http::routes(seo.clone()))?;
         context.tools(seo_http::tools(&seo))?;
@@ -642,7 +611,6 @@ impl Module for ContentModule {
             context.api::<dyn autoxide_files::api::Files>(),
         )
         .with_closer(Closer::new(RecordFiles::dormant(context)));
-        context.relocation_check(Arc::new(relocation_check::SharedRows));
         let people = Arc::new(People::new(None, held, self.restriction_text_months));
         context.personal_data(people.clone())?;
         context.subject_data(people.clone())?;

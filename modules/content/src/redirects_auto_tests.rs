@@ -458,7 +458,7 @@ async fn khach_khong_thay_chuyen_huong_tu_dong_cua_nhau() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &ALL)
             .user_in("own", "token-own", ADA, &ALL)
             .module(crate::module())

@@ -583,14 +583,14 @@ async fn tool_mcp_doc_cung_du_lieu() {
     .unwrap();
 }
 
-/// Hai khách (một ở database chung, một ở database riêng), cùng id người dùng: không khách nào thấy term của khách
+/// Hai khách, cùng id người dùng: không khách nào thấy term của khách
 /// kia, và slug trùng giữa hai khách không đụng nhau.
 #[tokio::test]
 async fn khach_khong_thay_term_cua_nhau() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &MANAGER)
             .user_in("own", "token-own", ADA, &MANAGER)
             .module(crate::module())

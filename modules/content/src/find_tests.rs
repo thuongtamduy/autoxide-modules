@@ -330,7 +330,7 @@ async fn chu_hiem_tim_bang_chi_muc() {
     .unwrap();
 }
 
-/// Nâng database có nhiều tên chuyên mục hơn một lô, hai khách cùng giữ một `id` (sau khi tách khách): mỗi dòng có khoá tìm của chính tên nó.
+/// Nâng database có nhiều tên chuyên mục hơn một lô, hai khách cùng giữ một `id` (bảng cho phép): mỗi dòng có khoá tìm của chính tên nó.
 #[tokio::test]
 async fn nang_dien_khoa_tim_cho_ten_co_san() {
     TestDatabase::run(async |test| {

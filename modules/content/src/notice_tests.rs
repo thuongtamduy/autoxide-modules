@@ -16,7 +16,6 @@ use crate::org_tests::{Tree, app_with};
 use crate::schedules_tests::{at, later, schedule};
 use crate::support_tests::{Auth, delete_account};
 use crate::tests::create;
-use autoxide_testkit::FakePlans;
 
 const SECRET: &str = "Tin nội bộ chưa công bố";
 /// `writer`: ở nút A, viết và đăng bài của mình; không giữ `content.publish`.
@@ -256,14 +255,13 @@ async fn khong_co_module_thong_bao_van_chay() {
     .unwrap();
 }
 
-/// Gói của khách thành chỉ đọc giữa lúc chờ gộp: bài vẫn đang chờ nên vẫn báo.
+/// Khách thành chỉ đọc giữa lúc chờ gộp: bài vẫn đang chờ nên vẫn báo.
 #[tokio::test]
 async fn khach_chi_doc_van_duoc_bao() {
     TestDatabase::run(async |test| {
-        let (notifier, plan) = (Arc::new(FakeNotifier::new()), FakePlans::default());
+        let notifier = Arc::new(FakeNotifier::new());
         let app = TestApp::builder(test)
             .provide::<dyn Notifier>(notifier.clone())
-            .plans(&plan)
             .tenant("a")
             .domain("a", "a.example.com")
             .user_in("a", "ada", 1, &["content.read", "content.write"])
@@ -278,12 +276,12 @@ async fn khach_chi_doc_van_duoc_bao() {
             let answer = request.send().await.unwrap();
             (answer.status_code(), answer.json())
         };
-        let new = json!({"kind": "post", "locale": "vi", "title": "Trước khi hết gói"});
+        let new = json!({"kind": "post", "locale": "vi", "title": "Trước khi chỉ đọc"});
         let (status, made) = send("entries", new.clone()).await;
         assert_eq!(status, StatusCode::CREATED, "{made}");
         let ask = format!("entries/{}/request-review", made["data"]["id"].as_str().unwrap());
         assert_eq!(send(&ask, json!({})).await.0, StatusCode::OK);
-        plan.set_read_only(app.tenant("a").await.unwrap().id(), true);
+        app.set_read_only("a", true).await.unwrap();
         assert_eq!(send("entries", new).await.0, StatusCode::FORBIDDEN);
         later(&app, 70).await;
         assert_eq!(notifier.sent().len(), 1);

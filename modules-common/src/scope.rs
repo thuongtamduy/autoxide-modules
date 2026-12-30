@@ -46,7 +46,7 @@ pub async fn chain<D: Executor>(
     Ok(chain)
 }
 
-/// Những nút trong `units` còn ở khách này. Gửi thông báo về nhiều nút mà có một nút vừa bị xoá hay tách đi thì core từ chối cả lần gửi.
+/// Những nút trong `units` còn ở khách này. Gửi thông báo về nhiều nút mà có một nút vừa bị xoá thì core từ chối cả lần gửi.
 pub async fn standing<D: Executor>(
     db: &D,
     tenant: &TenantContext,

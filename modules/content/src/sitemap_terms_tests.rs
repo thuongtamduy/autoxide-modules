@@ -183,7 +183,7 @@ async fn khach_khong_thay_the_cua_nhau() {
         let all = ["content.read", "content.write", "content.publish", "content.manage", "kernel.settings.manage"];
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "one", 1, &all)
             .user_in("own", "two", 2, &all)
             .module(crate::module())

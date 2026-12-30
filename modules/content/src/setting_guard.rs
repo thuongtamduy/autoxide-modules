@@ -3,7 +3,7 @@
 //! trang đang đăng, để thứ khác hiện ra ở địa chỉ của mục đang bị ẩn vì lý do pháp lý (`restrictions_hold.rs`), website dùng ngôn ngữ khách chưa bật, hay ngôn ngữ mặc định ra ngoài danh sách.
 //!
 //! - Chỉ từ chối điều lệnh này làm hỏng (`modules_common::settings::introduced`).
-//! - **Vẫn phải chịu được bộ sai lúc chạy** (`addresses.rs`): cấu hình của chương trình đổi, khách được tách / gộp, hay một trang được đăng đúng
+//! - **Vẫn phải chịu được bộ sai lúc chạy** (`addresses.rs`): cấu hình của chương trình đổi hay một trang được đăng đúng
 //!   lúc cài đặt đang lưu thì không đi qua đây.
 //! - Bản nháp nằm ở tiền tố thì không cản: lệnh đăng từ chối nó (`publish.rs`). Người đổi cài đặt có thể không đọc được nó, nên cũng không nói;
 //!   `POST /addresses/check` nói với người đọc được.

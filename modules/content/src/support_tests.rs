@@ -18,12 +18,9 @@ mod kit {
     use autoxide_kernel::unstable::access::{Authenticator, PermissionCatalog, StepUp};
     pub(crate) use autoxide_kernel::unstable::db::SqlQueries;
     use autoxide_kernel::unstable::migration::Migrator;
-    pub(crate) use autoxide_kernel::unstable::tenancy::{
-        RelocationInput, RelocationKind, TenantRelocations,
-    };
     use autoxide_testkit::TestApp;
 
-    /// Cài đặt `name` của khách mặc định đã là `value` từ trước khi module kiểm lúc lưu (hay từ một khách vừa gộp vào): ghi thẳng, rồi `who` lưu
+    /// Cài đặt `name` của khách mặc định đã là `value` từ trước khi module kiểm lúc lưu: ghi thẳng, rồi `who` lưu
     /// một cài đặt vô hại để bộ nhớ đệm cài đặt được đọc lại.
     pub(crate) async fn stored(app: &TestApp, who: &str, name: &str, value: &str) {
         let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();

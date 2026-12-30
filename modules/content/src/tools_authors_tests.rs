@@ -134,7 +134,7 @@ async fn tool_ho_so_tac_gia_cach_ly_khach() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", 1, &ALL)
             .user_in("own", "token-own", 1, &ALL)
             .module(crate::module())

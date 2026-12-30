@@ -201,8 +201,8 @@ impl TermSeoService {
             .exec()
             .await?;
         let new = TermSeoRow {
-            // Giữ ID qua mọi lần sửa, và suy ra được: xem `twin_id.rs`.
-            id: old_id.unwrap_or_else(|| crate::twin_id::of("content_term_seo", id, locale)),
+            // Giữ ID qua mọi lần sửa.
+            id: old_id.unwrap_or_else(Uuid::now_v7),
             tenant_id: TenantKey::new(tenant.id()),
             term_id: id,
             locale: locale.to_owned(),

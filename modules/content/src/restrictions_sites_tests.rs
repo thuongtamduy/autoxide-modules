@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::org_tests::{call, publish};
-use crate::relocation_tests::{World, draft, term};
 use crate::restrictions_public_tests::{complaint, lift, restrict};
 use crate::support_tests::SqlQueries as _;
+use crate::world_tests::{World, draft, term};
 
 const USED: &str = "content.restricted_address_used";
 
@@ -314,7 +314,7 @@ async fn blocked_terms(world: &World) -> BTreeSet<(&'static str, String, String)
 
 /// Ghi thẳng cài đặt, không qua lượt kiểm, để biết điều gì xảy ra nếu nó không bị từ chối.
 async fn force(world: &World, name: &str, value: Option<&str>) {
-    let acme = world.tenant("acme").await;
+    let acme = world.app.tenant("acme").await.unwrap();
     let write = autoxide_testkit::all_tenants(acme.database()).begin_write().await.unwrap();
     write
         .sql("DELETE FROM kernel_tenant_settings WHERE tenant_id = :owner AND name = :name")

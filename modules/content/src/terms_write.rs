@@ -434,8 +434,7 @@ async fn label_texts(
     Ok(labelled)
 }
 
-/// Ghi chữ của `term`. Ngôn ngữ đã có trong `before` giữ ID của dòng cũ, ngôn ngữ mới thì ID suy ra (`twin_id.rs`): khách tách ra rồi gộp
-/// lại phải thấy đó là cùng một dòng.
+/// Ghi chữ của `term`. Ngôn ngữ đã có trong `before` giữ ID của dòng cũ.
 async fn insert_texts(
     transaction: &TenantTx,
     tenant: &TenantContext,
@@ -446,10 +445,10 @@ async fn insert_texts(
     let mut rows: Vec<TermText> = texts
         .into_iter()
         .map(|text| TermText {
-            id: before.iter().find(|old| old.locale == text.locale).map_or_else(
-                || crate::twin_id::of("content_term_text", term.id, &text.locale),
-                |old| old.id,
-            ),
+            id: before
+                .iter()
+                .find(|old| old.locale == text.locale)
+                .map_or_else(Uuid::now_v7, |old| old.id),
             tenant_id: TenantKey::new(tenant.id()),
             term_id: term.id,
             kind: term.kind.clone(),

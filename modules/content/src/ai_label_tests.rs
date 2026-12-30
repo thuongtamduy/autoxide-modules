@@ -518,7 +518,7 @@ async fn khach_khong_thay_nhan_cua_nhau() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .principal_in("shared", "bot-shared", agent(OWNER, 1, &AGENT_OWN))
             .principal_in("own", "bot-own", agent(OWNER, 1, &AGENT_OWN))
             // `leak_check` gọi mọi route đọc: API key bị giới hạn tốc độ, nên dò bằng người cùng tài khoản.
