@@ -64,13 +64,14 @@ Core bỏ hẳn: tách / gộp / dời khách thuê, database riêng cho từng 
 - **Khách chỉ đọc:** job, lịch và event vẫn chạy; chỉ lệnh ghi bị chặn. Bài đã hẹn vẫn lên, việc đã hẹn vẫn làm. Muốn dừng hẳn thì cho khách tạm nghỉ.
 - **Địa chỉ, link của khách đã tách hay gộp thôi được dẫn sang khách đang giữ dữ liệu:** link huỷ nhận tin, link xác nhận trong thư gửi từ trước khi tách, địa chỉ nhận tin của hãng vận chuyển. Trước khi nâng, lấy địa chỉ của khách ĐANG giữ dữ liệu (`GET /shipping/carriers`) dán vào trang của hãng; người muốn thôi nhận tin mà link cũ báo lỗi
   thì ghi giúp họ (`POST /engage/newsletter/refusals`).
-- **Lịch đăng bài chép sang lúc tách mà chưa chạy lần nào** thì hỏng (`schedules_failed`), người đăng bài được báo: hẹn lại.
+- **Lịch đăng, gỡ bài theo mục sang lúc tách, gộp** vẫn chạy khi người hẹn còn tài khoản và quyền đăng ở khách này; không thì hỏng (`schedules_failed`), người đăng bài được báo: hẹn lại.
 - **Khách từng tách ra** không còn được báo khi người mua xoá tài khoản ở khách cũ (`DECISIONS.md`, "Vận hành").
 - **Kiện hàng còn dính tài khoản của khách khác (`shipping`):** kiện chưa đi, đã nhờ tài khoản đó đặt vận đơn mà chưa biết hãng có nhận không, thì `migrate up` DỪNG và nêu kiện nào. Bật lại bản 0.9, tra từng kiện ở trang của hãng, huỷ ở đó rồi huỷ kiện (`POST /shipping/parcels/{id}/cancel`, `cancelled_at_carrier: true`), xong mới nâng. Kiện đã có mã ở tài khoản kia thì thành vận đơn tự
-  đặt, không nhận tin của hãng nữa: người bán tự cập nhật.
+  đặt, không nhận tin của hãng nữa: người bán tự cập nhật. Kiện còn đi mang `shipping.tracking_code_taken` để tìm ra.
 - **Đợt bản tin do khách khác hẹn mà chưa gửi xong (`engage`)** thì dừng với mã `engage.newsletter_tenant_changed`: xem lại người gửi rồi gửi tiếp. Người đang chờ xác nhận theo thông báo quyền riêng tư của khách kia thì phải đăng ký lại.
 - **Cài đặt khuyến mại (`promotions`)** mỗi nút còn đúng một dòng: các bản chép từ nút trên được gộp vào, giới hạn và lời khai hàng cấm khuyến mại không mất.
 - **Phiếu chuyển kho `handed_over` (`inventory`)** thành `received`.
+- **Lần giữ hàng còn mở mà một phần ở kho của khách khác (`inventory`)** thì `migrate up` DỪNG và nêu từng lần giữ. Bật lại bản 0.9: ở khách có đơn thì bấm giao (đơn giữ lại đủ hàng, hay được đánh dấu thiếu) hoặc huỷ đơn; ở khách chỉ còn kho thì nhả lần giữ (`POST /inventory/holds/{id}/release`), xong mới nâng.
 - **Lùi về 0.9:** các bảng, cột chỉ phục vụ việc tách / gộp trở lại, nhưng dữ liệu cũ trong đó thì không. Cần dữ liệu cũ thì khôi phục bản sao lưu trước khi nâng.
 - **Viết module ngoài repo này:** `api` của các module không còn gì về tách / gộp; bộ nối bỏ các phần `Manifest`, `Later::for_tenant` theo ghi chú của core.
 

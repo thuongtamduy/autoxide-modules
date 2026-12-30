@@ -196,7 +196,7 @@ impl EntryService {
         schedule: &Schedule,
     ) -> Result<Prepared, Error> {
         let requested_by = schedule.requested_by.as_ref().ok_or_else(owner_deleted)?;
-        let snapshot = asked(requested_by)?;
+        let snapshot = asked_here(tenant, requested_by)?;
         // Không có bộ kiểm lại (service dựng thiếu): đóng, không tin bản chụp quyền.
         let recheck = self.recheck().ok_or_else(|| {
             Error::internal("content schedules cannot run: the service has no permission recheck")
@@ -265,7 +265,7 @@ impl EntryService {
             )
             .await?;
         // Người chỉ đăng được bài của mình không nằm trong nhóm người đăng: báo riêng họ.
-        let person = before.requested_by.as_deref().and_then(|by| asked(by).ok());
+        let person = before.requested_by.as_deref().and_then(|by| asked_here(tenant, by).ok());
         let person = person.map(|snapshot| snapshot.restore());
         crate::notice::schedule_failed(&transaction, tenant, &after, person.as_ref()).await?;
         transaction.commit().await?;
@@ -274,9 +274,19 @@ impl EntryService {
     }
 }
 
-/// Bản chụp quyền `requested_by` của người hẹn. Quyền thật lúc chạy thì core kiểm lại (`PrincipalSnapshot::recheck`).
-fn asked(requested_by: &str) -> Result<PrincipalSnapshot, Error> {
-    serde_json::from_str(requested_by).map_err(Error::internal)
+/// Bản chụp quyền `requested_by` của người hẹn, ở khách `tenant`. Lịch hẹn ở bản 0.9 rồi theo mục sang khách khác thì bản chụp còn mang khách cũ: đổi thành
+/// của cùng tài khoản đó ở đây. Để nguyên thì cả chạy lẫn đánh hỏng đều bị core từ chối, lịch nằm chờ mãi và bài phải gỡ vẫn ở lại.
+///
+/// Không cho thêm quyền: người gọi cắt bản chụp theo quyền tài khoản đó CÒN giữ ở `tenant` (`PrincipalSnapshot::recheck`); không có tài khoản hay
+/// không có quyền đăng ở đây thì lịch hỏng kèm mã lỗi, như khi họ bị thu quyền.
+fn asked_here(tenant: &TenantContext, requested_by: &str) -> Result<PrincipalSnapshot, Error> {
+    let snapshot: PrincipalSnapshot =
+        serde_json::from_str(requested_by).map_err(Error::internal)?;
+    let person = snapshot.restore();
+    if person.tenant_id() == tenant.id() {
+        return Ok(snapshot);
+    }
+    Ok(person.in_tenant(tenant.id()).snapshot())
 }
 
 /// Lỗi `code` của mục `entry_id` có thể chỉ do thứ tự: trang cha chưa đăng mà còn lịch đăng đến hạn (không sau

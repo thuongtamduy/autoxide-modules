@@ -3,7 +3,8 @@
 //! Bản trước cho kiện đổi khách, nên có kiện đặt bằng tài khoản của khách khác. Bỏ cột đi thì chúng trông như kiện của mình, nên ở đây chốt chúng về phía an toàn trước:
 //!
 //! - Kiện chưa đi, đã nhờ tài khoản kia đặt mà chưa biết kết quả: dừng nâng cấp ([`Unknown`]). Đặt lại bằng tài khoản này là thành hai vận đơn.
-//! - Kiện đã có mã ở tài khoản kia: thành vận đơn người tự đặt, và không nghe tin nào nữa (`code_lost`): tin của tài khoản này về một mã trùng số không phải là của nó.
+//! - Kiện đã có mã ở tài khoản kia: thành vận đơn người tự đặt, và không nghe tin nào nữa (`code_lost`): tin của tài khoản này về một mã trùng số không phải là của nó. Kiện
+//!   còn đi thì báo để người xem.
 //! - Tin đang chờ mà tài khoản này không nói được: thôi chờ, để người xem.
 //!
 //! **Dừng hết máy chủ bản cũ trước khi nâng qua bản này:** bản cũ còn đọc các cột đã bỏ.
@@ -114,6 +115,12 @@ fn settle_parcels(plan: &mut Plan) {
              WHEN tracking_key IS NOT NULL THEN 'booked' \
              ELSE 'refused' END \
          WHERE booking = 'elsewhere' OR (booking IN ('to_book', 'refused') AND tracking_key IS NOT NULL)",
+    );
+    // Vận đơn còn đi mà từ nay không nghe tin nữa: báo để người bán thấy nó và tự cập nhật, không thì tiền thu hộ về mà không ai ghi.
+    plan.sql(
+        "UPDATE shipping_parcel SET problem = 'shipping.booked_elsewhere', problem_at = updated_at \
+         WHERE booked_in <> tenant_id AND code_lost AND booking = 'booked' AND problem IS NULL \
+         AND status NOT IN ('delivered', 'returned', 'lost', 'cancelled')",
     );
     plan.sql(
         "UPDATE shipping_parcel SET problem = CASE \

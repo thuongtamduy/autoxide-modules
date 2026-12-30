@@ -1,7 +1,7 @@
 {
   "customers.account_not_verified": "Một trong hai hồ sơ thuộc về một tài khoản (gộp xong tài khoản đó sẽ thấy tên, liên hệ và địa chỉ của hồ sơ kia), hay từng thuộc về một tài khoản đã gỡ. Email và số điện thoại ở hồ sơ của tài khoản do người đó tự gõ, hay do AI agent, hệ thống khác ghi, chưa ai kiểm. Hãy chắc chắn đó là cùng một người rồi gửi `account_verified: true`.",
   "customers.address_not_found": "Khách này không có địa chỉ `{id}`.",
-  "customers.both_have_accounts": "Cả hai khách đều đăng nhập bằng tài khoản riêng nên không gộp được. Nếu một tài khoản không còn dùng ở đây (người đó đã lập tài khoản mới, hay tài khoản ở lại khách thuê khác sau khi tách) thì gỡ nó khỏi hồ sơ trước.",
+  "customers.both_have_accounts": "Cả hai khách đều đăng nhập bằng tài khoản riêng nên không gộp được. Nếu một tài khoản không còn dùng ở đây (người đó đã lập tài khoản mới) thì gỡ nó khỏi hồ sơ trước.",
   "customers.no_account": "Không có tài khoản nào đăng nhập vào hồ sơ này nên không có gì để gỡ.",
   "customers.loyalty_would_be_lost": "Khách này có {points} điểm, và có thể còn hạng, chi tiêu đang tính để xét hạng hay đơn chưa xong: xoá hồ sơ là mất hết. Nếu đây là hồ sơ thứ hai của cùng một người thì gộp hai hồ sơ (cả hai đều có tài khoản thì gỡ một tài khoản trước). Vẫn muốn xoá thì gửi `lose_loyalty: true`.",
   "customers.customer_not_found": "Không có khách `{id}`.",

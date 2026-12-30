@@ -337,6 +337,70 @@ async fn quyen_bi_rut_thi_khong_chay() {
     .unwrap();
 }
 
+/// Lịch hẹn ở bản 0.9 rồi đổi khách thì bản chụp quyền còn mang khách cũ. Người hẹn còn quyền đăng ở khách này thì lịch chạy, nhất là lịch GỠ; mất
+/// quyền thì lịch hỏng và người đăng bài được báo. Không lịch nào nằm chờ mãi.
+#[tokio::test]
+async fn ban_chup_quyen_mang_khach_cu() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let tenant = app.default_tenant();
+        let former = Uuid::from_u128(0xF0E).to_string();
+        let mut made = Vec::new();
+        for (who, action) in
+            [("ada", "publish"), ("ada", "unpublish"), ("left", "publish"), ("left", "unpublish")]
+        {
+            // Người hẹn của hai lịch sau thôi việc trước giờ hẹn.
+            let person = if who == "ada" {
+                ada()
+            } else {
+                Principal::new(Uuid::from_u128(0x1EF7), PUBLISHER.map(str::to_owned))
+            };
+            app.users().set(who, person);
+            let (id, mut etag) = new_post(&app, "ada", &format!("Bài {who} {action}")).await;
+            if action == "unpublish" {
+                let path = format!("/api/v1/content/entries/{id}/publish");
+                let sent = app.post(&path).token("ada").header("if-match", &etag).send().await;
+                let sent = sent.unwrap();
+                assert_eq!(sent.status_code(), StatusCode::OK);
+                etag = sent.header("etag").to_owned();
+            }
+            let body = json!({"action": action, "run_at": at(30)});
+            let (status, created) = schedule(&app, who, &id, Some(&etag), body).await;
+            assert_eq!(status, StatusCode::CREATED, "{created}");
+            made.push((id, created["data"]["id"].as_str().unwrap().to_owned()));
+        }
+        let here = tenant.id().as_uuid().to_string();
+        let transaction = tenant.db().begin_write().await.unwrap();
+        for (_, schedule) in &made {
+            let asked = stored(&tenant, schedule).await.requested_by.unwrap();
+            assert!(asked.contains(&here), "{asked}");
+            transaction
+                .update::<Schedule>()
+                .set(Schedule::REQUESTED_BY, Some(asked.replace(&here, &former)))
+                .filter(Schedule::ID.eq(uuid(schedule)))
+                .exec()
+                .await
+                .unwrap();
+        }
+        transaction.commit().await.unwrap();
+        app.users().remove("left");
+        later(&app, 31).await;
+        let expected = [
+            ("done", None, "published"),
+            ("done", None, "draft"),
+            ("failed", Some("actor_revoked"), "draft"),
+            ("failed", Some("actor_revoked"), "published"),
+        ];
+        for ((id, schedule), (status, code, shown)) in made.iter().zip(expected) {
+            let row = stored(&tenant, schedule).await;
+            assert_eq!((row.status.as_str(), row.error_code.as_deref()), (status, code));
+            assert_eq!(entry(&tenant, id).await.status, shown);
+        }
+    })
+    .await
+    .unwrap();
+}
+
 /// Tài khoản bị khoá / xoá (bộ xác thực không còn thấy người đó) hay API key đã hẹn bị thu hồi: không chạy, mỗi loại một
 /// mã. Key còn hiệu lực thì chạy.
 #[tokio::test]

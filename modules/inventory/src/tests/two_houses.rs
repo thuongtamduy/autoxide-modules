@@ -1,5 +1,6 @@
 //! Một lần giữ lấy hàng ở hai kho: đi hết, hoàn lại, giao từng phần, và database của bản đầu tiên chỉ có một trạng thái chung cho cả hai kho.
 
+use autoxide_kernel::access::{Grant, Principal, Scope};
 use autoxide_kernel::time::{Duration, Timestamp};
 
 use super::*;
@@ -135,6 +136,48 @@ async fn nang_len_khi_moi_kho_mot_trang_thai() {
         drain(&world.app).await;
         assert_eq!(world.both().await, [(0, 0), (4, 0)]);
         audit(&world.app).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Nút bán không còn ở khách này (dữ liệu của bản 0.9): người của các kho xem và nhả được, dù module nào giữ. Người chỉ có quyền đọc, hay chỉ có quyền ở một
+/// trong hai kho, thì không nhả được.
+#[tokio::test]
+async fn nut_ban_khong_con_thi_nguoi_cua_kho_nha() {
+    TestDatabase::run(async |test| {
+        let world = World::new(test).await;
+        let app = &world.app;
+        let hold = orders(app).find_hold(&world.acme, named(BIG)).await.unwrap().unwrap();
+        let own = format!("/holds/{}", hold.id);
+        let release = format!("{own}/release");
+        refused(app, "ada", "POST", &release, None, (409, "inventory.hold_owned")).await;
+        let write = world.acme.db().begin_write().await.unwrap();
+        let update = write.update::<Reservation>().set(Reservation::ORG_ID, Uuid::from_u128(0xF0E));
+        update.filter(Reservation::ID.eq(hold.id)).exec().await.unwrap();
+        write.commit().await.unwrap();
+
+        let person = |n: u128, permissions: &[&str], unit: OrgId| {
+            let grants = permissions
+                .iter()
+                .map(move |one| ((*one).to_owned(), Grant::new(unit, Scope::Subtree)));
+            Principal::with_grants(Uuid::from_u128(n), grants)
+        };
+        app.users().set("xem", person(0xB0B, &["inventory.read"], world.tree.root));
+        let both = ["inventory.read", "inventory.write"];
+        app.users().set("nhanh", person(0xB0C, &both, world.tree.a));
+        app.users().set("khac", person(0xB0D, &both, world.tree.b));
+        assert_eq!(ok(app, "nhanh", "GET", &own, None).await["status"], "held");
+        let hidden = (404, "inventory.hold_not_found");
+        refused(app, "khac", "GET", &own, None, hidden).await;
+        refused(app, "khac", "POST", &release, None, hidden).await;
+        refused(app, "xem", "POST", &release, None, (403, "permission_denied")).await;
+        refused(app, "nhanh", "POST", &release, None, hidden).await;
+        assert_eq!(world.both().await, [(3, 3), (4, 2)]);
+        for _ in 0..2 {
+            assert_eq!(ok(app, "ada", "POST", &release, None).await["status"], "released");
+        }
+        assert_eq!(world.both().await, [(3, 0), (4, 0)]);
     })
     .await
     .unwrap();

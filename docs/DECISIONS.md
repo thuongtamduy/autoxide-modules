@@ -482,7 +482,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   - Tin KHÔNG nói về chuyên mục có cha ở nhánh cũ: trang của nó vẫn mở, chỉ không nằm dưới cha.
 - Sổ lệnh ẩn theo nút chứ không theo mục: nó phải còn đủ hạn luật định cả khi mục đã xoá.
 - Khoá chính (khách, id) ở chuyên mục, chữ, SEO của nó và tác giả (m0031) là của thời core còn tách khách; giữ nguyên, vì đổi lại phải dựng lại bảng mà không ai được gì.
-- Bản chụp quyền của người hẹn lịch được core kiểm lại lúc lịch CHẠY; không còn tài khoản hay quyền thì lịch `failed` kèm mã, bài không lên. Lịch còn chờ mà mang bản chụp của khách khác (chép sang khi tách ở bản 0.9, chưa từng chạy) thì cũng `failed`: hẹn lại.
+- Bản chụp quyền của người hẹn lịch được core kiểm lại lúc lịch CHẠY; không còn tài khoản hay quyền thì lịch `failed` kèm mã, bài không lên. Lịch còn chờ mà mang bản chụp của khách khác (theo mục sang khi tách, gộp ở bản 0.9) thì chạy theo quyền người đó còn giữ ở khách này (`schedules_run.rs`, `asked_here`): lịch GỠ mà nằm chờ mãi thì bài phải xuống vẫn ở lại.
 - **Trang chuyên mục cha gồm cả cây con (chủ dự án, 23/12/2026):** `GET /public/terms/category/{slug}`, `GET /public/entries?term=`
   và feed lọc theo chuyên mục trả bài đang đăng của chính chuyên mục và mọi chuyên mục dưới nó, mỗi bài một lần, keyset theo ngày
   đăng như trước. Trang tồn tại khi cây con có ít nhất một bài website thấy được (đúng ngôn ngữ, đúng nút, không bị ẩn); không có

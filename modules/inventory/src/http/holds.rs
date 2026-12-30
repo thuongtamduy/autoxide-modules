@@ -360,7 +360,8 @@ async fn keep_hold(
 
 /// Let held goods go.
 ///
-/// Requires `inventory.write` at the unit that sells. Again: nothing more happens.
+/// Requires `inventory.write` at the unit that sells. Again: nothing more happens. A hold whose unit is not in this tenant any more is let go by who has
+/// `inventory.write` at all its warehouses, whoever made it.
 #[endpoint(
     post,
     path = "/holds/{id}/release",

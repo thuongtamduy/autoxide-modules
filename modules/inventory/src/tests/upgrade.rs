@@ -408,6 +408,64 @@ async fn bo_cot_cua_lan_giu_nhieu_khach() {
     TestDatabase::run_upgrade(crate::module(), &released, seed, check).await.unwrap();
 }
 
+/// `m0005`: lần giữ còn mở mà một phần ở khách khác thì dừng nâng cấp và nêu nó; lần đã xong, hay đủ hàng ở đây, thì không.
+#[tokio::test]
+async fn lan_giu_thieu_mot_phan_thi_dung() {
+    let released = ["m0001_base", "m0002_hold_parts", "m0003_replay", "m0004_costs_and_papers"];
+    let org = Uuid::from_u128(1);
+    let seed = async |database: &Database| {
+        let now = Timestamp::now();
+        let tenant_id = TenantKey::new(TenantId::from_uuid(org));
+        let write = autoxide_testkit::all_tenants(database).begin_write().await.unwrap();
+        for (n, status, here) in
+            [(1_u128, "held", 5), (2, "held", 2), (3, "committed", 2), (4, "held", 0)]
+        {
+            let id = Uuid::from_u128(n + 100);
+            let hold = OldHold {
+                id,
+                tenant_id,
+                org_id: org,
+                key: format!("don-{n}"),
+                owner: "orders".to_owned(),
+                space: Uuid::nil(),
+                status: status.to_owned(),
+                asked: "[]".to_owned(),
+                quantity: 5,
+                expires_at: None,
+                created_by_kind: "system".to_owned(),
+                created_at: now,
+                updated_at: now,
+            };
+            write.insert(hold).exec().await.unwrap();
+            if here == 0 {
+                continue;
+            }
+            let line = OldHoldLine {
+                id: Uuid::from_u128(n + 200),
+                tenant_id,
+                org_id: org,
+                reservation_id: id,
+                stock_id: Uuid::from_u128(n + 300),
+                warehouse_id: Uuid::from_u128(3),
+                variant_id: Uuid::from_u128(4),
+                lot_id: Uuid::from_u128(n + 400),
+                quantity: here,
+                returned: 0,
+                sequence: 1,
+                status: status.to_owned(),
+                expires_at: None,
+            };
+            write.insert(line).exec().await.unwrap();
+        }
+        write.commit().await.unwrap();
+    };
+    let done =
+        TestDatabase::run_upgrade(crate::module(), &released, seed, async |_, (): &()| ()).await;
+    let error = format!("{:?}", done.unwrap_err());
+    let named = [1, 2, 3, 4].map(|n| error.contains(&format!("`don-{n}`")));
+    assert_eq!(named, [false, true, false, true], "{error}");
+}
+
 /// Lùi `m0005`: tổng đã giữ và hạn của từng dòng tính lại từ dữ liệu đang có.
 #[tokio::test]
 async fn lui_thi_hai_cot_dung_so() {

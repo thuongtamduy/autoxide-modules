@@ -127,8 +127,7 @@ async fn join(
             return Err(Error::conflict(
                 "customers.both_have_accounts",
                 "Both customers sign in with an account of their own, so they cannot be merged. When one of the accounts is not used \
-                 here any more (the person made a new one, or it stayed with another tenant after a split), detach it from its \
-                 customer first.",
+                 here any more (the person made a new one), detach it from its customer first.",
             ));
         }
         _ if input.account_verified => {}

@@ -181,6 +181,7 @@ async fn van_don_o_tai_khoan_khac() {
             elsewhere(old_parcel(13, OTHER, "elsewhere", "cancelled", Some("X3"))),
             elsewhere(old_parcel(14, OTHER, "elsewhere", "returned", None)),
             old_parcel(15, ME, "to_book", "waiting", None),
+            old_parcel(16, OTHER, "booked", "delivered", Some("X4")),
         ] {
             write.insert(row).exec().await.unwrap();
         }
@@ -209,11 +210,13 @@ async fn van_don_o_tai_khoan_khac() {
             got,
             [
                 ("booked", (true, false), None),
-                ("booked", (false, true), None),
+                // Còn đi mà không nghe tin nữa: người bán phải thấy nó để tự cập nhật.
+                ("booked", (false, true), taken),
                 ("booked", (false, true), taken),
                 ("cancelled", (false, true), Some("shipping.carrier_disagrees")),
                 ("refused", (false, false), Some("shipping.not_booked")),
                 ("to_book", (false, false), None),
+                ("booked", (false, true), None),
             ]
         );
         for row in &rows {

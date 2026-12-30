@@ -1,15 +1,15 @@
 //! Giữ hàng qua REST và MCP: cho quầy, hay cho hệ thống bán hàng bên ngoài gọi bằng API key. Cùng lệnh với `holds.rs`, thêm phần kiểm quyền ở nút bán.
 //!
 //! Bên giữ của những lần này là [`REST`], khoá theo từng nút bán (`keys.rs`). Lần giữ của module khác (`orders`) chỉ XEM được ở đây: nhả hay trừ nó sau lưng module đó
-//! thì đơn và kho nói hai điều khác nhau.
+//! thì đơn và kho nói hai điều khác nhau. Trừ lần giữ mà nút bán không còn ở khách này ([`left_behind`]): người của kho nhả được.
 
 use std::collections::BTreeSet;
 
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::db::{Col, Queries as _};
+use autoxide_kernel::db::{Col, Queries as _, TenantLatest};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::pagination::{Page, PageRequest};
-use autoxide_kernel::tenancy::{OrgId, TenantContext};
+use autoxide_kernel::tenancy::{OrgId, TenantContext, root_of};
 use autoxide_kernel::time::Timestamp;
 use modules_common::scope;
 use uuid::Uuid;
@@ -25,6 +25,7 @@ use crate::permissions::{INVENTORY_READ, INVENTORY_WRITE};
 use crate::provided::{one, with_lines};
 use crate::serials::NamedPieces;
 use crate::service::{InventoryService, UNIT};
+use crate::standing::lines_of;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StaffHold {
@@ -71,6 +72,23 @@ fn short(missing: &[Shortage]) -> Error {
     })
 }
 
+/// Lần giữ mà nút BÁN không còn ở khách này (dữ liệu của bản 0.9, khi một nhánh đổi được sang khách khác còn kho thì ở lại): đơn của nó không ở đây, nên không
+/// module nào lo cho nó, và lần giữ không hạn thì giữ hàng mãi. Người của các kho có hàng của nó xem và nhả thay. Trả các nút đó; lần giữ không có dòng nào thì
+/// nút gốc. `None`: lần giữ bình thường.
+async fn left_behind(
+    read: &TenantLatest<'_>,
+    tenant: &TenantContext,
+    row: &Reservation,
+) -> Result<Option<BTreeSet<Uuid>>, Error> {
+    if !scope::standing(read, tenant, [row.org_id]).await?.is_empty() {
+        return Ok(None);
+    }
+    let lines = lines_of(read, row.id).await?;
+    let units: BTreeSet<Uuid> = lines.into_iter().map(|line| line.org_id).collect();
+    let root = || BTreeSet::from([root_of(tenant.id()).as_uuid()]);
+    Ok(Some(if units.is_empty() { root() } else { units }))
+}
+
 impl InventoryService {
     pub(crate) async fn list_holds(
         &self,
@@ -102,6 +120,11 @@ impl InventoryService {
         let read = tenant.db().read_latest();
         let find = read.find::<Reservation>().filter(Reservation::ID.eq(id));
         let row = find.one().await?.ok_or_else(hold_not_found)?;
+        for unit in left_behind(&read, tenant, &row).await?.unwrap_or_default() {
+            if scope::allows(principal, &read, &INVENTORY_READ, unit).await? {
+                return one(tenant, row).await;
+            }
+        }
         scope::read(principal, &read, &INVENTORY_READ, row.org_id, hold_not_found).await?;
         one(tenant, row).await
     }
@@ -179,8 +202,18 @@ impl InventoryService {
         principal: &Principal,
         id: Uuid,
     ) -> Result<Hold, Error> {
-        let key = self.own_hold(tenant, principal, id).await?;
-        one(tenant, self.release_hold(tenant, &Who::of(principal), &key).await?).await
+        let who = &Who::of(principal);
+        let read = tenant.db().read_latest();
+        let find = read.find::<Reservation>().filter(Reservation::ID.eq(id));
+        let row = find.one().await?.ok_or_else(hold_not_found)?;
+        let Some(units) = left_behind(&read, tenant, &row).await? else {
+            let key = self.own_hold(tenant, principal, id).await?;
+            return one(tenant, self.release_hold(tenant, who, &key).await?).await;
+        };
+        for unit in units {
+            UNIT.require_at(principal, &read, &INVENTORY_WRITE, unit, hold_not_found).await?;
+        }
+        one(tenant, self.release_hold(tenant, who, &Key::of(&row)).await?).await
     }
 
     pub(crate) async fn commit_staff_hold(
