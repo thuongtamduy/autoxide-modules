@@ -11,8 +11,8 @@ use crate::entity::Category;
 
 /// Số cấp tối đa (gốc là cấp 1).
 pub(crate) const MAX_DEPTH: usize = 5;
-/// Số cấp tối đa khi ĐỌC. Sâu hơn trần lúc ghi: gộp hai khách có thể nối hai cây lại (nhánh thêm cấp dưới bản chép, khách kia dời bản gốc xuống
-/// sâu), và cắt ngang thì danh mục mất trang còn quy tắc bán ở trên cùng thôi áp dụng. Chỉ để dừng khi dữ liệu hỏng thành vòng.
+/// Số cấp tối đa khi ĐỌC. Sâu hơn trần lúc ghi: dữ liệu cũ có thể vượt trần, và cắt ngang thì danh mục mất trang còn quy tắc bán ở trên
+/// cùng thôi áp dụng. Chỉ để dừng khi dữ liệu hỏng thành vòng.
 pub(crate) const READ_DEPTH: usize = 50;
 /// Số danh mục tối đa của một cây con khi lọc: trần số tham số của câu truy vấn.
 const SUBTREE_MAX: usize = 5_000;
@@ -45,7 +45,7 @@ where
 }
 
 /// Từ gốc xuống `id` (gồm `id`), trong `known` của [`with_ancestors`]. `None`: `id` không có, hay cây đứt (danh mục cha đã không
-/// còn: sau khi tách khách, `relocation.rs`).
+/// còn).
 pub(crate) fn path(known: &HashMap<Uuid, Category>, id: Uuid) -> Option<Vec<&Category>> {
     let mut path = Vec::new();
     let mut next = Some(id);

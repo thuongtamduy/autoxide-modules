@@ -1,9 +1,7 @@
-//! Một người, hai hồ sơ có tài khoản: gộp hai khách thuê, hay lập tài khoản mới sau khi tách. Đường đi đúng giữ đủ điểm, hạn của từng khoản, chi tiêu và hạng; đường mất điểm (xoá hồ sơ) phải nói rõ là chấp nhận mất.
+//! Một người, hai hồ sơ có tài khoản vì họ lập tài khoản mới. Đường đi đúng giữ đủ điểm, hạn của từng khoản, chi tiêu và hạng; đường mất điểm (xoá hồ sơ) phải nói rõ là chấp nhận mất.
 
-use autoxide_kernel::access::Principal;
 use autoxide_kernel::privacy::Subject;
 
-use super::moving::{NGAN, World, world};
 use super::*;
 
 async fn merges(club: &Club, to: Uuid, from: Uuid) -> (StatusCode, Value) {
@@ -34,45 +32,35 @@ async fn buckets(club: &Club, id: Uuid) -> Vec<(String, i64)> {
     rows.iter().map(|row| (row.expires_on.format("%Y-%m-%d").to_string(), row.points)).collect()
 }
 
-/// Ngân có hồ sơ ở nhánh Bắc (500 điểm, hạng Bạc nhờ mua 1 triệu); tách; rồi lập hồ sơ thứ hai ở khách cũ hai tháng sau, có 200 điểm.
-async fn both_sides(test: &TestDatabase) -> (World, Uuid, Uuid, Uuid) {
-    let mut world = world(test).await;
-    let north = world.member_at("Ngân", world.north).await;
-    let club = &world.club;
-    let first = own(club, "ngan").await;
-    assert_eq!(merges(club, north, first).await.0, StatusCode::OK);
-    club.gives(north, 400).await;
-    let order = club.buys(north, 1_000_000).await;
-    let moved = world.split().await;
-    world.club.orders.send(order, &moved);
-    world.club.clock().set(at("2026-10-20T03:00:00Z"));
-    let acme = world.acme.clone();
-    world.club.go(&acme, "boss");
-    let root = own(&world.club, "ngan").await;
-    world.club.gives(root, 200).await;
-    world.club.go(&moved, "north");
-    (world, north, root, order)
+/// Hồ sơ quầy của Ngân đã gộp với hồ sơ của tài khoản `lan`: 500 điểm, hạng Bạc nhờ đơn 1 triệu (trả về cùng).
+async fn ngan(test: &TestDatabase) -> (Club, Uuid, Uuid) {
+    let club = club(test).await;
+    let ngan = club.member("Ngân").await;
+    let first = own(&club, "lan").await;
+    assert_eq!(merges(&club, ngan, first).await.0, StatusCode::OK);
+    club.gives(ngan, 400).await;
+    let order = club.buys(ngan, 1_000_000).await;
+    (club, ngan, order)
 }
 
-/// Khách ở khách thuê mới có tài khoản mà bên đó không còn: email do nhân viên ghi thì hồ sơ là người đó, xoá theo email là hết sạch, đã gỡ tài khoản hay chưa. Email chưa ai kiểm: `review5.rs`.
+/// Email do nhân viên ghi thì hồ sơ là người đó: xoá theo email là hết sạch, đã gỡ tài khoản hay chưa. Email chưa ai kiểm: `review5.rs`.
 #[tokio::test]
-async fn xoa_du_lieu_sau_khi_tach() {
+async fn xoa_theo_email_nhan_vien_ghi() {
     for detached in [false, true] {
         TestDatabase::run(async |test| {
-            let (world, north, ..) = both_sides(test).await;
-            let club = &world.club;
-            let uri = format!("/{north}");
+            let (club, ngan, _) = &ngan(test).await;
+            let uri = format!("/{ngan}");
             let mail = Some(json!({"email": "ngan@example.com"}));
-            ok(club, "PATCH", &uri, "north", mail).await;
+            ok(club, "PATCH", &uri, "boss", mail).await;
             if detached {
-                detaches(club, north).await;
+                detaches(club, *ngan).await;
             }
             let people = club.modules().personal_data();
             let email = Subject::Email("ngan@example.com".to_owned());
             let export = people.subjects().export(&club.here, &email).await.unwrap();
             assert_eq!(export["customers"]["profiles"][0]["loyalty"]["points"], 500);
             people.subjects().erase(&club.here, &email).await.unwrap();
-            assert_eq!(refused(club, "GET", &uri, "north", None).await.0, 404);
+            assert_eq!(refused(club, "GET", &uri, "boss", None).await.0, 404);
             let read = club.here.db().read_latest();
             assert_eq!(read.find::<Entry>().count().await.unwrap(), 0);
             assert_eq!(read.find::<Member>().count().await.unwrap(), 0);
@@ -83,13 +71,12 @@ async fn xoa_du_lieu_sau_khi_tach() {
 }
 
 #[tokio::test]
-async fn xoa_theo_id_ho_so_sau_khi_tach() {
+async fn xoa_theo_id_ho_so() {
     TestDatabase::run(async |test| {
-        let (world, north, ..) = both_sides(test).await;
-        let club = &world.club;
+        let (club, ngan, _) = &ngan(test).await;
         let people = club.modules().personal_data();
-        people.subjects().erase(&club.here, &Subject::Contact(north)).await.unwrap();
-        assert_eq!(refused(club, "GET", &format!("/{north}"), "north", None).await.0, 404);
+        people.subjects().erase(&club.here, &Subject::Contact(*ngan)).await.unwrap();
+        assert_eq!(refused(club, "GET", &format!("/{ngan}"), "boss", None).await.0, 404);
         let read = club.here.db().read_latest();
         assert_eq!(read.find::<Member>().count().await.unwrap(), 0);
     })
@@ -97,64 +84,39 @@ async fn xoa_theo_id_ho_so_sau_khi_tach() {
     .unwrap();
 }
 
+/// Hai tháng sau Ngân lập tài khoản mới (`minh`): gỡ tài khoản cũ khỏi hồ sơ cũ rồi gộp thì không mất gì.
 #[tokio::test]
-async fn gop_khach_thue_giu_du_diem_va_hang() {
+async fn tai_khoan_moi_giu_du_diem_va_hang() {
     TestDatabase::run(async |test| {
-        let (mut world, north, root, order) = both_sides(test).await;
-        // Một tài khoản có hồ sơ ở cả hai bên: core không gộp được, và không đổi gì.
-        assert!(world.club.app.merge_tenant("acme-north", "acme", world.root).await.is_err());
+        let (club, old, order) = &ngan(test).await;
+        let (old, order) = (*old, *order);
+        let open = club.places(old, &[goods(100_000)], 50).await.unwrap();
+        club.told(open).await;
+        club.clock().set(at("2026-10-20T03:00:00Z"));
+        let new = own(club, "minh").await;
+        club.gives(new, 200).await;
+        let (status, body) = merges(club, new, old).await;
+        assert_eq!((status.as_u16(), &body["code"]), (409, &json!("customers.both_have_accounts")));
         // Xoá một bên để gộp được là làm mất điểm: phải nói rõ là chấp nhận.
-        let uri = format!("/{north}");
-        let lost = refused(&world.club, "DELETE", &uri, "north", None).await;
+        let lost = refused(club, "DELETE", &format!("/{old}"), "boss", None).await;
         assert_eq!((lost.0, lost.1.as_str()), (409, "customers.loyalty_would_be_lost"));
-        detaches(&world.club, north).await;
-        world.merge_back(&[order]).await;
-        let club = &world.club;
-        assert_eq!((club.points(north).await, club.points(root).await), (500, 200));
-        assert_eq!(merges(club, root, north).await.0, StatusCode::OK);
+        detaches(club, old).await;
+        assert_eq!(merges(club, new, old).await.0, StatusCode::OK);
+        // Đơn đang dở của hồ sơ cũ huỷ sau khi gộp: điểm về đúng người, đúng hạn.
+        club.cancels(open).await;
         let expected = [("2027-08-31".to_owned(), 500), ("2027-10-31".to_owned(), 200)];
-        assert_eq!(buckets(club, root).await, expected);
+        assert_eq!(buckets(club, new).await, expected);
         // Chi tiêu vẫn đủ mức Bạc lúc gộp (tháng 10) nên hạn giữ tính lại từ đó, như mọi lần xét.
-        let seen = club.seen(root).await;
+        let seen = club.seen(new).await;
         assert_eq!(
             (&seen["measured"], &seen["tier"]["name"], &seen["tier"]["until"]),
             (&json!(1_000_000), &json!("Bạc"), &json!("2027-10-31"))
         );
         // Chính người đó thấy đủ.
-        assert_eq!(ok(club, "GET", "/me/membership", "ngan", None).await["points"], 700);
+        assert_eq!(ok(club, "GET", "/me/membership", "minh", None).await["points"], 700);
         // Đơn cũ trả hàng sau khi gộp: chỉ thu lại điểm của đúng đơn đó.
         club.returns(order, 0).await;
-        assert_eq!(club.points(root).await, 600);
-        club.audit().await;
-    })
-    .await
-    .unwrap();
-}
-
-/// Sau khi tách, tài khoản cũ ở lại khách kia. Người đó lập tài khoản mới ở đây: gỡ tài khoản cũ khỏi hồ sơ cũ rồi gộp.
-#[tokio::test]
-async fn tai_khoan_moi_sau_khi_tach() {
-    TestDatabase::run(async |test| {
-        let mut world = world(test).await;
-        let old = world.member_at("Ngân", world.north).await;
-        let club = &world.club;
-        assert_eq!(merges(club, old, own(club, "ngan").await).await.0, StatusCode::OK);
-        club.gives(old, 500).await;
-        let open = club.places(old, &[goods(100_000)], 50).await.unwrap();
-        let moved = world.split().await;
-        let club = &world.club;
-        club.orders.send(open, &moved);
-        let again = Principal::new(Uuid::from_u128(NGAN + 1), []);
-        club.app.users().set("ngan-moi", again.in_tenant(moved.id()));
-        let new = own(club, "ngan-moi").await;
-        club.gives(new, 7).await;
-        let (status, body) = merges(club, new, old).await;
-        assert_eq!((status.as_u16(), &body["code"]), (409, &json!("customers.both_have_accounts")));
-        detaches(club, old).await;
-        assert_eq!(merges(club, new, old).await.0, StatusCode::OK);
-        // Đơn đang dở của hồ sơ cũ huỷ sau khi gộp: điểm về đúng người.
-        club.cancels(open).await;
-        assert_eq!(ok(club, "GET", "/me/membership", "ngan-moi", None).await["points"], 507);
+        assert_eq!(club.points(new).await, 600);
         club.audit().await;
     })
     .await

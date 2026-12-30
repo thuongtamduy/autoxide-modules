@@ -29,7 +29,7 @@ async fn khoi_dong_va_binh_luan_tat_san() {
 #[tokio::test]
 async fn cong_tac_theo_tung_khach() {
     TestDatabase::run(async |test| {
-        let app = builder(test).tenant("a").tenant_dedicated("b").build().await.unwrap();
+        let app = builder(test).tenant("a").tenant("b").build().await.unwrap();
         let (a, b) = (app.tenant("a").await.unwrap(), app.tenant("b").await.unwrap());
         let settings = Arc::new(FakeTenantSettings::default());
         let switches = Switches::new(Some(settings.clone()));

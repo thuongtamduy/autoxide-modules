@@ -194,7 +194,7 @@ impl PromotionService {
         find.filter(Batch::PROGRAM_ID.in_sub(programs)).one().await?.ok_or_else(batch_not_found)
     }
 
-    /// Sinh thêm một phần. `false`: đã đủ, hay lần sinh không còn ở khách này.
+    /// Sinh thêm một phần. `false`: đã đủ, hay lần sinh không còn nữa.
     async fn make_some(&self, tenant: &TenantContext, id: Uuid) -> Result<bool, Error> {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
@@ -255,7 +255,7 @@ impl PromotionService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Lần sinh còn dở ở khách này được xếp lại: sau tách / gộp, job không đi theo dữ liệu.
+    /// Lần sinh còn dở được xếp lại: job của nó có thể đã hỏng hẳn.
     pub(crate) async fn resume_batches(&self, tenant: &TenantContext) -> Result<(), Error> {
         let transaction = tenant.db().begin_write().await?;
         let find = transaction.find::<Batch>();

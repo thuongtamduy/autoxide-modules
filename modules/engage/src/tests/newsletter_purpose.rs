@@ -2,6 +2,7 @@
 //! thì rút. Sổ chung ở đây là đồ giả giữ đúng hợp đồng của kernel.
 
 use autoxide_kernel::privacy::SubjectConsents;
+use autoxide_kernel::time::Duration;
 use serde_json::{Value, json};
 
 use self::register::Register;
@@ -232,6 +233,46 @@ async fn doi_muc_dich_trong_luc_cho_xac_nhan() {
         let token = ask().await;
         assert_eq!(site.confirm(&token).await.status_code(), StatusCode::OK);
         assert_eq!(register.says(tenant, ADA), Some(true));
+    })
+    .await
+    .unwrap();
+}
+
+/// Khách thôi nối mục đích: không còn sổ nào để hỏi người đồng ý qua nó đã rút lại chưa, nên không gửi cho họ tới khi chính họ xác nhận lại.
+#[tokio::test]
+async fn bo_muc_dich_thi_phai_xac_nhan_lai() {
+    TestDatabase::run(async |test| {
+        let (site, _) = site(test).await;
+        let weekly = site.list("weekly").await;
+        site.join("old@example.com", &["weekly"]).await;
+        site.set("boss", "engage.newsletter_purpose", "newsletter").await;
+        let ask = async |notice: Value| {
+            site.mailer.clear();
+            site.subscribe(signup(ADA, notice)).await;
+            site.work().await;
+            token_in(&site.mailer.last().unwrap())
+        };
+        let token = ask(json!(1)).await;
+        assert_eq!(site.confirm(&token).await.status_code(), StatusCode::OK);
+        let uri = "/api/v1/kernel/settings/engage.newsletter_purpose";
+        let answer = site.app.delete(uri).token("boss").send().await.unwrap();
+        assert!(answer.status_code().is_success(), "{}", answer.text());
+
+        let send = async || {
+            site.mailer.clear();
+            let id = site.draft(weekly, "Tin").await;
+            site.ok(id, "send").await;
+            site.work().await;
+            let mut to: Vec<_> = site.mailer.sent().into_iter().map(|mail| mail.to).collect();
+            to.sort();
+            to
+        };
+        assert_eq!(send().await, ["old@example.com"]);
+        site.app.clock().advance(Duration::from_mins(1));
+        let token = ask(Value::Null).await;
+        assert_eq!(send().await, ["old@example.com"], "chưa bấm link thì chưa đồng ý lại");
+        assert_eq!(site.confirm(&token).await.status_code(), StatusCode::OK);
+        assert_eq!(send().await, [ADA, "old@example.com"]);
     })
     .await
     .unwrap();

@@ -3,8 +3,7 @@
 //! - Một lượt là một dòng `moderation_rescan`; mỗi lô xong thì dòng ghi chỗ đang dở, nên job chạy lại (lỗi, máy chủ tắt) làm tiếp từ lô đó.
 //! - Một job làm tối đa [`BATCHES`] lô hay [`SLICE`], rồi xếp job nối tiếp: không job nào chạy lâu tới mức bị cắt.
 //! - Mỗi khách một lượt: lượt mới thay lượt cũ khi từ khoá đổi (phần đã quét dùng từ khoá cũ nên phải quét lại từ đầu).
-//! - Tự chạy khi: từ khoá đổi, chương trình có bộ mặc định mới (hay khách mới có module này), dữ liệu vừa sang từ khách khác,
-//!   module vừa bật lại sau khi lỡ event, vừa bật AI (để xếp dữ liệu đã có vào hàng chờ của nó, `ai/scan.rs`).
+//! - Tự chạy khi: từ khoá đổi, chương trình có bộ mặc định mới (hay khách mới có module này), module vừa bật lại sau khi lỡ event, vừa bật AI (để xếp dữ liệu đã có vào hàng chờ của nó, `ai/scan.rs`).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -57,7 +56,6 @@ pub(crate) enum Reason {
     Manual,
     Keywords,
     Defaults,
-    Moved,
     /// Module vừa bật lại sau khi lỡ event.
     Missed,
     /// Vừa bật quét bằng AI (hay thêm ảnh), hay vừa xoá nó.
@@ -72,7 +70,6 @@ impl Reason {
             Reason::Manual => "manual",
             Reason::Keywords => "keywords",
             Reason::Defaults => "defaults",
-            Reason::Moved => "moved",
             Reason::Missed => "missed",
             Reason::Ai => "ai",
             Reason::Daily => "daily",
@@ -92,7 +89,7 @@ impl Job for ContinueRescan {
 }
 
 /// Lịch của core xếp cho mỗi khách một job mỗi ngày: đi lại mọi bản ghi. Có những thay đổi không event nào nói tới đúng bản ghi: banner, bộ sưu tập,
-/// nhãn menu tới ngày hiện; danh mục cha hiện lại; gói của khách có lại một module; bản mới của chương trình khai trường khác đi. Bản ghi không đổi
+/// nhãn menu tới ngày hiện; danh mục cha hiện lại; một module được bật lại; bản mới của chương trình khai trường khác đi. Bản ghi không đổi
 /// thì không ghi gì và không gọi AI. Chạy ban đêm, rải ra để nhiều khách không cùng chiếm chỗ của các job khác.
 pub(crate) const DAILY: &str = "moderation.daily_rescan";
 
@@ -210,12 +207,7 @@ pub(crate) async fn start(
     transaction.insert(run.clone()).exec().await?;
     let at = match reason {
         Reason::Keywords => now + Span::from_secs(SETTLE_SECONDS),
-        Reason::Manual
-        | Reason::Defaults
-        | Reason::Moved
-        | Reason::Missed
-        | Reason::Ai
-        | Reason::Daily => now,
+        Reason::Manual | Reason::Defaults | Reason::Missed | Reason::Ai | Reason::Daily => now,
     };
     enqueue(service, transaction, tenant, run.id, 0, at).await?;
     // Chỉ giữ vài lượt gần nhất: đây là tiến độ, không phải sổ (event đã vào nhật ký).
@@ -306,10 +298,10 @@ impl ModerationService {
         if !self.progress(tenant, job, &run.kind, run.after_id, 0).await? {
             return Ok(());
         }
-        // Module mà gói của khách tạm không có thì để yên: mục đã có của nó không bị đóng.
-        let kinds = self.registry.kinds_for(tenant).await?;
+        // Module đang tắt trên máy chủ thì không có loại nào ở đây: mục đã có của nó để yên, không bị đóng.
+        let kinds = self.registry.kinds();
         let steps: Vec<(Known<'_>, Phase)> =
-            kinds.iter().flat_map(|known| Phase::ALL.map(|phase| (*known, phase))).collect();
+            kinds.flat_map(|known| Phase::ALL.map(|phase| (known, phase))).collect();
         // Loại đang dở không còn (module vừa bị tắt): quét lại từ đầu, không bỏ sót.
         let at = steps.iter().position(|(known, phase)| phase.of(*known) == run.kind);
         let mut after = if at.is_some() { run.after_id } else { Uuid::nil() };

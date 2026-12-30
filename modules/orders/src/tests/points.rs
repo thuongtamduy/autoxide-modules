@@ -1,9 +1,9 @@
-//! Trả bằng điểm thưởng, với `customers` THẬT: giá, thuế, hạn mức của luật, lấy và trả điểm, tích điểm, trả từng món, đảo tiền, tranh nhau, ai được tiêu điểm của ai, tách và gộp khách thuê.
+//! Trả bằng điểm thưởng, với `customers` THẬT: giá, thuế, hạn mức của luật, lấy và trả điểm, tích điểm, trả từng món, đảo tiền, tranh nhau, ai được tiêu điểm của ai.
 
 use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_testkit::tool;
 
-use super::splitting::{entered, goods_shared, row, world};
+use super::world::{entered, row};
 use super::*;
 
 /// Quyền của chương trình khách hàng thường xuyên, ngoài [`everything`].
@@ -413,75 +413,33 @@ async fn tranh_mot_so_du() {
     .unwrap();
 }
 
-/// Tách nhánh bán hàng ra trong khi khách ở lại gốc, đơn hoàn tất và huỷ ở bên kia, rồi gộp về: không điểm nào nhân đôi, không điểm nào mất.
+/// Giá theo hạng: hàng tính theo bảng giá của hạng, rồi mới trừ điểm; hết hạng thì về giá chung.
 #[tokio::test]
-async fn tach_gop_khi_don_con_do() {
+async fn gia_hang_va_diem() {
     TestDatabase::run(async |test| {
-        let world = world(test, false).await;
-        let (acme, a, b) = (&world.acme, world.tree.a.as_uuid(), world.tree.b.as_uuid());
-        let host = Principal::new(Uuid::from_u128(BOSS), host().into_iter().map(str::to_owned));
-        world.users().set("host", host.clone().in_tenant(acme.id()));
-        let day = vietnam_day();
-        ok(&world, "host", "POST", "/customers/loyalty/versions", Some(rules(&day))).await;
-        let shared = goods_shared(&world).await;
-        let mut people = Vec::new();
-        // Ada ở gốc, Bob ở nhánh A sắp tách.
-        for (name, org) in [("Ada", world.tree.root.as_uuid()), ("Bob", a)] {
-            let who = ok(&world, "host", "POST", "/customers", Some(json!({"name": name, "org_id": org}))).await;
-            ok(&world, "host", "POST", &format!("/customers/{}/membership", id(&who)), Some(json!({"agreed": true, "birth_date": "1990-01-01", "identity_number": "001090000123"}))).await;
-            gives(&world, "host", &id(&who), 1_000).await;
-            people.push(id(&who));
-        }
-        let buys = async |key: &str, org: Uuid, who: &str, goods: &str| {
-            let change = json!({"customer_id": who, "points": 100});
-            let mut body = entered(key, org, goods, change);
-            if goods == shared {
-                merge(&mut body, json!({"address": null, "shipping_fee_minor": null}));
-            }
-            ok(&world, "host", "POST", "/orders", Some(body)).await
-        };
-        // Mỗi khách hai đơn ở A, một đơn ở B; đơn đầu của A sẽ hoàn tất, đơn sau sẽ huỷ, đơn ở B sẽ huỷ.
-        let mut orders = Vec::new();
-        for (at, who) in people.iter().enumerate() {
-            orders.push([
-                buys(&format!("{at}-1"), a, who, &world.pan).await,
-                buys(&format!("{at}-2"), a, who, &world.pan).await,
-                buys(&format!("{at}-3"), b, who, &shared).await,
-            ]);
-        }
-        drain(&world).await;
-        for who in &people {
-            assert_eq!(points(&world, "host", who).await, 700);
-        }
-        let north = world.split_tenant("acme", world.tree.a, "acme-a", "spare").await.unwrap();
-        world.users().set("north", host.in_tenant(north.id()));
-        drain(&world).await;
-        for [done, cancelled, elsewhere] in &orders {
-            for step in ["confirm", "ship", "deliver"] {
-                ok(&world, "north", "POST", &format!("/orders/{}/{step}", id(done)), Some(json!({}))).await;
-            }
-            let pay = json!({"key": Uuid::now_v7(), "method": "bank_transfer", "amount_minor": done["total_minor"], "reference": format!("GD{}", Uuid::now_v7().simple())});
-            ok(&world, "north", "POST", &format!("/orders/{}/payments", id(done)), Some(pay)).await;
-            ok(&world, "north", "POST", &format!("/orders/{}/complete", id(done)), None).await;
-            let reason = || Some(json!({"reason": "other"}));
-            ok(&world, "north", "POST", &format!("/orders/{}/cancel", id(cancelled)), reason()).await;
-            ok(&world, "host", "POST", &format!("/orders/{}/cancel", id(elsewhere)), reason()).await;
-        }
-        pass(&world, Duration::from_days(1)).await;
-        // Ada: đơn ở B đã huỷ, trả 100. Bob: đơn hoàn tất tích 9, đơn huỷ trả 100. Phần ở bên kia thì giữ lại.
-        assert_eq!(points(&world, "host", &people[0]).await, 800);
-        assert_eq!(points(&world, "north", &people[1]).await, 809);
-        let acme = world.merge_tenant("acme-a", "acme", world.tree.root).await.unwrap();
-        drain(&world).await;
-        for who in &people {
-            assert_eq!(points(&world, "host", who).await, 909);
-        }
-        pass(&world, Duration::from_days(1)).await;
-        for who in &people {
-            assert_eq!(points(&world, "host", who).await, 909);
-        }
-        assert_eq!(audit_tenant(&world, &acme).await, 6);
-        assert_eq!(row(&acme, &orders[0][0]).await.unwrap().status, "completed");
+        let app = people(builder(test)).user("host", 0x4057, &host()).build().await.unwrap();
+        let store = stock_up(app).await;
+        let pan = store.goods("CHAO", 100_000, 9).await;
+        let list = json!({"name": "Vàng", "org_id": root(&store).as_uuid()});
+        let list = ok(&store, "boss", "POST", "/catalog/price-lists", Some(list)).await;
+        let price = json!({"price_list_id": list["id"], "tax_included": true, "items": [{"variant_id": pan, "amount_minor": 95_000}]});
+        ok(&store, "boss", "POST", "/catalog/price-changes", Some(price)).await;
+        let mut rules = rules("2026-12-20");
+        rules["tiers"] =
+            json!([{"name": "Vàng", "threshold": 9_000_000, "price_list_id": list["id"]}]);
+        let rules = ok(&store, "host", "POST", "/customers/loyalty/versions", Some(rules)).await;
+        let lan = joins(&store, "lan", 100).await;
+        fills(&store, "lan", &[(&pan, 1)]).await;
+        assert_eq!(minor(&quote(&store, "lan", 20).await, "goods_minor"), 100_000);
+        let gold = json!({"tier_id": rules["tiers"][0]["tier_id"], "until": "2027-01-31", "note": "x"});
+        ok(&store, "host", "PUT", &format!("/customers/{lan}/tier"), Some(gold)).await;
+        let seen = quote(&store, "lan", 20).await;
+        assert_eq!((minor(&seen, "goods_minor"), &seen["points"]["used"]), (95_000, &json!(20)));
+        let mut body = store.order("k", minor(&seen, "total_minor"));
+        body["points"] = json!(20);
+        ok(&store, "lan", "POST", "/orders/checkout", Some(body)).await;
+        assert_eq!(points(&store, "host", &lan).await, 80);
+        audit(&store).await;
     })
     .await
     .unwrap();
@@ -562,9 +520,7 @@ fn vietnam_day() -> String {
     (Timestamp::now() + Duration::from_hours(7)).date_utc().format("%Y-%m-%d").to_string()
 }
 
-#[path = "points_apart.rs"]
-mod apart;
-#[path = "points_moving.rs"]
-mod moving;
-#[path = "points_plans.rs"]
-mod plans;
+#[path = "points_late.rs"]
+mod late;
+#[path = "points_random.rs"]
+mod random;

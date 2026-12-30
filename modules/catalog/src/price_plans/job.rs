@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use autoxide_kernel::db::Executor;
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Delivered, EventHandler};
 use autoxide_kernel::job::{
     EnqueueOptions, Job, JobContext, JobHandler, JobQueue, JobRegistration,
 };
@@ -21,7 +20,7 @@ use serde::Serialize;
 use super::changes::PriceService;
 
 const SPARE_AFTER: Duration = Duration::from_mins(15);
-/// Sản phẩm không ghi sổ được thì thử lại vào mỗi mốc này trong ngày, cả khi các lượt thử lại của core đã hết: khách vừa tách chỉ có một chuỗi job tự
+/// Sản phẩm không ghi sổ được thì thử lại vào mỗi mốc này trong ngày, cả khi các lượt thử lại của core đã hết: khách có thể chỉ còn một chuỗi job tự
 /// nối tiếp, đứt là các lần đổi giá sau cũng không vào sổ. Mốc chung nên bao nhiêu lượt chạy cũng chỉ xếp một job cho mỗi mốc.
 const TRY_AGAIN_EVERY: Duration = Duration::from_hours(6);
 /// Số giá đọc mỗi vòng, số vòng mỗi lượt chạy: còn sót thì xếp job chạy tiếp.
@@ -105,16 +104,4 @@ fn next_try(now: Timestamp) -> Timestamp {
     let every = TRY_AGAIN_EVERY.as_micros();
     let past = now.as_unix_micros().rem_euclid(every);
     now + Duration::from_micros(every - past)
-}
-
-/// Sau khi tách / gộp: job không đi theo dữ liệu, nên khách nhận xếp lại một job; nó ghi bù rồi tự xếp các lần sau.
-pub(super) struct Requeue(pub Arc<PriceService>);
-
-#[autoxide_kernel::async_trait]
-impl EventHandler for Requeue {
-    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        let transaction = event.tenant.db().begin_write().await?;
-        resume(&self.0.jobs, &transaction, &event.tenant).await?;
-        transaction.commit().await
-    }
 }

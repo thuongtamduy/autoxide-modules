@@ -1,4 +1,4 @@
-//! Hàng số với module `files` thật của core: file bán không lộ ở đâu, ai được tải bản nào, thay / thôi bán / thu hồi, tách khách.
+//! Hàng số với module `files` thật của core: file bán không lộ ở đâu, ai được tải bản nào, thay / thôi bán / thu hồi, quyền theo nút.
 
 use std::collections::BTreeSet;
 
@@ -572,9 +572,9 @@ async fn thay_file_cung_luc() {
     .unwrap();
 }
 
-/// Quyền theo nút; tách khách thì file bán đi theo hàng, vẫn khoá, khách cũ không mở được nữa; gộp về thì như trước.
+/// Người của nhánh nào chỉ mở được file bán của hàng nhánh đó.
 #[tokio::test]
-async fn theo_nut_va_tach_khach() {
+async fn theo_nut() {
     TestDatabase::run(async |test| {
         let every = || {
             ALL.into_iter().chain([
@@ -587,7 +587,6 @@ async fn theo_nut_va_tach_khach() {
         let boss = || Principal::new(Uuid::from_u128(0xada), every().map(str::to_owned));
         let app = TestApp::builder(test)
             .tenant("acme")
-            .placement("spare")
             .principal_in("acme", "ada", boss())
             .publish_users()
             .module(autoxide_files::module())
@@ -602,7 +601,7 @@ async fn theo_nut_va_tach_khach() {
         let mut body = book("Sổ tay", "ST");
         body["org_id"] = json!(tree.a.as_uuid());
         let made = ok(&app, "POST", "/products", Some(body)).await;
-        let (file, row) = give(&app, &made, PDF, None).await;
+        let (_, row) = give(&app, &made, PDF, None).await;
         ok(&app, "POST", &format!("/products/{}/put-on-sale", id(&made)), None).await;
 
         let reader = |unit| {
@@ -616,21 +615,6 @@ async fn theo_nut_va_tach_khach() {
         assert_eq!(download(&app, "b", &made, &row).await.status_code(), StatusCode::NOT_FOUND);
         let (status, _) = send(&app, "b", "GET", &slot(&made), "*", None).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        let moved = download(&app, "north", &made, &row).await;
-        assert_eq!((moved.status_code(), moved.body()), (StatusCode::OK, PDF));
-        assert_eq!(download(&app, "ada", &made, &row).await.status_code(), StatusCode::NOT_FOUND);
-        let (_, listed) = send(&app, "north", "GET", &slot(&made), "*", None).await;
-        let there = listed["data"][0]["file_id"].as_str().unwrap().to_owned();
-        let answer =
-            app.put(&format!("/api/v1/files/{there}/public")).token("north").send().await.unwrap();
-        assert_eq!(answer.json()["code"], "files.file_withheld", "{}", answer.text());
-
-        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
-        assert_eq!(download(&app, "ada", &made, &row).await.body(), PDF);
-        assert_eq!(there, file);
     })
     .await
     .unwrap();

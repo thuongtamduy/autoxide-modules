@@ -16,7 +16,7 @@ pub(crate) mod status {
 #[derive(Record, Clone, Debug, PartialEq, Eq)]
 #[record(table = "moderation_item", scope = tenant)]
 pub(crate) struct Item {
-    /// Suy ra từ (loại, bản ghi) (`ids.rs`): bản ghi được chép khi tách khách thì mục ở hai bên cùng ID, nên gộp lại không xung đột.
+    /// Suy ra từ (loại, bản ghi) (`ids.rs`): khoá chính cũng là thứ giữ cho mỗi bản ghi chỉ có một mục.
     #[record(primary_key)]
     pub id: Uuid,
     pub tenant_id: TenantKey,
@@ -39,7 +39,6 @@ pub(crate) struct Item {
 #[derive(Record, Clone, Debug, PartialEq, Eq)]
 #[record(table = "moderation_keyword", scope = tenant)]
 pub(crate) struct KeywordRow {
-    /// Suy ra từ `phrase_key` (`ids.rs`).
     #[record(primary_key)]
     pub id: Uuid,
     pub tenant_id: TenantKey,
@@ -60,7 +59,6 @@ pub(crate) struct KeywordRow {
 #[derive(Record, Clone, Debug, PartialEq, Eq)]
 #[record(table = "moderation_switch", scope = tenant)]
 pub(crate) struct SwitchedOff {
-    /// Suy ra từ `code`.
     #[record(primary_key)]
     pub id: Uuid,
     pub tenant_id: TenantKey,
@@ -92,7 +90,7 @@ pub(crate) struct Rescan {
     #[record(primary_key)]
     pub id: Uuid,
     pub tenant_id: TenantKey,
-    /// `manual`, `keywords`, `defaults`, `moved`, `missed`, `ai` hay `daily`.
+    /// `manual`, `keywords`, `defaults`, `missed`, `ai` hay `daily`.
     pub reason: String,
     /// `waiting`, `running`, `done`, `replaced` hay `failed`.
     pub status: String,
@@ -159,8 +157,6 @@ pub(crate) struct AiCheck {
     #[record(primary_key)]
     pub id: Uuid,
     pub tenant_id: TenantKey,
-    /// Nút của bản ghi gốc: tách khách thì đi theo nó.
-    pub org_id: Uuid,
     pub kind: String,
     pub record_id: Uuid,
     /// Dấu băm của phần chữ, phần ảnh AI đã xem lần gần nhất; rỗng: chưa xem gì (hay bản ghi không có phần đó).

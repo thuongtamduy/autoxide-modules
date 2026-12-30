@@ -31,7 +31,7 @@ use super::settings::{Asked, lock, same_settings, tomorrow};
 use crate::check::From;
 use crate::entity::{AiCheck, AiSettings};
 use crate::ids;
-use crate::registry::{Known, is_not_enabled};
+use crate::registry::Known;
 use crate::service::ModerationService;
 
 /// Vừa lưu xong thì chờ chừng này: người ta hay lưu vài lần liền.
@@ -50,8 +50,6 @@ const TRIES: i32 = 3;
 const BROKEN_MAX: i32 = 10;
 /// Ảnh vừa tải lên còn chờ quét virus.
 const SCAN_WAIT: Span = Span::from_mins(5);
-/// Module của bản ghi tạm không có trong gói của khách.
-const AWAY: Span = Span::from_hours(24);
 const PAUSE_MAX_SECONDS: i64 = 3_600;
 /// Ảnh lớn hơn thế không gửi.
 const PICTURE_MAX: usize = 4 * 1024 * 1024;
@@ -100,7 +98,7 @@ pub(crate) async fn plan(
 }
 
 pub(crate) fn row_id(kind: &str, record: Uuid) -> Uuid {
-    ids::of("moderation_ai_check", &format!("{kind}:{record}"))
+    ids::of("moderation_ai_check", kind, record)
 }
 
 impl AiCheck {
@@ -218,7 +216,7 @@ impl ModerationService {
             }
             crate::check::tokio_yield().await;
         }
-        // Việc cũ còn chờ mà không có job nào (dòng vừa sang từ khách khác khi gộp, hay job đã mất): hẹn job cho nó.
+        // Việc cũ còn chờ mà không có job nào (job đã mất): hẹn job cho nó.
         let idle = settings.job_at.is_none_or(|at| at + LOST <= Timestamp::now());
         if wanted.is_empty() && !(waiting && idle && settings.active()) {
             return Ok(());
@@ -236,7 +234,6 @@ impl ModerationService {
             let row = AiCheck {
                 id,
                 tenant_id: TenantKey::new(tenant.id()),
-                org_id: record.org_id,
                 kind: kind.to_owned(),
                 record_id: record.id,
                 text_hash: String::new(),
@@ -256,8 +253,8 @@ impl ModerationService {
             // Đổi `stamp` cả khi đã hẹn: bên đang gọi AI cho chữ cũ thấy ngay là câu trả lời của nó không dùng được nữa.
             let update = transaction.update::<AiCheck>().filter(AiCheck::ID.eq(id));
             let update = update.set(AiCheck::DUE_AT, Some(at)).set(AiCheck::STAMP, stamp);
-            let update = update.set(AiCheck::ORG_ID, record.org_id).set(AiCheck::QUEUED, queued);
-            update.set(AiCheck::ATTEMPTS, 0).set(AiCheck::FAILED, false).exec().await?;
+            let update = update.set(AiCheck::QUEUED, queued).set(AiCheck::ATTEMPTS, 0);
+            update.set(AiCheck::FAILED, false).exec().await?;
         }
         plan(&self.jobs, &transaction, tenant, at).await?;
         transaction.commit().await
@@ -295,30 +292,6 @@ impl ModerationService {
             }
         }
         Ok(shown)
-    }
-
-    /// Bản ghi đã sang nút khác thì dòng của nó đi theo, cả khi AI đang tắt: lượt tách khách chọn dòng theo nút.
-    pub(crate) async fn follow_moves(
-        &self,
-        tenant: &TenantContext,
-        records: &HashMap<Uuid, ContentRecord>,
-        rows: &HashMap<Uuid, AiCheck>,
-    ) -> Result<(), Error> {
-        let moved = records.values().filter_map(|record| {
-            let row = rows.get(&record.id)?;
-            (row.org_id != record.org_id).then_some((row.id, record.org_id))
-        });
-        let mut moved: Vec<(Uuid, Uuid)> = moved.collect();
-        if moved.is_empty() {
-            return Ok(());
-        }
-        moved.sort_unstable();
-        let transaction = tenant.db().begin_write().await?;
-        for (id, org) in moved {
-            let update = transaction.update::<AiCheck>().filter(AiCheck::ID.eq(id));
-            update.set(AiCheck::ORG_ID, org).exec().await?;
-        }
-        transaction.commit().await
     }
 
     /// Đi hết hàng chờ, tới khi hết việc, hết lượt, hay hết giờ của job này.
@@ -375,14 +348,7 @@ impl ModerationService {
             return self.drop_row(tenant, &row).await;
         };
         let Some(mut row) = self.claim(tenant, row).await? else { return Ok(Then::Next) };
-        let mut records = match known.load(tenant, &[row.record_id]).await {
-            // Gói của khách tạm không có module đó: giữ kết luận đã có, mai xem lại.
-            Err(error) if is_not_enabled(&error) => {
-                self.put_off(tenant, &row).await?;
-                return Ok(Then::Next);
-            }
-            records => records?,
-        };
+        let mut records = known.load(tenant, &[row.record_id]).await?;
         // Dấu của việc đang chờ tính trên mọi ảnh, như lúc xếp hàng ([`queue_for_ai`](Self::queue_for_ai)).
         let waiting = match records.get(&row.record_id) {
             Some(record) => queued(settings, &Parts::of(known, &known.outside(record))?),
@@ -465,7 +431,6 @@ impl ModerationService {
             verdicts.dedup();
             row.verdicts = serde_json::to_string(&verdicts).map_err(Error::internal)?;
             fresh.remember(&mut row, &parts);
-            row.org_id = record.org_id;
             // Ghi mà CHƯA bỏ khỏi hàng chờ: đứt ở đây thì lần sau thấy dấu băm đã khớp, chỉ cập nhật mục, không gọi AI nữa.
             if !self.save(tenant, &mut row).await? {
                 return Ok(Then::Next);
@@ -481,7 +446,7 @@ impl ModerationService {
         Ok(Then::Next)
     }
 
-    /// `None`: bên khác vừa nhận, bản ghi vừa đổi, hay dòng vừa được hoãn ([`put_off`](Self::put_off)) sau khi đọc.
+    /// `None`: bên khác vừa nhận, hay bản ghi vừa đổi sau khi đọc.
     async fn claim(
         &self,
         tenant: &TenantContext,
@@ -533,19 +498,6 @@ impl ModerationService {
         transaction.commit().await
     }
 
-    /// Module của `row` tạm không có trong gói: mọi dòng cùng loại đang đến lượt cũng chờ, bằng một câu, thay vì nhận rồi trả từng dòng.
-    async fn put_off(&self, tenant: &TenantContext, row: &AiCheck) -> Result<(), Error> {
-        let at = Timestamp::now() + AWAY;
-        let due = AiCheck::DUE_AT.lte(Some(Timestamp::now()));
-        let transaction = tenant.db().begin_write().await?;
-        let update = transaction.update::<AiCheck>().filter(mine(row));
-        update.set(AiCheck::DUE_AT, Some(at)).exec().await?;
-        let update = transaction.update::<AiCheck>();
-        let update = update.filter(AiCheck::KIND.eq(row.kind.clone())).filter(due);
-        update.set(AiCheck::DUE_AT, Some(at)).exec().await?;
-        transaction.commit().await
-    }
-
     /// Ghi kết quả, với `stamp` mới. `false`: bản ghi vừa đổi, kết quả này về chữ cũ.
     async fn save(&self, tenant: &TenantContext, row: &mut AiCheck) -> Result<bool, Error> {
         let transaction = tenant.db().begin_write().await?;
@@ -555,7 +507,6 @@ impl ModerationService {
             .set(AiCheck::TEXT_HASH, row.text_hash.clone())
             .set(AiCheck::PICTURE_HASH, row.picture_hash.clone())
             .set(AiCheck::VERDICTS, row.verdicts.clone())
-            .set(AiCheck::ORG_ID, row.org_id)
             .set(AiCheck::DUE_AT, Some(Timestamp::now()))
             .set(AiCheck::QUEUED, String::new())
             .set(AiCheck::STAMP, stamp);

@@ -2,7 +2,7 @@
 
 use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_kernel::db::Queries as _;
-use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, root_of};
+use autoxide_kernel::tenancy::root_of;
 use autoxide_kernel::time::Duration;
 
 use super::ai_kit::{Drawer, KEY, Robot, Stage, settings, stage};
@@ -238,133 +238,6 @@ async fn hai_khach_khong_dinh_nhau() {
         let answer = ok(&app, "ben", "POST", "/ai/test", None).await;
         assert_eq!(answer["data"]["problem"], json!("key"));
         assert!(robot.take().is_empty());
-    })
-    .await
-    .unwrap();
-}
-
-/// Tách khách: khoá ở lại, kết quả AI đi theo hàng, khách mới chưa bật gì.
-#[tokio::test]
-async fn tach_khach_khoa_o_lai() {
-    TestDatabase::run(async |test| {
-        let (shelf, robot) = (Arc::new(Shelf::default()), Arc::new(Robot::default()));
-        let names = || ALL.iter().map(|name| (*name).to_owned());
-        let boss = || Principal::new(Uuid::from_u128(0xada), names());
-        let app = TestApp::builder(test)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "boss", boss())
-            .module(Shop(shelf.clone()))
-            .module(crate::module_with(robot.clone()))
-            .build()
-            .await
-            .unwrap();
-        let acme = app.tenant("acme").await.unwrap();
-        let north = OrgId::from_uuid(Uuid::now_v7());
-        let write = autoxide_testkit::all_tenants(acme.database()).begin_write().await.unwrap();
-        let top = OrgTree::insert_root(&write, acme.id()).await.unwrap();
-        OrgTree::insert(&write, acme.id(), north, top, 8).await.unwrap();
-        write.commit().await.unwrap();
-        ok(&app, "boss", "PUT", "/ai", Some(settings(json!({})))).await;
-        let gone = shelf.put(&acme, north.as_uuid(), "Hàng XẤU");
-        saved(&acme, gone).await;
-        settle(&app).await;
-        app.clock().advance(Duration::from_secs(31));
-        settle(&app).await;
-        assert_eq!(robot.take().len(), 1);
-        // Hàng chuyển nút mà không đổi chữ: dòng của AI đi theo, không gọi lại.
-        for unit in [top.as_uuid(), north.as_uuid()] {
-            shelf.set(&acme, gone, unit, "Hàng XẤU", "");
-            saved(&acme, gone).await;
-            settle(&app).await;
-            let row = acme.db().read_latest().find::<crate::entity::AiCheck>().one().await;
-            assert_eq!(row.unwrap().unwrap().org_id, unit);
-        }
-        assert!(robot.take().is_empty());
-        shelf.send(&acme, "north", &[gone], &[]);
-        let fresh = app.split_tenant("acme", north, "north", "spare").await.unwrap();
-        settle(&app).await;
-        assert_eq!(fresh.db().read_latest().find::<AiSettings>().count().await.unwrap(), 0);
-        let rows = fresh.db().read_latest().find::<crate::entity::AiCheck>().all().await.unwrap();
-        assert_eq!((rows.len(), rows[0].record_id), (1, gone));
-        assert!(!rows[0].verdicts().unwrap().is_empty());
-        let items = fresh.db().read_latest().find::<crate::entity::Item>().count().await.unwrap();
-        assert_eq!(items, 1);
-        assert!(robot.take().is_empty());
-        assert_eq!(acme.db().read_latest().find::<AiSettings>().count().await.unwrap(), 1);
-    })
-    .await
-    .unwrap();
-}
-
-/// Khách `acme` ở database riêng, để gộp được vào `beta`.
-async fn two(test: &TestDatabase) -> (TestApp, Arc<Shelf>, Arc<Robot>, [TenantContext; 2]) {
-    let (shelf, robot) = (Arc::new(Shelf::default()), Arc::new(Robot::default()));
-    let app = TestApp::builder(test)
-        .tenant_dedicated("acme")
-        .tenant("beta")
-        .user_in("acme", "ann", 0xa, &ALL)
-        .user_in("beta", "ben", 0xb, &ALL)
-        .module(Shop(shelf.clone()))
-        .module(crate::module_with(robot.clone()))
-        .build()
-        .await
-        .unwrap();
-    app.clock().set(autoxide_kernel::time::Timestamp::now());
-    let tenants = [app.tenant("acme").await.unwrap(), app.tenant("beta").await.unwrap()];
-    for tenant in &tenants {
-        let write = autoxide_testkit::all_tenants(tenant.database()).begin_write().await.unwrap();
-        OrgTree::insert_root(&write, tenant.id()).await.unwrap();
-        write.commit().await.unwrap();
-    }
-    (app, shelf, robot, tenants)
-}
-
-/// Gộp khách: khoá không sang bên nhận, kể cả khi bên nhận chưa từng đặt gì; không ai bên đó đã đồng ý gửi dữ liệu đi.
-#[tokio::test]
-async fn gop_khach_khoa_khong_sang() {
-    TestDatabase::run(async |test| {
-        let (app, shelf, robot, [_, beta]) = two(test).await;
-        ok(&app, "ann", "PUT", "/ai", Some(settings(json!({})))).await;
-        settle(&app).await;
-        shelf.put(&beta, root_of(beta.id()).as_uuid(), "Hàng của beta XẤU");
-        app.merge_tenant("acme", "beta", root_of(beta.id())).await.unwrap();
-        settle(&app).await;
-        app.clock().advance(Duration::from_mins(5));
-        settle(&app).await;
-        assert!(robot.take().is_empty());
-        let status = ok(&app, "ben", "GET", "/ai", None).await["data"].clone();
-        assert_eq!((text(&status, "state"), &status["has_key"]), ("off", &json!(false)));
-    })
-    .await
-    .unwrap();
-}
-
-/// Hai bên cùng bật; bên bị gộp còn việc chờ tới hôm sau vì hết lượt: việc đó sang bên nhận thì được làm, bằng khoá của bên nhận.
-#[tokio::test]
-async fn gop_khach_viec_dang_cho_duoc_lam_tiep() {
-    TestDatabase::run(async |test| {
-        let (app, shelf, robot, [acme, beta]) = two(test).await;
-        ok(&app, "ann", "PUT", "/ai", Some(settings(json!({"daily_limit": 1})))).await;
-        let key = KEY.replace("000000", "222222");
-        ok(&app, "ben", "PUT", "/ai", Some(settings(json!({"api_key": key})))).await;
-        let org = root_of(acme.id()).as_uuid();
-        let ids = [shelf.put(&acme, org, "Một XẤU"), shelf.put(&acme, org, "Hai XẤU")];
-        for id in ids {
-            saved(&acme, id).await;
-        }
-        settle(&app).await;
-        app.clock().advance(Duration::from_secs(31));
-        settle(&app).await;
-        assert_eq!(robot.take().len(), 1);
-        shelf.send(&acme, "beta", &ids, &[]);
-        app.merge_tenant("acme", "beta", root_of(beta.id())).await.unwrap();
-        settle(&app).await;
-        app.clock().advance(Duration::from_secs(31));
-        settle(&app).await;
-        let calls = robot.take();
-        assert!(calls.len() == 1 && calls[0].key == key, "{}", calls.len());
-        assert_eq!(titles(&app, "ben", "").await.len(), 2);
     })
     .await
     .unwrap();

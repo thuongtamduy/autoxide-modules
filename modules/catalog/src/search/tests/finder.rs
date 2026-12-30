@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use autoxide_kernel::access::{Principal, Scope};
+use autoxide_kernel::access::Scope;
 use autoxide_kernel::config::DatabaseBackend;
 use autoxide_kernel::db::{Queries as _, TenantKey};
-use autoxide_kernel::tenancy::{OrgId, root_of};
+use autoxide_kernel::tenancy::OrgId;
 use uuid::Uuid;
 
 use super::*;
@@ -218,55 +218,6 @@ async fn dung_pham_vi_cua_danh_sach() {
         }
         assert_eq!(asked(&app, "clerk", "dau", "").await, []);
         assert_eq!(asked(&app, "south", "S-a1", "").await, []);
-    })
-    .await
-    .unwrap();
-}
-
-/// Danh mục dùng chung được chép khi tách; mỗi bên thêm tên ở một ngôn ngữ. Gộp về thì danh mục có cả ba tên, và tìm ra theo tên nào cũng được.
-#[tokio::test]
-async fn gop_ve_thi_tim_ra_ten_cua_ca_hai_ben() {
-    TestDatabase::run(async |test| {
-        let boss = || {
-            let all = ALL.into_iter().chain(["kernel.settings.manage"]);
-            Principal::new(Uuid::from_u128(crate::tests::ADA), all.map(str::to_owned))
-        };
-        let app = TestApp::builder(test)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "ada", boss())
-            .publish_users()
-            .module(content::module())
-            .setting("APP_CATALOG_LAW_PACK", "none")
-            .setting("APP_CATALOG_LOCALES", "vi,en,ja")
-            .module(crate::module())
-            .build()
-            .await
-            .unwrap();
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned(root_of(acme.id())).plant(&app, Some("acme")).await;
-        let shared = json!({"org_id": tree.root.as_uuid(), "translations": [{"locale": "vi", "name": "Bếp"}]});
-        let shared = id(&ok(&app, "POST", "/categories", Some(shared)).await);
-        let mut body = simple("Chảo", "CHAO");
-        body["org_id"] = json!(tree.a.as_uuid());
-        body["category_ids"] = json!([shared]);
-        ok(&app, "POST", "/products", Some(body)).await;
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        settle(&app).await;
-        let uri = format!("/categories/{shared}");
-        let named = |locale: &str, name: &str| Some(json!({"translations": [{"locale": locale, "name": name}]}));
-        ok_as(&app, "north", "PATCH", &uri, named("en", "Kitchen")).await;
-        ok(&app, "PATCH", &uri, named("ja", "Daidokoro")).await;
-        assert_eq!(asked(&app, "north", "kitchen", "").await.len(), 1);
-        assert_eq!(asked(&app, "ada", "kitchen", "").await, []);
-        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
-        settle(&app).await;
-        assert_eq!(ok(&app, "GET", &uri, None).await["translations"].as_array().unwrap().len(), 3);
-        for q in ["bep", "kitchen", "daidokoro"] {
-            assert_eq!(names(&app, "catalog.category", q).await, ["Bếp"], "{q}");
-        }
-        assert_eq!(names(&app, "catalog.product", "chao").await, ["Chảo"]);
     })
     .await
     .unwrap();

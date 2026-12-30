@@ -28,7 +28,6 @@ mod own;
 mod people;
 mod permissions;
 mod reader;
-mod relocation;
 mod scope;
 mod service;
 mod settings;
@@ -80,7 +79,7 @@ impl Module for CustomersModule {
         .depends_on(["auth", "address"])
         .optional::<dyn autoxide_notifications::api::Notifier>()
         .migrations(migration::all)
-        .relocation(relocation::relocation())
+        .sealed("customers_member", "identity_number", loyalty::joining::PURPOSE, "customer_id")
         .records(entity::records())
         .tenant_settings(settings::all())
         .permissions(permissions::all())
@@ -102,7 +101,6 @@ impl Module for CustomersModule {
         // Gói luật hỏng thì server không khởi động: thà vậy còn hơn khuyến mại quá hạn mức.
         loyalty::law::check(law::today())?;
         let reads = (*context.require::<SensitiveReads>()?).clone();
-        let plan = loyalty::orders::Plan::new(context);
         let service = Arc::new(CustomerService {
             outbox: context.kernel()?,
             secrets: context.require::<SecretKey>()?,
@@ -111,7 +109,6 @@ impl Module for CustomersModule {
             units: context.require::<dyn AdministrativeUnits>()?,
             jobs: context.kernel()?,
             purchases: OnceLock::new(),
-            plan: plan.clone(),
         });
         context.routes(http::routes(&service))?;
         context.tools(tools::all(&service))?;
@@ -130,7 +127,7 @@ impl Module for CustomersModule {
         context.contribute::<dyn PersonalData>(people.clone())?;
         context.contribute::<dyn SubjectData>(people.clone())?;
         context.subscribe(Subscription::new(USER_DELETED, people))?;
-        context.provide::<dyn api::Customers>(Arc::new(reader::Reader { plan }))
+        context.provide::<dyn api::Customers>(Arc::new(reader::Reader))
     }
 
     // Chế độ ngủ: module bị tắt (AUTOXIDE_MODULES) thì vẫn phải xuất / xoá dữ liệu cá nhân nó đang giữ.

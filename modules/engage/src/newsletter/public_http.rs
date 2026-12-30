@@ -406,7 +406,6 @@ async fn change_preferences(
     responses(
         (status = 204, description = "Done, or the person had already left."),
         (status = 404, description = "Nothing was done: the link is wrong; code `engage.newsletter_link_invalid`.", body = Problem),
-        (status = 503, description = "Nothing was done yet: the data behind the link is with a website that cannot be reached now; try again later. Code `tenant_maintenance`.", body = Problem),
     )
 )]
 async fn unsubscribe(

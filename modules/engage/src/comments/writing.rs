@@ -281,9 +281,7 @@ impl Comments {
         if !self.phone_verified(tenant, user).await? {
             return Err(verification_required());
         }
-        // `auth` xoá số cùng lúc với tài khoản. Còn số thì tài khoản còn sống, và dấu "đã xoá" là của tài khoản cùng ID ở khách khác (hai khách vừa
-        // gộp): đặt lại tên là gỡ được (`accounts.rs`).
-        shown_name(account.filter(|account| account.forgotten_at.is_none()).as_ref()).map(drop)
+        shown_name(account.as_ref()).map(drop)
     }
 
     async fn count_post(&self, tenant: &TenantContext, user: Uuid) -> Result<(), Error> {

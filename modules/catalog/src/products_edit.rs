@@ -310,7 +310,7 @@ impl ProductService {
                 full.product.tax_category = to;
             }
         }
-        if opening && restrictions::is_hidden(transaction, work.tenant.id(), id).await? {
+        if opening && restrictions::is_hidden(transaction, id).await? {
             return Err(restrictions::restricted(TargetKind::Product, id).into());
         }
         variants_facts::ensure_fits(&full)?;

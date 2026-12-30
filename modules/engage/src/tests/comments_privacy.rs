@@ -167,6 +167,34 @@ async fn don_theo_han_luu() {
     .unwrap();
 }
 
+/// Lệnh chặn vô thời hạn: người còn tài khoản thì ở lại mãi, người đã xoá tài khoản thì mất sau 24 tháng.
+#[tokio::test]
+async fn lenh_chan_vo_thoi_han_chi_don_khi_het_nguoi() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        app.clock().set(app.clock().now());
+        let entry = published(&app, "boss", "bai", None).await;
+        for (who, user, name) in [("lan", LAN, "Lan"), ("minh", MINH, "Minh")] {
+            trusted(&app, who, user, name, &entry).await;
+            let blocks = format!("/engage/commenters/{}/blocks", Uuid::from_u128(user));
+            ok(&app, "POST", &blocks, "boss", Some(json!({"reason": "Quấy rối"}))).await;
+        }
+        let tenant = app.default_tenant();
+        CommentPerson.forget(&tenant, Uuid::from_u128(MINH)).await.unwrap();
+        let left = async || {
+            clean(&app).await;
+            let blocks: Vec<Block> = tenant.db().read_latest().find().all().await.unwrap();
+            blocks.into_iter().map(|block| block.user_id.as_u128()).collect::<Vec<_>>()
+        };
+        app.clock().advance(Duration::from_days(700));
+        assert_eq!(left().await.len(), 2);
+        app.clock().advance(Duration::from_days(60));
+        assert_eq!(left().await, [LAN]);
+    })
+    .await
+    .unwrap();
+}
+
 /// Bài đã xoá: 30 ngày sau bình luận mất hẳn, kể cả cái được duyệt sau khi bài xoá; cái từng bị gỡ thì đủ 24 tháng.
 #[tokio::test]
 async fn don_binh_luan_cua_bai_da_xoa() {

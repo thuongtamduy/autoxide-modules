@@ -1,8 +1,8 @@
-//! Combo theo nút tổ chức, và khi tách / gộp khách.
+//! Combo theo nút tổ chức.
 
-use autoxide_kernel::access::{Principal, Scope};
+use autoxide_kernel::access::Scope;
 use autoxide_kernel::tenancy::{OrgId, OrgTree, root_of};
-use autoxide_testkit::{TestDatabase, branch_leak_check, relocation_violations};
+use autoxide_testkit::{TestDatabase, branch_leak_check};
 use uuid::Uuid;
 
 use super::*;
@@ -73,62 +73,6 @@ async fn chi_dung_mon_cua_nut_minh_hay_nut_tren() {
         ok_as(&app, "north", "POST", &format!("/products/{}/put-on-sale", id(&made)), None).await;
         ok(&app, "POST", &format!("/products/{}/stop-selling", id(&shared)), None).await;
         assert!(!public_names(&app, "/products?locale=vi").await.contains(&"Bộ".to_owned()));
-    })
-    .await
-    .unwrap();
-}
-
-/// Nhánh tách ra: combo và món riêng đi theo, món chung ở lại nên combo không bán được; gộp về thì bán lại, không phải khai lại gì.
-#[tokio::test]
-async fn tach_gop_khach() {
-    TestDatabase::run(async |test| {
-        let boss = || Principal::new(Uuid::from_u128(0xada), ALL.map(str::to_owned));
-        let app = TestApp::builder(test)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "ada", boss())
-            .publish_users()
-            .module(content::module())
-            .setting("APP_CATALOG_LAW_PACK", "none")
-            .module(crate::module())
-            .build()
-            .await
-            .unwrap();
-        assert_eq!(relocation_violations(&app).await.unwrap(), Vec::<String>::new());
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned(root_of(acme.id())).plant(&app, Some("acme")).await;
-        let shared = on_sale(&app, "ada", at(simple("Chung", "CHUNG"), tree.root).unwrap()).await;
-        let own = on_sale(&app, "ada", at(simple("Của A", "A"), tree.a).unwrap()).await;
-        let made = ok(&app, "POST", "/products", at(combo("Bộ", "BO"), tree.a)).await;
-        ok(&app, "PUT", &slot(&made), parts(&[(first(&shared), 2), (first(&own), 1)])).await;
-        let uri = format!("/products/{}", id(&made));
-        let related = json!({"goes_with": [shared["id"], own["id"]]});
-        ok(&app, "PUT", &format!("{uri}/related"), Some(related)).await;
-        let sold = ok(&app, "POST", &format!("{uri}/put-on-sale"), None).await;
-
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        while app.deliver_events().await.unwrap() > 0 {}
-        let now = ok_as(&app, "north", "GET", &uri, None).await;
-        let state = |product: &Value| -> Vec<Value> {
-            let own = product["variants"][0]["components"].as_array().unwrap().iter();
-            own.map(|one| json!([one["variant_id"], one["quantity"], one["sellable"]])).collect()
-        };
-        assert_eq!(
-            state(&now),
-            [json!([first(&shared)["id"], 2, false]), json!([first(&own)["id"], 1, true])]
-        );
-        assert_eq!(now["related"], sold["related"]);
-        let catalog = app.api::<dyn Catalog>().unwrap();
-        let ids = [id(first(&made)).parse().unwrap()];
-        assert!(!catalog.variants(&north, &ids, None).await.unwrap()[0].sellable);
-        assert_eq!(catalog.bundle_components(&north, &ids).await.unwrap()[0].components.len(), 2);
-        assert!(catalog.bundle_components(&acme, &ids).await.unwrap().is_empty());
-
-        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
-        let back = ok(&app, "GET", &uri, None).await;
-        assert_eq!((&back["variants"], &back["related"]), (&sold["variants"], &sold["related"]));
-        assert!(catalog.variants(&acme, &ids, None).await.unwrap()[0].sellable);
     })
     .await
     .unwrap();

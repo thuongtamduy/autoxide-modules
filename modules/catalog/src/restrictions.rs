@@ -26,7 +26,7 @@ use autoxide_kernel::error::{Error, ErrorKind};
 use autoxide_kernel::job::JobRegistration;
 use autoxide_kernel::module::{Manifest, StartContext};
 use autoxide_kernel::privacy::{DataCategory, Keep, RetentionPolicy};
-use autoxide_kernel::tenancy::{TenantContext, TenantId, root_of};
+use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use uuid::Uuid;
 
@@ -78,15 +78,11 @@ pub(crate) struct Hidden {
 impl Hidden {
     /// Ở website thấy các nút `units` (nút của nó và các nút trên). `None`: website của cả khách, bán mỗi thứ như ở nút của chính nó, nên lệnh
     /// chỉ đặt ở một nút dưới không áp dụng.
-    pub(crate) async fn at<D: Queries + Sync>(
-        db: &D,
-        tenant: TenantId,
-        units: Option<&[Uuid]>,
-    ) -> Result<Self, Error>
+    pub(crate) async fn at<D: Queries + Sync>(db: &D, units: Option<&[Uuid]>) -> Result<Self, Error>
     where
         Tenant: AcceptedBy<D::Access>,
     {
-        let mut here = everywhere(tenant);
+        let mut here = everywhere();
         if let Some(units) = units {
             here = here.with(Restriction::ORG_ID.is_in(units.iter().copied()));
         }
@@ -96,15 +92,14 @@ impl Hidden {
     /// Như [`at`](Self::at), kèm thứ đã được cho hiện lại sau `since`: từ lúc đó nó từng bị ẩn.
     pub(crate) async fn since<D: Queries + Sync>(
         db: &D,
-        tenant: TenantId,
         units: &[Uuid],
         since: Timestamp,
     ) -> Result<Self, Error>
     where
         Tenant: AcceptedBy<D::Access>,
     {
-        let mut hidden = Hidden::at(db, tenant, Some(units)).await?;
-        let here = everywhere(tenant).with(Restriction::ORG_ID.is_in(units.iter().copied()));
+        let mut hidden = Hidden::at(db, Some(units)).await?;
+        let here = everywhere().with(Restriction::ORG_ID.is_in(units.iter().copied()));
         let find = db.find::<Restriction>().filter(here);
         let find = find.filter(Restriction::LIFTED_AT.gt(Some(since)));
         let find =
@@ -202,37 +197,29 @@ impl Hidden {
     }
 }
 
-/// Lệnh có hiệu lực ở mọi website của khách: đặt ở nút của chính thứ bị ẩn, hay ở nút gốc (mọi nút đều nằm dưới nó). Vế sau cần cho lúc một nhánh vừa
-/// thành khách riêng: lệnh của chính nhánh đó trên một danh mục dùng chung nay đặt ở nút gốc, mà cờ `whole` chỉ được sửa khi `relocation::rehome` chạy.
-fn everywhere(tenant: TenantId) -> Cond<Restriction> {
-    Cond::any()
-        .with(Restriction::WHOLE.eq(true))
-        .with(Restriction::ORG_ID.eq(root_of(tenant).as_uuid()))
+/// Lệnh có hiệu lực ở mọi website của khách: đặt ở nút của chính thứ bị ẩn.
+fn everywhere() -> Cond<Restriction> {
+    Cond::any().with(Restriction::WHOLE.eq(true))
 }
 
 /// `id` đang bị ẩn ở mọi website. Đọc trong transaction đang giữ khoá dòng của nó: lệnh ẩn cũng khoá dòng đó trước khi ghi sổ.
-pub(crate) async fn is_hidden<D: Queries + Sync>(
-    db: &D,
-    tenant: TenantId,
-    id: Uuid,
-) -> Result<bool, Error>
+pub(crate) async fn is_hidden<D: Queries + Sync>(db: &D, id: Uuid) -> Result<bool, Error>
 where
     Tenant: AcceptedBy<D::Access>,
 {
-    any_hidden(db, tenant, [id]).await
+    any_hidden(db, [id]).await
 }
 
 /// Một trong `ids` đang bị ẩn ở mọi website.
 pub(crate) async fn any_hidden<D: Queries + Sync>(
     db: &D,
-    tenant: TenantId,
     ids: impl IntoIterator<Item = Uuid>,
 ) -> Result<bool, Error>
 where
     Tenant: AcceptedBy<D::Access>,
 {
     let find = db.find::<Restriction>().filter(Restriction::TARGET_ID.is_in(ids));
-    find.filter(Restriction::LIFTED_AT.is_null()).filter(everywhere(tenant)).exists().await
+    find.filter(Restriction::LIFTED_AT.is_null()).filter(everywhere()).exists().await
 }
 
 /// `id` không còn lệnh ẩn nào chưa gỡ, kể cả lệnh chỉ áp dụng ở một nút dưới: xoá nó là mất chứng cứ và mất câu trả lời 451.

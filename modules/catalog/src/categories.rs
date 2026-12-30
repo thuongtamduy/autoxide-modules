@@ -32,7 +32,7 @@ use crate::restrictions::{self, entity::TargetKind};
 use crate::rules::leaving::{Labelled, ensure_may_drop, ensure_may_leave};
 use crate::search::finder;
 use crate::seo::former;
-use crate::{closing, scope, text, tree, twin_id, versions};
+use crate::{closing, scope, text, tree, versions};
 
 pub(crate) const NAME_MAX: usize = 200;
 const DESCRIPTION_MAX: usize = 2000;
@@ -631,10 +631,9 @@ async fn write_texts(
         let at = (category_id, org);
         let label =
             ai_label::settled(transaction, principal, at, before, text.asked, writes).await?;
-        let twin = || twin_id::of("catalog_category_text", category_id, &text.locale);
         let row = CategoryText {
-            // Giữ qua mọi lần sửa, và suy ra được: xem `twin_id.rs`.
-            id: kept.map_or_else(twin, |kept| kept.id),
+            // Giữ qua mọi lần sửa.
+            id: kept.map_or_else(Uuid::now_v7, |kept| kept.id),
             tenant_id: TenantKey::new(tenant.id()),
             category_id,
             locale: text.locale,

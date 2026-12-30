@@ -202,7 +202,7 @@ pub(crate) struct TransferLineResponse {
     extra: i64,
     /// How many went back into the warehouse they left.
     returned: i64,
-    /// How many were given up as lost, or handed over.
+    /// How many were given up as lost.
     lost: i64,
     /// How many are still on their way or, once the transfer is `received`, are missing.
     missing: i64,
@@ -218,8 +218,7 @@ pub(crate) struct TransferResponse {
     to_warehouse_id: Uuid,
     /// Unit of the warehouse the goods go to.
     to_org_id: Uuid,
-    /// `in_transit` (what has not arrived is in no warehouse), `received`, `cancelled` (back where they came from) or `handed_over` (they left with a
-    /// branch that became a tenant of its own).
+    /// `in_transit` (what has not arrived is in no warehouse), `received` or `cancelled` (back where they came from).
     status: String,
     /// `true`: less or more arrived than was sent, and the warehouse the goods left has to say where the difference went.
     discrepancy: bool,
@@ -301,7 +300,7 @@ pub(crate) async fn response(
 pub(crate) struct TransferListQuery {
     /// `incoming` (the default): to warehouses you may see; `outgoing`: from them.
     direction: Option<String>,
-    /// `in_transit`, `received`, `cancelled` or `handed_over`.
+    /// `in_transit`, `received` or `cancelled`.
     status: Option<String>,
     /// `true`: only those with a difference to settle; `false`: only the others.
     discrepancy: Option<bool>,
@@ -485,9 +484,8 @@ async fn cancel_transfer(
 /// Settle the difference of a transfer.
 ///
 /// Requires `inventory.adjust` at the warehouse the goods left and the `If-Match` header. Says where goods went that did not arrive: found and put back, or lost;
-/// and whether goods that arrived too many are taken out of the stock they came from. Also for goods still on their way to a warehouse that
-/// left with a branch which became a tenant of its own: what is not named as returned is handed over. It cannot be undone; a person has to approve what an AI
-/// agent asks for. A stock count that is still open asks to count goods again whose stock this changed.
+/// and whether goods that arrived too many are taken out of the stock they came from. It cannot be undone; a person
+/// has to approve what an AI agent asks for. A stock count that is still open asks to count goods again whose stock this changed.
 #[endpoint(
     post,
     path = "/transfers/{id}/settle",

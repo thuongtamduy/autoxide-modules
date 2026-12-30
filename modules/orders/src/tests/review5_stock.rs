@@ -223,10 +223,10 @@ async fn xoa_tai_khoan_ngay_sau_mot_buoc() {
             .push((store.default_tenant().id(), Uuid::from_u128(LAN)));
         super::other_buyers::user_deleted(&store, LAN).await;
         drain(&store).await;
-        assert!(
-            mailer.sent().iter().all(|mail| !mail.text.contains("separate")),
-            "thư nói cửa hàng đã tách cho người vừa xoá tài khoản"
-        );
+        // Không còn tài khoản để báo: tin đi bằng thư, tới địa chỉ người đó ghi trên đơn.
+        let sent = mailer.sent();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].to, "lan@example.com");
     })
     .await
     .unwrap();

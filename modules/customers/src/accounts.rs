@@ -1,5 +1,5 @@
-//! Gỡ tài khoản khỏi một hồ sơ. Một người có hai hồ sơ, mỗi hồ sơ một tài khoản, khi: khách thuê vừa tách mà tài khoản ở lại khách cũ; họ lập tài khoản mới;
-//! hay hai khách thuê sắp gộp cùng có hồ sơ của một tài khoản. Gỡ tài khoản không còn dùng rồi gộp thì không mất điểm, đơn hay địa chỉ nào.
+//! Gỡ tài khoản khỏi một hồ sơ. Một người có hai hồ sơ, mỗi hồ sơ một tài khoản, khi họ lập tài khoản mới.
+//! Gỡ tài khoản không còn dùng rồi gộp thì không mất điểm, đơn hay địa chỉ nào.
 //!
 //! Module không biết tài khoản nào còn ở khách thuê này (core chưa có chỗ hỏi), nên người gỡ phải tự biết; quyền riêng, và agent phải chờ duyệt.
 

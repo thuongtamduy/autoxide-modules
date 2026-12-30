@@ -227,7 +227,7 @@ fn lacking(full: &ProductFull, fields: &[String]) -> usize {
 }
 
 /// Giá trị đọc được và nói lên điều gì đó. Kiểu chữ phải có tiếng Việt (NĐ 37/2026/NĐ-CP Điều 42 khoản 1); đúng / sai thì không trả lời
-/// được câu "xuất xứ ở đâu". Định nghĩa ở lại khách cũ sau khi tách (`known = false`) thì không ai thấy giá trị.
+/// được câu "xuất xứ ở đâu". Định nghĩa không còn (`known = false`) thì không ai thấy giá trị.
 pub(crate) fn says_something(value: &ValueFull) -> bool {
     let filled = |text: &str| !text.trim().is_empty();
     value.known

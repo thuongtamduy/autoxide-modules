@@ -32,12 +32,10 @@ mod newsletter_tenants;
 mod newsletter_tools;
 mod newsletter_units;
 mod notices;
-mod plan;
-mod relocation;
-mod relocation_comments;
-mod relocation_newsletter;
+mod read_only;
 mod subjects;
 mod upgrade;
+mod upgrade_alone;
 mod upgrade_arrivals;
 
 use std::sync::Arc;

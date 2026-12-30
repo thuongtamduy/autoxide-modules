@@ -1,4 +1,4 @@
-//! Phản ví dụ của lượt kiểm độc lập thứ tư: nhánh nghỉ lâu, hai đơn cùng mã gõ tay, mã biết muộn, nhãn mới không giữ được, nhánh bảo trì lâu.
+//! Phản ví dụ của lượt kiểm độc lập thứ tư: hai đơn cùng mã gõ tay, mã biết muộn, nhãn mới không giữ được.
 
 use std::sync::{Arc, Mutex};
 
@@ -6,131 +6,39 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 
 use super::carrier::{FakeCarrier, Mood};
-use super::review14::{
-    acme, delivered, news, next_code, packed, paid, rows, see, shop, split, turn,
-};
+use super::shop::{acme, delivered, news, next_code, packed, paid, rows, see, shop, twin};
 use super::*;
 use crate::api::{
     BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierQuote, QuoteRequest,
 };
 
-/// Nhánh `far` tách ra đã hơn 180 ngày rồi nghỉ hẳn. `merged`: `acme` từng gộp `north` (trước lúc tách `far`). Mã do hãng trả, không trùng ai.
-async fn nhanh_nghi_lau(test: &TestDatabase, merged: bool) {
-    let (app, acme, tree) = acme(test).await;
-    let a = shop(&app, tree.a1.as_uuid(), "A").await;
-    let b = shop(&app, tree.b.as_uuid(), "B").await;
-    let hook = hook_of(&app, "boss").await;
-    packed(&app, "boss", &b, None).await;
-    if merged {
-        split(&app, "acme", tree.a, "north", "spare").await;
-        drain(&app).await;
-        packed(&app, "north", &a, None).await;
-        app.merge_tenant("north", "acme", tree.root).await.unwrap();
-        drain(&app).await;
-    }
-    let far = split(&app, "acme", tree.a1, "far", "spare2").await;
-    drain(&app).await;
-    turn(&app, &far, "suspended").await;
-    app.clock().advance(Duration::from_days(200));
-    next_code(&app, "X1");
-    let (order, _) = packed(&app, "boss", &b, None).await;
-    app.clock().advance(Duration::from_hours(5));
-    let now = app.clock().run(async { Timestamp::now() }).await - Duration::from_hours(1);
-    let said =
-        json!([{"id": "1", "code": "X1", "status": "delivered", "at": now, "collected": 125_000}]);
-    assert_eq!(send(&app, &hook, acme.id(), &said).await.0.as_u16(), 200);
-    pass(&app, Duration::from_mins(20)).await;
-    assert_eq!(paid(&app, "boss", &order).await, 125_000, "{:?}", rows(&acme).await);
-}
-
+/// Hai đơn cùng mã gõ tay: không biết hãng nói đơn nào, nên không ghi tiền vào đơn nào. Chờ mãi không ai sửa thì tin bị bỏ, và lý do vẫn nói đúng điều đó.
 #[tokio::test]
-async fn nghi_lau_khach_tung_gop() {
-    TestDatabase::run(async |test| nhanh_nghi_lau(test, true).await).await.unwrap();
-}
-
-#[tokio::test]
-async fn nghi_lau_khach_chua_gop() {
-    TestDatabase::run(async |test| nhanh_nghi_lau(test, false).await).await.unwrap();
-}
-
-/// Kiện 1 (nhánh A) gõ đúng mã X1 của tài khoản `acme`. Tách A. Người ở `acme` gõ NHẦM X1 vào kiện 2: trong một khách thì bị từ chối 409. Mọi khách đều mở. Hãng báo X1 đã giao, thu tiền.
-/// Hai kiện của cùng tài khoản, cả hai mã đều là lời của người: không biết là kiện nào.
-async fn hai_khach_cung_go(test: &TestDatabase, apart: bool, merged: bool) {
-    let (app, acme, tree) = acme(test).await;
-    let a = shop(&app, tree.a1.as_uuid(), "A").await;
-    let b = shop(&app, tree.b.as_uuid(), "B").await;
-    let hook = hook_of(&app, "boss").await;
-    if merged {
-        split(&app, "acme", tree.a, "north", "spare").await;
-        drain(&app).await;
-        packed(&app, "north", &a, None).await;
-        app.merge_tenant("north", "acme", tree.root).await.unwrap();
-        drain(&app).await;
-    }
-    let (one_order, _) = packed(&app, "boss", &a, Some("X1")).await;
-    let mut who = "boss";
-    if apart {
-        split(&app, "acme", tree.a1, "far", "spare2").await;
-        drain(&app).await;
-        who = "far";
-    }
-    let key = Uuid::now_v7().to_string();
-    let two_order = order_at(&app, "boss", &key, b.org, &b.fake, &[(&b.pan, 1)]).await;
-    let body = json!({"order_id": two_order["id"], "tracking_code": "X1"});
-    let (status, answer) = call(&app, "boss", "POST", "/shipping/parcels", Some(body)).await;
-    if status.as_u16() == 409 {
-        return;
-    }
-    assert_eq!(status.as_u16(), 201, "{answer}");
-    app.clock().set(at("2026-12-20T09:00:00Z"));
-    assert_eq!(send(&app, &hook, acme.id(), &delivered()).await.0.as_u16(), 200);
-    pass(&app, Duration::from_mins(20)).await;
-    let sums = (paid(&app, who, &one_order).await, paid(&app, "boss", &two_order).await);
-    let kept = rows(&acme).await;
-    assert_eq!(sums, (0, 0), "tiền của kiện 1 vào đơn gõ nhầm: {kept:?}");
-    assert_eq!(kept[0].2.as_deref(), Some("shipping.update_undecided"), "{kept:?}");
-}
-
-#[tokio::test]
-async fn cung_go_sau_tach() {
-    TestDatabase::run(async |test| hai_khach_cung_go(test, true, false).await).await.unwrap();
-}
-
-#[tokio::test]
-async fn cung_go_sau_tach_khach_tung_gop() {
-    TestDatabase::run(async |test| hai_khach_cung_go(test, true, true).await).await.unwrap();
-}
-
-#[tokio::test]
-async fn cung_go_mot_khach_doi_chung() {
-    TestDatabase::run(async |test| hai_khach_cung_go(test, false, false).await).await.unwrap();
-}
-
-/// Như trên, rồi nhánh gộp VỀ trước khi hãng báo: hai kiện cùng tài khoản, cùng mã gõ, nay ở chung một khách.
-#[tokio::test]
-async fn cung_go_roi_gop_ve() {
+async fn hai_don_cung_ma_go() {
     TestDatabase::run(async |test| {
         let (app, acme, tree) = acme(test).await;
         let a = shop(&app, tree.a.as_uuid(), "A").await;
         let b = shop(&app, tree.b.as_uuid(), "B").await;
         let hook = hook_of(&app, "boss").await;
         let (one_order, _) = packed(&app, "boss", &a, Some("X1")).await;
-        split(&app, "acme", tree.a, "north", "spare").await;
-        drain(&app).await;
-        let (two_order, _) = packed(&app, "boss", &b, Some("X1")).await;
-        app.merge_tenant("north", "acme", tree.root).await.unwrap();
-        drain(&app).await;
+        let (two_order, _) = twin(&app, &acme, &b, "X1").await;
         app.clock().set(at("2026-12-20T09:00:00Z"));
         assert_eq!(send(&app, &hook, acme.id(), &delivered()).await.0.as_u16(), 200);
         pass(&app, Duration::from_mins(20)).await;
+        let why = Some("shipping.update_undecided".to_owned());
+        assert_eq!(rows(&acme).await, [("waiting".to_owned(), None, why.clone())]);
+        for _ in 0..7 {
+            pass(&app, Duration::from_days(10)).await;
+        }
+        assert_eq!(rows(&acme).await, [("refused".to_owned(), None, why)], "70 ngày");
         let sums = (paid(&app, "boss", &one_order).await, paid(&app, "boss", &two_order).await);
-        assert_eq!(sums.1, 0, "tiền của kiện 1 vào đơn gõ nhầm: {sums:?} {:?}", rows(&acme).await);
+        assert_eq!(sums, (0, 0));
     })
     .await
     .unwrap();
 }
 
-/// Như `ma_ve_sau` của review20 (nhánh nghỉ), nhưng hàng của kiện 2 ĐÃ ĐI lúc hãng còn im: job chỉ TÌM vận đơn, không hỏi đặt lại, nên `asked_at` vẫn là lần đầu, trước lúc tin kể.
+/// Như `hang_tra_ma_sau_khi_go_nham` của `review20.rs`, nhưng hàng của kiện 2 ĐÃ ĐI lúc hãng còn im: job chỉ TÌM vận đơn, không hỏi đặt lại, nên `asked_at` vẫn là lần đầu, trước lúc tin kể.
 #[tokio::test]
 async fn ma_ve_khi_hang_da_di() {
     TestDatabase::run(async |test| {
@@ -148,9 +56,6 @@ async fn ma_ve_khi_hang_da_di() {
         app.clock().set(at("2026-12-20T09:00:00Z"));
         assert_eq!(send(&app, &hook, acme.id(), &delivered()).await.0.as_u16(), 200);
         assert_eq!(paid(&app, "boss", &one_order).await, 125_000);
-        let north = split(&app, "acme", tree.a, "north", "spare").await;
-        drain(&app).await;
-        turn(&app, &north, "suspended").await;
         carrier.set(Mood::Kind);
         pass(&app, Duration::from_mins(40)).await;
         assert_eq!(see(&app, "boss", &two).await["tracking_code"], "X1");
@@ -159,34 +64,8 @@ async fn ma_ve_khi_hang_da_di() {
         said.as_array_mut().unwrap().push(more[0].clone());
         assert_eq!(send(&app, &hook, acme.id(), &said).await.0.as_u16(), 200);
         pass(&app, Duration::from_mins(20)).await;
-        turn(&app, &north, "active").await;
-        let sums = (paid(&app, "north", &one_order).await, paid(&app, "boss", &two_order).await);
+        let sums = (paid(&app, "boss", &one_order).await, paid(&app, "boss", &two_order).await);
         assert_eq!(sums, (125_000, 0), "một tin, tiền ở hai đơn: {:?}", rows(&acme).await);
-    })
-    .await
-    .unwrap();
-}
-
-/// Nhánh bảo trì (hay chưa dời xong database) nhiều ngày; mã gõ tay nên tin chờ. Tin đang chờ có nói vì sao không.
-#[tokio::test]
-async fn bao_tri_khong_noi_ly_do() {
-    TestDatabase::run(async |test| {
-        let (app, acme, tree) = acme(test).await;
-        shop(&app, tree.a.as_uuid(), "A").await;
-        let b = shop(&app, tree.b.as_uuid(), "B").await;
-        let hook = hook_of(&app, "boss").await;
-        packed(&app, "boss", &b, Some("X1")).await;
-        let north = split(&app, "acme", tree.a, "north", "spare").await;
-        drain(&app).await;
-        turn(&app, &north, "maintenance").await;
-        app.clock().set(at("2026-12-20T09:00:00Z"));
-        assert_eq!(send(&app, &hook, acme.id(), &delivered()).await.0.as_u16(), 200);
-        for _ in 0..7 {
-            pass(&app, Duration::from_days(10)).await;
-        }
-        let kept = rows(&acme).await;
-        let why = Some("shipping.update_undecided".to_owned());
-        assert_eq!(kept, [("refused".to_owned(), None, why)], "70 ngày");
     })
     .await
     .unwrap();

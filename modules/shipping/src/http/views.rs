@@ -32,7 +32,7 @@ pub(crate) struct ParcelResponse {
     pub carrier_name: Option<String>,
     pub tracking_code: Option<String>,
     /// At the carrier: `none` (nothing to book), `to_book` and `to_cancel` (asked, no answer yet: it is asked again by itself), `booked`, `refused` (see
-    /// `problem`), `cancelled`, or `elsewhere` (booked with the account the shop had before it was split off or merged).
+    /// `problem`) or `cancelled`.
     pub booking: String,
     /// `waiting`, `ready`, `picked_up`, `in_transit`, `delivered`, `failed`, `returning`, `returned`, `lost` or `cancelled`.
     pub status: String,

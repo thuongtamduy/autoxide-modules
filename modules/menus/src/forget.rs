@@ -25,7 +25,6 @@ pub(crate) const WATCHED: &[&str] = &[
     "content.term_updated",
     "content.term_deleted",
     "kernel.setting_changed",
-    "kernel.relocation_finished",
 ];
 
 pub(crate) struct Forget(pub Arc<PublicCache>);

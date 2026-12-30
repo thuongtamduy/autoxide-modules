@@ -1,4 +1,4 @@
-//! `shipping`, `promotions` và `orders` THẬT cùng lúc: phí hãng báo → giảm phí giao → tổng đơn → thu hộ; kiện huỷ, gói lại, hàng về, trả hàng, tách và gộp khách không làm lệch khoản giảm.
+//! `shipping`, `promotions` và `orders` THẬT cùng lúc: phí hãng báo → giảm phí giao → tổng đơn → thu hộ; kiện huỷ, gói lại, hàng về, trả hàng không làm lệch khoản giảm.
 
 use autoxide_kernel::access::Principal;
 
@@ -224,14 +224,13 @@ async fn huy_kien_khong_lech_khoan_giam() {
     .unwrap();
 }
 
-/// Nhánh có chương trình giảm phí giao, đơn đang chờ hãng giao thì tách thành khách riêng, giao xong ở đó, rồi gộp về: tiền thu hộ đúng tổng sau giảm, và lượt khuyến mại đếm đúng ở mọi chặng.
+/// Hãng giao một đơn được giảm phí giao, đơn kia huỷ: tiền thu hộ đúng tổng sau giảm, và lượt khuyến mại đếm đúng đơn còn lại.
 #[tokio::test]
-async fn tach_gop_giu_khoan_giam() {
+async fn thu_ho_dung_tong_sau_giam() {
     TestDatabase::run(async |test| {
         let app = builder(test)
             .module(promotions::module())
             .tenant("acme")
-            .placement("spare")
             .principal_in("acme", "boss", boss())
             .publish_users()
             .build()
@@ -264,32 +263,22 @@ async fn tach_gop_giu_khoan_giam() {
             sold.push((order, parcel));
         }
         assert_eq!(counted(&app, "boss", &ship).await, (2, 20_000));
-        let north = app.split_tenant("acme", tree.a, "north", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        drain(&app).await;
         app.clock().set(at("2026-12-21T09:00:00Z"));
-        // Kiện 1 giao xong, hãng còn báo tới địa chỉ của khách cũ. Đơn 2 huỷ ở khách mới.
+        // Kiện 1 giao xong; đơn 2 huỷ.
         let said = json!([{"id": "1", "code": sold[0].1["tracking_code"], "status": "delivered", "at": "2026-12-21T08:00:00Z", "collected": 115_000}]);
         assert_eq!(send(&app, &hook, acme.id(), &said).await.0.as_u16(), 200);
         let gone = json!({"cancelled_at_carrier": true});
         let uri = format!("/shipping/parcels/{}/cancel", id(&sold[1].1));
-        ok(&app, "north", "POST", &uri, Some(gone)).await;
+        ok(&app, "boss", "POST", &uri, Some(gone)).await;
         let uri = format!("/orders/{}/cancel", id(&sold[1].0));
-        ok(&app, "north", "POST", &uri, Some(json!({"reason": "buyer_asked"}))).await;
+        ok(&app, "boss", "POST", &uri, Some(json!({"reason": "buyer_asked"}))).await;
         drain(&app).await;
         let uri = format!("/orders/{}", id(&sold[0].0));
-        let check = async |who: &str| {
-            let seen = ok(&app, who, "GET", &uri, None).await;
-            assert_eq!(sums(&seen), (0, 15_000, 115_000, 10_000));
-            let paid = minor(&seen["amounts"], "paid_minor");
-            assert_eq!((&seen["status"], paid), (&json!("delivered"), 115_000));
-            assert_eq!(counted(&app, who, &ship).await, (1, 10_000));
-        };
-        check("north").await;
-        app.merge_tenant("north", "acme", tree.root).await.unwrap();
-        drain(&app).await;
-        check("boss").await;
-        // Sau khi gộp mới kiểm sổ: người kiểm của `audit_tenant` nhớ khách đầu tiên nó xem.
+        let seen = ok(&app, "boss", "GET", &uri, None).await;
+        assert_eq!(sums(&seen), (0, 15_000, 115_000, 10_000));
+        let paid = minor(&seen["amounts"], "paid_minor");
+        assert_eq!((&seen["status"], paid), (&json!("delivered"), 115_000));
+        assert_eq!(counted(&app, "boss", &ship).await, (1, 10_000));
         assert_eq!(audit_tenant(&app, &acme).await, 2);
     })
     .await

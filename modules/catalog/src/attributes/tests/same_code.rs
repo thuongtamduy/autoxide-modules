@@ -1,16 +1,15 @@
 //! Nhiều thứ cùng một mã: định nghĩa ở hai nút (một nội bộ, một công khai; khác kiểu), tuỳ chọn trùng mã với thuộc tính. Và chỉ mục lọc còn
-//! khớp sau khi tách / gộp, sau khi khôi phục cùng lúc với xoá thuộc tính.
+//! khớp sau khi khôi phục cùng lúc với xoá thuộc tính.
 
 use std::time::Duration;
 
-use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::Queries as _;
-use autoxide_kernel::tenancy::{OrgId, OrgTree, root_of};
+use autoxide_kernel::tenancy::{OrgId, OrgTree};
 use uuid::Uuid;
 
 use super::*;
 use crate::attributes::entity::Facet;
-use crate::tests::{ALL, Tree, ok_as, public_names};
+use crate::tests::{ALL, Tree, public_names};
 
 fn at(mut body: Value, org: OrgId) -> Value {
     body["org_id"] = json!(org.as_uuid());
@@ -211,52 +210,6 @@ async fn tuy_chon_trung_ma() {
         set(&app, &red, json!({"mau": ["tim"]})).await;
         assert_eq!(names("mau:tim;co:5").await, ["Áo"]);
         assert_eq!(names("mau:do;co:5").await, ["Áo"]);
-    })
-    .await
-    .unwrap();
-}
-
-/// Thuộc tính ở nút trên được chép sang khi tách: lọc được ngay ở khách mới, sửa sản phẩm ở đó rồi gộp về thì vẫn lọc đúng.
-#[tokio::test]
-async fn chi_muc_qua_tach_va_gop() {
-    TestDatabase::run(async |test| {
-        let boss = || Principal::new(Uuid::from_u128(7), ALL.map(str::to_owned));
-        let app = TestApp::builder(test)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "ada", boss())
-            .publish_users()
-            .module(content::module())
-            .setting("APP_CATALOG_LAW_PACK", "none")
-            .module(crate::module())
-            .build()
-            .await
-            .unwrap();
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned(root_of(acme.id())).plant(&app, Some("acme")).await;
-        attribute(&app, at(choice("Chất liệu", &["Lụa"]), tree.root)).await;
-        let edited =
-            sell(&app, at(simple("Áo 1", "A1"), tree.a), json!({"chat-lieu": "lua"})).await;
-        sell(&app, at(simple("Áo 2", "A2"), tree.a), json!({"chat-lieu": "lua"})).await;
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        while app.deliver_events().await.unwrap() > 0 {}
-        let shown = async |tenant: &str| {
-            let get = app.get("/api/v1/catalog/public/product-filters?locale=vi");
-            let answer = get.header("autoxide-tenant", tenant).send().await.unwrap();
-            counted(&answer.json()["data"], "chat-lieu")
-        };
-        ok_as(&app, "north", "POST", "/attributes", Some(choice("Kiểu", &["Lụa"]))).await;
-        assert_eq!(
-            (shown("acme-a").await, shown("acme").await),
-            (vec!["lua=2".to_owned()], vec![])
-        );
-        let values = json!({"values": {"kieu": "lua"}});
-        let now =
-            ok_as(&app, "north", "PATCH", &format!("{edited}/attributes"), Some(values)).await;
-        assert_eq!(super::values(&now), json!({"chat-lieu": "lua", "kieu": "lua"}));
-        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
-        assert_eq!(shown("acme").await, ["lua=2"]);
     })
     .await
     .unwrap();

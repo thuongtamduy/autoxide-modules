@@ -422,8 +422,8 @@ async fn switch_default(
 #[derive(Debug, Serialize, Deserialize, Schema)]
 pub(crate) struct RescanResponse {
     id: Uuid,
-    /// `manual` (someone asked), `keywords` (they changed), `defaults` (first use, or new default keywords), `moved` (data arrived from
-    /// another tenant), `missed` (the module was off and came back), `ai` (checks by an AI service were turned on or
+    /// `manual` (someone asked), `keywords` (they changed), `defaults` (first use, or new default keywords),
+    /// `missed` (the module was off and came back), `ai` (checks by an AI service were turned on or
     /// deleted) or `daily` (once a day).
     #[schema(example = "manual")]
     reason: String,

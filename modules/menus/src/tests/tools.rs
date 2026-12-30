@@ -211,7 +211,7 @@ async fn tool_ghi_cach_ly_khach() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "token-shared", ADA, &EDITOR)
             .user_in("own", "token-own", ADA, &EDITOR)
             .module(content::module())
@@ -369,7 +369,7 @@ async fn tool_muc_menu_quyen_va_cach_ly() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .user_in("shared", "writer", ADA, &EDITOR)
             .user_in("shared", "reader", BOB, &["menus.read"])
             .user_in("own", "other", ADA, &EDITOR)

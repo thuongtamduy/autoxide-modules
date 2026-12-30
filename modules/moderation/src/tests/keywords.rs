@@ -352,7 +352,7 @@ async fn tran_so_tu_khi_them_dong_thoi() {
     .unwrap();
 }
 
-/// Khách đang có hơn 500 từ (gộp khách ở bản trước để lại): file chỉ sửa từ đã có vẫn nhập được, để còn đường bớt; file thêm từ mới thì không.
+/// Khách đang có hơn 500 từ (dữ liệu của bản cũ để lại): file chỉ sửa từ đã có vẫn nhập được, để còn đường bớt; file thêm từ mới thì không.
 #[tokio::test]
 async fn qua_tran_van_sua_duoc_bang_file() {
     TestDatabase::run(async |test| {
@@ -362,7 +362,7 @@ async fn qua_tran_van_sua_duoc_bang_file() {
         let rows = (0..501).map(|n| {
             let phrase = format!("tu so {n}");
             crate::entity::KeywordRow {
-                id: crate::ids::of("moderation_keyword", &phrase),
+                id: Uuid::now_v7(),
                 tenant_id: autoxide_kernel::db::TenantKey::new(tenant.id()),
                 phrase_key: phrase.clone(),
                 phrase,

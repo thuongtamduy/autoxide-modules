@@ -45,29 +45,6 @@ async fn uses_json(tenant: &TenantContext, which: Cond<Use>) -> Result<Vec<Value
     Ok(found.collect())
 }
 
-/// Đơn của người này mà lượt dùng nằm ở khách thuê khác (nhánh bán đã tách khỏi nơi giữ chương trình): ở đây chỉ còn dòng của đơn.
-async fn orders_json(
-    tenant: &TenantContext,
-    which: Cond<UsedOrder>,
-    uses: Cond<Use>,
-) -> Result<Vec<Value>, Error> {
-    let read = tenant.db().read_latest();
-    let known = read.find::<Use>().filter(uses).select((Use::ORDER_ID,)).all().await?;
-    let known: BTreeSet<Uuid> = known.into_iter().map(|(order,)| order).collect();
-    let rows = read.find::<UsedOrder>().filter(which).order_asc(UsedOrder::ID).all().await?;
-    let found = rows.into_iter().filter(|row| !known.contains(&row.id)).map(|row| {
-        json!({
-            "order_id": row.id,
-            "currency": row.currency,
-            "discount_minor": row.discount_minor,
-            "total_minor": row.total_minor,
-            "status": row.status,
-            "at": row.created_at,
-        })
-    });
-    Ok(found.collect())
-}
-
 /// Gỡ các hồ sơ khách `gone` khỏi sổ, hay đổi sang hồ sơ `stays`. `forget`: chính người đó đòi xoá dữ liệu, nên bỏ cả tài khoản, như `orders` làm với đơn của họ.
 pub(crate) async fn move_customer(
     tenant: &TenantContext,
@@ -99,12 +76,6 @@ impl PersonalData for People {
         let batches = read.find::<Batch>().filter(Batch::CREATED_BY.eq(Some(user_id)));
         Ok(json!({
             "promotions_used": uses_json(tenant, Use::USER_ID.eq(Some(user_id))).await?,
-            "orders_with_promotions": orders_json(
-                tenant,
-                UsedOrder::USER_ID.eq(Some(user_id)),
-                Use::USER_ID.eq(Some(user_id)),
-            )
-            .await?,
             // Việc người này làm cho cửa hàng: chỉ con số.
             "promotions_drafted": programs.count().await?,
             "codes_added": codes.count().await?,
@@ -159,11 +130,9 @@ impl SubjectData for People {
     async fn export(&self, tenant: &TenantContext, subject: &Subject) -> Result<Value, Error> {
         let Subject::Contact(id) = subject else { return Ok(Value::Null) };
         let uses = uses_json(tenant, Use::CUSTOMER_ID.eq(Some(*id))).await?;
-        let (mine, theirs) = (UsedOrder::CUSTOMER_ID, Use::CUSTOMER_ID);
-        let orders = orders_json(tenant, mine.eq(Some(*id)), theirs.eq(Some(*id))).await?;
-        Ok(match uses.is_empty() && orders.is_empty() {
+        Ok(match uses.is_empty() {
             true => Value::Null,
-            false => json!({"promotions_used": uses, "orders_with_promotions": orders}),
+            false => json!({"promotions_used": uses}),
         })
     }
 
@@ -273,10 +242,10 @@ impl PromotionService {
         Ok(Some(MatchBuyers { uses: true, after: last }))
     }
 
-    /// Đơn đi cùng nút bán, và việc gộp hay xoá hồ sơ xảy ra ở đâu thì đơn ở đó được sửa, nên `orders` biết trước:
+    /// `orders` cũng nghe việc gộp hay xoá hồ sơ và sửa đơn theo, nên đơn nói thế nào thì theo thế:
     /// - đơn không còn nêu hồ sơ khách: người đó đã đòi xoá dữ liệu, bỏ mọi dấu; đơn không còn nêu tài khoản thì bỏ tài khoản;
     /// - không thì theo hồ sơ mà đơn nêu, đã gộp thì theo hồ sơ ở lại;
-    /// - hồ sơ hay đơn không tìm thấy thì ĐỂ NGUYÊN: có thể nó ở khách khác (nhánh đang tách). Bỏ ID là cho người đó thêm một lượt. Lượt đã trả thì không còn tính cho ai, nên bỏ được.
+    /// - hồ sơ hay đơn không tìm thấy thì ĐỂ NGUYÊN: không biết vì sao nó vắng, mà bỏ ID là cho người đó thêm một lượt. Lượt đã trả thì không còn tính cho ai, nên bỏ được.
     ///
     /// Chỉ đổi hay bỏ, không bao giờ ghi ID vào chỗ đang trống: ID ở đó có thể vừa bị xoá.
     async fn align_buyers(

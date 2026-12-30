@@ -7,7 +7,6 @@ use autoxide_kernel::access::PhoneVerification;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::time::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -252,29 +251,60 @@ async fn tai_khoan_bi_xoa_sau_khi_da_kiem_so() {
     .unwrap();
 }
 
-/// Dấu "đã xoá" là của một tài khoản cùng ID ở khách khác, còn người này vẫn có số đã xác thực: chọn lại tên là viết tiếp được, và lệnh chặn vô
-/// thời hạn vẫn chặn.
+/// Tài khoản đã xoá mà phiên cũ còn chạy dở: không đặt lại được tên, không viết thêm được gì.
 #[tokio::test]
-async fn nguoi_con_song_go_duoc_dau_da_xoa() {
+async fn phien_cu_khong_dat_lai_ten_sau_khi_xoa() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
         let entry = published(&app, "boss", "bai", None).await;
         trusted(&app, "lan", LAN, "Lan", &entry).await;
-        let blocks = format!("/engage/commenters/{}/blocks", Uuid::from_u128(LAN));
-        ok(&app, "POST", &blocks, "boss", Some(json!({"reason": "Quấy rối"}))).await;
-        let tenant = app.default_tenant();
-        CommentPerson.forget(&tenant, Uuid::from_u128(LAN)).await.unwrap();
+        CommentPerson.forget(&app.default_tenant(), Uuid::from_u128(LAN)).await.unwrap();
+        let required = (StatusCode::FORBIDDEN, "engage.comments_verification_required");
+        refused(&app, "PUT", ME, "lan", Some(json!({"display_name": "Lan"})), required).await;
         let uri = format!("/engage/public/entries/{entry}/comments");
-        let nameless = (StatusCode::CONFLICT, "engage.comments_name_required");
-        refused(&app, "POST", &uri, "lan", Some(json!({"body": "Còn đây"})), nameless).await;
-        ok(&app, "PUT", ME, "lan", Some(json!({"display_name": "Lan"}))).await;
+        refused(&app, "POST", &uri, "lan", Some(json!({"body": "Còn đây"})), required).await;
         let account = account(&app, LAN).await;
-        assert_eq!((account.forgotten_at, account.approved_name), (None, None));
-        let read = tenant.db().read_latest();
-        let block = read.find::<Block>().one().await.unwrap().unwrap();
-        assert!(block.active(Timestamp::now()), "{block:?}");
-        let blocked = (StatusCode::FORBIDDEN, "engage.commenter_blocked");
-        refused(&app, "POST", &uri, "lan", Some(json!({"body": "Còn đây"})), blocked).await;
+        assert!(account.forgotten_at.is_some() && account.display_name.is_none(), "{account:?}");
+    })
+    .await
+    .unwrap();
+}
+
+/// Người đã xoá tài khoản thì không còn ai để chặn, kể cả khi sổ tài khoản đã hết dấu: dù không còn bình luận nào, hay còn một bản bị gỡ mà luật bắt giữ.
+/// Đối chứng: người còn bình luận chưa mang dấu thì chặn được dù sổ thiếu dòng của họ.
+#[tokio::test]
+async fn khong_chan_nguoi_da_xoa_tai_khoan() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let entry = published(&app, "boss", "bai", None).await;
+        trusted(&app, "hoa", HOA, "Hoa", &entry).await;
+        trusted(&app, "lan", LAN, "Lan", &entry).await;
+        ready(&app, &app.default_tenant(), "minh", MINH, "Minh").await;
+        let withdrawn = write(&app, "minh", &entry, "Rút lại").await;
+        ok(&app, "DELETE", &format!("/engage/public/comments/{withdrawn}"), "minh", None).await;
+        let taken = write(&app, "lan", &entry, "Vi phạm").await;
+        moderate(&app, &taken, "take_down").await;
+        let tenant = app.default_tenant();
+        for user in [LAN, MINH] {
+            CommentPerson.forget(&tenant, Uuid::from_u128(user)).await.unwrap();
+        }
+        let gone = (StatusCode::NOT_FOUND, "engage.commenter_not_found");
+        let block = async |user: u128| {
+            let uri = format!("/engage/commenters/{}/blocks", Uuid::from_u128(user));
+            refused(&app, "POST", &uri, "boss", Some(json!({"reason": "Thử"})), gone).await;
+        };
+        block(LAN).await;
+        block(MINH).await;
+        // Như job dọn sau 30 ngày.
+        let write = tenant.db().begin_write().await.unwrap();
+        write.delete::<Account>().exec().await.unwrap();
+        write.commit().await.unwrap();
+        block(LAN).await;
+        block(MINH).await;
+        let left = tenant.db().read_latest().find::<Account>().count().await.unwrap();
+        assert_eq!(left, 0, "từ chối thì không dựng dòng nào");
+        let uri = format!("/engage/commenters/{}/blocks", Uuid::from_u128(HOA));
+        ok(&app, "POST", &uri, "boss", Some(json!({"reason": "Thử"}))).await;
     })
     .await
     .unwrap();

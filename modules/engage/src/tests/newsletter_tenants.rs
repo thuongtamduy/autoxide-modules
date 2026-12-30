@@ -1,12 +1,14 @@
 //! Bản tin trên máy chủ nhiều khách: link trong thư mang khách, nên xác nhận, trang lựa chọn và huỷ một chạm chạy ở địa chỉ chung không
 //! cần header khách; token của khách này không mở được gì của khách kia.
 
+use autoxide_kernel::db::TenantKey;
 use autoxide_kernel::tenancy::{TenantContext, link_token, split_link_token};
 use serde_json::{Value, json};
 
 use super::newsletter::{ADA, ALL, API, PUBLIC, rows, token_in};
 use super::*;
-use crate::newsletter::entity::{Subscriber, Subscription};
+use crate::newsletter::EarlierKey;
+use crate::newsletter::entity::{Blocked, Subscriber, Subscription};
 
 /// Địa chỉ chung của API: không thuộc khách nào.
 const SHARED: &str = "api.example.com";
@@ -211,7 +213,7 @@ async fn tai_khoan_khach_khac_khong_duoc_noi_vao() {
     .unwrap();
 }
 
-/// Khách đang ngừng (bảo trì, đang chuyển máy chủ cũng vậy): huỷ một chạm phải báo lỗi để hộp thư gọi lại, và gọi lại khi khách chạy lại thì có hiệu lực.
+/// Khách đang ngừng: mọi link trả lời y như token sai, là một lỗi nên hộp thư không tưởng đã huỷ xong; gọi lại khi khách chạy lại thì có hiệu lực.
 #[tokio::test]
 async fn khach_dang_ngung_thi_loi_tu_choi_khong_mat() {
     TestDatabase::run(async |test| {
@@ -219,11 +221,74 @@ async fn khach_dang_ngung_thi_loi_tu_choi_khong_mat() {
         assert_eq!(two.confirm(&two.ask("a").await).await, StatusCode::OK);
         let token = two.campaign_token("a").await;
         two.change("a", json!({"status": "suspended"})).await;
-        assert_eq!(two.one_click(&token).await, StatusCode::FORBIDDEN);
+        for (method, path) in
+            [("GET", "preferences"), ("PUT", "preferences"), ("POST", "unsubscribe")]
+        {
+            let answer = async |token: &str| {
+                let uri = format!("{PUBLIC}/{path}?token={token}");
+                let request = match method {
+                    "GET" => two.app.get(&uri),
+                    "PUT" => two.app.put(&uri).json(json!({"unsubscribe_all": true})),
+                    _ => two.app.post(&uri),
+                };
+                let answer = request.host(SHARED).send().await.unwrap();
+                (
+                    answer.status_code(),
+                    answer.json()["code"].clone(),
+                    answer.json()["detail"].clone(),
+                )
+            };
+            let asleep = answer(&token).await;
+            assert_eq!(asleep.0, StatusCode::NOT_FOUND, "{method} {path}");
+            assert_eq!(asleep, answer("sai").await, "{method} {path}");
+        }
+        assert_eq!(two.confirm(&token).await, StatusCode::NOT_FOUND);
         two.change("a", json!({"status": "active"})).await;
         assert_eq!(two.status("a").await.as_deref(), Some("subscribed"));
         assert_eq!(two.one_click(&token).await, StatusCode::NO_CONTENT);
         assert_eq!(two.status("a").await.as_deref(), Some("unsubscribed"));
+    })
+    .await
+    .unwrap();
+}
+
+/// Dòng không gửi mang từ khách `a` sang `b` ở bản trước, chỉ còn HMAC bằng khoá của `a`: `b` vẫn nhận ra người đó khi nhập danh sách, và chính họ xác nhận
+/// lại thì được gỡ. Khách không có khoá đó thì không nhận ra ai.
+#[tokio::test]
+async fn loi_tu_choi_bam_bang_khoa_khach_khac_van_co_hieu_luc() {
+    TestDatabase::run(async |test| {
+        let two = Two::new(test).await;
+        let refusal = json!({"email": ADA, "channel": "phone"});
+        two.done("a", &format!("{API}/refusals"), refusal).await;
+        let (a, b) = (two.tenant("a").await, two.tenant("b").await);
+        let theirs = rows::<Blocked>(&two.app).await.remove(0);
+        let carried = Blocked {
+            tenant_id: TenantKey::new(b.id()),
+            org_id: b.id().as_uuid(),
+            email: None,
+            note: None,
+            ..theirs
+        };
+        let write = b.db().begin_write().await.unwrap();
+        write.insert(carried).exec().await.unwrap();
+        write.commit().await.unwrap();
+        let lists = two.app.get(&format!("{API}/lists")).token("b").send().await.unwrap().json();
+        let uri = format!("{API}/lists/{}/import", lists["data"][0]["id"].as_str().unwrap());
+        let body = json!({"consent_source": "Phiếu", "consent_text": "Đồng ý.",
+            "consented_at": "2026-01-01T00:00:00Z", "subscribers": [{"email": ADA}]});
+        let write = b.db().begin_write().await.unwrap();
+        for home in [&a, &b] {
+            let key =
+                EarlierKey { tenant_id: TenantKey::new(b.id()), home_id: home.id().as_uuid() };
+            write.insert(key).exec().await.unwrap();
+        }
+        write.commit().await.unwrap();
+        assert_eq!(two.done("b", &uri, body.clone()).await["refused"], 1);
+        let token = two.ask("b").await;
+        assert_eq!(two.confirm(&token).await, StatusCode::OK);
+        assert_eq!(two.status("b").await.as_deref(), Some("subscribed"));
+        assert_eq!(rows::<Blocked>(&two.app).await.len(), 1, "dòng của `a` còn nguyên");
+        assert_eq!(two.done("b", &uri, body).await["already_subscribed"], 1);
     })
     .await
     .unwrap();

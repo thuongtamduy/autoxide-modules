@@ -361,7 +361,7 @@ async fn ty_gia_go_nham() {
     .unwrap();
 }
 
-/// Lô đang tính giá bằng tiền khác (hai khách khác tiền vừa gộp): câu trả lời cho người không xem được giá là một, dù đơn giá của đơn là bao nhiêu.
+/// Lô đang tính giá bằng tiền khác (shop đã đổi tiền tệ): câu trả lời cho người không xem được giá là một, dù đơn giá của đơn là bao nhiêu.
 #[tokio::test]
 async fn lo_khac_tien_tra_loi_nhu_nhau() {
     TestDatabase::run(async |test| {

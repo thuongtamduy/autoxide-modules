@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use super::carrier::{FakeCarrier, Mood};
-use super::review14::{next_code, packed, shop, split};
 use super::*;
 
 async fn with_files(test: &TestDatabase) -> Store {
@@ -133,35 +132,6 @@ async fn khong_giu_duoc_van_in() {
             assert_eq!(store.carrier().calls("label"), turn);
         }
         assert_eq!(labels_left(&store).await, 0);
-    })
-    .await
-    .unwrap();
-}
-
-/// Nhãn đi theo kiện sang khách mới: ở đó vận đơn là của tài khoản cũ nên không hỏi hãng được, nhưng bản đang giữ vẫn in được. Khách cũ không còn thấy nó.
-#[tokio::test]
-async fn nhan_theo_kien_khi_tach() {
-    TestDatabase::run(async |test| {
-        let app = people(builder_on(TestApp::builder(test).module(autoxide_files::module())))
-            .tenant("acme");
-        let app = app.placement("spare").principal_in("acme", "boss", super::review14::boss());
-        let app = app.publish_users().build().await.unwrap();
-        app.clock().set(at("2026-12-20T03:00:00Z"));
-        born_earlier(&app).await;
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::plant(&acme).await;
-        let a = shop(&app, tree.a.as_uuid(), "A").await;
-        next_code(&app, "X1");
-        let (_, one) = packed(&app, "boss", &a, None).await;
-        let (status, first) = label(&app, "boss", &one, "").await;
-        assert_eq!(status, 200);
-        let (_, two) = packed(&app, "boss", &a, None).await;
-        split(&app, "acme", tree.a, "north", "spare").await;
-        drain(&app).await;
-        app.api::<FakeCarrier>().unwrap().set(Mood::Down);
-        assert_eq!(label(&app, "north", &one, "").await, (200, first));
-        assert_eq!(label(&app, "north", &two, "").await.0, 409, "chưa từng in: tài khoản khác");
-        assert_eq!(label(&app, "boss", &one, "").await.0, 404);
     })
     .await
     .unwrap();

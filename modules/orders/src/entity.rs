@@ -162,7 +162,7 @@ pub(crate) struct Order {
     pub org_id: Uuid,
     /// `None` khi còn đang đặt: số chỉ cấp cho đơn thật, nên dãy số không thủng.
     pub number: Option<String>,
-    /// Khách thuê đã cấp số (khi chưa có số: khách nhận lệnh đặt): gộp hai khách thì hai dãy số không đụng nhau.
+    /// Dãy số mà `number` thuộc về: ID khách thuê đã cấp số. Đơn mới luôn mang ID của chính khách thuê này; dữ liệu cũ có thể mang ID khác, và số của hai dãy trùng nhau được.
     pub number_space: Uuid,
     pub status: String,
     pub payment_status: String,
@@ -400,7 +400,7 @@ pub(crate) struct Payment {
     pub reference: Option<String>,
     /// Chống ghi hai lần: duy nhất trong khách và `dedupe_space`.
     pub dedupe: Option<String>,
-    /// Khách thuê đã ghi dòng này: hai khách dùng cùng cổng có thể có cùng số giao dịch, và gộp lại vẫn được. Tìm theo `dedupe` thì không nhìn cột này.
+    /// ID khách thuê đã ghi dòng này. Dòng mới luôn mang ID của chính khách thuê này; dữ liệu cũ có thể mang ID khác, và trùng `dedupe` được. Tìm theo `dedupe` thì không nhìn cột này.
     pub dedupe_space: Uuid,
     /// Khoá người ghi tay chọn (`<ID đơn>:<khoá>`), cũng duy nhất: cùng khoá mà gõ lại số giao dịch khác thì không ghi lần hai.
     pub request_key: Option<String>,

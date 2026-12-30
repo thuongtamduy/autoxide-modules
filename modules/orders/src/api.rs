@@ -15,9 +15,6 @@
 //! context.provide::<dyn orders::api::Discounts>(Arc::new(MyPromotions { … }))?;    // one module
 //! ```
 //!
-//! A tenant whose plan leaves that module out buys as if it were not installed: it has nothing to check. What was begun before still reaches it
-//! (counting and giving back the uses of a discount, giving money back), so do not refuse those for the plan.
-//!
 //! This module never holds buyers' money and never sees card data: a gateway sends the buyer to a licensed payment partner and reports back
 //! with [`Orders::payment_result`].
 

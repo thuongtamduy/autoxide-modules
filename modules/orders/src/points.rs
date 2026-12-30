@@ -325,28 +325,8 @@ impl JobHandler for TellAgain {
     }
 }
 
-/// Core xếp job này khi module chạy lại sau khi bị tắt, cho khách thuê đã có event trong lúc đó; module tự xếp khi khách thuê vừa nhận dữ liệu của khách thuê khác.
+/// Core xếp job này khi module chạy lại sau khi bị tắt trên máy chủ, cho khách thuê đã có event trong lúc đó.
 pub(crate) const CATCH_UP: &str = "orders.points_catch_up";
-
-/// Khách thuê vừa nhận dữ liệu của khách thuê khác: hồ sơ có thể đã được gộp ở bên kia trong lúc đơn ở bên này.
-#[derive(Debug, Serialize, Deserialize)]
-struct CatchUp {}
-
-impl Job for CatchUp {
-    const KIND: &'static str = CATCH_UP;
-}
-
-pub(crate) struct Moved(pub(crate) Arc<OrderService>);
-
-#[autoxide_kernel::async_trait]
-impl EventHandler for Moved {
-    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        let transaction = event.tenant.db().begin_write().await?;
-        let options = EnqueueOptions::default();
-        self.0.jobs.enqueue(&transaction, &event.tenant, &CatchUp {}, options).await?;
-        transaction.commit().await
-    }
-}
 
 pub(crate) struct Missed(pub(crate) Arc<OrderService>);
 

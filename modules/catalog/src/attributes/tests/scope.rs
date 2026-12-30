@@ -1,7 +1,7 @@
-//! Cách ly: khách khác, nhánh khác, website khác; tách và gộp khách.
+//! Cách ly: khách khác, nhánh khác, website khác.
 
-use autoxide_kernel::access::{Principal, Scope};
-use autoxide_kernel::tenancy::{OrgId, root_of};
+use autoxide_kernel::access::Scope;
+use autoxide_kernel::tenancy::OrgId;
 use autoxide_testkit::http::StatusCode;
 use autoxide_testkit::{branch_leak_check, cursor_leak_check, leak_check};
 use uuid::Uuid;
@@ -22,7 +22,7 @@ async fn khach_khac() {
         let app = TestApp::builder(test)
             .tenant("a")
             .tenant("b")
-            .tenant_dedicated("c")
+            .tenant("c")
             .user_in("a", "ada", 1, &ALL)
             .user_in("b", "bea", 2, &ALL)
             .user_in("c", "cee", 3, &ALL)
@@ -190,76 +190,6 @@ async fn nhanh_khac_va_website_khac() {
             public_names(&app, "/products?locale=vi&site=b&attributes=mau:do").await,
             ["Áo B"]
         );
-    })
-    .await
-    .unwrap();
-}
-
-/// Bộ lọc công khai của khách `acme`, nêu khách bằng header.
-async fn own_filters(app: &TestApp) -> Value {
-    let get = app.get("/api/v1/catalog/public/product-filters?locale=vi");
-    let answer = get.header("autoxide-tenant", "acme").send().await.unwrap();
-    assert_eq!(answer.status_code(), StatusCode::OK, "{}", answer.text());
-    answer.json()["data"].clone()
-}
-
-/// Tách: thuộc tính của nhánh, giá trị và chỉ mục đi theo; thuộc tính của nút trên mà hàng của nhánh đang dùng được chép sang, thứ không dùng thì ở
-/// lại. Gộp hai khách cùng khai một mã được.
-#[tokio::test]
-async fn tach_roi_gop() {
-    TestDatabase::run(async |test| {
-        let boss = || Principal::new(Uuid::from_u128(7), ALL.map(str::to_owned));
-        let app = TestApp::builder(test)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "ada", boss())
-            .publish_users()
-            .module(content::module())
-            .setting("APP_CATALOG_LAW_PACK", "none")
-            .module(crate::module())
-            .build()
-            .await
-            .unwrap();
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned(root_of(acme.id())).plant(&app, Some("acme")).await;
-        attribute(&app, at(choice("Màu", &["Đỏ", "Xanh"]), tree.root)).await;
-        attribute(&app, at(choice("Cổ áo", &["Tròn"]), tree.root)).await;
-        attribute(&app, at(choice("Chất liệu", &["Lụa"]), tree.a)).await;
-        let moved = on_sale(&app, "ada", at(shirt("Áo A", &[("do", "s", 1000)]), tree.a)).await;
-        let stays = on_sale(&app, "ada", at(shirt("Áo B", &[("xanh", "s", 1000)]), tree.b)).await;
-        let uri = format!("/products/{}", id(&moved));
-        let moved = set(&app, &uri, json!({"mau": "xanh", "chat-lieu": "lua"})).await;
-
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        while app.deliver_events().await.unwrap() > 0 {}
-        let now = ok_as(&app, "north", "GET", &uri, None).await;
-        assert_eq!(values(&now), json!({"chat-lieu": "lua", "mau": "xanh"}));
-        let known = ok_as(&app, "north", "GET", "/attributes?order=asc", None).await;
-        let known: Vec<&Value> = known.as_array().unwrap().iter().map(|one| &one["code"]).collect();
-        assert_eq!(known, ["mau", "chat-lieu"], "`co-ao` không hàng nào của nhánh dùng");
-        // Khách mới tự khai mã mà khách cũ cũng có, và sửa tiếp bình thường.
-        ok_as(&app, "north", "POST", "/attributes", Some(choice("Cổ áo", &["Vuông"]))).await;
-        ok_as(
-            &app,
-            "north",
-            "PATCH",
-            &format!("{uri}/attributes"),
-            Some(json!({"values": {"mau": "do", "co-ao": "vuong"}})),
-        )
-        .await;
-        assert_eq!(counted(&own_filters(&app).await, "mau"), ["xanh=1"], "khách cũ chỉ còn áo B");
-        assert_eq!(
-            values(&ok(&app, "GET", &format!("/products/{}", id(&stays)), None).await),
-            json!({})
-        );
-
-        // Hai khách cùng có mã `co-ao`: gộp vẫn chạy, vì mã chỉ duy nhất trong một nút. `mau` hai bên cùng có là một thuộc tính.
-        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
-        let back = ok(&app, "GET", &uri, None).await;
-        assert_eq!(values(&back), json!({"chat-lieu": "lua", "mau": "do", "co-ao": "vuong"}));
-        assert_eq!(moved["variants"], back["variants"]);
-        assert_eq!(counted(&own_filters(&app).await, "mau"), ["do=1", "xanh=1"]);
     })
     .await
     .unwrap();

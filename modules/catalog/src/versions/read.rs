@@ -155,12 +155,12 @@ impl VersionService {
         }
         let find = read.find::<Version>().filter(Version::TARGET_ID.eq(id));
         let find = find.filter(Version::TARGET_KIND.eq(kind.as_str().to_owned()));
-        // Danh mục từng tách rồi gộp về có bản của hai bên, mỗi bên một nút: chỉ bản mà website ở `org_id` thấy.
+        // Sổ cũ có thể có bản ở nút khác nút hiện tại của thứ đó: chỉ bản mà website ở `org_id` thấy.
         let find = find.filter(Version::ORG_ID.is_in(chain.iter().copied()));
         let find = find.filter(Version::SHOWN_FROM.lte(at)).filter(
             Cond::any().with(Version::SHOWN_TO.is_null()).with(Version::SHOWN_TO.gt(Some(at))),
         );
-        // Mỗi nút nhiều nhất một bản ở một lúc. Hai bản cùng lúc thì nhánh đang ở riêng: website của nó hiện bản của nó, tức nút gần nhất.
+        // Mỗi nút nhiều nhất một bản ở một lúc; hai nút cùng có thì website hiện bản của nút gần nó nhất.
         let found = find.all().await?;
         let nearest = |row: &Version| chain.iter().position(|unit| *unit == row.org_id);
         let found = found.into_iter().min_by_key(nearest);

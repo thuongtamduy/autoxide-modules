@@ -88,10 +88,8 @@ impl Section {
             (*context.require::<SensitiveReads>()?).clone(),
         ));
         for event in threads::WATCHED {
-            // Bài bị xoá thì bình luận của nó phải được hẹn xoá (Luật 91/2025/QH15 Điều 14 khoản 1: hết mục đích thì xoá). Gói của khách
-            // đang chỉ đọc mà thiếu dấu này thì event bị bỏ hẳn, không giao lại.
-            let watched = Subscription::new(event, comments.clone());
-            context.subscribe(watched.allowed_while_read_only())?;
+            // Bài bị xoá thì bình luận của nó phải được hẹn xoá (Luật 91/2025/QH15 Điều 14 khoản 1: hết mục đích thì xoá).
+            context.subscribe(Subscription::new(event, comments.clone()))?;
         }
         context.job(JobRegistration::new(privacy::CLEANUP, Arc::new(privacy::Cleanup)))?;
         context.routes(http_public::routes(comments.clone()))?;

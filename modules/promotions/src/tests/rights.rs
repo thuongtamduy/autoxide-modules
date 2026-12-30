@@ -1,6 +1,6 @@
-//! Quyền, nút, AI agent, và lúc module bị tắt hay gói của khách không có nó.
+//! Quyền, nút, AI agent, và lúc module bị tắt.
 use autoxide_kernel::access::{ActorKind, Principal, Scope};
-use autoxide_testkit::{FakePlans, tool};
+use autoxide_testkit::tool;
 
 use super::*;
 
@@ -63,130 +63,6 @@ async fn lenh_sua_khong_doc_ma_ho() {
         let (status, answer) =
             call(&store, "maker", "PUT", &format!("/promotions/codes/{code}"), Some(body)).await;
         assert!(!answer.to_string().contains("BIMATLAM"), "{status} {answer}");
-    })
-    .await
-    .unwrap();
-}
-
-/// Các module của gói không có `promotions`.
-const OTHERS: [&str; 5] = ["content", "catalog", "customers", "inventory", "orders"];
-
-struct Planned {
-    app: TestApp,
-    acme: TenantContext,
-    plans: FakePlans,
-    goods: String,
-    root: Uuid,
-}
-
-async fn planned(test: &TestDatabase) -> Planned {
-    let plans = FakePlans::default();
-    let app = builder(test)
-        .tenant("acme")
-        .user_in("acme", "boss", BOSS, &everything())
-        .plans(&plans)
-        .build()
-        .await
-        .unwrap();
-    app.clock().set(at(OPENING));
-    let acme = app.tenant("acme").await.unwrap();
-    let root = root_of(acme.id()).as_uuid();
-    settle_in(&app, root, json!({})).await;
-    let (_, goods) = goods_at(&app, "DV", 100_000, None, json!({"kind": "service"})).await;
-    Planned { app, acme, plans, goods, root }
-}
-
-impl Planned {
-    fn off(&self, off: bool) {
-        let mut modules = OTHERS.to_vec();
-        modules.extend((!off).then_some("promotions"));
-        self.plans.set_modules(self.acme.id(), &modules);
-    }
-    async fn sells(&self, key: &str, change: Value) -> Value {
-        let mut body = json!({"key": key, "org_id": self.root, "name": "Ada Example", "phone": "0912345678",
-            "lines": [{"variant_id": self.goods, "quantity": 1}], "payment_method": "cod"});
-        merge(&mut body, change);
-        let order = ok(&self.app, "boss", "POST", "/orders", Some(body)).await;
-        ok(&self.app, "boss", "GET", &format!("/orders/{}", id(&order)), None).await
-    }
-}
-
-/// Gói của khách không có `promotions`: endpoint 403 nên cửa hàng không dừng được, mà đơn vẫn được giảm.
-#[tokio::test]
-async fn goi_khong_co_module_thi_khong_giam() {
-    TestDatabase::run(async |test| {
-        let shop = planned(test).await;
-        let program = runs_at(&shop.app, shop.root, json!({})).await;
-        shop.off(true);
-        let end = call(
-            &shop.app,
-            "boss",
-            "POST",
-            &format!("/promotions/programs/{program}/end"),
-            Some(json!({"reason": "other"})),
-        )
-        .await;
-        assert_eq!((end.0.as_u16(), &end.1["code"]), (403, &json!("module_not_enabled")));
-        let order = shop.sells("1", json!({})).await;
-        assert_eq!(minor(&order["amounts"], "discount_minor"), 0);
-    })
-    .await
-    .unwrap();
-}
-
-/// Khách bị xoá, gộp trong lúc module bị gói tắt: bật lại thì không ai bù, người mua được thêm lượt, dấu của người đã xoá còn đó.
-#[tokio::test]
-async fn event_lo_khi_tat_duoc_khop_lai() {
-    TestDatabase::run(async |test| {
-        let shop = planned(test).await;
-        let app = &shop.app;
-        let program = runs_at(app, shop.root, json!({"max_uses_per_buyer": 1})).await;
-        let customer = async |name: &str| {
-            let body =
-                json!({"org_id": shop.root, "name": name, "email": format!("{name}@example.com")});
-            id(&ok(app, "boss", "POST", "/customers", Some(body)).await)
-        };
-        let (one, two, three) =
-            (customer("mot").await, customer("hai").await, customer("ba").await);
-        let first = shop.sells("1", json!({"customer_id": one})).await;
-        let third = shop.sells("3", json!({"customer_id": three})).await;
-        assert_eq!(minor(&first["amounts"], "discount_minor"), 10_000);
-        drain(app).await;
-        shop.off(true);
-        let merge = json!({"source_id": one, "source_version": "*"});
-        ok(app, "boss", "POST", &format!("/customers/{two}/merge"), Some(merge)).await;
-        ok(app, "boss", "DELETE", &format!("/customers/{three}"), None).await;
-        ok(
-            app,
-            "boss",
-            "POST",
-            &format!("/orders/{}/cancel", id(&third)),
-            Some(json!({"reason": "other"})),
-        )
-        .await;
-        for _ in 0..3 {
-            app.run_jobs().await.unwrap();
-            app.deliver_events().await.unwrap();
-        }
-        shop.off(false);
-        pass(app, Duration::from_hours(2)).await;
-        crate::jobs::check_all(&service(app), &shop.acme).await.unwrap();
-        let read = shop.acme.db().read_latest();
-        let left = read
-            .find::<Use>()
-            .filter(Use::CUSTOMER_ID.eq(Some(uuid(&three))))
-            .count()
-            .await
-            .unwrap();
-        let again = shop.sells("2", json!({"customer_id": two})).await;
-        let seen = ok(app, "boss", "GET", &format!("/promotions/programs/{program}"), None).await;
-        assert_eq!(
-            (minor(&again["amounts"], "discount_minor"), left),
-            // Hồ sơ của người thứ ba bị xoá mà đơn còn nêu nó: ID không dẫn tới đâu, để nguyên như ở đơn, vì hồ sơ không thấy được cũng có thể đang ở khách khác.
-            (0, 1),
-            "used_count {}",
-            seen["used_count"]
-        );
     })
     .await
     .unwrap();
@@ -260,47 +136,6 @@ async fn nut_khac_va_nut_bi_khoa() {
     .unwrap();
 }
 
-/// Gói bỏ `promotions` giữa chừng: đơn huỷ lúc đó không trả lượt; bật lại thì bao lâu mới khớp.
-#[tokio::test]
-async fn huy_don_luc_goi_tat() {
-    TestDatabase::run(async |test| {
-        let shop = planned(test).await;
-        let app = &shop.app;
-        let program = runs_at(app, shop.root, json!({"max_uses": 1})).await;
-        let order = shop.sells("1", json!({})).await;
-        drain(app).await;
-        shop.off(true);
-        ok(
-            app,
-            "boss",
-            "POST",
-            &format!("/orders/{}/cancel", id(&order)),
-            Some(json!({"reason": "other"})),
-        )
-        .await;
-        for _ in 0..4 {
-            app.run_jobs().await.unwrap();
-            app.deliver_events().await.unwrap();
-        }
-        shop.off(false);
-        let used = async || {
-            minor(
-                &ok(app, "boss", "GET", &format!("/promotions/programs/{program}"), None).await,
-                "used_count",
-            )
-        };
-        let mut seen = vec![used().await];
-        pass(app, Duration::from_hours(3)).await;
-        seen.push(used().await);
-        crate::jobs::check_all(&service(app), &shop.acme).await.unwrap();
-        seen.push(used().await);
-        assert_eq!(audit_tenant(&shop.acme).await, 0);
-        assert_eq!(seen[1], 0, "{seen:?}");
-    })
-    .await
-    .unwrap();
-}
-
 /// Máy chủ chạy một thời gian không có `promotions`: đơn cũ có khoản giảm vẫn xem, huỷ được; bật lại thì khớp.
 #[tokio::test]
 async fn go_module_roi_cam_lai() {
@@ -328,7 +163,7 @@ async fn go_module_roi_cam_lai() {
         let app = people(builder(test)).build().await.unwrap();
         app.clock().set(at(OPENING));
         let before = counted(&app, &program).await;
-        crate::jobs::check_all(&service(&app), &app.default_tenant()).await.unwrap();
+        service(&app).check_orders(&app.default_tenant(), true).await.unwrap();
         assert_eq!((before, counted(&app, &program).await), ((2, 20_000), (1, 10_000)));
         audit_tenant(&app.default_tenant()).await;
     })

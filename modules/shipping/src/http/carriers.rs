@@ -58,7 +58,7 @@ pub(crate) async fn listed(
     let whole = scope::root(tenant);
     let whole = principal.require_at(&read, &SHIPPING_MANAGE, scope::target(whole)).await.is_ok();
     let mut rows = Vec::new();
-    for carrier in service.carriers.offered(tenant).await? {
+    for carrier in service.carriers.offered()? {
         // Một bộ nối hỏng không được che các bộ nối khác.
         let ready = carrier.ready(tenant, OrgId::from_uuid(org)).await.unwrap_or_else(|error| {
             tracing::warn!(carrier = carrier.name(), code = error.code(), "a carrier is not ready");
@@ -84,7 +84,7 @@ pub(crate) async fn listed(
 
 /// List connected carriers.
 ///
-/// Requires `shipping.manage` at the unit (without `org_id`: at the root unit). By name. A carrier the plan of the tenant leaves out is not listed.
+/// Requires `shipping.manage` at the unit (without `org_id`: at the root unit). By name.
 #[endpoint(
     get,
     path = "/carriers",

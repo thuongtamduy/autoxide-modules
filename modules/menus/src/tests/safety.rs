@@ -89,14 +89,14 @@ async fn cung_vi_tri_cung_luc_chi_mot_menu() {
     .unwrap();
 }
 
-/// Hai khách trên một server, một ở database chung, một ở database riêng, cùng id người dùng: không khách nào thấy
+/// Hai khách trên một server, cùng id người dùng: không khách nào thấy
 /// gì của khách kia, qua bất kỳ route đọc hay tool nào; và menu công khai của khách này không bao giờ phục vụ khách kia.
 #[tokio::test]
 async fn khach_khong_thay_nhau() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .domain("shared", "shared.example.com")
             .domain("own", "own.example.com")
             .user_in("shared", "token-shared", ADA, &EDITOR)

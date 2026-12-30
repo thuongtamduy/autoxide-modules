@@ -87,8 +87,7 @@ pub(crate) struct ValueFull {
     pub row: AttributeValue,
     pub kind: Kind,
     pub value: Value,
-    /// `false`: định nghĩa không còn ở khách này (ở lại khách cũ sau khi tách). Giá trị không hiện ở đâu nhưng vẫn giữ, vẫn vào chỉ mục lọc:
-    /// gộp về là dùng lại được.
+    /// `false`: định nghĩa không còn (chỉ dữ liệu cũ: thuộc tính đang dùng thì không xoá được). Giá trị vẫn giữ nhưng không hiện ở đâu.
     pub known: bool,
     /// Lựa chọn đã chọn có tên tiếng Việt; kiểu khác thì luôn `true`.
     pub named: bool,
@@ -261,7 +260,7 @@ pub(crate) async fn change(
     full.attributes.retain(|one| !gone.contains(&one.row.id));
     full.attributes.extend(after.iter().cloned());
     sort(&mut full.attributes);
-    // Giá trị của thuộc tính ở lại khách cũ không ai thấy, không ai gỡ được: không tính vào trần.
+    // Giá trị mà định nghĩa không còn thì không ai thấy, không ai gỡ được: không tính vào trần.
     let shown = || full.attributes.iter().filter(|one| one.known);
     let of_owner = shown().filter(|one| one.row.owner_id == owner_id).count();
     if of_owner > VALUES_MAX {
@@ -334,7 +333,7 @@ async fn named(
     let ids: Vec<Uuid> = keys.iter().filter_map(|(_, id)| *id).collect();
     let codes: Vec<String> =
         keys.iter().filter(|(_, id)| id.is_none()).map(|(key, _)| key.clone()).collect();
-    // Gần trước: hai nút trên cùng khai một mã (sau khi gộp khách) thì mã chỉ thuộc tính của nút gần nhất.
+    // Gần trước: hai nút trên cùng khai một mã (nút dời chỗ trong cây có thể ra vậy) thì mã chỉ thuộc tính của nút gần nhất.
     let units = scope::chain(transaction, tenant, full.product.org_id).await?;
     let find = transaction.find::<Attribute>().filter(Attribute::ORG_ID.is_in(units.clone()));
     let either = autoxide_kernel::db::Cond::any()

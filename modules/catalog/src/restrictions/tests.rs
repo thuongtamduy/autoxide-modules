@@ -1,10 +1,10 @@
-//! Test của việc ẩn vì lý do pháp lý: mọi đường công khai, phạm vi, quyền, sổ, ảnh, tách / gộp. Chạy trên SQLite và PostgreSQL.
+//! Test của việc ẩn vì lý do pháp lý: mọi đường công khai, phạm vi, quyền, sổ và ảnh. Chạy trên SQLite và PostgreSQL.
 
+mod depths;
 mod digital;
 mod images;
 mod ledger;
 mod public;
-mod relocation;
 mod scope;
 
 use autoxide_testkit::TestApp;

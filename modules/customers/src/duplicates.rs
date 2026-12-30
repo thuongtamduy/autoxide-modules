@@ -1,7 +1,7 @@
 //! Hồ sơ nghi trùng: lượt kiểm mỗi sáng, và thông báo cho người gộp được.
 //!
-//! Lúc ghi thì hồ sơ đã tự mang dấu (`contacts::hold`). Lượt này làm hai việc mà lúc ghi không làm được: đánh dấu hồ sơ vừa sang từ một lượt gộp khách
-//! thuê (chép dòng, không qua service), và cho hồ sơ nghi trùng giữ lại email khi bên kia đã nhả nó (đổi email, bị xoá). Rồi báo MỘT tin cho mỗi
+//! Lúc ghi thì hồ sơ đã tự mang dấu (`contacts::hold`). Lượt này cho hồ sơ nghi trùng giữ lại email khi bên kia đã nhả nó (đổi email, bị xoá), và
+//! đánh dấu hồ sơ ghi email mà không giữ được nó nhưng chưa mang dấu. Rồi báo MỘT tin cho mỗi
 //! người có quyền gộp ở nút có hồ sơ mới nghi trùng, không nêu tên hay số lượng.
 
 use std::collections::BTreeSet;

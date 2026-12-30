@@ -5,14 +5,12 @@ use std::sync::Arc;
 
 use autoxide_kernel::db::{Executor, Queries as _};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Delivered, EventHandler};
 use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, JobQueue};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::entity::{Reservation, hold_status};
-use crate::replay;
 use crate::service::InventoryService;
 
 const MINUTE: i64 = 60;
@@ -55,17 +53,14 @@ fn next_try() -> Option<Timestamp> {
 async fn plan_next(
     jobs: &JobQueue,
     tenant: &TenantContext,
-    after: Option<Timestamp>,
+    after: Timestamp,
     latest: Option<Timestamp>,
 ) -> Result<(), Error> {
     let read = tenant.db().read_latest();
     let find = read.find::<Reservation>();
-    let mut find = find
+    let find = find
         .filter(Reservation::STATUS.eq(hold_status::HELD.to_owned()))
-        .filter(Reservation::EXPIRES_AT.is_not_null());
-    if let Some(after) = after {
-        find = find.filter(Reservation::EXPIRES_AT.gt(Some(after)));
-    }
+        .filter(Reservation::EXPIRES_AT.gt(Some(after)));
     let next = find.order_asc(Reservation::EXPIRES_AT).one().await?;
     // Đã quá hạn từ lúc vừa quét xong: phút kế tiếp.
     let next = next.and_then(|next| next.expires_at).map(|at| at.max(Timestamp::now()));
@@ -85,18 +80,6 @@ impl JobHandler for LetGo {
         let failed = self.0.release_due(tenant).await?;
         // Lần vừa lỗi thì thử lại sau, không phải ngay phút kế tiếp: lỗi có thể còn đó mãi.
         let again = if failed > 0 { next_try() } else { None };
-        plan_next(&self.0.jobs, tenant, Some(started), again).await
-    }
-}
-
-/// Khách vừa nhận dữ liệu của khách khác (tách, gộp): lần giữ có dòng ở cả hai bên thì tính lại tóm tắt; job chờ không sang cùng, nên xếp lại.
-#[autoxide_kernel::async_trait]
-impl EventHandler for LetGo {
-    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        // Đối soát hỏng cũng không được làm mất lượt nhả.
-        let checked = self.0.check_holds(&event.tenant).await;
-        // Kho và hàng vừa sang: bên nghe event ở khách này có thể chưa từng nghe về chúng.
-        let again = replay::start_over(&self.0.jobs, &event.tenant).await;
-        plan_next(&self.0.jobs, &event.tenant, None, None).await.and(checked).and(again)
+        plan_next(&self.0.jobs, tenant, started, again).await
     }
 }

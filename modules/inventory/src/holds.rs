@@ -10,24 +10,23 @@ use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Change;
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
 use autoxide_kernel::time::Timestamp;
-use modules_common::scope;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api::{HoldRequest, Quantity, Shortage};
 use crate::book::{Book, Cost, Delta, Missing, Paper, QUANTITY_MAX, Slot, Who};
 use crate::entity::{Reservation, ReservationLine, Warehouse, hold_status, kind};
-use crate::errors::{hold_key_in_use, hold_not_found, refuse, warehouse_not_found};
+use crate::errors::{refuse, warehouse_not_found};
 use crate::events::HoldSnapshot;
 use crate::expiry;
 use crate::goods;
-use crate::keys::{Key, freed, reference};
+use crate::keys::{Key, reference};
 use crate::leaving::{promised_before, spoken_for, take_out};
 use crate::movements::{check_line_count, check_quantity, reason};
 use crate::serials::{go_with_hold, picked, unpick};
 use crate::service::{InventoryService, skipped};
 use crate::standing::{
-    Locked, incomplete, is_due, is_elsewhere, lines_of, lost_a_part, refuse_incomplete, standing,
+    Locked, incomplete, is_due, lines_of, lost_a_part, refuse_incomplete, standing,
 };
 use crate::warehouses::usable_locked;
 
@@ -253,7 +252,6 @@ impl InventoryService {
                 owner: key.owner.clone(),
                 space: key.space,
                 status: hold_status::HELD.to_owned(),
-                quantity: needs.stocked.values().sum(),
                 asked: asked.clone(),
                 expires_at: request.until,
                 created_by: who.user_id,
@@ -372,39 +370,6 @@ impl InventoryService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Trả khoá của một lần giữ không còn giữ gì: đổi thành khoá không ai đặt được ([`freed`]). Sổ kho vẫn ghi khoá cũ ở số
-    /// chứng từ. Cho lúc hai khách tách từ một có hai lần giữ trùng khoá, nên không gộp được. Lệnh riêng, không làm kèm lúc nhả: đơn của lần giữ này sẽ không
-    /// tìm ra nó bằng khoá nữa.
-    pub(crate) async fn free_hold_key(
-        &self,
-        tenant: &TenantContext,
-        who: &Who,
-        id: Uuid,
-    ) -> Result<Reservation, Error> {
-        let work = move || async move {
-            let transaction = tenant.db().begin_write().await?;
-            let find = transaction.find::<Reservation>().filter(Reservation::ID.eq(id));
-            let stored = find.for_update().one().await?.ok_or_else(hold_not_found)?;
-            let row = standing(stored.clone(), &lines_of(&transaction, id).await?);
-            let key = freed(id);
-            if row.key == key {
-                return Ok(row);
-            }
-            // Xét lại khi đã khoá: nút bán có thể vừa về theo một lượt gộp.
-            let here = scope::standing(&transaction, tenant, [row.org_id]).await?;
-            if row.status == hold_status::HELD || !here.is_empty() {
-                return Err(hold_key_in_use(&row.key));
-            }
-            let update = transaction.update::<Reservation>().set(Reservation::KEY, key.clone());
-            update.filter(Reservation::ID.eq(id)).exec().await?;
-            let row = Reservation { key, ..row };
-            let row = self.settle(&transaction, tenant, who, &stored, row).await?;
-            transaction.commit().await?;
-            Ok(row)
-        };
-        tenant.db().write_with_retry(work).await
-    }
-
     /// Nhả các lần giữ đã quá hạn của khách, mỗi lần một transaction. Lần vừa được trừ hay gia hạn thì bỏ qua: xét lại sau khi đã khoá. Lần nào lỗi thì
     /// ghi log rồi đi tiếp: một lần giữ hỏng không được giữ chân hàng của mọi lần khác. Trả số lần lỗi.
     pub(crate) async fn release_due(&self, tenant: &TenantContext) -> Result<usize, Error> {
@@ -430,7 +395,7 @@ impl InventoryService {
                     if is_due(&hold.row) {
                         self.let_go(&transaction, tenant, who, hold, hold_status::EXPIRED).await?;
                     } else if hold.row != hold.stored {
-                        // Tóm tắt nói quá hạn, các dòng nói chưa hay đã đóng: ghi lại cho đúng.
+                        // Tóm tắt nói còn giữ, các dòng nói đã đóng: ghi lại cho đúng.
                         self.settle(&transaction, tenant, who, &hold.stored, hold.row).await?;
                     } else {
                         return Ok(());
@@ -507,7 +472,7 @@ impl InventoryService {
                 hold_status::COMMITTED => return refuse_incomplete(&row, &lines).map(|()| row),
                 _ => return Err(closed(&row)),
             }
-            // Phần đã trừ từ trước (ở khách đã tách ra rồi gộp về) thì để yên.
+            // Phần đã giao từ trước (`commit_part`) thì để yên.
             lines.retain(|line| line.status == hold_status::HELD);
             let stocks = lines.iter().map(|line| line.stock_id);
             let mut book = Book::open_rows(&transaction, tenant, &self.outbox, who, stocks).await?;
@@ -569,8 +534,8 @@ where
         let known = standing(known, &lines);
         return match known.status.as_str() {
             hold_status::HELD | hold_status::COMMITTED => {
-                // Lệnh gọi lại phải biết mình KHÔNG còn giữ đủ, kể cả khi phần kia đang ở khách đã tách ra.
-                if lost_a_part(&lines) || is_elsewhere(&known, &lines) {
+                // Lệnh gọi lại phải biết mình KHÔNG còn giữ đủ.
+                if lost_a_part(&lines) {
                     return Err(incomplete(&known));
                 }
                 Ok(known)
@@ -610,7 +575,6 @@ fn line(
         returned: 0,
         sequence: stock.sequence,
         status: row.status.clone(),
-        expires_at: row.expires_at,
         costed: 0,
         cost_minor: 0,
         cost_currency: None,

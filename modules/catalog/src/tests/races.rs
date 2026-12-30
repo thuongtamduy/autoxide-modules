@@ -177,58 +177,44 @@ async fn ghi_chen_nhau() {
     .unwrap();
 }
 
-/// Khách vừa tách ra: danh mục chép sang chưa có bản đã đăng nào. Người quản trị sửa tên đúng lúc event đang ghi bản đầu. Lệnh sửa không
-/// được hỏng, và bản "đang công khai" phải là tên đang hiện.
+/// Danh mục hiện từ trước khi có bảng bản đã đăng thì chưa có bản nào. Hai người sửa tên nó cùng lúc: không lệnh nào hỏng, còn đúng một bản "đang
+/// công khai", và đó là tên đang hiện.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ghi_ban_dau_cung_luc_sua_danh_muc() {
     TestDatabase::run(async |test| {
         let app = crate::tests::app(test).await;
-        let tenant = app.default_tenant();
+        let app = &app;
         let mut ids = Vec::new();
         for n in 0..25 {
-            ids.push(category(&app, &format!("Loại {n}"), None).await);
+            ids.push(category(app, &format!("Loại {n}"), None).await);
         }
+        let clean = app.default_tenant().db().begin_write().await.unwrap();
+        clean.delete::<Version>().exec().await.unwrap();
+        clean.commit().await.unwrap();
         let mut wrong = Vec::new();
-        for round in 0..4 {
-            let clean = tenant.db().begin_write().await.unwrap();
-            clean.delete::<Version>().exec().await.unwrap();
-            clean.commit().await.unwrap();
-            let edits = async {
-                for (n, one) in ids.iter().enumerate() {
-                    let name = format!("Loại {n} lần {round}");
-                    let body = json!({"translations": [{"locale": "vi", "name": name}]});
-                    let done =
-                        send(&app, "ada", "PATCH", &format!("/categories/{one}"), "*", Some(body))
-                            .await;
-                    if !done.0.is_success() {
-                        wrong.push(format!("vòng {round} sửa {n}: {} {}", done.0, done.1["code"]));
-                    }
-                }
+        for one in &ids {
+            let uri = format!("/categories/{one}");
+            let edit = async |name: &str| {
+                let body = json!({"translations": [{"locale": "vi", "name": name}]});
+                send(app, "ada", "PATCH", &uri, "*", Some(body)).await
             };
-            let (kept, ()) = tokio::join!(crate::versions::keep_arrived(&tenant), edits);
-            if let Err(error) = kept {
-                wrong.push(format!("vòng {round}, event: {error}"));
-                crate::versions::keep_arrived(&tenant).await.unwrap();
-            }
-            for one in &ids {
-                let now = ok(&app, "GET", &format!("/categories/{one}"), None).await;
-                let list = ok(&app, "GET", &format!("/categories/{one}/versions"), None).await;
-                let open = list
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|row| row["shown_to"].is_null())
-                    .unwrap()
-                    .clone();
-                let uri = format!("/categories/{one}/versions/{}", open["id"].as_str().unwrap());
-                let open = ok(&app, "GET", &uri, None).await;
-                let shown = &open["content"]["texts"]["vi"]["name"];
-                let name = &now["translations"][0]["name"];
-                if shown != name {
-                    wrong.push(format!(
-                        "vòng {round}: đang hiện {name}, bản đang công khai {shown}"
-                    ));
+            let (first, second) = tokio::join!(edit("Tên một"), edit("Tên hai"));
+            for done in [first, second] {
+                if !done.0.is_success() {
+                    wrong.push(format!("{uri}: {} {}", done.0, done.1["code"]));
                 }
+            }
+            let now = ok(app, "GET", &uri, None).await;
+            let list = ok(app, "GET", &format!("{uri}/versions"), None).await;
+            let list = list.as_array().unwrap().iter();
+            let open: Vec<&Value> = list.filter(|row| row["shown_to"].is_null()).collect();
+            assert_eq!(open.len(), 1, "{open:?}");
+            let open = format!("{uri}/versions/{}", id(open[0]));
+            let open = ok(app, "GET", &open, None).await;
+            let shown = &open["content"]["texts"]["vi"]["name"];
+            let name = &now["translations"][0]["name"];
+            if shown != name {
+                wrong.push(format!("đang hiện {name}, bản đang công khai {shown}"));
             }
         }
         assert_eq!(wrong, Vec::<String>::new());

@@ -17,7 +17,7 @@ use autoxide_kernel::version;
 use modules_common::scope;
 use uuid::Uuid;
 
-use super::entity::{Program, Tier, Version, basis};
+use super::entity::{Tier, Version, basis};
 use super::{law, plan, promises};
 use crate::events::{LoyaltyChanged, version_subject};
 use crate::law::today;
@@ -353,7 +353,6 @@ impl CustomerService {
             let transaction = tenant.db().begin_write().await?;
             begin(&transaction, tenant, principal).await?;
             let today = today();
-            let known = transaction.find::<Program>().one().await?;
             let first = !transaction.find::<Version>().exists().await?;
             let input = input.clone().check(today, first)?;
             let waiting = transaction.find::<Version>().filter(Version::STARTS_ON.gt(today));
@@ -365,23 +364,12 @@ impl CustomerService {
                 .with_param("max", PLANNED_MAX));
             }
             let now = Timestamp::now();
-            let program_id = match known {
-                Some(program) => program.id,
-                None => {
-                    let id = Uuid::now_v7();
-                    let tenant_id = TenantKey::new(tenant.id());
-                    let program = Program { id, tenant_id, created_at: now };
-                    transaction.insert(program).exec().await?;
-                    id
-                }
-            };
             let id = Uuid::now_v7();
             day_is_free(&transaction, input.starts_on, None).await?;
             known_tiers(&transaction, &input.tiers).await?;
             let version = Version {
                 id,
                 tenant_id: TenantKey::new(tenant.id()),
-                program_id,
                 created_by: Some(principal.user_id()),
                 created_by_kind: modules_common::caller::kind(principal).as_str().to_owned(),
                 created_at: now,
@@ -419,7 +407,6 @@ impl CustomerService {
             let version = Version {
                 id,
                 tenant_id: before.tenant_id,
-                program_id: before.program_id,
                 created_by: before.created_by,
                 created_by_kind: before.created_by_kind,
                 created_at: before.created_at,
@@ -452,14 +439,6 @@ impl CustomerService {
             promises::keep(&transaction, today, id, None).await?;
             transaction.delete::<Version>().filter(Version::ID.eq(id)).exec().await?;
             transaction.delete::<Tier>().filter(Tier::VERSION_ID.eq(id)).exec().await?;
-            // Bộ cuối cùng: bỏ cả chương trình. Để lại dòng trống thì lúc gộp khách thuê nó thắng chương trình thật của bên kia.
-            if !transaction.find::<Version>().exists().await? {
-                transaction
-                    .delete::<Program>()
-                    .filter(Program::ID.eq(version.program_id))
-                    .exec()
-                    .await?;
-            }
             self.tell_version(&transaction, tenant, principal, &version, "deleted").await?;
             transaction.commit().await
         };
@@ -542,7 +521,6 @@ fn row(input: &VersionInput) -> Version {
     Version {
         id: Uuid::nil(),
         tenant_id: TenantKey::new(autoxide_kernel::tenancy::TenantId::from_uuid(Uuid::nil())),
-        program_id: Uuid::nil(),
         starts_on: input.starts_on,
         ends_on: input.ends_on,
         name: input.name.clone(),

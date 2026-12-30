@@ -178,7 +178,7 @@ impl UpdatesImport {
                 Err(error) => return Err(error),
             }
         }
-        // Hai khách đã gộp có thể có hai đơn cùng số: chỉ đoán giữa các kiện của MỘT đơn.
+        // Database cũ có thể có hai đơn cùng số: chỉ đoán giữa các kiện của MỘT đơn.
         let one_order =
             rows.iter().all(|row| Some(row.order_id) == rows.first().map(|one| one.order_id));
         if rows.len() > 1 && one_order {
@@ -281,7 +281,6 @@ impl ImportHandler for UpdatesImport {
                 id: Uuid::now_v7(),
                 tenant_id: TenantKey::new(tenant.id()),
                 org_id: row.org,
-                homes: String::new(),
                 source: IMPORT.to_owned(),
                 event_key: row.key,
                 parcel_id: Some(row.parcel),

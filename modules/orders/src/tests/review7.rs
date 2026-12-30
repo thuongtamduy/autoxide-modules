@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use super::plugs::{Fakes, plugged};
 use super::review3::{online, paid_by_gateway, pay, refund_told, row};
 use super::review4::at_once;
-use super::review5_split::{all_holds, moves};
+use super::world::{all_holds, moves};
 use super::*;
 use crate::api::RefundOutcome;
 

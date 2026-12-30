@@ -97,7 +97,7 @@ async fn cache_khong_tron_khach() {
         let app = TestApp::builder(test)
             .setting("APP_MENUS_PUBLIC_CACHE_SECONDS", "300")
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .domain("shared", "shared.example.com")
             .domain("own", "own.example.com")
             .user_in("shared", "token-shared", ADA, &EDITOR)

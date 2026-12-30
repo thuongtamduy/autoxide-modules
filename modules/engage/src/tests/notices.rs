@@ -258,16 +258,14 @@ async fn khong_co_module_thong_bao_van_chay() {
     .unwrap();
 }
 
-/// Gói của khách chỉ đọc: hạn xử lý báo cáo không dừng theo gói, nên vẫn báo. Khách khác không có việc thì không ai ở đó được báo.
+/// Khách chỉ đọc: hạn xử lý báo cáo không dừng, nên vẫn báo. Khách khác không có việc thì không ai ở đó được báo.
 #[tokio::test]
 async fn khach_chi_doc_van_duoc_bao() {
     TestDatabase::run(async |test| {
-        let (notifier, plan) =
-            (Arc::new(FakeNotifier::new()), autoxide_testkit::FakePlans::default());
+        let notifier = Arc::new(FakeNotifier::new());
         let app = builder(test)
             .setting("AUTOXIDE_HTTP_CLIENT_IP_HEADER", "X-Forwarded-For")
             .setting("AUTOXIDE_HTTP_TRUSTED_PROXY_COUNT", "1")
-            .plans(&plan)
             .provide::<dyn Notifier>(notifier.clone())
             .tenant("a")
             .tenant("b")
@@ -281,7 +279,7 @@ async fn khach_chi_doc_van_duoc_bao() {
         let entry = comments::published(&app, "boss", "bai", None).await;
         comments::ready(&app, &a, "lan", comments::LAN, "Lan").await;
         comments::write(&app, "lan", &entry, "Chờ duyệt").await;
-        plan.set_read_only(a.id(), true);
+        app.set_read_only("a", true).await.unwrap();
         settle(&app).await;
         app.clock().advance(Duration::from_hours(2));
         settle(&app).await;

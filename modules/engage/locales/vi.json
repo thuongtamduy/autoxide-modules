@@ -66,7 +66,7 @@
   "engage.newsletter_schedule_owner_deleted": "Người hẹn đợt gửi này không còn tài khoản.",
   "engage.newsletter_sender_incomplete": "Chưa gửi bản tin được khi các cài đặt sau còn trống: {missing}.",
   "engage.newsletter_subscriber_not_found": "Không có người đăng ký `{id}`.",
-  "engage.newsletter_tenant_changed": "Đợt gửi đã dừng vì dữ liệu vừa chuyển sang khách khác (tách hay gộp). Hãy kiểm thông tin người gửi và danh sách rồi gửi tiếp hoặc hẹn lại.",
+  "engage.newsletter_tenant_changed": "Đợt gửi đã dừng vì nó được chuyển từ khách khác sang, mà người nhận đã đồng ý với người gửi cũ. Hãy kiểm thông tin người gửi và danh sách rồi gửi tiếp hoặc hẹn lại.",
   "engage.newsletter_too_many_lists": "Đơn vị này đã có {max} danh sách bản tin. Hãy xoá bớt một danh sách trước.",
   "engage.site_not_found": "Không có website nào có khoá này.",
   "engage.submissions_waiting.body": "Khách vừa gửi tin nhắn mới qua các form của website và chưa ai đọc. Hãy mở hộp thư của form để trả lời.",

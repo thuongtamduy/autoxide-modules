@@ -19,7 +19,7 @@ use crate::leaving::{chosen, promised_before, share, spoken_for};
 use crate::movements::reason;
 use crate::serials::{picked, unpick};
 use crate::service::{InventoryService, share_houses};
-use crate::standing::{Locked, incomplete, is_elsewhere, lines_of, refuse_incomplete, standing};
+use crate::standing::{Locked, lines_of, refuse_incomplete, standing};
 
 /// Tên lệnh ở sổ khoá (`requests.rs`).
 const PART: &str = "hold_part";
@@ -53,7 +53,7 @@ fn already_left(variant_id: Uuid, gone: i64) -> Error {
     .with_param("gone", gone)
 }
 
-/// Lệnh giao phần này đã làm chưa. Khoá ghi ở MỌI kho của lần giữ: tách khách rồi thì bên nào gọi lại cũng thấy.
+/// Lệnh giao phần này đã làm chưa.
 async fn known_part(
     transaction: &TenantTx,
     row: &Reservation,
@@ -62,13 +62,13 @@ async fn known_part(
 ) -> Result<bool, Error> {
     let find = transaction.find::<Request>().filter(Request::COMMAND.eq(PART.to_owned()));
     let find = find.filter(Request::KEY.eq(format!("{}:{key}", row.id)));
-    let known = find.all().await?;
-    if known.iter().any(|known| known.asked != asked) {
-        return Err(part_key_reused(key));
+    match find.one().await? {
+        Some(known) if known.asked != asked => Err(part_key_reused(key)),
+        known => Ok(known.is_some()),
     }
-    Ok(!known.is_empty())
 }
 
+/// Khoá mang mã của lần giữ nên đã là duy nhất, và mọi lệnh của một lần giữ đi lần lượt sau khoá dòng của nó: ghi ở một kho nào của nó cũng tìm lại được.
 async fn remember_part(
     transaction: &TenantTx,
     row: &Reservation,
@@ -76,48 +76,19 @@ async fn remember_part(
     key: &str,
     asked: &str,
 ) -> Result<(), Error> {
-    let houses: BTreeMap<Uuid, Uuid> =
-        lines.iter().map(|line| (line.warehouse_id, line.org_id)).collect();
-    let requests = houses.into_iter().map(|(warehouse_id, org_id)| Request {
+    let Some(line) = lines.first() else { return Ok(()) };
+    let request = Request {
         id: Uuid::now_v7(),
         tenant_id: row.tenant_id,
-        org_id,
-        warehouse_id,
+        org_id: line.org_id,
+        warehouse_id: line.warehouse_id,
         command: PART.to_owned(),
         key: format!("{}:{key}", row.id),
         asked: asked.to_owned(),
         document_id: row.id,
         created_at: Timestamp::now(),
-    });
-    transaction.insert_many(requests).exec().await.map(drop)
-}
-
-/// Đổi đơn có thể kéo thêm kho vào lần giữ: khoá của các phần đã giao phải có ở cả kho đó, không thì tách khách rồi, bên không có khoá sẽ trừ lần nữa.
-async fn spread_parts(transaction: &TenantTx, row: &Reservation) -> Result<(), Error> {
-    let find = transaction.find::<Request>().filter(Request::COMMAND.eq(PART.to_owned()));
-    let known = find.filter(Request::DOCUMENT_ID.eq(row.id)).all().await?;
-    if known.is_empty() {
-        return Ok(());
-    }
-    let lines = lines_of(transaction, row.id).await?;
-    let houses: BTreeMap<Uuid, Uuid> =
-        lines.iter().map(|line| (line.warehouse_id, line.org_id)).collect();
-    let keys: BTreeMap<&str, &Request> =
-        known.iter().map(|known| (known.key.as_str(), known)).collect();
-    let mut missing = Vec::new();
-    for (key, request) in keys {
-        for (warehouse_id, org_id) in &houses {
-            if !known.iter().any(|one| one.key == key && one.warehouse_id == *warehouse_id) {
-                missing.push(Request {
-                    id: Uuid::now_v7(),
-                    org_id: *org_id,
-                    warehouse_id: *warehouse_id,
-                    ..request.clone()
-                });
-            }
-        }
-    }
-    transaction.insert_many(missing).exec().await.map(drop)
+    };
+    transaction.insert(request).exec().await.map(drop)
 }
 
 /// Giảm số của một dòng đang giữ còn `left`; 0 thì bỏ dòng.
@@ -231,10 +202,6 @@ impl InventoryService {
                 return Err(closed(&row));
             }
             refuse_incomplete(&row, &lines)?;
-            if is_elsewhere(&row, &lines) {
-                // Một phần ở khách khác: không biết ở đó còn giữ gì, nên không tính được phải thêm bớt bao nhiêu.
-                return Err(incomplete(&row));
-            }
             let mut now: BTreeMap<Uuid, (i64, i64)> = BTreeMap::new();
             for line in &lines {
                 let own = now.entry(line.variant_id).or_default();
@@ -311,15 +278,10 @@ impl InventoryService {
                     }
                 }
             }
-            spread_parts(&transaction, &row).await?;
-            let update = transaction
-                .update::<Reservation>()
-                .set(Reservation::ASKED, asked.clone())
-                .set(Reservation::QUANTITY, needs.values().sum::<i64>());
+            let update = transaction.update::<Reservation>().set(Reservation::ASKED, asked.clone());
             update.filter(Reservation::ID.eq(row.id)).exec().await?;
             let lines = lines_of(&transaction, row.id).await?;
-            let quantity = needs.values().sum();
-            let row = standing(Reservation { asked: asked.clone(), quantity, ..row }, &lines);
+            let row = standing(Reservation { asked: asked.clone(), ..row }, &lines);
             let row = self.settle(&transaction, tenant, who, &stored, row).await?;
             book.close().await?;
             transaction.commit().await?;

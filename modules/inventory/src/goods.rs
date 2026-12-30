@@ -62,10 +62,10 @@ impl From<&VariantInfo> for Traits {
 pub(crate) struct Goods {
     asked: BTreeSet<Uuid>,
     known: HashMap<Uuid, VariantInfo>,
-    /// Hàng đang nằm trong kho mà `catalog` ở khách này không có: sản phẩm của nút trên ở lại khách cũ khi nhánh tách ra. Theo lô hay không thì nhìn
+    /// Hàng đang nằm trong kho mà `catalog` không còn biết: sản phẩm đã bị xoá hẳn khỏi danh mục. Theo lô hay không thì nhìn
     /// các lô đang có. Chỉ lệnh lấy hàng ra, đếm, sửa sổ nhận nó.
     left: HashMap<Uuid, Traits>,
-    /// Hàng đã có sổ ở kho mà lệnh đang làm: đưa ra, đếm, sửa sổ được cả khi sản phẩm của nó nay thuộc nút khác (dời nút, gộp vào chỗ khác, hàng hoàn về
+    /// Hàng đã có sổ ở kho mà lệnh đang làm: đưa ra, đếm, sửa sổ được cả khi sản phẩm của nó nay thuộc nút khác (dời nút, hàng hoàn về
     /// kho không bán nó).
     here: HashSet<Uuid>,
 }

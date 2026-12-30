@@ -107,11 +107,6 @@ async fn only_first(transaction: &TenantTx, uses: &DiscountUse<'_>) -> Result<()
     }
 }
 
-/// Khoá chính của dấu "đã trả trước khi lấy" của đơn `order`. Khác ID của đơn: dấu ở lại khách cũ khi tách, và lúc gộp về nó không được chiếm chỗ của dòng đơn thật.
-fn mark_id(order: Uuid) -> Uuid {
-    Uuid::from_u128(order.as_u128() ^ 0x5052_4f4d_4f5f_4d41_524b_5f52_454c_4541)
-}
-
 /// Đơn đang ở đâu, theo cách sổ này gọi.
 fn status_of(order: &OrderInfo) -> &'static str {
     match order.status.as_str() {
@@ -147,14 +142,10 @@ impl PromotionService {
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             match lock_order(&transaction, order).await? {
-                // Lần đặt này đã bị bỏ.
+                // Lần đặt này đã bị bỏ, có khi trước cả lúc lệnh này tới.
                 Some(row) if row.status == use_status::RELEASED => return Err(offer_changed()),
                 Some(_) => return Ok(()),
                 None => {}
-            }
-            let mark = transaction.find::<UsedOrder>().filter(UsedOrder::ID.eq(mark_id(order)));
-            if mark.exists().await? {
-                return Err(offer_changed());
             }
             let now = Timestamp::now();
             let org = uses.org_id.as_uuid();
@@ -341,16 +332,9 @@ impl PromotionService {
                     self.bring(&transaction, &row, use_status::RELEASED, placed).await?;
                 }
                 None => {
-                    // Có lượt mà không có dòng đơn: đơn đã sang khách khác khi tách, và có thể đã thành ở đó. Để nguyên (thà đếm dư); gộp về thì khớp theo đơn.
-                    let uses = transaction.find::<Use>().filter(Use::ORDER_ID.eq(order));
-                    let mark = transaction.find::<UsedOrder>();
-                    let mark = mark.filter(UsedOrder::ID.eq(mark_id(order)));
-                    if uses.exists().await? || mark.exists().await? {
-                        return Ok(());
-                    }
                     let now = Timestamp::now();
                     let mark = UsedOrder {
-                        id: mark_id(order),
+                        id: order,
                         tenant_id: TenantKey::new(tenant.id()),
                         org_id: scope::root(tenant),
                         customer_id: None,
@@ -372,7 +356,7 @@ impl PromotionService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Đưa đơn `row` (đã khoá) và mọi lượt của nó ở khách này về `status`, và sửa các con số đếm theo.
+    /// Đưa đơn `row` (đã khoá) và mọi lượt của nó về `status`, và sửa các con số đếm theo.
     async fn bring(
         &self,
         transaction: &TenantTx,
@@ -493,32 +477,6 @@ impl PromotionService {
                 |row: &&UsedOrder| !row.placed && row.created_at <= old && !found.contains(&row.id);
             for row in rows.iter().filter(lost) {
                 later(self.release_uses(tenant, row.id).await, row.id);
-            }
-        }
-    }
-
-    /// Lượt nào nói khác đơn của nó thì theo đơn. Chỉ xảy ra khi hai bên từng ở hai khách khác nhau (tách rồi gộp lại) mà đơn đổi trong lúc đó.
-    pub(crate) async fn align_uses(&self, tenant: &TenantContext) -> Result<(), Error> {
-        let mut after = Uuid::nil();
-        loop {
-            let read = tenant.db().read_latest();
-            let find = read.find::<Use>().filter(Use::STATUS.eq(use_status::HELD.to_owned()));
-            let find = find.filter(Use::ID.gt(after)).order_asc(Use::ID).limit(ASKED);
-            let rows = find.all().await?;
-            let Some(last) = rows.last() else { return Ok(()) };
-            after = last.id;
-            let find = read.find::<UsedOrder>();
-            let find = find.filter(UsedOrder::ID.is_in(rows.iter().map(|one| one.order_id)));
-            let find = find.filter(UsedOrder::STATUS.ne(use_status::HELD.to_owned()));
-            for (id,) in find.select((UsedOrder::ID,)).all().await? {
-                let work = move || async move {
-                    let transaction = tenant.db().begin_write().await?;
-                    let Some(row) = lock_order(&transaction, id).await? else { return Ok(()) };
-                    let (status, placed) = (row.status.clone(), row.placed);
-                    self.bring(&transaction, &row, &status, placed).await?;
-                    transaction.commit().await
-                };
-                later(tenant.db().write_with_retry(work).await, id);
             }
         }
     }

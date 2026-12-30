@@ -3,13 +3,12 @@
 //! - `customers.points_reconcile`, mỗi giờ: lần đặt đã bỏ mà điểm chưa trả (máy chủ dừng giữa chừng).
 //! - `customers.loyalty_day`, đầu mỗi ngày: chỉ xếp việc, là ba vòng qua hội viên (bỏ điểm quá hạn, báo điểm sắp hết hạn, xét hạng) và lượt khớp các đơn gần đây với `orders`.
 //! - `customers.loyalty_round`: một chặng của một vòng (`rounds.rs`).
-//! - `customers.loyalty_catch_up`: đi lại các đơn, từng chặng (`walk.rs`); đi hết mọi đơn khi module vừa chạy lại sau khi bị tắt, hay khách thuê vừa nhận dữ liệu của khách thuê khác.
+//! - `customers.loyalty_catch_up`: đi lại các đơn, từng chặng (`walk.rs`); đi hết mọi đơn khi một trong hai module vừa chạy lại sau khi bị tắt.
 
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Delivered, EventHandler, Subscription};
 use autoxide_kernel::job::{JobContext, JobHandler, JobRegistration, Schedule};
 use autoxide_kernel::module::StartContext;
 use uuid::Uuid;
@@ -23,8 +22,6 @@ pub(crate) const RECONCILE: &str = "customers.points_reconcile";
 pub(crate) const START_DAY: &str = "customers.loyalty_day";
 pub(crate) const ROUND: &str = "customers.loyalty_round";
 pub(crate) const CATCH_UP: &str = "customers.loyalty_catch_up";
-/// Event của core, ghi ở khách thuê NHẬN dữ liệu khi lượt tách / gộp đã xong.
-const MOVED: &str = "kernel.relocation_finished";
 
 pub(crate) fn schedules() -> [Schedule; 2] {
     [
@@ -40,23 +37,11 @@ pub(crate) fn start(
     service: &Arc<CustomerService>,
     notices: Notices,
 ) -> Result<(), Error> {
-    let moved = Subscription::new(MOVED, Arc::new(Moved(service.clone())));
-    context.subscribe(moved.allowed_while_read_only())?;
     context.job(JobRegistration::new(RECONCILE, Arc::new(Reconcile(service.clone()))))?;
     context.job(JobRegistration::new(CATCH_UP, Arc::new(CatchUp(service.clone()))))?;
     context.job(JobRegistration::new(START_DAY, Arc::new(StartDay(service.clone()))))?;
     let rounds = Rounds { service: service.clone(), notices };
     context.job(JobRegistration::new(ROUND, Arc::new(rounds)))
-}
-
-struct Moved(Arc<CustomerService>);
-
-#[autoxide_kernel::async_trait]
-impl EventHandler for Moved {
-    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        // Đi hết mọi đơn thì làm trong job: một event không được chạy quá lâu.
-        self.0.plan_walk(&event.tenant, Walk::Everything).await
-    }
 }
 
 struct CatchUp(Arc<CustomerService>);

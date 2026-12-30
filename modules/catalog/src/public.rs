@@ -87,7 +87,7 @@ impl View {
         Tenant: AcceptedBy<D::Access>,
     {
         let law = undisplayed(db, &self.tenant, &self.shop, Some(&units)).await?;
-        let hidden = Hidden::at(db, self.tenant.id(), Some(&units)).await?.and(law);
+        let hidden = Hidden::at(db, Some(&units)).await?.and(law);
         let place = SellingPlace::Unit(units.clone());
         Ok(View { place, units: Some(units), hidden, ..self })
     }
@@ -328,7 +328,7 @@ impl PublicService {
         let prefixes = settled.prefixes;
         let read = tenant.db().read();
         let law = undisplayed(&read, tenant, &shop, units.as_deref()).await?;
-        let hidden = Hidden::at(&read, tenant.id(), units.as_deref()).await?.and(law);
+        let hidden = Hidden::at(&read, units.as_deref()).await?.and(law);
         Ok(View {
             place: units.clone().map_or(SellingPlace::OwnUnits, SellingPlace::Unit),
             units,

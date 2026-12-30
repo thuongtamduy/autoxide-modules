@@ -10,6 +10,7 @@ use autoxide_notifications::api::testing::FakeNotifier;
 use autoxide_notifications::api::{Notification, NotificationKind, Notifier, Outcome, Recipient};
 
 use super::*;
+use crate::entity::State;
 
 #[tokio::test]
 async fn gop_mot_tin_moi_nut_moi_ngay() {
@@ -139,6 +140,45 @@ async fn muc_mo_trong_luc_dang_gui_khong_bi_sot() {
             settle(&app).await;
             assert_eq!(busy.fake.sent().len(), 2);
         }
+    })
+    .await
+    .unwrap();
+}
+
+/// Tin đã hẹn mà job của nó mất trong lúc module bị tắt trên máy chủ: bật lại thì mục chưa báo vẫn được báo, đúng một lần.
+#[tokio::test]
+async fn bat_lai_thi_hen_lai_tin_chua_gui() {
+    TestDatabase::run(async |test| {
+        let shelf = Arc::new(Shelf::default());
+        let (on, off_shelf) = (builder(test, &shelf).build().await.unwrap(), shelf.clone());
+        let tenant = on.default_tenant();
+        let id = shelf.put(&tenant, root(&on), "Pod");
+        saved(&tenant, id).await;
+        settle(&on).await;
+        // Mục còn đó, lần hẹn thì không.
+        let write = tenant.db().begin_write().await.unwrap();
+        let state = crate::rescan::lock_state(&write, &tenant).await.unwrap();
+        let update = write.update::<State>().filter(State::ID.eq(state.id));
+        update.set(State::NOTICE_AT, None).exec().await.unwrap();
+        write.commit().await.unwrap();
+        drop((on, tenant));
+
+        let off = TestApp::builder(test).module(Shop(off_shelf));
+        let off = off.module_turned_off(crate::module()).build().await.unwrap();
+        saved(&off.default_tenant(), id).await;
+        settle(&off).await;
+        drop(off);
+
+        let told = Arc::new(FakeNotifier::new());
+        let on = builder(test, &shelf).provide::<dyn Notifier>(told.clone()).build().await.unwrap();
+        on.clock().set(Timestamp::now());
+        settle(&on).await;
+        on.clock().advance(Duration::from_mins(11));
+        settle(&on).await;
+        assert_eq!(told.sent().len(), 1);
+        on.clock().advance(Duration::from_hours(30));
+        settle(&on).await;
+        assert_eq!(told.sent().len(), 1);
     })
     .await
     .unwrap();

@@ -257,7 +257,6 @@ async fn khong_do_duoc_id_that() {
             ("PUT", "/holds/{}/serials", &held, Some(json!({"warehouse_id": a, "lines": []}))),
             ("POST", "/holds/{}/commit-part", &held, Some(json!({"key": "p", "lines": line}))),
             ("PUT", "/holds/{}/lines", &held, Some(json!({"lines": line}))),
-            ("POST", "/holds/{}/free-key", &held, None),
             ("GET", "/serials/{}/moves", &serial, None),
             ("GET", "/counts/{}/sheet", &count, None),
             ("GET", "/counts/{}/lines", &count, None),

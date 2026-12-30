@@ -43,7 +43,7 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
 use autoxide_kernel::find::FinderSource;
 use autoxide_kernel::module::{Manifest, Module, StartContext};
-use autoxide_kernel::tenancy::{Relocation, SettingGuard};
+use autoxide_kernel::tenancy::SettingGuard;
 use autoxide_kernel::unstable::content::ContentSource;
 
 use crate::config::{Config, LocaleResolver};
@@ -76,13 +76,6 @@ impl Module for MenusModule {
             // `catalog` "nếu có": mục trỏ tới sản phẩm, danh mục… Kernel khởi động nó trước, dù khai theo thứ tự nào.
             .optional::<dyn catalog::api::Catalog>()
             .migrations(migration::all)
-            // Tách / gộp khách: menu theo website (nút) của nó, mục theo menu; ảnh ô nổi bật theo liên kết file (`pictures.rs`).
-            // Menu ở nút trên ở lại (`docs/DECISIONS.md`). Module không có job nào.
-            .relocation(Relocation::new().by_org(&["menus_menu"]).follow(
-                "menus_item",
-                "menu_id",
-                "menus_menu",
-            ))
             .records([RecordInfo::of::<entity::Menu>(), RecordInfo::of::<entity::Item>()])
             .tenant_settings(config::tenant_settings())
             .permissions(permissions::all())
@@ -117,9 +110,7 @@ impl Module for MenusModule {
         let attachments = context.require::<dyn autoxide_files::api::Attachments>().ok();
         let pictures = pictures::Pictures::new(attachments);
         for event in pictures::watched_events() {
-            // Cả khi khách chỉ đọc: event bị bỏ qua thì không giao lại.
-            let settle = Subscription::new(event, Arc::new(pictures.clone()));
-            context.subscribe(settle.allowed_while_read_only())?;
+            context.subscribe(Subscription::new(event, Arc::new(pictures.clone())))?;
         }
         let catalog = context.optional::<dyn catalog::api::Catalog>()?;
         let of_catalog = if catalog.is_some() { catalog::api::PUBLIC_PAGE_EVENTS } else { &[] };
@@ -127,8 +118,7 @@ impl Module for MenusModule {
             forget::WATCHED.iter().chain(of_catalog).copied().collect();
         let forget = Arc::new(forget::Forget(service.cache()));
         for event in watched {
-            context
-                .subscribe(Subscription::new(event, forget.clone()).allowed_while_read_only())?;
+            context.subscribe(Subscription::new(event, forget.clone()))?;
         }
         let service = service.with_files(files).with_pictures(pictures).with_catalog(catalog);
         let service = Arc::new(service);

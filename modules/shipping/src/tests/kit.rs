@@ -467,7 +467,7 @@ pub(crate) async fn send_raw(
         let work = async {
             for (tenant, ids) in heard {
                 for id in ids {
-                    let _ = Box::pin(service.work_or_forward(&tenant, id)).await;
+                    let _ = Box::pin(service.work_or_wait(&tenant, id)).await;
                 }
             }
         };
@@ -539,7 +539,6 @@ pub(crate) async fn audit_tenant(app: &TestApp, tenant: &TenantContext) -> usize
                 _ => assert!(order.delivered_at.is_none(), "{place}"),
             }
         }
-        assert_eq!(parcel.booked_in.is_some(), parcel.carrier.is_some(), "{place}");
         if parcel.booking == booking::BOOKED {
             assert!(parcel.tracking_code.is_some() && parcel.kind == kind::CARRIER, "{place}");
         }
@@ -611,7 +610,6 @@ pub(crate) fn blank_parcel() -> Parcel {
         tracking_code: None,
         tracking_key: None,
         booking: booking::NONE.to_owned(),
-        booked_in: None,
         booked_ref: None,
         code_given: false,
         code_lost: false,
@@ -652,8 +650,6 @@ pub(crate) fn blank_parcel() -> Parcel {
         closed_at: None,
         cleaned_at: None,
         label_asked_at: None,
-        code_at: None,
-        code_homes: None,
         created_by: None,
         created_by_kind: "system".to_owned(),
         created_at: at,

@@ -52,14 +52,6 @@ pub(crate) fn busy() -> Error {
     )
 }
 
-/// Vận đơn đặt bằng tài khoản của khách thuê khác (trước khi tách hay gộp).
-pub(crate) fn booked_elsewhere() -> Error {
-    Error::conflict(
-        "shipping.booked_elsewhere",
-        "This parcel was booked with the carrier account the shop had before it was split off or merged. Settle it with the carrier yourself, then record the result here.",
-    )
-}
-
 pub(crate) fn carrier_unknown() -> Error {
     Error::conflict("shipping.carrier_not_available", "This carrier is not available for the shop.")
 }
@@ -80,7 +72,7 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
             | ErrorKind::NotFound
             | ErrorKind::Forbidden
             | ErrorKind::BadRequest
-    ) && !matches!(error.code(), "orders.being_shipped" | "tenant_read_only")
+    ) && error.code() != "orders.being_shipped"
 }
 
 /// Luật cấm nhận tiền mặt cho hàng trong đơn (rượu, bia bán trên mạng); `orders` là bên biết.

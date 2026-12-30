@@ -174,7 +174,7 @@ impl NewsletterService {
     /// chạy cùng lúc chỉ lố chừng đó.
     async fn pace(&self, tenant: &TenantContext) -> Result<Pacing, Error> {
         let now = Timestamp::now();
-        // Đọc lại mỗi lần: mức theo gói dịch vụ và cài đặt của khách, đổi lúc nào cũng được.
+        // Đọc lại mỗi lần: mức của máy chủ và cài đặt của khách, đổi lúc nào cũng được.
         let MailRate { per_minute, per_hour, .. } = self.mailer.rate(tenant).await?;
         let windows = [
             (limit(self.pace.per_minute, per_minute), Duration::from_mins(1)),
@@ -640,7 +640,7 @@ impl MailRecheck for Wanted {
 impl NewsletterService {
     async fn still_wanted(&self, tenant: &TenantContext, id: Uuid) -> Result<bool, Error> {
         let read = tenant.db().read_latest();
-        // Không còn dòng nào: dữ liệu đã xoá, hay đã sang khách khác.
+        // Không còn dòng nào: dữ liệu đã xoá.
         let row = read.find::<Delivery>().filter(Delivery::ID.eq(id)).one().await?;
         let Some(row) = row else { return Ok(false) };
         let campaign = read.find::<Campaign>().filter(Campaign::ID.eq(row.campaign_id));
@@ -688,8 +688,8 @@ where
         .one()
         .await?;
     let Some(subscription) = subscription else { return Ok(Some("unsubscribed")) };
-    // Người này đồng ý qua một mục đích của `privacy`, và chỉ sổ ở đó biết họ đã rút lại chưa. Khách không nối mục đích nào (dữ liệu
-    // vừa sang khách khác, hay bỏ cài đặt) thì không hỏi được: không gửi, tới khi họ xác nhận lại.
+    // Người này đồng ý qua một mục đích của `privacy`, và chỉ sổ ở đó biết họ đã rút lại chưa. Khách không còn nối mục đích nào
+    // thì không hỏi được: không gửi, tới khi họ xác nhận lại.
     if !has_purpose && subscription.notice_version.is_some() {
         return Ok(Some("no_consent"));
     }

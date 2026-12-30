@@ -288,7 +288,7 @@ async fn muc_menu_khong_thay_term_cua_khach_khac() {
     TestDatabase::run(async |test| {
         let app = TestApp::builder(test)
             .tenant("shared")
-            .tenant_dedicated("own")
+            .tenant("own")
             .domain("shared", "shared.example.com")
             .domain("own", "own.example.com")
             .user_in("shared", "token-shared", ADA, &EDITOR)

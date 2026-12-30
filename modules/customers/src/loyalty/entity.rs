@@ -4,16 +4,6 @@ use autoxide_kernel::db::{Record, TenantKey};
 use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
-/// Chương trình của khách thuê: nhiều nhất một dòng. Chỉ để các phiên bản đi theo khi tách, gộp khách thuê.
-#[derive(Record, Clone, Debug, PartialEq, Eq)]
-#[record(table = "customers_loyalty", scope = tenant)]
-pub(crate) struct Program {
-    #[record(primary_key)]
-    pub id: Uuid,
-    pub tenant_id: TenantKey,
-    pub created_at: Timestamp,
-}
-
 /// Quy tắc của chương trình từ ngày `starts_on`. Đã tới ngày thì không sửa, không xoá: điểm đã hứa theo nó.
 #[derive(Record, Clone, Debug, PartialEq, Eq)]
 #[record(table = "customers_loyalty_version", scope = tenant)]
@@ -21,7 +11,6 @@ pub(crate) struct Version {
     #[record(primary_key)]
     pub id: Uuid,
     pub tenant_id: TenantKey,
-    pub program_id: Uuid,
     /// Ngày Việt Nam.
     pub starts_on: Date,
     /// Ngày cuối còn tích điểm; `None`: chưa hẹn ngày hết. Điểm đã có vẫn dùng được sau đó.
@@ -185,8 +174,6 @@ pub(crate) struct PointsOrder {
     pub era: Uuid,
     /// Hồ sơ lúc đặt; hồ sơ gộp vào hồ sơ khác thì không đổi ([`Fact::line`]).
     pub line: Uuid,
-    /// Nút bán của đơn.
-    pub unit_id: Uuid,
     pub currency: String,
     /// [`order_status`].
     pub status: String,

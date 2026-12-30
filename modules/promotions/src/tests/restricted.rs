@@ -1,4 +1,4 @@
-//! Hàng luật cấm khuyến mại do cửa hàng khai: chặn lúc soạn, lúc bật, lúc áp; theo cây tổ chức; qua tách, gộp khách.
+//! Hàng luật cấm khuyến mại do cửa hàng khai: chặn lúc soạn, lúc bật, lúc áp; theo cây tổ chức.
 use autoxide_kernel::access::Principal;
 
 use super::*;
@@ -216,16 +216,13 @@ async fn khai_dong_thoi_khong_mat() {
     .unwrap();
 }
 
-/// Nút gốc khai, tách chi nhánh khi chương trình đang chạy: khách mới vẫn bị chặn. Khách mới khai thêm rồi gộp về: phần tự khai còn, bản chép thì theo nút gốc; và lời khai của chi nhánh đi theo
-/// hàng của nó khi bán ở nút gốc.
+/// Nút gốc khai thì chương trình đang chạy của chi nhánh bị chặn; chi nhánh khai thêm thì cả hai lời khai cùng áp; và lời khai của chi nhánh đi theo hàng của nó khi bán ở nút gốc.
 #[tokio::test]
-async fn loi_khai_qua_tach_va_gop() {
+async fn loi_khai_theo_cay() {
     TestDatabase::run(async |test| {
-        let app = builder(test).tenant("acme").placement("spare").principal_in("acme", "boss", boss());
-        let app = app.publish_users().build().await.unwrap();
+        let app = people(builder(test)).build().await.unwrap();
         app.clock().set(at(OPENING));
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned().plant(&acme).await;
+        let tree = Tree::planned().plant(&app.default_tenant()).await;
         let (top, branch) = (tree.root.as_uuid(), tree.a.as_uuid());
         let service = json!({"kind": "service"});
         let cares = category(&app, "Khám chữa bệnh", None).await;
@@ -236,61 +233,23 @@ async fn loi_khai_qua_tach_va_gop() {
         let of_branch = entry("public_education", "variant", &class);
         restrict(&app, "boss", top, json!([of_top])).await;
         runs_at(&app, branch, json!({})).await;
-        let off = async |who: &str, org: Uuid| {
+        let off = async |org: Uuid| {
             let lines = json!([{"variant_id": clinic, "quantity": 1}, {"variant_id": class, "quantity": 1}]);
             let body = json!({"org_id": org, "lines": lines});
-            minor(&ok(&app, who, "POST", "/promotions/evaluate", Some(body)).await, "discount_minor")
+            minor(&ok(&app, "boss", "POST", "/promotions/evaluate", Some(body)).await, "discount_minor")
         };
-        assert_eq!(off("boss", branch).await, 10_000);
-
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        drain(&app).await;
-        assert_eq!(off("north", branch).await, 10_000);
-        let goods = json!([of_top, of_branch]);
-        let own = json!({"restricted_goods": goods});
-        let seen = ok(&app, "north", "PUT", &uri(branch), Some(own)).await;
+        assert_eq!(off(branch).await, 10_000);
+        let own = json!({"restricted_goods": [of_branch]});
+        let seen = ok(&app, "boss", "PUT", &uri(branch), Some(own)).await;
         assert_eq!(seen["effective"]["restricted_goods"].as_array().unwrap().len(), 2, "{seen}");
-        assert_eq!(off("north", branch).await, 0);
-
-        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
-        drain(&app).await;
-        assert_eq!(off("boss", branch).await, 0);
+        assert_eq!(off(branch).await, 0);
         // Bán ở nút gốc, chương trình của nút gốc: hàng của chi nhánh vẫn mang lời khai của chi nhánh.
         restrict(&app, "boss", top, json!([])).await;
+        assert_eq!(off(branch).await, 10_000);
         runs_at(&app, top, json!({"title": "Toàn hệ thống"})).await;
-        assert_eq!(off("boss", top).await, 0);
-        ok(&app, "boss", "PUT", &uri(branch), Some(json!({"restricted_goods": [of_branch]}))).await;
-        assert_eq!(off("boss", top).await, 10_000);
-    })
-    .await
-    .unwrap();
-}
-
-/// Bản chép xuống khách mới không ở lại khi gộp về: nút gốc rút lời khai thì chi nhánh hết bị chặn.
-#[tokio::test]
-async fn ban_chep_loi_khai_bo_khi_gop_ve() {
-    TestDatabase::run(async |test| {
-        let app =
-            builder(test).tenant("acme").placement("spare").principal_in("acme", "boss", boss());
-        let app = app.publish_users().build().await.unwrap();
-        app.clock().set(at(OPENING));
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned().plant(&acme).await;
-        let (top, branch) = (tree.root.as_uuid(), tree.a.as_uuid());
-        let cares = category(&app, "Khám chữa bệnh", None).await;
-        let said = json!([entry("public_healthcare", "category", &cares)]);
-        restrict(&app, "boss", top, said.clone()).await;
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        drain(&app).await;
-        let seen = ok(&app, "north", "GET", &uri(branch), None).await;
-        assert_eq!(seen["effective"]["restricted_goods"], said);
-        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
-        drain(&app).await;
-        assert_eq!(get(&app, &uri(branch)).await["own"]["restricted_goods"], json!([]));
-        restrict(&app, "boss", top, json!([])).await;
-        assert_eq!(get(&app, &uri(branch)).await["effective"]["restricted_goods"], json!([]));
+        assert_eq!(off(top).await, 10_000);
+        ok(&app, "boss", "PUT", &uri(branch), Some(json!({"restricted_goods": [of_top, of_branch]}))).await;
+        assert_eq!(off(top).await, 0);
     })
     .await
     .unwrap();

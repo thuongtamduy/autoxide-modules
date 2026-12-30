@@ -1,4 +1,4 @@
-//! Chương trình khách hàng thường xuyên, với một `orders` GIẢ ([`FakeOrders`]) để dựng được mọi tình huống: tin tới muộn, tới hai lần, đơn ở khách thuê khác. Đi cùng `orders` thật thì ở
+//! Chương trình khách hàng thường xuyên, với một `orders` GIẢ ([`FakeOrders`]) để dựng được mọi tình huống: tin tới muộn, tới hai lần, không tới. Đi cùng `orders` thật thì ở
 //! `modules/orders/src/tests/points.rs`.
 //!
 //! [`Club::audit`] soát lại từng điểm; gọi nó ở cuối mọi kịch bản.
@@ -7,12 +7,10 @@ mod accounts;
 mod files;
 mod joining;
 mod merging;
-mod moving;
 mod notices;
 mod orders;
 mod papers;
 mod people;
-mod plans;
 mod program;
 mod races;
 mod random;
@@ -70,9 +68,9 @@ impl FakeOrders {
         self.0.lock().unwrap()[&id].1.clone()
     }
 
-    /// Đơn sang khách thuê khác, như khi tách, gộp.
-    pub(super) fn send(&self, id: Uuid, tenant: &TenantContext) {
-        self.0.lock().unwrap().get_mut(&id).unwrap().0 = tenant.id().as_uuid();
+    /// Không trả lời về đơn này nữa.
+    pub(super) fn forgets(&self, id: Uuid) {
+        self.0.lock().unwrap().remove(&id);
     }
 }
 

@@ -325,7 +325,7 @@ impl JobHandler for TransferTeller {
             serde_json::from_value(job.payload.clone()).map_err(Error::internal)?;
         let read = tenant.db().read_latest();
         let find = read.find::<Transfer>().filter(Transfer::ID.eq(id));
-        // Đã giải quyết trong lúc chờ, hay phiếu đã sang khách khác, thì thôi.
+        // Đã giải quyết trong lúc chờ thì thôi.
         let Some(row) = find.filter(Transfer::DISCREPANCY.eq(true)).one().await? else {
             return Ok(());
         };

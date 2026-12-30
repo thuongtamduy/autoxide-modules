@@ -246,7 +246,7 @@ impl OrderService {
         let read = tenant.db().read_latest();
         let number = Some(number.trim().to_uppercase());
         let find = read.find::<Order>().filter(Order::NUMBER.eq(number)).filter(placed());
-        // Hai khách thuê đã gộp có thể có cùng một số đơn: mã nói là đơn nào.
+        // Dữ liệu cũ có thể có hai đơn cùng số (`Order::number_space`): mã nói là đơn nào.
         let rows = find.order_asc(Order::ID).limit(10).all().await?;
         let order = rows.into_iter().find(|order| order.access_hash.as_ref() == Some(&hash));
         let order = order.ok_or_else(order_not_found)?;

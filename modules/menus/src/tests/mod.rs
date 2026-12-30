@@ -167,7 +167,6 @@ mod look;
 mod menus;
 mod org;
 mod public;
-mod relocation;
 mod safety;
 mod terms;
 mod terms_live;

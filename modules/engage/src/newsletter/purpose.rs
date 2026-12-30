@@ -42,13 +42,16 @@ pub(crate) struct Purpose {
     pub notice: CurrentNotice,
 }
 
-/// Thông báo quyền riêng tư người đăng ký đã đọc. Số phiên bản chỉ có nghĩa cùng với mục đích và khách của nó.
+/// Thông báo quyền riêng tư người đăng ký đã đọc. Số phiên bản chỉ có nghĩa cùng với mục đích của nó.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct NoticeRead {
     pub version: i32,
     pub purpose: String,
-    pub tenant_id: Uuid,
 }
+
+/// Giá trị của `notice_version` khi người đó đọc thông báo của một mục đích khách đã bỏ, hay một thông báo không còn tra được. Phiên bản thật bắt đầu từ
+/// 1, nên không bao giờ khớp; dòng vẫn nói là họ đồng ý qua một mục đích (`sending.rs`).
+pub(super) const UNKNOWN_NOTICE: i32 = 0;
 
 /// Rút đồng ý ở sổ chung cho lần từ chối `operation_id`. Chỉ mang ID: hàng đợi job không giữ email.
 #[derive(Debug, Serialize, Deserialize)]
@@ -120,8 +123,7 @@ impl NewsletterService {
                 "is required: show the privacy notice of the lists and send its version",
             )),
         }
-        let tenant_id = tenant.id().as_uuid();
-        Ok(Some(NoticeRead { version: current, purpose: purpose.key, tenant_id }))
+        Ok(Some(NoticeRead { version: current, purpose: purpose.key }))
     }
 
     /// Ghi đồng ý vào sổ chung khi người đăng ký bấm link xác nhận (băm `hash`), TRƯỚC khi đăng ký có hiệu lực: chết giữa chừng thì bấm
@@ -143,12 +145,12 @@ impl NewsletterService {
             return Ok(());
         };
         // Route này chạy cả khi khách chỉ đọc (cùng nhóm với các route từ chối), nhưng đồng ý mới thì không nhận, như `privacy` của core.
-        self.directory.ensure_writable(tenant).await?;
+        self.directory.ensure_writable(tenant)?;
         let (Some(purpose), Some(consents)) = (self.purpose(tenant).await?, &self.consents) else {
             return Ok(());
         };
-        // Đăng ký từ trước khi khách nối (hay đổi) mục đích, hay từ một khách khác, hay thông báo đã đổi trong lúc chờ: người đó chưa đọc bản đang dùng.
-        if !row.read_notice(tenant.id().as_uuid(), &purpose.key, purpose.notice.version) {
+        // Đăng ký từ trước khi khách nối (hay đổi) mục đích, hay thông báo đã đổi trong lúc chờ: người đó chưa đọc bản đang dùng.
+        if !row.read_notice(&purpose.key, purpose.notice.version) {
             return Err(notice_changed());
         }
         let find = read.find::<Subscriber>().filter(Subscriber::ID.eq(row.subscriber_id));
@@ -374,9 +376,7 @@ pub(crate) struct WithdrawConsentJob(Arc<NewsletterService>);
 
 impl WithdrawConsentJob {
     pub(crate) fn registration(service: Arc<NewsletterService>) -> JobRegistration {
-        // Rút đồng ý phải làm được bất cứ lúc nào, kể cả khi gói của khách đang chỉ đọc (Luật 91/2025/QH15 Điều 10).
         JobRegistration::new(WithdrawConsent::KIND, Arc::new(WithdrawConsentJob(service)))
-            .allowed_while_read_only()
     }
 }
 

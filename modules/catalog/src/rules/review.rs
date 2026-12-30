@@ -90,7 +90,7 @@ where
     Ok(found)
 }
 
-/// Danh mục `start` và các danh mục trên nó. Cây đứt (sau khi tách khách) thì dừng ở chỗ đứt.
+/// Danh mục `start` và các danh mục trên nó. Cây đứt thì dừng ở chỗ đứt.
 fn above(known: &HashMap<Uuid, Category>, start: Option<Uuid>) -> HashSet<Uuid> {
     // Quy tắc còn đó mà danh mục đã mất thì vẫn so được với quy tắc khác của đúng danh mục ấy.
     let mut above: HashSet<Uuid> = start.into_iter().collect();

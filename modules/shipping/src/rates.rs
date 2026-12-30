@@ -101,7 +101,7 @@ struct Book {
     tariffs: HashMap<Uuid, Tariff>,
     rates: HashMap<Uuid, Vec<Rate>>,
     areas: HashMap<Uuid, Vec<Area>>,
-    /// Các hãng gói của khách đang có.
+    /// Các hãng server này nối tới.
     carriers: Vec<Arc<dyn Carrier>>,
 }
 
@@ -167,7 +167,7 @@ impl ShippingService {
             here.retain(|area| Some(area.province_code.as_str()) == ask.province_code);
             areas.insert(zone.id, here);
         }
-        let carriers = self.carriers.offered(tenant).await?;
+        let carriers = self.carriers.offered()?.to_vec();
         let book = Book { tariffs, rates, areas, carriers };
         let live = services.iter().any(|service| service.live_fee);
         let from = if live { senders::effective(&read, tenant, ask.org_id).await? } else { None };
@@ -202,7 +202,7 @@ impl ShippingService {
         if service.max_goods_minor.is_some_and(|most| ask.goods_minor > most) {
             return Err(Refusal::TooDear);
         }
-        // Bộ nối của hãng đã gỡ, hay không còn trong gói của khách: phí cố định cũng không bán được, vì không ai chở.
+        // Bộ nối của hãng đã gỡ: phí cố định cũng không bán được, vì không ai chở.
         let carrier = service.carrier.as_deref().map(|name| book.carrier(name));
         if matches!(carrier, Some(None)) {
             return Err(Refusal::CarrierSilent);
@@ -308,8 +308,8 @@ pub(crate) fn chosen(code: Option<&str>) -> Option<Uuid> {
     Uuid::parse_str(code?.strip_prefix(CODE)?).ok()
 }
 
-/// Phần cắm vào `orders`. `Arc` không thành vòng: `orders` chỉ giữ tay cầm yếu (`Later`) tới nó, chủ của nó là sổ module của core. Khách mà gói không có `shipping` thì core không đưa phần này ra, và
-/// đơn mới dùng bảng phí của `orders`.
+/// Phần cắm vào `orders`. `Arc` không thành vòng: `orders` chỉ giữ tay cầm yếu (`Later`) tới nó, chủ của nó là sổ module của core. Server không có `shipping` thì đơn mới dùng bảng phí
+/// của `orders`.
 pub(crate) struct Fees(pub(crate) Arc<ShippingService>);
 
 #[autoxide_kernel::async_trait]

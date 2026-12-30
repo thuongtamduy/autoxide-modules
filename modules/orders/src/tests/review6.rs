@@ -7,8 +7,7 @@ use autoxide_kernel::privacy::Subject;
 use super::plugs::{Fakes, plugged};
 use super::review3::{online, paid_by_gateway, pay, refund_told, row};
 use super::review4::at_once;
-use super::review5_split::{all_holds, moves, shared_goods};
-use super::splitting::{World, boss, entered, stock_in, world};
+use super::world::{World, all_holds, entered, goods_shared, moves, shared_goods, stock_in, world};
 use super::*;
 use crate::api::RefundOutcome;
 
@@ -411,7 +410,7 @@ async fn at_once_in(
     answers
 }
 
-/// Tách khi đơn giữ ở hai kho; ngay sau đó ba người bấm giao cùng lúc với job hỏi lại kho. Rồi gộp về, bấm giữ lại / giao / huỷ cùng lúc với job. Không trừ hai lần, không giữ thừa.
+/// Đơn giữ ở hai kho; giữ lại, giao, huỷ cùng lúc với job hỏi lại kho. Không trừ hai lần, không giữ thừa.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn hai_kho_moi_lenh_cung_luc() {
     TestDatabase::run(async |test| {
@@ -433,31 +432,10 @@ async fn hai_kho_moi_lenh_cung_luc() {
             ok(&world, "boss", "POST", &format!("/orders/{}/confirm", id(&order)), None).await;
             orders.push(order);
         }
-        let north = world.split_tenant("acme", world.tree.a, "acme-a", "spare").await.unwrap();
-        world.users().set("north", boss().in_tenant(north.id()));
-        world.clock().advance(Duration::from_mins(3));
         let jobs = |world: &Arc<World>| {
             let (world, clock) = (world.clone(), world.clock().clone());
             tokio::spawn(async move { clock.run(drain(&world)).await })
         };
-        world.clock().advance(Duration::from_mins(16));
-        let job = jobs(&world);
-        let mut commands = Vec::new();
-        for order in &orders[..4] {
-            for _ in 0..3 {
-                commands.push(("north", format!("/orders/{}/ship", id(order)), json!({})));
-            }
-        }
-        at_once_in(&world, commands).await;
-        job.await.unwrap();
-        for _ in 0..3 {
-            pass(&world, Duration::from_mins(20)).await;
-        }
-        assert_eq!(stock_in(&world, "north", &world.house, &pan).await, (24, 0, 24));
-        for order in &orders {
-            assert_eq!(super::splitting::row(&north, order).await.unwrap().stock, "short");
-        }
-        world.merge_tenant("acme-a", "acme", world.tree.root).await.unwrap();
         world.clock().advance(Duration::from_mins(16));
         let job = jobs(&world);
         let mut commands = Vec::new();
@@ -483,7 +461,7 @@ async fn hai_kho_moi_lenh_cung_luc() {
         }
         let mut wanted = (0, 0);
         for order in &orders {
-            let now = super::splitting::row(&world.acme, order).await.unwrap();
+            let now = super::world::row(&world.acme, order).await.unwrap();
             if now.status == "shipped" {
                 wanted.0 += 5;
             }
@@ -495,42 +473,32 @@ async fn hai_kho_moi_lenh_cung_luc() {
             stock_in(&world, "boss", &world.house, &pan).await,
             stock_in(&world, "boss", &central, &pan).await,
         );
-        assert_eq!(x.0 + y.0, 40 - wanted.0, "hàng trong kho");
+        assert_eq!((x.0 + y.0, x.1 + y.1), (40 - wanted.0, wanted.1), "hàng trong kho, đang giữ");
     })
     .await
     .unwrap();
 }
 
-/// Đơn của tài khoản KHÔNG có email, số điện thoại là của người khác. Sau khi tách, người có số đó hỏi dữ liệu của mình: không được nhận cả đơn, vì không ai được gửi mã.
+/// Đơn của một tài khoản mang số điện thoại của người khác. Người có số đó hỏi dữ liệu của mình thì không được nhận cả đơn; họ xoá dữ liệu "của mình" thì đơn không rời tài khoản của Lan.
 async fn asked_by_phone(email: Option<&str>) {
     TestDatabase::run(async |test| {
         let world = world(test, false).await;
-        let a = world.tree.a.as_uuid();
-        ok(&world, "boss", "PUT", "/kernel/settings/content.sites", Some(json!({"value": json!({"a": {"org_id": a}}).to_string()}))).await;
-        ok(&world, "lan", "POST", "/orders/cart/lines?site=a", Some(json!({"variant_id": world.service, "quantity": 1}))).await;
+        ok(&world, "lan", "POST", "/orders/cart/lines", Some(json!({"variant_id": goods_shared(&world).await, "quantity": 1}))).await;
         let body = json!({"checkout_key": "1", "expected_total_minor": 100_000, "name": "Lan BIMAT", "phone": "0987654321", "email": email, "note": "BIMAT", "payment_method": "cod"});
-        let order = ok(&world, "lan", "POST", "/orders/checkout?site=a", Some(body)).await["order"].clone();
-        let north = world.split_tenant("acme", world.tree.a, "acme-a", "spare").await.unwrap();
-        world.users().set("north", boss().in_tenant(north.id()));
-        world.api::<Unknown>().unwrap().0.lock().unwrap().push((north.id(), Uuid::from_u128(LAN)));
+        let order = ok(&world, "lan", "POST", "/orders/checkout", Some(body)).await["order"].clone();
         drain(&world).await;
-        world.api::<FakeMailer>().unwrap().clear();
         let modules = world.modules();
         let subject = Subject::Phone("+84987654321".into());
-        let before = modules.personal_data().subjects().export(&north, &subject).await.unwrap()["orders"].to_string();
-        ok(&world, "north", "POST", &format!("/orders/{}/confirm", id(&order)), None).await;
+        let shown = async || modules.personal_data().subjects().export(&world.acme, &subject).await.unwrap()["orders"].to_string();
+        let before = shown().await;
+        ok(&world, "boss", "POST", &format!("/orders/{}/confirm", id(&order)), None).await;
         drain(&world).await;
-        let after = modules.personal_data().subjects().export(&north, &subject).await.unwrap()["orders"].to_string();
-        assert!(!before.contains("BIMAT"));
-        // Gộp về: tài khoản lại xem được đơn; người có số kia xoá dữ liệu "của mình" thì đơn không được rời tài khoản của Lan.
-        ok(&world, "north", "POST", &format!("/orders/{}/cancel", id(&order)), Some(json!({"reason": "other"}))).await;
+        let after = shown().await;
+        assert!(!before.contains("BIMAT") && !after.contains("BIMAT"), "người chỉ nêu số điện thoại nhận cả đơn của tài khoản khác");
+        ok(&world, "boss", "POST", &format!("/orders/{}/cancel", id(&order)), Some(json!({"reason": "other"}))).await;
         drain(&world).await;
-        world.merge_tenant("acme-a", "acme", world.tree.root).await.unwrap();
-        world.api::<Unknown>().unwrap().0.lock().unwrap().clear();
         modules.personal_data().subjects().erase(&world.acme, &subject).await.unwrap();
-        let mine = call(&world, "lan", "GET", &format!("/orders/me/{}", id(&order)), None).await.0;
-        assert!(!after.contains("BIMAT"), "người chỉ nêu số điện thoại nhận cả đơn của tài khoản khác");
-        assert!(mine.is_success());
+        ok(&world, "lan", "GET", &format!("/orders/me/{}", id(&order)), None).await;
     })
     .await
     .unwrap();
@@ -544,63 +512,6 @@ async fn nguoi_neu_so_dien_thoai_khong_email() {
 #[tokio::test]
 async fn nguoi_neu_so_dien_thoai_co_email() {
     asked_by_phone(Some("lan@example.com")).await;
-}
-
-/// Gộp về rồi huỷ ngay đơn đang thiếu: lần giữ cũ ở kho tổng có về không.
-#[tokio::test]
-async fn gop_ve_roi_huy_ngay() {
-    TestDatabase::run(async |test| {
-        let world = world(test, false).await;
-        let a = world.tree.a.as_uuid();
-        let (pan, central) = shared_goods(&world, 0, 5).await;
-        let mut orders = Vec::new();
-        for n in 0..3 {
-            let order = ok(
-                &world,
-                "boss",
-                "POST",
-                "/orders",
-                Some(entered(&format!("{n}"), a, &pan, json!({}))),
-            )
-            .await;
-            ok(&world, "boss", "POST", &format!("/orders/{}/confirm", id(&order)), None).await;
-            orders.push(order);
-        }
-        let north = world.split_tenant("acme", world.tree.a, "acme-a", "spare").await.unwrap();
-        world.users().set("north", boss().in_tenant(north.id()));
-        for _ in 0..3 {
-            pass(&world, Duration::from_mins(20)).await;
-        }
-        world.merge_tenant("acme-a", "acme", world.tree.root).await.unwrap();
-        ok(
-            &world,
-            "boss",
-            "POST",
-            &format!("/orders/{}/cancel", id(&orders[0])),
-            Some(json!({"reason": "other"})),
-        )
-        .await;
-        for _ in 0..10 {
-            if world.deliver_events().await.unwrap() == 0 {
-                break;
-            }
-        }
-        ok(
-            &world,
-            "boss",
-            "POST",
-            &format!("/orders/{}/cancel", id(&orders[1])),
-            Some(json!({"reason": "other"})),
-        )
-        .await;
-        for _ in 0..3 {
-            pass(&world, Duration::from_mins(20)).await;
-        }
-        let now = stock_in(&world, "boss", &central, &pan).await;
-        assert_eq!(now, (5, 1, 4));
-    })
-    .await
-    .unwrap();
 }
 
 /// Như `hang_ve_luc_bam_giao_roi_job`, nhưng người bán thấy đơn chưa giao nên huỷ: hàng phải còn đủ trong kho.

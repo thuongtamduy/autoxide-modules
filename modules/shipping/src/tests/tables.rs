@@ -39,10 +39,6 @@ async fn bang_dung_luat() {
         let tenancy =
             autoxide_testkit::schema_tenancy_violations(&snapshot, &app.control_plane_tables());
         assert_eq!(tenancy, Vec::<String>::new());
-        assert_eq!(
-            autoxide_testkit::relocation_violations(&app).await.unwrap(),
-            Vec::<String>::new()
-        );
     })
     .await
     .unwrap();
@@ -59,7 +55,7 @@ async fn lui_ve_trong_roi_nang_lai() {
             autoxide_testkit::schema_snapshot_where(store.database(), own).await.unwrap()
         };
         let full = schema().await;
-        assert!(full.tables.len() >= 12, "{full:?}");
+        assert!(full.tables.len() >= 11, "{full:?}");
         while down(&store).await {}
         assert!(schema().await.tables.is_empty());
         up(&store).await;

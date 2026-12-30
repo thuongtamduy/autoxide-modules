@@ -145,12 +145,9 @@ pub(crate) async fn save(transaction: &TenantTx, after: &Parcel) -> Result<(), E
         .set(Parcel::TRACKING_CODE, after.tracking_code.clone())
         .set(Parcel::TRACKING_KEY, after.tracking_key.clone())
         .set(Parcel::BOOKING, after.booking.clone())
-        .set(Parcel::BOOKED_IN, after.booked_in)
         .set(Parcel::BOOKED_REF, after.booked_ref.clone())
         .set(Parcel::CODE_GIVEN, after.code_given)
         .set(Parcel::CODE_LOST, after.code_lost)
-        .set(Parcel::CODE_AT, after.code_at)
-        .set(Parcel::CODE_HOMES, after.code_homes.clone())
         .set(Parcel::BOOKING_AT, after.booking_at)
         .set(Parcel::STATUS, after.status.clone())
         .set(Parcel::STATUS_AT, after.status_at)
@@ -658,7 +655,7 @@ impl ShippingService {
         if seen.doing.is_some() {
             return self.finish(tenant, id).await;
         }
-        // Lượt đầu ngày không gỡ thay người điều nói về vận đơn ("hãng không có", "đặt bằng tài khoản khác"): đơn theo kịp hay không chẳng liên quan. Người bấm hay bước sau thì hết.
+        // Lượt đầu ngày không gỡ thay người điều nói về vận đơn ("hãng không có"): đơn theo kịp hay không chẳng liên quan. Người bấm hay bước sau thì hết.
         let about_booking = seen.problem.as_deref().is_some_and(problems::is_about_booking);
         let told = matches!(right, Right::System) && about_booking;
         if seen.problem.is_none() || !has_left(status_of(&seen)) || seen.settled || told {

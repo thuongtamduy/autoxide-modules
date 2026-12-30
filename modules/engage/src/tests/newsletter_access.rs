@@ -37,7 +37,7 @@ async fn khach_khac_khong_thay_gi() {
         let (builder, _) = with_mailer(test);
         let app = builder
             .tenant("a")
-            .tenant_dedicated("b")
+            .tenant("b")
             .user_in("a", "admin-a", 1, &ALL)
             .user_in("b", "admin-b", 2, &ALL)
             .build()

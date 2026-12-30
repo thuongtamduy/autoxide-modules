@@ -32,23 +32,20 @@ mod loyal_random;
 mod matching;
 mod minima;
 mod moderation;
+mod module_off;
 mod money;
-mod moves;
+mod moved_units;
 mod notices;
 mod overview;
-mod plan_flips;
-mod plan_lost;
 mod privacy;
 mod programs;
 mod races;
 mod recount;
-mod relocation;
 mod restricted;
 mod rights;
 mod sets;
 mod settling;
 mod shop;
-mod split;
 mod stacks;
 mod stress;
 mod tables;
@@ -156,6 +153,11 @@ fn with_module(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
 
 /// Thứ module cần, dạng giả, và mọi module nó đứng trên.
 fn depended(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
+    depended_but_stock(builder).module(::inventory::module())
+}
+
+/// Như [`depended`], không có kho.
+fn depended_but_stock(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
     let (notifier, mailer) = (Arc::new(FakeNotifier::new()), Arc::new(FakeMailer::new()));
     builder
         .provide::<dyn AdministrativeUnits>(Arc::new(FakeAdministrativeUnits::sample()))
@@ -165,7 +167,6 @@ fn depended(builder: TestAppBuilder<'_>) -> TestAppBuilder<'_> {
         .module(content::module())
         .module(::catalog::module())
         .module(::customers::module())
-        .module(::inventory::module())
         .module(::orders::module())
 }
 
@@ -577,9 +578,8 @@ async fn audit_tenant(tenant: &TenantContext) -> usize {
     for order in read.find::<UsedOrder>().all().await.unwrap() {
         let own: Vec<&Use> = uses.iter().filter(|one| one.order_id == order.id).collect();
         assert!(own.iter().all(|one| one.status == order.status), "{order:#?}\n{own:#?}");
-        // Sau khi tách, một phần lượt của đơn có thể ở khách kia.
         let here = own.iter().map(|one| one.amount_minor).sum::<i64>();
-        assert!(here <= order.discount_minor || order.taken_at.is_none(), "{order:#?}\n{own:#?}");
+        assert!(here == order.discount_minor || order.taken_at.is_none(), "{order:#?}\n{own:#?}");
     }
     uses.iter().filter(live).count()
 }
@@ -643,7 +643,7 @@ impl Tree {
 /// Module vừa chạy lại sau khi lỡ event: đúng loại job mà core xếp lúc đó.
 async fn catch_up(app: &TestApp, tenant: &TenantContext) {
     let service = service(app);
-    crate::jobs::check_all(&service, tenant).await.unwrap();
+    service.check_orders(tenant, true).await.unwrap();
     service.match_buyers(tenant, crate::people::MatchBuyers::default()).await.unwrap();
     drain(app).await;
 }

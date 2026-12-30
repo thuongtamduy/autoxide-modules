@@ -13,9 +13,6 @@ use uuid::Uuid;
 
 use crate::api::GOODS;
 
-/// Mã lỗi của core khi gói của khách không có module giữ loại bản ghi đó.
-const NOT_ENABLED: &str = "module_not_enabled";
-
 pub(crate) struct Registry {
     contents: Contents,
 }
@@ -29,11 +26,6 @@ pub(crate) struct Known<'a> {
 
 fn scanned(kind: &ContentKind) -> bool {
     !kind.is_owned() && kind.read_personal().is_none()
-}
-
-/// Gói của khách tạm không có module của loại bản ghi đó: không phải lỗi, chỉ là lúc này không đọc được.
-pub(crate) fn is_not_enabled(error: &Error) -> bool {
-    error.code() == NOT_ENABLED
 }
 
 impl Known<'_> {
@@ -83,15 +75,9 @@ impl Registry {
         Known { contents: &self.contents, kind }
     }
 
-    /// Mọi loại được quét của mọi module.
+    /// Mọi loại được quét của mọi module máy chủ đang chạy.
     pub(crate) fn kinds(&self) -> impl Iterator<Item = Known<'_>> {
         self.contents.kinds().filter(scanned).map(|kind| self.known(kind))
-    }
-
-    /// Như [`kinds`](Self::kinds), chỉ của những module mà khách này đang có.
-    pub(crate) async fn kinds_for(&self, tenant: &TenantContext) -> Result<Vec<Known<'_>>, Error> {
-        let kinds = self.contents.kinds_for(tenant).await?;
-        Ok(kinds.into_iter().filter(scanned).map(|kind| self.known(kind)).collect())
     }
 
     pub(crate) fn kind(&self, key: &str) -> Option<Known<'_>> {

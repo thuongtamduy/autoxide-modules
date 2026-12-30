@@ -105,6 +105,36 @@ async fn tu_choi_tat_ca_o_mot_nhanh_co_hieu_luc_moi_nhanh() {
     .unwrap();
 }
 
+/// Lời từ chối mọi bản tin là với cả khách: người quản trị một nhánh gỡ dòng ở nhánh mình thì vẫn không nhập lại người đó được. Dòng ở gốc họ không gỡ được,
+/// và không giữ email.
+#[tokio::test]
+async fn go_dong_o_nhanh_khong_go_loi_tu_choi() {
+    TestDatabase::run(async |test| {
+        let units = Units::new(test).await;
+        let site = &units.site;
+        site.join(ADA, &["bac"]).await;
+        let refusal = json!({"email": ADA, "channel": "phone"});
+        site.done_by("north", &format!("{API}/refusals"), refusal).await;
+        let all: Vec<Blocked> = rows(&site.app).await;
+        let root = site.tenant().id().as_uuid();
+        let (top, own): (Vec<_>, Vec<_>) = all.iter().partition(|row| row.org_id == root);
+        assert_eq!((top.len(), own.len()), (1, 1), "{all:?}");
+        assert!(top[0].email.is_none() && top[0].note.is_none(), "{top:?}");
+        let gone = (StatusCode::NOT_FOUND, "engage.newsletter_blocked_not_found");
+        let uri = |row: &Blocked| format!("/engage/newsletter/blocked/{}", row.id);
+        refused(&site.app, "DELETE", &uri(top[0]), "north", None, gone).await;
+        let (status, _) = call(&site.app, "DELETE", &uri(own[0]), "north", None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let import = json!({"consent_source": "Phiếu", "consent_text": "Đồng ý.",
+            "consented_at": "2026-12-01T00:00:00Z", "subscribers": [{"email": ADA}]});
+        let uri = format!("{API}/lists/{}/import", units.bac);
+        assert_eq!(site.done_by("north", &uri, import).await["refused"], 1);
+        assert_eq!(units.status().await[0].as_deref(), Some("unsubscribed"));
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn xuat_va_xoa_chi_cham_nhanh_cua_minh_va_khong_noi_sai() {
     TestDatabase::run(async |test| {

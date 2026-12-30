@@ -250,7 +250,7 @@ pub(crate) struct TransferSnapshot {
     pub org_id: Uuid,
     pub from_warehouse_id: Uuid,
     pub to_warehouse_id: Uuid,
-    /// `in_transit`, `received`, `cancelled` or `handed_over` (they stay in a warehouse of another tenant).
+    /// `in_transit`, `received` or `cancelled`.
     pub status: String,
     /// It was received with less or more than was sent, and nobody said yet where the difference is.
     pub discrepancy: bool,

@@ -34,7 +34,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-# `unstable` (chỉ test): kho file trong bộ nhớ, tách / gộp khách, xuất và xoá dữ liệu của một người (`docs/DECISIONS.md`).
+# `unstable` (chỉ test): kho file trong bộ nhớ, xuất và xoá dữ liệu của một người (`docs/DECISIONS.md`).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true
 

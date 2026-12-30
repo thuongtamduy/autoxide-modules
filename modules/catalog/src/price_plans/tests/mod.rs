@@ -6,7 +6,6 @@ mod access;
 mod boundaries;
 mod changes;
 mod concurrency;
-mod relocation;
 mod sources;
 
 use autoxide_kernel::access::Scope;

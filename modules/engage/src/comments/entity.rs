@@ -67,8 +67,8 @@ pub(crate) struct Comment {
     pub reply_to_id: Option<Uuid>,
     pub author_id: Option<Uuid>,
     pub author_name: String,
-    /// Tài khoản của người viết đã bị xoá: tên và chữ này không bao giờ hiện lại. Ghi ở đây chứ không suy từ [`Account`]: sổ đó ở lại khách cũ
-    /// khi tách, và dấu ở đó chỉ giữ 30 ngày.
+    /// Tài khoản của người viết đã bị xoá: tên và chữ này không bao giờ hiện lại. Ghi ở đây chứ không suy từ [`Account`]: dấu ở
+    /// sổ đó chỉ giữ 30 ngày.
     pub author_forgotten_at: Option<Timestamp>,
     /// Chính người viết đã xoá. Còn nguyên khi người duyệt gỡ vì vi phạm sau đó, nên khôi phục là trở về "đã xoá".
     pub withdrawn_at: Option<Timestamp>,

@@ -27,7 +27,6 @@ use crate::bundles::BundleItem;
 use crate::entity::{Product, Variant};
 use crate::permissions::CATALOG_READ;
 use crate::products::Kind;
-use crate::twin_id;
 
 const NO_OWNER: Option<Col<Stock, Uuid>> = None;
 
@@ -41,7 +40,6 @@ const OUT: &str = "out_of_stock";
 #[derive(Record, Clone, Debug, PartialEq, Eq)]
 #[record(table = "catalog_stock", scope = tenant)]
 pub(crate) struct Stock {
-    /// Suy ra được từ kho và biến thể (`twin_id.rs`).
     #[record(primary_key)]
     pub id: Uuid,
     pub tenant_id: TenantKey,
@@ -296,24 +294,26 @@ async fn keep_stocks(
     event: &Delivered,
     told: Vec<(Told, bool)>,
 ) -> Result<(), Error> {
-    let rows = told.into_iter().map(|(told, in_stock)| Stock {
-        id: twin_id::of("catalog_stock", told.warehouse_id, &told.variant_id.to_string()),
-        tenant_id: TenantKey::new(event.tenant.id()),
-        org_id: told.org_id,
-        warehouse_id: told.warehouse_id,
-        variant_id: told.variant_id,
-        in_stock,
-        sequence: told.sequence,
-        told_at: event.occurred_at,
-    });
-    // Theo ID, và khoá cũng theo ID: hai event cùng lúc không chờ nhau vòng tròn.
-    let rows: BTreeMap<Uuid, Stock> = rows.map(|row| (row.id, row)).collect();
-    let seen = transaction.find::<Stock>().filter(Stock::ID.is_in(rows.keys().copied()));
-    let seen: BTreeSet<Uuid> =
-        seen.select((Stock::ID,)).all().await?.into_iter().map(|(id,)| id).collect();
+    // Mỗi (biến thể, kho) một dòng, sắp và khoá cùng một thứ tự: hai event cùng lúc không chờ nhau vòng tròn.
+    let told: BTreeMap<(Uuid, Uuid), (Told, bool)> = told
+        .into_iter()
+        .map(|(told, in_stock)| ((told.variant_id, told.warehouse_id), (told, in_stock)))
+        .collect();
+    let variants: BTreeSet<Uuid> = told.keys().map(|(variant, _)| *variant).collect();
+    let warehouses: BTreeSet<Uuid> = told.keys().map(|(_, warehouse)| *warehouse).collect();
+    let near = Cond::all()
+        .with(Stock::VARIANT_ID.is_in(variants))
+        .with(Stock::WAREHOUSE_ID.is_in(warehouses));
+    let slots = (Stock::ID, Stock::VARIANT_ID, Stock::WAREHOUSE_ID);
+    let seen = transaction.find::<Stock>().filter(near).select(slots).all().await?;
+    let seen: BTreeMap<(Uuid, Uuid), Uuid> = seen
+        .into_iter()
+        .map(|(id, variant, warehouse)| ((variant, warehouse), id))
+        .filter(|(slot, _)| told.contains_key(slot))
+        .collect();
     // Dòng chưa có: event có thể tới sau khi biến thể đã bị xoá hẳn, ghi thì không còn gì xoá nó. Khoá biến thể TRƯỚC dòng tồn, cùng thứ tự với
     // lệnh xoá; hàng trong thùng rác vẫn còn biến thể.
-    let new = rows.values().filter(|row| !seen.contains(&row.id)).map(|row| row.variant_id);
+    let new = told.keys().filter(|slot| !seen.contains_key(slot)).map(|(variant, _)| *variant);
     let new: BTreeSet<Uuid> = new.collect();
     let mut alive = BTreeSet::new();
     if !new.is_empty() {
@@ -321,28 +321,42 @@ async fn keep_stocks(
         let found = find.order_asc(Variant::ID).for_share().all().await?;
         alive.extend(found.into_iter().map(|variant| variant.id));
     }
-    let known = Stock::ID.is_in(rows.keys().copied());
+    let known = Stock::ID.is_in(seen.values().copied());
     let known = transaction.find::<Stock>().filter(known).order_asc(Stock::ID).for_update();
-    let known: HashMap<Uuid, Stock> =
-        known.all().await?.into_iter().map(|row| (row.id, row)).collect();
+    let known: HashMap<(Uuid, Uuid), Stock> = known
+        .all()
+        .await?
+        .into_iter()
+        .map(|row| ((row.variant_id, row.warehouse_id), row))
+        .collect();
     let mut fresh = Vec::new();
-    for (id, row) in rows {
-        let Some(old) = known.get(&id) else {
-            if alive.contains(&row.variant_id) {
-                fresh.push(row);
+    for (slot, (told, in_stock)) in told {
+        let Some(old) = known.get(&slot) else {
+            // Event khác vừa thêm đúng dòng này thì index duy nhất từ chối, và `Listener` làm lại từ đầu.
+            if alive.contains(&told.variant_id) {
+                fresh.push(Stock {
+                    id: Uuid::now_v7(),
+                    tenant_id: TenantKey::new(event.tenant.id()),
+                    org_id: told.org_id,
+                    warehouse_id: told.warehouse_id,
+                    variant_id: told.variant_id,
+                    in_stock,
+                    sequence: told.sequence,
+                    told_at: event.occurred_at,
+                });
             }
             continue;
         };
-        if (old.sequence, old.told_at) > (row.sequence, row.told_at) {
+        if (old.sequence, old.told_at) > (told.sequence, event.occurred_at) {
             continue;
         }
         let update = transaction
             .update::<Stock>()
-            .set(Stock::ORG_ID, row.org_id)
-            .set(Stock::IN_STOCK, row.in_stock)
-            .set(Stock::SEQUENCE, row.sequence)
-            .set(Stock::TOLD_AT, row.told_at);
-        update.filter(Stock::ID.eq(id)).exec().await?;
+            .set(Stock::ORG_ID, told.org_id)
+            .set(Stock::IN_STOCK, in_stock)
+            .set(Stock::SEQUENCE, told.sequence)
+            .set(Stock::TOLD_AT, event.occurred_at);
+        update.filter(Stock::ID.eq(old.id)).exec().await?;
     }
     transaction.insert_many(fresh).exec().await.map(drop)
 }
@@ -394,9 +408,8 @@ pub(crate) fn declare(manifest: Manifest) -> Manifest {
 pub(crate) fn start(context: &mut StartContext<'_>) -> Result<(), Error> {
     let listener = Arc::new(Listener);
     for event in [STOCK_OUT, STOCK_BACK, PLACE_CHANGED, RESTATED] {
-        // Module kho có thể không có trong chương trình. Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại.
-        let heard = Subscription::optional(event, listener.clone()).allowed_while_read_only();
-        context.subscribe(heard)?;
+        // Module kho có thể không có trong chương trình.
+        context.subscribe(Subscription::optional(event, listener.clone()))?;
     }
     Ok(())
 }

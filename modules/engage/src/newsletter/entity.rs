@@ -73,8 +73,6 @@ pub(crate) struct Subscription {
     pub consent_version: Option<i32>,
     /// Phiên bản thông báo quyền riêng tư (module `privacy`) người đó đã đọc, khi khách nối bản tin với một mục đích.
     pub notice_version: Option<i32>,
-    /// Khách có thông báo đó. Đăng ký đi sang khách khác (tách, gộp) thì "phiên bản 1" ở đấy là một thông báo khác.
-    pub notice_tenant_id: Option<Uuid>,
     /// Mục đích của thông báo đó: mỗi mục đích đánh số phiên bản riêng.
     pub notice_purpose: Option<String>,
     pub source: Option<String>,
@@ -86,11 +84,9 @@ pub(crate) struct Subscription {
 }
 
 impl Subscription {
-    /// Người đó đã đọc đúng bản `version` của thông báo cho mục đích `purpose` ở khách `tenant`.
-    pub(crate) fn read_notice(&self, tenant: Uuid, purpose: &str, version: i32) -> bool {
-        self.notice_version == Some(version)
-            && self.notice_purpose.as_deref() == Some(purpose)
-            && self.notice_tenant_id == Some(tenant)
+    /// Người đó đã đọc đúng bản `version` của thông báo cho mục đích `purpose`.
+    pub(crate) fn read_notice(&self, purpose: &str, version: i32) -> bool {
+        self.notice_version == Some(version) && self.notice_purpose.as_deref() == Some(purpose)
     }
 
     /// Đang chờ người đó bấm link của lần hỏi gần nhất. Người ĐANG nhận cũng có thể được hỏi lại (đồng ý trong sổ chung của `privacy`
@@ -149,26 +145,12 @@ pub(crate) struct Blocked {
     pub id: Uuid,
     pub tenant_id: TenantKey,
     pub org_id: Uuid,
-    /// Nút lúc ghi dòng; chỉ đổi khi dòng chép quay về lúc gộp khách (`homes.rs`). Khác `org_id` chỉ khi dòng được chép từ nút trên của một nhánh đã tách; là phần của khoá
-    /// duy nhất, để dòng chép không trùng dòng của chính nhánh.
-    pub set_at_org_id: Uuid,
     pub email: Option<String>,
     pub email_hash: String,
     pub reason: String,
     pub note: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_at: Timestamp,
-}
-
-impl Blocked {
-    /// Dòng như người của khách đang giữ nó được thấy: bản chép từ khách cũ mà email, ghi chú chưa kịp bỏ (`homes.rs`) thì không nêu. Mọi đường trả dòng
-    /// này ra ngoài đều qua đây.
-    pub(crate) fn shown(self) -> Blocked {
-        if self.org_id == self.set_at_org_id {
-            return self;
-        }
-        Blocked { email: None, note: None, created_by: None, ..self }
-    }
 }
 
 /// Thư của một đợt gửi tới một người. Bảng giữ token của link huỷ và lựa chọn (chỉ băm).
@@ -235,8 +217,6 @@ pub(crate) struct Campaign {
     pub scheduled_at: Option<Timestamp>,
     /// Tăng mỗi lần gửi, hẹn, tiếp tục, bỏ hẹn: job của lượt cũ thấy khác số thì dừng.
     pub run: i32,
-    /// Khách đã xếp lượt này. Lượt gửi không theo đợt sang khách khác (`relocation.rs`): khác khách đang giữ đợt thì không có job nào chạy nó.
-    pub run_tenant_id: Option<Uuid>,
     /// Ảnh chụp quyền của người hẹn (JSON của `PrincipalSnapshot`), chỉ khi `scheduled`.
     pub requested_by: Option<String>,
     pub error_code: Option<String>,

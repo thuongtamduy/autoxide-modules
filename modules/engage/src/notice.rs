@@ -112,7 +112,7 @@ impl Queue {
     }
 
     /// Báo cáo bình luận có hạn xử lý 48 giờ (`comments/law.rs`) nên gộp theo giờ, không theo ngày. Đợt gửi dừng giữa chừng thì người ta đang chờ thư:
-    /// gộp ngắn, chỉ để một lượt tách khách dừng nhiều đợt không thành nhiều tin.
+    /// gộp ngắn, chỉ để một lý do dừng nhiều đợt cùng lúc không thành nhiều tin.
     fn window(self) -> Duration {
         match self {
             Queue::Submissions | Queue::Comments => Duration::from_hours(1),
@@ -189,7 +189,7 @@ impl EventHandler for Listener {
     }
 }
 
-/// Khai các loại thông báo, nghe event, đăng ký job. Chạy cả khi khách chỉ đọc: hạn xử lý báo cáo không dừng theo gói dịch vụ.
+/// Khai các loại thông báo, nghe event, đăng ký job.
 pub(crate) fn start(context: &mut StartContext<'_>) -> Result<(), Error> {
     let notifier = context.optional::<dyn Notifier>()?;
     if let Some(notifier) = &notifier {
@@ -199,13 +199,11 @@ pub(crate) fn start(context: &mut StartContext<'_>) -> Result<(), Error> {
         // Không có ai gửi thì không xếp job: hàng đợi của khách không có gì thừa.
         let listener = Arc::new(Listener { jobs: context.kernel()? });
         for event in WATCHED {
-            let watched = Subscription::new(event, listener.clone());
-            context.subscribe(watched.allowed_while_read_only())?;
+            context.subscribe(Subscription::new(event, listener.clone()))?;
         }
     }
     // Đăng ký cả khi không có `notifications`: job xếp từ trước khi nó bị gỡ phải có chỗ chạy.
-    let teller = JobRegistration::new(KIND, Arc::new(Teller { notifier }));
-    context.job(teller.allowed_while_read_only())
+    context.job(JobRegistration::new(KIND, Arc::new(Teller { notifier })))
 }
 
 struct Teller {

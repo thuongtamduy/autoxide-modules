@@ -153,7 +153,7 @@ async fn khach_thue_nay_khong_cham_duoc_don_cua_khach_thue_kia() {
         let app = builder(test)
             .tenant("a")
             .tenant("c")
-            .tenant_dedicated("b")
+            .tenant("b")
             .user_in("a", "admin-a", 1, &all)
             .user_in("b", "admin-b", 1, &all)
             .user_in("c", "admin-c", 1, &all)

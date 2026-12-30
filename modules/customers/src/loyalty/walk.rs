@@ -1,4 +1,4 @@
-//! Đi lại nhiều đơn để khớp sổ điểm với `orders`: khi tin về đơn có thể đã thất lạc, hay đơn và khách vừa về cùng một khách thuê.
+//! Đi lại nhiều đơn để khớp sổ điểm với `orders`: khi tin về đơn có thể đã thất lạc, hay một trong hai module vừa chạy lại sau khi bị tắt.
 //!
 //! Mỗi job chỉ đi một chặng ([`RUN`]) rồi xếp job cho chặng sau, kèm chỗ đã tới: cửa hàng có một triệu đơn cũng đi hết, máy chủ dừng giữa chừng thì làm tiếp từ chặng đó chứ không từ đầu.
 
@@ -8,7 +8,7 @@ use std::time::{Duration as StdDuration, Instant};
 use autoxide_kernel::db::{Cond, Queries as _};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::job::{EnqueueOptions, Job};
-use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
+use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration, Timestamp};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -33,7 +33,7 @@ const RUN: StdDuration = StdDuration::from_secs(60);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Walk {
-    /// Mọi đơn có khách mà `orders` biết, kể cả đơn chưa có trong sổ: sau khi gộp khách thuê, hay khi một trong hai module vừa chạy lại. Rồi tới [`Walk::Booked`].
+    /// Mọi đơn có khách mà `orders` biết, kể cả đơn chưa có trong sổ: khi một trong hai module vừa chạy lại. Rồi tới [`Walk::Booked`].
     #[default]
     Everything,
     /// Mọi đơn trong sổ: `orders` có thể không còn ghi đơn là của ai (dữ liệu người mua đã xoá theo yêu cầu).
@@ -173,11 +173,7 @@ impl CustomerService {
             if found.contains(&row.id) {
                 continue;
             }
-            // Nút bán không còn ở khách thuê này: lần đặt đã đi theo nó lúc tách, và có thể đã thành ở đó. Giữ điểm lại.
-            let unit = OrgId::from_uuid(row.unit_id);
-            if OrgTree::contains(&read, tenant.id(), unit).await? {
-                later(self.drop_purchase(tenant, row.id).await, row.id);
-            }
+            later(self.drop_purchase(tenant, row.id).await, row.id);
         }
         Ok(ids.last().copied())
     }

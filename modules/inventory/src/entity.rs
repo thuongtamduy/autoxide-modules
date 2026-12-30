@@ -239,11 +239,9 @@ pub(crate) struct Reservation {
     pub space: Uuid,
     /// `hold_status`, tóm tắt của các dòng để lọc và tìm lần quá hạn; đúng hay sai do các DÒNG nói (`standing.rs`).
     pub status: String,
-    /// Tổng số đã giữ lúc lập, mọi dòng cộng lại. Các dòng ở đây cộng lại ít hơn: phần kia nằm ở khách khác (nhánh đã tách ra).
-    pub quantity: i64,
     /// Thứ đã xin giữ, JSON đã sắp: gọi lại cùng khoá mà khác thứ này là lỗi.
     pub asked: String,
-    /// `None`: giữ tới khi nhả. Như `status`: tóm tắt của các dòng.
+    /// `None`: giữ tới khi nhả.
     pub expires_at: Option<Timestamp>,
     pub created_by: Option<Uuid>,
     pub created_by_kind: String,
@@ -271,8 +269,6 @@ pub(crate) struct ReservationLine {
     pub sequence: i64,
     /// `hold_status` của riêng phần này. Đổi cùng transaction với số giữ của lô, nên tổng các dòng `held` của một lô luôn bằng `Lot::reserved`.
     pub status: String,
-    /// Hạn giữ của phần này; chỉ có nghĩa khi còn giữ.
-    pub expires_at: Option<Timestamp>,
     /// Giá vốn của phần đã đi mà CHƯA hoàn lại (`worth.rs`): hoàn hàng thì giá vốn về cùng nó.
     pub costed: i64,
     pub cost_minor: i64,
@@ -283,9 +279,7 @@ pub(crate) mod transfer_status {
     pub(crate) const IN_TRANSIT: &str = "in_transit";
     pub(crate) const RECEIVED: &str = "received";
     pub(crate) const CANCELLED: &str = "cancelled";
-    /// Kho đến đã sang khách khác, và người của kho đi xác nhận hàng đi luôn.
-    pub(crate) const HANDED_OVER: &str = "handed_over";
-    pub(crate) const ALL: [&str; 4] = [IN_TRANSIT, RECEIVED, CANCELLED, HANDED_OVER];
+    pub(crate) const ALL: [&str; 3] = [IN_TRANSIT, RECEIVED, CANCELLED];
 }
 
 /// Một phiếu chuyển kho; đang đi đường thì hàng nằm ở phiếu, không ở kho nào.
@@ -418,7 +412,7 @@ pub(crate) struct Supplier {
     pub tenant_id: TenantKey,
     /// Nút dùng nó: kho của nút này và các nút dưới mua được.
     pub org_id: Uuid,
-    /// Mã ngắn, viết hoa. Duy nhất trong khách lúc lập (khoá trong code, không chỉ mục: hai khách gộp lại có thể trùng, và không được vì thế mà chặn gộp).
+    /// Mã ngắn, viết hoa. Duy nhất trong khách lúc lập (khoá trong code, `suppliers::code_is_free`; database cũ có thể đã có mã trùng nên không có chỉ mục duy nhất).
     pub code: String,
     pub name: String,
     pub tax_code: Option<String>,
@@ -501,7 +495,7 @@ pub(crate) mod serial_state {
     pub(crate) const ALL: [&str; 5] = [IN_STOCK, IN_TRANSIT, SOLD, MOVED, GONE];
 }
 
-/// Một chiếc có số sê-ri, nhìn từ MỘT kho: đi qua hai kho thì có hai dòng. Nhờ vậy số trùng ở hai khách không chặn lượt gộp.
+/// Một chiếc có số sê-ri, nhìn từ MỘT kho: đi qua hai kho thì có hai dòng.
 #[derive(Record, Clone, Debug, PartialEq, Eq)]
 #[record(table = "inventory_serial", scope = tenant)]
 pub(crate) struct Serial {

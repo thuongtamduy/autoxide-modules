@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use autoxide_kernel::db::{Cond, Queries as _};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Change, Delivered, EventHandler};
+use autoxide_kernel::event::Change;
 use autoxide_kernel::job::{Job, JobContext, JobHandler, Schedule};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -203,7 +203,7 @@ impl ShippingService {
             let Some(last) = rows.last() else { return Ok(()) };
             after = last.id;
             for row in rows {
-                later(self.work_or_forward(tenant, row.id).await, row.id);
+                later(self.work_or_wait(tenant, row.id).await, row.id);
             }
         }
     }
@@ -343,19 +343,9 @@ impl JobHandler for Reconcile {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         let done = self.0.reconcile(tenant).await;
-        // Không làm trong `reconcile`: việc sau tách / gộp cũng gọi nó lúc khách còn chỉ đọc, khi đó tin báo không tới ai mà vẫn bị đánh dấu là đã báo.
+        // Việc trên hỏng thì vẫn báo: tin chờ người xem không liên quan.
         self.0.tell_undecided(tenant).await?;
         done
-    }
-}
-
-/// Khách vừa nhận dữ liệu của khách khác (tách, gộp): job chờ không sang cùng, và event của đơn có thể đã bị lỡ.
-#[autoxide_kernel::async_trait]
-impl EventHandler for Reconcile {
-    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        crate::webhooks::raise_accounts(&event.tenant).await?;
-        self.0.reconcile(&event.tenant).await?;
-        self.0.compare_all(&event.tenant, false).await
     }
 }
 
@@ -379,7 +369,7 @@ impl JobHandler for Follow {
         let work = serde_json::from_value(job.payload.clone());
         let FollowUpdates { ids } = work.map_err(Error::internal)?;
         for id in ids {
-            later(self.0.work_or_forward(tenant, id).await, id);
+            later(self.0.work_or_wait(tenant, id).await, id);
         }
         Ok(())
     }
@@ -393,7 +383,6 @@ impl JobHandler for StartDay {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         self.0.compare_all(tenant, true).await?;
         self.0.tell_late(tenant).await?;
-        crate::webhooks::raise_accounts(tenant).await?;
         self.0.tell_unpacked(tenant).await?;
         crate::people::forget_due(tenant).await
     }

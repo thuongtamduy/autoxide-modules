@@ -14,12 +14,11 @@ mod ai_scan;
 mod ai_settings;
 mod flow;
 mod keywords;
-mod moves;
 mod notices;
-mod plans;
 mod rescans;
 mod rules;
 mod units;
+mod unread_kinds;
 
 use std::sync::Arc;
 
@@ -201,8 +200,6 @@ mod kit {
     #[derive(Default)]
     pub(crate) struct Shelf {
         goods: Mutex<Goods>,
-        /// Hàng đang trên đường sang khách có slug này; tới nơi khi khách đó được hỏi lần đầu.
-        arriving: Mutex<Vec<(String, ContentRecord)>>,
         /// Số lần còn báo lỗi khi nạp.
         failures: AtomicUsize,
         /// Chạy một lần ngay SAU lần nạp tới: giả một người sửa hàng trong lúc đang quét.
@@ -250,29 +247,6 @@ mod kit {
             self.goods().remove(&(tenant.id().as_uuid(), id));
         }
 
-        /// Gọi TRƯỚC khi tách / gộp: `moved` rời khách `from`, `copied` ở lại và có thêm một bản, cả hai sang khách slug `to`. Lượt tách / gộp của
-        /// testkit chạy luôn job quét lại bên trong, nên hàng phải có sẵn ở khách nhận lúc đó, như dòng của module thật đi cùng một lượt chép.
-        pub(crate) fn send(&self, from: &TenantContext, to: &str, moved: &[Uuid], copied: &[Uuid]) {
-            let from = from.id().as_uuid();
-            let mut goods = self.goods();
-            let moved = moved.iter().filter_map(|id| goods.remove(&(from, *id)));
-            let mut leaving: Vec<ContentRecord> = moved.collect();
-            leaving.extend(copied.iter().filter_map(|id| goods.get(&(from, *id)).cloned()));
-            let mut arriving = self.arriving.lock().unwrap();
-            arriving.extend(leaving.into_iter().map(|record| (to.to_owned(), record)));
-        }
-
-        /// Hàng của khách `tenant`, sau khi nhận những thứ vừa sang; chúng nằm ở nút gốc của khách đó.
-        fn goods_of(&self, tenant: &TenantContext) -> MutexGuard<'_, Goods> {
-            let mut goods = self.goods();
-            let mut arriving = self.arriving.lock().unwrap();
-            for (_, mut record) in arriving.extract_if(.., |(to, _)| to == tenant.slug()) {
-                record.org_id = autoxide_kernel::tenancy::root_of(tenant.id()).as_uuid();
-                goods.insert((tenant.id().as_uuid(), record.id), record);
-            }
-            goods
-        }
-
         pub(crate) fn fail(&self, times: usize) {
             self.failures.store(times, Ordering::SeqCst);
         }
@@ -303,7 +277,7 @@ mod kit {
                 return Err(Error::internal("the shop is closed"));
             }
             let found: Vec<ContentRecord> = {
-                let goods = self.0.goods_of(tenant);
+                let goods = self.0.goods();
                 let tenant = tenant.id().as_uuid();
                 ids.iter().filter_map(|id| goods.get(&(tenant, *id)).cloned()).collect()
             };
@@ -321,7 +295,7 @@ mod kit {
             after: Uuid,
             limit: u64,
         ) -> Result<Vec<Uuid>, Error> {
-            let goods = self.0.goods_of(tenant);
+            let goods = self.0.goods();
             let tenant = tenant.id().as_uuid();
             let ids = goods.keys().filter(|(of, id)| *of == tenant && *id > after);
             Ok(ids.map(|(_, id)| *id).take(usize::try_from(limit).unwrap()).collect())
@@ -426,6 +400,25 @@ mod kit {
         let migrator = Migrator::new(vec![ModuleMigrations::new("moderation", all)]).unwrap();
         while !migrator.down(app.database(), "moderation", 1).await.unwrap().is_empty() {}
         migrator.up(app.database()).await.unwrap();
+    }
+
+    /// Lùi tới trước m0003, đọc (bản ghi, nút) của các dòng AI như bản trước thấy, rồi nâng lại.
+    pub(crate) async fn before_m0003(app: &TestApp) -> Vec<(Uuid, Uuid)> {
+        use autoxide_kernel::unstable::db::SqlQueries as _;
+        let all = crate::migration::all();
+        let migrator = Migrator::new(vec![ModuleMigrations::new("moderation", all)]).unwrap();
+        loop {
+            let undone = migrator.down(app.database(), "moderation", 1).await.unwrap();
+            assert!(!undone.is_empty());
+            if undone.iter().any(|step| step.name.contains("m0003")) {
+                break;
+            }
+        }
+        let every = autoxide_testkit::all_tenants(app.database());
+        let rows = every.read_latest();
+        let rows = rows.sql("SELECT record_id, org_id FROM moderation_ai_check").all().await;
+        migrator.up(app.database()).await.unwrap();
+        rows.unwrap()
     }
 
     /// Mọi ô của mọi bảng trong database của khách mặc định, thành chữ: để kiểm một thứ KHÔNG nằm ở đâu cả.

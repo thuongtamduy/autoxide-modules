@@ -86,7 +86,7 @@ pub(crate) fn intend(order: &mut Order, what: &str) {
     order.stock_at = next_version(order.stock_at);
 }
 
-/// Nhả hàng khi đơn đóng. Cả đơn đang thiếu: lần giữ cũ của nó có thể còn sống ở kho vừa gộp về.
+/// Nhả hàng khi đơn đóng. Cả đơn đang thiếu: lần giữ cũ của nó có thể còn sống, vì lệnh nhả từng hỏng.
 fn release(order: &mut Order) {
     if order.stock != stock::NONE {
         intend(order, stock::TO_RELEASE);

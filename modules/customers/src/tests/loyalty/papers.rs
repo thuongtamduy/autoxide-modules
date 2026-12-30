@@ -3,7 +3,7 @@
 use autoxide_kernel::privacy::Subject;
 use autoxide_kernel::secret::{SecretKey, is_sealed};
 
-use super::moving::world;
+use super::merging::merge;
 use super::*;
 
 const NUMBER: &str = "001090000123";
@@ -82,20 +82,17 @@ async fn so_giay_to_ma_hoa() {
     .unwrap();
 }
 
-/// Bản mã hoá buộc vào ID khách và khách thuê: gộp hồ sơ, tách rồi gộp khách thuê thì vẫn mở được. Module tắt vẫn xuất được.
+/// Bản mã hoá buộc vào ID khách và khách thuê: gộp hồ sơ thì mã hoá lại và vẫn mở được. Module tắt vẫn xuất được.
 #[tokio::test]
-async fn so_giay_to_qua_gop_va_tach() {
+async fn so_giay_to_qua_gop_ho_so() {
     TestDatabase::run(async |test| {
-        let mut world = world(test).await;
-        let place = json!({"name": "Ada", "org_id": world.north.as_uuid()});
-        let mut merged = Vec::new();
+        let club = &club(test).await;
         // Đích chưa tham gia; đích tham gia mà chưa có số; đích đã có số của mình.
         for (joined, own, expected) in
             [(false, None, NUMBER), (true, None, NUMBER), (true, Some("B1234567"), "B1234567")]
         {
-            let club = &world.club;
-            let source = world.member_at("Ada", world.north).await;
-            let target = uuid(&customer(club, "boss", place.clone()).await);
+            let source = club.member("Ada").await;
+            let target = uuid(&customer(club, "boss", json!({"name": "Ada"})).await);
             if joined {
                 let number = json!({"identity_number": own.unwrap_or("C0000000")});
                 ok(club, "POST", &format!("/{target}/membership"), "boss", says(number)).await;
@@ -107,23 +104,10 @@ async fn so_giay_to_qua_gop_va_tach() {
                     write.commit().await.unwrap();
                 }
             }
-            let body = json!({"source_id": source, "source_version": "*"});
-            let merge = club.post(&format!("{API}/{target}/merge")).token("boss");
-            let sent = merge.header("if-match", "*").json(body).send().await.unwrap();
-            assert!(sent.status_code().is_success(), "{}", sent.text());
+            merge(club, target, source).await;
             assert_eq!(exported(club, target).await, expected, "{joined} {own:?}");
             let end = &expected[expected.len() - 4..];
             assert_eq!(club.seen(target).await["identity_number_end"], end);
-            merged.push((target, expected));
-        }
-        world.split().await;
-        for (target, expected) in &merged {
-            assert_eq!(exported(&world.club, *target).await, *expected);
-        }
-        world.merge_back(&[]).await;
-        let club = &world.club;
-        for (target, expected) in merged {
-            assert_eq!(exported(club, target).await, expected);
             // Module tắt: phần ngủ chỉ có khoá của kernel.
             let secrets = club.api::<SecretKey>();
             let whole = crate::loyalty::people::whole(&club.here, target, true, secrets.as_deref());

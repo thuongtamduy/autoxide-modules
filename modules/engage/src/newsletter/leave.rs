@@ -48,8 +48,6 @@ pub(crate) struct Refusal {
     pub received_at: Timestamp,
     /// Tên người gửi in trong thư báo (hỏi trước transaction: cài đặt đọc bằng kết nối khác).
     pub sender: String,
-    /// Lời từ chối trả lời một lá thư do CHÍNH khách này gửi, dù người đó không còn đăng ký nào ở đây (nhánh có họ đã tách đi).
-    pub answers_our_mail: bool,
 }
 
 impl Refusal {
@@ -65,7 +63,6 @@ impl Refusal {
             actor_id: None,
             received_at: Timestamp::now(),
             sender: sender.to_owned(),
-            answers_our_mail: false,
         }
     }
 
@@ -112,14 +109,14 @@ pub(crate) struct RefusalOutcome {
 
 impl NewsletterService {
     /// Huỷ một chạm bằng token của thư; đã huỷ rồi thì cũng là xong. `request`: khách của request, nếu có — hộp thư gọi tới địa chỉ chung
-    /// không nói là khách nào, token nói. Token không tìm ra gì thì lỗi, như nhau cho token sai, của khách lạ, hay của khách đang bảo trì:
+    /// không nói là khách nào, token nói. Token không tìm ra gì thì lỗi, như nhau cho token sai, của khách không có, hay của khách đang bị ngừng:
     /// trả "xong" thì hộp thư không gọi lại và lời từ chối mất mà không ai biết (NĐ 91/2020/NĐ-CP Điều 13 khoản 4).
     pub(crate) async fn unsubscribe_by_link(
         &self,
         request: Option<&TenantContext>,
         token: &str,
     ) -> Result<(), Error> {
-        let (tenant, raw) = self.open_link(request, token).await?.ok_or_else(link_invalid)?;
+        let (tenant, raw) = self.open_link(request, token).await?;
         let tenant = &tenant;
         let delivery = self.delivery_of(tenant, raw).await?.ok_or_else(link_invalid)?;
         let Some(subscriber_id) = delivery.subscriber_id else { return Ok(()) };
@@ -219,17 +216,10 @@ impl NewsletterService {
                 log.push(operation.about_every_list(tenant, org, email, &refusal.hashes.current));
             }
         }
-        // Từ chối là với cả khách: thêm một dòng ở nút gốc, để khi nhánh có người này tách thành khách riêng thì khách còn lại vẫn nhớ.
-        // Chỉ HMAC: người ở nhánh xoá dữ liệu của địa chỉ này không với tới dòng ở gốc, nên nó không được giữ email.
+        // Từ chối là với cả khách: thêm một dòng ở nút gốc, để người quản trị một nút gỡ dòng ở nút mình thì lời từ chối vẫn còn. Chỉ HMAC: người ở nút đó
+        // xoá dữ liệu của địa chỉ này không với tới dòng ở gốc, nên nó không được giữ email.
         let root = root_of(tenant.id()).as_uuid();
-        let at_root = self.block_as(transaction, tenant, root, REFUSED_ALL, refusal, false).await?;
-        if at_root && refusal.answers_our_mail && people.is_empty() {
-            // Không còn đăng ký nào của họ ở đây, mà lời từ chối vẫn là với người gửi lá thư, và sổ đồng ý của `privacy` còn ở lại. Bằng chứng, thư báo và
-            // lần rút đồng ý như mọi lời từ chối khác; job rút cần email trong nhật ký. Khách khác chỉ được báo để thôi gửi thì không: họ chưa từng có email này.
-            let operation = refusal.operation(Timestamp::now());
-            let email = Some(refusal.email.as_str());
-            log.push(operation.about_every_list(tenant, root, email, &refusal.hashes.current));
-        }
+        self.block_as(transaction, tenant, root, REFUSED_ALL, refusal, false).await?;
         let added = !log.is_empty();
         append(transaction, log).await?;
         if added || total > 0 {
@@ -319,7 +309,6 @@ impl NewsletterService {
             id: Uuid::now_v7(),
             tenant_id: TenantKey::new(tenant.id()),
             org_id: org,
-            set_at_org_id: org,
             email: named.then(|| by.email.clone()),
             email_hash: by.hashes.current.clone(),
             reason: reason.to_owned(),
@@ -333,7 +322,7 @@ impl NewsletterService {
             .insert(row)
             .on_conflict_do_nothing([
                 Blocked::TENANT_ID.key(),
-                Blocked::SET_AT_ORG_ID.key(),
+                Blocked::ORG_ID.key(),
                 Blocked::EMAIL_HASH.key(),
                 Blocked::REASON.key(),
             ])
@@ -508,7 +497,6 @@ impl NewsletterService {
             actor_id: Some(principal.user_id()),
             received_at,
             sender: self.sender_or_site(tenant).await?,
-            answers_our_mail: false,
         };
         let (refusal, lists, org) = (&refusal, input.list_ids.as_slice(), input.org_id);
         tenant

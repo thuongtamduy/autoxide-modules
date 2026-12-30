@@ -142,3 +142,57 @@ async fn phan_da_het_han_di_theo() {
     .await
     .unwrap();
 }
+
+/// Gộp dây chuyền khi đơn đang đi dở: Ada vào Bob (đã rời), Bob vào Cy. Đơn cũ của Ada hoàn tất, huỷ, rồi trả hàng thì vẫn về đúng người còn lại.
+#[tokio::test]
+async fn gop_day_chuyen() {
+    TestDatabase::run(async |test| {
+        let club = club(test).await;
+        let (ada, bob) = (club.member("Ada").await, club.member("Bob").await);
+        let cy = club.member("Cy").await;
+        club.gives(ada, 300).await;
+        club.gives(bob, 30).await;
+        let done = club.places(ada, &[goods(1_000_000)], 100).await.unwrap();
+        let gone = club.places(ada, &[goods(1_000_000)], 100).await.unwrap();
+        for id in [done, gone] {
+            club.told(id).await;
+        }
+        // Bob rời trước khi nhận hồ sơ của Ada: 30 điểm mất.
+        let uri = format!("/{bob}/membership");
+        assert_eq!(call(&club, "DELETE", &uri, "boss", None).await.0.as_u16(), 204);
+        merge(&club, bob, ada).await;
+        merge(&club, cy, bob).await;
+        assert_eq!(club.points(cy).await, 100);
+        club.completes(done).await;
+        club.cancels(gone).await;
+        club.audit().await;
+        assert_eq!(club.points(cy).await, 100 + 100 + 99);
+        club.returns(done, 0).await;
+        club.audit().await;
+        assert_eq!(club.points(cy).await, 300);
+    })
+    .await
+    .unwrap();
+}
+
+/// Quy tắc mới đổi giá trị một điểm: hai hồ sơ có điểm của hai thời gộp lại thì mỗi điểm giữ giá trị của nó, dùng được cùng lúc.
+#[tokio::test]
+async fn diem_khac_gia_tri() {
+    TestDatabase::run(async |test| {
+        let club = club(test).await;
+        let ada = club.member("Ada").await;
+        club.gives(ada, 10).await;
+        let next = json!({"starts_on": "2026-09-01", "point_value_minor": 1_000});
+        ok(&club, "POST", "/loyalty/versions", "boss", Some(rules(next))).await;
+        club.morning_of("2026-09-01").await;
+        let bob = club.member("Bob").await;
+        club.gives(bob, 100).await;
+        merge(&club, ada, bob).await;
+        assert_eq!(club.seen(ada).await["worth_minor"], 101_000);
+        let offer = club.price(ada, 110, &[goods(1_000_000)], false).await.unwrap().unwrap();
+        assert_eq!((offer.used, offer.used_minor), (110, 101_000));
+        club.audit().await;
+    })
+    .await
+    .unwrap();
+}

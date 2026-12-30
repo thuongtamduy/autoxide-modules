@@ -497,56 +497,25 @@ async fn chi_bao_tien_kien_da_ve() {
     .unwrap();
 }
 
-/// Mất câu trả lời đặt, hàng đi rồi về và đơn đã đóng, hãng vẫn im; tách khách: kiện đã đóng ở khách mới có vướng mãi không.
+/// Mất câu trả lời đặt, hàng đi rồi về và đơn đã đóng, hãng im rồi trở lại: kiện đã đóng không vướng mãi.
 #[tokio::test]
-async fn kien_dong_vuong_sau_tach() {
-    use autoxide_kernel::access::Principal;
+async fn kien_dong_khong_vuong_mai() {
     TestDatabase::run(async |test| {
-        let boss = || Principal::new(Uuid::from_u128(BOSS), everything().into_iter().map(str::to_owned));
-        let app = builder(test).tenant("acme").placement("spare").principal_in("acme", "boss", boss()).publish_users().build().await.unwrap();
-        app.clock().set(at("2026-12-20T03:00:00Z"));
-        born_earlier(&app).await;
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::plant(&acme).await;
-        let a = tree.a.as_uuid();
-        let house = json!({"code": "A", "name": "Kho A", "org_id": a});
-        let house = id(&ok(&app, "boss", "POST", "/inventory/warehouses", Some(house)).await);
-        let pan = goods_at(&app, "CHAO", 100_000, Some(500), Some(a)).await;
-        receive(&app, &house, &pan, 50).await;
-        let sender = json!({"sender": {"name": "Kho A", "phone": "0900000001", "province_code": "01", "commune_code": "00004", "line": "1"}});
-        ok(&app, "boss", "PUT", &format!("/shipping/senders/{a}"), Some(sender)).await;
-        let fake = id(&ok(&app, "boss", "POST", "/shipping/services", Some(service_body(a, "Qua hãng", "carrier"))).await);
-        ok(&app, "boss", "POST", &format!("/shipping/services/{fake}/tariffs"), Some(flat(25_000))).await;
-        let carrier = app.api::<FakeCarrier>().unwrap();
-        carrier.set(Mood::LostAnswer);
-        let mut parcels = Vec::new();
-        for _ in 0..2 {
-            let order = order_at(&app, "boss", &Uuid::now_v7().to_string(), a, &fake, &[(&pan, 1)]).await;
-            let body = json!({"order_id": order["id"]});
-            parcels.push(ok(&app, "boss", "POST", "/shipping/parcels", Some(body)).await);
-        }
-        carrier.set(Mood::Down);
-        app.clock().advance(Duration::from_mins(1));
-        let say = |parcel: &Value| format!("/shipping/parcels/{}/status", id(parcel));
-        for parcel in &parcels {
-            ok(&app, "boss", "POST", &say(parcel), Some(json!({"status": "picked_up"}))).await;
-        }
-        ok(&app, "boss", "POST", &say(&parcels[0]), Some(json!({"status": "returned", "restock": true}))).await;
-        drain(&app).await;
-        let north = app.split_tenant("acme", tree.a, "north", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        carrier.set(Mood::Kind);
-        pass(&app, Duration::from_mins(20)).await;
-        let see = async |parcel: &Value| ok(&app, "north", "GET", &format!("/shipping/parcels/{}", id(parcel)), None).await;
-        let going = see(&parcels[1]).await;
+        let (store, script) = scripted(test).await;
+        let pan = store.goods("CHAO", 100_000, 9).await;
+        script.inner.set(Mood::LostAnswer);
+        let (_, parcel) = store.packed(&store.fake, &pan).await;
+        script.inner.set(Mood::Down);
+        store.app.clock().advance(Duration::from_mins(1));
+        store.say(&parcel, json!({"status": "picked_up"})).await;
+        store.say(&parcel, json!({"status": "returned", "restock": true})).await;
+        drain(&store).await;
+        script.inner.set(Mood::Kind);
         for _ in 0..3 {
-            pass(&app, Duration::from_days(1)).await;
+            pass(&store, Duration::from_days(1)).await;
         }
-        let uri = format!("/shipping/parcels/{}", id(&parcels[0]));
-        let close = call(&app, "north", "POST", &format!("{uri}/close"), Some(json!({"note": "xong"}))).await;
-        call(&app, "north", "POST", &format!("{uri}/retry"), None).await;
-        let (closed, later) = (see(&parcels[0]).await, see(&parcels[1]).await);
-        assert_eq!(closed["problem"], Value::Null, "settled {} booking {}; close {} {}; kiện đang đi: {} → {}", closed["settled"], closed["booking"], close.0, close.1["code"], going["problem"], later["problem"]);
+        let closed = store.seen(&parcel).await;
+        assert_eq!(closed["problem"], Value::Null, "{closed}");
     })
     .await
     .unwrap();

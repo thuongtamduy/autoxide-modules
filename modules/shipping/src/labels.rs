@@ -4,7 +4,7 @@
 //!   người có quyền `files.manage` thấy nó; mỗi lần đọc qua đây vẫn vào nhật ký đọc dữ liệu cá nhân.
 //! - Nhãn chỉ đúng với vận đơn, địa chỉ và số tiền thu hộ lúc in: tên file mang cả ba, nên nhân viên báo hãng đã có địa chỉ hay số tiền mới thì bản cũ không được đưa ra nữa.
 //! - Chỉ giữ, và chỉ đưa bản giữ, khi hàng CHƯA đi và đơn khớp với điều hãng cầm ([`steady`]). Đang lệch thì nhãn nói gì không biết được; hàng đi rồi thì người mua có thể đã đòi xoá dữ liệu.
-//! - `files` tắt, không có trong gói, hết chỗ, không nhận loại file đó, hay chưa quét xong virus: vẫn đưa nhãn của hãng như thường, chỉ là không giữ được.
+//! - `files` tắt, hết chỗ, không nhận loại file đó, hay chưa quét xong virus: vẫn đưa nhãn của hãng như thường, chỉ là không giữ được.
 
 use autoxide_files::api::{Attachments, FileInfo, NewFile, RecordFiles, RecordKey, Which};
 use autoxide_kernel::access::Principal;
@@ -180,7 +180,7 @@ impl ShippingService {
         tenant: &TenantContext,
         parcel: &Parcel,
     ) -> Result<CarrierLabel, Error> {
-        let carrier = self.carrier_of(tenant, parcel)?;
+        let carrier = self.carrier_of(parcel)?;
         let asked = micros(Timestamp::now());
         let label = match within(carrier.label(tenant, reference(parcel))).await {
             // Hãng nói không: bản giữ của lần trước cũng không còn dùng được. Hãng im thì chưa biết gì mới.

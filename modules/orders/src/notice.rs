@@ -127,16 +127,6 @@ const MAIL_PLACED_KEY: MailTemplate = MailTemplate::new(
     "We received your order {number}",
     "Hello,\n\nWe received your order {number}. This is not yet an acceptance: we write to you when the shop accepts it.\n\nTo see the order on the website, enter its number and this key:\n{key}\n\nKeep this mail for yourself: whoever has it can see and cancel the order.\n",
 );
-const MAIL_MOVED: MailTemplate = MailTemplate::new(
-    "orders.mail.order_moved",
-    "How to open your order {number}",
-    "Hello,\n\nThe shop that has your order {number} is now separate from the one where you have your account, so your account no longer shows it.\n\nSee the order, cancel it or ask for a return here:\n{link}\n\nKeep this mail for yourself: whoever has it can see and cancel the order.\n",
-);
-const MAIL_MOVED_KEY: MailTemplate = MailTemplate::new(
-    "orders.mail.order_moved_key",
-    "How to open your order {number}",
-    "Hello,\n\nThe shop that has your order {number} is now separate from the one where you have your account, so your account no longer shows it.\n\nTo see the order on the website, enter its number and this key:\n{key}\n\nKeep this mail for yourself: whoever has it can see and cancel the order.\n",
-);
 const MAIL_CONFIRMED: MailTemplate = MailTemplate::new(
     "orders.mail.order_confirmed",
     "Order {number} is accepted",
@@ -183,7 +173,7 @@ const STEPS: [(&str, NotificationKind, MailTemplate); 5] = [
     ("orders.order_delivered", DELIVERED, MAIL_DELIVERED),
     ("orders.order_cancelled", CANCELLED, MAIL_CANCELLED),
 ];
-/// Mã lỗi của `notifications` khi khách này không có tài khoản đó.
+/// Mã lỗi của `notifications` khi không có tài khoản đó.
 pub(crate) const NOBODY: &str = "notifications.recipient_unknown";
 const SHORT_EVENT: &str = "orders.stock_short";
 const RETURN_EVENT: &str = "orders.return_changed";
@@ -347,10 +337,7 @@ impl Teller {
             if !told.as_ref().is_err_and(|error| error.code() == NOBODY) {
                 return settled(told, kind);
             }
-            // Đơn đã sang khách này mà tài khoản thì không: từ nay mở bằng số và mã, như đơn của khách vãng lai.
-            let order = &self.service.open_by_secret(tenant, order, user).await?;
-            self.write_to_buyer(tenant, order, MAIL_MOVED, &order.id.to_string()).await?;
-            return self.write_to_buyer(tenant, order, mail, key).await;
+            // Tài khoản vừa bị xoá mà đơn còn đang làm: chỉ còn đường liên hệ trên đơn.
         }
         self.write_to_buyer(tenant, order, mail, key).await
     }
@@ -367,12 +354,11 @@ impl Teller {
         let language = order.locale.as_deref().and_then(Language::from_tag);
         let language = language.unwrap_or(Language::Vi);
         let (mut template, mut link, mut secret) = (mail, String::new(), String::new());
-        let by_key = [(MAIL_PLACED, MAIL_PLACED_KEY), (MAIL_MOVED, MAIL_MOVED_KEY)];
-        if let Some((_, with_key)) = by_key.into_iter().find(|(linked, _)| *linked == mail) {
+        if mail == MAIL_PLACED {
             let Some(raw) = self.service.secret_of(tenant, order).await? else { return Ok(()) };
             match self.links.link(tenant, &GUEST_LINK, None).await? {
                 Some(page) => link = page.replace(NUMBER, &number).replace(KEY, &raw),
-                None => (template, secret) = (with_key, raw),
+                None => (template, secret) = (MAIL_PLACED_KEY, raw),
             }
         }
         let params = [("number", number.as_str()), ("link", &link), ("key", &secret)];

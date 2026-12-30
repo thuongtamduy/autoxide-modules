@@ -46,9 +46,8 @@ pub(crate) struct ServiceInput {
 
 impl ShippingService {
     /// `kept`: hãng cách giao đang có; giữ nguyên được cả khi bộ nối của nó đã gỡ, để còn sửa và tắt được.
-    async fn check_service(
+    fn check_service(
         &self,
-        tenant: &TenantContext,
         input: ServiceInput,
         kept: Option<&str>,
     ) -> Result<ServiceInput, Error> {
@@ -66,7 +65,7 @@ impl ShippingService {
         let known = match carrier {
             None => false,
             Some(name) if Some(name) == kept => true,
-            Some(name) => self.carriers.offered_one(tenant, name).await?.is_some(),
+            Some(name) => self.carriers.get(name).is_some(),
         };
         if by_carrier && !known {
             problems.push(FieldError::new(
@@ -140,7 +139,7 @@ impl ShippingService {
         org: Option<Uuid>,
         input: ServiceInput,
     ) -> Result<Service, Error> {
-        let input = self.check_service(tenant, input, None).await?;
+        let input = self.check_service(input, None)?;
         let org = self.unit_for(tenant, principal, org).await?;
         let now = Timestamp::now();
         let row = &Service {
@@ -210,7 +209,7 @@ impl ShippingService {
         let read = tenant.db().read_latest();
         let seen = read.find::<Service>().filter(Service::ID.eq(id)).one().await?;
         let kept = seen.and_then(|service| service.carrier);
-        let input = &self.check_service(tenant, input, kept.as_deref()).await?;
+        let input = &self.check_service(input, kept.as_deref())?;
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_service(&transaction, principal, id, expected).await?;

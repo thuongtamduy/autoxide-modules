@@ -436,8 +436,7 @@ async fn delete_customer(
 /// Detach the account from a customer.
 ///
 /// For a person with two records that each have an account: detach the one they no longer use, then merge the records; points, tier,
-/// orders and addresses all move. It happens when the account stayed with another tenant after a split, when the person made a new
-/// account, and before two tenants that both know one account are merged. Requires `customers.accounts.detach` covering the customer.
+/// orders and addresses all move. It happens when the person made a new account. Requires `customers.accounts.detach` covering the customer.
 /// The record stays as it is, but the owner of the account no longer sees it or its points, and starts a new, empty one when they save
 /// their profile: make sure who it is first. An AI agent's call waits for a person's approval (202).
 #[endpoint(

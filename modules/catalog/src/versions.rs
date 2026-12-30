@@ -20,7 +20,6 @@ pub(crate) mod snapshot;
 mod tests;
 mod tools;
 
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use autoxide_kernel::db::{Queries as _, RecordInfo, TenantKey, TenantTx};
@@ -33,12 +32,10 @@ use autoxide_kernel::time::{Duration, Timestamp};
 use uuid::Uuid;
 
 use crate::Core;
-use crate::categories::{self, CategoryFull};
+use crate::categories::CategoryFull;
 use crate::config::Shop;
-use crate::entity::Category;
 use crate::options::to_json;
 use crate::products::ProductFull;
-use crate::relocation;
 use crate::restrictions::entity::TargetKind;
 use crate::search::refresh::UNIT_MOVED;
 use entity::{DocumentHolder, Version, VersionLine};
@@ -65,11 +62,8 @@ pub(crate) fn start(context: &mut StartContext<'_>, core: &Core) -> Result<(), E
         .job(autoxide_kernel::job::JobRegistration::new(clean::CLEAN, Arc::new(clean::Clean)))?;
     let keeper = Arc::new(job::Keeper { shops: core.shops.clone() });
     context.job(job::registration(keeper))?;
-    // Khách nhận dữ liệu lúc tách / gộp, và nút dời chỗ: quy tắc, thương hiệu, thuộc tính một sản phẩm thấy đều theo cây tổ chức.
-    let moved = Subscription::new(relocation::FINISHED, Arc::new(job::Moved));
-    context.subscribe(moved.allowed_while_read_only())?;
-    let moved = Subscription::optional(UNIT_MOVED, Arc::new(job::Moved));
-    context.subscribe(moved.allowed_while_read_only())?;
+    // Nút dời chỗ: quy tắc, thương hiệu, thuộc tính một sản phẩm thấy đều theo cây tổ chức.
+    context.subscribe(Subscription::optional(UNIT_MOVED, Arc::new(job::Moved)))?;
     let service =
         Arc::new(read::VersionService { shops: core.shops.clone(), outbox: context.kernel()? });
     context.tools(tools::all(&service))?;
@@ -128,52 +122,6 @@ async fn end(transaction: &TenantTx, id: Uuid, at: Timestamp) -> Result<(), Erro
     Ok(())
 }
 
-/// Sau khi gộp khách: danh mục dùng chung nay chỉ còn bản của khách nhận, nên bản đang công khai của bên vừa gộp (mang nút khác nút của danh mục)
-/// thôi công khai từ lúc này. Gọi lại không đổi gì.
-pub(crate) async fn end_merged(transaction: &TenantTx) -> Result<(), Error> {
-    let find = transaction.find::<Version>().filter(Version::SHOWN_TO.is_null());
-    let find = find.filter(Version::TARGET_KIND.eq(TargetKind::Category.as_str().to_owned()));
-    let columns = (Version::ID, Version::ORG_ID, Version::TARGET_ID, Version::SHOWN_FROM);
-    let rows: Vec<(Uuid, Uuid, Uuid, Timestamp)> = find.select(columns).all().await?;
-    let homes = transaction.find::<Category>().select((Category::ID, Category::ORG_ID));
-    let homes: HashMap<Uuid, Uuid> = homes.all().await?.into_iter().collect();
-    for (id, org, target, from) in rows {
-        if homes.get(&target).is_some_and(|home| *home != org) {
-            end(transaction, id, Timestamp::now().max(from + Duration::from_micros(1))).await?;
-        }
-    }
-    Ok(())
-}
-
-/// Sau khi tách khách: danh mục được CHÉP sang thì bản đã đăng của nó ở lại khách cũ, mà website mới đang hiện nó. Ghi bản đầu cho nó, không thì tra
-/// "lúc đó website hiện gì" không ra gì cho tới lần sửa đầu. Gọi lại không đổi gì.
-pub(crate) async fn keep_arrived(tenant: &TenantContext) -> Result<(), Error> {
-    let read = tenant.db().read_latest();
-    let find = read.find::<Version>().filter(Version::SHOWN_TO.is_null());
-    let find = find.filter(Version::TARGET_KIND.eq(TargetKind::Category.as_str().to_owned()));
-    let known = find.select((Version::TARGET_ID, Version::ORG_ID)).all().await?;
-    let known: HashSet<(Uuid, Uuid)> = known.into_iter().collect();
-    let find = read.find::<Category>().filter(Category::VISIBLE.eq(true));
-    let rows = find.order_asc(Category::ID).select((Category::ID, Category::ORG_ID));
-    for (id, org) in rows.all().await?.into_iter().filter(|row| !known.contains(row)) {
-        tracing::debug!(category_id = %id, org_id = %org, "first published version after a split");
-        tenant.db().write_with_retry(|| keep_first(tenant, id)).await?;
-    }
-    Ok(())
-}
-
-/// Ghi bản đầu của danh mục `id`. Khoá dòng rồi mới đọc: người quản trị có thể đang sửa nó, và lệnh sửa cũng ghi một bản.
-async fn keep_first(tenant: &TenantContext, id: Uuid) -> Result<(), Error> {
-    let transaction = tenant.db().begin_write().await?;
-    let find = transaction.find::<Category>().filter(Category::ID.eq(id)).for_update();
-    let row = find.one().await?.filter(|row| row.visible);
-    let Some(row) = row else { return transaction.rollback().await };
-    if current(&transaction, id, row.org_id).await?.is_none() {
-        keep_one(&transaction, tenant, &categories::load(&transaction, id).await?).await?;
-    }
-    transaction.commit().await
-}
-
 /// Sản phẩm `after` vừa được ghi thay `before` (`None`: không có trạng thái trước để so). Chưa từng mở bán thì chưa ai thấy gì.
 pub(crate) async fn keep_product(
     transaction: &TenantTx,
@@ -213,7 +161,7 @@ pub(crate) async fn keep_category(
     let Some(after) = after else {
         let mut known = known;
         if let Some(before) = before.filter(|one| known.is_none() && one.category.visible) {
-            // Chưa bản nào (danh mục chép sang lúc tách khách, chưa sửa lần nào) mà bị xoá: thứ người mua đã thấy vẫn phải còn.
+            // Chưa bản nào (danh mục hiện từ trước khi có bảng này, chưa sửa lần nào) mà bị xoá: thứ người mua đã thấy vẫn phải còn.
             keep_one(transaction, tenant, before).await?;
             known = current(transaction, id, row.org_id).await?;
         }

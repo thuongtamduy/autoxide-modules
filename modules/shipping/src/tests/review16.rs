@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 
 use autoxide_kernel::access::Principal;
-use autoxide_testkit::FakePlans;
 
 use super::carrier::FakeCarrier;
 use super::*;
@@ -174,52 +173,6 @@ async fn audit_chat_qua_voi_kien_da_huy() {
         store.say(&two, json!({"status": "delivered"})).await;
         assert_eq!(store.order_seen(&order).await["status"], "delivered");
         audit(&store).await;
-    })
-    .await
-    .unwrap();
-}
-
-/// Gói mất `shipping`: cửa hàng không mở được trang nào của module (403) để tắt cách giao hay sửa phí, mà đơn mới vẫn tính phí theo nó; bảng phí đơn giản của `orders` (còn sửa được) thì không
-/// dùng tới.
-#[tokio::test]
-async fn goi_khong_co_shipping() {
-    TestDatabase::run(async |test| {
-        let plans = FakePlans::default();
-        let app = builder(test)
-            .module(promotions::module())
-            .tenant("acme")
-            .user_in("acme", "boss", BOSS, &rights())
-            .plans(&plans)
-            .build()
-            .await
-            .unwrap();
-        app.clock().set(at("2026-12-20T03:00:00Z"));
-        let acme = app.tenant("acme").await.unwrap();
-        let org = root_of(acme.id()).as_uuid();
-        let house = json!({"code": "A", "name": "Kho A", "org_id": org});
-        let house = id(&ok(&app, "boss", "POST", "/inventory/warehouses", Some(house)).await);
-        let pan = goods_at(&app, "CHAO", 100_000, Some(500), Some(org)).await;
-        receive(&app, &house, &pan, 50).await;
-        let body = service_body(org, "Tự giao", "own");
-        let own = id(&ok(&app, "boss", "POST", "/shipping/services", Some(body)).await);
-        ok(&app, "boss", "POST", &format!("/shipping/services/{own}/tariffs"), Some(flat(25_000))).await;
-        let simple = json!({"org_id": org, "method": {"name": "Giao thường", "fee_minor": 12_000}});
-        let (status, simple) = call(&app, "boss", "POST", "/orders/shipping-methods", Some(simple)).await;
-        assert!(status.is_success(), "{simple}");
-        let others = ["content", "catalog", "customers", "inventory", "orders", "promotions"];
-        plans.set_modules(acme.id(), &others);
-        let (status, answer) = call(&app, "boss", "GET", "/shipping/services", None).await;
-        assert_eq!((status.as_u16(), &answer["code"]), (403, &json!("module_not_enabled")));
-        let body = json!({"key": "k", "org_id": org, "name": "Ada Example", "phone": "0912345678", "lines": [{"variant_id": pan, "quantity": 1}],
-            "address": {"province_code": "01", "commune_code": "00004", "line": "1"}, "shipping_method": chosen(&own), "payment_method": "cod"});
-        let (status, answer) = call(&app, "boss", "POST", "/orders", Some(body)).await;
-        assert!(!status.is_success(), "đơn mới vẫn dùng cách giao không ai tắt được: {answer}");
-        // Bảng phí của `orders`, thứ họ còn sửa được, dùng lại.
-        let body = json!({"key": "k2", "org_id": org, "name": "Ada Example", "phone": "0912345678", "lines": [{"variant_id": pan, "quantity": 1}],
-            "address": {"province_code": "01", "commune_code": "00004", "line": "1"}, "shipping_method": simple["data"]["id"], "payment_method": "cod"});
-        let made = ok(&app, "boss", "POST", "/orders", Some(body)).await;
-        let seen = ok(&app, "boss", "GET", &format!("/orders/{}", id(&made)), None).await;
-        assert_eq!(minor(&seen["amounts"], "total_minor"), 112_000);
     })
     .await
     .unwrap();
@@ -477,7 +430,6 @@ async fn chain(seed: u64) {
         let app = builder(test)
             .module(promotions::module())
             .tenant("acme")
-            .placement("spare")
             .principal_in("acme", "boss", boss())
             .publish_users()
             .build()
@@ -528,32 +480,16 @@ async fn chain(seed: u64) {
         while world.orders.len() < 5 {
             world.order("boss").await;
         }
-        for _ in 0..40 {
+        for _ in 0..80 {
             world.step("boss").await;
         }
         pass(&world.app, Duration::from_mins(20)).await;
         world.check("boss").await;
-        for round in 0..1 {
-            let north = format!("north{round}");
-            world.log.push(format!("TÁCH {north}"));
-            let tenant = world.app.split_tenant("acme", tree.a, &north, "spare").await.unwrap();
-            world.app.users().set("north", boss().in_tenant(tenant.id()));
-            drain(&world.app).await;
-            for _ in 0..40 {
-                world.step("north").await;
-            }
-            pass(&world.app, Duration::from_mins(20)).await;
-            world.check("north").await;
-            world.log.push("GỘP".to_owned());
-            world.app.merge_tenant(&north, "acme", tree.root).await.unwrap();
-            drain(&world.app).await;
-            world.check("boss").await;
-            for _ in 0..40 {
-                world.step("boss").await;
-            }
-            pass(&world.app, Duration::from_days(1)).await;
-            world.check("boss").await;
+        for _ in 0..40 {
+            world.step("boss").await;
         }
+        pass(&world.app, Duration::from_days(1)).await;
+        world.check("boss").await;
         // `audit_tenant` coi mọi đơn đã giao có một kiện đã huỷ trước đó là sai (nhánh `_` của nó gồm cả `cancelled`), nên ở đây không dùng.
     })
     .await

@@ -29,7 +29,6 @@ use crate::entity::{Address, Customer, CustomerLabel, Merged, Note, source, stat
 use crate::events::{self, CustomerCreated, CustomerDeleted, CustomerUpdated};
 use crate::loyalty::entity::{Bucket, Entry, Fact, Member, PointsOrder, TierChange};
 use crate::loyalty::joining::follow_birth_date;
-use crate::loyalty::orders::Plan;
 use crate::loyalty::stake::nothing_to_lose;
 use crate::merge::merged_into;
 use crate::permissions::{CUSTOMERS_DELETE, CUSTOMERS_READ, CUSTOMERS_WRITE};
@@ -79,7 +78,6 @@ pub(crate) struct CustomerService {
     pub(crate) jobs: JobQueue,
     /// Đơn hàng: `orders` cắm vào lúc khởi động (`api::Loyalty::plug_purchases`). Chưa cắm thì không đơn nào tích điểm.
     pub(crate) purchases: OnceLock<Arc<dyn Purchases>>,
-    pub(crate) plan: Plan,
 }
 
 impl CustomerService {

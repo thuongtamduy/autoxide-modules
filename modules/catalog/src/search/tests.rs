@@ -2,7 +2,7 @@
 
 mod finder;
 mod finding;
-mod relocation;
+mod moved_units;
 mod suggest;
 mod synonyms;
 
@@ -57,5 +57,5 @@ pub(crate) async fn unit_moved(app: &TestApp, tenant: &autoxide_kernel::tenancy:
     let jobs = autoxide_kernel::job::JobQueue::new("catalog");
     let event = Delivered::new(tenant.clone(), "organizations", UNIT_MOVED, json!({}));
     Moved(Refresher::new(jobs)).handle(&event).await.unwrap();
-    crate::tests::moves::settle(app).await;
+    crate::tests::whole::settle(app).await;
 }

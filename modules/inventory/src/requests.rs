@@ -1,7 +1,7 @@
 //! Khoá chống làm hai lần của các lệnh LẬP phiếu (phiếu nhập xuất, chuyển kho, đơn mua, khai giá vốn): cùng khoá thì trả lại phiếu đã lập. Có ở thân lệnh, nên REST và MCP như nhau và
 //! khoá sống mãi; `Idempotency-Key` của core chỉ giữ một thời gian và chỉ ở HTTP.
 //!
-//! Khoá là riêng của từng kho và từng lệnh: hai kho không đụng nhau, và hai khách gộp lại không bao giờ trùng.
+//! Khoá là riêng của từng kho và từng lệnh: hai kho không đụng nhau.
 
 use autoxide_kernel::db::{Queries as _, TenantLatest, TenantTx};
 use autoxide_kernel::error::Error;

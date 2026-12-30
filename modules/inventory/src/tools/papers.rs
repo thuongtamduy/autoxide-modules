@@ -27,9 +27,7 @@ use crate::http::transfers::{
     FoundLineRequest, ReceiveTransferRequest, ReceivedLineRequest, SendTransferRequest,
     SettleTransferRequest, TransferResponse, response, responses, transfer_filter,
 };
-use crate::permissions::{
-    INVENTORY_ADJUST, INVENTORY_COUNT, INVENTORY_MANAGE, INVENTORY_READ, INVENTORY_WRITE,
-};
+use crate::permissions::{INVENTORY_ADJUST, INVENTORY_COUNT, INVENTORY_READ, INVENTORY_WRITE};
 use crate::service::InventoryService;
 
 /// Which holds to list.
@@ -110,7 +108,7 @@ pub(crate) struct ChangeHoldInput {
 pub(crate) struct ListTransfersInput {
     /// `incoming` (the default): to warehouses you may see; `outgoing`: from them.
     direction: Option<String>,
-    /// `in_transit`, `received`, `cancelled` or `handed_over`.
+    /// `in_transit`, `received` or `cancelled`.
     status: Option<String>,
     /// `true`: only those with a difference to settle; `false`: only the others.
     discrepancy: Option<bool>,
@@ -211,7 +209,7 @@ pub(crate) struct PostCountInput {
 pub(super) fn holds(service: &Arc<InventoryService>) -> Vec<Tool> {
     let (list, get, create) = (service.clone(), service.clone(), service.clone());
     let (keep, release, commit) = (service.clone(), service.clone(), service.clone());
-    let (back, free, part) = (service.clone(), service.clone(), service.clone());
+    let (back, part) = (service.clone(), service.clone());
     let change = service.clone();
     vec![
         Tool::new(
@@ -282,22 +280,6 @@ pub(super) fn holds(service: &Arc<InventoryService>) -> Vec<Tool> {
         )
         .requires(INVENTORY_WRITE)
         .idempotent(),
-        Tool::new(
-            "free_hold_key",
-            "Free the key of a hold whose order went to another tenant when a branch was split off, so that the two tenants can be merged. Only when \
-             the merge was refused because of the key: the order no longer finds the hold, and staff has to release or commit what it still holds. \
-             Refused over MCP: send `POST /inventory/holds/{id}/free-key`, where a person approves what an agent asks for.",
-            move |tenant: TenantContext, principal: Principal, input: IdInput| {
-                let service = free.clone();
-                async move {
-                    let hold = service.free_left_key(&tenant, &principal, input.id).await?;
-                    Ok::<HoldResponse, Error>(hold.into())
-                }
-            },
-        )
-        .requires(INVENTORY_MANAGE)
-        .idempotent()
-        .requires_approval_for_agent(),
         Tool::new(
             "commit_hold",
             "Take held goods out of the warehouse, when they are handed over.",

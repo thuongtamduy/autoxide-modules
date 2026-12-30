@@ -97,7 +97,7 @@ pub struct Customer {
     /// The shop does not sell to this customer any more: refuse their orders.
     pub blocked: bool,
     pub group: Option<CustomerGroup>,
-    /// Their tier in the loyalty programme; `None`: not a member, no tier reached, or the plan of the tenant does not include this module any more.
+    /// Their tier in the loyalty programme; `None`: not a member, or no tier reached.
     pub tier: Option<CustomerTier>,
     /// Groups of goods (`catalog::api::SaleConditions::groups`) on which the law allows no promotion for this person, because the shop knows that they are too young
     /// today (beer). Empty: old enough, or nobody ever asked. In alphabetical order.
@@ -205,7 +205,7 @@ impl std::fmt::Debug for CustomerAddress {
 #[autoxide_kernel::async_trait]
 pub trait Loyalty: Send + Sync {
     /// What the points of a customer can take off these goods. The same answer for the same goods, points and day. `None`: the customer is not a member, or
-    /// there is no programme now (or the plan of the tenant does not include this module any more).
+    /// there is no programme now.
     ///
     /// `wanted` more than what can be used: while the buyer is looking ([`PointsQuery::preview`]) as many as possible; else the error
     /// `customers.points_not_usable`, also where `None` would be answered.

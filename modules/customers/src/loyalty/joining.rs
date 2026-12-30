@@ -3,7 +3,7 @@
 //! Tham gia là một việc riêng, không tự có khi mua hàng: luật đòi cửa hàng xác nhận khách tham gia và cho họ biết điều kiện lúc bắt đầu (NĐ 81/2018/NĐ-CP Điều 14).
 //! Tuổi hỏi TRƯỚC khi ghi bất cứ gì (NĐ 330/2026/NĐ-CP Điều 60). Ngày sinh gửi lên chỉ để tính tuổi, không giữ: chỉ nhớ người này đủ tuổi mua rượu, bia từ ngày nào.
 //!
-//! Số giấy tờ được mã hoá bằng khoá của server, buộc vào khách thuê và ID khách: chép dòng sang chỗ khác thì không mở được. Đổi ID khách (gộp hồ sơ) phải mã hoá lại.
+//! Số giấy tờ được mã hoá bằng khoá của server, buộc vào khách thuê và ID khách: chép dòng sang khách khác thì không mở được. Đổi ID khách (gộp hồ sơ) phải mã hoá lại.
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{TenantKey, TenantTx};

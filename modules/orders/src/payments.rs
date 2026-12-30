@@ -57,7 +57,7 @@ pub(crate) fn same(known: Payment, order: Uuid, kind: &str, amount: i64) -> Resu
     if same { Ok(known) } else { Err(conflict()) }
 }
 
-/// Khoản đã ghi dưới `dedupe`. Hai khách thuê đã gộp có thể có hai khoản như vậy: của đơn `order` thì lấy trước.
+/// Khoản đã ghi dưới `dedupe`. Dữ liệu cũ có thể có hai khoản như vậy (`Payment::dedupe_space`): của đơn `order` thì lấy trước.
 pub(crate) async fn by_dedupe(
     transaction: &TenantTx,
     order: Uuid,
@@ -350,7 +350,7 @@ impl OrderService {
                 "This order cannot be paid online that way.",
             )
         };
-        let gateways = self.plugs.gateways_for(tenant).await?;
+        let gateways = self.plugs.gateways()?;
         let plug = gateways.into_iter().find(|one| one.name() == name).ok_or_else(unknown)?;
         if !plug.ready(tenant, OrgId::from_uuid(seen.org_id)).await? {
             return Err(unknown());

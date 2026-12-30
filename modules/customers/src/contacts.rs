@@ -1,12 +1,11 @@
 //! Ai đang GIỮ một email hay số điện thoại (`customers_contact`): chỗ duy nhất chống trùng khách trong cả khách thuê. Khoá chính của bảng
 //! quyết, không phải câu đọc trước khi ghi, nên hai lệnh cùng lúc chỉ một bên giữ được.
 //!
-//! Giữ tách khỏi hồ sơ vì ba việc:
+//! Giữ tách khỏi hồ sơ vì hai việc:
 //! - người mua tự gõ email đã có hồ sơ khác giữ thì KHÔNG được báo (báo là nói cho người lạ biết ai là khách của cửa hàng): hồ sơ vẫn lưu email
 //!   đó, không giữ nó, và bị đánh dấu nghi trùng để nhân viên xem;
 //! - email, số do CHỦ TÀI KHOẢN tự gõ không chặn được nhân viên (`self_typed`): không thì người lạ gõ trước số của Ada là cửa hàng không thêm được
-//!   Ada thật, chỉ tìm ra hồ sơ của người lạ và ghi địa chỉ nhà Ada vào đó. Nhân viên ghi thì hồ sơ của nhân viên giữ, hồ sơ kia thành nghi trùng;
-//! - gộp hai khách thuê có chung người mua: bản của khách nhận giữ, hồ sơ kia thành nghi trùng, lượt gộp không bị chặn.
+//!   Ada thật, chỉ tìm ra hồ sơ của người lạ và ghi địa chỉ nhà Ada vào đó. Nhân viên ghi thì hồ sơ của nhân viên giữ, hồ sơ kia thành nghi trùng.
 
 use std::collections::{BTreeSet, HashMap};
 

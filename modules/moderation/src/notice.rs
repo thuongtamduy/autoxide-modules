@@ -5,16 +5,14 @@
 //!   (`Recipient::HoldersAcross` của core).
 //! - **Không sót, không lặp:** `moderation_state.notice_at` nói đã hẹn hay chưa, chỉ đổi khi giữ khoá dòng đó. Bên mở mục và job cùng lấy khoá này,
 //!   nên một mục hoặc được job đang chạy thấy, hoặc tự hẹn được job sau. Job mang giờ hẹn của nó: hẹn lại thì job cũ thành vô hiệu, không gửi trùng.
-//! - **Tách, gộp khách:** job không đi theo ai, nên khách nhận tự hẹn lại ([`renew`]) khi còn mục chưa báo. Gộp hai khách thì lấy lần báo CŨ hơn
-//!   ([`KeepUntold`]): thà báo thêm một lần còn hơn bỏ sót.
 //! - **Không nêu tên hàng, không nêu số lượng:** quyền xem từng thứ chỉ kiểm được khi người đó mở danh sách.
 
 use std::sync::Arc;
 
-use autoxide_kernel::db::{Cond, Queries as _, TenantLatest, TenantTx};
+use autoxide_kernel::db::{Cond, Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, JobQueue};
-use autoxide_kernel::tenancy::{CombineRow, TenantContext};
+use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration, Timestamp};
 use autoxide_notifications::api::{
     Category, Channel, HolderUnits, MAX_UNITS, Notification, NotificationKind,
@@ -66,14 +64,14 @@ pub(crate) async fn plan(
     tenant: &TenantContext,
 ) -> Result<(), Error> {
     let state = rescan::lock_state(transaction, tenant).await?;
-    // Đã hẹn. Quá hạn cả ngày mà chưa chạy thì job đó đã mất (hỏng hết lượt thử, hay khách vừa chuyển chỗ): hẹn lại.
+    // Đã hẹn. Quá hạn cả ngày mà chưa chạy thì job đó đã mất (hỏng hết lượt thử): hẹn lại.
     if state.notice_at.is_some_and(|at| at + EVERY > Timestamp::now()) {
         return Ok(());
     }
     schedule(jobs, transaction, tenant, &state).await
 }
 
-/// Vừa nhận dữ liệu của khách khác, hay vừa được bật lại: job đã hẹn có thể không còn, và mục mới sang chưa ai hẹn. Hẹn lại từ đầu nếu còn mục chưa báo.
+/// Module vừa được bật lại: job đã hẹn có thể không còn. Hẹn lại từ đầu nếu còn mục chưa báo.
 pub(crate) async fn renew(
     jobs: &JobQueue,
     transaction: &TenantTx,
@@ -105,25 +103,6 @@ async fn schedule(
     let options = EnqueueOptions::default().run_at(at).unique_key(format!("{KIND}:{micros}"));
     jobs.enqueue(transaction, tenant, &SendNotice { at: Some(micros) }, options).await?;
     Ok(())
-}
-
-/// Gộp hai khách cùng có dòng trạng thái. Lần báo cuối của khách nhận có thể mới hơn lúc mục của khách kia mở ra, và mục đó sẽ không bao giờ được
-/// báo: khách kia còn mục chưa báo thì lấy lần báo cũ hơn. Từ khoá, số phiên bản, giờ hẹn vẫn của khách nhận.
-pub(crate) struct KeepUntold;
-
-#[autoxide_kernel::async_trait]
-impl CombineRow for KeepUntold {
-    async fn combine(&self, merged: &TenantLatest<'_>, receiving: &TenantTx) -> Result<(), Error> {
-        let Some(from) = merged.find::<State>().one().await? else { return Ok(()) };
-        let Some(into) = receiving.find::<State>().one().await? else { return Ok(()) };
-        if !merged.find::<Item>().filter(opened_since(from.notified_at)).exists().await? {
-            return Ok(());
-        }
-        // `None`: chưa báo lần nào.
-        let last = from.notified_at.zip(into.notified_at).map(|(from, into)| from.min(into));
-        let update = receiving.update::<State>().filter(State::ID.eq(into.id));
-        update.set(State::NOTIFIED_AT, last).exec().await.map(drop)
-    }
 }
 
 /// `notifier` thiếu (server không có module `notifications`): job vẫn chạy và không làm gì.

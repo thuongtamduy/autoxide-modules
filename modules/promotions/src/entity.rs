@@ -1,7 +1,7 @@
 //! Bảng `promotions_…`. Riêng của module; ID của module khác (hàng, danh mục, khách, đơn) chỉ để dẫn tới.
 //!
-//! Hai loại sổ, vì khi tách khách chúng đi hai đường (`relocation.rs`): `promotions_use` đi theo CHƯƠNG TRÌNH, là chỗ đếm lượt; `promotions_order` đi theo ĐƠN, là chỗ biết đơn nào đã
-//! lấy lượt hay đã trả.
+//! Hai sổ, vì một đơn dùng được nhiều chương trình: `promotions_use` một dòng mỗi (đơn, chương trình), là chỗ đếm lượt; `promotions_order` một dòng mỗi ĐƠN, là chỗ khoá đơn, biết nó đã
+//! lấy lượt hay đã trả (kể cả trả trước khi lấy), và giữ tổng tiền của đơn để tính doanh thu mà không cộng một đơn hai lần.
 
 use autoxide_kernel::db::{Record, RecordInfo, TenantKey};
 use autoxide_kernel::time::{Date, Timestamp};
@@ -171,7 +171,7 @@ pub(crate) struct Switch {
     pub id: Uuid,
     pub tenant_id: TenantKey,
     pub program_id: Uuid,
-    /// Nút của người bấm; không tên `org_id` vì dòng này đi theo chương trình.
+    /// Nút của người bấm; nút của chương trình thì ở `promotions_program`.
     pub unit_id: Uuid,
     pub enabled: bool,
     pub updated_at: Timestamp,
@@ -286,7 +286,7 @@ pub(crate) struct Use {
     pub updated_at: Timestamp,
 }
 
-/// Cách dùng chung khuyến mại của một nút. `None`: theo nút trên gần nhất có đặt, rồi tới mặc định (`settings.rs`).
+/// Cách dùng chung khuyến mại của một nút, mỗi nút một dòng. `None`: theo nút trên gần nhất có đặt, rồi tới mặc định (`settings.rs`).
 #[derive(Record, Clone, Debug, PartialEq, Eq)]
 #[record(table = "promotions_settings", scope = tenant)]
 pub(crate) struct Settings {
@@ -294,10 +294,6 @@ pub(crate) struct Settings {
     pub id: Uuid,
     pub tenant_id: TenantKey,
     pub org_id: Uuid,
-    /// Nút đã đặt dòng này. Khác `org_id`: bản core chép từ một nút TRÊN xuống nút gốc mới lúc tách khách, để tách không gỡ giới hạn nào.
-    pub home_id: Uuid,
-    /// Số tầng của nút lúc đặt (gốc là 1); bản chép ở nút gốc mang 0, -1… Trong các dòng ở cùng một nút, số lớn hơn là của nút gần hơn. Nút dời đi thì `settle_settings` đánh lại.
-    pub level: i32,
     /// Phần vạn tiền hàng của một đơn.
     pub max_percent: Option<i32>,
     pub max_codes: Option<i32>,

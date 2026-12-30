@@ -54,8 +54,7 @@ pub(crate) fn start(context: &mut StartContext<'_>, core: &Core) -> Result<(), E
         content: Arc::downgrade(&core.content),
     }))?;
     for event in prefixes::WATCHED {
-        // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, địa chỉ cũ mất chuyển hướng.
-        context.subscribe(Subscription::new(event, history.clone()).allowed_while_read_only())?;
+        context.subscribe(Subscription::new(event, history.clone()))?;
     }
     let service = Arc::new(service::SeoService {
         products: core.products.clone(),

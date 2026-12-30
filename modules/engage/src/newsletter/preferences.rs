@@ -9,7 +9,6 @@ use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::privacy::{CurrentNotice, mask_email};
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::time::Timestamp;
 
 use super::address::AddressKeys;
 use super::entity::{List, SUBSCRIBED, Subscriber, Subscription};
@@ -52,8 +51,8 @@ impl NewsletterService {
         request: Option<&TenantContext>,
         token: &str,
     ) -> Result<Preferences, Error> {
-        let (tenant, raw) = self.open_link(request, token).await?.ok_or_else(link_invalid)?;
-        let (person, _) = self.person_of(&tenant, raw).await?;
+        let (tenant, raw) = self.open_link(request, token).await?;
+        let person = self.person_of(&tenant, raw).await?;
         self.preferences_of(&tenant, &person).await
     }
 
@@ -66,9 +65,9 @@ impl NewsletterService {
         token: &str,
         changes: PreferenceChanges,
     ) -> Result<Preferences, Error> {
-        let (tenant, raw) = self.open_link(request, token).await?.ok_or_else(link_invalid)?;
+        let (tenant, raw) = self.open_link(request, token).await?;
         let tenant = &tenant;
-        let (person, sent_at) = self.person_of(tenant, raw).await?;
+        let person = self.person_of(tenant, raw).await?;
         if changes.refuse_everything || !changes.leave.is_empty() {
             let hashes = AddressKeys::load(&self.secret, tenant).await?.hash(&person.email)?;
             let sender = self.sender_or_site(tenant).await?;
@@ -79,9 +78,6 @@ impl NewsletterService {
                 .write_with_retry(|| self.leave_by_choice(tenant, person, refusal, changes))
                 .await?;
         }
-        if changes.refuse_everything {
-            self.refuse_at_sender(tenant, &person, token, sent_at).await?;
-        }
         if !changes.join.is_empty() {
             if changes.refuse_everything {
                 return Err(Error::validation(vec![FieldError::new(
@@ -91,7 +87,7 @@ impl NewsletterService {
                 )]));
             }
             // Route này chạy cả khi khách chỉ đọc vì việc BỎ; phần thêm thì không.
-            self.directory.ensure_writable(tenant).await?;
+            self.directory.ensure_writable(tenant)?;
             self.takes_signups(tenant).await?;
             count_network(tenant, ip).await?;
             let mut problems = Vec::new();
@@ -108,43 +104,6 @@ impl NewsletterService {
             self.queue_signup(tenant, accepted, &joining, None).await?;
         }
         self.preferences_of(tenant, &person).await
-    }
-
-    /// `person` (ở khách `here`) vừa từ chối mọi bản tin từ lá thư `token`, gửi lúc `sent_at`. Khách của họ có thể đã tách khỏi khách
-    /// gửi lá thư đó từ lúc ấy: lời từ chối là với NGƯỜI GỬI (NĐ 91/2020/NĐ-CP Điều 20), nên ghi cả ở đó. Khách `here` đã ghi xong; lỗi ở
-    /// đây là "chưa trọn", gửi lại thì làm nốt.
-    async fn refuse_at_sender(
-        &self,
-        here: &TenantContext,
-        person: &Subscriber,
-        token: &str,
-        sent_at: Timestamp,
-    ) -> Result<(), Error> {
-        let (others, mut complete) = self.also_sender(here, token, sent_at).await;
-        for (tenant, sent) in &others {
-            // Mỗi khách có thể ở một database: một database hỏng không được chặn lời từ chối ở các khách sau.
-            complete = complete.and(self.refuse_in(tenant, person, *sent).await);
-        }
-        // Còn khách chưa ghi được: người đó bấm lại sau, những khách đã ghi thì không ghi thêm gì.
-        complete
-    }
-
-    /// `sent`: thư họ trả lời là do khách `tenant` gửi.
-    async fn refuse_in(
-        &self,
-        tenant: &TenantContext,
-        person: &Subscriber,
-        sent: bool,
-    ) -> Result<(), Error> {
-        let everything = &PreferenceChanges { refuse_everything: true, ..Default::default() };
-        let hashes = AddressKeys::load(&self.secret, tenant).await?.hash(&person.email)?;
-        let sender = self.sender_or_site(tenant).await?;
-        let refusal = Refusal::by_reader(&person.email, hashes, "preferences", &sender);
-        let refusal = &Refusal { answers_our_mail: sent, ..refusal };
-        tenant
-            .db()
-            .write_with_retry(|| self.leave_by_choice(tenant, person, refusal, everything))
-            .await
     }
 
     async fn leave_by_choice(
@@ -177,17 +136,13 @@ impl NewsletterService {
         transaction.commit().await
     }
 
-    /// Người nhận lá thư mang token có phần thô `raw`, và lúc gửi lá thư đó.
-    async fn person_of(
-        &self,
-        tenant: &TenantContext,
-        raw: &str,
-    ) -> Result<(Subscriber, Timestamp), Error> {
+    /// Người nhận lá thư mang token có phần thô `raw`.
+    async fn person_of(&self, tenant: &TenantContext, raw: &str) -> Result<Subscriber, Error> {
         let delivery = self.delivery_of(tenant, raw).await?.ok_or_else(link_invalid)?;
         let id = delivery.subscriber_id.ok_or_else(link_invalid)?;
         let read = tenant.db().read_latest();
         let person = read.find::<Subscriber>().filter(Subscriber::ID.eq(id)).one().await?;
-        Ok((person.ok_or_else(link_invalid)?, delivery.sent_at.unwrap_or(delivery.created_at)))
+        person.ok_or_else(link_invalid)
     }
 
     /// Danh sách công khai ở nút của `person`, và danh sách họ đang nhận dù không công khai. Số danh sách mỗi nút có trần.

@@ -239,7 +239,7 @@ where
     let definitions: HashMap<Uuid, AttributeFull> =
         definitions.into_iter().map(|one| (one.row.id, one)).collect();
     // Bị ẩn ở mọi website vì lý do pháp lý thì không được bán, và combo có nó cũng vậy (`add_part`).
-    let hidden = Hidden::at(db, tenant.id(), None).await?;
+    let hidden = Hidden::at(db, None).await?;
     let mut found: HashMap<Uuid, Shown> = HashMap::new();
     for full in &all {
         if let Some(conditions) = conditions.get(&full.product.id) {

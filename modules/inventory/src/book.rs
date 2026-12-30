@@ -674,7 +674,7 @@ fn move_cost(lot: &mut Lot, change: i64, cost: Cost) -> Result<Worth, Error> {
         Cost::Of(worth) => worth,
         Cost::Alike => before.alike(lot.on_hand, change)?,
     };
-    // Lô đang tính bằng thứ tiền khác (hai khách gộp lại; phiếu nhập thì đã bị từ chối từ trước), hay cộng vào thì vượt trần của lô: hàng vẫn vào, giá vốn chờ
+    // Lô đang tính bằng thứ tiền khác (shop đổi tiền tệ; phiếu nhập thì đã bị từ chối từ trước), hay cộng vào thì vượt trần của lô: hàng vẫn vào, giá vốn chờ
     // người khai (`costs.rs`). Không báo lỗi: người ghi hàng có thể là người không được xem giá.
     let Some(both) = before.plus(more) else { return Ok(Worth::UNKNOWN) };
     write_worth(lot, both);

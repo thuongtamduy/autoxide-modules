@@ -1,8 +1,7 @@
 //! Phần chạm module `files`: nhận file để bán, mở nó, gỡ nó.
 //!
 //! Thứ tự khi thêm: kiểm quyền → file xem được và chưa công khai → gắn vào bản ghi MỚI (`catalog.digital_file:<id>`, chưa ai khác biết) → `hide` →
-//! ghi dòng. Lệnh ghi hỏng thì gỡ (`withdraw`). Mỗi phiên bản một bản ghi riêng nên không có lần đối chiếu nào gỡ nhầm file của lệnh khác. Tách khách: core mang
-//! file theo bản ghi, dựa vào ID dòng.
+//! ghi dòng. Lệnh ghi hỏng thì gỡ (`withdraw`). Mỗi phiên bản một bản ghi riêng nên không có lần đối chiếu nào gỡ nhầm file của lệnh khác.
 
 use std::collections::HashMap;
 use std::sync::Arc;

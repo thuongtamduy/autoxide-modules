@@ -493,7 +493,7 @@ async fn record_parcel_status(
     responses(
         (status = 200, description = "The parcel now.", body = Data<ParcelResponse>),
         (status = 404, description = "No parcel with this id; code `shipping.parcel_not_found`.", body = Problem),
-        (status = 409, description = "It already left (`shipping.wrong_status`), another step is being recorded (`shipping.parcel_busy`), somebody booked it on the page of the carrier (`shipping.booked_by_hand`), it was booked with another account (`shipping.booked_elsewhere`), the carrier is not connected any more (`shipping.carrier_not_available`), or the carrier refused, with its own code.", body = Problem),
+        (status = 409, description = "It already left (`shipping.wrong_status`), another step is being recorded (`shipping.parcel_busy`), somebody booked it on the page of the carrier (`shipping.booked_by_hand`), the carrier is not connected any more (`shipping.carrier_not_available`), or the carrier refused, with its own code.", body = Problem),
         (status = 422, description = "A value is invalid; see `errors`.", body = Problem),
     )
 )]
@@ -523,7 +523,7 @@ async fn cancel_parcel(
     responses(
         (status = 200, description = "The parcel now; `booking` says how it went.", body = Data<ParcelResponse>),
         (status = 404, description = "No parcel with this id; code `shipping.parcel_not_found`.", body = Problem),
-        (status = 409, description = "Nothing to book (`shipping.wrong_status`, `shipping.carrier_not_available`), no sender address (`shipping.sender_missing`), it was booked with another account (`shipping.booked_elsewhere`), or the carrier refused, with its own code.", body = Problem),
+        (status = 409, description = "Nothing to book (`shipping.wrong_status`, `shipping.carrier_not_available`), no sender address (`shipping.sender_missing`), or the carrier refused, with its own code.", body = Problem),
     )
 )]
 async fn book_parcel(
@@ -612,7 +612,7 @@ pub(crate) struct LabelQuery {
     responses(
         (status = 200, description = "The label: a PDF, a PNG picture or a text for a label printer.", body = Vec<u8>, content_type = "application/octet-stream"),
         (status = 404, description = "No parcel with this id; code `shipping.parcel_not_found`.", body = Problem),
-        (status = 409, description = "No connected carrier booked it (`shipping.no_label`), it was booked with another account (`shipping.booked_elsewhere`), or the carrier refused, with its own code.", body = Problem),
+        (status = 409, description = "No connected carrier booked it (`shipping.no_label`), or the carrier refused, with its own code.", body = Problem),
         (status = 503, description = "The carrier did not answer; code `shipping.carrier_unavailable`.", body = Problem),
     )
 )]

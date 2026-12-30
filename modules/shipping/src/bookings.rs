@@ -1,8 +1,5 @@
 //! Vận đơn ở hãng: đặt, huỷ (in nhãn: `labels.rs`). Ý định (`to_book`, `to_cancel`) ghi cùng transaction với kiện, gọi hãng ở ngoài, rồi ghi kết quả; đứt giữa chừng thì job gọi lại với
 //! đúng ID kiện, nên hãng không nhận hai vận đơn cho một kiện.
-//!
-//! `booked_in` là khách thuê có tài khoản đã dùng: ghi TRƯỚC khi gọi. Sau khi tách hay gộp, khách đang giữ kiện có thể là khách khác với tài khoản khác, nên không gọi hãng cho kiện
-//! đó nữa: đặt lại là thành hai vận đơn.
 
 use std::sync::Arc;
 
@@ -20,9 +17,7 @@ use crate::api::{
     ParcelStatus as Status,
 };
 use crate::entity::{Parcel, ParcelLine, booking};
-use crate::errors::{
-    booked_elsewhere, busy, carrier_silent, carrier_unknown, is_refusal, wrong_status,
-};
+use crate::errors::{busy, carrier_silent, carrier_unknown, is_refusal, wrong_status};
 use crate::moves::{Right, STUCK, Step, lock_parcel, next, save};
 use crate::parcels::lock_code;
 use crate::permissions::SHIPPING_WRITE;
@@ -31,9 +26,7 @@ use crate::senders;
 use crate::service::{ShippingService, Who};
 use crate::steps::{has_left, is_over, status_of};
 use crate::text::{CODE_MAX, foreign, tracking_key};
-use crate::webhooks::remember_account;
 
-const ELSEWHERE: &str = "shipping.booked_elsewhere";
 /// Hãng im quá chừng này thì coi như không trả lời: job hỏi lại sau, và việc của kiện khác không phải đứng chờ.
 const CARRIER_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// Số lần nhờ huỷ trong một lệnh, khi kiện đổi giữa chừng.
@@ -109,15 +102,8 @@ fn usable(booked: CarrierBooking) -> Result<CarrierBooking, Error> {
 }
 
 impl ShippingService {
-    /// Hãng của kiện, gọi được bằng tài khoản của khách này.
-    pub(crate) fn carrier_of(
-        &self,
-        tenant: &TenantContext,
-        parcel: &Parcel,
-    ) -> Result<Arc<dyn Carrier>, Error> {
-        if parcel.booked_in.is_some_and(|home| home != tenant.id().as_uuid()) {
-            return Err(booked_elsewhere());
-        }
+    /// Hãng của kiện.
+    pub(crate) fn carrier_of(&self, parcel: &Parcel) -> Result<Arc<dyn Carrier>, Error> {
         let name = parcel.carrier.as_deref().unwrap_or_default();
         self.carriers.get(name).ok_or_else(carrier_unknown)
     }
@@ -185,12 +171,11 @@ impl ShippingService {
         if seen.booking != booking::TO_BOOK || status_of(&seen) == Status::Cancelled {
             return Ok(seen);
         }
-        let carrier = match self.carrier_of(tenant, &seen) {
+        let carrier = match self.carrier_of(&seen) {
             Ok(carrier) => carrier,
             Err(error) => {
-                let elsewhere = error.code() == ELSEWHERE;
-                let state = if elsewhere { booking::ELSEWHERE } else { booking::REFUSED };
-                self.booking_moved(tenant, who, &seen, state, Some(error.code())).await?;
+                let (refused, code) = (booking::REFUSED, Some(error.code()));
+                self.booking_moved(tenant, who, &seen, refused, code).await?;
                 return Err(error);
             }
         };
@@ -361,9 +346,7 @@ impl ShippingService {
                 booking::CANCELLED,
             ];
             let waits = waits.contains(&before.booking.as_str());
-            // Có mã rồi mà vẫn `to_book` là đang đặt lại (tách rồi gộp về): câu trả lời này là của lần đặt lại đó.
-            let known = before.tracking_code.is_some() && before.booking != booking::TO_BOOK;
-            if !waits || known {
+            if !waits || before.tracking_code.is_some() {
                 return Ok(before);
             }
             if let Some(carrier) = &before.carrier {
@@ -373,13 +356,7 @@ impl ShippingService {
             after.tracking_code = Some(code.clone());
             after.tracking_key = Some(key.clone());
             after.booked_ref.clone_from(own);
-            (after.code_given, after.code_homes) = (true, None);
-            // Đặt lại mà hãng trả đúng mã cũ thì kiện vẫn mang nó từ lần trước.
-            let kept = before.code_given && before.tracking_key.as_ref() == Some(key);
-            after.code_at = Some(match kept {
-                true => before.code_at.unwrap_or(before.booking_at),
-                false => after.updated_at,
-            });
+            after.code_given = true;
             if after.asked_minor.is_none() {
                 (after.asked_minor, after.asked_address_at) =
                     (seen.asked_minor, seen.asked_address_at);
@@ -422,7 +399,6 @@ impl ShippingService {
         let find = transaction.find::<Parcel>();
         let find = find.filter(Parcel::TRACKING_KEY.eq(real.tracking_key.clone()));
         let find = find.filter(Parcel::CARRIER.eq(real.carrier.clone()));
-        let find = find.filter(Parcel::BOOKED_IN.eq(real.booked_in));
         let find = find.filter(Parcel::CODE_GIVEN.eq(false)).order_asc(Parcel::ID).for_update();
         // Cả kiện đã xong: nó không còn gì để vướng, nhưng tin của mã đó cũng không còn là của nó.
         for before in find.all().await? {
@@ -510,28 +486,16 @@ impl ShippingService {
             let right = Right::Staff(principal, &SHIPPING_WRITE);
             right.check(&transaction, before.org_id).await?;
             match before.booking.as_str() {
-                booking::REFUSED if status_of(&before) == Status::Waiting => {
-                    // Tài khoản cũ có thể đang giữ một vận đơn chưa ai biết: đặt bằng tài khoản khác là thành hai.
-                    // Đã có mã của hãng (đặt lại hỏng, rồi tách sang đây) thì càng vậy.
-                    if may_be_booked(&before) || before.code_given {
-                        self.carrier_of(tenant, &before)?;
-                    }
-                }
+                booking::REFUSED if status_of(&before) == Status::Waiting => {}
                 booking::TO_BOOK | booking::BOOKED => return Ok(()),
-                // Gộp về khách cũ rồi thì tài khoản lại là của mình: hỏi lại bằng đúng ID kiện, hãng trả lại vận đơn đã có.
-                booking::ELSEWHERE if status_of(&before) == Status::Waiting => {
-                    self.carrier_of(tenant, &before)?;
-                }
                 _ => return Err(wrong_status(&before)),
             }
             if before.carrier.is_none() {
                 return Err(carrier_unknown());
             }
-            remember_account(&transaction, tenant).await?;
             let mut after = next(&before);
             after.booking = booking::TO_BOOK.to_owned();
             after.booking_at = after.updated_at;
-            after.booked_in = Some(tenant.id().as_uuid());
             problems::settle(&mut after, None);
             save(&transaction, &after).await?;
             transaction.commit().await
@@ -571,15 +535,10 @@ impl ShippingService {
             if by_hand(&before) && !outside {
                 return Err(booked_by_hand());
             }
-            // `elsewhere` mà tài khoản lại là của mình (tách rồi gộp về): vận đơn có thể đang sống ở hãng, nên cũng phải nhờ hãng huỷ.
-            let at_carrier =
-                [booking::TO_BOOK, booking::BOOKED, booking::TO_CANCEL, booking::ELSEWHERE];
-            // `refused` mà có mã của hãng: đặt lại một vận đơn đã có (tách rồi gộp về) nhưng chưa tới lượt hỏi.
-            let known = before.booking == booking::REFUSED && before.code_given;
-            let calls =
-                known || at_carrier.contains(&before.booking.as_str()) || may_be_booked(&before);
+            let at_carrier = [booking::TO_BOOK, booking::BOOKED, booking::TO_CANCEL];
+            let calls = at_carrier.contains(&before.booking.as_str()) || may_be_booked(&before);
             if !outside && calls {
-                self.carrier_of(tenant, &before)?;
+                self.carrier_of(&before)?;
             }
             if calls && !outside {
                 if before.booking == booking::TO_CANCEL {
@@ -639,14 +598,14 @@ impl ShippingService {
         who: &Who,
         seen: &Parcel,
     ) -> Result<Option<Parcel>, Error> {
-        let answer = match self.carrier_of(tenant, seen) {
+        let answer = match self.carrier_of(seen) {
             Ok(carrier) => within(carrier.cancel(tenant, reference(seen))).await,
             Err(error) => Err(error),
         };
         if let Err(error) = answer {
             let unknown = seen.tracking_code.is_none() && is_refusal(&error);
             // Chưa biết mã mà hãng nói không huỷ được: hỏi xem nó có vận đơn nào. Có thì ghi mã rồi huỷ lại; không thì không có gì để huỷ.
-            let found = match self.carrier_of(tenant, seen) {
+            let found = match self.carrier_of(seen) {
                 Ok(carrier) if unknown => Some(self.look_up(tenant, carrier.as_ref(), seen).await?),
                 _ => None,
             };
@@ -655,12 +614,11 @@ impl ShippingService {
                 return Ok(None);
             }
             if found.is_none() && is_refusal(&error) {
-                let state = match (error.code(), &seen.tracking_code) {
-                    (ELSEWHERE, _) => booking::ELSEWHERE,
-                    (_, Some(_)) => booking::BOOKED,
-                    (_, None) if status_of(seen) == Status::Cancelled => booking::CANCELLED,
+                let state = match &seen.tracking_code {
+                    Some(_) => booking::BOOKED,
+                    None if status_of(seen) == Status::Cancelled => booking::CANCELLED,
                     // Bộ nối của hãng đã gỡ.
-                    (_, None) => booking::REFUSED,
+                    None => booking::REFUSED,
                 };
                 // Đơn đã huỷ mà hãng không chịu huỷ vận đơn: có người phải lấy hàng về.
                 let order = self.order_of(tenant, seen.order_id).await?;

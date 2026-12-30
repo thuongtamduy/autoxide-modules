@@ -1,13 +1,9 @@
 //! Cách dùng chung khuyến mại của một nút, và ai là thương nhân thực hiện. Mỗi nút đặt phần của mình; chỗ bỏ trống lấy của nút trên gần nhất, rồi tới mặc định ở đây.
-//!
-//! Tách khách thì core chép phần của các nút trên xuống nút gốc mới, nên một nút có thể có nhiều dòng: dòng của chính nó, rồi các bản chép từ gần tới xa. Đặt lại là thay hết. Gộp về
-//! thì `settle_settings` bỏ bản chép, vì nút trên thật lại nói cho nó.
 
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use autoxide_kernel::access::Principal;
-use autoxide_kernel::db::{AcceptedBy, Executor, Queries, Tenant, TenantKey, TenantTx};
+use autoxide_kernel::db::{AcceptedBy, Executor, Queries, Tenant, TenantKey};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::event::Actor;
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext};
@@ -84,31 +80,8 @@ where
 {
     let find = db.find::<Settings>().filter(Settings::ORG_ID.is_in(chain.iter().copied()));
     let mut rows = find.all().await?;
-    let distance = |row: &Settings| chain.iter().position(|org| *org == row.org_id);
-    let copied = |row: &Settings| row.home_id != row.org_id;
-    // ID ở cuối để hai dòng giống nhau mọi mặt vẫn luôn một thứ tự.
-    rows.sort_by_key(|row| {
-        (distance(row), copied(row), Reverse(row.level), Reverse(row.updated_at), row.id)
-    });
+    rows.sort_by_key(|row| chain.iter().position(|org| *org == row.org_id));
     Ok(rows)
-}
-
-/// Phần nút `org` đang đặt, gộp mọi dòng của nó.
-fn own_of(near: &[Settings], org: Uuid) -> Result<Option<Settings>, Error> {
-    let own: Vec<Settings> = near.iter().filter(|row| row.org_id == org).cloned().collect();
-    let Some(first) = own.first().cloned() else { return Ok(None) };
-    let seller = seller_in(&own);
-    Ok(Some(Settings {
-        max_percent: own.iter().find_map(|row| row.max_percent),
-        max_codes: own.iter().find_map(|row| row.max_codes),
-        seller_name: seller.name,
-        seller_address: seller.address,
-        seller_phone: seller.phone,
-        area: seller.area,
-        restricted_goods: restricted::to_text(&restricted::all_in(&own)?)?,
-        updated_at: own.iter().map(|row| row.updated_at).max().unwrap_or(first.updated_at),
-        ..first
-    }))
 }
 
 fn sharing_in(near: &[Settings]) -> Sharing {
@@ -194,7 +167,8 @@ impl PromotionService {
         let near = near(db, &scope::chain(db, tenant, org).await?).await?;
         let restricted = restricted::all_in(&near)?;
         let (sharing, seller) = (sharing_in(&near), seller_in(&near));
-        Ok(SettingsView { org_id: org, own: own_of(&near, org)?, sharing, seller, restricted })
+        let own = near.into_iter().find(|row| row.org_id == org);
+        Ok(SettingsView { org_id: org, own, sharing, seller, restricted })
     }
 
     pub(crate) async fn settings_of(
@@ -228,29 +202,18 @@ impl PromotionService {
             // Lần đặt đầu tiên chưa có dòng nào để khoá.
             transaction.lock_key(&format!("promotions.settings:{org}")).await?;
             let find = transaction.find::<Settings>().filter(Settings::ORG_ID.eq(org));
-            let rows = find.for_update().all().await?;
-            let newest = rows.iter().map(|row| row.updated_at).max();
-            let current = newest.unwrap_or(Timestamp::UNIX_EPOCH);
-            let chain = scope::chain(&transaction, tenant, org).await?;
-            let above = near(&transaction, chain.get(1..).unwrap_or_default()).await?;
+            let before = find.for_update().one().await?;
+            let current = before.as_ref().map_or(Timestamp::UNIX_EPOCH, |row| row.updated_at);
             unchanged(expected, current)?;
-            let restricted = match &input.restricted {
-                Some(all) => restricted::to_text(all)?,
-                None => restricted::to_text(&restricted::all_in(&rows)?)?,
-            };
+            let declared_before = restricted::all_in(&before)?;
+            let restricted = restricted::to_text(match &input.restricted {
+                Some(all) => all,
+                None => &declared_before,
+            })?;
             let after = Settings {
-                // Dòng của chính nút thì giữ ID, để gộp về không thành hai dòng. Chỉ có bản chép thì ID mới: mang ID của nút trên cũ thì lúc gộp về nó bị coi là chính dòng đó và mất.
-                id: rows
-                    .iter()
-                    .find(|row| row.home_id == org)
-                    .map_or_else(Uuid::now_v7, |row| row.id),
+                id: before.as_ref().map_or_else(Uuid::now_v7, |row| row.id),
                 tenant_id: TenantKey::new(tenant.id()),
                 org_id: org,
-                home_id: org,
-                // Số tầng của nút. Vừa tách hay vừa dời thì nút trên có thể đang mang số lớn hơn, tới khi `settle_settings` chạy.
-                level: above
-                    .iter()
-                    .fold(depth(&chain), |most, row| most.max(row.level.saturating_add(1))),
                 max_percent: *percent,
                 max_codes: input.max_codes,
                 seller_name: input.seller.name.clone(),
@@ -262,7 +225,6 @@ impl PromotionService {
             };
             transaction.delete::<Settings>().filter(Settings::ORG_ID.eq(org)).exec().await?;
             transaction.insert(after.clone()).exec().await?;
-            let declared_before = restricted::all_in(&rows)?;
             let declared = restricted::all_in([&after])?;
             let missing = |all: &[Restricted], from: &[Restricted]| {
                 all.iter().filter(|one| !from.contains(one)).count() as i64
@@ -313,114 +275,4 @@ impl PromotionService {
         }
         text::finish(problems)
     }
-
-    /// Sau tách, gộp, và mỗi ngày: bỏ bản chép không còn cần, và đánh lại `level` theo cây hiện giờ (nút có thể đã dời).
-    ///
-    /// `renew`: bản chép ở nút gốc nhận ID mới. Core chép giữ nguyên ID, nên hai nhánh của một khách, cùng mang bản chép của nút gốc, sẽ không ở chung một database được.
-    ///
-    /// Bản chép chỉ có nghĩa ở nút GỐC, nơi không còn nút nào ở trên. Khách đó gộp vào khách khác thì nút trên của nó nay nói thay; chỗ nào nút trên không đặt gì thì giữ giá trị của bản chép
-    /// thành cài đặt của chính nút, để việc gộp không gỡ giới hạn nào.
-    pub(crate) async fn settle_settings(
-        &self,
-        tenant: &TenantContext,
-        renew: bool,
-    ) -> Result<(), Error> {
-        let read = tenant.db().read_latest();
-        let orgs = read.find::<Settings>().select((Settings::ORG_ID,)).all().await?;
-        let orgs: BTreeSet<Uuid> = orgs.into_iter().map(|(org,)| org).collect();
-        let mut chains = Vec::with_capacity(orgs.len());
-        for org in orgs {
-            let chain = scope::chain(&read, tenant, org).await?;
-            // Nút không còn trong cây thì không có gì để so.
-            if !chain.is_empty() {
-                chains.push(chain);
-            }
-        }
-        // Nút trên xong trước, nút dưới mới so với nó.
-        chains.sort_by_key(|chain| (chain.len(), chain.first().copied()));
-        for chain in &chains {
-            let work = move || async move {
-                let transaction = tenant.db().begin_write().await?;
-                let org = chain.first().copied().unwrap_or_default();
-                transaction.lock_key(&format!("promotions.settings:{org}")).await?;
-                settle(&transaction, chain, org, renew).await?;
-                transaction.commit().await
-            };
-            tenant.db().write_with_retry(work).await?;
-        }
-        Ok(())
-    }
-}
-
-/// Số tầng của nút đứng đầu `chain` (từ nó lên gốc); gốc là 1.
-fn depth(chain: &[Uuid]) -> i32 {
-    i32::try_from(chain.len()).unwrap_or(i32::MAX)
-}
-
-async fn settle(
-    transaction: &TenantTx,
-    chain: &[Uuid],
-    org: Uuid,
-    renew: bool,
-) -> Result<(), Error> {
-    let all = near(transaction, chain).await?;
-    let (mut rows, above): (Vec<Settings>, Vec<Settings>) =
-        all.into_iter().partition(|row| row.org_id == org);
-    let copied = |row: &Settings| row.home_id != org;
-    if chain.len() > 1 && rows.iter().any(copied) {
-        let (copies, own): (Vec<Settings>, Vec<Settings>) = rows.iter().cloned().partition(copied);
-        let Some(copy) = own_of(&copies, org)? else { return Ok(()) };
-        let own = own.first();
-        // Chính nút đã đặt thì theo nút; nút trên có đặt thì để trống cho nó; không ai đặt thì giữ bản chép.
-        fn keep<T: Clone>(
-            own: Option<&Settings>,
-            above: &[Settings],
-            copy: &Settings,
-            of: impl Fn(&Settings) -> Option<T>,
-        ) -> Option<T> {
-            own.and_then(&of).or_else(|| match above.iter().any(|row| of(row).is_some()) {
-                true => None,
-                false => of(copy),
-            })
-        }
-        // Lời khai hàng cấm thì cộng: bỏ phần bản chép mà nút trên thật nay đang nói.
-        let said = restricted::all_in(&above)?;
-        let mut goods = restricted::all_in(&copies)?;
-        goods.retain(|one| !said.contains(one));
-        goods.extend(restricted::all_in(own)?);
-        let kept = Settings {
-            id: own.map_or_else(Uuid::now_v7, |row| row.id),
-            home_id: org,
-            max_percent: keep(own, &above, &copy, |row| row.max_percent),
-            max_codes: keep(own, &above, &copy, |row| row.max_codes),
-            seller_name: keep(own, &above, &copy, |row| row.seller_name.clone()),
-            seller_address: keep(own, &above, &copy, |row| row.seller_address.clone()),
-            seller_phone: keep(own, &above, &copy, |row| row.seller_phone.clone()),
-            area: keep(own, &above, &copy, |row| row.area.clone()),
-            restricted_goods: restricted::to_text(&goods)?,
-            updated_at: next_version(
-                rows.iter().map(|row| row.updated_at).max().unwrap_or(copy.updated_at),
-            ),
-            ..copy
-        };
-        transaction.delete::<Settings>().filter(Settings::ORG_ID.eq(org)).exec().await?;
-        transaction.insert(kept.clone()).exec().await?;
-        rows = vec![kept];
-    }
-    // Phần của chính nút mang số tầng của nút. Bản chép (chỉ còn ở nút gốc) mang 0, -1, -2… từ gần tới xa: luôn dưới mọi nút thật, và tách tiếp thì vẫn đúng thứ tự.
-    let mut below = 0;
-    for row in rows {
-        let copy = row.home_id != org;
-        let level = if copy { below } else { depth(chain) };
-        below -= i32::from(copy);
-        if copy && renew {
-            transaction.delete::<Settings>().filter(Settings::ID.eq(row.id)).exec().await?;
-            let row = Settings { id: Uuid::now_v7(), level, ..row };
-            transaction.insert(row).exec().await?;
-        } else if row.level != level {
-            let update = transaction.update::<Settings>().set(Settings::LEVEL, level);
-            update.filter(Settings::ID.eq(row.id)).exec().await?;
-        }
-    }
-    Ok(())
 }

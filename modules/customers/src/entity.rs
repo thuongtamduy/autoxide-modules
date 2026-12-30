@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::contacts::SelfTyped;
 use crate::loyalty::entity::{
-    Bucket, Entry, Fact, Mark, Member, PointsOrder, Program, Tier, TierChange, Version,
+    Bucket, Entry, Fact, Mark, Member, PointsOrder, Tier, TierChange, Version,
 };
 use crate::text::Profile;
 
@@ -208,7 +208,7 @@ pub(crate) mod source {
     pub(crate) const IMPORT: &str = "import";
 }
 
-pub(crate) fn records() -> [RecordInfo; 18] {
+pub(crate) fn records() -> [RecordInfo; 17] {
     [
         RecordInfo::of::<Customer>(),
         RecordInfo::of::<Contact>(),
@@ -218,7 +218,6 @@ pub(crate) fn records() -> [RecordInfo; 18] {
         RecordInfo::of::<CustomerLabel>(),
         RecordInfo::of::<Note>(),
         RecordInfo::of::<Merged>(),
-        RecordInfo::of::<Program>(),
         RecordInfo::of::<Version>(),
         RecordInfo::of::<Tier>(),
         RecordInfo::of::<Member>(),

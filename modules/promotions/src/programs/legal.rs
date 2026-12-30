@@ -179,7 +179,7 @@ impl PromotionService {
         if program.exemption == law::GIFT_AT_COST
             && !program.cost_compared
             && gives_goods(program)?
-            && self.inventory.for_tenant(tenant).await?.is_some()
+            && self.inventory.get()?.is_some()
         {
             let problem = FieldError::new(
                 "program",
@@ -283,7 +283,7 @@ impl PromotionService {
             problems.push(FieldError::new("notified_on", "future", "must not be in the future"));
         }
         text::finish(problems)?;
-        let costs_known = self.inventory.for_tenant(tenant).await?.is_some();
+        let costs_known = self.inventory.get()?.is_some();
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;
             let before = lock_program(&transaction, id).await?;
@@ -339,7 +339,7 @@ fn gives_goods(program: &Program) -> Result<bool, Error> {
 /// Quà có bị hạ hay không thì ai thử giỏ cũng thấy, nên người khai phải là người vốn được xem giá vốn, ở mọi nút: nơi bán lấy hàng từ kho của bất kỳ nút nào. Quà phải nêu từng món:
 /// danh mục, thương hiệu thì người sửa danh mục thêm được món mà người khai chưa xét.
 ///
-/// `new`: lời khai mới thì không được thì là lỗi. Lời khai có từ trước (lúc gói chưa có kho) thì vẫn giữ được, chỉ là vẫn không đối chiếu.
+/// `new`: lời khai mới thì không được thì là lỗi. Lời khai có từ trước (lúc chương trình chưa có module kho) thì vẫn giữ được, chỉ là vẫn không đối chiếu.
 async fn may_compare(
     transaction: &TenantTx,
     tenant: &TenantContext,

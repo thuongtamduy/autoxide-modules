@@ -83,7 +83,7 @@ async fn chung_cu_va_don() {
             (409, "catalog.restriction_active".to_owned())
         );
         lift(&app, &fresh).await;
-        // Tên người đứng tên giấy tờ nằm ở bảng riêng: xoá chứng cứ không xoá nó, vì hàng của một nhánh đã tách có thể còn cần. Muốn xoá ngay thì
+        // Tên người đứng tên giấy tờ nằm ở bảng riêng: xoá chứng cứ không xoá nó, vì chứng cứ khác có thể còn cần. Muốn xoá ngay thì
         // `erase-holder`; không thì job dọn xoá khi hết hạn giữ.
         let tenant = app.default_tenant();
         let holder = Uuid::now_v7();

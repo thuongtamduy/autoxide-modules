@@ -362,7 +362,7 @@ async fn products(
     let values = read.find::<AttributeValue>().filter(AttributeValue::PRODUCT_ID.is_in(ids()));
     let values = values.filter(AttributeValue::KIND.eq("text".to_owned()));
     let values = values.order_asc(AttributeValue::ID).all().await?;
-    // Định nghĩa đã ở lại khách cũ sau một lượt tách: `catalog` không hiện giá trị đó ở đâu, nên ở đây cũng không.
+    // Định nghĩa không còn: `catalog` không hiện giá trị đó ở đâu, nên ở đây cũng không.
     let known = read.find::<Attribute>();
     let known = known.filter(Attribute::ID.is_in(values.iter().map(|value| value.attribute_id)));
     let known: Vec<(Uuid, bool)> = known.select((Attribute::ID, Attribute::VISIBLE)).all().await?;

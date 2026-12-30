@@ -1,9 +1,8 @@
-//! Đối chiếu với `content` và với các lượt tách / gộp khách sau khi module lỡ event (bị tắt, gói của khách không có nó hay đang chỉ đọc): core gọi job này một lần cho khách đó khi
-//! module chạy lại (`Manifest::after_missed_events`).
+//! Đối chiếu với `content` sau khi module lỡ event (từng bị tắt): core gọi job này một lần cho mỗi khách khi module chạy lại
+//! (`Manifest::after_missed_events`).
 //!
-//! Bình luận giữ bản sao trạng thái của module khác: bài bị xoá thì hẹn xoá bình luận, bài đổi nút thì luồng đi theo. Bản tin có việc phải làm một lần khi
-//! dữ liệu vừa sang khách khác (`newsletter/homes.rs`). Phần còn lại không cần: lời từ chối ở `privacy` được hỏi lại trước mỗi thư, địa chỉ bị trả lại
-//! thì lần gửi sau lại bị trả.
+//! Bình luận giữ bản sao trạng thái của module khác: bài bị xoá thì hẹn xoá bình luận, bài đổi nút thì luồng đi theo. Phần còn lại không cần: lời từ chối
+//! ở `privacy` được hỏi lại trước mỗi thư, địa chỉ bị trả lại thì lần gửi sau lại bị trả.
 
 use std::sync::Arc;
 
@@ -19,7 +18,6 @@ use uuid::Uuid;
 
 use crate::comments::entity::Thread;
 use crate::comments::service::Comments;
-use crate::newsletter::Arrived;
 
 pub(crate) const KIND: &str = "engage.reconcile";
 
@@ -39,16 +37,11 @@ impl Job for Continue {
 
 struct Reconcile {
     comments: Arc<Comments>,
-    arrived: Arc<Arrived>,
     jobs: JobQueue,
 }
 
-pub(crate) fn start(
-    context: &mut StartContext<'_>,
-    comments: Arc<Comments>,
-    arrived: Arc<Arrived>,
-) -> Result<(), Error> {
-    let reconcile = Reconcile { comments, arrived, jobs: context.kernel()? };
+pub(crate) fn start(context: &mut StartContext<'_>, comments: Arc<Comments>) -> Result<(), Error> {
+    let reconcile = Reconcile { comments, jobs: context.kernel()? };
     context.job(JobRegistration::new(KIND, Arc::new(reconcile)))
 }
 
@@ -57,10 +50,7 @@ impl JobHandler for Reconcile {
     async fn run(&self, job: &JobContext) -> Result<(), Error> {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         let after = match &job.payload {
-            payload if payload.is_null() => {
-                self.arrived.catch_up(tenant).await?;
-                Uuid::nil()
-            }
+            payload if payload.is_null() => Uuid::nil(),
             payload => {
                 let next: Continue =
                     serde_json::from_value(payload.clone()).map_err(Error::internal)?;

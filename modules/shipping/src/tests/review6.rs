@@ -1,16 +1,14 @@
-//! Phản ví dụ của lượt kiểm độc lập thứ hai: cách ly khách, tách / gộp, quyền của agent.
+//! Phản ví dụ của lượt kiểm độc lập thứ hai: cách ly khách, khách tạm nghỉ hay chỉ đọc, quyền của agent.
 
 use autoxide_kernel::access::{ActorKind, Principal};
 use autoxide_testkit::{MemoryStorage, tool};
 
-use self::outside::{SqlQueries as _, Storage};
-use super::carrier::{FakeCarrier, Mood};
+use self::outside::Storage;
 use super::*;
 use crate::entity::Update;
 
 #[cfg(test)]
 mod outside {
-    pub(super) use autoxide_kernel::unstable::db::SqlQueries;
     pub(super) use autoxide_kernel::unstable::storage::Storage;
 }
 
@@ -33,12 +31,7 @@ struct Shop {
 async fn world(test: &TestDatabase) -> World {
     let app = builder(test)
         .tenant("acme")
-        .tenant_dedicated("big")
-        .placement("spare")
-        .placement("spare2")
-        .placement("spare3")
         .principal_in("acme", "boss", boss())
-        .principal_in("big", "big", boss())
         .publish_users()
         .provide::<dyn Storage>(std::sync::Arc::new(MemoryStorage::new()))
         .build()
@@ -79,18 +72,8 @@ impl World {
         (order, parcel)
     }
 
-    async fn split(&self, from: &str, org: OrgId, name: &str, place: &str) -> TenantContext {
-        let made = self.app.split_tenant(from, org, name, place).await.unwrap();
-        self.app.users().set(name, boss().in_tenant(made.id()));
-        made
-    }
-
     async fn seen(&self, who: &str, parcel: &Value) -> Value {
         ok(&self.app, who, "GET", &format!("/shipping/parcels/{}", id(parcel)), None).await
-    }
-
-    fn carrier(&self) -> std::sync::Arc<FakeCarrier> {
-        self.app.api::<FakeCarrier>().unwrap()
     }
 }
 
@@ -159,205 +142,7 @@ async fn agent_ghi_tien_kem_buoc_giao_rest() {
     .unwrap();
 }
 
-/// `acme` tách ra `north` (mang kiện đặt bằng tài khoản của acme), rồi `acme` gộp vào `big`. Người vận hành đổi địa chỉ ở hãng (và khoá ký) sang của `big`, đúng như tài liệu dặn. Tin về
-/// kiện của `north` phải tới `north`.
-#[tokio::test]
-async fn doi_dia_chi_sang_khach_nhan_khi_da_tung_tach() {
-    TestDatabase::run(async |test| {
-        let world = world(test).await;
-        let app = &world.app;
-        let a = world.shop(world.tree.a.as_uuid(), "A").await;
-        let (order, parcel) = world.packed("boss", &a).await;
-        world.split("acme", world.tree.a, "north", "spare").await;
-        drain(app).await;
-        let big = app.tenant("big").await.unwrap();
-        let there = Tree::plant(&big).await;
-        app.merge_tenant("acme", "big", there.root).await.unwrap();
-        drain(app).await;
-        app.clock().set(at("2026-12-20T07:00:00Z"));
-        let hook = hook_of(app, "big").await;
-        let said =
-            news("1", &parcel["tracking_code"], "delivered", "2026-12-20T06:00:00Z", Some(125_000));
-        let (status, answer) = send(app, &hook, big.id(), &said).await;
-        assert_eq!(status.as_u16(), 200, "{answer}");
-        pass(app, Duration::from_mins(20)).await;
-        let (_, kept) = call(app, "big", "GET", "/shipping/updates", None).await;
-        let seen = world.seen("north", &parcel).await;
-        let paid = ok(app, "north", "GET", &format!("/orders/{}", id(&order)), None).await;
-        assert_eq!(
-            (&seen["status"], minor(&paid["amounts"], "paid_minor")),
-            (&json!("delivered"), 125_000),
-            "hãng nhận 200 mà tin và tiền không tới kiện; nó nằm ở big: {kept}"
-        );
-    })
-    .await
-    .unwrap();
-}
-
-/// Đối chứng: cùng kịch bản, hãng giữ địa chỉ cũ (ký bằng khoá của khách nhận) thì tin tới.
-#[tokio::test]
-async fn doi_chung_giu_dia_chi_cu() {
-    TestDatabase::run(async |test| {
-        let world = world(test).await;
-        let app = &world.app;
-        let a = world.shop(world.tree.a.as_uuid(), "A").await;
-        let old = hook_of(app, "boss").await;
-        let (_, parcel) = world.packed("boss", &a).await;
-        world.split("acme", world.tree.a, "north", "spare").await;
-        drain(app).await;
-        let big = app.tenant("big").await.unwrap();
-        let there = Tree::plant(&big).await;
-        app.merge_tenant("acme", "big", there.root).await.unwrap();
-        drain(app).await;
-        app.clock().set(at("2026-12-20T07:00:00Z"));
-        let said =
-            news("1", &parcel["tracking_code"], "delivered", "2026-12-20T06:00:00Z", Some(125_000));
-        assert_eq!(send(app, &old, big.id(), &said).await.0.as_u16(), 200);
-        assert_eq!(world.seen("north", &parcel).await["status"], "delivered");
-    })
-    .await
-    .unwrap();
-}
-
-/// `acme` gộp vào `big` dưới nút `a`; đổi địa chỉ ở hãng sang của `big`; rồi `big` tách nút `a`: hãng vẫn gửi tới địa chỉ của `big` về kiện cũ.
-#[tokio::test]
-async fn gop_doi_dia_chi_roi_tach_nut_tren() {
-    TestDatabase::run(async |test| {
-        let world = world(test).await;
-        let app = &world.app;
-        let a = world.shop(world.tree.a.as_uuid(), "A").await;
-        let (_, parcel) = world.packed("boss", &a).await;
-        let big = app.tenant("big").await.unwrap();
-        let there = Tree::plant(&big).await;
-        app.merge_tenant("acme", "big", there.a).await.unwrap();
-        drain(app).await;
-        let hook = hook_of(app, "big").await;
-        world.split("big", there.a, "middle", "spare2").await;
-        drain(app).await;
-        app.clock().set(at("2026-12-20T07:00:00Z"));
-        let said =
-            news("1", &parcel["tracking_code"], "delivered", "2026-12-20T06:00:00Z", Some(125_000));
-        let (status, answer) = send(app, &hook, big.id(), &said).await;
-        assert_eq!(status.as_u16(), 200, "{answer}");
-        pass(app, Duration::from_mins(20)).await;
-        assert_eq!(world.seen("middle", &parcel).await["status"], "delivered");
-    })
-    .await
-    .unwrap();
-}
-
-/// Kiện của `who` thành `elsewhere`: lệnh huỷ đang dở lúc tách.
-async fn half_cancelled(world: &World, shop: &Shop) -> Value {
-    let (_, parcel) = world.packed("boss", shop).await;
-    world.carrier().set(Mood::Down);
-    let uri = format!("/shipping/parcels/{}/cancel", id(&parcel));
-    ok(&world.app, "boss", "POST", &uri, Some(json!({}))).await;
-    parcel
-}
-
-/// `north`, `south` cùng tách từ `acme`. Nhân viên `south` gõ (nhầm hay cố ý) mã vận đơn của `north` vào kiện `elsewhere` của mình: tin và tiền của kiện `north` không được sang `south`.
-#[tokio::test]
-async fn ma_go_tay_lay_tin_cua_khach_khac() {
-    TestDatabase::run(async |test| {
-        let world = world(test).await;
-        let app = &world.app;
-        let a = world.shop(world.tree.a.as_uuid(), "A").await;
-        let b = world.shop(world.tree.b.as_uuid(), "B").await;
-        let old = hook_of(app, "boss").await;
-        let (order, theirs) = world.packed("boss", &a).await;
-        let mine = half_cancelled(&world, &b).await;
-        world.split("acme", world.tree.a, "north", "spare").await;
-        app.clock().advance(Duration::from_hours(1));
-        world.split("acme", world.tree.b, "south", "spare2").await;
-        pass(app, Duration::from_mins(20)).await;
-        world.carrier().set(Mood::Kind);
-        assert_eq!(world.seen("south", &mine).await["booking"], "elsewhere");
-        let uri = format!("/shipping/parcels/{}", id(&mine));
-        let typed = json!({"tracking_code": theirs["tracking_code"]});
-        refused(app, "south", "PATCH", &uri, Some(typed), (409, "shipping.parcel_booked")).await;
-        // Lối khác: huỷ kiện đó, lập kiện mới và gõ mã.
-        let gone = json!({"cancelled_at_carrier": true});
-        ok(app, "south", "POST", &format!("{uri}/cancel"), Some(gone)).await;
-        let again = json!({"order_id": mine["order_id"], "tracking_code": theirs["tracking_code"]});
-        let mine = ok(app, "south", "POST", "/shipping/parcels", Some(again)).await;
-        app.clock().set(at("2026-12-20T09:00:00Z"));
-        let said =
-            news("1", &theirs["tracking_code"], "delivered", "2026-12-20T08:00:00Z", Some(125_000));
-        assert_eq!(send(app, &old, world.acme.id(), &said).await.0.as_u16(), 200);
-        pass(app, Duration::from_mins(20)).await;
-        let paid = ok(app, "north", "GET", &format!("/orders/{}", id(&order)), None).await;
-        assert_eq!(
-            (
-                &world.seen("north", &theirs).await["status"],
-                minor(&paid["amounts"], "paid_minor"),
-                &world.seen("south", &mine).await["status"]
-            ),
-            (&json!("delivered"), 125_000, &json!("waiting")),
-            "tin của north sang south"
-        );
-    })
-    .await
-    .unwrap();
-}
-
-/// Huỷ kiện `elsewhere`, lập kiện khác và gõ nhầm mã của một kiện còn ở khách cũ, rồi gộp về: phải gộp được.
-#[tokio::test]
-async fn ma_go_nham_chan_luot_gop() {
-    TestDatabase::run(async |test| {
-        let world = world(test).await;
-        let app = &world.app;
-        let a = world.shop(world.tree.a.as_uuid(), "A").await;
-        let b = world.shop(world.tree.b.as_uuid(), "B").await;
-        let (_, stays) = world.packed("boss", &b).await;
-        let goes = half_cancelled(&world, &a).await;
-        world.split("acme", world.tree.a, "north", "spare").await;
-        pass(app, Duration::from_mins(20)).await;
-        world.carrier().set(Mood::Kind);
-        let uri = format!("/shipping/parcels/{}", id(&goes));
-        let gone = json!({"cancelled_at_carrier": true});
-        ok(app, "north", "POST", &format!("{uri}/cancel"), Some(gone)).await;
-        let again = json!({"order_id": goes["order_id"], "tracking_code": stays["tracking_code"]});
-        ok(app, "north", "POST", "/shipping/parcels", Some(again)).await;
-        drain(app).await;
-        let merged = app.merge_tenant("north", "acme", world.tree.root).await;
-        assert!(merged.is_ok(), "gộp bị chặn: {}", merged.err().unwrap());
-    })
-    .await
-    .unwrap();
-}
-
-/// Kiện `elsewhere` ĐÃ có mã, gộp về rồi đặt lại ("huỷ và đặt lại được như cũ"): phải về `booked`, và thôi hỏi hãng.
-#[tokio::test]
-async fn gop_ve_dat_lai_kien_da_co_ma() {
-    TestDatabase::run(async |test| {
-        let world = world(test).await;
-        let app = &world.app;
-        let a = world.shop(world.tree.a.as_uuid(), "A").await;
-        let parcel = half_cancelled(&world, &a).await;
-        world.split("acme", world.tree.a, "north", "spare").await;
-        pass(app, Duration::from_mins(20)).await;
-        world.carrier().set(Mood::Kind);
-        assert_eq!(world.seen("north", &parcel).await["booking"], "elsewhere");
-        app.merge_tenant("north", "acme", world.tree.root).await.unwrap();
-        drain(app).await;
-        let uri = format!("/shipping/parcels/{}", id(&parcel));
-        ok(app, "boss", "POST", &format!("{uri}/book"), None).await;
-        pass(app, Duration::from_mins(20)).await;
-        let calls = world.carrier().calls("book");
-        pass(app, Duration::from_mins(20)).await;
-        let seen = world.seen("boss", &parcel).await;
-        let label = app.get(&format!("/api/v1{uri}/label")).token("boss").send().await.unwrap();
-        assert_eq!(
-            (&seen["booking"], label.status_code().as_u16(), world.carrier().calls("book")),
-            (&json!("booked"), 200, calls),
-            "kẹt: {seen}"
-        );
-    })
-    .await
-    .unwrap();
-}
-
-/// Khách ghi trong địa chỉ đang tạm nghỉ: hãng được bảo là không nhận, và không có gì được ghi.
+/// Khách của địa chỉ đang tạm nghỉ: hãng được bảo là không nhận, và không có gì được ghi.
 #[tokio::test]
 async fn khach_tam_nghi_bao_gui_lai() {
     TestDatabase::run(async |test| {
@@ -367,14 +152,7 @@ async fn khach_tam_nghi_bao_gui_lai() {
         let old = hook_of(app, "boss").await;
         let (_, parcel) = world.packed("boss", &a).await;
         drain(app).await;
-        let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
-        let sql = write
-            .sql("UPDATE kernel_tenants SET status = :status WHERE id = :id")
-            .bind("status", "suspended".to_owned())
-            .bind("id", world.acme.id().as_uuid());
-        assert_eq!(sql.execute().await.unwrap(), 1);
-        write.commit().await.unwrap();
-        app.registry().invalidate(world.acme.id());
+        super::shop::turn(app, &world.acme, "suspended").await;
         let said = news("1", &parcel["tracking_code"], "picked_up", "2026-12-20T03:00:00Z", None);
         let (status, answer) = send(app, &old, world.acme.id(), &said).await;
         assert_eq!(status.as_u16(), 403, "{answer}");
@@ -384,51 +162,7 @@ async fn khach_tam_nghi_bao_gui_lai() {
     .unwrap();
 }
 
-/// Gộp hai lần: `north` → `acme` → `big`. Địa chỉ nào cũ cũng tới đúng kiện, ký bằng khoá của `big`; không khoá cũ nào còn qua.
-#[tokio::test]
-async fn gop_hai_lan() {
-    TestDatabase::run(async |test| {
-        let world = world(test).await;
-        let app = &world.app;
-        let a = world.shop(world.tree.a.as_uuid(), "A").await;
-        let b = world.shop(world.tree.b.as_uuid(), "B").await;
-        let old = hook_of(app, "boss").await;
-        let (_, one) = world.packed("boss", &b).await;
-        let north = world.split("acme", world.tree.a, "north", "spare").await;
-        drain(app).await;
-        let new = hook_of(app, "north").await;
-        let (_, two) = world.packed("north", &a).await;
-        app.merge_tenant("north", "acme", world.tree.root).await.unwrap();
-        drain(app).await;
-        let big = app.tenant("big").await.unwrap();
-        let there = Tree::plant(&big).await;
-        app.merge_tenant("acme", "big", there.b).await.unwrap();
-        drain(app).await;
-        app.clock().set(at("2026-12-20T07:00:00Z"));
-        let last = hook_of(app, "big").await;
-        for (hook, parcel, event) in [(&old, &one, "1"), (&new, &two, "2")] {
-            let said =
-                news(event, &parcel["tracking_code"], "picked_up", "2026-12-20T05:00:00Z", None);
-            for signer in [north.id(), world.acme.id()] {
-                assert_eq!(send(app, hook, signer, &said).await.0.as_u16(), 503);
-            }
-            assert_eq!(send(app, hook, big.id(), &said).await.0.as_u16(), 200);
-            assert_eq!(world.seen("big", parcel).await["status"], "picked_up");
-            let said =
-                news(event, &parcel["tracking_code"], "delivered", "2026-12-20T06:00:00Z", None);
-            // Cùng mã tin là cùng một tin; tin khác thì tới địa chỉ của khách nhận.
-            let mut said = said;
-            said[0]["id"] = json!(format!("{event}b"));
-            assert_eq!(send(app, &last, big.id(), &said).await.0.as_u16(), 200);
-            assert_eq!(world.seen("big", parcel).await["status"], "delivered");
-        }
-        assert_eq!(audit_tenant(app, &big).await, 2);
-    })
-    .await
-    .unwrap();
-}
-
-/// Khách chỉ đọc (người vận hành đặt): không tin nào được ghi, và hãng nhận 503 để gửi lại sau.
+/// Khách chỉ đọc (người vận hành đặt): không tin nào được ghi, và hãng nhận 403 để gửi lại sau.
 #[tokio::test]
 async fn khach_chi_doc() {
     TestDatabase::run(async |test| {
@@ -438,14 +172,7 @@ async fn khach_chi_doc() {
         let old = hook_of(app, "boss").await;
         let (_, parcel) = world.packed("boss", &a).await;
         drain(app).await;
-        let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
-        let sql = write
-            .sql("UPDATE kernel_tenants SET read_only = :yes WHERE id = :id")
-            .bind("yes", true)
-            .bind("id", world.acme.id().as_uuid());
-        assert_eq!(sql.execute().await.unwrap(), 1);
-        write.commit().await.unwrap();
-        app.registry().invalidate(world.acme.id());
+        app.set_read_only("acme", true).await.unwrap();
         app.clock().set(at("2026-12-20T07:00:00Z"));
         let uri = format!("/shipping/parcels/{}/status", id(&parcel));
         let step = json!({"status": "in_transit"});

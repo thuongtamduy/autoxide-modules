@@ -78,11 +78,9 @@ impl InventoryService {
             // Khoá lần giữ trước: hai lệnh hoàn của cùng một lần giữ đi lần lượt, nên `returned` không bị đếm sót.
             let Locked { row, mut lines, .. } = self.locked_hold(&transaction, hold).await?;
             let find = transaction.find::<Movement>().filter(Movement::HOLD_ID.eq(Some(row.id)));
-            // Có thể có hai: hai khách tách từ một, mỗi bên hoàn phần của mình bằng cùng một khoá, rồi gộp về.
-            let done = find.filter(Movement::KEY.eq(Some(key.clone()))).all().await?;
-            if !done.is_empty() {
+            if let Some(done) = find.filter(Movement::KEY.eq(Some(key.clone()))).one().await? {
                 // Cùng khoá mà là lần hoàn khác: nói ra, không được im lặng bỏ mất hàng hoàn.
-                let same = done.iter().any(|done| done.asked.as_ref() == Some(asked));
+                let same = done.asked.as_ref() == Some(asked);
                 return if same { Ok(row) } else { Err(return_key_reused(key)) };
             }
             // Chỉ phần đã rời kho mới quay về được; phần khác của lần giữ có thể vẫn đang giữ.

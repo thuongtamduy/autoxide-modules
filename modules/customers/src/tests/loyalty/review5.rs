@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use autoxide_kernel::privacy::Subject;
 
 use super::merging::merge;
-use super::moving::{World, world};
 use super::*;
 use crate::api::Customers;
 use crate::duplicates::check;
@@ -39,60 +38,49 @@ async fn row(club: &Club, id: Uuid) -> Member {
     read.find::<Member>().filter(Member::CUSTOMER_ID.eq(id)).one().await.unwrap().unwrap()
 }
 
-/// Ngân gõ email của Ada vào hồ sơ của mình ở nhánh Bắc, tham gia, có 500 điểm. Nhân viên tách nhánh rồi gỡ tài khoản.
-async fn stranger(test: &TestDatabase, split: bool) -> (World, Uuid) {
-    let mut world = world(test).await;
-    let north = world.member_at("Ngân", world.north).await;
-    let club = &world.club;
-    ok(club, "PATCH", "/me", "ngan", Some(json!({"name": "Ngân"}))).await;
-    let own = ok(club, "GET", "/me", "ngan", None).await;
-    let body = json!({"source_id": own["id"], "source_version": "*", "account_verified": true});
-    let sent = club.post(&format!("{API}/{north}/merge")).token("boss").header("if-match", "*");
-    assert!(sent.json(body).send().await.unwrap().status_code().is_success());
-    ok(club, "PATCH", "/me", "ngan", Some(json!({"email": MAIL}))).await;
-    club.gives(north, 500).await;
-    if split {
-        world.split().await;
-    }
-    detaches(&world.club, north).await;
-    (world, north)
+/// Ngân gõ email của Ada vào hồ sơ của mình ở quầy, tham gia, có 500 điểm. Rồi nhân viên gỡ tài khoản.
+async fn stranger(test: &TestDatabase) -> (Club, Uuid) {
+    let club = club(test).await;
+    let ngan = club.member("Ngân").await;
+    let own = ok(&club, "PATCH", "/me", "lan", Some(json!({"name": "Ngân"}))).await;
+    merge(&club, ngan, uuid(&text(&own["id"]))).await;
+    ok(&club, "PATCH", "/me", "lan", Some(json!({"email": MAIL}))).await;
+    club.gives(ngan, 500).await;
+    detaches(&club, ngan).await;
+    (club, ngan)
 }
 
-/// Người có email thật không đọc, không xoá được hồ sơ của người từng gõ email đó, dù tài khoản đã gỡ, trước hay sau khi tách, và dù lượt kiểm sáng hay lệnh sửa tên đã chạy qua.
+/// Người có email thật không đọc, không xoá được hồ sơ của người từng gõ email đó, dù tài khoản đã gỡ, và dù lượt kiểm sáng hay lệnh sửa tên đã chạy qua.
 #[tokio::test]
 async fn email_tu_go_cua_tai_khoan_da_go() {
-    for split in [false, true] {
-        TestDatabase::run(async |test| {
-            let (world, north) = stranger(test, split).await;
-            let club = &world.club;
-            let named = json!([{"customer_id": north, "matched": "email"}]);
-            assert_eq!(exported(club).await, (0, named.clone()));
-            // Không việc nào dưới đây là "nhân viên đã kiểm email".
-            check(&club.here).await.unwrap();
-            let uri = format!("/{north}");
-            ok(club, "PATCH", &uri, club.who, Some(json!({"name": "Ngân Lê"}))).await;
-            assert_eq!(exported(club).await, (0, named));
-            erases(club).await;
-            let left = ok(club, "GET", &uri, club.who, None).await;
-            assert_eq!((&left["name"], &left["email"]), (&json!("Ngân Lê"), &Value::Null));
-            assert_eq!(club.points(north).await, 500);
-            // Nhân viên ghi email thì hồ sơ là người đó.
-            ok(club, "PATCH", &uri, club.who, Some(json!({"email": MAIL}))).await;
-            assert_eq!(exported(club).await, (1, json!([])));
-            erases(club).await;
-            assert_eq!(refused(club, "GET", &uri, club.who, None).await.0, 404);
-        })
-        .await
-        .unwrap();
-    }
+    TestDatabase::run(async |test| {
+        let (club, ngan) = &stranger(test).await;
+        let named = json!([{"customer_id": ngan, "matched": "email"}]);
+        assert_eq!(exported(club).await, (0, named.clone()));
+        // Không việc nào dưới đây là "nhân viên đã kiểm email".
+        check(&club.here).await.unwrap();
+        let uri = format!("/{ngan}");
+        ok(club, "PATCH", &uri, club.who, Some(json!({"name": "Ngân Lê"}))).await;
+        assert_eq!(exported(club).await, (0, named));
+        erases(club).await;
+        let left = ok(club, "GET", &uri, club.who, None).await;
+        assert_eq!((&left["name"], &left["email"]), (&json!("Ngân Lê"), &Value::Null));
+        assert_eq!(club.points(*ngan).await, 500);
+        // Nhân viên ghi email thì hồ sơ là người đó.
+        ok(club, "PATCH", &uri, club.who, Some(json!({"email": MAIL}))).await;
+        assert_eq!(exported(club).await, (1, json!([])));
+        erases(club).await;
+        assert_eq!(refused(club, "GET", &uri, club.who, None).await.0, 404);
+    })
+    .await
+    .unwrap();
 }
 
 /// Nhân viên thêm Ada thật: email về hồ sơ của Ada, và chỉ hồ sơ đó là của Ada. Gộp hai hồ sơ thì phải nói đã kiểm.
 #[tokio::test]
 async fn nguoi_co_email_that() {
     TestDatabase::run(async |test| {
-        let (world, north) = stranger(test, false).await;
-        let club = &world.club;
+        let (club, north) = &stranger(test).await;
         let ada = customer(club, "boss", json!({"name": "Ada", "email": MAIL})).await;
         let named = json!([{"customer_id": north, "matched": "email"}]);
         assert_eq!(exported(club).await, (1, named));
@@ -455,7 +443,7 @@ async fn nhap_so_du_co_nguoi_chua_du_tuoi() {
     .unwrap();
 }
 
-/// Gộp hồ sơ lúc chưa bộ quy tắc nào chạy (bên nhận của một lượt gộp khách thuê mới bắt đầu ngày sau): tới ngày đó thì hạng đặt tay của hồ sơ nguồn vẫn còn.
+/// Gộp hồ sơ lúc chưa bộ quy tắc nào chạy: tới ngày đó thì hạng đặt tay của hồ sơ nguồn vẫn còn.
 #[tokio::test]
 async fn gop_ho_so_luc_quy_tac_con_cho_ngay() {
     TestDatabase::run(async |test| {

@@ -74,7 +74,7 @@ impl CustomerService {
                 (resealed(sealer, tenant.id(), &theirs, target.id)?, theirs.identity_end.clone())
             }
         };
-        // Chưa quy tắc nào chạy (vừa gộp khách thuê, quy tắc bên nhận bắt đầu ngày sau) thì chưa so được hạng nào cao hơn: giữ hạng đặt tay của đích, không có thì của nguồn,
+        // Chưa quy tắc nào chạy thì chưa so được hạng nào cao hơn: giữ hạng đặt tay của đích, không có thì của nguồn,
         // để lượt xét ở ngày quy tắc chạy còn thấy nó. Hạng tự đạt thì lượt đó đo lại từ chi tiêu.
         let given = match (&rules, own.given_tier) {
             (None, None) => (theirs.given_tier, theirs.given_until),

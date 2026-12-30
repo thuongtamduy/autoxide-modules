@@ -2,7 +2,7 @@
 //!
 //! Danh sách là một phần của khối sản phẩm (một nhánh `Edit::Related`, cùng phiên bản). Một chiều: chọn B cho A không đặt A cho B.
 //! Website chỉ hiện hàng nó đang bán ở ngôn ngữ đang xem; hàng ngừng bán ở lại danh sách và tự hiện lại khi bán lại. Mục trỏ tới thứ
-//! không còn (ở lại khách cũ sau lượt tách) chỉ là không hiện.
+//! không còn (đã xoá hẳn) chỉ là không hiện.
 
 mod entity;
 mod events;

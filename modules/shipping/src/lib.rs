@@ -32,7 +32,6 @@ mod permissions;
 mod problems;
 mod provided;
 mod rates;
-mod relocation;
 mod said;
 mod senders;
 mod service;
@@ -89,7 +88,6 @@ impl Module for ShippingModule {
         )
         .depends_on(["address", "content", "catalog", "orders"])
         .migrations(migration::all)
-        .relocation(relocation::relocation())
         .provides::<dyn api::Shipping>()
         .provides::<dyn ShippingRates>()
         .optional::<dyn autoxide_notifications::api::Notifier>()
@@ -99,7 +97,6 @@ impl Module for ShippingModule {
         .permissions(permissions::all())
         .events(events::all())
         .schedules(jobs::schedules())
-        .cross_tenant([webhooks::RECEIVE])
         .retention(retention())
         .translation("vi", include_str!("../locales/vi.json"))
         .error_docs(ERROR_DOCS)
@@ -118,10 +115,8 @@ impl Module for ShippingModule {
             outbox: context.kernel()?,
             jobs: context.kernel()?,
             reads: (*context.require::<SensitiveReads>()?).clone(),
-            directory: context.kernel()?,
             webhooks: (*context.require::<InboundWebhooks>()?).clone(),
             carriers: carriers::Carriers::new(context)?,
-            hanging: webhooks::Hanging::default(),
             labels: labels::LabelFiles {
                 store: autoxide_files::api::RecordFiles::new(context),
                 attached: context.require::<dyn autoxide_files::api::Attachments>().ok(),
@@ -132,8 +127,7 @@ impl Module for ShippingModule {
         #[cfg(test)]
         context.provide::<ShippingService>(service.clone())?;
         context.provide::<dyn ShippingRates>(Arc::new(rates::Fees(service.clone())))?;
-        let reconcile = Arc::new(Reconcile(service.clone()));
-        context.job(JobRegistration::new(jobs::RECONCILE, reconcile.clone()))?;
+        context.job(JobRegistration::new(jobs::RECONCILE, Arc::new(Reconcile(service.clone()))))?;
         context.job(JobRegistration::new(jobs::START_DAY, Arc::new(StartDay(service.clone()))))?;
         context.job(JobRegistration::new(WorkUpdates::KIND, Arc::new(Import(service.clone()))))?;
         context
@@ -143,9 +137,6 @@ impl Module for ShippingModule {
             let receiver = Receiver { service: service.clone(), carrier: carrier.clone() };
             context.inbound_webhook(hook, Arc::new(receiver))?;
         }
-        // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, và kiện vừa sang có thể đang dở một bước với đơn.
-        let moved = Subscription::new(relocation::FINISHED, reconcile);
-        context.subscribe(moved.allowed_while_read_only())?;
         for event in follow::EVENTS {
             context.subscribe(Subscription::new(event, Arc::new(Follower(service.clone()))))?;
         }

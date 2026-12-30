@@ -16,17 +16,16 @@ pub(crate) mod images;
 mod law_gaps;
 mod leaks;
 mod migration;
-pub(crate) mod moves;
 mod one_price;
 mod org;
 mod products;
 mod public;
 mod public_matrix;
 mod races;
-mod relocation;
 pub(crate) mod tools;
 mod tools_manage;
 mod trash;
+pub(crate) mod whole;
 
 use autoxide_kernel::tenancy::{OrgId, OrgTree};
 use autoxide_testkit::http::{Method, StatusCode};

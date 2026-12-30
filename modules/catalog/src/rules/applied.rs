@@ -229,7 +229,7 @@ where
     for subject in subjects {
         let chain: HashSet<Uuid> =
             chains.get(&subject.org).into_iter().flatten().copied().collect();
-        // Đi lên từ từng danh mục của sản phẩm; cây đứt (sau khi tách khách) thì dừng ở chỗ đứt.
+        // Đi lên từ từng danh mục của sản phẩm; cây đứt thì dừng ở chỗ đứt.
         let mut above: HashSet<Uuid> = HashSet::new();
         for start in subject.categories {
             let mut next = Some(*start);

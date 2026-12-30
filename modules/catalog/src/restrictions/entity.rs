@@ -29,13 +29,9 @@ pub(crate) struct Restriction {
     pub tenant_id: TenantKey,
     /// Ẩn ở nút này và các nút dưới nó.
     pub org_id: Uuid,
-    /// `org_id` là nút của chính thứ bị ẩn: ẩn ở mọi website. Ghi riêng vì bản chép của một danh mục dùng chung (tách khách) đổi nút.
+    /// `org_id` là nút của chính thứ bị ẩn: ẩn ở mọi website. Ghi riêng để mỗi request công khai chỉ hỏi một index của sổ, không nối với bảng của
+    /// thứ bị ẩn; sản phẩm, danh mục không đổi nút nên nó luôn đúng.
     pub whole: bool,
-    /// Nút của thứ bị ẩn, như `relocation::rehome` biết lần cuối. Sản phẩm, danh mục không đổi nút, nên nó khác nút hiện tại của thứ đó chỉ
-    /// khi dòng này vừa được chép sang khách khác hay vừa gộp về.
-    pub target_org_id: Uuid,
-    /// Lệnh gốc: chính nó, hay lệnh mà dòng này được chép từ đó khi tách khách.
-    pub origin_id: Uuid,
     pub target_kind: String,
     pub target_id: Uuid,
     pub source: String,

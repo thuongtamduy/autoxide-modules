@@ -200,7 +200,7 @@ async fn cach_ly_khach() {
         let app = TestApp::builder(test)
             .tenant("a")
             .tenant("b")
-            .tenant_dedicated("c")
+            .tenant("c")
             .user_in("a", "ada", 1, &ALL)
             .user_in("b", "bea", 2, &ALL)
             .user_in("c", "cee", 3, &ALL)

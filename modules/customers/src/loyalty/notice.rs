@@ -95,7 +95,7 @@ pub(crate) fn start(context: &mut StartContext<'_>) -> Result<Notices, Error> {
 }
 
 impl Notices {
-    /// Gửi cho tài khoản `user`. Tài khoản không có ở khách thuê này (nhánh đã tách, tài khoản ở lại) thì thôi.
+    /// Gửi cho tài khoản `user`. Tài khoản không còn ở khách thuê này thì thôi.
     async fn tell(
         &self,
         tenant: &TenantContext,

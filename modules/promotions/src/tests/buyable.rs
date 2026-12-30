@@ -1,4 +1,4 @@
-//! Giá đã hiện thì đặt được, dù hồ sơ gộp, xoá, nhánh tách, gộp, event tới chậm. Đi tuần tự nên không ai giành lượt của ai: `offer_changed` là lỗi.
+//! Giá đã hiện thì đặt được, dù hồ sơ gộp, xoá, event tới chậm. Đi tuần tự nên không ai giành lượt của ai: `offer_changed` là lỗi.
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::privacy::Subject;
 
@@ -94,7 +94,7 @@ async fn checked(tenant: &TenantContext, grown: &[Uuid]) {
 async fn run(seed: u64) {
     TestDatabase::run(async |test| {
         let mut dice = Dice(seed);
-        let app = builder(test).tenant("acme").placement("spare").principal_in("acme", "boss", boss())
+        let app = builder(test).tenant("acme").principal_in("acme", "boss", boss())
             .user_in("acme", "lan", LAN, &[]).user_in("acme", "minh", MINH, &[]).publish_users().build().await.unwrap();
         app.clock().set(at(OPENING));
         let acme = app.tenant("acme").await.unwrap();
@@ -128,7 +128,7 @@ async fn run(seed: u64) {
             let body = json!({"org_id": org, "name": "mot", "email": format!("m{n}@example.com")});
             people.push(id(&ok(&app, "boss", "POST", "/customers", Some(body)).await));
         }
-        let (mut orders, mut log, mut away, mut splits, mut sold, mut offered): (Vec<String>, Vec<String>, bool, usize, usize, usize) = Default::default();
+        let (mut orders, mut log, mut sold, mut offered): (Vec<String>, Vec<String>, usize, usize) = Default::default();
         for step in 0..70 {
             app.clock().advance(Duration::from_mins(3));
             let typed: Vec<String> = (0..dice.roll(4)).map(|_| codes[dice.roll(codes.len())].clone()).collect();
@@ -210,35 +210,22 @@ async fn run(seed: u64) {
                     let made = id(&ok(&app, "boss", "POST", "/customers", Some(json!({"org_id": root, "name": "moi", "email": format!("n{step}@example.com")}))).await);
                     people.push(made);
                 }
-                13 if !away && splits == 0 => {
+                13 => {
                     drain(&app).await;
-                    // Nhánh B tách đi rồi về: đơn đi, lượt ở lại; hồ sơ, chương trình của B đi.
-                    app.split_tenant("acme", tree.b, "acme-b", "spare").await.unwrap();
-                    away = true;
-                    splits += 1;
-                    log.push(format!("{step} tách B"));
-                    // Lúc B ở ngoài thì bán ở gốc.
+                    // Bán dồn, event của các đơn này chưa giao.
                     for n in 0..4 {
                         let who = ["lan", "minh"][n % 2];
                         let order = buys(&app, who, &goods, &format!("a{step}x{n}"), &typed, &log).await;
                         orders.extend(order);
                         sold += 1;
                     }
-                    if dice.roll(2) == 0 {
-                        drain(&app).await;
-                    }
-                    app.merge_tenant("acme-b", "acme", tree.root).await.unwrap();
-                    log.push(format!("{step} gộp B về"));
                 }
-                _ => {
-                    drain(&app).await;
-                    away = false;
-                }
+                _ => drain(&app).await,
             }
         }
         drain(&app).await;
         pass(&app, Duration::from_days(1)).await;
-        crate::jobs::check_all(&service(&app), &acme).await.unwrap();
+        service(&app).check_orders(&acme, true).await.unwrap();
         checked(&acme, &grown).await;
         assert!(sold > 0 && offered > 0, "seed {seed}");
     })

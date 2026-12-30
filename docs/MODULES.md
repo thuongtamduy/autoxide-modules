@@ -6,7 +6,7 @@ Mỗi module phủ gì, và điều cần biết khi sửa. Lý do và giới h�
 biên dịch ở `server/tests/cli.rs` và dòng đầu `.env.example`.
 
 **Thêm module:** `cargo autoxide new <tên> --dir /tmp/x`, chép crate vào `modules/<tên>`, thêm một dòng `.module(…)` ở `server/src/main.rs`, xếp vào một nửa
-PostgreSQL ở `ci.yml`, khai `src/moderation.rs` và thêm vào `server/tests/moderation.rs`, rồi thêm một mục có bảng sáu thứ ở đây.
+PostgreSQL ở `ci.yml`, khai `src/moderation.rs` (nếu muốn bộ quét đọc) thì thêm vào `server/tests/moderation.rs`, rồi thêm một mục ở đây. Bắt buộc chỉ có MCP; bảng dưới ghi thêm thứ nào module có làm (AI, thông báo, nhập / xuất file, tìm kiếm chung, số liệu tổng quan), thứ không làm thì khỏi ghi.
 
 ## `content`
 
@@ -45,11 +45,12 @@ PostgreSQL ở `ci.yml`, khai `src/moderation.rs` và thêm vào `server/tests/m
   mới (400 `engage.form_token_used`); trang huỷ đăng ký xử lý 404. **Khi nâng máy chủ:** đặt `AUTOXIDE_HTTP_PUBLIC_URL` (`https`) thay `APP_ENGAGE_API_URL`, dừng
   hết bản cũ rồi mới `migrate up`.
 - **Trang quản trị phải sửa** (28/12/2026): tìm người đăng ký, dòng không gửi theo email thì gọi `POST …/subscribers/search`, `POST …/blocked/search`; `?email=` trên `GET` bị từ chối (400).
-- **Khi nâng lên `m0009`** (28/12/2026): khách đã nối bản tin với một mục đích thì đăng ký đang chờ bấm link lúc nâng phải đăng ký lại (bản cũ không ghi mục đích đã đọc); đăng ký đã xác nhận không đổi gì. Khách từng nhận dữ liệu của khách
-  khác thì đợt bản tin hẹn từ trước khi nâng có thể bị job đối chiếu dừng, kèm lý do `engage.newsletter_tenant_changed`: xem rồi hẹn lại. Cũng ở khách đó, chờ qua một lượt `privacy.forget_gone` (mỗi đêm) rồi mới khôi phục bình luận đã gỡ từ trước khi nâng.
+- **Khi nâng lên `m0009`** (28/12/2026): khách đã nối bản tin với một mục đích thì đăng ký đang chờ bấm link lúc nâng phải đăng ký lại (bản cũ không ghi mục đích đã đọc); đăng ký đã xác nhận không đổi gì.
+- **Khi nâng lên `m0010`:** chỉ đụng khách từng nhận dữ liệu của khách khác. Đợt bản tin đang hẹn hay đang gửi mà khách khác xếp lượt thì dừng, kèm lý do `engage.newsletter_tenant_changed`: xem người nhận rồi hẹn lại.
+  Đăng ký chờ xử lý mang thông báo của khách khác thì phải đăng ký lại. Link trong thư do khách khác gửi trước đó không mở được nữa (404).
 
 `locales/vi.json` giữ thứ tự khoá, câu trùng với câu của core phải dịch y như core; `ERRORS.md` mỗi phần một mục. Kernel chỉ nhận MỘT
-`PersonalData` và MỘT `SubjectData` mỗi module: mỗi phần viết `PersonPart` (theo tài khoản và theo email / số điện thoại), `people.rs` đăng ký chung. Kiểm email, số điện thoại: `modules_common::contact`. Migration `m0001`–`m0008` đã
+`PersonalData` và MỘT `SubjectData` mỗi module: mỗi phần viết `PersonPart` (theo tài khoản và theo email / số điện thoại), `people.rs` đăng ký chung. Kiểm email, số điện thoại: `modules_common::contact`. Migration `m0001`–`m0009` đã
 lên `main` nên không sửa nữa: thêm file mới. Chạm nội dung người lạ hay dữ liệu cá nhân thì kiểm độc lập trước khi push.
 
 ## `catalog`
@@ -81,7 +82,7 @@ khoá dòng sản phẩm, kiểm `If-Match`, ghi, kiểm lại điều kiện b�
 - **Mọi lệnh đổi dòng con của một khách khoá dòng khách trước** (`service.rs`), và email, số điện thoại chỉ ghi qua `contacts::hold`: đi đường khác là hỏng chống trùng.
 - **Điểm chỉ đổi qua một cửa (`loyalty/book.rs`):** dòng sổ, việc đã xảy ra và túi điểm ghi cùng transaction. Số dư phải tính lại được từ các việc (`loyalty/purse.rs`): thêm loại thay đổi mới thì thêm vào `Fact` và `events_of`. Thêm lệnh mới thì gọi `Book`; test mới gọi `audit` ở cuối. Tin về đơn thì tính lại số đáng có (`loyalty/orders.rs::due`), đừng cộng trừ theo từng event.
 - **Việc hằng ngày của chương trình chia chặng** (`loyalty/rounds.rs`): mỗi chặng một job, một người lỗi thì tách ra làm riêng. Đừng viết vòng lặp qua mọi hội viên trong một job.
-- **Số giấy tờ tuỳ thân** chỉ đọc, ghi qua `loyalty/joining.rs`; đổi ID khách thì phải mã hoá lại, và cột mã hoá khai ở `relocation.rs` (`sealed`).
+- **Số giấy tờ tuỳ thân** chỉ đọc, ghi qua `loyalty/joining.rs`; đổi ID khách thì phải mã hoá lại, và cột mã hoá khai bằng `Manifest::sealed` (`lib.rs`).
 - Thêm cột chứa dữ liệu của một người thì thêm vào `people.rs` (xuất, xoá) và `merge.rs`. Phần `/me` không bao giờ trả nhóm, nhãn, trạng thái, ghi chú, dấu nghi trùng. Kiểm độc lập trước khi push.
 
 ## `inventory`

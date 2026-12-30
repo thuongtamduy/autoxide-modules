@@ -194,10 +194,9 @@ pub(super) fn start(context: &mut StartContext<'_>) -> Result<Notices, Error> {
         notifier.declare(PRODUCTS_AT_RISK)?;
     }
     let notices = Notices { jobs: context.kernel()?, installed: notifier.is_some() };
-    // Đăng ký cả khi không có `notifications`: job xếp từ trước khi nó bị gỡ phải có chỗ chạy. Chạy cả khi gói của khách chỉ đọc, như lượt kiểm;
-    // `notifications` là module nền nên core không giữ job gửi của nó theo gói.
+    // Đăng ký cả khi không có `notifications`: job xếp từ trước khi nó bị gỡ phải có chỗ chạy.
     let teller = JobRegistration::new(TellShops::KIND, Arc::new(Teller { notifier }));
-    context.job(teller.allowed_while_read_only())?;
+    context.job(teller)?;
     Ok(notices)
 }
 

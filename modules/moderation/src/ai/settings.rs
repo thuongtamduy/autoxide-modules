@@ -29,7 +29,7 @@ use crate::permissions::{MODERATION_AI, MODERATION_READ};
 use crate::rescan::{self, Reason, lock_state};
 use crate::service::ModerationService;
 
-/// Mục đích của khoá khi mã hoá; cũng khai ở `lib.rs` để lệnh đổi khoá gốc và lượt tách / gộp khách mã hoá lại được.
+/// Mục đích của khoá khi mã hoá; cũng khai ở `lib.rs` để lệnh đổi khoá gốc mã hoá lại được.
 pub(crate) const KEY_PURPOSE: &str = "moderation.ai_key";
 pub(crate) const DAILY_LIMIT: i32 = 500;
 const DAILY_LIMIT_MAX: i32 = 20_000;
@@ -184,7 +184,7 @@ impl ModerationService {
         let read = tenant.db().read_latest();
         let hint = allows(principal, &read, &MODERATION_AI, scope::root(tenant)).await?;
         let settings = self.ai_settings(tenant).await?;
-        // Đang tắt thì không ai làm việc đang chờ (hàng của một khách khác vừa gộp vào mang theo việc của nó): kể ra thì trang báo "còn việc" mãi. Dòng vẫn
+        // Đang tắt thì không ai làm việc đang chờ: kể ra thì trang báo "còn việc" mãi. Dòng vẫn
         // ở đó, bật lên là chạy tiếp.
         let mut waiting = 0;
         if settings.as_ref().is_some_and(|row| row.texts || row.pictures) {

@@ -45,8 +45,7 @@ pub(crate) struct AttributeValue {
     /// coi hai NULL là khác nhau.
     pub owner_id: Uuid,
     pub attribute_id: Uuid,
-    /// Mã và kiểu của thuộc tính, chép lại (chúng không đổi được): giá trị vẫn đọc và vào chỉ mục lọc được khi định nghĩa ở lại khách cũ
-    /// sau một lượt tách.
+    /// Mã và kiểu của thuộc tính, chép lại (chúng không đổi được): giá trị tự đọc và vào chỉ mục lọc được, không phải nạp định nghĩa.
     pub code: String,
     pub kind: String,
     /// JSON theo kiểu của thuộc tính (`values.rs`).

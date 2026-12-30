@@ -44,7 +44,7 @@ impl ProductService {
         }
         if filter.unavailable {
             let broken = read.sub(Variant::ID).filter(Variant::ACTIVE.eq(true));
-            let hidden = Hidden::at(&read, tenant.id(), None).await?;
+            let hidden = Hidden::at(&read, None).await?;
             let broken = broken.filter(has_broken_part(&read, None, &hidden));
             find = find
                 .filter(Product::STATUS.eq(Status::Active.as_str().to_owned()))

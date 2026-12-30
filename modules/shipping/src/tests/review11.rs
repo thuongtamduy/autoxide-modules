@@ -1,4 +1,4 @@
-//! Phản ví dụ của lượt kiểm độc lập thứ sáu: tin đã gắn vào kiện gõ nhầm mã, mã của kiện đã huỷ hay của nhánh đã tách, hãng chưa kịp thấy vận đơn.
+//! Phản ví dụ của lượt kiểm độc lập thứ sáu: tin đã gắn vào kiện gõ nhầm mã, mã của kiện đã huỷ, hãng chưa kịp thấy vận đơn.
 
 use std::sync::Arc;
 
@@ -160,21 +160,9 @@ async fn packed(app: &TestApp, shop: &Shop, code: Option<&str>) -> (Value, Value
     (order, parcel)
 }
 
-async fn turn(app: &TestApp, tenant: &TenantContext, status: &str) {
-    let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
-    let sql = write
-        .sql("UPDATE kernel_tenants SET status = :status WHERE id = :id")
-        .bind("status", status.to_owned())
-        .bind("id", tenant.id().as_uuid());
-    assert_eq!(sql.execute().await.unwrap(), 1);
-    write.commit().await.unwrap();
-    app.registry().invalidate(tenant.id());
-}
-
 async fn acme(test: &TestDatabase) -> (TestApp, TenantContext, Tree) {
     let app = builder(test)
         .tenant("acme")
-        .placement("spare")
         .principal_in("acme", "boss", boss())
         .publish_users()
         .build()
@@ -187,7 +175,7 @@ async fn acme(test: &TestDatabase) -> (TestApp, TenantContext, Tree) {
     (app, acme, tree)
 }
 
-/// Kiện 1 gõ nhầm X1 rồi HUỶ (đúng như hợp đồng: huỷ thì nhả mã) trước khi hãng trả X1 cho kiện 2. Tách, khách giữ kiện 2 tạm nghỉ, hãng báo X1 đã giao, đã thu.
+/// Kiện 1 gõ nhầm X1 rồi HUỶ (đúng như hợp đồng: huỷ thì nhả mã) trước khi hãng trả X1 cho kiện 2. Hãng báo X1 đã giao, đã thu: tin là của kiện 2.
 #[tokio::test]
 async fn kien_da_huy_nhan_tin_cua_kien_khac() {
     TestDatabase::run(async |test| {
@@ -202,15 +190,9 @@ async fn kien_da_huy_nhan_tin_cua_kien_khac() {
         app.api::<FakeCarrier>().unwrap().0.lock().unwrap().next_code = Some("X1".to_owned());
         let (two_order, two) = packed(&app, &a, None).await;
         assert_eq!(two["booking"], "booked");
-        let north = app.split_tenant("acme", tree.a, "north", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        drain(&app).await;
-        turn(&app, &north, "suspended").await;
         app.clock().set(at("2026-12-20T09:00:00Z"));
         let said = news("1", "X1", "delivered", "2026-12-20T08:00:00Z", Some(125_000));
         let (status, _) = send(&app, &hook, acme.id(), &said).await;
-        drain(&app).await;
-        turn(&app, &north, "active").await;
         for _ in 0..2 {
             pass(&app, Duration::from_mins(20)).await;
         }
@@ -224,47 +206,10 @@ async fn kien_da_huy_nhan_tin_cua_kien_khac() {
         let got = (
             see("boss", &one).await["problem"].clone(),
             paid("boss", &one_order).await,
-            text(&see("north", &two).await["status"]),
-            paid("north", &two_order).await,
+            text(&see("boss", &two).await["status"]),
+            paid("boss", &two_order).await,
         );
         assert_eq!(got, (Value::Null, 0, "delivered".to_owned(), 125_000), "hãng nhận {status}");
-    })
-    .await
-    .unwrap();
-}
-
-/// Kiện bận khi tin được gắn, rồi cả nhánh tách sang khách khác: khách mới làm nốt.
-#[tokio::test]
-async fn gan_roi_tach() {
-    TestDatabase::run(async |test| {
-        let (app, acme, tree) = acme(test).await;
-        let a = shop(&app, tree.a.as_uuid(), "A").await;
-        let hook = hook_of(&app, "boss").await;
-        app.clock().set(at("2026-12-20T09:00:00Z"));
-        let said = news("1", "X1", "delivered", "2026-12-20T08:00:00Z", Some(125_000));
-        send(&app, &hook, acme.id(), &said).await;
-        let (order, parcel) = packed(&app, &a, Some("X1")).await;
-        app.clock().advance(Duration::from_mins(20));
-        busy(&app, &acme, &parcel).await;
-        drain(&app).await;
-        let middle = rows(&acme).await;
-        assert!(middle[0].1.is_none() && middle[0].0 == "waiting", "{middle:?}");
-        let north = app.split_tenant("acme", tree.a, "north", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        for _ in 0..3 {
-            pass(&app, Duration::from_mins(20)).await;
-        }
-        send(&app, &hook, acme.id(), &said).await;
-        drain(&app).await;
-        let seen =
-            ok(&app, "north", "GET", &format!("/shipping/parcels/{}", id(&parcel)), None).await;
-        let order = ok(&app, "north", "GET", &format!("/orders/{}", id(&order)), None).await;
-        let paid = minor(&order["amounts"], "paid_minor");
-        assert_eq!((&seen["status"], paid), (&json!("delivered"), 125_000));
-        // Tin chưa ai làm thì ở lại với khách nắm tài khoản, rồi đi tới khách đang giữ kiện.
-        assert_eq!(rows(&acme).await, [("applied".to_owned(), None, None)]);
-        assert_eq!(rows(&north).await.len(), 1);
-        audit(&app).await;
     })
     .await
     .unwrap();
@@ -505,69 +450,6 @@ async fn hang_di_ngay_sau_lan_hoi() {
         }
         let seen = store.seen(&parcel).await;
         assert_eq!((&seen["status"], paid(&store, &order).await), (&json!("delivered"), 125_000), "giữa {} {}, cuối {} {:?}", middle["booking"], middle["problem"], seen["problem"], rows(&store.default_tenant()).await);
-    })
-    .await
-    .unwrap();
-}
-
-/// Kiện 2 (nhánh A) có mã hãng trả X1; tách A. Khách cũ gõ X1 vào kiện của mình, lúc lập hay lúc sửa: không được, dù mã đó không còn ở đây.
-#[tokio::test]
-async fn go_ma_cua_nhanh_da_tach() {
-    TestDatabase::run(async |test| {
-        let (app, acme, tree) = acme(test).await;
-        let a = shop(&app, tree.a.as_uuid(), "A").await;
-        let b = shop(&app, tree.b.as_uuid(), "B").await;
-        let hook = hook_of(&app, "boss").await;
-        app.api::<FakeCarrier>().unwrap().0.lock().unwrap().next_code = Some("X1".to_owned());
-        let (two_order, two) = packed(&app, &a, None).await;
-        let north = app.split_tenant("acme", tree.a, "north", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        drain(&app).await;
-        let taken = (409, "shipping.tracking_code_taken");
-        let key = Uuid::now_v7().to_string();
-        let order = order_at(&app, "boss", &key, b.org, &b.fake, &[(&b.pan, 1)]).await;
-        let body = json!({"order_id": order["id"], "tracking_code": "x1"});
-        refused(&app, "boss", "POST", "/shipping/parcels", Some(body), taken).await;
-        let (_, one) = packed(&app, &b, Some("X2")).await;
-        let uri = format!("/shipping/parcels/{}", id(&one));
-        refused(&app, "boss", "PATCH", &uri, Some(json!({"tracking_code": "X1"})), taken).await;
-        // Để nguyên mã, hay sửa sang một mã chưa ai mang, thì được.
-        ok(&app, "boss", "PATCH", &uri, Some(json!({"tracking_code": "X2"}))).await;
-        ok(&app, "boss", "PATCH", &uri, Some(json!({"tracking_code": "X3"}))).await;
-        app.clock().set(at("2026-12-20T09:00:00Z"));
-        let said = news("1", "X1", "delivered", "2026-12-20T08:00:00Z", Some(125_000));
-        send(&app, &hook, acme.id(), &said).await;
-        let uri = format!("/shipping/parcels/{}", id(&two));
-        assert_eq!(ok(&app, "north", "GET", &uri, None).await["status"], "delivered");
-        let seen = ok(&app, "north", "GET", &format!("/orders/{}", id(&two_order)), None).await;
-        assert_eq!(minor(&seen["amounts"], "paid_minor"), 125_000);
-    })
-    .await
-    .unwrap();
-}
-
-/// Kiện `refused` mà có mã của hãng (đặt lại hỏng sau khi gộp về), rồi tách sang khách khác: khách mới không đặt vận đơn thứ hai. (Trạng thái đặt thẳng vào bảng.)
-#[tokio::test]
-async fn dat_lai_o_khach_moi() {
-    TestDatabase::run(async |test| {
-        let (app, acme, tree) = acme(test).await;
-        let a = shop(&app, tree.a.as_uuid(), "A").await;
-        let (_, parcel) = packed(&app, &a, None).await;
-        app.clock()
-            .run(async {
-                let write = acme.db().begin_write().await.unwrap();
-                let update = write.update::<Parcel>().set(Parcel::BOOKING, "refused".to_owned());
-                update.filter(Parcel::ID.eq(uuid(&id(&parcel)))).exec().await.unwrap();
-                write.commit().await.unwrap();
-            })
-            .await;
-        let north = app.split_tenant("acme", tree.a, "north", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        drain(&app).await;
-        let uri = format!("/shipping/parcels/{}/book", id(&parcel));
-        let expected = (409, "shipping.booked_elsewhere");
-        refused(&app, "north", "POST", &uri, None, expected).await;
-        assert_eq!(app.api::<FakeCarrier>().unwrap().live(), 1);
     })
     .await
     .unwrap();

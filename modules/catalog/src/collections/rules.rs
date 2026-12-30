@@ -250,7 +250,7 @@ impl Rules {
         };
         let asked = filter::parse(Some(&self.attributes))?;
         let picked = match filter::resolve(read, view, &asked, deadline.left()).await {
-            // Thuộc tính đã bị xoá, thôi cho lọc, hay ở lại khách cũ: điều kiện không khớp gì, không phải lỗi của người đọc.
+            // Thuộc tính đã bị xoá, hay thôi cho lọc: điều kiện không khớp gì, không phải lỗi của người đọc.
             Err(error) if error.kind() == ErrorKind::Validation => return Ok(None),
             picked => picked?,
         };

@@ -6,7 +6,7 @@ use autoxide_kernel::event::{Delivered, EventHandler as _};
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{Subject, USER_DELETED};
 
-use super::splitting::{self, entered, world};
+use super::world::{self, entered, world};
 use super::*;
 use crate::entity::{Cart, History};
 use crate::people::People;
@@ -299,9 +299,9 @@ async fn merge_people(app: &TestApp, gone: &str, stays: &str) {
     ok(app, "chief", "POST", &format!("/customers/{stays}/merge"), Some(body)).await;
 }
 
-/// Tin gộp hỏng hẳn (hết lượt thử). Sau đó nhánh giữ hồ sơ tách ra; hồ sơ vẫn sống, không ai đòi xoá gì. Người vận hành bấm giao lại tin hỏng.
+/// Tin gộp hỏng hẳn (hết lượt thử), không ai đòi xoá gì. Người vận hành bấm giao lại tin hỏng: đơn theo hồ sơ ở lại, liên hệ trên đơn còn nguyên.
 #[tokio::test]
-async fn tin_hong_giao_lai_sau_khi_tach() {
+async fn tin_gop_hong_han_roi_giao_lai() {
     TestDatabase::run(async |test| {
         let world = world(test, true).await;
         world.users().set("chief", chief().in_tenant(world.acme.id()));
@@ -328,21 +328,18 @@ async fn tin_hong_giao_lai_sau_khi_tach() {
         rename(&world, "customers_merged_x", "customers_merged").await;
         let (_, dead) = call(&world, "chief", "GET", "/kernel/dead-letter/events", None).await;
         assert_eq!(dead["data"].as_array().unwrap().len(), 1, "{dead}");
-        let north = world.split_tenant("acme", world.tree.a, "acme-a", "spare").await.unwrap();
-        world.users().set("north", chief().in_tenant(north.id()));
-        drain(&world).await;
-        ok(&world, "north", "GET", &format!("/customers/{stays}"), None).await;
-        let before = splitting::row(&world.acme, &order).await.unwrap();
+        let before = world::row(&world.acme, &order).await.unwrap();
         assert!(before.buyer_email.is_some() && before.buyer_phone.is_some());
         let uri = format!("/kernel/dead-letter/events/{}/retry", id(&dead["data"][0]));
         ok(&world, "chief", "POST", &uri, None).await;
         drain(&world).await;
-        let after = splitting::row(&world.acme, &order).await.unwrap();
+        let after = world::row(&world.acme, &order).await.unwrap();
         assert_eq!(
             (after.buyer_email, after.buyer_phone, after.note, after.erased_at.is_some()),
             (before.buyer_email, before.buyer_phone, before.note, false),
-            "hồ sơ còn sống ở nhánh mà liên hệ trên đơn mất"
+            "hồ sơ còn sống mà liên hệ trên đơn mất"
         );
+        assert_eq!(after.customer_id, Some(uuid(&stays)));
     })
     .await
     .unwrap();

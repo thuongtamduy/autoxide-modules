@@ -322,3 +322,54 @@ async fn toi_thieu_va_tat_doi_diem() {
     .await
     .unwrap();
 }
+
+/// Đơn đặt lúc module này bị tắt thì chưa có trong sổ: `orders` báo là mọi đơn được khớp lại. Đơn từ trước khi người mua tham gia thì không tính.
+#[tokio::test]
+async fn don_dat_luc_module_tat() {
+    TestDatabase::run(async |test| {
+        let club = club(test).await;
+        let ada = uuid(&customer(&club, "boss", json!({"name": "Ada"})).await);
+        let unseen = |amount: i64| {
+            let order = Purchase::new(Uuid::now_v7(), unit(&club.here), ada, VND, Timestamp::now());
+            let part = PurchasePart::new(Uuid::now_v7(), amount, Some(Vec::new()));
+            order.with_parts(vec![part]).completed(Timestamp::now(), true)
+        };
+        club.orders.set(&club.here, unseen(5_000_000));
+        club.clock().advance(Duration::from_mins(1));
+        club.enrol(ada).await;
+        club.clock().advance(Duration::from_mins(1));
+        club.orders.set(&club.here, unseen(1_000_000));
+        club.start_day().await;
+        assert_eq!(club.points(ada).await, 0, "không ai báo thì sổ không biết đơn này");
+        for _ in 0..2 {
+            club.loyalty().check_orders(&club.here).await.unwrap();
+            settle(&club).await;
+            assert_eq!(club.points(ada).await, 100);
+        }
+        club.audit().await;
+    })
+    .await
+    .unwrap();
+}
+
+/// Đơn đã có thật mà `orders` không trả lời về nó nữa: điểm đã dùng giữ nguyên, không trả lại.
+#[tokio::test]
+async fn khong_thay_don_thi_giu_nguyen() {
+    TestDatabase::run(async |test| {
+        let club = club(test).await;
+        let ada = club.member("Ada").await;
+        club.gives(ada, 200).await;
+        let order = club.places(ada, &[goods(100_000)], 50).await.unwrap();
+        club.told(order).await;
+        club.orders.forgets(order);
+        for day in ["2026-08-22", "2026-08-25"] {
+            club.morning_of(day).await;
+            club.reconcile().await;
+            club.told(order).await;
+            assert_eq!(club.points(ada).await, 150);
+        }
+        club.audit().await;
+    })
+    .await
+    .unwrap();
+}

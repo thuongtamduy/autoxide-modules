@@ -44,9 +44,7 @@ use autoxide_kernel::job::{Job as _, JobRegistration};
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, DataProcessors, Keep, RetentionPolicy};
 use autoxide_kernel::secret::SecretKey;
-use autoxide_kernel::tenancy::{OnSplit, Relocation};
 use autoxide_kernel::unstable::content::{ContentChecker, Contents};
-use autoxide_kernel::unstable::tenancy::{OnMerge, TablePolicy};
 use autoxide_notifications::api::Notifier;
 
 use crate::ai::Ai;
@@ -55,7 +53,7 @@ use crate::ai::alert::{self, AlertHandler};
 use crate::ai::provider::{Provider, Wire};
 use crate::ai::scan::{self, ScanHandler};
 use crate::ai::settings::KEY_PURPOSE;
-use crate::check::{AfterMove, Listener, Reconcile};
+use crate::check::{Listener, Reconcile};
 use crate::notice::NoticeHandler;
 use crate::registry::Registry;
 use crate::rescan::{ContinueRescan, DAILY, DailyHandler, RescanHandler};
@@ -79,30 +77,6 @@ pub(crate) fn module_with(provider: Arc<dyn Provider>) -> impl Module {
 const ERROR_DOCS: &str =
     "https://github.com/thuongtamduy/autoxide-modules/blob/main/modules/moderation/ERRORS.md";
 
-/// Event của core, ghi ở khách NHẬN dữ liệu khi lượt tách / gộp đã xong.
-const RELOCATED: &str = "kernel.relocation_finished";
-
-/// Tách / gộp khách. Mục đi theo nút của bản ghi. Lượt quét lại, thông báo thì mỗi khách tự lập ([`AfterMove`]).
-///
-/// Từ khoá và nhóm từ đã tắt là cài đặt của CẢ một khách: tách thì khách mới có bản chép, gộp thì cài đặt của khách nhận giữ nguyên và của khách kia bỏ.
-/// `copy_on_split` thì khác: nó cộng hai bên lại, nên một nhóm mà bên kia tắt sẽ tắt ở cả khách nhận.
-fn relocation() -> Relocation {
-    let own_settings =
-        || TablePolicy::TenantWide { on_split: OnSplit::Copy, on_merge: OnMerge::Skip };
-    Relocation::new()
-        .by_org(&["moderation_item"])
-        .table("moderation_keyword", own_settings())
-        .table("moderation_switch", own_settings())
-        .by_org(&["moderation_ai_check"])
-        .one_per_tenant_combined("moderation_state", OnSplit::Stay, Arc::new(notice::KeepUntold))
-        // Khoá AI là hợp đồng, tiền và quyết định của một cửa hàng: tách hay gộp đều KHÔNG sang khách khác, kể cả khi bên nhận chưa có gì. Bên nhận
-        // tự gắn khoá và tự xác nhận lưu ý.
-        .ephemeral(&["moderation_ai"])
-        .sealed("moderation_ai", "api_key", KEY_PURPOSE, "id")
-        .ephemeral(&["moderation_rescan"])
-        .ephemeral_jobs(&[ContinueRescan::KIND, notice::KIND, scan::KIND, alert::KIND, DAILY])
-}
-
 // Hợp đồng module: `manifest` khai mọi thứ biết trước khi server chạy (kernel có thể gọi nhiều lần, nên phải rẻ);
 // `start` dựng service và đăng ký thứ cần nó.
 impl Module for ModerationModule {
@@ -115,7 +89,6 @@ impl Module for ModerationModule {
         .after_missed_events(check::RECONCILE)
         .schedules([rescan::schedule()])
         .migrations(migration::all)
-        .relocation(relocation())
         .records([
             RecordInfo::of::<entity::Item>(),
             RecordInfo::of::<entity::KeywordRow>(),
@@ -125,6 +98,7 @@ impl Module for ModerationModule {
             RecordInfo::of::<entity::AiSettings>(),
             RecordInfo::of::<entity::AiCheck>(),
         ])
+        .sealed("moderation_ai", "api_key", KEY_PURPOSE, "id")
         .permissions(permissions::all())
         .events(events::all())
         .exporters([export::KEYWORDS])
@@ -163,7 +137,6 @@ impl Module for ModerationModule {
         for event in registry.events() {
             context.subscribe(Subscription::new(event, listener.clone()))?;
         }
-        context.subscribe(Subscription::new(RELOCATED, Arc::new(AfterMove(service.clone()))))?;
         // `notifications` dùng "nếu có": thiếu thì không ai được báo, mọi thứ khác chạy như thường.
         let notifier = context.optional::<dyn Notifier>()?;
         if let Some(notifier) = &notifier {

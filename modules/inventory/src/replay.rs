@@ -2,7 +2,7 @@
 //! Event cũ không được giao lại, nên bên nghe cài sau kho thì không biết gì về kho đã có.
 //!
 //! Tự chạy HAI lượt cho mỗi khách (bảng `inventory_replay`), lượt sau cách lượt đầu một ngày: nâng kiểu cuốn chiếu thì tiến trình bản cũ còn sống có
-//! thể nhận mất event của lượt đầu mà không ai nghe. Làm lại từ đầu khi khách vừa nhận dữ liệu của khách khác; người vận hành bấm lúc nào cũng được. Chạy
+//! thể nhận mất event của lượt đầu mà không ai nghe. Người vận hành bấm lúc nào cũng được. Chạy
 //! lại bao nhiêu lần cũng vô hại: event mang số thứ tự sổ, bên nghe bỏ thứ cũ hơn. Event riêng chứ không phải `inventory.stock_out`: không có gì
 //! vừa hết, nên không ai được báo.
 
@@ -81,14 +81,6 @@ pub(crate) async fn queue<D: Executor>(
     let start = Replay { at: At::Houses(Uuid::nil()) };
     let options = EnqueueOptions::default().unique_while_pending(Replay::KIND.to_owned());
     jobs.enqueue(transaction, tenant, &start, options).await.map(drop)
-}
-
-/// Khách vừa nhận dữ liệu của khách khác: coi như chưa phát lượt nào. Lượt đang chạy có thể đã đi qua chỗ của kho mới, nên lịch hôm sau còn phát nữa.
-pub(crate) async fn start_over(jobs: &JobQueue, tenant: &TenantContext) -> Result<(), Error> {
-    let transaction = tenant.db().begin_write().await?;
-    transaction.delete::<Replayed>().filter(Replayed::ID.is_not_null()).exec().await?;
-    queue(jobs, &transaction, tenant).await?;
-    transaction.commit().await
 }
 
 impl InventoryService {

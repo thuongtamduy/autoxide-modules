@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::ai::prompt::Verdict;
 use crate::ai::scan::{row_id, rows as ai_rows};
 use crate::entity::{AiCheck, Item, status};
-use crate::registry::{Known, is_not_enabled};
+use crate::registry::Known;
 use crate::rescan::Reason;
 use crate::service::{Found, ModerationService, marks};
 use crate::{ids, notice, rescan};
@@ -137,7 +137,6 @@ impl ModerationService {
         let seen = ai_rows(tenant, key, ids).await?;
         let records = known.load(tenant, ids).await?;
         if let Some(from) = first {
-            self.follow_moves(tenant, &records, &seen).await?;
             self.queue_for_ai(tenant, known, &records, &seen, from).await?;
         }
         let read = tenant.db().read_latest();
@@ -238,7 +237,7 @@ async fn write(
         }
         Step::Open => {
             let item = Item {
-                id: ids::of("moderation_item", &format!("{kind}:{id}")),
+                id: ids::of("moderation_item", kind, id),
                 tenant_id: TenantKey::new(tenant.id()),
                 org_id: org,
                 kind: kind.to_owned(),
@@ -296,29 +295,12 @@ impl EventHandler for Listener {
         }
         // Lần đầu có việc ở khách này, hay vừa lên bộ từ khoá mới: quét cả dữ liệu đã có, trong nền.
         self.0.catch_up(tenant, Reason::Defaults).await?;
-        match self.0.check(tenant, known, &[id]).await {
-            // Gói của khách vừa bỏ module đó: không đọc được nữa, giao lại event bao nhiêu lần cũng vậy.
-            Err(error) if is_not_enabled(&error) => Ok(()),
-            done => done,
-        }
+        self.0.check(tenant, known, &[id]).await
     }
 }
 
-/// Dữ liệu vừa sang từ khách khác (tách, gộp): mục và từ khoá đã đi cùng, quét lại để khớp với từ khoá ở đây.
-pub(crate) struct AfterMove(pub std::sync::Arc<ModerationService>);
-
-#[autoxide_kernel::async_trait]
-impl EventHandler for AfterMove {
-    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        let transaction = event.tenant.db().begin_write().await?;
-        rescan::start(&self.0, &transaction, &event.tenant, Reason::Moved).await?;
-        crate::notice::renew(&self.0.jobs, &transaction, &event.tenant).await?;
-        transaction.commit().await
-    }
-}
-
-/// Core chạy việc này sau khi module lỡ event (bị tắt, gói của khách không có nó): quét lại dữ liệu đã có. Mục của bản ghi đã xoá trong lúc đó cũng
-/// được bỏ (`rescan.rs`, `close_gone`).
+/// Core chạy việc này sau khi module bị tắt trên máy chủ rồi bật lại, nên đã lỡ event: quét lại dữ liệu đã có, và hẹn lại tin báo chưa gửi. Mục của
+/// bản ghi đã xoá trong lúc đó cũng được bỏ (`rescan.rs`, `close_gone`).
 pub(crate) const RECONCILE: &str = "moderation.reconcile";
 
 pub(crate) struct Reconcile(pub std::sync::Arc<ModerationService>);

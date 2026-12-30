@@ -44,7 +44,7 @@ pub(super) fn changed(given: &Values, current: &[ValueFull], owner: Uuid) -> Val
     changed.map(|(key, value)| (key.clone(), value.clone())).collect()
 }
 
-/// Ô ghi ra file: giá trị của `owner` theo mã; hai thuộc tính cùng mã (sau khi gộp khách) thì theo ID.
+/// Ô ghi ra file: giá trị của `owner` theo mã; hai thuộc tính cùng mã (nút dời chỗ trong cây có thể ra vậy) thì theo ID.
 pub(super) fn cell(values: &[ValueFull], owner: Uuid) -> String {
     let own: Vec<&ValueFull> =
         values.iter().filter(|one| one.known && one.row.owner_id == owner).collect();

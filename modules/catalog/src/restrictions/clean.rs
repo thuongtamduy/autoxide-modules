@@ -42,7 +42,7 @@ impl JobHandler for Clean {
             if old.is_empty() {
                 return Ok(());
             }
-            // Hai khách cùng giữ một ID (danh mục dùng chung, sau khi tách) thì mỗi bên một `lifted_at`: xét lại hạn khi xoá.
+            // Khoá của bảng là (khách, ID), mà câu xoá này chỉ có ID: xét lại hạn để không bao giờ xoá dòng chưa hết hạn giữ.
             let ids: Vec<Uuid> = old.into_iter().map(|(id,)| id).collect();
             let delete = transaction.delete::<Restriction>().filter(Restriction::ID.is_in(ids));
             delete.filter(Restriction::LIFTED_AT.lt(Some(expired))).exec().await?;

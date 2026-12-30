@@ -235,14 +235,11 @@ impl RestrictionService {
             }
         };
         let slugs = if locked.published() { locked.slugs() } else { BTreeMap::new() };
-        let id = Uuid::now_v7();
         let row = Restriction {
-            id,
-            origin_id: id,
+            id: Uuid::now_v7(),
             tenant_id: TenantKey::new(tenant.id()),
             org_id: at,
             whole,
-            target_org_id: own,
             target_kind: target.kind().as_str().to_owned(),
             target_id: target.id(),
             source: input.source.as_str().to_owned(),
@@ -291,7 +288,7 @@ impl RestrictionService {
             }
         }
         queue_files(&transaction, tenant, target).await?;
-        let still_hidden = whole || is_hidden(&transaction, tenant.id(), target.id()).await?;
+        let still_hidden = whole || is_hidden(&transaction, target.id()).await?;
         transaction.commit().await?;
         tracing::info!(restriction_id = %row.id, target = %target.id(), kind = target.kind().as_str(), source = %row.source, whole, "hidden for legal reasons");
         let visible_images =
@@ -339,7 +336,7 @@ impl RestrictionService {
             .returning()
             .await?;
         let row = row.into_iter().next().ok_or_else(hidden)?;
-        let still_hidden = is_hidden(&transaction, tenant.id(), target.id()).await?;
+        let still_hidden = is_hidden(&transaction, target.id()).await?;
         let snapshot = RestrictionSnapshot::of(&row, from_json(&row.slugs)?, still_hidden);
         match target {
             Target::Product(_) => {
@@ -360,7 +357,7 @@ impl RestrictionService {
 
     /// Xoá hẳn nguyên văn (và tên, slug) giữ trong lệnh `id`, trước hạn: người bị xâm phạm đòi huỷ bỏ, hay chủ dữ liệu cá nhân đòi xoá. Chỉ
     /// sau khi đã gỡ ẩn: trước đó là chứng cứ. Đã xoá rồi thì không đổi gì. Tên người đứng tên giấy tờ mà chứng cứ trỏ tới nằm ở bảng riêng, có khi hàng
-    /// của một nhánh đã tách còn cần: `VersionService::erase_holder` xoá theo yêu cầu, job dọn xoá khi hết hạn.
+    /// khác còn cần: `VersionService::erase_holder` xoá theo yêu cầu, job dọn xoá khi hết hạn.
     pub(crate) async fn erase_content(
         &self,
         tenant: &TenantContext,

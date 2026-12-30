@@ -29,9 +29,8 @@ use super::address::{AddressKeys, Hashes, checked, mail_token, mailbox};
 use super::consent::{CONFIRMED, Operation, append};
 use super::entity::{Blocked, List, PENDING, Request, SUBSCRIBED, Subscriber, Subscription};
 use super::events;
-use super::homes::FOREIGN_NOTICE;
 use super::leave::REFUSED_ALL;
-use super::purpose::NoticeRead;
+use super::purpose::{NoticeRead, UNKNOWN_NOTICE};
 use super::rules::{
     NAME_MAX, SOURCE_MAX, confirm_page_missing, disabled, finish, link_invalid, locale,
     optional_line,
@@ -96,7 +95,6 @@ struct Agreed {
     /// Phiên bản thông báo, như bản trước ghi vào dòng chờ: còn nó mà không có `notice` là đọc một thông báo không rõ của mục đích nào.
     #[serde(default)]
     notice_version: Option<i32>,
-    /// Kèm khách có thông báo đó: dòng chờ có thể sang khách khác trước khi job chạy.
     #[serde(default)]
     notice: Option<NoticeRead>,
 }
@@ -369,7 +367,7 @@ impl NewsletterService {
         if is_shut_out(&transaction, &hashes).await? {
             return transaction.commit().await;
         }
-        // Đang nhận mà vẫn còn dòng từ chối (hai khách gộp lại, mỗi bên một ý): thư đang bị chặn, chỉ chính họ bấm link mới gỡ được.
+        // Đang nhận ở nút này mà còn dòng từ chối ở đâu đó trong khách: thư đang bị chặn, chỉ chính họ bấm link mới gỡ được.
         let refused = has_refused(&transaction, &hashes).await?;
         let lists = hold_lists(&transaction, agreed.iter().map(|item| item.list_id)).await?;
         let person = self.find_or_add_person(&transaction, tenant, request, &hashes).await?;
@@ -466,7 +464,7 @@ impl NewsletterService {
         principal: Option<&Principal>,
         token: &str,
     ) -> Result<Vec<List>, Error> {
-        let (tenant, raw) = self.open_link(request, token).await?.ok_or_else(link_invalid)?;
+        let (tenant, raw) = self.open_link(request, token).await?;
         // Tài khoản thuộc khách của request: link của khách khác thì không nối ID của họ vào dữ liệu bên đó.
         let own = request.is_some_and(|request| request.id() == tenant.id());
         let principal = principal.filter(|_| own);
@@ -502,7 +500,6 @@ impl NewsletterService {
                 transaction
                     .update::<Subscription>()
                     .set(Subscription::NOTICE_VERSION, None)
-                    .set(Subscription::NOTICE_TENANT_ID, None)
                     .set(Subscription::NOTICE_PURPOSE, None)
                     .filter(Subscription::ID.eq(row.id))
                     .exec()
@@ -659,7 +656,6 @@ async fn ask(
         .one()
         .await?;
     let request = question.request;
-    let notice_tenant_id = agreed.notice.as_ref().map(|notice| notice.tenant_id);
     let notice_purpose = agreed.notice.as_ref().map(|notice| notice.purpose.clone());
     match existing {
         Some(row) => {
@@ -670,7 +666,7 @@ async fn ask(
                 return Ok(false);
             }
             let notice_version =
-                agreed.notice_version.or(row.notice_version.map(|_| FOREIGN_NOTICE));
+                agreed.notice_version.or(row.notice_version.map(|_| UNKNOWN_NOTICE));
             transaction
                 .update::<Subscription>()
                 .set(Subscription::CONFIRM_HASH, Some(question.confirm_hash.to_owned()))
@@ -678,7 +674,6 @@ async fn ask(
                 .set(Subscription::CONSENT_TEXT, Some(agreed.consent_text.clone()))
                 .set(Subscription::CONSENT_VERSION, Some(agreed.consent_version))
                 .set(Subscription::NOTICE_VERSION, notice_version)
-                .set(Subscription::NOTICE_TENANT_ID, notice_tenant_id)
                 .set(Subscription::NOTICE_PURPOSE, notice_purpose)
                 .set(Subscription::SOURCE, request.source.clone())
                 .set(Subscription::REQUESTED_AT, Some(request.requested_at))
@@ -700,7 +695,6 @@ async fn ask(
                 consent_text: Some(agreed.consent_text.clone()),
                 consent_version: Some(agreed.consent_version),
                 notice_version: agreed.notice_version,
-                notice_tenant_id,
                 notice_purpose,
                 source: request.source.clone(),
                 requested_at: Some(request.requested_at),

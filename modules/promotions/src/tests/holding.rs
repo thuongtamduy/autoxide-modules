@@ -1,12 +1,7 @@
 //! Lượt dùng khi nhiều việc tranh nhau; và ai đọc được gì về mã, về người mua.
-use autoxide_kernel::access::Principal;
 use autoxide_kernel::privacy::Subject;
 
 use super::*;
-
-fn boss() -> Principal {
-    Principal::new(Uuid::from_u128(BOSS), everything().into_iter().map(str::to_owned))
-}
 
 /// Tám chương trình "đơn đầu tiên", mỗi chương trình một mã; một khách đặt tám đơn cùng lúc. Chỉ một đơn là đơn đầu tiên.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -59,47 +54,6 @@ async fn doc_ma_qua_don() {
             !seen.to_string().contains("VIPLAN77"),
             "người không có quyền đọc mã thấy mã còn dùng được"
         );
-    })
-    .await
-    .unwrap();
-}
-
-/// Sau khi tách, sổ đơn của khách mới còn nêu người mua; bản xuất dữ liệu cá nhân có nói tới không, và xoá có sạch không.
-#[tokio::test]
-async fn xuat_du_lieu_sau_tach() {
-    TestDatabase::run(async |test| {
-        let app = builder(test)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "boss", boss())
-            .publish_users()
-            .build()
-            .await
-            .unwrap();
-        app.clock().set(at(OPENING));
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned().plant(&acme).await;
-        settle_in(&app, tree.root.as_uuid(), json!({})).await;
-        let (_, goods) = goods_at(&app, "DVA", 100_000, Some(tree.a), json!({"kind": "service"})).await;
-        runs_at(&app, tree.root.as_uuid(), json!({})).await;
-        let body = json!({"org_id": tree.a.as_uuid(), "name": "mot", "email": "mot@example.com"});
-        let one = id(&ok(&app, "boss", "POST", "/customers", Some(body)).await);
-        let body = json!({"key": "1", "org_id": tree.a.as_uuid(), "phone": "0912345678", "customer_id": one,
-            "lines": [{"variant_id": goods, "quantity": 1}], "payment_method": "cod"});
-        ok(&app, "boss", "POST", "/orders", Some(body)).await;
-        drain(&app).await;
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        drain(&app).await;
-        let subject = Subject::Contact(uuid(&one));
-        let held = north.db().read_latest().find::<UsedOrder>().filter(UsedOrder::CUSTOMER_ID.eq(Some(uuid(&one)))).count().await.unwrap();
-        assert_eq!(held, 1);
-        let old = app.modules().personal_data().subjects().export(&acme, &subject).await.unwrap();
-        let new = app.modules().personal_data().subjects().export(&north, &subject).await.unwrap();
-        // Xoá ở khách mới.
-        app.modules().personal_data().subjects().erase(&north, &subject).await.unwrap();
-        let left = north.db().read_latest().find::<UsedOrder>().filter(UsedOrder::CUSTOMER_ID.eq(Some(uuid(&one)))).count().await.unwrap();
-        assert_eq!(left, 0);
-        assert!(!new["promotions"].is_null(), "module giữ một dòng về người này mà bản xuất nói không có gì; khách cũ: {}", old["promotions"]);
     })
     .await
     .unwrap();
@@ -243,7 +197,7 @@ async fn moi_thu_tranh_nhau() {
                                     .await
                             }
                             2 => service.check_orders(&tenant, true).await,
-                            3 => service.align_uses(&tenant).await,
+                            3 => service.check_orders(&tenant, false).await,
                             4 => {
                                 service
                                     .match_buyers(&tenant, crate::people::MatchBuyers::default())

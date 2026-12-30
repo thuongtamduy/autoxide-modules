@@ -73,7 +73,7 @@ async fn untouchable(club: &Club, who: &str, id: Uuid) {
 async fn hai_khach_thue() {
     TestDatabase::run(async |test| {
         test.clock().set(at(OPENING));
-        let app = builder(test).tenant("a").tenant_dedicated("b").tenant("c");
+        let app = builder(test).tenant("a").tenant("b").tenant("c");
         let app = app.user_in("a", "admin-a", 1, &ALL).user_in("b", "admin-b", 1, &ALL);
         let mut club = Club::over(app.user_in("c", "admin-c", 1, &ALL).build().await.unwrap());
         club.clock().set(at(OPENING));

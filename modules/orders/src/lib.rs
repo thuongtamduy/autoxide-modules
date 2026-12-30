@@ -37,7 +37,6 @@ mod provided;
 mod purchase;
 mod read;
 mod refunds;
-mod relocation;
 mod returns;
 mod reversals;
 mod service;
@@ -90,7 +89,6 @@ impl Module for OrdersModule {
         )
         .depends_on(["address", "mail", "content", "catalog", "customers", "inventory"])
         .migrations(migration::all)
-        .relocation(relocation::relocation())
         .provides::<dyn api::Orders>()
         .optional::<dyn autoxide_notifications::api::Notifier>()
         .records(entity::records())
@@ -139,34 +137,24 @@ fn start_with(
     service.loyalty.plug_purchases(Arc::new(points::Bought(Arc::downgrade(&service))))?;
     let told = Arc::new(points::Told(service.clone()));
     for event in points::EVENTS {
-        // Cả khi gói của khách thuê đang chỉ đọc: event bị bỏ qua thì không giao lại.
-        let heard = Subscription::new(event, told.clone());
-        context.subscribe(heard.allowed_while_read_only())?;
+        context.subscribe(Subscription::new(event, told.clone()))?;
     }
-    let moved = Arc::new(points::Moved(service.clone()));
-    let moved = Subscription::new(relocation::FINISHED, moved);
-    context.subscribe(moved.allowed_while_read_only())?;
     let missed = Arc::new(points::Missed(service.clone()));
     context.job(JobRegistration::new(points::CATCH_UP, missed))?;
     let again = Arc::new(points::TellAgain(service.clone()));
     context.job(JobRegistration::new(points::TellPoints::KIND, again))?;
     let expire = Arc::new(Expire(service.clone()));
-    context.job(JobRegistration::new(ExpireDue::KIND, expire.clone()))?;
+    context.job(JobRegistration::new(ExpireDue::KIND, expire))?;
     context.job(JobRegistration::new(jobs::RECONCILE, Arc::new(Reconcile(service.clone()))))?;
     context.job(JobRegistration::new(jobs::START_DAY, Arc::new(StartDay(service.clone()))))?;
-    // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, đơn vừa sang không tự hết hạn cho tới lượt đầu ngày.
-    let moved = Subscription::new(relocation::FINISHED, expire);
-    context.subscribe(moved.allowed_while_read_only())?;
     let teller = notice::start(context, &service)?;
     find::start(context, &service)?;
     context.contribute::<dyn PersonalData>(Arc::new(People))?;
     context.contribute::<dyn SubjectData>(Arc::new(People))?;
     context.subscribe(Subscription::new(USER_DELETED, Arc::new(People)))?;
-    let merged =
-        Subscription::new(people::CUSTOMER_MERGED, Arc::new(people::Merged(service.clone())));
-    context.subscribe(merged.allowed_while_read_only())?;
-    let deleted = Subscription::new(people::CUSTOMER_DELETED, Arc::new(people::Deleted));
-    context.subscribe(deleted.allowed_while_read_only())?;
+    let merged = Arc::new(people::Merged(service.clone()));
+    context.subscribe(Subscription::new(people::CUSTOMER_MERGED, merged))?;
+    context.subscribe(Subscription::new(people::CUSTOMER_DELETED, Arc::new(people::Deleted)))?;
     context.routes(http::routes(&service)?)?;
     context.tools(tools::all(&service))?;
     context.provide::<dyn api::Orders>(Arc::new(provided::Provided(service.clone(), teller)))?;

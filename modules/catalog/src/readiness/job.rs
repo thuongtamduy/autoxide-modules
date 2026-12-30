@@ -2,7 +2,7 @@
 //!
 //! - [`StartDay`]: lịch của core xếp cho mỗi khách một job đầu mỗi giờ, nên có lượt đúng 0 giờ Việt Nam; máy chủ nghỉ qua giờ đó thì chạy bù lúc
 //!   khởi động. Nó xếp [`CheckSales`] của ngày hôm đó, khoá duy nhất theo ngày nên các giờ sau không sinh job thừa. Mỗi giờ chứ không mỗi ngày: core
-//!   bỏ hẳn lượt của khách đang tạm khoá hay gói đang không có module, mà mở lại giữa ngày thì phải xét ngay, không chờ hôm sau.
+//!   bỏ hẳn lượt của khách đang tạm khoá, mà mở lại giữa ngày thì phải xét ngay, không chờ hôm sau.
 //! - [`Check`] xét tối đa [`ROUNDS`] lô rồi xếp job nối tiếp từ chỗ đang dở. Có hàng xét lỗi thì job báo lỗi để được chạy lại; phần nối
 //!   tiếp vẫn đi, không chờ.
 
@@ -52,8 +52,7 @@ impl Job for CheckSales {
 }
 
 pub(crate) fn start_day(jobs: JobQueue) -> JobRegistration {
-    // Cả khi gói dịch vụ của khách đang chỉ đọc, như lượt kiểm mà nó xếp.
-    JobRegistration::new(START_DAY, Arc::new(StartDay { jobs })).allowed_while_read_only()
+    JobRegistration::new(START_DAY, Arc::new(StartDay { jobs }))
 }
 
 pub(crate) fn check(
@@ -61,9 +60,7 @@ pub(crate) fn check(
     jobs: JobQueue,
     notices: Notices,
 ) -> JobRegistration {
-    // Cả khi gói dịch vụ của khách đang chỉ đọc: luật cấm bán không chờ khách trả tiền.
     JobRegistration::new(CheckSales::KIND, Arc::new(Check { products, jobs, notices }))
-        .allowed_while_read_only()
 }
 
 /// Xếp lượt kiểm hôm nay của `tenant`, nếu khách từng bán gì. Đã xếp thì không làm gì.

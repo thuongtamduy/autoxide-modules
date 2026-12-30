@@ -1,7 +1,5 @@
 //! Phiếu chuyển nhận thiếu hay thừa: người của kho ĐI nói phần lệch đi đâu. Phần thiếu tìm thấy ở kho đi thì về lô cũ, còn lại coi là mất; phần thừa thì trừ bù ở kho
 //! đi, vì hàng đó rời kho mà sổ chưa ghi.
-//!
-//! Cùng lệnh này cho phiếu mà kho đến đã sang khách khác (tách khách lúc hàng đang đi): xác nhận hàng đi luôn, không ai ở đây nhận được nữa.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -15,9 +13,7 @@ use uuid::Uuid;
 
 use crate::book::{Book, Cost, Delta, Missing, Slot, Who};
 use crate::covered::{Way, refuse_covered};
-use crate::entity::{
-    Serial, Transfer, TransferLine, Warehouse, kind, serial_state, transfer_status,
-};
+use crate::entity::{Serial, Transfer, TransferLine, kind, serial_state};
 use crate::errors::{approvable, refuse, transfer_not_found};
 use crate::movements::reason;
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ};
@@ -113,8 +109,7 @@ impl InventoryService {
             let transaction = tenant.db().begin_write().await?;
             let find = transaction.find::<Transfer>().filter(Transfer::ID.eq(id));
             let row = find.for_update().one().await?.ok_or_else(|| transfer_not_found(id))?;
-            let both = [row.from_warehouse_id, row.to_warehouse_id];
-            let houses = share_houses(&transaction, both).await?;
+            let houses = share_houses(&transaction, [row.from_warehouse_id]).await?;
             let at = scope::target(row.org_id);
             if let Err(error) =
                 principal.require_write_at(&transaction, &INVENTORY_ADJUST, at).await
@@ -126,18 +121,14 @@ impl InventoryService {
                 return Err(if hide { transfer_not_found(id) } else { error });
             }
             unchanged(expected, row.updated_at)?;
-            let gone = !houses.iter().any(|house| house.id == row.to_warehouse_id);
-            let handing_over = row.status == transfer_status::IN_TRANSIT && gone;
-            if !row.discrepancy && !handing_over {
+            if !row.discrepancy {
                 return Err(Error::conflict(
                     "inventory.nothing_to_settle",
                     "Nothing of this transfer waits to be settled: it is `{status}`. While the goods can still be received or taken back, do that.",
                 )
                 .with_param("status", &row.status));
             }
-            let from: Vec<&Warehouse> =
-                houses.iter().filter(|house| house.id == row.from_warehouse_id).collect();
-            let house = from.first().ok_or_else(|| transfer_not_found(id))?;
+            let house = houses.first().ok_or_else(|| transfer_not_found(id))?;
             let find = transaction.find::<TransferLine>().filter(TransferLine::TRANSFER_ID.eq(id));
             let lines = find.order_asc(TransferLine::ID).all().await?;
             check_lines(&lines, input)?;
@@ -150,7 +141,7 @@ impl InventoryService {
                 tenant,
                 &self.outbox,
                 who,
-                std::slice::from_ref(*house),
+                std::slice::from_ref(house),
                 &variants,
                 Missing::Skip,
             )
@@ -203,8 +194,8 @@ impl InventoryService {
                     )]));
                 }
                 come_back(&transaction, &mut book, &home, row.id).await?;
-                let state = if handing_over { serial_state::MOVED } else { serial_state::GONE };
-                change_state(&transaction, &lost, state, Some(line.id), Some(row.id)).await?;
+                let gone = serial_state::GONE;
+                change_state(&transaction, &lost, gone, Some(line.id), Some(row.id)).await?;
                 after.push(TransferLine {
                     returned: line.returned + back,
                     lost: line.lost + missing - back,
@@ -217,23 +208,12 @@ impl InventoryService {
             }
             book.spares_orders()?;
             self.save_lines(&transaction, &after, false).await?;
-            let now = Timestamp::now();
             let settled = Transfer {
                 discrepancy: false,
-                settled_at: Some(now),
+                settled_at: Some(Timestamp::now()),
                 settled_by: who.user_id,
                 updated_at: next_version(row.updated_at),
                 ..row.clone()
-            };
-            let settled = if handing_over {
-                Transfer {
-                    status: transfer_status::HANDED_OVER.to_owned(),
-                    closed_at: Some(now),
-                    closed_by: who.user_id,
-                    ..settled
-                }
-            } else {
-                settled
             };
             let settled = self.write_transfer(&transaction, tenant, who, &row, settled).await?;
             book.close().await?;

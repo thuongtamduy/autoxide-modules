@@ -161,7 +161,7 @@ async fn moi_thu_cung_luc() {
             let (gone, tenant) = (uuid(&customers[round % 3]), store.default_tenant());
             let erase = tokio::spawn({ let clock = store.clock().clone(); async move { clock.run(async {
                 if round == 3 { own.modules().personal_data().subjects().erase(&tenant, &Subject::Contact(gone)).await.unwrap(); }
-                for _ in 0..3 { let service = service(&own); service.check_orders(&tenant, true).await.unwrap(); service.align_uses(&tenant).await.unwrap(); own.run_jobs().await.unwrap(); own.deliver_events().await.unwrap(); }
+                for _ in 0..3 { let service = service(&own); service.check_orders(&tenant, true).await.unwrap(); own.run_jobs().await.unwrap(); own.deliver_events().await.unwrap(); }
             }).await } });
             for task in tasks {
                 let (label, (status, answer)) = task.await.unwrap();

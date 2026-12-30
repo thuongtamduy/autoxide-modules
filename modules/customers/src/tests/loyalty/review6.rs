@@ -3,7 +3,6 @@
 use autoxide_kernel::access::{ActorKind, Principal};
 
 use super::merging::merge;
-use super::moving::world;
 use super::review5::{MAIL, detaches, erases, exported, next, promised};
 use super::*;
 use crate::contacts::release;
@@ -22,19 +21,18 @@ fn born(day: Option<&str>) -> Option<Value> {
 /// Ngân gõ email của Ada, nhân viên gộp hồ sơ đó vào hồ sơ quầy của chính Ngân, rồi tài khoản bị gỡ: gộp là nói "một người", không phải "email này của họ".
 #[tokio::test]
 async fn gop_khong_kiem_ho_email() {
-    for (split, into_account) in [(false, false), (true, false), (false, true)] {
+    for into_account in [false, true] {
         TestDatabase::run(async |test| {
-            let mut world = world(test).await;
-            let north = world.member_at("Ngân", world.north).await;
-            let club = &world.club;
+            let club = &club(test).await;
+            let counter = club.member("Ngân").await;
             let me = json!({"name": "Ngân", "email": MAIL});
-            let own = uuid(&text(&ok(club, "PATCH", "/me", "ngan", Some(me)).await["id"]));
+            let own = uuid(&text(&ok(club, "PATCH", "/me", "lan", Some(me)).await["id"]));
             let kept = if into_account {
-                merge(club, own, north).await;
+                merge(club, own, counter).await;
                 own
             } else {
-                merge(club, north, own).await;
-                north
+                merge(club, counter, own).await;
+                counter
             };
             let shown = ok(club, "GET", &format!("/{kept}"), club.who, None).await;
             assert_eq!(shown["unchecked"], json!(["email"]));
@@ -43,18 +41,12 @@ async fn gop_khong_kiem_ho_email() {
                 json!({"csv": format!("customer,points\n{MAIL},100"), "key": "k", "note": "x"});
             let found = refused(club, "POST", "/points/import", club.who, Some(csv)).await;
             assert_eq!((found.0, found.2), (422, vec!["lines.2.customer:not_checked".to_owned()]));
-            if split {
-                world.split().await;
-            }
-            let club = &world.club;
             detaches(club, kept).await;
             // Gộp thêm một hồ sơ quầy không có email sau khi gỡ: vẫn chưa ai kiểm.
-            let other = uuid(
-                &customer(club, club.who, json!({"name": "Ngân", "org_id": world.north})).await,
-            );
+            let other = uuid(&customer(club, club.who, json!({"name": "Ngân"})).await);
             merge(club, other, kept).await;
             let named = json!([{"customer_id": other, "matched": "email"}]);
-            assert_eq!(exported(club).await, (0, named), "{split} {into_account}");
+            assert_eq!(exported(club).await, (0, named), "{into_account}");
             erases(club).await;
             let left = ok(club, "GET", &format!("/{other}"), club.who, None).await;
             assert_eq!((&left["name"], &left["email"]), (&json!("Ngân"), &Value::Null));
@@ -175,7 +167,7 @@ async fn xoa_email_giu_so_da_kiem() {
         let own = text(&ok(&club, "PATCH", "/me", "lan", Some(me)).await["id"]);
         assert_eq!(checks(&club, &own, "boss", json!(["phone"])).await.0, 200);
         detaches(&club, uuid(&own)).await;
-        // Như sau khi gộp khách thuê: bên kia giữ số, rồi bỏ.
+        // Hồ sơ kia giữ số, rồi bỏ.
         let write = club.here.db().begin_write().await.unwrap();
         release(&write, uuid(&own)).await.unwrap();
         write.commit().await.unwrap();

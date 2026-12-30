@@ -33,7 +33,7 @@ pub(crate) struct PromotionService {
     pub(crate) content: Arc<dyn Content>,
     pub(crate) customers: Arc<dyn Customers>,
     pub(crate) orders: Arc<dyn Orders>,
-    /// Giá vốn của món tặng. `Later`: không có module đó, hay gói của khách không gồm nó, thì coi như không biết giá vốn.
+    /// Giá vốn của món tặng. `Later`: không có module đó thì coi như không biết giá vốn.
     pub(crate) inventory: Later<dyn Inventory>,
     pub(crate) outbox: Outbox,
     pub(crate) jobs: JobQueue,

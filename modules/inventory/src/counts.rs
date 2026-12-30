@@ -354,7 +354,7 @@ impl InventoryService {
         if !scope::allows(principal, &read, &INVENTORY_ADJUST, row.org_id).await? {
             UNIT.require_at(principal, &read, &INVENTORY_COUNT, row.org_id, hidden).await?;
         }
-        // Dòng đã có trong phiếu mà nay đếm là 0: không cần biết hàng là gì. Đó là cách bỏ một dòng khi hàng của nó không còn ở khách này sau lượt tách.
+        // Dòng đã có trong phiếu mà nay đếm là 0: không cần biết hàng là gì. Đó là cách bỏ một dòng khi sản phẩm của nó đã bị xoá hẳn khỏi `catalog`.
         let zeros = lines.iter().filter(|line| line.counted == 0).map(|line| line.variant_id);
         let find = read.find::<CountLine>().filter(CountLine::COUNT_ID.eq(id));
         let find = find.filter(CountLine::VARIANT_ID.is_in(zeros));

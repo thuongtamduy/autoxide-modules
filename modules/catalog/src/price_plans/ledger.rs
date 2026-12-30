@@ -502,7 +502,7 @@ impl Past {
         for unit in units {
             let chain = scope::chain(transaction, ledger.tenant, unit).await?;
             // Hàng hết bị ẩn trước khi sổ kịp ghi thì lúc giá bắt đầu nó vẫn chưa mua được.
-            let hidden = Hidden::since(transaction, ledger.tenant.id(), &chain, earliest).await?;
+            let hidden = Hidden::since(transaction, &chain, earliest).await?;
             let here = starting.iter().filter(|plan| plan.org_id == unit);
             let mut bundles = HashMap::new();
             for plan in here {

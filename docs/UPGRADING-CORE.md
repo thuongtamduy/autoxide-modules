@@ -66,7 +66,12 @@ Core bỏ hẳn: tách / gộp / dời khách thuê, database riêng cho từng 
   thì ghi giúp họ (`POST /engage/newsletter/refusals`).
 - **Lịch đăng bài chép sang lúc tách mà chưa chạy lần nào** thì hỏng (`schedules_failed`), người đăng bài được báo: hẹn lại.
 - **Khách từng tách ra** không còn được báo khi người mua xoá tài khoản ở khách cũ (`DECISIONS.md`, "Vận hành").
-- **Lùi về 0.9:** migration mới của module chỉ bỏ các bảng sổ của việc tách / gộp; lùi thì dựng lại bảng rỗng. Cần dữ liệu cũ thì khôi phục bản sao lưu trước khi nâng.
+- **Kiện hàng còn dính tài khoản của khách khác (`shipping`):** kiện chưa đi, đã nhờ tài khoản đó đặt vận đơn mà chưa biết hãng có nhận không, thì `migrate up` DỪNG và nêu kiện nào. Bật lại bản 0.9, tra từng kiện ở trang của hãng, huỷ ở đó rồi huỷ kiện (`POST /shipping/parcels/{id}/cancel`, `cancelled_at_carrier: true`), xong mới nâng. Kiện đã có mã ở tài khoản kia thì thành vận đơn tự
+  đặt, không nhận tin của hãng nữa: người bán tự cập nhật.
+- **Đợt bản tin do khách khác hẹn mà chưa gửi xong (`engage`)** thì dừng với mã `engage.newsletter_tenant_changed`: xem lại người gửi rồi gửi tiếp. Người đang chờ xác nhận theo thông báo quyền riêng tư của khách kia thì phải đăng ký lại.
+- **Cài đặt khuyến mại (`promotions`)** mỗi nút còn đúng một dòng: các bản chép từ nút trên được gộp vào, giới hạn và lời khai hàng cấm khuyến mại không mất.
+- **Phiếu chuyển kho `handed_over` (`inventory`)** thành `received`.
+- **Lùi về 0.9:** các bảng, cột chỉ phục vụ việc tách / gộp trở lại, nhưng dữ liệu cũ trong đó thì không. Cần dữ liệu cũ thì khôi phục bản sao lưu trước khi nâng.
 - **Viết module ngoài repo này:** `api` của các module không còn gì về tách / gộp; bộ nối bỏ các phần `Manifest`, `Later::for_tenant` theo ghi chú của core.
 
 ### v0.9.1

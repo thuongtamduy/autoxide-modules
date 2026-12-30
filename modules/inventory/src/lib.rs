@@ -36,7 +36,6 @@ mod permissions;
 mod provided;
 mod purchases;
 mod reconcile;
-mod relocation;
 mod replay;
 mod requests;
 mod returns;
@@ -97,7 +96,6 @@ impl Module for InventoryModule {
         )
         .depends_on(["content", "catalog"])
         .migrations(migration::all)
-        .relocation(relocation::relocation())
         .provides::<dyn api::Inventory>()
         // "Nếu có": báo sắp hết hàng, lô sắp hết hạn. Khai ở đây thì kernel khởi động `notifications` trước module này.
         .optional::<dyn autoxide_notifications::api::Notifier>()
@@ -157,19 +155,13 @@ impl Module for InventoryModule {
             jobs: context.kernel()?,
         });
         let notices = notice::start(context)?;
-        let let_go = Arc::new(LetGo(service.clone()));
-        context.job(JobRegistration::new(LetGoDue::KIND, let_go.clone()))?;
-        // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, lần giữ vừa sang nằm lại tới lượt đầu ngày.
-        let moved = Subscription::new(relocation::FINISHED, let_go);
-        context.subscribe(moved.allowed_while_read_only())?;
+        context.job(JobRegistration::new(LetGoDue::KIND, Arc::new(LetGo(service.clone()))))?;
         let start_day =
             StartDay { service: service.clone(), notices, notice_days: self.notice_days };
         context.job(JobRegistration::new(daily::START_DAY, Arc::new(start_day)))?;
-        // Cả khi gói của khách đang chỉ đọc: website của họ vẫn lọc hàng, và ở đây không đổi số nào.
-        let replay = JobRegistration::new(Replay::KIND, Arc::new(Replayer(service.clone())));
-        context.job(replay.allowed_while_read_only())?;
-        let first = JobRegistration::new(replay::FIRST, Arc::new(FirstReplay(service.clone())));
-        context.job(first.allowed_while_read_only())?;
+        context.job(JobRegistration::new(Replay::KIND, Arc::new(Replayer(service.clone()))))?;
+        let first = Arc::new(FirstReplay(service.clone()));
+        context.job(JobRegistration::new(replay::FIRST, first))?;
         find::start(context)?;
         files::start(context, &service)?;
         context.contribute::<dyn PersonalData>(Arc::new(People))?;

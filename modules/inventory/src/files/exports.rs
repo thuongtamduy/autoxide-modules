@@ -175,19 +175,16 @@ const TRANSFER_COLUMNS: [ExportColumn; 16] = [
     ExportColumn::new("sent_at", ColumnKind::Timestamp, "When the goods left."),
     ExportColumn::new("transfer_id", ColumnKind::Uuid, "Id of the transfer."),
     ExportColumn::text("from", "Code of the warehouse the goods left."),
-    ExportColumn::text(
-        "to",
-        "Code of the warehouse they go to; empty when it is in another tenant now.",
-    ),
+    ExportColumn::text("to", "Code of the warehouse they go to."),
     ExportColumn::text("reference", "Number of a document elsewhere."),
-    ExportColumn::text("status", "`in_transit`, `received`, `cancelled` or `handed_over`."),
+    ExportColumn::text("status", "`in_transit`, `received` or `cancelled`."),
     SKU,
     ExportColumn::text("lot", "Number of the lot."),
     ExportColumn::new("sent", ColumnKind::Integer, "How many were sent."),
     ExportColumn::new("received", ColumnKind::Integer, "How many of them arrived."),
     ExportColumn::new("extra", ColumnKind::Integer, "How many more arrived than were sent."),
     ExportColumn::new("returned", ColumnKind::Integer, "How many went back."),
-    ExportColumn::new("lost", ColumnKind::Integer, "How many were given up, or handed over."),
+    ExportColumn::new("lost", ColumnKind::Integer, "How many were given up."),
     ExportColumn::new("missing", ColumnKind::Integer, "How many are on their way or missing."),
     ExportColumn::new(
         "cost",
@@ -197,7 +194,7 @@ const TRANSFER_COLUMNS: [ExportColumn; 16] = [
     ExportColumn::text("currency", "Currency of `cost`."),
 ];
 
-const TRANSFER_STATUSES: [&str; 4] = transfer_status::ALL;
+const TRANSFER_STATUSES: [&str; 3] = transfer_status::ALL;
 const TRANSFER_FILTERS: [ExportFilter; 5] = [
     ExportFilter::uuid("warehouse_id", "Only from or to this warehouse."),
     ExportFilter::choice("status", &TRANSFER_STATUSES, "Only transfers in this status."),

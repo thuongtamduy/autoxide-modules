@@ -313,7 +313,7 @@ impl OrderService {
         tenant.db().write_with_retry(attempt).await
     }
 
-    /// Hỏi lại mọi khách đang có đơn: hồ sơ gộp ở khách thuê khác, hay lúc module bị tắt, thì event của lần gộp không tới đây.
+    /// Hỏi lại mọi khách đang có đơn: hồ sơ gộp lúc module bị tắt trên máy chủ thì event của lần gộp không tới đây.
     pub(crate) async fn follow_merged(&self, tenant: &TenantContext) -> Result<(), Error> {
         let mut after = Uuid::nil();
         loop {
@@ -347,7 +347,7 @@ fn matching(subject: &Subject) -> Option<Cond<Order>> {
 fn only_theirs(subject: &Subject, which: Cond<Order>) -> Cond<Order> {
     match subject {
         Subject::Contact(_) => which,
-        // Mã mở đơn đã gửi tới chính email này (tài khoản không ở khách này), nên người giữ email là người mua. Số điện thoại thì chưa ai được gửi gì.
+        // Đơn của tài khoản mà cũng mở được bằng mã (bản trước có lúc cấp): mã đã gửi tới chính email này, nên người giữ email là người mua. Số điện thoại thì chưa ai được gửi gì.
         Subject::Email(_) => Cond::all().with(which).with(
             Cond::any().with(Order::BY_ACCOUNT.eq(false)).with(Order::ACCESS_HASH.is_not_null()),
         ),

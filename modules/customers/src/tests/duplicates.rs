@@ -19,7 +19,7 @@ async fn luot_kiem_tu_sua_dau() {
         }
         ok(&app, "PATCH", "/me", "lan", Some(json!({"name": "Lan", "email": "ada@example.com"})))
             .await;
-        // Như sau một lượt gộp khách thuê: dòng khách sang mà không giữ được email của mình.
+        // Dòng khách ghi email mà không giữ được nó, và chưa mang dấu nghi trùng.
         let tenant = app.default_tenant();
         let write = tenant.db().begin_write().await.unwrap();
         write

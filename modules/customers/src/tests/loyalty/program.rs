@@ -73,6 +73,28 @@ async fn lap_sua_xoa_truoc_ngay() {
     .unwrap();
 }
 
+/// Bỏ bộ duy nhất rồi soạn lại đúng ngày đó: như chưa từng có chương trình.
+#[tokio::test]
+async fn bo_bo_duy_nhat_roi_soan_lai() {
+    TestDatabase::run(async |test| {
+        let club = open(test).await;
+        let planned = json!({"starts_on": "2026-09-01"});
+        for _ in 0..2 {
+            let body = Some(rules(planned.clone()));
+            let made = ok(&club, "POST", "/loyalty/versions", "boss", body).await;
+            let uri = format!("/loyalty/versions/{}", text(&made["id"]));
+            let version = text(&made["version"]);
+            let (status, _) = call_at(&club, "DELETE", &uri, "boss", None, Some(&version)).await;
+            assert_eq!(status.as_u16(), 204);
+        }
+        // Chưa có bộ nào thì bộ đầu tiên được bắt đầu ngay hôm nay.
+        let first = ok(&club, "POST", "/loyalty/versions", "boss", Some(rules(json!({})))).await;
+        assert_eq!(first["started"], true);
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn gia_tri_sai_bi_tu_choi() {
     TestDatabase::run(async |test| {

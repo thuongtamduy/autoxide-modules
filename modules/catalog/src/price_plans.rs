@@ -30,10 +30,9 @@ use std::sync::Arc;
 
 use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::Subscription;
 use autoxide_kernel::module::{Manifest, StartContext};
 
-use crate::{Core, relocation};
+use crate::Core;
 
 /// Khai thêm vào manifest: record, event, permission, cài đặt theo khách, lịch job.
 pub(crate) fn declare(manifest: Manifest) -> Manifest {
@@ -46,17 +45,12 @@ pub(crate) fn declare(manifest: Manifest) -> Manifest {
         .events(events::all())
 }
 
-/// Đăng ký route, tool MCP, job, event nghe.
+/// Đăng ký route, tool MCP, job.
 pub(crate) fn start(context: &mut StartContext<'_>, core: &Core) -> Result<(), Error> {
     let (outbox, jobs) = (context.kernel()?, context.kernel()?);
     let service = Arc::new(changes::PriceService::new(outbox, jobs, core.shops.clone()));
     context.tools(tools::all(&service))?;
     context.tools(tools::lists(&service))?;
     context.routes(http::routes(service.clone()))?;
-    context.job(job::registration(service.clone()))?;
-    context.subscribe(
-        // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, sổ giá không bao giờ ghi tiếp.
-        Subscription::new(relocation::FINISHED, Arc::new(job::Requeue(service)))
-            .allowed_while_read_only(),
-    )
+    context.job(job::registration(service))
 }

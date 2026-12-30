@@ -1,8 +1,8 @@
-//! Đối soát hàng đang giữ: tóm tắt của lần giữ với các dòng của nó, và số giữ của lô với các dòng còn giữ. Chạy khi khách vừa nhận dữ liệu của
-//! khách khác (`expiry.rs`) và mỗi đầu ngày (`daily.rs`).
+//! Đối soát hàng đang giữ: tóm tắt của lần giữ với các dòng của nó, và số giữ của lô với các dòng còn giữ. Chạy mỗi đầu
+//! ngày (`daily.rs`).
 //!
-//! Tóm tắt lệch là chuyện bình thường sau khi gộp khách (`standing.rs`) và được ghi lại cho đúng. Số giữ của lô lệch với các dòng thì KHÔNG bao giờ được
-//! xảy ra: chỉ báo, không tự sửa số tồn, vì không biết bên nào sai.
+//! Không lệnh nào để lại hai chỗ đó lệch nhau. Tóm tắt mà vẫn lệch thì ghi lại cho đúng: các dòng là gốc (`standing.rs`). Số giữ của lô lệch thì chỉ báo,
+//! không tự sửa số tồn, vì không biết bên nào sai.
 
 use std::collections::HashMap;
 

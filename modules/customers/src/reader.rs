@@ -16,12 +16,9 @@ use crate::law::today;
 use crate::loyalty::entity::Member;
 use crate::loyalty::joining::known_minor;
 use crate::loyalty::law;
-use crate::loyalty::orders::Plan;
 use crate::loyalty::program::rules_on;
 
-pub(crate) struct Reader {
-    pub plan: Plan,
-}
+pub(crate) struct Reader;
 
 #[autoxide_kernel::async_trait]
 impl Customers for Reader {
@@ -138,8 +135,7 @@ impl Reader {
         today: Date,
     ) -> Result<HashMap<Uuid, CustomerTier>, Error> {
         let live = || members.values().filter(|one| one.left_at.is_none() && one.tier_id.is_some());
-        // Gói không có module này thì lượt xét hạng hằng ngày không chạy, không ai xem hay sửa được hạng: coi như không có hạng.
-        if live().next().is_none() || !self.plan.holds(tenant).await? {
+        if live().next().is_none() {
             return Ok(HashMap::new());
         }
         let read = tenant.db().read_latest();

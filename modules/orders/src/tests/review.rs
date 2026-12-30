@@ -364,7 +364,7 @@ async fn viec_ket_khong_chan_viec_cua_don_khac() {
         let (first, _) = store.guest_buys(&[(&pan, 1)], json!({})).await;
         store.step(&first, "cancel").await;
         let model = row(&store, &first).await;
-        // Như sau khi tách khách: kho ở lại khách cũ nên lần giữ của các đơn này không còn ở đây.
+        // Kho không có lần giữ nào của các đơn này.
         let stuck: Vec<Order> = (0..100)
             .map(|n| Order {
                 id: Uuid::now_v7(),

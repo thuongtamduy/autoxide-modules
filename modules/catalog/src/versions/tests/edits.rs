@@ -207,7 +207,7 @@ async fn danh_muc() {
         assert_eq!(seen(second).await, (json!("Nhà bếp"), json!(true)));
         assert_eq!(seen(hidden).await, (json!("Nhà bếp"), json!(false)));
         assert_eq!(seen(gone).await, (Value::Null, Value::Null));
-        // Chưa bản nào được ghi (bản chép sau khi tách khách) mà bị xoá: thứ đã công khai vẫn còn xem được.
+        // Chưa bản nào được ghi (danh mục hiện từ trước khi có bảng này) mà bị xoá: thứ đã công khai vẫn còn xem được.
         let copied = crate::tests::categories::category(app, "Chép", None).await;
         let from = app.clock().now();
         let transaction = app.default_tenant().db().begin_write().await.unwrap();

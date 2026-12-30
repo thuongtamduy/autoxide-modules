@@ -47,7 +47,7 @@ async fn khach_nay_khong_thay_cua_khach_kia() {
         let shelf = Arc::new(Shelf::default());
         let app = TestApp::builder(test)
             .tenant("a")
-            .tenant_dedicated("b")
+            .tenant("b")
             .tenant("c")
             .user_in("a", "admin-a", 1, &ALL)
             .user_in("b", "admin-b", 2, &ALL)

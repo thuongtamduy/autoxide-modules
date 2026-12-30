@@ -319,7 +319,7 @@ impl PromotionService {
         tenant.db().write_with_retry(work).await
     }
 
-    /// Bỏ hẳn mã `id`: không ai dùng được nữa và chữ của nó trống cho người khác, kể cả khi chương trình đã đóng (hai khách cùng có một mã thì phải bỏ một bên mới gộp được). Đã có đơn dùng thì
+    /// Bỏ hẳn mã `id`: không ai dùng được nữa và chữ của nó trống cho người khác, kể cả khi chương trình đã đóng. Đã có đơn dùng thì
     /// dòng ở lại, không còn chữ.
     pub(crate) async fn remove_code(
         &self,

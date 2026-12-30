@@ -149,12 +149,12 @@ impl Front {
             found.into_iter().map(|zone| (zone.id, zone.name)).collect();
         let every: Vec<Area> = areas.values().flatten().cloned().collect();
         let places = &self.service.names_of(&every).await?;
-        let carriers = self.service.carriers.offered(tenant).await?;
+        let carriers = self.service.carriers.offered()?;
         let shown = services.into_iter().filter_map(|service| {
             let tariff = tariffs.get(&service.id).filter(|_| !service.live_fee);
             let plug = service.carrier.as_deref();
             let plug = plug.map(|name| carriers.iter().find(|one| one.name() == name));
-            // Bộ nối của hãng đã gỡ, hay không còn trong gói của khách, thì không ai chở; chưa có bảng phí thì người mua chưa chọn được. Cả hai đều chưa nói là có.
+            // Bộ nối của hãng đã gỡ thì không ai chở; chưa có bảng phí thì người mua chưa chọn được. Cả hai đều chưa nói là có.
             if matches!(plug, Some(None)) || (tariff.is_none() && !service.live_fee) {
                 return None;
             }

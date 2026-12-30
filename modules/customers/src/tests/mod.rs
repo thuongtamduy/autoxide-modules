@@ -20,7 +20,6 @@ mod moderation;
 mod notes;
 mod own;
 mod privacy;
-mod relocation;
 mod review;
 mod tools;
 

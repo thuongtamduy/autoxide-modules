@@ -1,5 +1,5 @@
 //! Tính lại dữ liệu mà danh sách công khai dựa vào (khoá tìm, `price_spans.rs`) khi thứ đổi không nằm trong sản phẩm: đổi tên thương hiệu,
-//! đổi từ đồng nghĩa, chuyển nút trong cây tổ chức, tách / gộp khách. Một lệnh như vậy có thể chạm hàng chục nghìn sản phẩm nên không làm
+//! đổi từ đồng nghĩa, chuyển nút trong cây tổ chức. Một lệnh như vậy có thể chạm hàng chục nghìn sản phẩm nên không làm
 //! trong chính nó; tới khi job xong thì chỉ ô tìm, thứ tự, bộ lọc giá và hai đầu giá chưa theo kịp; giá của từng sản phẩm luôn đúng.
 //!
 //! Mỗi thay đổi xếp HAI lượt: ngay, và sau [`SETTLED`]. Một lệnh ghi sản phẩm đang dở có thể đã đọc từ đồng nghĩa (hay cây tổ chức) cũ mà lượt đầu
@@ -169,7 +169,7 @@ impl JobHandler for Handler {
     }
 }
 
-/// Nghe tách / gộp khách (ở khách nhận dữ liệu) và chuyển nút: giá ở một nút tuỳ các nút trên nó, thương hiệu một sản phẩm thấy cũng vậy.
+/// Nghe chuyển nút trong cây tổ chức: giá ở một nút tuỳ các nút trên nó, thương hiệu một sản phẩm thấy cũng vậy.
 pub(super) struct Moved(pub Refresher);
 
 #[autoxide_kernel::async_trait]

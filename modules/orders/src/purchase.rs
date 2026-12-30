@@ -307,7 +307,7 @@ impl OrderService {
             false => Some(totals::total(currency, &drafts, None, &[], rules)?),
         };
         let codes = checked_codes(&choices.codes)?;
-        let plug = self.plugs.discounts_for(tenant).await?;
+        let plug = self.plugs.discounts()?;
         let no_codes = plug.is_none();
         if no_codes && !codes.is_empty() && !order.preview {
             return Err(Error::conflict(
@@ -639,7 +639,7 @@ impl OrderService {
         if shop.bank_transfer {
             methods.push(method::BANK_TRANSFER.to_owned());
         }
-        for gateway in self.plugs.gateways_for(tenant).await? {
+        for gateway in self.plugs.gateways()? {
             if gateway.ready(tenant, OrgId::from_uuid(org)).await? {
                 methods.push(gateway.name().to_owned());
             }

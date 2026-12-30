@@ -36,7 +36,7 @@ use self::synonyms::Synonyms;
 use crate::entity::{Brand, ProductText, ProductTextLine};
 use crate::products::ProductFull;
 use crate::public::PublicService;
-use crate::{Core, relocation, scope};
+use crate::{Core, scope};
 
 /// Khai thêm vào manifest: record, event.
 pub(crate) fn declare(manifest: Manifest) -> Manifest {
@@ -59,12 +59,8 @@ pub(crate) fn start(
     context.contribute::<dyn FinderSource>(Arc::new(finder::Categories(core.shops.clone())))?;
     context.contribute::<dyn FinderSource>(Arc::new(finder::Brands))?;
     let moved = Arc::new(refresh::Moved(core.refresher.clone()));
-    // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại, thứ tự và khoá tìm lệch mãi.
-    context.subscribe(
-        Subscription::new(relocation::FINISHED, moved.clone()).allowed_while_read_only(),
-    )?;
     // Module tổ chức của core có thể không có trong chương trình.
-    context.subscribe(Subscription::optional(refresh::UNIT_MOVED, moved).allowed_while_read_only())
+    context.subscribe(Subscription::optional(refresh::UNIT_MOVED, moved))
 }
 
 /// Số từ của chữ tìm được dùng: như bộ tìm của core.

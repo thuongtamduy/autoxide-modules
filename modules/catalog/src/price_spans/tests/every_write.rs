@@ -332,7 +332,7 @@ async fn du_lieu_truoc_m0019() {
     .unwrap();
 }
 
-/// Tách khách giữ nguyên ID nút, nên hai khách trong một database có thể cùng có một nút, nằm dưới hai nút khác nhau. Bước dữ liệu không được lấy cây
+/// ID nút chỉ duy nhất trong một khách: hai khách có thể cùng có một nút, nằm dưới hai nút khác nhau. Bước dữ liệu không được lấy cây
 /// của khách này tính giá cho khách kia.
 #[tokio::test]
 async fn hai_khach_chung_id_nut_truoc_m0019() {

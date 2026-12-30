@@ -4,7 +4,7 @@
 //!   đều ra cùng một sổ.
 //! - **Quy tắc chép vào dòng của đơn** lúc đặt: hạng, tỉ lệ tích, giá trị điểm, hàng không được khuyến mại. Đổi quy tắc hay xoá hàng sau đó không đổi đơn đã đặt.
 //! - **Bỏ trước khi lấy:** `orders` có thể bỏ một lần đặt khi lệnh lấy điểm của nó còn trên đường. Lệnh bỏ để lại dấu, lệnh lấy tới sau bị từ chối.
-//! - **Đơn và khách ở hai khách thuê khác nhau** (sau khi tách): dòng ở đây đi theo KHÁCH. Không thấy đơn thì để nguyên: thà giữ điểm lại còn hơn trả hai lần; gộp về thì khớp lại.
+//! - **Đơn đã có thật mà `orders` không còn trả lời về nó:** để nguyên. Thà giữ điểm lại còn hơn trả hai lần.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -12,7 +12,6 @@ use std::sync::Arc;
 use autoxide_kernel::db::{AcceptedBy, Handle, Queries as _, Tenant, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Actor;
-use autoxide_kernel::module::{Later, StartContext};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Date, Duration, Timestamp};
 use uuid::Uuid;
@@ -122,7 +121,6 @@ fn new_row(
         customer_id: member.customer_id,
         era: member.era,
         line: member.customer_id,
-        unit_id: purchase.org_id.as_uuid(),
         currency: purchase.currency.code().to_owned(),
         status: order_status::OPEN.to_owned(),
         placed: false,
@@ -169,7 +167,7 @@ fn earn(book: &mut Book<'_>, row: &mut PointsOrder, earned: i64, today: Date, ab
     if earned == 0 || !book.lives(row.era) {
         return;
     }
-    // Từ ngày điểm vào sổ, không phải ngày đơn hoàn tất: trả tiền muộn, hay tin tới rất muộn (hai khách thuê vừa gộp lại), thì vẫn đủ hạn đã công bố.
+    // Từ ngày điểm vào sổ, không phải ngày đơn hoàn tất: trả tiền muộn, hay tin tới rất muộn (module vừa chạy lại), thì vẫn đủ hạn đã công bố.
     let expires_on = expiry(today, row.expiry_months);
     let (value_minor, currency) = (row.point_value_minor, row.currency.clone());
     let slot = Slot { era: row.era, value_minor, currency, expires_on };
@@ -237,9 +235,7 @@ impl CustomerService {
         let find = read.find::<Member>();
         let member = find.filter(Member::CUSTOMER_ID.eq(id)).one().await?;
         let today = today();
-        // Gói của khách thuê không còn module này thì như không có chương trình.
-        let rules =
-            if self.plan.holds(tenant).await? { rules_on(&read, today).await? } else { None };
+        let rules = rules_on(&read, today).await?;
         let member = member.filter(|member| member.left_at.is_none());
         let (Some(member), Some(rules)) = (member, rules) else {
             return if query.wanted > 0 && !query.preview { Err(not_usable(0)) } else { Ok(None) };
@@ -455,7 +451,7 @@ impl CustomerService {
         Ok(())
     }
 
-    /// Khớp sổ với đơn `purchase` như `orders` đang nói. `adopt`: đơn chưa có dòng thì lập (hai khách thuê vừa gộp, khách và đơn từng ở hai nơi).
+    /// Khớp sổ với đơn `purchase` như `orders` đang nói. `adopt`: đơn chưa có dòng thì lập (đặt lúc module này bị tắt).
     pub(crate) async fn settle_purchase(
         &self,
         tenant: &TenantContext,
@@ -549,24 +545,6 @@ impl CustomerService {
         let delete = transaction.delete::<Mark>();
         delete.filter(Mark::CREATED_AT.lte(Timestamp::now() - MARK_KEPT)).exec().await?;
         transaction.commit().await
-    }
-}
-
-/// Gói của khách thuê có module này không.
-///
-/// Gói bỏ module thì core chặn route và việc hằng ngày của nó: không ai xem, sửa được điểm, hạng quá hạn giữ thì không xuống cho tới khi có đơn làm xét lại. Nhưng core không chặn module khác hỏi thẳng qua `api`, nên hai câu trả lời đem lại quyền lợi MỚI (điểm bớt được bao nhiêu,
-/// khách đang ở hạng nào) phải tự hỏi gói. Việc của đơn đã đặt (lấy điểm đã hứa, trả điểm, ghi sổ) thì không hỏi: gói đổi giữa chừng không được làm mất điểm của ai.
-#[derive(Clone)]
-pub(crate) struct Plan(Later<dyn Loyalty>);
-
-impl Plan {
-    // Hỏi tay cầm tới chính phần module này đưa ra: core biết nó là của module nào và gói nào có module đó.
-    pub(crate) fn new(context: &mut StartContext<'_>) -> Plan {
-        Plan(context.later())
-    }
-
-    pub(crate) async fn holds(&self, tenant: &TenantContext) -> Result<bool, Error> {
-        Ok(self.0.for_tenant(tenant).await?.is_some())
     }
 }
 

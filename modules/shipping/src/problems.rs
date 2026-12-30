@@ -51,7 +51,7 @@ fn stays(parcel: &Parcel) -> bool {
 
 /// Điều hãng đang cầm mà đơn nay nói khác.
 fn stale(parcel: &Parcel) -> Option<&'static str> {
-    let states = [booking::TO_BOOK, booking::BOOKED, booking::TO_CANCEL, booking::ELSEWHERE];
+    let states = [booking::TO_BOOK, booking::BOOKED, booking::TO_CANCEL];
     let asked = parcel.asked_minor.filter(|_| states.contains(&parcel.booking.as_str()))?;
     if is_over(parcel) || matches!(status_of(parcel), Status::Returned | Status::Lost) {
         None
@@ -106,7 +106,7 @@ pub(crate) fn clear(parcel: &mut Parcel) {
 
 /// Vướng ở vận đơn, không phải ở đơn.
 pub(crate) fn is_about_booking(code: &str) -> bool {
-    [NOT_BOOKED, CODE_TAKEN, "shipping.booked_elsewhere"].contains(&code)
+    [NOT_BOOKED, CODE_TAKEN].contains(&code)
 }
 
 /// Kiện đã tới cuối đường mà vẫn vướng điều không lệnh nào gỡ được: hàng đã giao cho một đơn đã huỷ, hay hãng nói khác về một kiện đã đóng.

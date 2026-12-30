@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::comments::entity::{Action, Comment};
-use crate::newsletter::Home;
+use crate::newsletter::EarlierKey;
 use crate::newsletter::entity::{Campaign, Subscription};
 
 // Các bảng như lúc `m0008`, chỉ những cột bắt buộc.
@@ -194,16 +194,16 @@ async fn dau_tren_dong_co_san_chi_dien_khi_co_bang_chung() {
         }
 
         for (tenant, home) in [(ALONE, ALONE), (JOINED, JOINED), (JOINED, ALONE)] {
-            write.insert(Home { tenant_id: key(tenant), home_id: home }).exec().await.unwrap();
+            write
+                .insert(EarlierKey { tenant_id: key(tenant), home_id: home })
+                .exec()
+                .await
+                .unwrap();
         }
-        let mut owners = Vec::new();
-        for (tenant, notice_version, owner) in [
-            // Không biết thông báo của mục đích nào.
-            (ALONE, Some(1), None),
-            (ALONE, Some(0), None),
-            (ALONE, None, None),
-            (JOINED, Some(1), None),
-        ] {
+        let (mut notices, mut campaigns) = (Vec::new(), Vec::new());
+        for (tenant, notice_version) in
+            [(ALONE, Some(1)), (ALONE, Some(0)), (ALONE, None), (JOINED, Some(1))]
+        {
             let id = Uuid::now_v7();
             let row = OldSubscription {
                 id,
@@ -217,11 +217,14 @@ async fn dau_tren_dong_co_san_chi_dien_khi_co_bang_chung() {
                 updated_at: now,
             };
             write.insert(row).exec().await.unwrap();
-            owners.push((id, owner));
+            notices.push((id, notice_version));
         }
-        for (tenant, status, owner) in
-            [(ALONE, "scheduled", Some(ALONE)), (ALONE, "draft", None), (JOINED, "scheduled", None)]
-        {
+        // Khách đã nhận dữ liệu của nơi khác: không biết ai xếp lượt gửi, nên đợt dừng chờ người xem.
+        for (tenant, status, after) in [
+            (ALONE, "scheduled", "scheduled"),
+            (ALONE, "draft", "draft"),
+            (JOINED, "scheduled", "failed"),
+        ] {
             let id = Uuid::now_v7();
             let row = OldCampaign {
                 id,
@@ -237,13 +240,14 @@ async fn dau_tren_dong_co_san_chi_dien_khi_co_bang_chung() {
                 updated_at: now,
             };
             write.insert(row).exec().await.unwrap();
-            owners.push((id, owner));
+            campaigns.push((id, after));
         }
         write.commit().await.unwrap();
-        (expected, owners)
+        (expected, notices, campaigns)
     };
     type Marks = Vec<(Uuid, Option<Timestamp>, Option<Timestamp>)>;
-    let check = async |database: &Database, seeded: &(Marks, Vec<(Uuid, Option<Uuid>)>)| {
+    type Seeded = (Marks, Vec<(Uuid, Option<i32>)>, Vec<(Uuid, &'static str)>);
+    let check = async |database: &Database, seeded: &Seeded| {
         let read = autoxide_testkit::all_tenants(database).read();
         let comments: Vec<Comment> =
             read.find::<Comment>().order_asc(Comment::ID).all().await.unwrap();
@@ -252,13 +256,17 @@ async fn dau_tren_dong_co_san_chi_dien_khi_co_bang_chung() {
             .map(|row| (row.id, row.author_forgotten_at, row.withdrawn_at))
             .collect();
         assert_eq!(marks, seeded.0);
-        let subscriptions: Vec<Subscription> = read.find().all().await.unwrap();
-        let campaigns: Vec<Campaign> = read.find().all().await.unwrap();
-        let mut owners: Vec<_> =
-            subscriptions.iter().map(|row| (row.id, row.notice_tenant_id)).collect();
-        owners.extend(campaigns.iter().map(|row| (row.id, row.run_tenant_id)));
-        owners.sort_unstable();
-        assert_eq!(owners, seeded.1);
+        let subscriptions: Vec<Subscription> =
+            read.find::<Subscription>().order_asc(Subscription::ID).all().await.unwrap();
+        // Không biết thông báo của mục đích nào thì không bao giờ khớp.
+        assert!(subscriptions.iter().all(|row| !row.read_notice("newsletter", 1)));
+        let notices: Vec<_> =
+            subscriptions.iter().map(|row| (row.id, row.notice_version)).collect();
+        assert_eq!(notices, seeded.1);
+        let campaigns: Vec<Campaign> =
+            read.find::<Campaign>().order_asc(Campaign::ID).all().await.unwrap();
+        let campaigns: Vec<_> = campaigns.iter().map(|row| (row.id, row.status.as_str())).collect();
+        assert_eq!(campaigns, seeded.2);
     };
     TestDatabase::run_upgrade(crate::module(), &released, seed, check).await.unwrap();
 }

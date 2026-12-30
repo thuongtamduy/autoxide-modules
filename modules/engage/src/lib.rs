@@ -23,7 +23,6 @@ mod notice;
 mod people;
 mod permissions;
 mod reconcile;
-mod relocation;
 mod row_version;
 mod switches;
 
@@ -73,7 +72,8 @@ impl Module for EngageModule {
                 .optional::<dyn autoxide_notifications::api::Notifier>()
                 .after_missed_events(reconcile::KIND)
                 .migrations(migration::all)
-                .relocation(relocation::relocation())
+                // Nút của lệnh chặn quyết định người đó bị cấm ở đâu: không để lệnh gắn lại hàng loạt của core đổi nó.
+                .access_scoped(["engage_comment_block"])
                 .permissions(permissions::all())
                 .translation("vi", include_str!("../locales/vi.json"))
                 .error_docs(ERROR_DOCS)
@@ -98,9 +98,9 @@ impl Module for EngageModule {
         let mailer = mail::mailer(context)?;
         switches::start(context)?;
         self.forms.start(context, &mailer)?;
-        let arrived = self.newsletter.start(context, &mailer)?;
+        self.newsletter.start(context, &mailer)?;
         let comments = self.comments.start(context, &mailer)?;
-        reconcile::start(context, comments, arrived)?;
+        reconcile::start(context, comments)?;
         notice::start(context)?;
         find::start(context)?;
         figures::start(context)?;

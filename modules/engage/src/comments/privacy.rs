@@ -1,8 +1,6 @@
 //! Dữ liệu cá nhân của phần bình luận: xuất theo tài khoản, xoá khi tài khoản bị xoá (đăng ký chung ở `people.rs`), dọn theo
 //! hạn lưu. Mọi thứ ở đây chỉ cần database nên chạy cả khi module bị tắt (`Module::dormant`).
 
-use std::collections::BTreeSet;
-
 use autoxide_kernel::db::{Queries as _, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::job::{JobContext, JobHandler};
@@ -260,8 +258,9 @@ impl JobHandler for Cleanup {
             .filter(Account::FORGOTTEN_AT.lt(Some(forgotten)))
             .exec()
             .await?;
+        let blocks =
+            transaction.delete::<Block>().filter(Block::ENDED_AT.lt(Some(log_end))).exec().await?;
         transaction.commit().await?;
-        let blocks = purge_blocks(job, log_end).await?;
         tracing::info!(
             comments,
             actions,
@@ -271,50 +270,6 @@ impl JobHandler for Cleanup {
             "expired comment data removed"
         );
         Ok(())
-    }
-}
-
-/// Lệnh chặn đã hết hiệu lực từ trước `log_end`. Lệnh vô thời hạn chưa ai gỡ của người còn tài khoản thì vẫn đang chặn: ngày kết thúc đó là của
-/// tài khoản cùng ID đã xoá ở một khách nay đã gộp vào, nên bỏ nó đi.
-async fn purge_blocks(job: &JobContext, log_end: Timestamp) -> Result<u64, Error> {
-    let sweep = job.sweep_all_tenants(&SWEEP)?;
-    let mut purged = 0_u64;
-    loop {
-        let transaction = sweep.begin_write().await?;
-        let due = transaction
-            .find::<Block>()
-            .filter(Block::ENDED_AT.lt(Some(log_end)))
-            .order_asc(Block::ID)
-            .limit(BATCH)
-            .all()
-            .await?;
-        if due.is_empty() {
-            transaction.rollback().await?;
-            return Ok(purged);
-        }
-        let open = |block: &&Block| block.until.is_none() && block.lifted_at.is_none();
-        let users = due.iter().filter(open).map(|block| block.user_id);
-        let living: BTreeSet<(Uuid, Uuid)> = transaction
-            .find::<Account>()
-            .filter(Account::USER_ID.is_in(users))
-            .filter(Account::FORGOTTEN_AT.is_null())
-            .all()
-            .await?
-            .into_iter()
-            .map(|account| (account.tenant_id.as_uuid(), account.user_id))
-            .collect();
-        let (kept, gone): (Vec<&Block>, Vec<&Block>) = due.iter().partition(|block| {
-            open(block) && living.contains(&(block.tenant_id.as_uuid(), block.user_id))
-        });
-        transaction
-            .update::<Block>()
-            .set(Block::ENDED_AT, None)
-            .filter(Block::ID.is_in(kept.iter().map(|block| block.id)))
-            .exec()
-            .await?;
-        let gone = gone.iter().map(|block| block.id);
-        purged += transaction.delete::<Block>().filter(Block::ID.is_in(gone)).exec().await?;
-        transaction.commit().await?;
     }
 }
 

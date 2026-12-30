@@ -252,7 +252,7 @@ async fn bao_cao_sau_khi_tra_hang() {
     .unwrap();
 }
 
-/// Như p03, nhưng câu trả lời cũ nằm trong lượt đi hết mọi đơn (sau khi gộp khách thuê, hay module chạy lại): hàng trả đúng lúc đó.
+/// Như p03, nhưng câu trả lời cũ nằm trong lượt đi hết mọi đơn (module chạy lại): hàng trả đúng lúc đó.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn luot_di_het_moi_don_ghi_de() {
     TestDatabase::run(async |test| {

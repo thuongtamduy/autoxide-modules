@@ -74,7 +74,7 @@ async fn khach_nay_khong_thay_cua_khach_kia() {
     TestDatabase::run(async |test| {
         let app = builder(test)
             .tenant("a")
-            .tenant_dedicated("b")
+            .tenant("b")
             .user_in("a", "admin-a", 1, &ALL)
             .user_in("b", "admin-b", 2, &ALL)
             .build()

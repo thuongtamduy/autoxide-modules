@@ -207,14 +207,6 @@ pub(crate) fn wrong_campaign_status(status: &str) -> Error {
     .with_param("status", status)
 }
 
-/// Mã của đợt gửi dừng vì dữ liệu của nó vừa sang khách khác (tách / gộp khách).
-pub(crate) fn tenant_changed() -> Error {
-    Error::conflict(
-        "engage.newsletter_tenant_changed",
-        "The newsletter stopped because its data moved to another tenant (a split or a merge). Check the sender's details and the list, then resume or schedule it again.",
-    )
-}
-
 /// Lý do lưu trong đợt gửi (`error_code`): hết lượt thử vì lỗi máy chủ.
 pub(crate) fn run_failed() -> Error {
     Error::conflict(

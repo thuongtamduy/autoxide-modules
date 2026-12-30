@@ -1,9 +1,6 @@
-//! Luật của core áp cho bảng, khai trường, tách / gộp khách, migration.
+//! Luật của core áp cho bảng, khai trường, migration.
 
-use autoxide_kernel::access::Principal;
-use autoxide_kernel::tenancy::{OrgId, OrgTree, root_of};
-use autoxide_kernel::time::Duration;
-use autoxide_testkit::relocation_violations;
+use autoxide_kernel::db::{Queries as _, TenantKey};
 
 use super::*;
 
@@ -19,7 +16,6 @@ async fn bang_theo_dung_luat() {
         let control = app.control_plane_tables();
         let tenancy = autoxide_testkit::schema_tenancy_violations(&snapshot, &control);
         assert_eq!(tenancy, Vec::<String>::new());
-        assert_eq!(relocation_violations(&app).await.unwrap(), Vec::<String>::new());
     })
     .await
     .unwrap();
@@ -57,109 +53,56 @@ async fn lui_roi_nang_lai() {
     .unwrap();
 }
 
-/// Tách một nhánh rồi gộp về: mục và quyết định "không sao" đi theo hàng, từ khoá hai bên cùng có.
+/// Bản mới bỏ nút khỏi dòng AI. Lùi về bản trước: nút trở lại từ mục của chính bản ghi đó, không có mục thì là nút gốc; kết luận của AI còn nguyên ở
+/// cả hai chiều.
 #[tokio::test]
-async fn tach_va_gop_khach() {
+async fn lui_ve_ban_truoc_thi_dong_ai_co_lai_nut() {
     TestDatabase::run(async |test| {
-        let shelf = Arc::new(Shelf::default());
-        let names = || ALL.iter().map(|name| (*name).to_owned());
-        let boss = || Principal::new(Uuid::from_u128(0xada), names());
-        let app = TestApp::builder(test)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "boss", boss())
-            .module(Shop(shelf.clone()))
-            .module(crate::module())
-            .build()
-            .await
-            .unwrap();
-        let acme = app.tenant("acme").await.unwrap();
-        let north = OrgId::from_uuid(Uuid::now_v7());
-        let write = autoxide_testkit::all_tenants(acme.database()).begin_write().await.unwrap();
-        let top = OrgTree::insert_root(&write, acme.id()).await.unwrap();
-        OrgTree::insert(&write, acme.id(), north, top, 8).await.unwrap();
+        let (app, _) = app(test).await;
+        let tenant = app.default_tenant();
+        let (top, north) = (root(&app), Uuid::now_v7());
+        let (with_item, alone) = (Uuid::now_v7(), Uuid::now_v7());
+        let now = autoxide_kernel::time::Timestamp::now();
+        let check = |record: Uuid| crate::entity::AiCheck {
+            id: crate::ai::scan::row_id("shop.item", record),
+            tenant_id: TenantKey::new(tenant.id()),
+            kind: "shop.item".to_owned(),
+            record_id: record,
+            text_hash: "h".to_owned(),
+            picture_hash: String::new(),
+            verdicts: "[]".to_owned(),
+            due_at: None,
+            queued: String::new(),
+            attempts: 0,
+            failed: false,
+            stamp: Uuid::now_v7(),
+        };
+        let item = crate::entity::Item {
+            id: crate::ids::of("moderation_item", "shop.item", with_item),
+            tenant_id: TenantKey::new(tenant.id()),
+            org_id: north,
+            kind: "shop.item".to_owned(),
+            record_id: with_item,
+            status: crate::entity::status::OPEN.to_owned(),
+            marks: "[]".to_owned(),
+            opened_at: now,
+            updated_at: now,
+        };
+        let write = tenant.db().begin_write().await.unwrap();
+        write.insert(item).exec().await.unwrap();
+        write.insert_many([check(with_item), check(alone)]).exec().await.unwrap();
         write.commit().await.unwrap();
-
-        ok(&app, "boss", "POST", "/keywords", Some(json!({"phrase": "chổi lúa"}))).await;
-        ok(&app, "boss", "PUT", "/defaults/tobacco", Some(json!({"enabled": false}))).await;
-        let stays = shelf.put(&acme, top.as_uuid(), "Pod ở lại");
-        let goes = shelf.put(&acme, north.as_uuid(), "Chổi lúa đi");
-        // Ở nút gốc, dùng chung: khi tách thì module gốc CHÉP nó sang khách mới với cùng ID, như danh mục của `catalog`.
-        let shared = shelf.put(&acme, top.as_uuid(), "Vape dùng chung");
-        for id in [stays, goes, shared] {
-            saved(&acme, id).await;
-        }
-        settle(&app).await;
-        let page = ok(&app, "boss", "GET", "/items", None).await;
-        let of = |title: &str| {
-            let rows = page["data"].as_array().unwrap();
-            let row = rows.iter().find(|row| row["title"] == title).unwrap();
-            text(row, "id").to_owned()
-        };
-        ok(&app, "boss", "POST", &format!("/items/{}/dismiss", of("Chổi lúa đi")), None).await;
-
-        shelf.send(&acme, "acme-north", &[goes], &[shared]);
-        let new = app.split_tenant("acme", north, "acme-north", "spare").await.unwrap();
-        let new_root = root_of(new.id()).as_uuid();
-        settle(&app).await;
-        let rows = async |tenant: &autoxide_kernel::tenancy::TenantContext| {
-            use autoxide_kernel::db::Queries as _;
+        let read = async || {
             let read = tenant.db().read_latest();
-            let items = read.find::<crate::entity::Item>().all().await.unwrap();
-            let words = read.find::<crate::entity::KeywordRow>().count().await.unwrap();
-            let off = read.find::<crate::entity::SwitchedOff>().count().await.unwrap();
-            let mut items: Vec<(Uuid, String, Uuid)> =
-                items.into_iter().map(|item| (item.record_id, item.status, item.org_id)).collect();
-            items.sort();
-            (items, words, off)
+            read.find::<crate::entity::AiCheck>().order_asc(crate::entity::AiCheck::ID).all().await
         };
-        // Quyết định đi theo hàng sang khách mới, và lượt quét lại ở đó (dấu băm không theo khách) không mở nó ra lại.
-        assert_eq!(
-            rows(&new).await,
-            (
-                vec![
-                    (goes, "dismissed".to_owned(), new_root),
-                    (shared, "open".to_owned(), new_root)
-                ],
-                1,
-                1
-            )
-        );
-        let acme = app.tenant("acme").await.unwrap();
-        assert_eq!(
-            rows(&acme).await,
-            (
-                vec![
-                    (stays, "open".to_owned(), top.as_uuid()),
-                    (shared, "open".to_owned(), top.as_uuid())
-                ],
-                1,
-                1
-            )
-        );
-
-        // Trong lúc tách, khách cũ xoá rồi thêm lại đúng từ đó: gộp về vẫn là một từ, không phải xung đột.
-        let words = ok(&app, "boss", "GET", "/keywords", None).await;
-        let word = format!("/keywords/{}", text(&words["data"][0], "id"));
-        assert_eq!(send(&app, "boss", "DELETE", &word, "*", None).await.0, StatusCode::NO_CONTENT);
-        ok(&app, "boss", "POST", "/keywords", Some(json!({"phrase": "Chổi lúa"}))).await;
-        app.clock().advance(Duration::from_mins(1));
-        settle(&app).await;
-        shelf.send(&new, "acme", &[goes], &[]);
-        let acme = app.merge_tenant("acme-north", "acme", top).await.unwrap();
-        settle(&app).await;
-        let (items, words, off) = rows(&acme).await;
-        assert_eq!((words, off), (1, 1));
-        let mut statuses: Vec<(Uuid, String)> =
-            items.into_iter().map(|(id, status, _)| (id, status)).collect();
-        statuses.sort();
-        let mut expected = vec![
-            (stays, "open".to_owned()),
-            (goes, "dismissed".to_owned()),
-            (shared, "open".to_owned()),
-        ];
-        expected.sort();
-        assert_eq!(statuses, expected);
+        let before = read().await.unwrap();
+        let mut units = before_m0003(&app).await;
+        units.sort_unstable();
+        let mut expected = vec![(with_item, north), (alone, top)];
+        expected.sort_unstable();
+        assert_eq!(units, expected);
+        assert_eq!(read().await.unwrap(), before);
     })
     .await
     .unwrap();

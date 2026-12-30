@@ -23,6 +23,7 @@ mod m0026_sale_notice;
 mod m0027_find;
 mod m0028_drop_export;
 mod m0029_stock;
+mod m0030_drop_restriction_copies;
 
 use autoxide_kernel::migration::Migration;
 
@@ -76,5 +77,7 @@ pub(crate) fn all() -> Vec<Box<dyn Migration>> {
         Box::new(m0028_drop_export::Migration),
         // Lọc hàng còn / hết.
         Box::new(m0029_stock::Migration),
+        // Sổ lệnh ẩn: bỏ hai cột nói dòng được chép từ đâu.
+        Box::new(m0030_drop_restriction_copies::Migration),
     ]
 }

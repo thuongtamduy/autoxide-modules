@@ -4,7 +4,6 @@ use std::sync::{Arc, Once};
 
 use autoxide_kernel::error::Error;
 use autoxide_kernel::module::{LaterContributions, StartContext};
-use autoxide_kernel::tenancy::TenantContext;
 
 use crate::api::Carrier;
 
@@ -13,7 +12,7 @@ pub(crate) const IMPORT: &str = "import";
 
 pub(crate) struct Carriers {
     known: Vec<Arc<dyn Carrier>>,
-    /// Cùng những phần góp đó, kèm module góp, để hỏi gói của khách.
+    /// Mọi phần góp, kể cả của bộ nối khởi động SAU module này, kèm module góp.
     contributed: LaterContributions<dyn Carrier>,
     /// Đã ghi log các bộ nối đăng ký sai chỗ.
     told: Once,
@@ -54,20 +53,16 @@ impl Carriers {
         &self.known
     }
 
-    /// Hãng mang tên `name`, dù gói của khách nay không còn bộ nối của nó: cho kiện đã đặt ở hãng đó (huỷ, nhãn, tìm vận đơn).
+    /// Hãng mang tên `name`; `None`: server này không còn bộ nối của nó.
     pub(crate) fn get(&self, name: &str) -> Option<Arc<dyn Carrier>> {
         self.known.iter().find(|one| one.name() == name).cloned()
     }
 
-    /// Các hãng khách này chọn mới được: bộ nối của nó có trong gói.
-    pub(crate) async fn offered(
-        &self,
-        tenant: &TenantContext,
-    ) -> Result<Vec<Arc<dyn Carrier>>, Error> {
-        let planned = self.contributed.for_tenant(tenant).await?;
+    /// Các hãng để đưa ra cho người chọn.
+    pub(crate) fn offered(&self) -> Result<&[Arc<dyn Carrier>], Error> {
         let is_known = |one: &Arc<dyn Carrier>| self.known.iter().any(|two| Arc::ptr_eq(one, two));
         // Bộ nối khởi động sau thì không có địa chỉ nhận tin: thà nói ra là nó không chạy còn hơn đặt vận đơn rồi không bao giờ biết hàng đi đâu.
-        if let Some((module, _)) = planned.iter().find(|(_, one)| !is_known(one)) {
+        if let Some((module, _)) = self.contributed.all()?.iter().find(|(_, one)| !is_known(one)) {
             self.told.call_once(|| {
                 tracing::error!(
                     module,
@@ -75,14 +70,6 @@ impl Carriers {
                 );
             });
         }
-        Ok(planned.into_iter().map(|(_, one)| one).filter(is_known).collect())
-    }
-
-    pub(crate) async fn offered_one(
-        &self,
-        tenant: &TenantContext,
-        name: &str,
-    ) -> Result<Option<Arc<dyn Carrier>>, Error> {
-        Ok(self.offered(tenant).await?.into_iter().find(|one| one.name() == name))
+        Ok(&self.known)
     }
 }

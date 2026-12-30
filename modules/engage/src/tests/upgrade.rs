@@ -167,9 +167,8 @@ async fn nang_tu_ban_truoc_giu_du_lieu() {
         assert_eq!(states, [("skipped", Some("interrupted")), ("sent", None)]);
         let accounts: Vec<crate::comments::entity::Account> = read.find().all().await.unwrap();
         assert_eq!(accounts[0].display_name.as_deref(), Some("Lan"));
-        // `m0006`: khách đã có dữ liệu bản tin thì nhớ là HMAC đang lưu của chính nó.
         assert_eq!((accounts.len(), accounts[0].user_id), (1, Uuid::from_u128(7)));
-        let homes: Vec<crate::newsletter::Home> = read.find().all().await.unwrap();
+        let homes: Vec<crate::newsletter::EarlierKey> = read.find().all().await.unwrap();
         let homes: Vec<_> =
             homes.iter().map(|row| (row.tenant_id.as_uuid(), row.home_id)).collect();
         assert_eq!(homes, [(Uuid::from_u128(1), Uuid::from_u128(1))]);

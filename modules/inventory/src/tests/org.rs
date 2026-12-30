@@ -151,7 +151,7 @@ async fn khach_nay_khong_thay_gi_cua_khach_kia() {
         let all = everything();
         let app = builder(test)
             .tenant("beta")
-            .tenant_dedicated("gamma")
+            .tenant("gamma")
             .user_in("beta", "bea", 0xbea, &all)
             .user_in("gamma", "cee", 0xcee, &all)
             .build()

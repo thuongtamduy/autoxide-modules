@@ -2,8 +2,8 @@
 //! thay đổi của đơn) → gọi `inventory` → ghi kết quả, chỉ khi ý định vẫn còn đúng thứ đã đọc. Đứt ở đâu thì gọi lại từ đó: `inventory` nhận cùng một khoá bao
 //! nhiêu lần cũng ra một kết quả. Job đối soát (`jobs.rs`) gọi lại mọi ý định còn dở.
 //!
-//! Đơn là bên quyết: `inventory` tự nhả hàng quá hạn chỉ là lưới an toàn, đặt muộn hơn hạn của đơn [`SLACK`]. Lần giữ nào cũng có hạn, kể cả của đơn không có hạn ([`KEPT`]): đơn sang khách thuê khác
-//! mà kho ở lại thì không ai còn nhả được, hàng phải tự về.
+//! Đơn là bên quyết: `inventory` tự nhả hàng quá hạn chỉ là lưới an toàn, đặt muộn hơn hạn của đơn [`SLACK`]. Lần giữ nào cũng có hạn, kể cả của đơn không có hạn ([`KEPT`]): module này
+//! bị gỡ khỏi máy chủ thì không ai còn nhả được, hàng phải tự về.
 
 use std::collections::BTreeMap;
 
@@ -258,7 +258,7 @@ impl OrderService {
                             self.bring_back(tenant, who, id, attempt).await?;
                             stock::TAKEN_BACK
                         }
-                        // Hàng đi từ kho của hai khách, hay của khách kia: nhân viên nhập kho bằng tay cả lần, như khi chọn không nhập lại.
+                        // Không tìm thấy lần giữ, hay kho không xuất đủ theo nó: nhân viên nhập kho bằng tay cả lần, như khi chọn không nhập lại.
                         None => {
                             tracing::warn!(order = %id, "goods that came back have no warehouse here");
                             stock::COMMITTED
@@ -309,7 +309,7 @@ impl OrderService {
         if used { Ok(()) } else { self.let_go(tenant, who, id, attempt).await }
     }
 
-    /// Nhả các lần giữ trước lần hiện tại: chúng có thể còn sống ở kho vừa gộp về, và khi đó đơn giữ hai lần, hay tự chắn hàng của mình. Nhả hỏng thì kho tự nhả khi hết hạn;
+    /// Nhả các lần giữ trước lần hiện tại: lần nào còn sống thì đơn giữ hai lần, hay tự chắn hàng của mình. Nhả hỏng thì kho tự nhả khi hết hạn;
     /// không để nó chặn cả đơn. Lần cũ mà kho đã trừ thì hàng chưa rời cửa hàng (đơn đã sang lần khác): nhập lại.
     pub(crate) async fn let_go_old(&self, tenant: &TenantContext, who: &Who, order: &Order) {
         for old in (order.hold_attempt - OLD_HOLDS).max(1)..order.hold_attempt {
@@ -335,7 +335,7 @@ impl OrderService {
         Ok(hold.is_some_and(out))
     }
 
-    /// Nhả lần giữ `attempt` của đơn `id`; không có gì để nhả cũng xong. Chỉ cho đơn CHƯA giao: lần giữ thiếu (tách, gộp khách) mà có phần đã trừ thì phần đó cũng quay về.
+    /// Nhả lần giữ `attempt` của đơn `id`; không có gì để nhả cũng xong. Chỉ cho đơn CHƯA giao: lần giữ thiếu mà có phần đã trừ thì phần đó cũng quay về.
     /// Đã trừ đủ thì là lỗi `inventory.hold_committed`.
     pub(crate) async fn let_go(
         &self,
@@ -365,8 +365,8 @@ impl OrderService {
         self.bring_back(tenant, who, id, attempt).await
     }
 
-    /// Nhập lại mọi thứ kho ở đây đã xuất theo lần giữ `attempt` mà chưa quay về. Số phải nhập lấy từ chính các dòng của lần giữ, và mỗi dòng chỉ ở một khách:
-    /// gọi lại, kể cả sau khi tách hay gộp khách, không nhập hai lần.
+    /// Nhập lại mọi thứ kho đã xuất theo lần giữ `attempt` mà chưa quay về. Số phải nhập lấy từ chính các dòng của lần giữ, nên
+    /// gọi lại không nhập hai lần.
     async fn bring_back(
         &self,
         tenant: &TenantContext,
@@ -447,7 +447,7 @@ impl OrderService {
             if !closed {
                 match self.inventory.commit(tenant, who.actor, HoldKey::new(MODULE, &key)).await {
                     Ok(hold) if !is_broken(&hold) => return Ok(order),
-                    // Nhánh vừa tách giữa hai lệnh.
+                    // Lần giữ mất một phần giữa hai lệnh.
                     Ok(_) => {
                         self.let_go(tenant, who, id, order.hold_attempt).await?;
                         closed = true;
@@ -513,7 +513,7 @@ impl OrderService {
             let lines = quantities(&goods);
             let request = ReturnRequest::new(&back, HoldKey::new(MODULE, &key), &lines);
             let hold = self.inventory.find_hold(tenant, HoldKey::new(MODULE, &key)).await?;
-            // Đơn đi từ kho của hai khách, hay của khách kia: phiếu nhập của lần trước có thể ở bên kia, nên gọi lại có thể nhập hai lần. Nhân viên nhập tay.
+            // Kho không xuất đủ theo lần giữ này thì không biết phần nào của hàng trả là của nó: nhân viên nhập tay.
             let whole = hold.is_some_and(|hold| !hold.is_incomplete());
             let done = if whole {
                 self.inventory.take_back(tenant, who.actor, request).await.map(|_| true)
@@ -544,12 +544,12 @@ impl OrderService {
     }
 }
 
-/// Hàng của đơn không còn trong danh mục của khách này (nhánh đã tách, hàng ở lại): không bao giờ giữ được, chứ không phải lỗi tạm.
+/// Hàng của đơn không còn trong danh mục: không bao giờ giữ được, chứ không phải lỗi tạm.
 fn is_unknown(error: &Error) -> bool {
     error.code() == "inventory.variant_not_found"
 }
 
-/// Kho không xuất hàng này cho đơn: cả lần giữ ở lại khách cũ lúc tách, hay món này không cần kho lúc giao.
+/// Kho không xuất hàng này cho đơn: không có lần giữ đó, hay món này không cần kho lúc giao.
 fn is_not_here(error: &Error) -> bool {
     is_gone(error) || error.code() == "inventory.returned_too_much"
 }
@@ -560,7 +560,7 @@ fn is_gone(error: &Error) -> bool {
         || is_partial(error)
 }
 
-/// Lần giữ đã mất một phần (tách rồi gộp khách). Kho chưa làm gì.
+/// Lần giữ đã mất một phần. Kho chưa làm gì.
 fn is_partial(error: &Error) -> bool {
     error.code() == "inventory.hold_incomplete"
 }
@@ -575,7 +575,7 @@ fn is_broken(hold: &Hold) -> bool {
     hold.is_incomplete() || hold.lines.iter().any(|line| line.returned > 0)
 }
 
-/// Mọi thứ đã xuất ở đây đều quay về rồi.
+/// Mọi thứ đã xuất đều quay về rồi.
 fn is_back(hold: &Hold) -> bool {
     hold.lines.iter().all(|line| line.returned == line.quantity)
 }

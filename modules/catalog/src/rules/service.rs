@@ -102,7 +102,7 @@ impl RuleService {
         let find = find.filter(CategoryGroup::CATEGORY_ID.is_in(ids.iter().copied()));
         let find = find.filter(CategoryGroup::ORG_ID.is_in(units.iter().copied()));
         let mut groups = find.order_asc(CategoryGroup::ID).all().await?;
-        // Sau khi tách khách có thể có hai dòng nói cùng một điều.
+        // Dữ liệu cũ có thể có hai dòng nói cùng một điều.
         let mut seen = HashSet::new();
         groups.retain(|row| seen.insert((row.category_id, row.org_id, row.group_code.clone())));
         let of_these = Cond::any()

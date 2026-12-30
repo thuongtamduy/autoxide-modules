@@ -3,7 +3,7 @@
 use autoxide_kernel::event::{Delivered, EventHandler as _};
 use autoxide_kernel::privacy::{PersonalData as _, USER_DELETED};
 
-use self::kit::{down, up};
+pub(super) use self::kit::{down, up};
 use super::*;
 use crate::people::People;
 
@@ -19,11 +19,11 @@ mod kit {
     }
 
     /// Lùi một bước; `false`: không còn gì để lùi.
-    pub(super) async fn down(app: &TestApp) -> bool {
+    pub(in crate::tests) async fn down(app: &TestApp) -> bool {
         !migrator().down(app.database(), "inventory", 1).await.unwrap().is_empty()
     }
 
-    pub(super) async fn up(app: &TestApp) {
+    pub(in crate::tests) async fn up(app: &TestApp) {
         migrator().up(app.database()).await.unwrap();
     }
 }

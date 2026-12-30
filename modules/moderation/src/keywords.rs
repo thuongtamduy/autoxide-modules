@@ -26,7 +26,6 @@ use crate::events::{
     DefaultSnapshot, DefaultSwitched, ImportSnapshot, KeywordChanged, KeywordSnapshot,
     KeywordsImported,
 };
-use crate::ids;
 use crate::matcher::{WORDS_MAX, key, word_count};
 use crate::pack::pack;
 use crate::permissions::{MODERATION_MANAGE, MODERATION_READ};
@@ -196,7 +195,7 @@ fn json(except: &[String]) -> Result<String, Error> {
 
 fn row(tenant: &TenantContext, checked: Checked, now: Timestamp) -> Result<KeywordRow, Error> {
     Ok(KeywordRow {
-        id: ids::of("moderation_keyword", &checked.phrase_key),
+        id: Uuid::now_v7(),
         tenant_id: TenantKey::new(tenant.id()),
         except_phrases: json(&checked.input.except)?,
         phrase: checked.phrase,
@@ -241,7 +240,7 @@ impl ModerationService {
         }
         let insert = transaction.insert(row.clone());
         if insert
-            .on_conflict_do_nothing([KeywordRow::TENANT_ID.key(), KeywordRow::ID.key()])
+            .on_conflict_do_nothing([KeywordRow::TENANT_ID.key(), KeywordRow::PHRASE_KEY.key()])
             .exec()
             .await?
             == 0
@@ -333,12 +332,12 @@ impl ModerationService {
             delete.filter(SwitchedOff::CODE.eq(code.to_owned())).exec().await?
         } else {
             let row = SwitchedOff {
-                id: ids::of("moderation_switch", code),
+                id: Uuid::now_v7(),
                 tenant_id: TenantKey::new(tenant.id()),
                 code: code.to_owned(),
                 created_at: Timestamp::now(),
             };
-            let target = [SwitchedOff::TENANT_ID.key(), SwitchedOff::ID.key()];
+            let target = [SwitchedOff::TENANT_ID.key(), SwitchedOff::CODE.key()];
             transaction.insert(row).on_conflict_do_nothing(target).exec().await?
         };
         if changed == 0 {
@@ -365,7 +364,7 @@ impl ModerationService {
         let mut there: BTreeMap<String, KeywordRow> =
             there.into_iter().map(|row| (row.phrase_key.clone(), row)).collect();
         let total = there.len() + lines.keys().filter(|key| !there.contains_key(*key)).count();
-        // Đã quá trần từ trước (bản cũ cộng từ khoá của hai khách khi gộp) thì vẫn sửa được từ đang có: chỉ không thêm từ mới.
+        // Đã quá trần từ trước (dữ liệu của bản cũ có thể như vậy) thì vẫn sửa được từ đang có: chỉ không thêm từ mới.
         if total > KEYWORDS_MAX && total > there.len() {
             return Err(full());
         }

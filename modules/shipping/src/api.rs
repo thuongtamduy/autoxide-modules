@@ -10,8 +10,6 @@
 //! context.contribute::<dyn shipping::api::Carrier>(Arc::new(MyCarrier { … }))?;
 //! ```
 //!
-//! A tenant whose plan leaves the connector out is not offered its fees any more; parcels it booked before still go on. The connector checks no plan.
-//!
 //! The account of the shop at the carrier (keys, secrets) belongs to the connector, as settings of the tenant. This module never sees it. It never
 //! holds money of buyers either: cash on delivery stays between the carrier and the shop, only what was collected is written down.
 
@@ -171,7 +169,7 @@ pub trait Carrier: Send + Sync {
     ) -> Result<CarrierLabel, Error>;
 
     /// The address the carrier sends its messages to, with its limits; `None`: this carrier sends none. The kernel gives every tenant its own
-    /// (`GET /api/v1/shipping/carriers`), and keeps it working through splits and merges. The path is `/api/v1/shipping/webhooks/<name>` and the
+    /// (`GET /api/v1/shipping/carriers`) and finds the tenant of a message by it. The path is `/api/v1/shipping/webhooks/<name>` and the
     /// connection `shipping.connection.<name>`, or the server does not start:
     ///
     /// ```
@@ -188,9 +186,8 @@ pub trait Carrier: Send + Sync {
     }
 
     /// Whether `message` is genuine for `tenant`. **Check its signature on the raw body, in constant time
-    /// ([`constant_time_eq`](autoxide_kernel::secret::constant_time_eq)), with the secret of `tenant`:** the address alone proves nothing. Asked for
-    /// one tenant after another after a split or a merge: say [`Refused`](MessageCheck::Refused) for one it is not from. Changes nothing. An `Err`
-    /// makes the carrier send it again.
+    /// ([`constant_time_eq`](autoxide_kernel::secret::constant_time_eq)), with the secret of `tenant`:** the address alone proves nothing. Changes
+    /// nothing. An `Err` makes the carrier send it again.
     async fn check_message(
         &self,
         _tenant: &TenantContext,

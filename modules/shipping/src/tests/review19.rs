@@ -1,4 +1,4 @@
-//! Phản ví dụ của lượt kiểm độc lập thứ hai: nhãn đang giữ, tin gửi lại rất muộn, số tiền không đọc được, mã gõ trùng ở hai tài khoản, lý do của tin bị bỏ.
+//! Phản ví dụ của lượt kiểm độc lập thứ hai: nhãn đang giữ, tin gửi lại rất muộn, số tiền không đọc được, hãng chỉ báo ngày.
 
 use std::sync::{Arc, Mutex};
 
@@ -6,9 +6,7 @@ use autoxide_kernel::error::Error;
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 
 use super::carrier::Mood;
-use super::review14::{
-    acme, delivered, news, next_code, packed, paid, rows, see, shop, split, turn,
-};
+use super::shop::{acme, delivered, news, next_code, packed, paid, rows, see, shop};
 use super::*;
 use crate::api::{
     BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierQuote, QuoteRequest,
@@ -300,75 +298,21 @@ async fn so_tien_khong_doc_duoc_kem_trang_thai() {
     .unwrap();
 }
 
-/// Hai khách, hai tài khoản ở hãng. Kiện P của `acme` bị GÕ NHẦM mã X1; X1 là vận đơn thật của kiện Q ở `north` (cũng gõ tay, đúng). Gộp `north` vào `acme`. Tin về X1 tới địa chỉ của `north`.
-/// Địa chỉ nói rõ nó là của tài khoản `north`: tiền vào Q, không vào P.
-async fn ma_go_o_hai_tai_khoan(test: &TestDatabase, merged: bool) {
-    let (app, acme, tree) = acme(test).await;
-    let a = shop(&app, tree.a.as_uuid(), "A").await;
-    let b = shop(&app, tree.b.as_uuid(), "B").await;
-    let north = split(&app, "acme", tree.a, "north", "spare").await;
-    drain(&app).await;
-    let theirs = hook_of(&app, "north").await;
-    let (p_order, _) = packed(&app, "boss", &b, Some("X1")).await;
-    let (q_order, _) = packed(&app, "north", &a, Some("X1")).await;
-    app.clock().set(at("2026-12-20T09:00:00Z"));
-    let (signer, who) = match merged {
-        true => {
-            app.merge_tenant("north", "acme", tree.root).await.unwrap();
-            drain(&app).await;
-            (acme.id(), "boss")
-        }
-        false => (north.id(), "north"),
-    };
-    assert_eq!(send(&app, &theirs, signer, &delivered()).await.0.as_u16(), 200);
-    pass(&app, Duration::from_mins(20)).await;
-    let sums = (paid(&app, "boss", &p_order).await, paid(&app, who, &q_order).await);
-    let waits = rows(&acme).await;
-    assert_eq!(sums, (0, 125_000), "tiền của Q vào đơn của P: {waits:?}");
-}
-
+/// Hãng chỉ báo ngày (giờ 00:00, trước lúc lập kiện vài giờ): vẫn là tin của kiện mang mã hãng trả.
 #[tokio::test]
-async fn ma_go_o_hai_tai_khoan_sau_khi_gop() {
-    TestDatabase::run(async |test| ma_go_o_hai_tai_khoan(test, true).await).await.unwrap();
-}
-
-#[tokio::test]
-async fn ma_go_o_hai_tai_khoan_doi_chung() {
-    TestDatabase::run(async |test| ma_go_o_hai_tai_khoan(test, false).await).await.unwrap();
-}
-
-/// Mã do CHÍNH HÃNG trả cho kiện, hãng chỉ báo ngày (giờ 00:00, trước lúc lập kiện vài giờ), và một nhánh đã tách không liên quan đang tạm nghỉ. Tin chờ 60 ngày rồi bị bỏ: lý do nói gì.
-#[tokio::test]
-async fn ly_do_cua_tin_bi_bo() {
+async fn hang_chi_bao_ngay() {
     TestDatabase::run(async |test| {
         let (app, acme, tree) = acme(test).await;
-        shop(&app, tree.a.as_uuid(), "A").await;
         let b = shop(&app, tree.b.as_uuid(), "B").await;
         let hook = hook_of(&app, "boss").await;
-        let north = split(&app, "acme", tree.a, "north", "spare").await;
-        drain(&app).await;
-        turn(&app, &north, "suspended").await;
         next_code(&app, "X1");
         let (order, one) = packed(&app, "boss", &b, None).await;
         app.clock().set(at("2026-12-20T09:00:00Z"));
         let said = news("1", "X1", "delivered", "2026-12-20T00:00:00Z", Some(125_000));
         assert_eq!(send(&app, &hook, acme.id(), &said).await.0.as_u16(), 200);
-        let first = rows(&acme).await;
-        assert_eq!(first[0].2.as_deref(), Some("shipping.update_undecided"), "{first:?}");
-        let mut last = first.clone();
-        for _ in 0..70 {
-            pass(&app, Duration::from_hours(23)).await;
-            last = rows(&acme).await;
-            if last.iter().any(|(state, ..)| state == "refused") {
-                break;
-            }
-        }
-        let (order, one) =
-            (paid(&app, "boss", &order).await, text(&see(&app, "boss", &one).await["status"]));
-        assert!(
-            !last.iter().any(|row| row.2.as_deref() == Some("shipping.tracking_code_unknown")),
-            "mã là do hãng trả và kiện có mang nó, mà lý do là không ai biết mã; đơn {order}, kiện {one}, lúc đầu {first:?}, cuối {last:?}"
-        );
+        drain(&app).await;
+        assert_eq!(see(&app, "boss", &one).await["status"], "delivered");
+        assert_eq!(paid(&app, "boss", &order).await, 125_000, "{:?}", rows(&acme).await);
     })
     .await
     .unwrap();

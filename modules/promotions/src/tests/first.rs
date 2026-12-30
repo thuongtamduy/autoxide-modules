@@ -103,79 +103,29 @@ async fn don_dau_tien_tranh_nhau() {
     .unwrap();
 }
 
-/// Lần đặt không lấy được lượt, bị cắt sau khi trả mà trước khi xoá dòng, rồi nhánh tách đi: khách mới trả lần nữa. Gộp về trong tuần đó có được không.
+/// Người đã dùng ưu đãi "đơn đầu tiên" cũ ở chi nhánh A, mua ở B khi nút gốc có ưu đãi "đơn đầu tiên" mới, tự áp dụng: không được giảm, nhưng phải MUA ĐƯỢC.
 #[tokio::test]
-async fn dau_tra_o_ca_hai_khach() {
+async fn nguoi_cu_van_mua_duoc_o_chi_nhanh_khac() {
     TestDatabase::run(async |test| {
-        let boss = autoxide_kernel::access::Principal::new(
-            Uuid::from_u128(BOSS),
-            everything().into_iter().map(str::to_owned),
-        );
-        let app = builder(test)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "boss", boss)
-            .publish_users()
-            .build()
-            .await
-            .unwrap();
+        let app = people(builder(test)).build().await.unwrap();
         app.clock().set(at(OPENING));
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned().plant(&acme).await;
-        let service = service(&app);
-        let order = Uuid::now_v7();
-        service.release_uses(&acme, order).await.unwrap();
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        service.release_uses(&north, order).await.unwrap();
-        let merged = app
-            .merge_tenant("acme-a", "acme", tree.root)
-            .await
-            .map(drop)
-            .map_err(|why| why.to_string());
-        assert_eq!(merged, Ok(()));
-    })
-    .await
-    .unwrap();
-}
-
-/// Khách của nút gốc đã dùng ưu đãi "đơn đầu tiên" tháng trước, ở chi nhánh A. A tách đi (đơn đi, lượt ở lại). Tháng này gốc có ưu đãi "đơn đầu tiên" mới, tự áp dụng.
-/// Người đó mua ở B: được giảm hay không cũng được, nhưng phải MUA ĐƯỢC.
-#[tokio::test]
-async fn sau_tach_nguoi_cu_van_mua_duoc() {
-    TestDatabase::run(async |test| {
-        let boss = autoxide_kernel::access::Principal::new(Uuid::from_u128(BOSS), everything().into_iter().map(str::to_owned));
-        let app = builder(test).tenant("acme").placement("spare").principal_in("acme", "boss", boss).publish_users().build().await.unwrap();
-        app.clock().set(at(OPENING));
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned().plant(&acme).await;
+        let tree = Tree::planned().plant(&app.default_tenant()).await;
         settle_in(&app, tree.root.as_uuid(), json!({})).await;
         let (_, goods) = goods_at(&app, "DVA", 100_000, None, json!({"kind": "service"})).await;
         let old = runs_at(&app, tree.root.as_uuid(), json!({"first_order": true})).await;
         let body = json!({"org_id": tree.root.as_uuid(), "name": "mot", "email": "mot@example.com"});
         let one = id(&ok(&app, "boss", "POST", "/customers", Some(body)).await);
-        let sells = async |key: &str, org: OrgId| {
+        let off = async |key: &str, org: OrgId| {
             let body = json!({"key": key, "org_id": org.as_uuid(), "phone": "0912345678", "customer_id": one,
                 "lines": [{"variant_id": goods, "quantity": 1}], "payment_method": "cod"});
-            let (status, answer) = call(&app, "boss", "POST", "/orders", Some(body)).await;
-            (status.as_u16(), answer["code"].as_str().unwrap_or_default().to_owned())
+            let made = ok(&app, "boss", "POST", "/orders", Some(body)).await;
+            minor(&get(&app, &format!("/orders/{}", id(&made))).await["amounts"], "discount_minor")
         };
-        assert_eq!(sells("1", tree.a).await.0, 200);
+        assert_eq!(off("1", tree.a).await, 10_000);
         drain(&app).await;
         ok(&app, "boss", "POST", &format!("/promotions/programs/{old}/end"), Some(json!({"reason": "other"}))).await;
-        app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        drain(&app).await;
-        // Đối chứng: chưa có ưu đãi mới thì mua được.
-        assert_eq!(sells("2", tree.b).await.0, 200);
-        let two = ok(&app, "boss", "GET", "/orders?limit=1", None).await;
-        ok(&app, "boss", "POST", &format!("/orders/{}/cancel", id(&two[0])), Some(json!({"reason": "other"}))).await;
-        drain(&app).await;
         runs_at(&app, tree.root.as_uuid(), json!({"first_order": true, "title": "Ưu đãi mới"})).await;
-        let mut seen = Vec::new();
-        for n in 0..3 {
-            seen.push(sells(&format!("n{n}"), tree.b).await);
-            pass(&app, Duration::from_days(1)).await;
-        }
-        assert!(seen.iter().any(|(status, _)| *status == 200), "không đặt được đơn nào suốt ba ngày: {seen:?}");
+        assert_eq!(off("2", tree.b).await, 0);
     })
     .await
     .unwrap();

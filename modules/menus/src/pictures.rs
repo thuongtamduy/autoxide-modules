@@ -1,5 +1,5 @@
 //! Giữ ảnh ô nổi bật của menu: gắn file của module `files` (core) vào menu, khoá `menus.menu:<id menu>`. File gắn vào menu thì thuộc
-//! về website: không mất theo tài khoản người tải lên, và đi theo menu khi tách / gộp khách.
+//! về website: không mất theo tài khoản người tải lên.
 //!
 //! - Gắn vào MENU, không vào từng mục: mục bị xoá, thêm lại suốt, còn ảnh của menu là một tập.
 //! - Sau mỗi lần ghi menu ([`Pictures::settle`]), và "cố hết sức": `files` cho gắn file người gọi xem được, và file đang công khai của người

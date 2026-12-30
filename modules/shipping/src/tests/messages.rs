@@ -1,13 +1,12 @@
-//! Tin của hãng qua cổng nhận của core: câu trả lời theo lời hãng đòi, địa chỉ, gói của khách, tin trùng gửi cùng lúc.
+//! Tin của hãng qua cổng nhận của core: câu trả lời theo lời hãng đòi, địa chỉ, khách chỉ đọc, tin trùng gửi cùng lúc.
 
 use std::sync::Arc;
 
 use autoxide_kernel::error::Error;
 use autoxide_kernel::inbound::{InboundAnswer, InboundRequest, InboundWebhook};
 use autoxide_kernel::module::{Manifest, Module, StartContext};
-use autoxide_testkit::FakePlans;
 
-use super::review14::{delivered, rows};
+use super::shop::{delivered, rows};
 use super::*;
 use crate::api::{
     BookRequest, BookingRef, Carrier, CarrierBooking, CarrierLabel, CarrierQuote, CarrierUpdate,
@@ -201,61 +200,79 @@ async fn tin_trung_cung_luc() {
     .unwrap();
 }
 
-/// Gói của khách bỏ bộ nối: không chọn mới được hãng đó, không có giá của nó; kiện đã đặt thì vẫn nghe tin và huỷ được.
+/// Địa chỉ của khách chỉ đọc hay tạm nghỉ: hãng được bảo là không nhận, không dòng nào được ghi, và gửi lại sau thì vẫn nhận.
 #[tokio::test]
-async fn goi_khong_co_bo_noi() {
+async fn khach_chi_doc() {
     TestDatabase::run(async |test| {
-        let plans = FakePlans::default();
-        let app = builder(test).tenant("acme").plans(&plans);
+        let app = builder(test).tenant("acme");
         let app = app.user_in("acme", "boss", BOSS, &everything()).build().await.unwrap();
-        app.clock().set(at("2026-12-20T03:00:00Z"));
-        let acme = app.tenant("acme").await.unwrap();
-        let shop = super::review14::shop(&app, root_of(acme.id()).as_uuid(), "A").await;
-        let (_, one) = super::review14::packed(&app, "boss", &shop, None).await;
-        let (_, two) = super::review14::packed(&app, "boss", &shop, None).await;
-        let hook = hook_of(&app, "boss").await;
-        let kept = ["content", "catalog", "customers", "inventory", "orders", "shipping"];
-        plans.set_modules(acme.id(), &kept);
-        let (_, page) = call(&app, "boss", "GET", "/shipping/carriers", None).await;
-        assert_eq!(page["data"], json!([]), "{page}");
-        let body = service_body(shop.org, "Nữa", "carrier");
-        let answer =
-            refused(&app, "boss", "POST", "/shipping/services", Some(body), (422, "validation_failed"))
-                .await;
-        assert_eq!(problems(&answer), ["carrier:unknown"]);
-        let ask = json!({"org_id": shop.org, "goods": [{"variant_id": shop.pan, "quantity": 1}], "goods_minor": 100_000,
-            "province_code": "01", "commune_code": "00004"});
-        let quote = ok(&app, "boss", "POST", "/shipping/quote", Some(ask)).await;
-        assert!(quote.to_string().contains("carrier_unavailable"), "{quote}");
-        // Kiện đã đặt.
         app.clock().set(at("2026-12-20T09:00:00Z"));
-        let said = json!([{"id": "1", "code": one["tracking_code"], "status": "picked_up", "at": "2026-12-20T08:00:00Z"}]);
-        assert_eq!(send(&app, &hook, acme.id(), &said).await.0.as_u16(), 200);
-        let seen = ok(&app, "boss", "GET", &format!("/shipping/parcels/{}", id(&one)), None).await;
-        assert_eq!(seen["status"], "picked_up");
-        let uri = format!("/shipping/parcels/{}/cancel", id(&two));
-        let gone = ok(&app, "boss", "POST", &uri, Some(json!({}))).await;
-        assert_eq!(gone["status"], "cancelled");
+        let acme = app.tenant("acme").await.unwrap();
+        let hook = hook_of(&app, "boss").await;
+        app.set_read_only("acme", true).await.unwrap();
+        let (status, answer) = send(&app, &hook, acme.id(), &delivered()).await;
+        assert_eq!((status.as_u16(), &answer["code"]), (403, &json!("tenant_read_only")));
+        assert!(rows(&acme).await.is_empty());
+        app.set_read_only("acme", false).await.unwrap();
+        assert_eq!(send(&app, &hook, acme.id(), &delivered()).await.0.as_u16(), 200);
+        assert_eq!(rows(&acme).await.len(), 1);
     })
     .await
     .unwrap();
 }
 
-/// Địa chỉ của khách chỉ đọc hay tạm nghỉ: hãng được bảo là không nhận, không dòng nào được ghi, và gửi lại sau thì vẫn nhận.
+/// Lời ký bằng khoá của khách khác, địa chỉ không ai có: không dòng nào ở khách nào, và lõi trả lời thay module.
 #[tokio::test]
-async fn khach_chi_doc() {
+async fn khoa_va_dia_chi_la() {
     TestDatabase::run(async |test| {
-        let plans = FakePlans::default();
-        let app = builder(test).tenant("acme").plans(&plans);
-        let app = app.user_in("acme", "boss", BOSS, &everything()).build().await.unwrap();
+        let app = builder(test).tenant("acme").tenant("big");
+        let app = app
+            .user_in("acme", "boss", BOSS, &everything())
+            .user_in("big", "chief", BOSS, &everything())
+            .build()
+            .await
+            .unwrap();
+        app.clock().set(at("2026-12-20T03:00:00Z"));
+        let (acme, big) = (app.tenant("acme").await.unwrap(), app.tenant("big").await.unwrap());
+        // Hai khách, mỗi khách một kiện CÙNG mã X1.
+        let mut shops = Vec::new();
+        for (who, tenant) in [("boss", &acme), ("chief", &big)] {
+            let org = root_of(tenant.id()).as_uuid();
+            let shop = super::shop::shop_as(&app, who, org, "A").await;
+            shops.push(super::shop::packed(&app, who, &shop, Some("X1")).await);
+        }
         app.clock().set(at("2026-12-20T09:00:00Z"));
-        let acme = app.tenant("acme").await.unwrap();
+        let (hook, theirs) = (hook_of(&app, "boss").await, hook_of(&app, "chief").await);
+        for (address, signer) in [(&hook, big.id()), (&theirs, acme.id())] {
+            let (status, answer) = send(&app, address, signer, &delivered()).await;
+            assert_eq!((status.as_u16(), &answer["code"]), (401, &json!("inbound.refused")));
+        }
+        let unknown = format!("{hook}x");
+        let (status, answer) = send(&app, &unknown, acme.id(), &delivered()).await;
+        assert_eq!((status.as_u16(), &answer["code"]), (404, &json!("inbound.webhook_unknown")));
+        assert!(rows(&acme).await.is_empty() && rows(&big).await.is_empty());
+        // Đúng khoá, đúng địa chỉ: chỉ kiện của khách đó nghe, dù khách kia có kiện cùng mã.
+        assert_eq!(send(&app, &theirs, big.id(), &delivered()).await.0.as_u16(), 200);
+        drain(&app).await;
+        let paid = async |who: &str, one: usize| super::shop::paid(&app, who, &shops[one].0).await;
+        assert_eq!((paid("boss", 0).await, paid("chief", 1).await), (0, 125_000));
+        assert_eq!((rows(&acme).await.len(), rows(&big).await.len()), (0, 1));
+    })
+    .await
+    .unwrap();
+}
+
+/// Khách tạm nghỉ: hãng được bảo là chưa nhận, không dòng nào được ghi; khách trở lại, hãng gửi lại đúng tin đó thì nhận.
+#[tokio::test]
+async fn khach_tam_nghi() {
+    TestDatabase::run(async |test| {
+        let (app, acme, _) = super::shop::acme(test).await;
         let hook = hook_of(&app, "boss").await;
-        plans.set_read_only(acme.id(), true);
+        super::shop::turn(&app, &acme, "suspended").await;
         let (status, answer) = send(&app, &hook, acme.id(), &delivered()).await;
-        assert_eq!((status.as_u16(), &answer["code"]), (403, &json!("tenant_read_only")));
+        assert_eq!((status.as_u16(), &answer["code"]), (403, &json!("tenant_suspended")));
         assert!(rows(&acme).await.is_empty());
-        plans.set_read_only(acme.id(), false);
+        super::shop::turn(&app, &acme, "active").await;
         assert_eq!(send(&app, &hook, acme.id(), &delivered()).await.0.as_u16(), 200);
         assert_eq!(rows(&acme).await.len(), 1);
     })

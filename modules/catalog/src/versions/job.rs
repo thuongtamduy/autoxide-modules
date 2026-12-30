@@ -104,10 +104,7 @@ pub(super) struct Keeper {
 }
 
 pub(super) fn registration(keeper: Arc<Keeper>) -> JobRegistration {
-    // Cả khi khách chỉ đọc: website của họ vẫn hiện.
-    JobRegistration::new(KeepVersions::KIND, keeper)
-        .timeout(std::time::Duration::from_secs(600))
-        .allowed_while_read_only()
+    JobRegistration::new(KeepVersions::KIND, keeper).timeout(std::time::Duration::from_secs(600))
 }
 
 #[autoxide_kernel::async_trait]
@@ -242,7 +239,7 @@ impl Keeper {
     }
 }
 
-/// Nghe tách / gộp khách (ở khách nhận dữ liệu) và nút dời chỗ trong cây.
+/// Nghe nút dời chỗ trong cây tổ chức.
 pub(super) struct Moved;
 
 #[autoxide_kernel::async_trait]

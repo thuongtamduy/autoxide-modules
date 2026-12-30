@@ -76,8 +76,7 @@ impl PromotionService {
         Ok(items.collect())
     }
 
-    /// Điền giá vốn vào `items`, theo hàng đang có ở các kho mà nút `org` bán. Không có module `inventory`, gói của khách không gồm nó, hay kho không biết giá vốn của món nào thì món đó giữ
-    /// nguyên `None`.
+    /// Điền giá vốn vào `items`, theo hàng đang có ở các kho mà nút `org` bán. Không có module `inventory`, hay kho không biết giá vốn của món nào thì món đó giữ nguyên `None`.
     ///
     /// Giá vốn của kho không gồm thuế được khấu trừ, còn luật nói giá "phải thanh toán để mua": cộng thuế ([`Self::tax_paid`]), làm tròn lên.
     pub(super) async fn put_costs(
@@ -88,7 +87,7 @@ impl PromotionService {
         day: Date,
         items: &mut [Item],
     ) -> Result<(), Error> {
-        let Some(inventory) = self.inventory.for_tenant(tenant).await? else { return Ok(()) };
+        let Some(inventory) = self.inventory.get()? else { return Ok(()) };
         let ids: BTreeSet<Uuid> = items.iter().map(|item| item.variant_id).collect();
         let ids: Vec<Uuid> = ids.into_iter().collect();
         let mut costs = HashMap::new();

@@ -30,7 +30,6 @@ mod permissions;
 mod programs;
 mod provided;
 mod reading;
-mod relocation;
 mod restricted;
 mod service;
 mod settings;
@@ -58,7 +57,7 @@ use orders::api::{Discounts, Orders};
 use crate::batches::{Generator, MakeCodes};
 use crate::config::Config;
 use crate::guard::Guesses;
-use crate::jobs::{CatchUp, Moved, OrderChanged, Reconcile, StartDay};
+use crate::jobs::{CatchUp, OrderChanged, Reconcile, StartDay};
 use crate::moderation::Declared;
 use crate::offers::plug::Plug;
 use crate::people::{Customers, MatchBuyers, Matcher, People};
@@ -92,7 +91,6 @@ impl Module for PromotionsModule {
         )
         .depends_on(["content", "catalog", "customers", "orders"])
         .migrations(migration::all)
-        .relocation(relocation::relocation())
         .provides::<dyn api::Promotions>()
         .provides::<dyn Discounts>()
         .optional::<dyn autoxide_notifications::api::Notifier>()
@@ -134,12 +132,8 @@ impl Module for PromotionsModule {
         context.provide::<dyn Discounts>(Arc::new(Plug(service.clone())))?;
         let changed = Arc::new(OrderChanged(service.clone()));
         for event in jobs::ORDER_EVENTS {
-            // Cả khi gói của khách đang chỉ đọc: event bị bỏ qua thì không giao lại.
-            let heard = Subscription::new(event, changed.clone());
-            context.subscribe(heard.allowed_while_read_only())?;
+            context.subscribe(Subscription::new(event, changed.clone()))?;
         }
-        let moved = Subscription::new(relocation::FINISHED, Arc::new(Moved(service.clone())));
-        context.subscribe(moved.allowed_while_read_only())?;
         context.job(JobRegistration::new(MakeCodes::KIND, Arc::new(Generator(service.clone()))))?;
         context.job(JobRegistration::new(jobs::RECONCILE, Arc::new(Reconcile(service.clone()))))?;
         context.job(JobRegistration::new(jobs::CATCH_UP, Arc::new(CatchUp(service.clone()))))?;
@@ -154,8 +148,7 @@ impl Module for PromotionsModule {
         context.subscribe(Subscription::new(USER_DELETED, Arc::new(People)))?;
         let customers = Arc::new(Customers(service.clone()));
         for event in [people::CUSTOMER_MERGED, people::CUSTOMER_DELETED] {
-            let heard = Subscription::new(event, customers.clone());
-            context.subscribe(heard.allowed_while_read_only())?;
+            context.subscribe(Subscription::new(event, customers.clone()))?;
         }
         context.routes(http::routes(&service))?;
         context.tools(tools::all(&service))?;

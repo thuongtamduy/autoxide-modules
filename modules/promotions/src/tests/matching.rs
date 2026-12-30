@@ -1,4 +1,4 @@
-//! Khớp người mua: không đụng đơn đang đặt, đi hết mọi trang, và xoá đúng một người sau khi tách rồi gộp.
+//! Khớp người mua: không đụng đơn đang đặt, và đi hết mọi trang.
 use super::*;
 use crate::people::MatchBuyers;
 
@@ -88,77 +88,6 @@ async fn match_pages() {
             named == (status == use_status::RELEASED)
         });
         assert_eq!((all.len(), wrong.count()), (900, 0));
-    })
-    .await
-    .unwrap();
-}
-
-fn boss() -> autoxide_kernel::access::Principal {
-    let all = everything().into_iter().map(str::to_owned);
-    autoxide_kernel::access::Principal::new(Uuid::from_u128(BOSS), all)
-}
-
-/// The branch splits off with an order whose promotion stays; there the buyer has the data erased; back together, the use left behind must forget them too, and one of a buyer who asked nothing must not.
-#[tokio::test]
-async fn erased_while_apart() {
-    TestDatabase::run(async |test| {
-        let app = builder(test)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "boss", boss())
-            .publish_users()
-            .build()
-            .await
-            .unwrap();
-        app.clock().set(at(OPENING));
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned().plant(&acme).await;
-        settle_in(&app, tree.root.as_uuid(), json!({})).await;
-        let (_, good) = goods_at(&app, "DVA", 100_000, Some(tree.a), json!({"kind": "service"})).await;
-        let program = runs_at(&app, tree.root.as_uuid(), json!({"max_uses_per_buyer": 1})).await;
-        let mut buyers = Vec::new();
-        for name in ["mot", "hai"] {
-            let body = json!({"org_id": tree.a.as_uuid(), "name": name, "email": format!("{name}@example.com")});
-            buyers.push(id(&ok(&app, "boss", "POST", "/customers", Some(body)).await));
-        }
-        let sells = async |who: &str, key: &str, buyer: &str| {
-            let body = json!({"key": key, "org_id": tree.a.as_uuid(), "customer_id": buyer, "phone": "0912345678",
-                "lines": [{"variant_id": good, "quantity": 1}], "payment_method": "cod"});
-            let made = ok(&app, who, "POST", "/orders", Some(body)).await;
-            let seen = ok(&app, who, "GET", &format!("/orders/{}", id(&made)), None).await;
-            (id(&made), minor(&seen["amounts"], "discount_minor"))
-        };
-        let one = sells("boss", "1", &buyers[0]).await;
-        let two = sells("boss", "2", &buyers[1]).await;
-        assert_eq!((one.1, two.1), (10_000, 10_000));
-        drain(&app).await;
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        drain(&app).await;
-        // The old side matches its buyers while the orders are away: nothing is lost.
-        catch_up(&app, &acme).await;
-        let left = async |tenant: &TenantContext| {
-            let rows = tenant.db().read_latest().find::<Use>().order_asc(Use::ID).all().await.unwrap();
-            rows.into_iter().map(|row| row.customer_id).collect::<Vec<_>>()
-        };
-        assert_eq!(left(&acme).await, [Some(uuid(&buyers[0])), Some(uuid(&buyers[1]))]);
-        // Delivered, so that `orders` may forget at once.
-        for step in ["confirm", "deliver"] {
-            let body = (step == "deliver").then(|| json!({}));
-            let (status, answer) = call(&app, "north", "POST", &format!("/orders/{}/{step}", one.0), body).await;
-            assert!(status.is_success() || step == "deliver", "{answer}");
-        }
-        let subject = autoxide_kernel::privacy::Subject::Contact(uuid(&buyers[0]));
-        app.modules().personal_data().subjects().erase(&north, &subject).await.unwrap();
-        ok(&app, "north", "POST", &format!("/orders/{}/cancel", one.0), Some(json!({"reason": "other"}))).await;
-        drain(&app).await;
-        pass(&app, Duration::from_days(1)).await;
-        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
-        drain(&app).await;
-        pass(&app, Duration::from_days(1)).await;
-        assert_eq!(left(&acme).await, [None, Some(uuid(&buyers[1]))]);
-        assert_eq!(sells("boss", "3", &buyers[1]).await.1, 0);
-        assert_eq!(counted(&app, &program).await.0, 1);
     })
     .await
     .unwrap();

@@ -1,8 +1,6 @@
-//! Bộ sưu tập theo nút tổ chức, theo khách, và khi tách / gộp khách.
+//! Bộ sưu tập theo nút tổ chức, theo khách.
 
-use autoxide_kernel::access::Principal;
-use autoxide_kernel::tenancy::root_of;
-use autoxide_testkit::{branch_leak_check, leak_check, relocation_violations};
+use autoxide_testkit::{branch_leak_check, leak_check};
 
 use super::*;
 use crate::tests::categories::category;
@@ -118,67 +116,6 @@ async fn cach_ly_khach_va_quyen() {
             send(&app, "writer", "POST", "/collections", "*", Some(named("X", json!({})))).await;
         assert_eq!(status.as_u16(), 403);
         ok_as(&app, "bea", "POST", "/collections", Some(named(marker, json!({})))).await;
-    })
-    .await
-    .unwrap();
-}
-
-/// Bộ theo nút của nó; hàng của nút trên ở lại, bộ giữ chỗ của nó và hiện lại khi gộp về.
-#[tokio::test]
-async fn tach_gop_khach() {
-    TestDatabase::run(async |test| {
-        let boss = || Principal::new(Uuid::from_u128(0xada), ALL.map(str::to_owned));
-        let app = TestApp::builder(test)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "ada", boss())
-            .publish_users()
-            .module(content::module())
-            .setting("APP_CATALOG_LAW_PACK", "none")
-            .module(crate::module())
-            .build()
-            .await
-            .unwrap();
-        assert_eq!(relocation_violations(&app).await.unwrap(), Vec::<String>::new());
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned(root_of(acme.id())).plant(&app, Some("acme")).await;
-        let at = |mut body: Value, org: OrgId| {
-            body["org_id"] = json!(org.as_uuid());
-            body
-        };
-        let shared = on_sale(&app, "ada", at(simple("Chung", "C"), tree.root)).await;
-        let own = on_sale(&app, "ada", at(simple("Của A", "A"), tree.a)).await;
-        let body = at(named("Hè", json!({"product_ids": [shared["id"], own["id"]]})), tree.a);
-        let set = ok(&app, "POST", "/collections", Some(body)).await;
-        let rules = json!({"rules": {"price_to_minor": 999_999}});
-        let ruled = ok(&app, "POST", "/collections", Some(at(named("Rẻ", rules), tree.a))).await;
-        let stays = made(&app, "Ở lại", json!({"org_id": tree.root.as_uuid()})).await;
-
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        while app.deliver_events().await.unwrap() > 0 {}
-        assert_eq!(ok_as(&app, "north", "GET", &uri(&set), None).await, set);
-        assert_eq!(ok_as(&app, "north", "GET", &uri(&ruled), None).await, ruled);
-        for (who, gone) in [("ada", &set), ("north", &stays)] {
-            assert_eq!(
-                send(&app, who, "GET", &uri(gone), "*", None).await.0.as_u16(),
-                404,
-                "{who}"
-            );
-        }
-        let shown = async |tenant: &str| -> Vec<String> {
-            let page = "/api/v1/catalog/public/collections/he/products?locale=vi";
-            let page = app.get(page).header("autoxide-tenant", tenant).send().await.unwrap().json();
-            let data = page["data"].as_array().cloned().unwrap_or_default();
-            data.iter().map(|one| one["name"].as_str().unwrap().to_owned()).collect()
-        };
-        assert_eq!(shown("acme-a").await, ["Của A"]);
-        // Sắp lại được dù trong danh sách còn hàng đã ở lại khách cũ.
-        let sorted = json!({"product_ids": [own["id"], shared["id"]]});
-        ok_as(&app, "north", "PUT", &format!("{}/products", uri(&set)), Some(sorted)).await;
-
-        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
-        assert_eq!(shown("acme").await, ["Của A", "Chung"]);
     })
     .await
     .unwrap();

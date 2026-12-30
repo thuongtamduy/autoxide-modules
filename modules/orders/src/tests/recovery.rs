@@ -206,7 +206,7 @@ async fn kho_nha_truoc_thi_giu_lai() {
     .unwrap();
 }
 
-/// Kho nào cũng giữ có hạn, để hàng không kẹt khi đơn sang khách khác; đơn đã nhận mà để lâu thì được gia hạn, không mất hàng.
+/// Kho nào cũng giữ có hạn, để hàng không kẹt mãi khi một lệnh nhả bị lỡ; đơn đã nhận mà để lâu thì được gia hạn, không mất hàng.
 #[tokio::test]
 async fn don_da_nhan_giu_duoc_hang_lau_dai() {
     TestDatabase::run(async |test| {

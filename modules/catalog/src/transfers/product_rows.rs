@@ -476,7 +476,7 @@ impl Writer<'_> {
         }
         if let Some(keys) = &line.categories {
             let ids = category_ids(self.transaction, line, keys).await?;
-            // Dòng nối trỏ vào danh mục không còn ở khách này (sau tách khách) không tính là khác.
+            // Dòng nối trỏ vào danh mục không còn thì không tính là khác.
             let find = self.transaction.find::<Category>();
             let find = find.filter(Category::ID.is_in(full.category_ids.clone()));
             let live: Vec<(Uuid,)> = find.select((Category::ID,)).all().await?;

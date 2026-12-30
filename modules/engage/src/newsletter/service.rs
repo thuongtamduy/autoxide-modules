@@ -20,6 +20,7 @@ use autoxide_kernel::tenancy::{CrossTenant, TenantContext, TenantDirectory};
 use uuid::Uuid;
 
 use super::entity::{List, Subscriber, Subscription};
+use super::rules::link_invalid;
 use super::settings::{Pace, Settings};
 use crate::mail::SharedMailer;
 use crate::switches::Switches;
@@ -56,6 +57,17 @@ pub(crate) struct NewsletterService {
 }
 
 impl NewsletterService {
+    /// Khách mà token của link nêu, và phần thô của token; bên gọi tìm dòng có băm của phần thô rồi mới tin. Token hỏng, khách không có hay đang bị
+    /// ngừng đều là [`link_invalid`], như khi không dòng nào khớp: người lạ không dò được khách nào có ở đây.
+    pub(super) async fn open_link<'t>(
+        &self,
+        request: Option<&TenantContext>,
+        token: &'t str,
+    ) -> Result<(TenantContext, &'t str), Error> {
+        let found = self.directory.resolve_link_token(&LINK, request, token).await?;
+        found.ok_or_else(link_invalid)
+    }
+
     /// Ghi vào nhật ký kiểm toán rằng `principal` vừa đọc email không che ở các dòng `ids` loại `kind`. Ghi hỏng thì lệnh đọc hỏng.
     pub(super) async fn note_read(
         &self,

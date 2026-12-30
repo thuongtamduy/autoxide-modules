@@ -6,7 +6,7 @@
 //! - **Còn bán được hay không thì TÍNH lúc đọc**, không ghi vào combo: thành phần ngừng bán thì combo tự hết mua được ở mọi nơi (danh
 //!   sách, `VariantInfo::sellable`), bán lại thì combo tự bán lại. Ghi trạng thái sang combo thì một lệnh ngừng bán phải sửa mọi
 //!   combo của mọi nhánh, và không biết lúc nào mở lại.
-//! - Dòng trỏ tới thứ đã mất (xoá hẳn, ở lại khách cũ sau lượt tách) được GIỮ: combo thiếu một món thì không được bán, chứ không lặng lẽ
+//! - Dòng trỏ tới thứ đã mất (xoá hẳn) được GIỮ: combo thiếu một món thì không được bán, chứ không lặng lẽ
 //!   thành combo ít món hơn.
 //! - Giá combo là giá niêm yết của nó, không cộng từ các món. Chia tiền đã thu của combo về từng món (hoá đơn, trả một món): `split.rs`.
 
@@ -71,7 +71,7 @@ pub(crate) struct ComponentInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Component {
     pub row: BundleItem,
-    /// `None`: biến thể không còn (xoá, trong thùng rác, hay ở khách khác sau lượt tách).
+    /// `None`: biến thể không còn (xoá, hay trong thùng rác).
     pub part: Option<Part>,
 }
 
@@ -95,18 +95,14 @@ pub(crate) struct Part {
 }
 
 /// Biến thể `ids` lúc này. Ba truy vấn; biến thể trong thùng rác thì không có. Món đang bị ẩn vì lý do pháp lý ở mọi website thì không bán được.
-async fn parts<D: Queries + Sync>(
-    db: &D,
-    tenant: TenantId,
-    ids: BTreeSet<Uuid>,
-) -> Result<HashMap<Uuid, Part>, Error>
+async fn parts<D: Queries + Sync>(db: &D, ids: BTreeSet<Uuid>) -> Result<HashMap<Uuid, Part>, Error>
 where
     Tenant: AcceptedBy<D::Access>,
 {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let hidden = Hidden::at(db, tenant, None).await?;
+    let hidden = Hidden::at(db, None).await?;
     let find = db.find::<Variant>().filter(Variant::ID.is_in(ids));
     let columns = (Variant::ID, Variant::PRODUCT_ID, Variant::SKU, Variant::ACTIVE);
     let rows = find.select(columns).all().await?;
@@ -116,7 +112,7 @@ where
         (Product::ID, Product::ORG_ID, Product::STATUS, Product::KIND, Product::FIRST_ACTIVE_AT);
     let found = find.select(columns).all().await?;
     let found = found.into_iter().map(|(id, org, status, kind, first)| {
-        // Combo trong combo không bán được: không đặt được, nhưng gộp hai khách có thể ra nó (khách kia đã đổi loại hàng ở nút trên).
+        // Combo trong combo không bán được: đặt thành phần và đổi loại đều chặn, đây là lớp cuối cho dữ liệu cũ.
         let whole = kind != Kind::Bundle.as_str();
         (id, (org, status == Status::Active.as_str() && whole, first))
     });
@@ -166,7 +162,7 @@ where
     let find = find.order_asc(BundleItem::VARIANT_ID).order_asc(BundleItem::SORT_ORDER);
     let rows = find.all().await?;
     let tenant = TenantId::from_uuid(product.tenant_id.as_uuid());
-    let mut parts = parts(db, tenant, rows.iter().map(|row| row.component_id).collect()).await?;
+    let mut parts = parts(db, rows.iter().map(|row| row.component_id).collect()).await?;
     let org = product.org_id;
     let away = out_of_reach(db, tenant, parts.values().map(|part| (org, part.org_id))).await?;
     // Nằm ngoài tầm với thì như đã mất.
@@ -196,8 +192,7 @@ where
         let find = db.find::<BundleItem>();
         let find = find.filter(BundleItem::VARIANT_ID.is_in(chunk.iter().copied()));
         let rows = find.select((BundleItem::VARIANT_ID, BundleItem::COMPONENT_ID)).all().await?;
-        let parts =
-            parts(db, tenant, rows.iter().map(|(_, component)| *component).collect()).await?;
+        let parts = parts(db, rows.iter().map(|(_, component)| *component).collect()).await?;
         let closed = hidden.among(db, parts.values().map(|part| part.product_id)).await?;
         let pair = |variant: &Uuid, component: &Uuid| {
             Some((*variants.get(variant)?, parts.get(component)?.org_id))
@@ -231,8 +226,7 @@ where
         let find = db.find::<BundleItem>();
         let find = find.filter(BundleItem::VARIANT_ID.is_in(chunk.iter().copied()));
         let rows = find.select((BundleItem::VARIANT_ID, BundleItem::COMPONENT_ID)).all().await?;
-        let parts =
-            parts(db, tenant, rows.iter().map(|(_, component)| *component).collect()).await?;
+        let parts = parts(db, rows.iter().map(|(_, component)| *component).collect()).await?;
         let pairs = rows.into_iter().filter_map(|(variant, component)| {
             Some((variant, (*variants.get(&variant)?, parts.get(&component)?.org_id)))
         });
@@ -461,8 +455,7 @@ async fn lock_parts(
     let rows = locked.iter().map(|product| (product.org_id, sold(product)));
     let unread = scope::unread_drafts(transaction, principal, org, rows).await?;
     // Đọc biến thể lại SAU khi khoá: nó có thể vừa bị xoá trong lúc chờ.
-    let parts =
-        parts(transaction, tenant.id(), given.iter().map(|one| one.variant_id).collect()).await?;
+    let parts = parts(transaction, given.iter().map(|one| one.variant_id).collect()).await?;
     let mut problems = Vec::new();
     let of = |one: &ComponentInput| {
         let part = parts.get(&one.variant_id)?;

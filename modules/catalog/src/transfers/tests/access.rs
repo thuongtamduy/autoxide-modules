@@ -1,4 +1,4 @@
-//! Quyền và phạm vi chi nhánh xét lúc job chạy; tách khách khi vừa xuất.
+//! Quyền và phạm vi chi nhánh xét lúc job chạy.
 
 use super::*;
 
@@ -125,40 +125,6 @@ async fn chi_nhanh_khac_khong_cham_toi() {
         let (status, file) = download(&app, "north", &theirs).await;
         assert_eq!(status, StatusCode::OK);
         assert!(line(&file, "N-1").contains("Áo Bắc"), "{file}");
-    })
-    .await
-    .unwrap();
-}
-
-#[tokio::test]
-async fn tach_khach_khi_vua_xuat() {
-    TestDatabase::run(async |test| {
-        let boss = || Principal::new(Uuid::from_u128(0xada), ALL.map(str::to_owned));
-        let app = TestApp::builder(test)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "ada", boss())
-            .publish_users()
-            .provide::<dyn Storage>(Arc::new(MemoryStorage::new()))
-            .module(content::module())
-            .setting("APP_CATALOG_LAW_PACK", "none")
-            .module(crate::module())
-            .build()
-            .await
-            .unwrap();
-        let acme = app.tenant("acme").await.unwrap();
-        let root = autoxide_kernel::tenancy::root_of(acme.id());
-        let tree = Tree::planned(root).plant(&app, Some("acme")).await;
-        let mut body = simple("Áo", "AO");
-        body["org_id"] = json!(tree.a.as_uuid());
-        ok(&app, "POST", "/products", Some(body)).await;
-        // Vừa xuất xong rồi tách: file ở lại, không chặn lượt tách; khách mới xuất được hàng của mình.
-        start_export(&app, "ada", "products", json!({})).await;
-        drain(&app).await;
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        drain(&app).await;
-        assert!(export(&app, "north", "products").await.contains("AO"));
     })
     .await
     .unwrap();

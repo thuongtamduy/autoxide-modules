@@ -25,7 +25,7 @@ use crate::check::{tokio_yield, verdicts};
 use crate::entity::{AiCheck, Item, status};
 use crate::events::{ItemReviewed, ItemSnapshot};
 use crate::permissions::{MODERATION_READ, MODERATION_REVIEW};
-use crate::registry::{Known, Registry, is_not_enabled};
+use crate::registry::{Known, Registry};
 use crate::service::{Found, ModerationService, Rules, accepted, marks};
 
 const UNIT: Unit = Unit::read_with(&MODERATION_READ);
@@ -67,16 +67,15 @@ fn snapshot(item: &Item, status: &str) -> ItemSnapshot {
 }
 
 /// Mục mà `principal` thấy trong danh sách, theo nút ghi trên mục: danh sách và số liệu tổng quan cùng dùng, nên không lệch nhau.
-pub(crate) async fn listed(
+pub(crate) fn listed(
     registry: &Registry,
-    tenant: &TenantContext,
     principal: &Principal,
     filter: &Filter,
 ) -> Result<Cond<Item>, Error> {
     let reach = principal.scope(&MODERATION_READ, Item::ORG_ID, NO_OWNER)?;
     // Mỗi loại theo phạm vi quyền đọc của chính nó; không có quyền đó (hay quyền đó đang đòi xác nhận lại) thì loại đó không hiện.
     let mut kinds = Cond::any();
-    for known in registry.kinds_for(tenant).await? {
+    for known in registry.kinds() {
         let key = known.kind.key();
         if filter.kind.as_deref().is_some_and(|wanted| wanted != key) {
             continue;
@@ -98,7 +97,7 @@ impl ModerationService {
         filter: &Filter,
         page: &PageRequest,
     ) -> Result<Page<ItemView>, Error> {
-        let wanted = listed(&self.registry, tenant, principal, filter).await?;
+        let wanted = listed(&self.registry, principal, filter)?;
         let read = tenant.db().read();
         let rows = read
             .find::<Item>()
@@ -200,11 +199,7 @@ impl ModerationService {
             let Some(known) = self.registry.kind(key) else { continue };
             let key = known.kind.key();
             for ids in ids.chunks(MAX_IDS) {
-                match known.load(tenant, ids).await {
-                    // Gói của khách tạm không có module đó: cũng không hiện.
-                    Err(error) if is_not_enabled(&error) => break,
-                    loaded => records.extend(loaded?),
-                }
+                records.extend(known.load(tenant, ids).await?);
                 let rows = ai_rows(tenant, key, ids).await?;
                 checks.extend(rows.into_iter().map(|(id, row)| ((key, id), row)));
             }

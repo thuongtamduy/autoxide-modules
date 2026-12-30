@@ -1,19 +1,14 @@
-//! Hàng nằm ở một kho mà sản phẩm của nó nay thuộc nút khác, hay ở lại khách khác: kho đó vẫn đưa ra, đếm và sửa sổ được, chỉ không nhập thêm.
+//! Hàng nằm ở một kho mà sản phẩm của nó nay thuộc nút khác: kho đó vẫn đưa ra, đếm và sửa sổ được, chỉ không nhập thêm.
 
-use autoxide_kernel::access::{Principal, Scope};
+use autoxide_kernel::access::Scope;
 use autoxide_testkit::MemoryStorage;
 
 use self::kit::Storage;
-use super::rejoin::World;
 use super::*;
 
 #[cfg(test)]
 mod kit {
     pub(super) use autoxide_kernel::unstable::storage::Storage;
-}
-
-fn boss() -> Principal {
-    Principal::new(Uuid::from_u128(ADA), everything().into_iter().map(str::to_owned))
 }
 
 async fn raw(
@@ -101,39 +96,6 @@ async fn doi_nut_van_dua_hang_ra_duoc() {
     .unwrap();
 }
 
-/// Tách A1 (có hàng của A), rồi gộp về dưới B: ở khách riêng đưa ra được, gộp xong thì sao.
-#[tokio::test]
-async fn gop_duoi_nut_khac_van_dua_hang_ra_duoc() {
-    TestDatabase::run(async |test| {
-        let app = TestApp::builder(test)
-            .setting("APP_CATALOG_LAW_PACK", "none")
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "ada", boss())
-            .publish_users()
-            .module(content::module())
-            .module(::catalog::module())
-            .module(crate::module())
-            .build()
-            .await
-            .unwrap();
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned().plant(&acme).await;
-        let own = goods_at(&app, "CUA-A", Some(tree.a), json!({})).await;
-        let house = warehouse(&app, "A1", json!({"org_id": tree.a1.as_uuid()})).await;
-        post(&app, priced(&house, &own, 9, 100)).await;
-        let kid = app.split_tenant("acme", tree.a1, "acme-a1", "spare").await.unwrap();
-        app.users().set("kid", boss().in_tenant(kid.id()));
-        assert_eq!(dua_ra(&app, "kid", &house, &own).await, Vec::<String>::new());
-        app.merge_tenant("acme-a1", "acme", tree.b).await.unwrap();
-        drain(&app).await;
-        let stuck = dua_ra(&app, "ada", &house, &own).await;
-        assert!(stuck.is_empty(), "{stuck:#?}");
-    })
-    .await
-    .unwrap();
-}
-
 /// Hàng của chi nhánh hoàn về kho tổng, nơi không bán nó.
 #[tokio::test]
 async fn hoan_ve_kho_tong_van_dua_hang_ra_duoc() {
@@ -164,48 +126,6 @@ async fn hoan_ve_kho_tong_van_dua_hang_ra_duoc() {
     .unwrap();
 }
 
-/// Phiếu kiểm mở lúc tách: có dòng "tìm thấy" hàng của nút trên mà kho này chưa từng có sổ. Các dòng khác phải chốt được.
-#[tokio::test]
-async fn phieu_kiem_qua_luot_tach() {
-    TestDatabase::run(async |test| {
-        let world = World::new(test).await;
-        let app = &world.app;
-        let other = goods_at(app, "LA", None, json!({})).await;
-        let count = id(&ok(app, "ada", "POST", "/counts", Some(json!({"warehouse_id": world.branch}))).await);
-        let lines = json!({"lines": [{"variant_id": world.pan, "counted": 4}, {"variant_id": other, "counted": 1}]});
-        ok(app, "ada", "PUT", &format!("/counts/{count}/lines"), Some(lines)).await;
-        let north = world.split().await;
-        let (status, answer) = raw(app, "north", "POST", &format!("/counts/{count}/post"), Some(json!({}))).await;
-        let zero = json!({"lines": [{"variant_id": other, "counted": 0}]});
-        let (again, _) = raw(app, "north", "PUT", &format!("/counts/{count}/lines"), Some(zero)).await;
-        // Đếm thấy hàng mà khách này không có: phiếu nói rõ, và bỏ dòng đó (đếm 0) là chốt được phần còn lại.
-        assert_eq!((status, &answer["code"], again), (404, &json!("inventory.variant_not_found"), 200));
-        ok(app, "north", "POST", &format!("/counts/{count}/post"), Some(json!({}))).await;
-        audit_tenant(&north).await;
-    })
-    .await
-    .unwrap();
-}
-
-/// Lô mới của hàng theo hạn vẫn phải có hạn khi `catalog` của khách mới không biết hàng.
-#[tokio::test]
-async fn lo_moi_van_phai_co_han() {
-    TestDatabase::run(async |test| {
-        let world = World::new(test).await;
-        let app = &world.app;
-        let milk = milk(app, "SUA").await;
-        post(app, lot_receipt(&world.branch, &milk, 2, "L1", "2099-01-01")).await;
-        let fix = |lot: &str| Some(json!({"warehouse_id": world.branch, "reason": "found", "lines": [{"variant_id": milk, "quantity": 1, "lot": {"code": lot}}]}));
-        let before = raw(app, "ada", "POST", "/adjustments", fix("L2")).await;
-        assert_eq!(before.0, 422);
-        world.split().await;
-        let after = raw(app, "north", "POST", "/adjustments", fix("L2")).await;
-        assert_eq!((after.0, problems(&after.1)), (422, vec!["lines.0.lot.expires_on:required".to_owned()]));
-    })
-    .await
-    .unwrap();
-}
-
 /// Gốc đặt cho kho nhánh một đơn mua: một món đang bán, một món còn nháp. Thủ kho nhánh nhận món đang bán.
 #[tokio::test]
 async fn don_mua_co_mot_mon_nhap() {
@@ -229,7 +149,7 @@ async fn don_mua_co_mot_mon_nhap() {
     .unwrap();
 }
 
-/// Đơn mua hai món, kho dời sang nhánh khác, một món không còn thấy được: món kia vẫn phải nhận được, vì bản tách khách thì nhận được.
+/// Đơn mua hai món, kho dời sang nhánh khác, một món không còn thấy được: món kia vẫn phải nhận được.
 #[tokio::test]
 async fn don_mua_mot_mon_khuat_khong_chan_mon_kia() {
     TestDatabase::run(async |test| {
@@ -249,26 +169,6 @@ async fn don_mua_mot_mon_khuat_khong_chan_mon_kia() {
         let edit = raw(&app, "ada", "PUT", &format!("/purchases/{}", id(&order)), Some(json!({"lines": [{"variant_id": own, "quantity": 1}, {"variant_id": shared, "quantity": 4}]}))).await;
         assert_eq!((got.0, edit.0), (200, 200), "{} {}", got.1["code"], edit.1["code"]);
         audit(&app).await;
-    })
-    .await
-    .unwrap();
-}
-
-/// Hàng của nút trên có đặt ngưỡng; tách rồi xuất hết: danh sách cần nhập báo mãi một món không nhập được, tắt ngưỡng được không.
-#[tokio::test]
-async fn nguong_cua_hang_la_tat_duoc() {
-    TestDatabase::run(async |test| {
-        let world = World::new(test).await;
-        let app = &world.app;
-        let uri = format!("/warehouses/{}/stock/{}/settings", world.branch, world.pan);
-        ok(app, "ada", "PUT", &uri, Some(json!({"low_threshold": 5, "location": "A-01"}))).await;
-        let north = world.split().await;
-        orders(app).release(&north, Actor::system(), named(super::rejoin::BIG)).await.unwrap();
-        ok(app, "north", "POST", "/movements", Some(json!({"warehouse_id": world.branch, "kind": "issue", "reason": "internal_use", "lines": [{"variant_id": world.pan, "quantity": 3}]}))).await;
-        let reorder = listed(app, "north", "/reorder").await;
-        let off = raw(app, "north", "PUT", &uri, Some(json!({}))).await;
-        assert_eq!((reorder.len(), off.0), (1, 200), "{}", off.1["code"]);
-        assert_eq!(listed(app, "north", "/reorder").await.len(), 0);
     })
     .await
     .unwrap();
@@ -320,19 +220,4 @@ async fn hang_khuat_chuyen_trong_nut() {
     })
     .await
     .unwrap();
-}
-
-/// Sau khi tách: hàng mà `catalog` ở đây không biết không sang kho của nút khác chưa từng có nó.
-#[tokio::test]
-async fn hang_la_khong_sang_nut_khac() {
-    TestDatabase::run(async |test| {
-        let world = World::new(test).await;
-        let app = &world.app;
-        let low = warehouse(app, "THAP", json!({"org_id": world.tree.a1.as_uuid(), "serves": "everyone", "priority": 9})).await;
-        let north = world.split().await;
-        orders(app).release(&north, Actor::system(), named(super::rejoin::BIG)).await.unwrap();
-        let body = json!({"from_warehouse_id": world.branch, "to_warehouse_id": low, "lines": [{"variant_id": world.pan, "quantity": 1}]});
-        let (status, answer) = call(app, "north", "POST", "/inventory/transfers", "*", Some(body)).await;
-        assert_eq!(status.as_u16(), 404, "{answer}");
-    }).await.unwrap();
 }

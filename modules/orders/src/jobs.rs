@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use autoxide_kernel::db::{Executor, Queries as _};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::{Delivered, EventHandler};
 use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, JobQueue, Schedule};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration, Timestamp};
@@ -107,7 +106,7 @@ impl OrderService {
         let read = tenant.db().read_latest();
         let now = Timestamp::now();
         // Trạng thái `placing` không bao giờ nhiều: mỗi lần đặt chỉ ở đó vài giây.
-        // Đi hết bằng con trỏ ID: việc không bao giờ xong được (kho đã tách sang khách khác) không được đứng chắn việc của đơn sau.
+        // Đi hết bằng con trỏ ID: việc chưa xong được (kho đang lỗi, hàng chưa về) không được đứng chắn việc của đơn sau.
         let mut after = Uuid::nil();
         loop {
             let find = read.find::<Order>().filter(Order::STATUS.eq(status::PLACING.to_owned()));
@@ -148,7 +147,7 @@ impl OrderService {
         self.ask_about_refunds(tenant).await
     }
 
-    /// Gia hạn lần giữ của các đơn không có hạn, trước khi kho tự nhả ([`RENEW`]). Lần giữ đã mất, hay kho đã sang khách khác, thì đơn thành thiếu hàng và cửa hàng được báo.
+    /// Gia hạn lần giữ của các đơn không có hạn, trước khi kho tự nhả ([`RENEW`]). Lần giữ đã mất thì đơn thành thiếu hàng và cửa hàng được báo.
     async fn renew_holds(&self, tenant: &TenantContext) -> Result<(), Error> {
         let (who, mut after) = (&Who::system(), Uuid::nil());
         loop {
@@ -166,43 +165,6 @@ impl OrderService {
                 }
             }
         }
-    }
-
-    /// Hai khách vừa gộp: phần của một lần giữ cũ ở kho bên kia vừa về, có thể còn giữ hay đã trừ dở. Đơn đã giao hay đã huỷ thì không còn lệnh nào nhìn tới nó, nên nhả ở đây, cho mọi đơn.
-    async fn old_holds(&self, tenant: &TenantContext) -> Result<(), Error> {
-        let (who, mut after) = (&Who::system(), Uuid::nil());
-        loop {
-            let read = tenant.db().read_latest();
-            let find = read.find::<Order>().filter(Order::HOLD_ATTEMPT.gt(1));
-            let rows = find.filter(Order::ID.gt(after)).order_asc(Order::ID).limit(BATCH);
-            let rows = rows.all().await?;
-            let Some(last) = rows.last() else { return Ok(()) };
-            after = last.id;
-            for order in &rows {
-                self.let_go_old(tenant, who, order).await;
-            }
-        }
-    }
-
-    /// Đơn vừa sang từ khách khác: kho giữ hàng cho nó có sang cùng không thì phải hỏi; đơn đang thiếu thì kho vừa gộp về có thể có hàng. Chỉ đánh dấu; job đối soát hỏi từng đơn.
-    async fn check_holds(&self, tenant: &TenantContext) -> Result<(), Error> {
-        let work = move || async move {
-            let transaction = tenant.db().begin_write().await?;
-            let update = transaction.update::<Order>();
-            let update = update
-                .set(Order::STOCK, stock::TO_KEEP.to_owned())
-                .set(Order::STOCK_AT, Timestamp::now());
-            update.filter(Order::STOCK.eq(stock::HELD.to_owned())).exec().await?;
-            let open = [status::PENDING, status::CONFIRMED, status::PREPARING].map(str::to_owned);
-            let update = transaction.update::<Order>();
-            let update = update
-                .set(Order::STOCK, stock::TO_HOLD.to_owned())
-                .set(Order::STOCK_AT, Timestamp::now());
-            let update = update.filter(Order::STOCK.eq(stock::SHORT.to_owned()));
-            update.filter(Order::STATUS.is_in(open)).exec().await?;
-            transaction.commit().await
-        };
-        tenant.db().write_with_retry(work).await
     }
 
     /// Đóng các đơn đã giao, đã trả đủ, đã hết hạn trả hàng.
@@ -264,17 +226,6 @@ impl JobHandler for Expire {
         let Some(tenant) = &job.tenant else { return Ok(()) };
         self.0.expire_due(tenant).await?;
         self.0.plan_next_expiry(tenant).await
-    }
-}
-
-/// Khách vừa nhận dữ liệu của khách khác (tách, gộp): job chờ không sang cùng, nên xếp lại; kho có thể đã ở lại, nên hỏi lại.
-#[autoxide_kernel::async_trait]
-impl EventHandler for Expire {
-    async fn handle(&self, event: &Delivered) -> Result<(), Error> {
-        self.0.plan_next_expiry(&event.tenant).await?;
-        // Đơn đang chờ hàng trước: lượt dọn sau có thể dài ở khách rất lớn.
-        self.0.check_holds(&event.tenant).await?;
-        self.0.old_holds(&event.tenant).await
     }
 }
 

@@ -10,6 +10,7 @@ use autoxide_kernel::time::{Date, Timestamp};
 use uuid::Uuid;
 
 use super::*;
+use crate::entity::Reservation;
 
 /// Lô như bảng lúc `m0001`.
 #[derive(Record, Clone, Debug)]
@@ -191,7 +192,7 @@ async fn nang_tu_phan_mot() {
     TestDatabase::run_upgrade(crate::module(), &released, seed, check).await.unwrap();
 }
 
-/// Lùi rồi nâng lại `m0004` khi có phiếu đã giao cho khách khác sau khi nhận một phần, phiếu huỷ nửa chừng, và phiếu còn đi đường.
+/// Lùi rồi nâng lại `m0004` khi có phiếu `handed_over` của bản cũ, phiếu huỷ nửa chừng, và phiếu còn đi đường.
 #[tokio::test]
 async fn lui_roi_nang_lai() {
     let released = ["m0001_base", "m0002_hold_parts", "m0003_replay"];
@@ -289,4 +290,151 @@ async fn lui_roi_nang_lai() {
         );
     };
     TestDatabase::run_upgrade(crate::module(), &released, async |_| (), check).await.unwrap();
+}
+
+/// Lần giữ như bảng lúc `m0004`.
+#[derive(Record, Clone, Debug)]
+#[record(table = "inventory_reservation", scope = tenant)]
+struct OldHold {
+    #[record(primary_key)]
+    id: Uuid,
+    tenant_id: TenantKey,
+    org_id: Uuid,
+    key: String,
+    owner: String,
+    space: Uuid,
+    status: String,
+    asked: String,
+    quantity: i64,
+    expires_at: Option<Timestamp>,
+    created_by_kind: String,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+#[derive(Record, Clone, Debug)]
+#[record(table = "inventory_reservation_line", scope = tenant)]
+struct OldHoldLine {
+    #[record(primary_key)]
+    id: Uuid,
+    tenant_id: TenantKey,
+    org_id: Uuid,
+    reservation_id: Uuid,
+    stock_id: Uuid,
+    warehouse_id: Uuid,
+    variant_id: Uuid,
+    lot_id: Uuid,
+    quantity: i64,
+    returned: i64,
+    sequence: i64,
+    status: String,
+    expires_at: Option<Timestamp>,
+}
+
+/// `m0005`: bỏ hai cột của lần giữ mà không đổi lần giữ nào, và phiếu `handed_over` đọc được như phiếu đã nhận. Lùi thì hai cột có lại đúng số.
+#[tokio::test]
+async fn bo_cot_cua_lan_giu_nhieu_khach() {
+    let released = ["m0001_base", "m0002_hold_parts", "m0003_replay", "m0004_costs_and_papers"];
+    let org = Uuid::from_u128(1);
+    let until = Timestamp::parse_rfc3339("2099-05-06T00:00:00Z").unwrap();
+    let seed = async |database: &Database| {
+        let now = Timestamp::now();
+        let tenant_id = TenantKey::new(TenantId::from_uuid(org));
+        let write = autoxide_testkit::all_tenants(database).begin_write().await.unwrap();
+        let hold = OldHold {
+            id: Uuid::from_u128(7),
+            tenant_id,
+            org_id: org,
+            key: "1".to_owned(),
+            owner: "orders".to_owned(),
+            space: Uuid::nil(),
+            status: "held".to_owned(),
+            asked: "[]".to_owned(),
+            quantity: 5,
+            expires_at: Some(until),
+            created_by_kind: "system".to_owned(),
+            created_at: now,
+            updated_at: now,
+        };
+        write.insert(hold).exec().await.unwrap();
+        for (n, quantity) in [(8_u128, 3), (9, 2)] {
+            let line = OldHoldLine {
+                id: Uuid::from_u128(n),
+                tenant_id,
+                org_id: org,
+                reservation_id: Uuid::from_u128(7),
+                stock_id: Uuid::from_u128(n + 10),
+                warehouse_id: Uuid::from_u128(n + 20),
+                variant_id: Uuid::from_u128(4),
+                lot_id: Uuid::from_u128(n + 30),
+                quantity,
+                returned: 0,
+                sequence: 1,
+                status: "held".to_owned(),
+                expires_at: Some(until),
+            };
+            write.insert(line).exec().await.unwrap();
+        }
+        for (n, status) in [(20_u128, "handed_over"), (21, "cancelled"), (22, "in_transit")] {
+            let paper = OldTransfer {
+                id: Uuid::from_u128(n),
+                tenant_id,
+                org_id: org,
+                from_warehouse_id: Uuid::from_u128(3),
+                to_warehouse_id: Uuid::from_u128(6),
+                to_org_id: org,
+                status: status.to_owned(),
+                created_by_kind: "user".to_owned(),
+                sent_at: now,
+                updated_at: now,
+            };
+            write.insert(paper).exec().await.unwrap();
+        }
+        write.commit().await.unwrap();
+    };
+    let check = async |database: &Database, (): &()| {
+        let read = autoxide_testkit::all_tenants(database).read();
+        let hold = read.find::<Reservation>().one().await.unwrap().unwrap();
+        assert_eq!((hold.status.as_str(), hold.expires_at), ("held", Some(until)));
+        let lines = read.find::<ReservationLine>().order_asc(ReservationLine::ID);
+        let lines: Vec<_> = lines.all().await.unwrap();
+        let lines: Vec<_> =
+            lines.iter().map(|line| (line.quantity, line.status.as_str())).collect();
+        assert_eq!(lines, [(3, "held"), (2, "held")]);
+        let papers = read.find::<Transfer>().order_asc(Transfer::ID).all().await.unwrap();
+        let papers: Vec<_> = papers.iter().map(|paper| paper.status.as_str()).collect();
+        assert_eq!(papers, ["received", "cancelled", "in_transit"]);
+    };
+    TestDatabase::run_upgrade(crate::module(), &released, seed, check).await.unwrap();
+}
+
+/// Lùi `m0005`: tổng đã giữ và hạn của từng dòng tính lại từ dữ liệu đang có.
+#[tokio::test]
+async fn lui_thi_hai_cot_dung_so() {
+    TestDatabase::run(async |test| {
+        let app = app(test).await;
+        let house = warehouse(&app, "K1", json!({})).await;
+        let (pan, lid) = (goods(&app, "CHAO").await, goods(&app, "VUNG").await);
+        for variant in [&pan, &lid] {
+            post(&app, receipt(&house, variant, 9)).await;
+        }
+        let until = Timestamp::now() + autoxide_kernel::time::Duration::from_hours(48);
+        let lines = [of(&pan, 3), of(&lid, 4)];
+        let request = HoldRequest::new(named("orders:1"), root(&app), &lines).until(until);
+        let held = orders(&app).hold(&app.default_tenant(), Actor::system(), request).await;
+        assert!(matches!(held.unwrap(), Held::Held(_)));
+        assert!(tables::down(&app).await);
+        let tenant = app.default_tenant();
+        let read = tenant.db().read_latest();
+        let hold = read.find::<OldHold>().one().await.unwrap().unwrap();
+        assert_eq!(hold.quantity, 7);
+        let lines = read.find::<OldHoldLine>().all().await.unwrap();
+        assert_eq!(lines.len(), 2);
+        assert!(hold.expires_at.is_some());
+        assert!(lines.iter().all(|line| line.expires_at == hold.expires_at));
+        tables::up(&app).await;
+        audit(&app).await;
+    })
+    .await
+    .unwrap();
 }

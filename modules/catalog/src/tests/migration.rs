@@ -120,7 +120,7 @@ async fn lui_ve_trong_roi_nang_lai() {
     .unwrap();
 }
 
-/// Bỏ cách xuất file cũ (m0028): job của nó còn chờ thì đi cùng hai bảng, vì không còn ai chạy chúng và job lạ chặn việc tách / gộp khách; job khác
+/// Bỏ cách xuất file cũ (m0028): job của nó còn chờ thì đi cùng hai bảng, vì không còn ai chạy chúng; job khác
 /// của module còn nguyên. Lùi thì có lại hai bảng, trống.
 #[tokio::test]
 async fn bo_xuat_file_cu_thi_bo_ca_job_dang_cho() {
@@ -135,8 +135,8 @@ async fn bo_xuat_file_cu_thi_bo_ca_job_dang_cho() {
         let has =
             async |table: &str| schema(&app).await.tables.iter().any(|found| found.name == table);
         assert!(!has("catalog_export").await && !has("catalog_export_part").await);
-        // m0029 đứng sau nó.
-        for _ in 0..2 {
+        // m0029, m0030 đứng sau nó.
+        for _ in 0..3 {
             assert!(down(&app).await);
         }
         assert!(has("catalog_export").await && has("catalog_export_part").await);

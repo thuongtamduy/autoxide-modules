@@ -38,7 +38,7 @@ choices! {
 }
 
 choices! {
-    /// Vận đơn ở hãng. `to_…`: việc còn phải làm, job làm tiếp khi đứt giữa chừng. `elsewhere`: có thể đã đặt bằng tài khoản của khách thuê khác (tách, gộp), chỉ người mới biết.
+    /// Vận đơn ở hãng. `to_…`: việc còn phải làm, job làm tiếp khi đứt giữa chừng.
     booking {
         NONE = "none",
         TO_BOOK = "to_book",
@@ -46,7 +46,6 @@ choices! {
         REFUSED = "refused",
         TO_CANCEL = "to_cancel",
         CANCELLED = "cancelled",
-        ELSEWHERE = "elsewhere",
     }
 }
 
@@ -122,8 +121,8 @@ pub(crate) struct Zone {
     pub tenant_id: TenantKey,
     pub org_id: Uuid,
     pub name: String,
-    /// Các tỉnh, xã trong vùng (`zones::Area`), cách nhau một dấu cách: `<mã tỉnh>` hay `<mã tỉnh>/<mã xã>`. Nằm ngay trong dòng vùng, không ở bảng con: vùng của nút trên được chép sang khi
-    /// tách, mỗi bên sửa bản của mình, và lúc gộp core giữ NGUYÊN dòng của khách nhận. Bảng con thì các dòng của hai bên trộn vào nhau.
+    /// Các tỉnh, xã trong vùng (`zones::Area`), cách nhau một dấu cách: `<mã tỉnh>` hay `<mã tỉnh>/<mã xã>`. Nằm ngay trong dòng vùng, không ở bảng con: luôn đọc và ghi
+    /// nguyên cả danh sách.
     pub areas: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -193,21 +192,6 @@ pub(crate) struct Sender {
     pub updated_at: Timestamp,
 }
 
-/// Khách thuê này nắm tài khoản ở hãng của khách `home`: của chính nó, và của những khách đã gộp vào nó. Dòng nằm ở nút gốc nên tách một nhánh thì ở lại, gộp cả khách thì đi theo, trong
-/// chính lượt gộp: đó là cách duy nhất module biết khách nào nối tiếp khách nào.
-#[derive(Record, Clone, Debug, PartialEq, Eq)]
-#[record(table = "shipping_account", scope = tenant)]
-pub(crate) struct Account {
-    #[record(primary_key)]
-    pub id: Uuid,
-    pub tenant_id: TenantKey,
-    pub org_id: Uuid,
-    pub home: Uuid,
-    pub created_at: Timestamp,
-    /// Tài khoản này theo một lượt gộp về đây lúc nào; `None`: của chính khách này, hay gộp từ trước khi có cột (lượt đầu ngày điền lúc đó).
-    pub joined_at: Option<Timestamp>,
-}
-
 /// Một kiện của một đơn.
 #[derive(Record, Clone, PartialEq, Eq)]
 #[record(table = "shipping_parcel", scope = tenant)]
@@ -235,8 +219,6 @@ pub(crate) struct Parcel {
     /// Mã vận đơn viết hoa, bỏ khoảng trắng: để tìm.
     pub tracking_key: Option<String>,
     pub booking: String,
-    /// Khách thuê có tài khoản đã dùng để đặt vận đơn: sau khi tách hay gộp, chỉ địa chỉ nhận tin của khách đó được nói về kiện này.
-    pub booked_in: Option<Uuid>,
     pub booked_ref: Option<String>,
     /// Mã vận đơn do chính hãng trả lời; `false`: người gõ. Hai kiện cùng mã thì tin của hãng tới kiện có mã thật.
     pub code_given: bool,
@@ -299,10 +281,6 @@ pub(crate) struct Parcel {
     pub cleaned_at: Option<Timestamp>,
     /// Lần hỏi nhãn gần nhất mà hãng đã trả lời: chỉ bản giữ của đúng lần đó còn đúng (`labels.rs`).
     pub label_asked_at: Option<Timestamp>,
-    /// Kiện mang mã hãng trả từ lúc nào; `None`: mã người gõ, hay kiện có từ trước khi có cột.
-    pub code_at: Option<Timestamp>,
-    /// Mã người gõ ở khách nắm nhiều tài khoản (từng gộp khách): vận đơn có thể đặt bằng tài khoản nào trong đó cũng được (`text::ids`). `None`: chỉ có thể là `booked_in`.
-    pub code_homes: Option<String>,
     pub created_by: Option<Uuid>,
     pub created_by_kind: String,
     pub created_at: Timestamp,
@@ -359,8 +337,6 @@ pub(crate) struct Update {
     pub tenant_id: TenantKey,
     /// Nút của kiện; nút gốc khi chưa biết kiện nào.
     pub org_id: Uuid,
-    /// Các tài khoản ở hãng mà chữ ký của tin nói được, LÚC nhận (`text::ids`): chỉ kiện đặt bằng chúng mới nghe tin này (`Parcel::booked_in`). Gộp thêm khách sau đó không làm nó rộng ra.
-    pub homes: String,
     /// Tên hãng, hay `import`.
     pub source: String,
     pub event_key: String,
@@ -424,12 +400,11 @@ crate::text::hides!(
     Parcel, id, org_id, order_id, number, status, booking, settled, problem, doing_at
 );
 
-pub(crate) fn records() -> [RecordInfo; 12] {
+pub(crate) fn records() -> [RecordInfo; 11] {
     [
         RecordInfo::of::<Service>(),
         RecordInfo::of::<Switch>(),
         RecordInfo::of::<Zone>(),
-        RecordInfo::of::<Account>(),
         RecordInfo::of::<Tariff>(),
         RecordInfo::of::<Rate>(),
         RecordInfo::of::<Sender>(),

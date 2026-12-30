@@ -66,8 +66,7 @@ impl JobHandler for Clean {
             transaction.commit().await?;
         }
         // Tên người đứng tên giấy tờ CHỈ bị dọn ở đây, và chỉ khi nó cũ hơn hạn giữ (ID mang giờ tạo) mà không còn ai trỏ tới. Xoá bản cuối cùng hay chứng cứ
-        // cuối cùng nhắc tới một tên chưa đủ để bỏ tên đó: hàng của một nhánh đã tách, có khi nằm ở database khác nên không hỏi được từ đây, còn
-        // trỏ tới nó, và gộp về thì cần lại nó.
+        // cuối cùng nhắc tới một tên chưa đủ để bỏ tên đó: giấy tờ còn đó thì bản đăng sau lại trỏ tới nó.
         let mut after = Uuid::nil();
         loop {
             let transaction = everyone.begin_write().await?;

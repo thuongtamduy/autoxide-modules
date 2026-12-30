@@ -449,7 +449,7 @@ impl InventoryService {
     }
 
     /// Như [`goods`](Self::goods), cho lệnh lấy hàng ra, đếm hay sửa sổ ở kho `warehouse_id`: hàng đang có sổ ở kho này thì nhận cả khi `catalog` không còn
-    /// biết nó (tách khách mà sản phẩm ở lại nút trên), hay nó nay thuộc nút khác. Không thì không ai đưa số tồn của nó về 0 được.
+    /// biết nó (sản phẩm đã bị xoá hẳn), hay nó nay thuộc nút khác. Không thì không ai đưa số tồn của nó về 0 được.
     pub(crate) async fn goods_here(
         &self,
         tenant: &TenantContext,

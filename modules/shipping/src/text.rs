@@ -1,7 +1,6 @@
 //! Kiểm thứ người ta gõ vào: chữ một dòng, nhiều dòng, khoảng số, lựa chọn, mã hành chính.
 
 use autoxide_kernel::error::{Error, FieldError};
-use uuid::Uuid;
 
 pub(crate) const NAME_MAX: usize = 200;
 pub(crate) const NOTE_MAX: usize = 1000;
@@ -144,13 +143,4 @@ pub(crate) fn filter(
 /// Mã vận đơn để so: người gõ lúc hoa lúc thường, có khi chép cả khoảng trắng.
 pub(crate) fn tracking_key(code: &str) -> String {
     code.split_whitespace().collect::<String>().to_uppercase().chars().take(CODE_MAX).collect()
-}
-
-/// Nhiều ID trong một cột chữ.
-pub(crate) fn ids(all: &[Uuid]) -> String {
-    all.iter().map(|id| id.simple().to_string()).collect::<Vec<_>>().join(",")
-}
-
-pub(crate) fn ids_of(text: &str) -> Vec<Uuid> {
-    text.split(',').filter_map(|id| Uuid::parse_str(id).ok()).collect()
 }

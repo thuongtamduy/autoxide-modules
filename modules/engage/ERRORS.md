@@ -49,10 +49,10 @@ message.
 | <a id="engage.newsletter_disabled"></a>`engage.newsletter_disabled` | 409 | The tenant setting `engage.newsletter_enabled` is `false`: no new subscriptions. Confirming and unsubscribing still work. |
 | <a id="engage.newsletter_confirm_page_missing"></a>`engage.newsletter_confirm_page_missing` | 409 | Nobody can subscribe until the tenant setting `engage.link.newsletter_confirm` names the confirmation page of the website. |
 | <a id="engage.newsletter_purpose_unusable"></a>`engage.newsletter_purpose_unusable` | 409 | The purpose in the tenant setting `engage.newsletter_purpose` cannot take consent in the `privacy` module (unknown, turned off, no published notice, or not resting on consent). Nobody can subscribe and nothing is sent; unsubscribing works. Also the `error_code` of a campaign that paused or failed for it. |
-| <a id="engage.newsletter_notice_changed"></a>`engage.newsletter_notice_changed` | 409 | The privacy notice changed between subscribing and pressing the link in the mail, or the website became another tenant with a notice of its own: the person has to read the new one and subscribe again. |
+| <a id="engage.newsletter_notice_changed"></a>`engage.newsletter_notice_changed` | 409 | The privacy notice changed between subscribing and pressing the link in the mail: the person has to read the new one and subscribe again. |
 | <a id="engage.newsletter_import_needs_consent"></a>`engage.newsletter_import_needs_consent` | 409 | A list cannot be imported while `engage.newsletter_purpose` is set: each reader agrees to the privacy notice themselves. |
 | <a id="engage.newsletter_export_too_large"></a>`engage.newsletter_export_too_large` | 409 | More than 20,000 subscriptions (or 8 MiB) for one CSV file: export them in parts with `from` and `to`. |
-| <a id="engage.newsletter_link_invalid"></a>`engage.newsletter_link_invalid` | 404 | The token of a confirmation, preferences or unsubscribe link is wrong, too old, or no longer valid: nothing was changed. When the website that holds the data cannot be reached now, the answer is `tenant_maintenance` (503) or `tenant_suspended` (403) instead: try again later. |
+| <a id="engage.newsletter_link_invalid"></a>`engage.newsletter_link_invalid` | 404 | The token of a confirmation, preferences or unsubscribe link is wrong, too old, or no longer valid: nothing was changed. The answer is the same when the website named by the link does not exist or is suspended. |
 | <a id="engage.newsletter_list_not_found"></a>`engage.newsletter_list_not_found` | 404 | No newsletter list with this id where you may read. |
 | <a id="engage.newsletter_list_exists"></a>`engage.newsletter_list_exists` | 409 | Another list has this key. |
 | <a id="engage.newsletter_too_many_lists"></a>`engage.newsletter_too_many_lists` | 409 | The unit already has 100 lists. |
@@ -64,7 +64,7 @@ message.
 | <a id="engage.newsletter_sender_incomplete"></a>`engage.newsletter_sender_incomplete` | 409 | The settings named in the message are not set (tenant settings, and the server's `AUTOXIDE_HTTP_PUBLIC_URL`, which must be `https`): the law asks for them in every newsletter. Also the `error_code` of a campaign that paused or failed for it. |
 | <a id="engage.newsletter_schedule_owner_deleted"></a>`engage.newsletter_schedule_owner_deleted` | — | `error_code` of a scheduled campaign: the account of the person who scheduled it was deleted. |
 | <a id="engage.newsletter_run_failed"></a>`engage.newsletter_run_failed` | — | `error_code` of a campaign that stopped after several tries because of a server fault. |
-| <a id="engage.newsletter_tenant_changed"></a>`engage.newsletter_tenant_changed` | — | `error_code` of a campaign that was scheduled or being sent when its unit became a tenant of its own, or when its tenant was merged into another: readers agreed to the former sender. Check the sender's details and the list, then resume or schedule it again. |
+| <a id="engage.newsletter_tenant_changed"></a>`engage.newsletter_tenant_changed` | — | `error_code` of a campaign that an earlier release moved here from another tenant while it was scheduled or being sent: readers agreed to the former sender. Check the sender's details and the list, then resume or schedule it again. |
 
 | `field` | `code` | Meaning |
 | ------- | ------ | ------- |

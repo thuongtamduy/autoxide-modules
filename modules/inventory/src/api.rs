@@ -82,9 +82,6 @@ pub trait Inventory: Send + Sync {
     /// warehouse have one, somebody there first says which pieces go (`inventory.serials_required`); the order stays held until then. A hold whose time ran out moments ago, but whose goods
     /// were not let go yet, is taken out like any other.
     ///
-    /// While a branch is a tenant of its own, only the goods in warehouses of `tenant` are taken out: the answer is then
-    /// [incomplete](Hold::is_incomplete), and the order is not fully delivered.
-    ///
     /// Errors: `inventory.hold_closed` (it was let go), `inventory.hold_incomplete` (a part of it was let go), `inventory.goods_not_here` (sold before they arrived, or lost).
     async fn commit(
         &self,
@@ -378,21 +375,16 @@ pub struct Hold {
     /// [`is_incomplete`](Self::is_incomplete).
     pub status: HoldStatus,
     pub until: Option<Timestamp>,
-    /// How many pieces were held when it was made, all variants together. The lines add up to less while a part is in a warehouse of
-    /// another tenant (a branch that was split off).
-    pub quantity: i64,
     /// What is held, or went out, by warehouse and lot. Empty when nothing of it needs stock.
     pub lines: Vec<HoldLine>,
 }
 
 impl Hold {
-    /// Whether it is held or went out WITHOUT all its goods: some were let go after a [part](Inventory::commit_part) had left, or are in a
-    /// warehouse of another tenant (a branch was split off into a tenant of its own, or merged back). Ask it after [`Inventory::commit`] before calling an order complete.
+    /// Whether it is held or went out WITHOUT all its goods: some were let go after a [part](Inventory::commit_part) had left. Ask it before
+    /// calling an order complete.
     pub fn is_incomplete(&self) -> bool {
         let gone = |status| matches!(status, HoldStatus::Released | HoldStatus::Expired);
-        let here: i64 = self.lines.iter().map(|line| line.quantity).sum();
-        !gone(self.status)
-            && (here < self.quantity || self.lines.iter().any(|line| gone(line.status)))
+        !gone(self.status) && self.lines.iter().any(|line| gone(line.status))
     }
 }
 
@@ -407,8 +399,7 @@ pub struct HoldLine {
     pub quantity: i64,
     /// How many of them came back.
     pub returned: i64,
-    /// Where this part is. The parts agree, except after a branch was split off into a tenant of its own and merged back: each side
-    /// may have done something else with the goods of its warehouses. See [`Hold::status`].
+    /// Where this part is. The parts differ once a [part](Inventory::commit_part) left before the rest. See [`Hold::status`].
     pub status: HoldStatus,
     /// What the goods cost that left and did not come back; `None`: nothing left, or no cost is known. A business secret, see
     /// [`Inventory::unit_costs`].

@@ -10,14 +10,13 @@ mod costs;
 mod counts;
 mod daily;
 mod files;
+mod gone_goods;
 mod guards;
 mod hold_parts;
 mod holds;
 mod listing;
 mod lost_goods;
 mod movements;
-mod moving;
-mod moving_twice;
 mod no_dead_end;
 mod org;
 mod other_units;
@@ -26,8 +25,6 @@ mod paper_races;
 mod purchases;
 mod races;
 mod random;
-mod rejoin;
-mod relocation;
 mod selling_units;
 mod serials;
 mod serials_and_lots;
@@ -37,6 +34,7 @@ mod settling;
 mod tables;
 mod tools;
 mod transfers;
+mod two_houses;
 mod upgrade;
 
 use std::collections::BTreeMap;
@@ -69,9 +67,10 @@ const ALL: [&str; 8] = [
     "inventory.purchase",
     "inventory.costs.manage",
 ];
-const SHOP: [&str; 5] = [
+const SHOP: [&str; 6] = [
     "catalog.read",
     "catalog.write",
+    "catalog.delete",
     "catalog.prices.write",
     "catalog.publish",
     "kernel.settings.manage",
@@ -183,6 +182,15 @@ fn problems(answer: &Value) -> Vec<String> {
 
 /// Hàng một biến thể ở nút `org`, đang bán; `facts`: cờ theo lô, hạn dùng. Trả ID biến thể.
 async fn goods_at(app: &TestApp, sku: &str, org: Option<OrgId>, facts: Value) -> String {
+    let made = draft_at(app, sku, org, facts).await;
+    let uri = format!("/catalog/products/{}/put-on-sale", id(&made));
+    let (status, sold) = call(app, "ada", "POST", &uri, "*", None).await;
+    assert_eq!(status, StatusCode::OK, "{sold}");
+    id(&made["variants"][0])
+}
+
+/// Như [`goods_at`], chưa từng mở bán. Trả sản phẩm.
+async fn draft_at(app: &TestApp, sku: &str, org: Option<OrgId>, facts: Value) -> Value {
     let mut variant = json!({"sku": sku, "price": {"amount_minor": 100_000}});
     for (name, value) in facts.as_object().cloned().unwrap_or_default() {
         variant[name] = value;
@@ -195,10 +203,7 @@ async fn goods_at(app: &TestApp, sku: &str, org: Option<OrgId>, facts: Value) ->
     });
     let (status, made) = call(app, "ada", "POST", "/catalog/products", "*", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "{made}");
-    let uri = format!("/catalog/products/{}/put-on-sale", id(&made["data"]));
-    let (status, sold) = call(app, "ada", "POST", &uri, "*", None).await;
-    assert_eq!(status, StatusCode::OK, "{sold}");
-    id(&made["data"]["variants"][0])
+    made["data"].clone()
 }
 
 async fn goods(app: &TestApp, sku: &str) -> String {

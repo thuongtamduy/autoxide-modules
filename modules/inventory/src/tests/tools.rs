@@ -272,8 +272,6 @@ async fn qua_mcp_thi_khong_ai_tu_duyet() {
         let count = id(&ok(&app, "ada", "POST", "/counts", Some(start)).await);
         let seen = json!({"lines": [{"variant_id": pan, "counted": 5}]});
         let count = ok(&app, "ada", "PUT", &format!("/counts/{count}/lines"), Some(seen)).await;
-        let held = json!({"key": "h", "org_id": root(&app).as_uuid(), "lines": lines});
-        let held = ok(&app, "ada", "POST", "/holds", Some(held)).await;
 
         let calls = [
             ("adjust_stock", json!({"warehouse_id": house, "reason": "found", "lines": lines})),
@@ -281,7 +279,6 @@ async fn qua_mcp_thi_khong_ai_tu_duyet() {
             ("post_count", json!({"id": count["id"], "version": count["version"]})),
             ("settle_transfer", json!({"id": short["id"], "version": short["version"]})),
             ("remove_serials", own.clone()),
-            ("free_hold_key", json!({"id": held["id"]})),
         ];
         let before = (listed(&app, "ada", "/ledger").await, listed(&app, "ada", "/serials").await);
         for who in ["ada", "service", "app", "agent"] {
@@ -302,7 +299,6 @@ async fn qua_mcp_thi_khong_ai_tu_duyet() {
             (format!("/counts/{}/post", id(&count)), version(&count), &("", json!({}))),
             (format!("/transfers/{}/settle", id(&short)), version(&short), &("", json!({}))),
             ("/serials/remove".to_owned(), "*".to_owned(), &calls[4]),
-            (format!("/holds/{}/free-key", id(&held)), "*".to_owned(), &("", Value::Null)),
         ] {
             let body = Some(body.clone()).filter(|body| !body.is_null());
             let uri = format!("/inventory{uri}");

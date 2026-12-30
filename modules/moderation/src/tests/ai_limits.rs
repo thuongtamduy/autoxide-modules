@@ -256,3 +256,27 @@ async fn tra_loi_hong_thi_thu_it_lan_roi_thoi() {
     .await
     .unwrap();
 }
+
+/// Tắt AI khi còn việc chờ: việc đó không được kể là đang chờ, vì không ai sẽ làm. Bật lại thì nó được làm.
+#[tokio::test]
+async fn tat_khi_con_viec_cho_thi_khong_ke_ma_bat_lai_van_lam() {
+    TestDatabase::run(async |test| {
+        let stage = stage(test).await;
+        stage.turn_on(json!({"daily_limit": 1})).await;
+        shelve(&stage, ["Một XẤU".to_owned(), "Hai XẤU".to_owned()]).await;
+        stage.wait(Duration::from_secs(31)).await;
+        assert_eq!(stage.robot.take().len(), 1);
+        assert_eq!(stage.status().await["waiting"], json!(1));
+        ok(&stage.app, "ada", "POST", "/ai/turn-off", None).await;
+        stage.wait(Duration::from_mins(5)).await;
+        assert_eq!(stage.status().await["waiting"], json!(0));
+        assert_eq!(stage.checks().await.iter().filter(|row| row.due_at.is_some()).count(), 1);
+        assert!(stage.robot.take().is_empty());
+        stage.turn_on(json!({"daily_limit": 5})).await;
+        stage.wait(Duration::from_secs(31)).await;
+        assert_eq!(stage.robot.take().len(), 1);
+        assert_eq!(titles(&stage.app, "ada", "").await.len(), 2);
+    })
+    .await
+    .unwrap();
+}

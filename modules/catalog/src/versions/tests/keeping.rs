@@ -1,16 +1,13 @@
-//! Hạn giữ, dọn, tách / gộp khách.
+//! Hạn giữ và dọn.
 
-use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::job::{JobContext, JobHandler as _};
 use autoxide_kernel::module::Module as _;
-use autoxide_kernel::tenancy::root_of;
 use autoxide_testkit::TestDatabase;
 use serde_json::json;
 use uuid::Uuid;
 
 use super::*;
-use crate::tests::{ALL, Tree, ok_as, on_sale, simple};
 use crate::versions::entity::{DocumentHolder, Version};
 
 /// Bản thôi công khai quá 1 năm chỉ còn dữ liệu nhãn, quá 5 năm mới mất hẳn cùng tên người đứng tên giấy tờ. Bản đang công khai không bao giờ
@@ -87,79 +84,6 @@ async fn don_theo_han() {
         clean().await;
         assert_eq!((versions(app, &uri).await.len(), names().await), (1, vec![used]));
         assert_eq!(shown_at(app, &uri, first).await["shown"], Value::Null);
-    })
-    .await
-    .unwrap();
-}
-
-/// Bản cũ đi theo nhánh khi tách, về lại khi gộp.
-#[tokio::test]
-async fn tach_gop() {
-    TestDatabase::run(async |test| {
-        let boss = || Principal::new(Uuid::from_u128(crate::tests::ADA), ALL.map(str::to_owned));
-        let app = TestApp::builder(test)
-            .tenant("acme")
-            .placement("spare")
-            .principal_in("acme", "ada", boss())
-            .publish_users()
-            .module(content::module())
-            .setting("APP_CATALOG_LAW_PACK", "none")
-            .module(crate::module())
-            .build()
-            .await
-            .unwrap();
-        let acme = app.tenant("acme").await.unwrap();
-        let tree = Tree::planned(root_of(acme.id())).plant(&app, Some("acme")).await;
-        let mut body = simple("Bản đầu", "A");
-        body["org_id"] = json!(tree.a.as_uuid());
-        let made = on_sale(&app, "ada", body).await;
-        let uri = page_of(&made);
-        ok(
-            &app,
-            "PATCH",
-            &uri,
-            Some(json!({"translations": [{"locale": "vi", "name": "Bản hai"}]})),
-        )
-        .await;
-        let list = format!("{uri}/versions");
-        let kept = ok(&app, "GET", &list, None).await;
-        assert_eq!(kept.as_array().unwrap().len(), 2);
-        // Danh mục dùng chung: tách rồi thì mỗi bên có bản của mình.
-        let shelf = crate::tests::categories::category(&app, "Kệ", None).await;
-        let shelf = format!("/categories/{shelf}");
-        let put = Some(json!({"category_ids": [shelf.rsplit('/').next()]}));
-        ok(&app, "PATCH", &uri, put).await;
-        let kept = ok(&app, "GET", &list, None).await;
-        let work = async || {
-            while app.deliver_events().await.unwrap() > 0 {}
-            while app.run_jobs().await.unwrap() > 0 {}
-        };
-        let north = app.split_tenant("acme", tree.a, "acme-a", "spare").await.unwrap();
-        app.users().set("north", boss().in_tenant(north.id()));
-        work().await;
-        assert_eq!(
-            ok_as(&app, "north", "GET", &list, None).await,
-            kept,
-            "không thêm bản khi không gì đổi"
-        );
-        for (who, name) in [("ada", "Kệ gốc"), ("north", "Kệ nhánh")] {
-            let change = json!({"translations": [{"locale": "vi", "name": name}]});
-            ok_as(&app, who, "PATCH", &shelf, Some(change)).await;
-        }
-        app.merge_tenant("acme-a", "acme", tree.root).await.unwrap();
-        work().await;
-        assert_eq!(ok(&app, "GET", &list, None).await, kept);
-        // Gộp về: chỉ bản của khách nhận còn công khai, sửa tiếp được.
-        let shown = async || {
-            let rows = versions(&app, &shelf).await;
-            let open: Vec<String> = rows.iter().filter(|row| row["shown_to"].is_null()).map(id).collect();
-            assert_eq!(open.len(), 1, "{rows:?}");
-            ok(&app, "GET", &format!("{shelf}/versions/{}", open[0]), None).await["content"]["texts"]["vi"]["name"].clone()
-        };
-        assert_eq!(shown().await, "Kệ gốc");
-        let change = json!({"translations": [{"locale": "vi", "name": "Kệ sau gộp"}]});
-        ok(&app, "PATCH", &shelf, Some(change)).await;
-        assert_eq!(shown().await, "Kệ sau gộp");
     })
     .await
     .unwrap();

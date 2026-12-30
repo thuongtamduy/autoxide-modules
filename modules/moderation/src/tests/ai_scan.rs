@@ -1,5 +1,7 @@
 //! Quét bằng AI, với nhà cung cấp giả ([`super::ai_kit::Robot`]): từ lúc bật tới lúc mục mở, đóng; câu lệnh lừa; phần nào không được gửi.
 
+use autoxide_kernel::db::Queries as _;
+use autoxide_kernel::tenancy::{OrgId, OrgTree};
 use autoxide_kernel::time::Duration;
 
 use super::ai_kit::*;
@@ -269,6 +271,34 @@ async fn quet_lai_don_dong_cua_hang_khong_con() {
         stage.wait(Duration::from_secs(31)).await;
         let left = stage.checks().await;
         assert!(left.len() == 8 && left.iter().all(|row| row.record_id != items[4]));
+        assert!(stage.robot.take().is_empty());
+    })
+    .await
+    .unwrap();
+}
+
+/// Hàng sang nút khác mà không đổi chữ: mục đi theo nó, kết luận của AI còn nguyên, không gọi lại.
+#[tokio::test]
+async fn hang_sang_nut_khac_thi_khong_hoi_lai() {
+    TestDatabase::run(async |test| {
+        let stage = stage(test).await;
+        let north = OrgId::from_uuid(Uuid::now_v7());
+        let every = autoxide_testkit::all_tenants(stage.tenant.database());
+        let write = every.begin_write().await.unwrap();
+        let top = OrgTree::insert_root(&write, stage.tenant.id()).await.unwrap();
+        OrgTree::insert(&write, stage.tenant.id(), north, top, 8).await.unwrap();
+        write.commit().await.unwrap();
+        stage.turn_on(json!({})).await;
+        let id = Uuid::now_v7();
+        stage.save(id, "Hàng XẤU").await;
+        assert_eq!(stage.robot.take().len(), 1);
+        for unit in [north, top] {
+            stage.shelf.set(&stage.tenant, id, unit.as_uuid(), "Hàng XẤU", "");
+            saved(&stage.tenant, id).await;
+            stage.wait(Duration::from_secs(31)).await;
+            let item = stage.tenant.db().read_latest().find::<crate::entity::Item>().one().await;
+            assert_eq!(item.unwrap().unwrap().org_id, unit.as_uuid());
+        }
         assert!(stage.robot.take().is_empty());
     })
     .await

@@ -201,7 +201,7 @@ impl PrefixHistory {
         }
         let transaction = tenant.db().begin_write().await?;
         for (org, page, prefix) in used {
-            // Cài đặt còn nêu nút đã tách sang khách khác hay đã xoá: dòng ghi cho nút ấy sẽ chặn việc gộp về.
+            // Cài đặt còn nêu nút đã xoá: không website nào ở đó nữa.
             if org != root
                 && !OrgTree::contains(&transaction, tenant.id(), OrgId::from_uuid(org)).await?
             {
