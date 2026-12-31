@@ -710,7 +710,8 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     đăng là biên tập thường, không được chạy khi khách chỉ đọc.
   - **Quyền:** `content.restrictions.manage` (ẩn) tách khỏi `content.publish`; `content.restrictions.lift` (gỡ ẩn, xoá bản gốc) là quyền riêng, mức rủi ro cao. Đọc sổ:
     một trong hai. Mọi việc cần thêm `content.read`, vì sổ mang nguyên văn bài. Agent gỡ ẩn hay xoá bản gốc phải có người duyệt (REST `approval = "agent"`), và ở MCP thì MỌI lệnh phải chờ, dù bên gọi là phiên của người
-    (`requires_approval_over_mcp`): tool tự xin, người duyệt ở ngoài MCP, gọi lại đúng lệnh thì chạy một lần. Lần duyệt gắn với đúng phiên bản (`If-Match`, hay `version` của tool): bỏ trống hay gửi `*` thì 428, mục đổi sau khi duyệt thì 412 (core). Ẩn và gỡ ẩn chạy khi khách chỉ đọc hay nút đang khoá.
+    (`requires_approval_over_mcp`): tool tự xin, người duyệt ở ngoài MCP, gọi lại đúng lệnh thì chạy một lần. Lần duyệt gỡ ẩn gắn với đúng phiên bản (`If-Match`, hay `version` của tool): bỏ trống hay gửi `*` thì 428, mục đổi sau khi duyệt thì 412 (core).
+    Khách đang chỉ đọc thì không duyệt được yêu cầu nào (core), nên lúc đó người gỡ ẩn làm ở REST. Ẩn và gỡ ẩn chạy khi khách chỉ đọc hay nút đang khoá.
   - **Gỡ ẩn** phải có lý do; lệnh theo yêu cầu của cơ quan phải thêm căn cứ được hiện lại (`lift_basis`).
   - **Sổ** giữ nguồn, căn cứ, cơ quan, kênh nhận, số văn bản, giờ nhận, hạn, ai ẩn / gỡ và lúc nào, nguyên văn bản đang đăng lúc ẩn. Sống lâu hơn mục, giữ
     24 tháng sau khi gỡ ẩn rồi job `content.clean_restrictions` xoá; ID người làm ở lại cả khi tài khoản bị xoá, tới hết hạn đó. Event mang ID, nguồn, loại, hạn và địa chỉ
@@ -2052,7 +2053,7 @@ Căn cứ, nguồn, thời hạn 6 / 24 / 48 giờ, luật nhập liệu và h�
 - **Đang ẩn thì không** mở bán (lệnh "mọi website"; hàng nháp cũng ẩn được để chặn trước), không xoá (lệnh nào cũng vậy). Sửa được. Địa chỉ cũ của nó được giữ: hàng khác không mở bán hay hiện ở địa chỉ đó
   (409 `catalog.address_reserved`), không thì địa chỉ vi phạm trở lại với nội dung khác. Khe hẹp còn lại: danh mục
   nằm dưới cha chưa hiện đã nhận slug đó từ TRƯỚC lệnh ẩn thì vẫn hiện ở đó khi cha được cho hiện (nội dung là của nó, không phải của thứ bị ẩn).
-- **Quyền:** `catalog.restrictions.manage` (ẩn), `catalog.restrictions.lift` (gỡ, xoá chứng cứ), luôn kèm `catalog.read`; agent gỡ hay xoá chứng cứ phải có người duyệt. Ẩn, gỡ chạy cả khi khách chỉ đọc hay nút bị khoá.
+- **Quyền:** `catalog.restrictions.manage` (ẩn), `catalog.restrictions.lift` (gỡ, xoá chứng cứ), luôn kèm `catalog.read`; agent gỡ hay xoá chứng cứ phải có người duyệt, ở MCP thì mọi lệnh đều phải chờ. Ẩn, gỡ chạy cả khi khách chỉ đọc hay nút bị khoá; khách đang chỉ đọc thì không duyệt được yêu cầu nào (core), nên lúc đó người gỡ ẩn làm ở REST.
 - **Sổ** giữ nguyên văn thứ người mua đang thấy lúc ẩn (cùng dạng với bản đã đăng, không giá), còn cả khi danh mục đã bị xoá. Event `catalog.product_restricted`, `catalog.category_restricted` mang địa chỉ để xoá cache,
   không mang căn cứ, cơ quan, ghi chú. Không tự gỡ khi hết hạn nào: `due_at` là hạn phải ẩn xong.
 - **Ảnh** đóng như khi vào thùng rác (`closing.rs`), danh mục thì cả ảnh của nhánh dưới; ẩn ở một chi nhánh thì ảnh còn mở vì website khác còn hiện. `visible_images` nêu ảnh còn mở được.

@@ -39,6 +39,7 @@ pub(crate) struct Call {
     pub rules: String,
     pub data: String,
     pub images: usize,
+    pub pictures: Vec<Vec<u8>>,
 }
 
 impl Robot {
@@ -62,6 +63,7 @@ impl Provider for Robot {
             rules: question.rules.clone(),
             data: question.data.clone(),
             images: question.images.len(),
+            pictures: question.images.iter().map(|image| image.bytes.clone()).collect(),
         });
         let during = self.during.lock().unwrap().take();
         if let Some(during) = during {
@@ -135,21 +137,18 @@ impl Attachments for Drawer {
         record: &RecordKey,
         file_id: Uuid,
     ) -> Result<OpenedFile, Error> {
-        let found = self
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(key, id, ..)| key == record.as_str() && *id == file_id)
-            .cloned();
+        self.give(|(key, id, ..)| key == record.as_str() && *id == file_id)
+    }
+}
+
+impl Drawer {
+    fn give(&self, wanted: impl Fn(&Sheet) -> bool) -> Result<OpenedFile, Error> {
+        let found = self.0.lock().unwrap().iter().find(|sheet| wanted(sheet)).cloned();
         let (_, id, kind, bytes) = found.ok_or_else(|| no_file(false))?;
         // Chủ ảnh thôi công khai đúng lúc ảnh đang được đọc.
         self.1.lock().unwrap().extend(self.2.lock().unwrap().take_if(|closing| *closing == id));
         if kind == "broken" {
             return Err(Error::internal("the storage is away"));
-        }
-        if kind == "sealed" {
-            return Err(Error::conflict(SEALED, "Its metadata cannot be removed."));
         }
         if kind == "pending" {
             return Err(no_file(true));
@@ -175,9 +174,13 @@ impl Files for Drawer {
         &self,
         _: &TenantContext,
         _: &Principal,
-        _: Uuid,
+        file_id: Uuid,
     ) -> Result<OpenedFile, Error> {
-        unreachable!()
+        let file = self.give(|(_, id, ..)| *id == file_id)?;
+        if file.info.content_type == "sealed" {
+            return Err(Error::conflict(SEALED, "Its metadata cannot be removed."));
+        }
+        Ok(file)
     }
 
     async fn cleaned_size(&self, _: &TenantContext, _: &Principal, _: Uuid) -> Result<u64, Error> {

@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use autoxide_files::api::RecordKey;
+use autoxide_kernel::access::Principal;
 use autoxide_kernel::content::ContentRecord;
 use autoxide_kernel::db::{Cond, Expr, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
@@ -158,13 +159,16 @@ enum NotYet {
     Unreadable,
 }
 
+/// Quyền của module `files` để đọc file của người khác.
+const FILES_MANAGE: &str = "files.manage";
+
 /// Lỗi của `files` mà thử lại cũng vậy: ảnh đó bỏ qua.
 const GONE: [&str; 5] = [
     "files.file_not_found",
     "files.infected",
     "files.scan_failed",
     "files.file_withheld",
-    // Core không bỏ được thông tin kèm trong ảnh (nơi chụp) nên không đưa ảnh đó cho bản ghi chỉ mượn nó.
+    // Core không bỏ được thông tin kèm trong ảnh (nơi chụp) nên ảnh đó không được ra ngoài.
     "files.location_not_removable",
 ];
 
@@ -622,7 +626,7 @@ impl ModerationService {
         transaction.commit().await
     }
 
-    /// Nội dung các ảnh, qua đường công khai của `files`: chỉ file đang gắn vào đúng bản ghi này. Ảnh không còn, bị chặn, quá lớn hay lạ kiểu
+    /// Nội dung các ảnh, bản đã bỏ thông tin kèm trong ảnh (nơi chụp) như ở địa chỉ công khai: chỉ file đang gắn vào đúng bản ghi này. Ảnh không còn, bị chặn, quá lớn hay lạ kiểu
     /// thì bỏ qua: thiếu một ảnh còn hơn không quét gì. Lỗi khác (kho file đang hỏng) thì quay lại sau, không coi là đã xem;
     /// lần thử cuối (`last`) thì cũng bỏ qua, để một file hỏng không làm phần chữ của bản ghi không bao giờ được xem.
     async fn images(
@@ -633,13 +637,19 @@ impl ModerationService {
         parts: &Parts<'_>,
         last: bool,
     ) -> Result<Vec<(usize, String, Vec<u8>)>, NotYet> {
-        let Some(files) = &self.ai.files else { return Ok(Vec::new()) };
+        let (Some(attached), Some(files)) = (&self.ai.files, &self.ai.shown) else {
+            return Ok(Vec::new());
+        };
+        // Job không có người gọi. Quyền này chỉ dùng cho file đã biết là gắn vào bản ghi và đang công khai (bên gọi hỏi lại trước khi gửi).
+        let reader = Principal::new(Uuid::nil(), [FILES_MANAGE.to_owned()]);
         let mut images = Vec::new();
         for (at, picture) in parts.pictures().iter().enumerate() {
             let holder = picture.held_by.unwrap_or(known.kind.key());
             let opened = async {
                 let key = RecordKey::new(holder, record.id)?;
-                let file = files.open(tenant, &key, picture.file_id).await?;
+                // Trả lỗi khi file không gắn vào bản ghi. Nội dung ở đây có thể là bản gốc nên không đọc.
+                drop(attached.open(tenant, &key, picture.file_id).await?);
+                let file = files.open_cleaned(tenant, &reader, picture.file_id).await?;
                 let kind = file.info.content_type.clone();
                 let limit = u64::try_from(PICTURE_MAX).map_err(Error::internal)?;
                 if file.info.size > limit || !PICTURE_TYPES.contains(&kind.as_str()) {

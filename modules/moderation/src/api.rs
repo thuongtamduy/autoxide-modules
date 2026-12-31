@@ -1,7 +1,7 @@
 //! The contract of `moderation` for other modules. There is nothing to call here: everything goes through the contract of the core,
-//! `autoxide_kernel::unstable::content`.
+//! `autoxide_kernel::content`.
 //!
-//! - A module that takes text or pictures from people declares its fields in its manifest (`unstable.content(…)`) and contributes a
+//! - A module that takes text or pictures from people declares its fields in its manifest (`Manifest::content`) and contributes a
 //!   `ContentSource`; this module reads them all through `Contents`, whatever the start order.
 //! - A module that wants to know what a text seems to be before it saves it asks `dyn ContentChecker`, which this module publishes.
 //!

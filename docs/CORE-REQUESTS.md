@@ -34,6 +34,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** chỉ test dùng, qua feature `unstable` của `autoxide-testkit` ở `[dev-dependencies]`.
 - **Ngày ghi / báo điều phối:** 24/12/2026, thu hẹp 31/12/2026 (core 0.11.0 đã có phần xuất và xoá dữ liệu của một người, lùi và nâng lại migration, người đăng nhập đã lâu)
 
+### Duyệt được lệnh `allowed_while_read_only` khi khách đang chỉ đọc
+
+- **Cần gì:** `POST /kernel/approvals/{id}/approve` (và từ chối) chạy được khi khách chỉ đọc, ít nhất với yêu cầu của lệnh có dấu `allowed_while_read_only`. Nay lệnh đó xin duyệt được mà bấm duyệt thì `tenant_read_only`.
+- **Vì sao chung:** hai dấu này của core dùng chung một tool thì dấu sau mất tác dụng; không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `content`, `catalog` (ngay: gỡ ẩn).
+- **Tạm thời trong module:** lúc khách chỉ đọc thì người gỡ ẩn làm ở REST.
+- **Ngày ghi / báo điều phối:** 31/12/2026
+
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.

@@ -57,8 +57,10 @@ Người vận hành:
 - **Ảnh công khai được gửi đi không kèm thông tin trong ảnh** (nơi chụp, máy chụp). Ảnh mà máy chủ không bỏ được phần đó (ảnh thô của máy ảnh, Photoshop, file hỏng) thì không công khai được nữa (`409 files.location_not_removable`), và ảnh loại đó đã công khai từ trước thì địa chỉ của nó trả `404`: ảnh sản phẩm, ảnh bài, banner
   dùng nó sẽ trống trên website. Nâng xong thì xem lại các trang chính, thay bằng JPEG, PNG hay WebP. File hàng số (`catalog`) người mua tải về vẫn đúng như file đã tải lên.
 - **Lệnh phải có người duyệt khi gọi qua MCP:** gỡ ẩn và xoá bản gốc của lệnh ẩn (`content`, `catalog`), điều chỉnh tồn, khai giá vốn, chốt kiểm kê, giải quyết chênh lệch chuyển kho, gỡ số sê-ri (`inventory`). Ai gọi qua MCP cũng phải chờ, kể cả phiên đăng nhập của người đủ quyền: trước đây người gọi được ngay lệnh gỡ ẩn, còn lệnh tồn kho thì bị từ chối. Tool tự tạo
-  yêu cầu (`kernel.approval_pending`); người duyệt bấm ở ứng dụng; gọi lại đúng lệnh đó thì chạy một lần. Không ai duyệt được qua MCP nữa (`kernel.approval_outside_mcp`): cần có người trực màn duyệt. REST không đổi.
+  yêu cầu (`kernel.approval_pending`); người duyệt bấm ở ứng dụng; gọi lại đúng lệnh đó thì chạy một lần. Không ai duyệt được qua MCP nữa (`kernel.approval_outside_mcp`): cần có người trực màn duyệt. REST không đổi. Khách đang chỉ đọc thì core không cho duyệt: lúc đó gỡ ẩn bằng REST, bằng phiên của người đủ quyền.
 - **Khoá API gắn với một đơn vị** chỉ còn thấy và quản được tài khoản nằm trọn trong đơn vị đó. Phần mềm nào dùng khoá như vậy để tạo tài khoản hay sửa vai trò thì cấp khoá của cả khách.
+
+- **Ảnh gửi cho AI xem (`moderation`)** là bản không kèm thông tin trong ảnh, như ở địa chỉ công khai; ảnh không bỏ được phần đó thì không gửi, chữ của bản ghi vẫn được xem.
 
 Người viết ứng dụng và bộ nối gọi vào các module:
 

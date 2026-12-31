@@ -1,5 +1,7 @@
 //! Ảnh gửi cho AI: trần, ảnh nào được gửi, kho file hỏng, ảnh thôi công khai.
 
+use autoxide_files::api::{Attachments, RecordKey};
+use autoxide_kernel::access::Principal;
 use autoxide_kernel::time::Duration;
 
 use super::ai_kit::*;
@@ -188,4 +190,82 @@ async fn anh_khong_dua_ra_duoc_thi_bo_qua() {
     })
     .await
     .unwrap();
+}
+
+/// Một khối của PNG, kèm mã kiểm của nó.
+fn chunk(kind: &[u8], data: &[u8]) -> Vec<u8> {
+    let body = [kind, data].concat();
+    let mut sum = u32::MAX;
+    for byte in &body {
+        sum ^= u32::from(*byte);
+        for _ in 0..8 {
+            sum = if sum & 1 == 1 { (sum >> 1) ^ 0xEDB8_8320 } else { sum >> 1 };
+        }
+    }
+    [&u32::try_from(data.len()).unwrap().to_be_bytes()[..], &body, &(!sum).to_be_bytes()].concat()
+}
+
+/// Với module `files` thật: ảnh người bán tải lên ra ngoài mà không kèm nơi chụp, dù người gắn ảnh là chủ file.
+#[tokio::test]
+async fn anh_ra_ngoai_khong_kem_noi_chup() {
+    const PLACE: &[u8] = b"NOI-CHUP 21.0285N 105.8542E";
+    TestDatabase::run(async |test| {
+        let (shelf, robot) = (Arc::new(Shelf::default()), Arc::new(Robot::default()));
+        let mut names = ALL.to_vec();
+        names.extend(["files.upload", "files.share", "files.share_permanent"]);
+        let app = TestApp::builder(test)
+            .user("ada", 0xada, &names)
+            .module(autoxide_files::module())
+            .module(Shop(shelf.clone()))
+            .module(crate::module_with(robot.clone()))
+            .build()
+            .await
+            .unwrap();
+        // PNG 1×1 có thêm một khối chữ ghi nơi chụp.
+        let image = [
+            b"\x89PNG\r\n\x1a\n".to_vec(),
+            chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]),
+            chunk(b"tEXt", &[b"Comment\0", PLACE].concat()),
+            chunk(b"IDAT", &[0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1]),
+            chunk(b"IEND", b""),
+        ]
+        .concat();
+        let start = json!({"name": "a.png", "content_type": "image/png", "size": image.len()});
+        let started = app.post("/api/v1/files/uploads").token("ada").json(start).send().await;
+        let uri = format!("/api/v1/files/uploads/{}", id_of(&started.unwrap().json()["data"]));
+        let parts = app.get(&format!("{uri}/parts")).token("ada").send().await.unwrap().json();
+        let target = parts["data"][0]["target"]["url"].as_str().unwrap();
+        app.put(target).bytes(image.clone()).send().await.unwrap();
+        let done = app.post(&format!("{uri}/complete")).token("ada").send().await.unwrap().json();
+        let file: Uuid = id_of(&done["data"]).parse().unwrap();
+        let public = app.put(&format!("/api/v1/files/{file}/public")).token("ada").send().await;
+        assert!(public.unwrap().status_code().is_success());
+
+        let tenant = app.default_tenant();
+        let id = shelf.put(&tenant, root(&app), "Bình giữ nhiệt");
+        let ada = Principal::new(Uuid::from_u128(0xada), ["files.upload".to_owned()]);
+        let key = RecordKey::new("shop.item", id).unwrap();
+        let attachments = app.api::<dyn Attachments>().unwrap();
+        attachments.attach(&tenant, &ada, &key, file).await.unwrap();
+        shelf.edit(&tenant, id, |record| record.picture("photo", file));
+        let turned = settings(json!({"pictures": true}));
+        ok(&app, "ada", "PUT", "/ai", Some(turned)).await;
+        settle(&app).await;
+        app.clock().advance(Duration::from_secs(31));
+        settle(&app).await;
+
+        let holds = |bytes: &[u8]| bytes.windows(PLACE.len()).any(|part| part == PLACE);
+        assert!(holds(&image));
+        let calls = robot.take();
+        let sent: Vec<&Vec<u8>> = calls.iter().flat_map(|call| &call.pictures).collect();
+        assert_eq!(sent.len(), 1, "{calls:?}");
+        assert!(sent[0].starts_with(b"\x89PNG"));
+        assert!(!holds(sent[0]), "nơi chụp đi ra ngoài cùng ảnh");
+    })
+    .await
+    .unwrap();
+}
+
+fn id_of(value: &Value) -> String {
+    value["id"].as_str().unwrap().to_owned()
 }

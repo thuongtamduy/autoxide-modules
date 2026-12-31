@@ -290,7 +290,13 @@ async fn qua_mcp_thi_khong_ai_tu_duyet() {
                 // Tự duyệt qua MCP thì không, dù là phiên của người đủ quyền.
                 let decide = json!({"id": answer["approval"]["id"], "decision": "approve"});
                 let decided = client.call_tool(tool("kernel.decide_approval", decide)).await;
-                assert!(!decided.is_ok_and(|answer| answer.is_error != Some(true)), "{who} {name}");
+                if who == "ada" {
+                    let told = decided.unwrap().structured_content.unwrap();
+                    assert_eq!(told["code"], "kernel.approval_outside_mcp", "{name}: {told}");
+                } else {
+                    // Khoá và app không thấy tool này.
+                    assert!(!decided.is_ok_and(|answer| answer.is_error != Some(true)), "{who} {name}");
+                }
             }
             // Lệnh trên một phiếu: phải nêu đúng phiên bản, người duyệt đồng ý cho đúng bản đã xem.
             for (name, paper) in [("post_count", &count), ("settle_transfer", &short)] {
