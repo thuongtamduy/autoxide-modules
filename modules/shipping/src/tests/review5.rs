@@ -581,6 +581,7 @@ async fn dung_cung_ghi_tien() {
     .unwrap();
 }
 
+#[cfg(test)]
 mod storage {
     pub(super) use autoxide_kernel::unstable::storage::Storage;
 }

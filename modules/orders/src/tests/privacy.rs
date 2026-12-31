@@ -234,9 +234,15 @@ async fn ho_so_mat_thi_don_nhap_ho_an_danh() {
     .unwrap();
 }
 
+/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
+#[cfg(test)]
+mod lab {
+    pub(super) use autoxide_kernel::unstable::db::SqlQueries;
+}
+
 /// Đổi tên một bảng: từ lúc này mọi lệnh đọc nó đều hỏng.
 async fn rename(app: &TestApp, from: &str, to: &str) {
-    use autoxide_kernel::unstable::db::SqlQueries as _;
+    use self::lab::SqlQueries as _;
     let write = autoxide_testkit::all_tenants(app.database()).begin_write().await.unwrap();
     write.sql(&format!("ALTER TABLE {from} RENAME TO {to}")).execute().await.unwrap();
     write.commit().await.unwrap();

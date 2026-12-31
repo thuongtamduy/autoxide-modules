@@ -85,9 +85,15 @@ async fn nhan_khong_mo_ra_ngoai() {
     .unwrap();
 }
 
+/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
+#[cfg(test)]
+mod lab {
+    pub(super) use autoxide_kernel::unstable::db::SqlQueries;
+}
+
 /// Số file nhãn còn ở `files`, đọc bằng SQL của test.
 async fn labels_left(app: &TestApp) -> i64 {
-    use autoxide_kernel::unstable::db::SqlQueries as _;
+    use self::lab::SqlQueries as _;
     let read = autoxide_testkit::all_tenants(app.database()).read_latest();
     let sql = "SELECT count(*) AS total FROM files_file WHERE name LIKE 'label-%'";
     let rows: Vec<(i64,)> = read.sql(sql).all().await.unwrap();

@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use autoxide_kernel::db::Queries as _;
-use autoxide_kernel::unstable::storage::Storage;
 use autoxide_testkit::http::StatusCode;
 use autoxide_testkit::{MemoryStorage, TestApp, TestDatabase, tool};
 use modules_common::csv;
@@ -19,6 +18,14 @@ use crate::org_tests::{ALL, Tree, app_with, call, entry, id, made, publish};
 use crate::revisions::Revision;
 use crate::terms::Term;
 use crate::tests::OutboxRow;
+
+use self::lab::Storage;
+
+/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
+#[cfg(test)]
+mod lab {
+    pub(super) use autoxide_kernel::unstable::storage::Storage;
+}
 
 const EXPORTS: &str = "/api/v1/kernel/exports";
 

@@ -7,13 +7,20 @@ mod columns;
 use std::sync::Arc;
 
 use autoxide_kernel::access::{Principal, Scope};
-use autoxide_kernel::unstable::storage::Storage;
 use autoxide_testkit::http::{Method, StatusCode};
 use autoxide_testkit::{MemoryStorage, TestApp, TestDatabase, tool};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::tests::{ALL, Tree, id, ok, ok_as, on_sale, pan, simple};
+
+use self::lab::Storage;
+
+/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
+#[cfg(test)]
+mod lab {
+    pub(super) use autoxide_kernel::unstable::storage::Storage;
+}
 
 const IMPORTS: &str = "/api/v1/kernel/imports";
 const EXPORTS: &str = "/api/v1/kernel/exports";

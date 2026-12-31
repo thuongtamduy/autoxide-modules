@@ -2,7 +2,6 @@
 
 use autoxide_kernel::access::{ActorKind, Principal, Scope};
 use autoxide_kernel::tenancy::OrgId;
-use autoxide_kernel::unstable::storage::Storage;
 use autoxide_testkit::{MemoryStorage, TestApp, TestDatabase};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -11,6 +10,14 @@ use crate::digital::tests::book;
 use crate::tests::images::upload;
 use crate::tests::tools::{approved_call, call};
 use crate::tests::{ALL, Tree, id, ok, ok_as, send, simple};
+
+use self::lab::Storage;
+
+/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
+#[cfg(test)]
+mod lab {
+    pub(super) use autoxide_kernel::unstable::storage::Storage;
+}
 
 const MARK: &str = "Kín của A";
 

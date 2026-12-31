@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
+#[cfg(test)]
 mod kit {
     pub(super) use autoxide_kernel::unstable::storage::Storage;
 }

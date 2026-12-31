@@ -43,6 +43,7 @@
   "field:must be serial numbers sent with this line, at most as many as arrived": "phải là số sê-ri đã gửi theo dòng này, không nhiều hơn số đã về",
   "field:must be the SKU of a variant this warehouse can have": "phải là SKU của một biến thể mà kho này có thể chứa",
   "field:must be the `version` you read, not `*`: sending the same delivery twice would take the goods in twice": "phải là `version` vừa đọc, không dùng `*`: gửi hai lần cùng một chuyến thì hàng vào kho hai lần",
+  "field:must be the `version` you read": "phải là `version` đã đọc",
   "field:must be the `version` you read, or `*`": "phải là `version` đã đọc, hoặc `*`",
   "field:must be the code of a warehouse you may use": "phải là mã của một kho bạn được dùng",
   "field:must have 1 to {max} lines": "phải có 1 tới {max} dòng",

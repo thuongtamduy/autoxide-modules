@@ -1,9 +1,15 @@
 //! Việc đầu ngày đi từng chặng, mỗi chặng một job ngắn: chương trình có bao nhiêu hội viên cũng đi hết, và một người hỏng không giữ ai lại.
 
-use autoxide_kernel::unstable::db::SqlQueries as _;
-
 use super::*;
 use crate::loyalty::rounds::{BATCH, PAGES};
+
+use self::lab::SqlQueries as _;
+
+/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
+#[cfg(test)]
+mod lab {
+    pub(super) use autoxide_kernel::unstable::db::SqlQueries;
+}
 
 /// Payload của các job đi vòng: core bỏ payload của job đã xong nên job đó là `null`.
 async fn stretches(club: &Club) -> Vec<Value> {
