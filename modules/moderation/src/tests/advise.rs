@@ -1,10 +1,10 @@
 //! Gợi ý lúc nhập: từ khoá luôn trả lời, AI chỉ thêm vào; không lưu gì; AI hỏng kiểu nào cũng không thành lỗi.
 
 use autoxide_kernel::access::Principal;
+use autoxide_kernel::content::{ContentChecker, ContentRecord, OutsideUse, Verdict};
 use autoxide_kernel::i18n::Language;
 use autoxide_kernel::tenancy::OrgId;
 use autoxide_kernel::time::Duration;
-use autoxide_kernel::unstable::content::{ContentChecker, ContentRecord, OutsideUse, Verdict};
 
 use super::ai_kit::{Stage, stage};
 use super::*;

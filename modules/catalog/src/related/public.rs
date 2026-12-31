@@ -46,7 +46,7 @@ impl PublicService {
         if ids.is_empty() {
             return Ok((related, Listing::default()));
         }
-        let find = read.find::<Product>().filter(view.on_sale(&read, None, &[]));
+        let find = read.find::<Product>().filter(view.on_sale(&read, &[]));
         let rows = find.filter(Product::ID.is_in(ids)).all().await?;
         let listing = self.listing(&read, view, rows).await?;
         Ok((related, listing))

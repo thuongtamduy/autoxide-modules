@@ -79,6 +79,7 @@ mod variants_tests;
 use std::sync::Arc;
 
 use autoxide_kernel::config::{ConfigReader, Invalid};
+use autoxide_kernel::content::{ContentChecker, ContentSource};
 use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::db::trash::Trash;
 use autoxide_kernel::error::Error;
@@ -86,7 +87,6 @@ use autoxide_kernel::event::Subscription;
 use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, Keep, PersonalData, RetentionPolicy, USER_DELETED};
 use autoxide_kernel::tenancy::{CrossTenant, TenantSettings};
-use autoxide_kernel::unstable::content::{ContentChecker, ContentSource};
 
 use crate::advice::AdviceService;
 use crate::brands::BrandService;
@@ -164,10 +164,7 @@ impl Module for CatalogModule {
             .cross_tenant([PURGE_TRASH_REASON])
             .translation("vi", include_str!("../locales/vi.json"))
             .error_docs(ERROR_DOCS)
-            .unstable(|unstable| {
-                let (kinds, fields) = (moderation::KINDS, moderation::FIELDS);
-                unstable.content(kinds.iter().copied(), fields.iter().copied())
-            })
+            .content(moderation::KINDS.iter().copied(), moderation::FIELDS.iter().copied())
             .retention([RetentionPolicy::new(
                 "catalog.trash",
                 "The account that moved a product to the trash: kept with the product until it is restored or deleted for \

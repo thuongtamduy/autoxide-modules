@@ -38,8 +38,7 @@ async fn erased_after_merge(test: &TestDatabase, late: bool) -> Vec<String> {
     let merge = json!({"source_id": one, "source_version": "*"});
     ok(&store, "boss", "POST", &format!("/customers/{two}/merge"), Some(merge)).await;
     let tenant = store.default_tenant();
-    let subjects = store.modules().personal_data();
-    subjects.subjects().erase(&tenant, &Subject::Contact(uuid(&two))).await.unwrap();
+    store.erase_subject_data(&tenant, &Subject::Contact(uuid(&two))).await.unwrap();
     drain(&store).await;
     if late {
         let payload = json!({"org_id": root, "customer_id": two, "merged_id": one});

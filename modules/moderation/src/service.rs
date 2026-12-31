@@ -3,13 +3,13 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use autoxide_kernel::content::ContentRecord;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Outbox;
 use autoxide_kernel::job::JobQueue;
 use autoxide_kernel::secret::sha256;
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::unstable::content::ContentRecord;
 
 use crate::ai::Ai;
 use crate::ai::prompt::{self, AiFinding, Verdict, matching};

@@ -240,9 +240,16 @@ async fn cach_ly_khach_va_tool() {
         let done = client.call_tool(tool("catalog.restrict_product", order)).await.unwrap();
         assert_ne!(done.is_error, Some(true), "{done:?}");
         let done = id(&done.structured_content.unwrap()["data"]["restriction"]);
-        let up = json!({"id": done, "version": "*", "lift_reason": "x"});
-        let answer = client.call_tool(tool("catalog.lift_catalog_restriction", up)).await;
-        assert!(format!("{answer:?}").contains("approval_required"), "{answer:?}");
+        // Đưa hàng trở lại: agent phải nêu đúng phiên bản, rồi tool tự xin người duyệt.
+        let shown = ok_as(&app, "ada", "GET", &format!("/products/{}", id(&made)), None).await;
+        for (version, code) in [
+            (json!("*"), "kernel.approval_version_required"),
+            (shown["version"].clone(), "kernel.approval_pending"),
+        ] {
+            let up = json!({"id": done, "version": version, "lift_reason": "x"});
+            let answer = client.call_tool(tool("catalog.lift_catalog_restriction", up)).await;
+            assert_eq!(answer.unwrap().structured_content.unwrap()["code"], code);
+        }
         let list =
             client.call_tool(tool("catalog.list_catalog_restrictions", json!({"active": true})));
         let list = list.await.unwrap().structured_content.unwrap();

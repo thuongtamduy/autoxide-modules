@@ -1,7 +1,7 @@
 //! Trạng thái công khai mà bộ quét nhận được là điều website đang hiện.
 
+use autoxide_kernel::content::{ContentRecord, Want};
 use autoxide_kernel::time::{Duration, Timestamp};
-use autoxide_kernel::unstable::content::{ContentRecord, Want};
 use autoxide_testkit::{TestApp, TestDatabase};
 use serde_json::json;
 use uuid::Uuid;

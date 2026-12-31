@@ -89,7 +89,7 @@
   "inventory.lots_expiring.short": "Lô hàng: {soon} sắp hết hạn, {expired} đã hết hạn",
   "inventory.lots_expiring.title": "Lô có hạn dùng: {soon} sắp hết hạn, {expired} đã hết hạn",
   "inventory.more_serials_than_goods": "Số sê-ri nhiều hơn số hàng: thừa {extra} so với hàng đang có ở kho (hay lô) này.",
-  "inventory.needs_a_person": "Ở đây không có ai duyệt được lệnh này: AI agent, và mọi chương trình gọi qua MCP, không được tự sửa tồn, giá vốn hay số sê-ri. Hãy gửi lệnh tới endpoint REST của nó, ở đó có người duyệt điều agent xin.",
+  "inventory.needs_a_person": "Ở đây không có ai duyệt được lệnh này: AI agent, và mọi chương trình gọi qua MCP, không được tự sửa tồn, giá vốn hay số sê-ri. Hãy dùng lệnh có bước xin người duyệt: điều chỉnh tồn, khai giá vốn, chốt kiểm kê, giải quyết chênh lệch chuyển kho hay gỡ số sê-ri.",
   "inventory.not_enough_stock": "Không đủ hàng của biến thể `{variant_id}`: cần {requested}, chỉ còn bán được {available}.",
   "inventory.not_on_hand": "Trong kho còn ít hàng của biến thể `{variant_id}` hơn số lệnh này lấy ra.",
   "inventory.not_stocked": "Biến thể `{id}` không có tồn kho riêng: chỉ hàng hoá vật chất mới có. Với combo, hãy dùng các món trong nó.",

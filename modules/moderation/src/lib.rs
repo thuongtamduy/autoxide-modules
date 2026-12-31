@@ -1,7 +1,7 @@
 //! Module `moderation`: quét chữ, ảnh người dùng nhập ở mọi module, đưa thứ có vẻ sai hay vi phạm vào danh sách cần xem lại. CHỈ cảnh báo: không
 //! ẩn, không khoá, không đổi gì của bản ghi. Từ khoá luôn chạy; AI chỉ chạy khi cửa hàng bật bằng khoá của họ (`ai.rs`).
 //!
-//! Module khác khai trường của mình với core (`unstable::content`); module này không biết module nào, chỉ đọc qua `Contents` của core. Thứ tự đăng
+//! Module khác khai trường của mình với core (`content`); module này không biết module nào, chỉ đọc qua `Contents` của core. Thứ tự đăng
 //! ký trong server không quan trọng.
 //!
 //! A module crate shows two things to the outside: `pub mod api` (what other modules may use) and `pub fn module()`
@@ -36,6 +36,7 @@ mod tests;
 use std::sync::Arc;
 
 use autoxide_files::api::{Attachments, Files};
+use autoxide_kernel::content::{ContentChecker, Contents};
 use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
@@ -44,7 +45,6 @@ use autoxide_kernel::job::{Job as _, JobRegistration};
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, DataProcessors, Keep, RetentionPolicy};
 use autoxide_kernel::secret::SecretKey;
-use autoxide_kernel::unstable::content::{ContentChecker, Contents};
 use autoxide_notifications::api::Notifier;
 
 use crate::ai::Ai;
@@ -110,7 +110,7 @@ impl Module for ModerationModule {
             Keep::Days(2),
         )])
         .error_docs(ERROR_DOCS)
-        .unstable(|unstable| unstable.content([], declared::FIELDS.iter().copied()))
+        .content([], declared::FIELDS.iter().copied())
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {

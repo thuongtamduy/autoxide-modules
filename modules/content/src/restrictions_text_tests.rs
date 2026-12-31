@@ -198,10 +198,8 @@ async fn yeu_cau_xoa_khong_cham_chu_va_ban_xuat_noi_ro() {
         let tenant = app.default_tenant();
         let person = Subject::Email("khieu-nai@example.com".to_owned());
         let contact = Subject::Contact(Uuid::from_u128(7));
-        let all = app.modules().personal_data();
-        let people = all.subjects();
         let export = async |subject: &Subject| {
-            people.export(&tenant, subject).await.unwrap()["content"].clone()
+            app.export_subject_data(&tenant, subject).await.unwrap()["content"].clone()
         };
         assert_eq!(export(&person).await, Value::Null, "không có sổ thì không giữ gì");
 
@@ -216,15 +214,17 @@ async fn yeu_cau_xoa_khong_cham_chu_va_ban_xuat_noi_ro() {
             let why = found["kept_after_erasure"].as_str().unwrap();
             assert!(why.contains("erases them 12 months after"), "đúng hạn đang đặt: {why}");
             assert!(!found.to_string().contains(NAME), "không đưa chữ của hồ sơ ra: {found}");
-            people.erase(&tenant, subject).await.unwrap();
+            app.erase_subject_data(&tenant, subject).await.unwrap();
         }
         assert_eq!(row(&app, "ada", &order).await, Some(before));
 
         // Tài khoản của người xử lý: lời giải thích nằm trong từng dòng. `privacy` của core đếm chữ ở cấp ngoài là dữ liệu còn giữ.
-        let staff = all.export(&tenant, Uuid::from_u128(0xada)).await.unwrap()["content"].clone();
+        let staff =
+            app.export_personal_data(&tenant, Uuid::from_u128(0xada)).await.unwrap()["content"]
+                .clone();
         assert!(staff["restrictions"][0]["kept_after_erasure"].is_string(), "{staff}");
         assert!(!staff.to_string().contains(NAME), "{staff}");
-        let stranger = all.export(&tenant, Uuid::from_u128(0xbad)).await.unwrap();
+        let stranger = app.export_personal_data(&tenant, Uuid::from_u128(0xbad)).await.unwrap();
         let empty = stranger["content"].as_object().unwrap().values();
         assert!(empty.clone().all(|part| part == &json!([])), "{stranger:?}");
 

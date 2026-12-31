@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::digital::tests::book;
 use crate::tests::images::upload;
-use crate::tests::tools::call;
+use crate::tests::tools::{approved_call, call};
 use crate::tests::{ALL, Tree, id, ok, ok_as, send, simple};
 
 const MARK: &str = "Kín của A";
@@ -166,7 +166,7 @@ async fn id_cua_nhanh_khac() {
             ("set_related_products", json!({"id": pb, "version": v, "similar": [pa]})),
             ("restrict_product", json!({"id": pa, "version": v, "source": "complaint", "reason": "intellectual_property", "basis": "x"})),
             ("restrict_category", json!({"id": a.category, "version": v, "source": "complaint", "reason": "intellectual_property", "basis": "x"})),
-            ("lift_catalog_restriction", json!({"id": a.restriction, "version": v, "lift_reason": "x"})),
+            ("lift_catalog_restriction", json!({"id": a.restriction, "version": b.product["version"], "lift_reason": "x"})),
             ("get_category_rules", json!({"category_id": a.category})),
             ("get_category_rules", json!({"category_id": b.category, "org_id": tree.a.as_uuid()})),
             ("prepare_rule_attributes", json!({"groups": [], "org_id": tree.a.as_uuid()})),
@@ -182,10 +182,14 @@ async fn id_cua_nhanh_khac() {
         let marks = [format!("{MARK} a"), "SKU-a".to_owned(), "BOOK-a".to_owned(), "anh.png".to_owned()];
         let south = app.mcp("south").await.unwrap();
         for (name, args) in tools {
-            let (error, answer) = call(&south, name, args.clone()).await;
+            let (error, answer) = approved_call(&app, "south", &south, name, args.clone()).await;
             let text = answer.to_string();
+            // Lệnh gỡ ẩn đã được duyệt mà vẫn không thấy gì của A.
+            if name == "lift_catalog_restriction" {
+                assert!(text.contains("not_found"), "{text}");
+            }
             // Lỗi đầu vào do test gõ sai tham số thì không chứng minh gì.
-            let mistyped = text.contains("unknown field") || text.contains("missing field") || text.contains("invalid_arguments");
+            let mistyped = answer["code"] == "invalid_body";
             if !error || mistyped || marks.iter().any(|mark| text.contains(mark)) {
                 wrong.push(format!("{name} {args}: lỗi {error}, {text}"));
             }

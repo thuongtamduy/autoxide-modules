@@ -16,8 +16,7 @@ async fn row(club: &Club, id: Uuid) -> Member {
 
 /// Số giấy tờ trong bản xuất theo ID hồ sơ.
 async fn exported(club: &Club, id: Uuid) -> Value {
-    let people = club.modules().personal_data();
-    let data = people.subjects().export(&club.here, &Subject::Contact(id)).await.unwrap();
+    let data = club.export_subject_data(&club.here, &Subject::Contact(id)).await.unwrap();
     data["customers"]["profiles"][0]["loyalty"]["identity_number"].clone()
 }
 
@@ -149,8 +148,7 @@ async fn hoi_tuoi_truoc_khi_tham_gia() {
         assert_eq!(seen["adult"], true);
         assert_eq!(row(&club, lan).await.adult_on, Date::new(2026, 8, 20));
         // Không có gì mang ngày sinh trong bản xuất hay hồ sơ.
-        let people = club.modules().personal_data();
-        let data = people.export(&club.here, Uuid::from_u128(0x1a)).await.unwrap();
+        let data = club.export_personal_data(&club.here, Uuid::from_u128(0x1a)).await.unwrap();
         assert!(!format!("{data:?}").contains("1990-01-01"), "{data:?}");
     })
     .await

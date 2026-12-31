@@ -1,8 +1,8 @@
-//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `unstable::content` của core): KHÔNG trường nào được quét. Mọi chữ người ta gõ ở kho (mã, tên kho, nhà cung cấp, địa chỉ,
+//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `autoxide_kernel::content` của core): KHÔNG trường nào được quét. Mọi chữ người ta gõ ở kho (mã, tên kho, nhà cung cấp, địa chỉ,
 //! chỗ để, ghi chú, số chứng từ, số sê-ri) chỉ nhân viên thấy; website chỉ hỏi được "còn hàng hay không". Tên, ảnh hàng là của `catalog`, quét ở đó. Thêm trường
 //! nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 
-use autoxide_kernel::unstable::content::ContentField;
+use autoxide_kernel::content::ContentField;
 
 pub(crate) const FIELDS: &[ContentField] = &[
     ContentField::never(

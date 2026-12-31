@@ -1,16 +1,14 @@
-//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `unstable::content` của core; bộ quét là module `moderation`): trường nào được quét, trường nào không và vì sao; và nạp chữ, ảnh của
+//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `autoxide_kernel::content` của core; bộ quét là module `moderation`): trường nào được quét, trường nào không và vì sao; và nạp chữ, ảnh của
 //! menu. Thêm trường nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use autoxide_kernel::content::{ContentField, ContentKind, ContentRecord, ContentSource, Want};
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
-use autoxide_kernel::unstable::content::{
-    ContentField, ContentKind, ContentRecord, ContentSource, Want,
-};
 use uuid::Uuid;
 
 use crate::appearance::Badge;

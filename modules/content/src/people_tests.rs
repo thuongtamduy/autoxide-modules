@@ -21,14 +21,12 @@ fn users(builder: autoxide_testkit::TestAppBuilder<'_>) -> autoxide_testkit::Tes
 }
 
 async fn subject(app: &TestApp, subject: &Subject) -> Value {
-    let all = app.modules().personal_data();
-    let found = all.subjects().export(&app.default_tenant(), subject).await.unwrap();
+    let found = app.export_subject_data(&app.default_tenant(), subject).await.unwrap();
     serde_json::to_value(found).unwrap()
 }
 
 async fn erase(app: &TestApp, subject: &Subject) {
-    let all = app.modules().personal_data();
-    all.subjects().erase(&app.default_tenant(), subject).await.unwrap();
+    app.erase_subject_data(&app.default_tenant(), subject).await.unwrap();
 }
 
 /// Bản xuất có hồ sơ tác giả, mục đã tạo, lịch đã hẹn, yêu cầu duyệt đã gửi — chỉ của người đó.

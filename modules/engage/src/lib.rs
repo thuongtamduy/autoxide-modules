@@ -32,9 +32,9 @@ mod tests;
 use std::sync::Arc;
 
 use autoxide_kernel::config::{ConfigReader, Invalid};
+use autoxide_kernel::content::ContentSource;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
-use autoxide_kernel::unstable::content::ContentSource;
 
 /// The `engage` module, for a server to register: `Autoxide::new().module(engage::module)`. Register it AFTER `content`.
 pub fn module() -> impl Module {
@@ -77,10 +77,7 @@ impl Module for EngageModule {
                 .permissions(permissions::all())
                 .translation("vi", include_str!("../locales/vi.json"))
                 .error_docs(ERROR_DOCS)
-                .unstable(|unstable| {
-                    let (kinds, fields) = (moderation::KINDS, moderation::FIELDS);
-                    unstable.content(kinds.iter().copied(), fields.iter().copied())
-                });
+                .content(moderation::KINDS.iter().copied(), moderation::FIELDS.iter().copied());
         let manifest = limits::declare(switches::declare(manifest));
         self.comments.declare(self.newsletter.declare(self.forms.declare(manifest)))
     }

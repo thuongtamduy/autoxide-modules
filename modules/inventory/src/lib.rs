@@ -137,7 +137,7 @@ impl Module for InventoryModule {
             DataCategory::Basic,
             Keep::UntilDeleted,
         )])
-        .unstable(|unstable| unstable.content([], moderation::FIELDS.iter().copied()));
+        .content([], moderation::FIELDS.iter().copied());
         files::declare(manifest)
     }
 

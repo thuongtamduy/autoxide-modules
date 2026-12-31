@@ -1,8 +1,8 @@
-//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `unstable::content` của core): KHÔNG trường nào được quét. Chữ trong một đơn (tên, địa chỉ, ghi chú, lý do trả hàng) là dữ liệu cá nhân của một
+//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `autoxide_kernel::content` của core): KHÔNG trường nào được quét. Chữ trong một đơn (tên, địa chỉ, ghi chú, lý do trả hàng) là dữ liệu cá nhân của một
 //! người, chỉ người đó và nhân viên cửa hàng đọc, không bao giờ hiện cho người khác; gửi nó cho một dịch vụ AI là đưa dữ liệu cá nhân ra ngoài mà không ai cần. Chữ cửa hàng viết
 //! cho người mua (tên cách giao, hướng dẫn chuyển khoản) do người có quyền `orders.manage` gõ. Thêm trường nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 
-use autoxide_kernel::unstable::content::ContentField;
+use autoxide_kernel::content::ContentField;
 
 pub(crate) const FIELDS: &[ContentField] = &[
     ContentField::never(

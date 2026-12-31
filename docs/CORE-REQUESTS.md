@@ -25,59 +25,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 ## Đang chờ
 
-### Đồ thử ổn định: xuất và xoá dữ liệu của một người, tạo người phải xác nhận lại đăng nhập
+### Đồ thử ổn định: nâng đúng một migration, và phần khai trường nội dung của app
 
-- **Cần gì:** (1) `TestApp` xuất / xoá dữ liệu cá nhân qua đúng các sổ mà core hỏi (`PersonalData`, `SubjectData`): nay phải đi qua `TestApp::modules` (`unstable`); phần ổn định mới có
-  `personal_data_modules`, `subject_data_modules`, `people_with_data`; (2) tạo `Principal` đăng nhập đã lâu ở khách có đánh dấu permission nhạy cảm (nay
-  là `unstable::access::StepUp`); (3) lùi rồi nâng lại vài migration trên database đang có dữ liệu (nay là `unstable::migration::Migrator`).
-- **Vì sao chung:** module nào giữ dữ liệu người, có lệnh nhạy cảm hay có bước dữ liệu trong migration đều phải thử; không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** mọi module đang có (ngay); mọi module sau.
-- **Tạm thời trong module:** chỉ test dùng, trong khối `#[cfg(test)] mod … {}`; feature `unstable` của `autoxide-testkit` chỉ ở `[dev-dependencies]`.
-- **Ngày ghi / báo điều phối:** 24/12/2026
-
-### Điều kiện khớp chữ dùng chỉ mục được trong câu con
-
-- **Cần gì:** `TextSearch::matches` (core 0.6.0) dùng chỉ mục trên SQLite khi đứng thẳng trong câu đọc bảng có chữ. Khi bảng có chữ nằm trong câu con
-  (`EXISTS`: bản dịch của một sản phẩm, một bài) thì SQLite vẫn đọc từng dòng chữ. Cần một dạng cho câu con, vd danh sách khoá của dòng khớp.
-- **Vì sao chung:** bản ghi nhiều ngôn ngữ nào cũng để chữ ở bảng con; không thuộc ngành nào; PostgreSQL không bị.
-- **Module dùng:** `catalog` (ngay); `content` (sau).
-- **Tạm thời trong module:** sắp theo giá hay ngày thì `catalog` ghép `LIKE '% từ%'` cùng luật (`search::matching`).
-- **Ngày ghi / báo điều phối:** 24/12/2026
-
-### Khai trường nội dung ở hạng ổn định
-
-- **Cần gì:** đưa `unstable::content` (`ContentKind`, `ContentField`, `ContentSource`, `ContentRecord`, `ContentText`, `Want`, `ContentChecker`, `Verdict`…, và `Contents` cho bộ quét), `Manifest::unstable(…).content`, cùng `TestApp::undeclared_content`,
-  `unloaded_content` ra hạng ổn định.
-- **Vì sao chung:** module nào nhận chữ hay ảnh của người dùng cũng nên khai, và khai thì phải bật feature `unstable` cho mã chạy thật; khi đó trình biên dịch không còn chặn thứ thử nghiệm nào khác. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** cả mười module (ngay); mọi module sau.
-- **Tạm thời trong module:** dùng bản thử nghiệm, chỉ phần này (`DECISIONS.md`, mục Cách làm).
-- **Ngày ghi / báo điều phối:** 26/12/2026
-
-### Bỏ app thì core bỏ các phần module đã góp
-
-- **Cần gì:** lúc các module dừng (app của test bị bỏ, máy chủ tắt), core bỏ các `SettingGuard`, và mọi phần góp khác nó đang giữ, như đã làm với danh sách bên xử lý dữ liệu; hoặc `TestApp` báo khi bỏ app mà module còn sống.
-- **Vì sao chung:** module nào cũng giữ `TenantSettings`, mà `TenantSettings` giữ guard của module: guard chỉ cần giữ lại module, trực tiếp hay qua module khác, là thành vòng, không gì báo. Không thuộc ngành nào.
-- **Module dùng:** `catalog`, `content` (ngay: đã gỡ hai vòng như vậy bằng `Weak`); mọi module sau có guard.
-- **Tạm thời trong module:** giữ `Weak` trong guard; `server/tests/released.rs` canh cả server.
-- **Số đo** (27/12/2026, SQLite, bản debug, 20 bài của `shipping` chạy một luồng): khi còn vòng thì cuối lượt 1,6 GB, 82 luồng, 223 file mở và còn tăng; gỡ vòng thì đứng ở 0,6 GB, 7 luồng, 20 file mở. Mỗi app bị giữ lại tốn chừng 50 MB.
-- **Ngày ghi / báo điều phối:** 27/12/2026
-
-### Câu lỗi của tool MCP chỉ nêu tên trường
-
-- **Cần gì:** khi thân lệnh của một tool không đọc được (sai kiểu), câu lỗi nêu trường và kiểu cần có, như lỗi của REST theo từng trường, chứ không chép giá trị đã gửi.
-- **Vì sao chung:** module nào nhận dữ liệu cá nhân hay khoá qua tool cũng cần: câu lỗi đi vào hội thoại và nhật ký của ứng dụng gọi.
-- **Module dùng:** `customers` (ngày sinh, số giấy tờ lúc tham gia), `orders`, `shipping` (tên, điện thoại người nhận).
-- **Tạm thời trong module:** không có; giá trị chỉ quay về đúng bên đã gửi nó.
-- **Ngày ghi / báo điều phối:** 28/12/2026
-
-### Bước chờ duyệt tính cả lệnh tới qua MCP
-
-- **Cần gì:** một cách khai cho tool / endpoint đã có `requires_approval_for_agent` rằng mọi lệnh qua MCP (`Principal::via_mcp`) cũng phải chờ duyệt, dù bên gọi là phiên của người, tài khoản dịch vụ hay app; và để người gọi
-  qua MCP tạo được yêu cầu duyệt ngay từ tool, không phải đi vòng qua REST.
-- **Vì sao chung:** `modules_common::caller` đã coi lệnh qua MCP là của agent; module nào có lệnh cần người chốt cũng gặp; không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `inventory` (ngay: điều chỉnh, chốt kiểm kê, chênh lệch chuyển kho, giá vốn, gỡ số sê-ri); `content`, `catalog` (ngay: gỡ ẩn, xoá chứng cứ).
-- **Tạm thời trong module:** `inventory` từ chối mọi lệnh qua MCP ở cả chỗ có và chỗ không có bước duyệt, agent đi qua REST; `content`, `catalog` theo core ở chỗ có bước duyệt. Hướng dẫn vận hành: khoá của agent phải là loại agent.
-- **Ngày ghi / báo điều phối:** 27/12/2026
+- **Cần gì:** (1) `TestApp` chạy đúng một migration đang chờ (hay `n` bước), như `migrate_down` đã nhận số bước: `migrate_up` chỉ chạy hết mọi bước, nên bài thử từng bước lùi – nâng – lùi trên dữ liệu thật phải gọi `unstable::migration::Migrator::up_where`;
+  (2) `TestApp` đưa `Contents` của app: phần khai nội dung đã ổn định, mà test muốn nạp thử một bản ghi, hỏi phần được ra ngoài hay ai được xem thì phải đi qua `TestApp::modules` (`unstable`).
+- **Vì sao chung:** module nào có migration sửa dữ liệu, hay khai trường nội dung, cũng phải thử hai việc này; không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** (1) `content` (ngay); (2) mọi module có khai nội dung (ngay).
+- **Tạm thời trong module:** chỉ test dùng, qua feature `unstable` của `autoxide-testkit` ở `[dev-dependencies]`.
+- **Ngày ghi / báo điều phối:** 24/12/2026, thu hẹp 31/12/2026 (core 0.11.0 đã có phần xuất và xoá dữ liệu của một người, lùi và nâng lại migration, người đăng nhập đã lâu)
 
 ## Core đã có, module chưa dùng
 

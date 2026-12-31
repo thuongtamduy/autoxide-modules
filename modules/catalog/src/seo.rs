@@ -51,7 +51,7 @@ pub(crate) fn start(context: &mut StartContext<'_>, core: &Core) -> Result<(), E
     }));
     context.contribute::<dyn SettingGuard>(Arc::new(setting_guard::Guard {
         server: core.shops.server().clone(),
-        content: Arc::downgrade(&core.content),
+        content: core.content.clone(),
     }))?;
     for event in prefixes::WATCHED {
         context.subscribe(Subscription::new(event, history.clone()))?;

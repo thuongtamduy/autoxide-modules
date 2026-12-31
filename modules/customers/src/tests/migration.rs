@@ -17,7 +17,7 @@ async fn lui_roi_nang_lai() {
             format!("{all:?}")
         };
         let before = schema().await;
-        kit::down_and_up(app.database()).await;
+        down_and_up(&app).await;
         assert_eq!(schema().await, before);
     })
     .await
@@ -182,18 +182,8 @@ async fn quy_tac_va_don_con_nguyen() {
     TestDatabase::run_upgrade(crate::module(), &released, seed, check).await.unwrap();
 }
 
-/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`).
-#[cfg(test)]
-mod kit {
-    use autoxide_kernel::database::Database;
-    use autoxide_kernel::migration::ModuleMigrations;
-    use autoxide_kernel::unstable::migration::Migrator;
-
-    pub(super) async fn down_and_up(database: &Database) {
-        let own = ModuleMigrations::new("customers", crate::migration::all());
-        let migrator = Migrator::new(vec![own]).unwrap();
-        let count = u32::try_from(crate::migration::all().len()).unwrap();
-        migrator.down(database, "customers", count).await.unwrap();
-        migrator.up(database).await.unwrap();
-    }
+async fn down_and_up(app: &TestApp) {
+    let count = u32::try_from(crate::migration::all().len()).unwrap();
+    app.migrate_down("customers", count).await.unwrap();
+    app.migrate_up().await.unwrap();
 }

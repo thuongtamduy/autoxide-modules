@@ -248,6 +248,7 @@ use std::sync::Arc;
 
 use autoxide_files::api::RecordFiles;
 use autoxide_kernel::config::{ConfigReader, Invalid};
+use autoxide_kernel::content::ContentSource;
 use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
@@ -255,7 +256,6 @@ use autoxide_kernel::job::JobRegistration;
 use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{DataCategory, Keep, PersonalData, RetentionPolicy, SubjectData};
 use autoxide_kernel::tenancy::SettingGuard;
-use autoxide_kernel::unstable::content::ContentSource;
 
 use crate::addresses::AddressBook;
 use crate::addresses_view::AddressViews;
@@ -364,10 +364,7 @@ impl Module for ContentModule {
             .translation("vi", include_str!("../locales/vi.json"))
             .error_docs(ERROR_DOCS)
             .exporters(sheets::EXPORTERS)
-            .unstable(|unstable| {
-                let (kinds, fields) = (moderation::KINDS, moderation::FIELDS);
-                unstable.content(kinds.iter().copied(), fields.iter().copied())
-            })
+            .content(moderation::KINDS.iter().copied(), moderation::FIELDS.iter().copied())
             // Hồ sơ tác giả là dữ liệu cá nhân (tên, giới thiệu, ảnh, tài khoản liên kết): khai loại và thời hạn lưu để
             // bản xuất dữ liệu và danh mục lưu trữ của kernel nói đúng.
             .retention([RetentionPolicy::new(
@@ -458,7 +455,7 @@ impl Module for ContentModule {
         context.contribute::<dyn SettingGuard>(Arc::new(setting_guard::Guard {
             config: self.config.clone(),
             prefixes: self.prefixes.clone(),
-            neighbours: websites.neighbours().weak(),
+            neighbours: websites.neighbours().clone(),
         }))?;
         let views = AddressViews::new(book.clone(), websites.neighbours().clone());
         let views = Arc::new(views);

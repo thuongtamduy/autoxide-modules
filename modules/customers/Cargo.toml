@@ -17,8 +17,7 @@ module = "customers"
 autoxide-address.workspace = true
 # `api::Notifier` của module `notifications` (core): báo có hồ sơ nghi trùng. Dùng "nếu có".
 autoxide-notifications.workspace = true
-# `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
-autoxide-kernel = { workspace = true, features = ["unstable"] }
+autoxide-kernel.workspace = true
 modules-common.workspace = true
 # Phép tính tiền của điểm: phần giá điểm được trả, chia xuống dòng.
 modules-money = { path = "../../modules-money" }
@@ -28,7 +27,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-# `unstable` (chỉ test): xuất / xoá qua đúng sổ dữ liệu cá nhân mà module `auth`, `privacy` của core hỏi.
+# `unstable` (chỉ test): phần thử nghiệm của core mà test còn dùng, kể ở `docs/DECISIONS.md` (mục Cách làm).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true
 

@@ -8,13 +8,7 @@ use crate::entity::Parcel;
 
 #[cfg(test)]
 mod outside {
-    use autoxide_kernel::migration::ModuleMigrations;
     pub(super) use autoxide_kernel::unstable::db::SqlQueries;
-    use autoxide_kernel::unstable::migration::Migrator;
-
-    pub(super) fn migrator() -> Migrator {
-        Migrator::new(vec![ModuleMigrations::new("shipping", crate::migration::all())]).unwrap()
-    }
 }
 
 async fn now_of(app: &TestApp) -> Timestamp {
@@ -280,9 +274,9 @@ async fn lui_mot_buoc_co_du_lieu() {
         };
         let before = all().await;
         assert!(before.0.label_asked_at.is_some());
-        let undone = outside::migrator().down(store.database(), "shipping", 1).await.unwrap();
+        let undone = store.migrate_down("shipping", 1).await.unwrap();
         assert_eq!(undone.len(), 1);
-        outside::migrator().up(store.database()).await.unwrap();
+        store.migrate_up().await.unwrap();
         assert_eq!(all().await, before);
         assert_eq!(store.get(&uri).token("boss").send().await.unwrap().status_code().as_u16(), 200);
     })

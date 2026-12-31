@@ -1,7 +1,7 @@
-//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `unstable::content` của core): KHÔNG trường nào được quét. Ghi chú của kiện chỉ nhân viên đọc và có thể nói về một
+//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `autoxide_kernel::content` của core): KHÔNG trường nào được quét. Ghi chú của kiện chỉ nhân viên đọc và có thể nói về một
 //! người mua cụ thể; chữ cửa hàng viết về cách giao do người có quyền `shipping.manage` gõ. Thêm trường nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 
-use autoxide_kernel::unstable::content::ContentField;
+use autoxide_kernel::content::ContentField;
 
 pub(crate) const FIELDS: &[ContentField] = &[
     ContentField::never(

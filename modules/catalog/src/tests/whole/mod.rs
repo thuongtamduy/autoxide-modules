@@ -146,20 +146,14 @@ pub(crate) async fn category_at(
 /// Chỗ test dùng phần thử nghiệm của core.
 #[cfg(test)]
 mod kit {
-    use autoxide_kernel::migration::ModuleMigrations;
     use autoxide_kernel::tenancy::TenantContext;
     use autoxide_kernel::unstable::db::SqlQueries as _;
-    use autoxide_kernel::unstable::migration::Migrator;
     use autoxide_testkit::TestApp;
     use uuid::Uuid;
 
-    fn migrator() -> Migrator {
-        Migrator::new(vec![ModuleMigrations::new("catalog", crate::migration::all())]).unwrap()
-    }
-
     /// Lùi một bước; `false`: không còn gì để lùi.
     pub(crate) async fn down(app: &TestApp) -> bool {
-        !migrator().down(app.database(), "catalog", 1).await.unwrap().is_empty()
+        !app.migrate_down("catalog", 1).await.unwrap().is_empty()
     }
 
     /// Lùi tới ngay trước migration `name`.
@@ -167,11 +161,11 @@ mod kit {
         let all = crate::migration::all();
         let at = all.iter().position(|one| one.name() == name).unwrap();
         let steps = u32::try_from(all.len() - at).unwrap();
-        migrator().down(app.database(), "catalog", steps).await.unwrap();
+        app.migrate_down("catalog", steps).await.unwrap();
     }
 
     pub(crate) async fn up(app: &TestApp) {
-        migrator().up(app.database()).await.unwrap();
+        app.migrate_up().await.unwrap();
     }
 
     /// Chạy SQL ghi trên khách.

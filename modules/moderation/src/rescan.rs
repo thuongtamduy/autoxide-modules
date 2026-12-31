@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use autoxide_kernel::access::Principal;
+use autoxide_kernel::content::MAX_IDS;
 use autoxide_kernel::db::{Cond, Expr, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Actor, Change};
@@ -16,7 +17,6 @@ use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, Schedule
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration as Span, Timestamp};
-use autoxide_kernel::unstable::content::MAX_IDS;
 use modules_common::scope::{self, target};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -29,7 +29,7 @@ use crate::registry::Known;
 use crate::service::ModerationService;
 
 // Test chạy với lô nhỏ, để phần nối tiếp được chạy thật chứ không phải tạo hàng nghìn bản ghi.
-const BATCH: usize = if cfg!(test) { 2 } else { MAX_IDS };
+const BATCH: u64 = if cfg!(test) { 2 } else { MAX_IDS as u64 };
 const BATCHES: usize = if cfg!(test) { 2 } else { 100 };
 const SLICE: Duration = Duration::from_secs(60);
 /// Từ khoá đổi thì chờ chừng này rồi mới quét: thêm một loạt từ khoá chỉ quét một lượt.
@@ -324,10 +324,7 @@ impl ModerationService {
                         ids.last().copied()
                     }
                     Phase::Items => self.close_gone(tenant, known, after).await?,
-                    Phase::Ai => {
-                        let limit = u64::try_from(BATCH).map_err(Error::internal)?;
-                        self.forget_gone(tenant, known, after, limit).await?
-                    }
+                    Phase::Ai => self.forget_gone(tenant, known, after, BATCH).await?,
                 };
                 let Some(last) = last else { break };
                 if !self.progress(tenant, job, &phase.of(known), last, count).await? {
@@ -410,7 +407,7 @@ impl ModerationService {
             .filter(Item::KIND.eq(known.kind.key().to_owned()))
             .filter(Item::ID.gt(after))
             .order_asc(Item::ID)
-            .limit(u64::try_from(BATCH).map_err(Error::internal)?);
+            .limit(BATCH);
         let columns = (Item::ID, Item::RECORD_ID, Item::UPDATED_AT);
         let mut rows: Vec<(Uuid, Uuid, Timestamp)> = find.select(columns).all().await?;
         let Some(last) = rows.last().map(|(id, ..)| *id) else { return Ok(None) };

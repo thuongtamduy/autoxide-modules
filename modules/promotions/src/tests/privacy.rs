@@ -10,13 +10,13 @@ use crate::people::People;
 
 async fn of_account(app: &TestApp, user: u128) -> Value {
     let tenant = app.default_tenant();
-    let all = app.modules().personal_data().export(&tenant, Uuid::from_u128(user)).await.unwrap();
+    let all = app.export_personal_data(&tenant, Uuid::from_u128(user)).await.unwrap();
     all["promotions"].clone()
 }
 
 async fn of_customer(app: &TestApp, customer: &str) -> Value {
     let (tenant, subject) = (app.default_tenant(), Subject::Contact(uuid(customer)));
-    let all = app.modules().personal_data().subjects().export(&tenant, &subject).await.unwrap();
+    let all = app.export_subject_data(&tenant, &subject).await.unwrap();
     all["promotions"].clone()
 }
 
@@ -96,7 +96,7 @@ async fn ho_so_khach() {
         assert_eq!(sell("2", &two).await, 0, "lượt của hồ sơ cũ nay tính cho hồ sơ này");
         let (tenant, subject) = (store.default_tenant(), Subject::Contact(uuid(&two)));
         for _ in 0..2 {
-            store.modules().personal_data().subjects().erase(&tenant, &subject).await.unwrap();
+            store.erase_subject_data(&tenant, &subject).await.unwrap();
         }
         assert_eq!(people_left(&store).await, 0);
         // Cửa hàng tự xoá một hồ sơ thì cũng vậy.
@@ -185,8 +185,7 @@ async fn xoa_theo_ho_so_con_tai_khoan() {
         let row = read.find::<UsedOrder>().one().await.unwrap().unwrap();
         let contact = row.customer_id.expect("đơn có hồ sơ khách");
         assert!(row.user_id.is_some(), "{me}");
-        let subjects = store.modules().personal_data();
-        subjects.subjects().erase(&tenant, &Subject::Contact(contact)).await.unwrap();
+        store.erase_subject_data(&tenant, &Subject::Contact(contact)).await.unwrap();
         drain(&store).await;
         // `orders` không còn nói đơn này của ai.
         let seen = store.seen(&order).await;

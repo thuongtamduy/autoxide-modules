@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::book::{Book, Cost, Delta, Missing, Slot, Who};
 use crate::covered::{Way, refuse_covered};
 use crate::entity::{Serial, Transfer, TransferLine, kind, serial_state};
-use crate::errors::{approvable, refuse, transfer_not_found};
+use crate::errors::{refuse, transfer_not_found};
 use crate::movements::reason;
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_READ};
 use crate::serials::{change_state, check_codes, come_back, travelling};
@@ -103,7 +103,6 @@ impl InventoryService {
         input: Settling,
         expected: Option<Timestamp>,
     ) -> Result<Transfer, Error> {
-        approvable(principal)?;
         let (input, who) = (&check(input)?, &Who::of(principal));
         let work = move || async move {
             let transaction = tenant.db().begin_write().await?;

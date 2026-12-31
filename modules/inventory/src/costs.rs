@@ -15,7 +15,7 @@ use crate::api::{MAX_IDS, StockQuery, UnitCost};
 use crate::availability::too_many;
 use crate::book::{Book, Missing, Paper, Slot, Who};
 use crate::entity::{Lot, Movement, Warehouse, kind};
-use crate::errors::{approvable, not_on_hand, refuse, text};
+use crate::errors::{not_on_hand, refuse, text};
 use crate::goods::{Goods, bundles};
 use crate::movements::{
     LotInput, MovementInput, NOTE_MAX, REFERENCE_MAX, check_currency, check_line_count, check_lot,
@@ -115,7 +115,6 @@ impl InventoryService {
         key: Option<String>,
         input: CostInput,
     ) -> Result<Movement, Error> {
-        approvable(principal)?;
         let input = &check(input)?;
         let once = &Once::new(COSTS, key.as_deref(), input)?;
         let currency = self.catalog.currency(tenant).await?;

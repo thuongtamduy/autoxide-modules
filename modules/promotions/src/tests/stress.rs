@@ -160,7 +160,7 @@ async fn moi_thu_cung_luc() {
             let own = store.clone();
             let (gone, tenant) = (uuid(&customers[round % 3]), store.default_tenant());
             let erase = tokio::spawn({ let clock = store.clock().clone(); async move { clock.run(async {
-                if round == 3 { own.modules().personal_data().subjects().erase(&tenant, &Subject::Contact(gone)).await.unwrap(); }
+                if round == 3 { own.erase_subject_data(&tenant, &Subject::Contact(gone)).await.unwrap(); }
                 for _ in 0..3 { let service = service(&own); service.check_orders(&tenant, true).await.unwrap(); own.run_jobs().await.unwrap(); own.deliver_events().await.unwrap(); }
             }).await } });
             for task in tasks {

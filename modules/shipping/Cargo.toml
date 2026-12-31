@@ -24,8 +24,7 @@ autoxide-notifications.workspace = true
 autoxide-files.workspace = true
 # Tỉnh, xã của vùng giao và nơi gửi: `autoxide_address::api`.
 autoxide-address.workspace = true
-# `unstable`: `unstable::content` (khai trường nào bộ quét nội dung được đọc); core chưa có bản ổn định (`docs/DECISIONS.md`).
-autoxide-kernel = { workspace = true, features = ["unstable"] }
+autoxide-kernel.workspace = true
 modules-common.workspace = true
 modules-money = { path = "../../modules-money" }
 # `join_all`: hỏi phí mọi cách giao cùng lúc.
@@ -37,7 +36,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-# `unstable` (chỉ test): kho file trong bộ nhớ, xuất và xoá dữ liệu của một người (`docs/DECISIONS.md`).
+# `unstable` (chỉ test): phần thử nghiệm của core mà test còn dùng, kể ở `docs/DECISIONS.md` (mục Cách làm).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true
 customers = { path = "../customers" }

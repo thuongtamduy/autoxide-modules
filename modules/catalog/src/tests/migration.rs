@@ -9,21 +9,15 @@ use super::*;
 /// Chỗ test dùng phần thử nghiệm của core: khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
 #[cfg(test)]
 mod kit {
-    use autoxide_kernel::migration::ModuleMigrations;
-    use autoxide_kernel::unstable::migration::Migrator;
     use autoxide_testkit::TestApp;
-
-    fn migrator() -> Migrator {
-        Migrator::new(vec![ModuleMigrations::new("catalog", crate::migration::all())]).unwrap()
-    }
 
     /// Lùi một bước; `false`: không còn gì để lùi.
     pub(super) async fn down(app: &TestApp) -> bool {
-        !migrator().down(app.database(), "catalog", 1).await.unwrap().is_empty()
+        !app.migrate_down("catalog", 1).await.unwrap().is_empty()
     }
 
     pub(super) async fn up(app: &TestApp) {
-        migrator().up(app.database()).await.unwrap();
+        app.migrate_up().await.unwrap();
     }
 
     /// Đổi loại của mọi job `from` thành `to`: giả job mà bản cũ của module đã xếp.

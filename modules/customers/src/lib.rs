@@ -40,6 +40,7 @@ mod tests;
 use std::sync::{Arc, OnceLock};
 
 use autoxide_address::api::AdministrativeUnits;
+use autoxide_kernel::content::ContentSource;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
 use autoxide_kernel::find::FinderSource;
@@ -49,7 +50,6 @@ use autoxide_kernel::privacy::{
 };
 use autoxide_kernel::secret::SecretKey;
 use autoxide_kernel::tenancy::TenantSettings;
-use autoxide_kernel::unstable::content::ContentSource;
 
 use crate::people::People;
 use crate::service::CustomerService;
@@ -91,9 +91,7 @@ impl Module for CustomersModule {
         .retention(retention())
         .translation("vi", include_str!("../locales/vi.json"))
         .error_docs(ERROR_DOCS)
-        .unstable(|unstable| {
-            unstable.content(moderation::KINDS.iter().copied(), moderation::FIELDS.iter().copied())
-        });
+        .content(moderation::KINDS.iter().copied(), moderation::FIELDS.iter().copied());
         loyalty::files::declare(manifest)
     }
 

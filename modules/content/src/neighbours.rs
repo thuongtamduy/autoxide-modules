@@ -6,7 +6,7 @@
 //! cùng lúc vẫn có thể cùng qua. Khi đó trang đang đăng thắng: module kia hỏi `Content::pages_at` mỗi lần
 //! dựng địa chỉ và không dùng tiền tố đã có trang. Không lúc nào hai thứ cùng hiện ở một địa chỉ.
 
-use std::sync::{Arc, PoisonError, RwLock, Weak};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{AcceptedBy, Queries, Tenant};
@@ -25,18 +25,6 @@ use crate::service::EntryKind;
 #[derive(Clone, Default)]
 pub(crate) struct Neighbours(Arc<RwLock<Vec<Arc<dyn AddressOwner>>>>);
 
-/// Sổ đó, cho bên không được giữ nó sống ([`Neighbours::weak`]).
-#[derive(Clone)]
-pub(crate) struct WeakNeighbours(Weak<RwLock<Vec<Arc<dyn AddressOwner>>>>);
-
-impl WeakNeighbours {
-    /// Sổ, khi `content` còn chạy.
-    pub(crate) fn get(&self) -> Result<Neighbours, Error> {
-        let known = self.0.upgrade().map(Neighbours);
-        known.ok_or_else(|| Error::internal("`content` has stopped"))
-    }
-}
-
 /// Tiền tố một module khác đang dùng ở một website (`None`: chung của khách).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Taken {
@@ -46,11 +34,6 @@ pub(crate) struct Taken {
 }
 
 impl Neighbours {
-    /// Dịch vụ cài đặt của core giữ `SettingGuard` của module này, còn các module trong sổ giữ dịch vụ cài đặt: guard mà giữ sổ bằng `Arc` thì cả vòng, và mọi kết nối database của nó, không bao giờ được giải phóng.
-    pub(crate) fn weak(&self) -> WeakNeighbours {
-        WeakNeighbours(Arc::downgrade(&self.0))
-    }
-
     pub(crate) fn add(&self, owner: Arc<dyn AddressOwner>) {
         self.0.write().unwrap_or_else(PoisonError::into_inner).push(owner);
     }

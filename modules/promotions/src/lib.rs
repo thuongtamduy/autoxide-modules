@@ -44,6 +44,7 @@ mod tests;
 use std::sync::Arc;
 
 use autoxide_kernel::config::{ConfigReader, Invalid};
+use autoxide_kernel::content::ContentSource;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
 use autoxide_kernel::job::{Job as _, JobRegistration};
@@ -51,7 +52,6 @@ use autoxide_kernel::module::{DormantContext, Manifest, Module, StartContext};
 use autoxide_kernel::privacy::{
     DataCategory, Keep, PersonalData, RetentionPolicy, SubjectData, USER_DELETED,
 };
-use autoxide_kernel::unstable::content::ContentSource;
 use orders::api::{Discounts, Orders};
 
 use crate::batches::{Generator, MakeCodes};
@@ -102,9 +102,7 @@ impl Module for PromotionsModule {
         .retention(retention())
         .translation("vi", include_str!("../locales/vi.json"))
         .error_docs(ERROR_DOCS)
-        .unstable(|unstable| {
-            unstable.content(moderation::KINDS.iter().copied(), moderation::FIELDS.iter().copied())
-        });
+        .content(moderation::KINDS.iter().copied(), moderation::FIELDS.iter().copied());
         files::declare(manifest)
     }
 

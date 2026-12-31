@@ -187,6 +187,7 @@ impl PublicService {
                             filter: &filter,
                             picked,
                             within,
+                            matching: Cond::all(),
                             stock: None,
                             deadline,
                         };
@@ -209,7 +210,7 @@ impl PublicService {
         page: &PageRequest,
         deadline: Deadline,
     ) -> Result<(Listing, Pagination), Error> {
-        let selling = read.sub(Product::ID).filter(view.on_sale(read, None, &[]));
+        let selling = read.sub(Product::ID).filter(view.on_sale(read, &[]));
         let find = read
             .find::<CollectionProduct>()
             .filter(CollectionProduct::COLLECTION_ID.eq(collection))

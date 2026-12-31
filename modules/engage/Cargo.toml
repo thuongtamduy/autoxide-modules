@@ -15,8 +15,7 @@ module = "engage"
 [dependencies]
 # `api::Notifier` của module `notifications` (core): báo có việc chờ. Dùng "nếu có".
 autoxide-notifications.workspace = true
-# `unstable`: chỉ `unstable::content` (khai trường nào bộ quét nội dung được đọc), core chưa có bản ổn định (`docs/DECISIONS.md`).
-autoxide-kernel = { workspace = true, features = ["unstable"] }
+autoxide-kernel.workspace = true
 modules-common.workspace = true
 ammonia.workspace = true
 # Bình luận gắn vào bài của `content`: chỉ dùng `content::api`.
@@ -29,8 +28,7 @@ unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-# `unstable` (chỉ test): `TestApp::modules`, để xuất / xoá qua đúng sổ dữ liệu cá nhân mà module `auth`, `privacy` của
-# core hỏi. Chưa có bản ổn định; mã chạy thật không dùng gì ở tầng này.
+# `unstable` (chỉ test): phần thử nghiệm của core mà test còn dùng, kể ở `docs/DECISIONS.md` (mục Cách làm).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 tokio.workspace = true
 

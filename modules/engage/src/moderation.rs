@@ -1,14 +1,12 @@
-//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `unstable::content` của core; bộ quét là module `moderation`): trường nào được quét, trường nào không và vì sao; và nạp chữ của thư bản
+//! Khai trường nhập của module cho bộ quét nội dung (hợp đồng `autoxide_kernel::content` của core; bộ quét là module `moderation`): trường nào được quét, trường nào không và vì sao; và nạp chữ của thư bản
 //! tin, danh sách bản tin. Thêm trường nhập mới thì khai ở [`FIELDS`]: test `khai_du_moi_truong_nhap` đỏ khi thiếu.
 //!
 //! Bình luận, form và bài gửi: bước sau của bộ quét, vì chúng mang dữ liệu cá nhân của khách.
 
+use autoxide_kernel::content::{ContentField, ContentKind, ContentRecord, ContentSource, Want};
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::unstable::content::{
-    ContentField, ContentKind, ContentRecord, ContentSource, Want,
-};
 use uuid::Uuid;
 
 use crate::newsletter::entity::{Campaign, List};

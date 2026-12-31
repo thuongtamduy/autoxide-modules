@@ -202,7 +202,7 @@ async fn nhan_sau_khi_xoa_du_lieu() {
 async fn erase(app: &TestApp, tenant: &TenantContext) {
     use autoxide_kernel::privacy::Subject;
     let subject = Subject::Email("ada@example.com".to_owned());
-    app.modules().personal_data().subjects().erase(tenant, &subject).await.unwrap();
+    app.erase_subject_data(tenant, &subject).await.unwrap();
 }
 
 /// Tin làm xong ở kiện 1; 62 ngày sau sổ tin đã dọn; hãng cấp lại mã đó cho kiện 2, rồi gửi lại đúng tin cũ (kể chuyện hai tháng trước khi kiện 2 có mặt). Mọi khách đều đang mở.

@@ -40,8 +40,7 @@ async fn xuat_va_xoa() {
         ok(&club, "POST", &format!("/{lan}/points"), "boss", Some(body)).await;
         let open = club.places(lan, &[goods(100_000)], 10).await.unwrap();
         let tenant = club.default_tenant();
-        let people = club.modules().personal_data();
-        let data = people.export(&tenant, Uuid::from_u128(0x1a)).await.unwrap();
+        let data = club.export_personal_data(&tenant, Uuid::from_u128(0x1a)).await.unwrap();
         let loyalty = &data["customers"]["profile"]["loyalty"];
         assert_eq!(
             (&loyalty["points"], loyalty["ledger"].as_array().unwrap().len()),
@@ -55,7 +54,7 @@ async fn xuat_va_xoa() {
             !data["customers"].to_string().contains("NOIBOMEMBER"),
             "the buyer gets no words of staff"
         );
-        let staff = people.export(&tenant, Uuid::from_u128(1)).await.unwrap();
+        let staff = club.export_personal_data(&tenant, Uuid::from_u128(1)).await.unwrap();
         // Một lệnh sửa điểm, và bộ quy tắc của cửa hàng.
         assert_eq!(staff["customers"]["loyalty_changes_made"], 2);
         // Nhân viên bị xoá: con số ở lại, tên họ thì không.

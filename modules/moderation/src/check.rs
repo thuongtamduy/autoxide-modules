@@ -9,13 +9,13 @@
 
 use std::collections::HashMap;
 
+use autoxide_kernel::content::MAX_IDS;
 use autoxide_kernel::db::{Cond, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Delivered, EventHandler};
 use autoxide_kernel::job::{JobContext, JobHandler};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
-use autoxide_kernel::unstable::content::MAX_IDS;
 use uuid::Uuid;
 
 use crate::ai::prompt::Verdict;

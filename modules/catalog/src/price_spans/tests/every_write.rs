@@ -22,27 +22,20 @@ use crate::scope;
 use crate::tests::{ALL, Tree, id, ok, ok_as, on_sale, send, simple};
 use crate::transfers::tests::import;
 
-/// Chỗ test dùng phần thử nghiệm của core: khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
 #[cfg(test)]
 mod kit {
-    use autoxide_kernel::migration::ModuleMigrations;
-    use autoxide_kernel::unstable::migration::Migrator;
     use autoxide_testkit::TestApp;
-
-    fn migrator() -> Migrator {
-        Migrator::new(vec![ModuleMigrations::new("catalog", crate::migration::all())]).unwrap()
-    }
 
     /// Lùi tới ngay trước migration `name`.
     pub(super) async fn down(app: &TestApp, name: &str) {
         let all = crate::migration::all();
         let at = all.iter().position(|one| one.name() == name).unwrap();
         let steps = u32::try_from(all.len() - at).unwrap();
-        migrator().down(app.database(), "catalog", steps).await.unwrap();
+        app.migrate_down("catalog", steps).await.unwrap();
     }
 
     pub(super) async fn up(app: &TestApp) {
-        migrator().up(app.database()).await.unwrap();
+        app.migrate_up().await.unwrap();
     }
 }
 

@@ -259,8 +259,7 @@ async fn module_tat_van_don_va_xuat() {
             .build()
             .await
             .unwrap();
-        let all = off.modules().personal_data();
-        let export = all.export(&off.default_tenant(), person).await.unwrap();
+        let export = off.export_personal_data(&off.default_tenant(), person).await.unwrap();
         assert_eq!(export["engage"]["forms"]["submissions"][0]["answers"]["name"], "Bea");
         work(&off).await;
         assert_eq!(stored(&off).await.len(), 1);

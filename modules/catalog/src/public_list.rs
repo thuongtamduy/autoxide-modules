@@ -164,6 +164,8 @@ pub(crate) struct Narrow<'a> {
     pub picked: Vec<Picked>,
     /// Danh mục, thương hiệu.
     pub within: Cond<Product>,
+    /// Chữ khớp `filter.q`; không có chữ tìm thì mọi dòng.
+    pub matching: Cond<ProductText>,
     /// Đang lọc hàng còn: các kho mà website này lấy được hàng.
     pub stock: Option<Shelves>,
     pub deadline: Deadline,
@@ -202,7 +204,7 @@ impl Narrow<'_> {
         &self,
         picked: impl IntoIterator<Item = &'p Picked>,
     ) -> Cond<Product> {
-        let offered = self.view().offered(self.read(), self.filter.q.as_deref());
+        let offered = self.view().offered(self.read(), self.matching.clone());
         offered.with(self.within.clone()).with(self.fitting(picked, Product::ID))
     }
 
@@ -235,8 +237,8 @@ impl Narrow<'_> {
     pub(crate) async fn price_bounds(&self) -> Result<Option<(i64, i64)>, Error> {
         let filter = PublicFilter { prices: PriceRange::default(), ..self.filter.clone() };
         let (picked, within) = (self.picked.clone(), self.within.clone());
-        let stock = self.stock.clone();
-        let any = Narrow { filter: &filter, picked, within, stock, ..*self };
+        let (matching, stock) = (self.matching.clone(), self.stock.clone());
+        let any = Narrow { filter: &filter, picked, within, matching, stock, ..*self };
         let mut ends = Vec::new();
         for descending in [false, true] {
             let end = candidates(&any, descending, true, None, 1).await?;
@@ -257,11 +259,12 @@ impl PublicService {
         let (read, view) = (shown.read, shown.view);
         let picked = filter::resolve(read, view, &filter.attributes, deadline.left()).await?;
         let within = self.within(read, view, filter).await?;
+        let matching = search::TEXTS.matches(read, filter.q.as_deref()).await?;
         let stock = match filter.in_stock {
             true => Some(Shelves::at(read, &view.tenant, view.units.as_deref()).await?),
             false => None,
         };
-        Ok(Narrow { shown, filter, picked, within, stock, deadline })
+        Ok(Narrow { shown, filter, picked, within, matching, stock, deadline })
     }
 
     /// Một trang sản phẩm đang bán, kèm thương hiệu và giá của chúng.
@@ -461,7 +464,7 @@ async fn candidates(
 fn spans(narrow: &Narrow<'_>, filtered: bool) -> Cond<PriceSpan> {
     let (read, view) = (narrow.read(), narrow.view());
     let products = read.sub(Product::ID).filter(view.on_shelf(read).with(narrow.within.clone()));
-    let texts = view.texts(read, narrow.filter.q.as_deref());
+    let texts = view.texts(read, narrow.matching.clone());
     let sold = if filtered { narrow.shown.variant_sold() } else { narrow.shown.sold() };
     narrow
         .spans(&narrow.picked)

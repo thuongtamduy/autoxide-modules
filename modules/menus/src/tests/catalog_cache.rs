@@ -8,22 +8,16 @@ use super::*;
 
 #[cfg(test)]
 mod kit {
-    use autoxide_kernel::migration::ModuleMigrations;
     use autoxide_kernel::time::Timestamp;
     use autoxide_kernel::unstable::db::SqlQueries as _;
-    use autoxide_kernel::unstable::migration::Migrator;
     use autoxide_testkit::TestApp;
 
-    fn migrator() -> Migrator {
-        Migrator::new(vec![ModuleMigrations::new("menus", crate::migration::all())]).unwrap()
-    }
-
     pub(super) async fn down(app: &TestApp) -> bool {
-        !migrator().down(app.database(), "menus", 1).await.unwrap().is_empty()
+        !app.migrate_down("menus", 1).await.unwrap().is_empty()
     }
 
     pub(super) async fn up(app: &TestApp) {
-        migrator().up(app.database()).await.unwrap();
+        app.migrate_up().await.unwrap();
     }
 
     /// Cài đặt `name` đã là `value` mà không qua bộ kiểm lúc lưu (có từ trước, hay trang được đăng đúng lúc đang lưu); rồi lưu lại một cài đặt khác đúng

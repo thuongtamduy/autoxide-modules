@@ -34,7 +34,7 @@ use crate::restrictions::{self, Hidden};
 use crate::rules::display::undisplayed;
 use crate::rules::shown::{self, Shown};
 use crate::seo::former::Redirect;
-use crate::{attributes, prices, search, seo, tree, variants_label};
+use crate::{attributes, prices, seo, tree, variants_label};
 
 /// Một request công khai đã tra: website, ngôn ngữ, tiền tệ.
 #[derive(Debug, Clone)]
@@ -95,7 +95,7 @@ impl View {
     /// Sản phẩm có trang riêng: đang bán, đã ngừng bán mà trang còn giữ, hay combo đang mở bán mà lúc này không mua được. Danh sách, tìm kiếm và sitemap chỉ dùng
     /// [`on_sale`](Self::on_sale).
     pub(crate) fn has_page(&self, read: &TenantRead<'_>) -> Cond<Product> {
-        let shown = self.on_sale(read, None, &[]);
+        let shown = self.on_sale(read, &[]);
         let mut kept = Cond::any().with(
             Cond::all()
                 .with(Product::STATUS.eq(Status::Active.as_str().to_owned()))
@@ -141,34 +141,29 @@ impl View {
         sold.with(Variant::ID.exists_in(priced, PriceSpan::VARIANT_ID))
     }
 
-    /// Sản phẩm website này hiện ở ngôn ngữ này, có một biến thể mua được đạt mọi điều kiện `picked`. `q`: chữ tìm (`search.rs`).
-    pub(crate) fn on_sale<D: Queries>(
-        &self,
-        read: &D,
-        q: Option<&str>,
-        picked: &[Picked],
-    ) -> Cond<Product>
+    /// Sản phẩm website này hiện ở ngôn ngữ này, có một biến thể mua được đạt mọi điều kiện `picked`.
+    pub(crate) fn on_sale<D: Queries>(&self, read: &D, picked: &[Picked]) -> Cond<Product>
     where
         Tenant: AcceptedBy<D::Access>,
     {
         if picked.is_empty() {
             let offer = price_spans::on_offer(read, self, Product::ID);
-            return self.offered(read, q).with(offer);
+            return self.offered(read, Cond::all()).with(offer);
         }
         let variants = read
             .sub(Variant::ID)
             .filter(self.sellable(read))
             .filter(filter::matching(read, picked));
-        self.offered(read, q).with(Product::ID.exists_in(variants, Variant::PRODUCT_ID))
+        self.offered(read, Cond::all()).with(Product::ID.exists_in(variants, Variant::PRODUCT_ID))
     }
 
-    /// Phần của [`on_sale`](Self::on_sale) không nói về biến thể: đang mở bán, có chữ ở ngôn ngữ này (khớp `q`), của nút website thấy.
-    pub(crate) fn offered<D: Queries>(&self, read: &D, q: Option<&str>) -> Cond<Product>
+    /// Phần của [`on_sale`](Self::on_sale) không nói về biến thể: đang mở bán, có chữ ở ngôn ngữ này (đạt `matching`), của nút website thấy.
+    pub(crate) fn offered<D: Queries>(&self, read: &D, matching: Cond<ProductText>) -> Cond<Product>
     where
         Tenant: AcceptedBy<D::Access>,
     {
         self.on_shelf(read)
-            .with(Product::ID.exists_in(self.texts(read, q), ProductText::PRODUCT_ID))
+            .with(Product::ID.exists_in(self.texts(read, matching), ProductText::PRODUCT_ID))
     }
 
     /// Đang mở bán, của nút website thấy, không bị ẩn vì lý do pháp lý: thứ đọc được ngay ở dòng sản phẩm.
@@ -186,16 +181,17 @@ impl View {
         }
     }
 
-    /// Chữ ở ngôn ngữ đang hỏi, khớp `q`.
-    pub(crate) fn texts<D: Queries>(&self, read: &D, q: Option<&str>) -> Sub<ProductText, Uuid>
+    /// Chữ ở ngôn ngữ đang hỏi, đạt `matching` (chữ tìm: `search::TEXTS`).
+    pub(crate) fn texts<D: Queries>(
+        &self,
+        read: &D,
+        matching: Cond<ProductText>,
+    ) -> Sub<ProductText, Uuid>
     where
         Tenant: AcceptedBy<D::Access>,
     {
         let texts = read.sub(ProductText::ID).filter(ProductText::LOCALE.eq(self.locale.clone()));
-        match q {
-            Some(q) => texts.filter(search::matching(q)),
-            None => texts,
-        }
+        texts.filter(matching)
     }
 }
 

@@ -487,9 +487,8 @@ async fn asked_by_phone(email: Option<&str>) {
         let body = json!({"checkout_key": "1", "expected_total_minor": 100_000, "name": "Lan BIMAT", "phone": "0987654321", "email": email, "note": "BIMAT", "payment_method": "cod"});
         let order = ok(&world, "lan", "POST", "/orders/checkout", Some(body)).await["order"].clone();
         drain(&world).await;
-        let modules = world.modules();
         let subject = Subject::Phone("+84987654321".into());
-        let shown = async || modules.personal_data().subjects().export(&world.acme, &subject).await.unwrap()["orders"].to_string();
+        let shown = async || world.export_subject_data(&world.acme, &subject).await.unwrap()["orders"].to_string();
         let before = shown().await;
         ok(&world, "boss", "POST", &format!("/orders/{}/confirm", id(&order)), None).await;
         drain(&world).await;
@@ -497,7 +496,7 @@ async fn asked_by_phone(email: Option<&str>) {
         assert!(!before.contains("BIMAT") && !after.contains("BIMAT"), "người chỉ nêu số điện thoại nhận cả đơn của tài khoản khác");
         ok(&world, "boss", "POST", &format!("/orders/{}/cancel", id(&order)), Some(json!({"reason": "other"}))).await;
         drain(&world).await;
-        modules.personal_data().subjects().erase(&world.acme, &subject).await.unwrap();
+        world.erase_subject_data(&world.acme, &subject).await.unwrap();
         ok(&world, "lan", "GET", &format!("/orders/me/{}", id(&order)), None).await;
     })
     .await

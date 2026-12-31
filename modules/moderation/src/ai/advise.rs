@@ -11,14 +11,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use autoxide_kernel::access::Principal;
+use autoxide_kernel::content::{
+    ContentChecker, ContentRecord, Finding, OutsideUse, Place, Verdict,
+};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::i18n::Language;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::throttle::{Outcome, Throttle};
 use autoxide_kernel::time::Timestamp;
-use autoxide_kernel::unstable::content::{
-    ContentChecker, ContentRecord, Finding, OutsideUse, Place, Verdict,
-};
 
 use super::prompt::{Parts, Verdict as Said};
 use super::provider::Failure;
@@ -47,7 +47,7 @@ impl ContentChecker for Adviser {
     ) -> Result<Verdict, Error> {
         let known = self.0.registry.kind(kind);
         let known = known.ok_or_else(|| Error::internal(format!("no kind `{kind}` is scanned")))?;
-        known.contents.only_declared(kind, record)?;
+        known.contents.check_fields(kind, record)?;
         let rules = self.0.rules(tenant).await?;
         let Heard { used, whole, said } =
             self.0.ask_now(tenant, principal, known, record, language).await?;

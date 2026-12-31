@@ -194,8 +194,7 @@ async fn nhap_so_du_trong_luc_khach_bi_xoa() {
             let uri = format!("/{}", ids[4]);
             let erased = autoxide_kernel::privacy::Subject::Contact(ids[4]);
             let gone = async {
-                let subjects = club.modules().personal_data();
-                subjects.subjects().erase(&club.here, &erased).await.unwrap();
+                club.erase_subject_data(&club.here, &erased).await.unwrap();
             };
             let sent = call(&club, "POST", "/points/import", "boss", Some(body.clone()));
             let ((status, answer), ()) = tokio::join!(sent, gone);

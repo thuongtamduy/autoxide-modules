@@ -7,24 +7,17 @@ pub(super) use self::kit::{down, up};
 use super::*;
 use crate::people::People;
 
-/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
 #[cfg(test)]
 mod kit {
-    use autoxide_kernel::migration::ModuleMigrations;
-    use autoxide_kernel::unstable::migration::Migrator;
     use autoxide_testkit::TestApp;
-
-    fn migrator() -> Migrator {
-        Migrator::new(vec![ModuleMigrations::new("inventory", crate::migration::all())]).unwrap()
-    }
 
     /// Lùi một bước; `false`: không còn gì để lùi.
     pub(in crate::tests) async fn down(app: &TestApp) -> bool {
-        !migrator().down(app.database(), "inventory", 1).await.unwrap().is_empty()
+        !app.migrate_down("inventory", 1).await.unwrap().is_empty()
     }
 
     pub(in crate::tests) async fn up(app: &TestApp) {
-        migrator().up(app.database()).await.unwrap();
+        app.migrate_up().await.unwrap();
     }
 }
 

@@ -55,11 +55,10 @@ async fn xoa_theo_email_nhan_vien_ghi() {
             if detached {
                 detaches(club, *ngan).await;
             }
-            let people = club.modules().personal_data();
             let email = Subject::Email("ngan@example.com".to_owned());
-            let export = people.subjects().export(&club.here, &email).await.unwrap();
+            let export = club.export_subject_data(&club.here, &email).await.unwrap();
             assert_eq!(export["customers"]["profiles"][0]["loyalty"]["points"], 500);
-            people.subjects().erase(&club.here, &email).await.unwrap();
+            club.erase_subject_data(&club.here, &email).await.unwrap();
             assert_eq!(refused(club, "GET", &uri, "boss", None).await.0, 404);
             let read = club.here.db().read_latest();
             assert_eq!(read.find::<Entry>().count().await.unwrap(), 0);
@@ -74,8 +73,7 @@ async fn xoa_theo_email_nhan_vien_ghi() {
 async fn xoa_theo_id_ho_so() {
     TestDatabase::run(async |test| {
         let (club, ngan, _) = &ngan(test).await;
-        let people = club.modules().personal_data();
-        people.subjects().erase(&club.here, &Subject::Contact(*ngan)).await.unwrap();
+        club.erase_subject_data(&club.here, &Subject::Contact(*ngan)).await.unwrap();
         assert_eq!(refused(club, "GET", &format!("/{ngan}"), "boss", None).await.0, 404);
         let read = club.here.db().read_latest();
         assert_eq!(read.find::<Member>().count().await.unwrap(), 0);
@@ -185,7 +183,7 @@ async fn xoa_ho_so_con_diem() {
         }
         // Xoá theo yêu cầu của chính người đó thì không hỏi gì.
         let subject = autoxide_kernel::privacy::Subject::Contact(spent);
-        club.modules().personal_data().subjects().erase(&club.here, &subject).await.unwrap();
+        club.erase_subject_data(&club.here, &subject).await.unwrap();
         assert_eq!(call(&club, "GET", &format!("/{spent}"), "boss", None).await.0.as_u16(), 404);
         club.audit().await;
     })

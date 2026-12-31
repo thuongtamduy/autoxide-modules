@@ -38,13 +38,13 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use autoxide_kernel::config::{ConfigReader, Invalid};
+use autoxide_kernel::content::ContentSource;
 use autoxide_kernel::db::RecordInfo;
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
 use autoxide_kernel::find::FinderSource;
 use autoxide_kernel::module::{Manifest, Module, StartContext};
 use autoxide_kernel::tenancy::SettingGuard;
-use autoxide_kernel::unstable::content::ContentSource;
 
 use crate::config::{Config, LocaleResolver};
 use crate::service::MenuService;
@@ -82,10 +82,7 @@ impl Module for MenusModule {
             .events(events::all())
             .translation("vi", include_str!("../locales/vi.json"))
             .error_docs(ERROR_DOCS)
-            .unstable(|unstable| {
-                let (kinds, fields) = (moderation::KINDS, moderation::FIELDS);
-                unstable.content(kinds.iter().copied(), fields.iter().copied())
-            })
+            .content(moderation::KINDS.iter().copied(), moderation::FIELDS.iter().copied())
     }
 
     // `configure` chạy trước `start`: biến cấu hình sai thì khởi động báo nêu tên biến.

@@ -194,7 +194,7 @@ async fn run(seed: u64) {
                             log.push(format!("{step} xoá hồ sơ {who} {me}"));
                         }
                         1 => {
-                            app.modules().personal_data().subjects().erase(&acme, &Subject::Contact(uuid(&me))).await.unwrap();
+                            app.erase_subject_data(&acme, &Subject::Contact(uuid(&me))).await.unwrap();
                             people.retain(|one| *one != me);
                             log.push(format!("{step} {who} đòi xoá dữ liệu {me}"));
                         }

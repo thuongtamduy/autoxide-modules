@@ -355,7 +355,7 @@ pub(super) fn costs(service: &Arc<InventoryService>) -> Vec<Tool> {
         Tool::new(
             "set_costs",
             "Set what goods in stock cost: for goods that came without a cost, a bill that came later, or a mistake. Goods that left keep the cost they left \
-             with. Refused over MCP: send `POST /inventory/costs`, where a person approves what an agent asks for.",
+             with.",
             move |tenant: TenantContext, principal: Principal, input: SetCostsRequest| {
                 let service = set.clone();
                 async move {
@@ -366,6 +366,6 @@ pub(super) fn costs(service: &Arc<InventoryService>) -> Vec<Tool> {
             },
         )
         .requires(INVENTORY_COSTS_MANAGE)
-        .requires_approval_for_agent(),
+        .requires_approval_over_mcp(),
     ]
 }

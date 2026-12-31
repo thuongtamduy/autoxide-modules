@@ -9,6 +9,7 @@ use autoxide_kernel::privacy::PersonalData;
 use autoxide_kernel::tenancy::OrgTree;
 use autoxide_kernel::time::{Duration, Timestamp};
 use autoxide_testkit::http::StatusCode;
+use autoxide_testkit::mcp::McpClient;
 use autoxide_testkit::{TestApp, TestDatabase, leak_check, tool};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -470,15 +471,45 @@ async fn tool_mcp() {
         let list = tool("content.list_restrictions", json!({"active": true}));
         let list = client.call_tool(list).await.unwrap().structured_content.unwrap();
         assert_eq!(list["data"][0]["restricted_by_kind"], "agent", "{list}");
-        let up = json!({"id": hidden, "version": "*", "lift_reason": "x"});
-        for name in ["content.lift_restriction", "content.lift_restriction_and_publish"] {
-            let answer = client.call_tool(tool(name, up.clone())).await;
-            assert!(format!("{answer:?}").contains("approval_required"), "{name}: {answer:?}");
-        }
+        // Tool tự xin duyệt, cho agent lẫn phiên của người: chưa duyệt thì không gì đổi, và phải nêu đúng phiên bản.
+        let entry = call(&app, "GET", &format!("/entries/{post}"), "ada", None).await.1;
+        let version = &entry["data"]["version"];
+        let person = app.mcp("ada").await.unwrap();
+        let code = |answer: &Value| answer["code"].as_str().unwrap_or_default().to_owned();
+        let asked = async |client: &McpClient, name: &str, args: Value| {
+            let answer = client.call_tool(tool(name, args)).await.unwrap();
+            assert_eq!(answer.is_error, Some(true), "{name}: {answer:?}");
+            answer.structured_content.unwrap()
+        };
+        let up = |version: &Value| json!({"id": hidden, "version": version, "lift_reason": "x"});
         let erase = json!({"id": hidden, "erase_reason": "x"});
-        let answer = client.call_tool(tool("content.erase_restriction_content", erase)).await;
-        assert!(format!("{answer:?}").contains("approval_required"), "{answer:?}");
+        for client in [&client, &person] {
+            for name in ["content.lift_restriction", "content.lift_restriction_and_publish"] {
+                let answer = asked(client, name, up(&json!("*"))).await;
+                assert_eq!(code(&answer), "kernel.approval_version_required", "{name}: {answer}");
+                let answer = asked(client, name, up(version)).await;
+                assert_eq!(code(&answer), "kernel.approval_pending", "{name}: {answer}");
+            }
+            let answer = asked(client, "content.erase_restriction_content", erase.clone()).await;
+            assert_eq!(code(&answer), "kernel.approval_pending", "{answer}");
+        }
         assert_eq!(resolve(&app, "/bai-viet/bai").await.0.as_u16(), 451);
+
+        // Không ai duyệt được qua MCP; người duyệt ở REST thì lệnh của agent chạy đúng một lần.
+        let waiting = asked(&client, "content.lift_restriction", up(version)).await;
+        let approval = &waiting["approval"];
+        let decide = json!({"id": approval["id"], "decision": "approve"});
+        let refused = person.call_tool(tool("kernel.decide_approval", decide)).await;
+        assert!(format!("{refused:?}").contains("kernel.approval_outside_mcp"), "{refused:?}");
+        let uri = format!("{}/approve", approval["url"].as_str().unwrap());
+        let given = app.post(&uri).token("ada").send().await.unwrap();
+        assert!(given.status_code().is_success(), "{}", given.text());
+        let done = client.call_tool(tool("content.lift_restriction", up(version))).await.unwrap();
+        assert_ne!(done.is_error, Some(true), "{done:?}");
+        assert_eq!(resolve(&app, "/bai-viet/bai").await.0.as_u16(), 200);
+        let again = asked(&client, "content.lift_restriction", up(version)).await;
+        assert_eq!(code(&again), "kernel.approval_pending", "{again}");
+        assert_eq!(again["approval"]["previous"]["status"], "used", "{again}");
     })
     .await
     .unwrap();

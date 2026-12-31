@@ -85,8 +85,6 @@ async fn form_token(app: &TestApp, scope: &str) -> String {
 mod kit {
     use autoxide_kernel::access::{Grant, Principal, Scope};
     use autoxide_kernel::tenancy::OrgId;
-    use autoxide_kernel::time::Duration;
-    use autoxide_kernel::unstable::access::StepUp;
     pub(super) use autoxide_kernel::unstable::db::SqlQueries;
     use uuid::Uuid;
 
@@ -94,9 +92,8 @@ mod kit {
     pub(super) fn stale(user: u128, names: &[&str], unit: OrgId, marked: &str) -> Principal {
         let grants =
             names.iter().map(|name| ((*name).to_owned(), Grant::new(unit, Scope::Subtree)));
-        let step_up = StepUp::new(None, Duration::from_mins(15));
-        Principal::with_grants(Uuid::from_u128(user), grants)
-            .with_step_up(step_up.with_marked([marked.to_owned()]))
+        let principal = Principal::with_grants(Uuid::from_u128(user), grants);
+        autoxide_testkit::signed_in_long_ago(principal, &[marked])
     }
 
     /// Giao mọi event đang chờ, như bộ phát của máy chủ.

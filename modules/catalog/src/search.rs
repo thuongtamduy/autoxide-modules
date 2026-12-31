@@ -23,7 +23,7 @@ pub(crate) mod tests;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use autoxide_kernel::db::{Cond, Queries as _, RecordInfo, TenantTx};
+use autoxide_kernel::db::{Queries as _, RecordInfo, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::Subscription;
 use autoxide_kernel::find::FinderSource;
@@ -63,24 +63,14 @@ pub(crate) fn start(
     context.subscribe(Subscription::optional(refresh::UNIT_MOVED, moved))
 }
 
-/// Số từ của chữ tìm được dùng: như bộ tìm của core.
-const WORDS_MAX: usize = 8;
-
 /// Bộ tìm trên chữ sản phẩm.
 pub(crate) const SEARCH: TextSearch<ProductTextLine> =
     TextSearch::new(ProductTextLine::SEARCH_FOLDED, ProductTextLine::ID);
 
-/// Chữ khớp `q`, cùng luật với [`SEARCH`]: cho danh sách sắp theo thứ khác, và cho bộ đếm. Chữ tìm không có từ nào thì không dòng nào khớp.
-pub(crate) fn matching(q: &str) -> Cond<ProductText> {
-    let key = word_key(q);
-    let mut words = key.split_whitespace().take(WORDS_MAX).peekable();
-    if words.peek().is_none() {
-        return Cond::any();
-    }
-    words.fold(Cond::all(), |all, word| {
-        all.with(ProductText::SEARCH_FOLDED.contains_verbatim(&format!(" {word}")))
-    })
-}
+/// Như [`SEARCH`], trên record có mọi cột: điều kiện cho danh sách sắp theo thứ khác và cho bộ đếm (`TextSearch::matches`), đặt trong câu con
+/// của sản phẩm.
+pub(crate) const TEXTS: TextSearch<ProductText> =
+    TextSearch::new(ProductText::SEARCH_FOLDED, ProductText::ID);
 
 /// Khoá tìm của một dòng chữ. `more`: thương hiệu và mã, chung mọi ngôn ngữ.
 fn key(name: &str, summary: &str, more: &str) -> String {

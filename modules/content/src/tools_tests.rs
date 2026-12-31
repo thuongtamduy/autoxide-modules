@@ -208,7 +208,8 @@ async fn tool_vong_doi_bai_co_phien_ban() {
         let (error, problem) =
             call(&ada, "content.update_entry", json!({"id": id, "title": "Ghi đè"})).await;
         assert!(error);
-        assert_eq!(problem["code"], "validation_failed", "{problem}");
+        assert_eq!(problem["code"], "invalid_body", "{problem}");
+        assert_eq!(problem["errors"][0]["field"], "version", "{problem}");
         for empty in ["", "  "] {
             let args = json!({"id": id, "version": empty, "title": "Ghi đè"});
             let (error, problem) = call(&ada, "content.update_entry", args).await;

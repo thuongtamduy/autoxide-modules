@@ -1,6 +1,6 @@
 //! Khai trường cho bộ quét nội dung: đủ mọi trường nhập thật, và mọi trường khai là quét đều nạp ra được.
 
-use autoxide_kernel::unstable::content::Want;
+use autoxide_kernel::content::Want;
 use autoxide_testkit::{TestApp, TestDatabase};
 use serde_json::{Value, json};
 

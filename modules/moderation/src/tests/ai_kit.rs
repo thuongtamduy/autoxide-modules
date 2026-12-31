@@ -83,6 +83,7 @@ impl Provider for Robot {
 
 /// Lỗi của kho file giả; để riêng vì đây không phải mã lỗi của module này.
 const AWAY: &str = "files.away";
+const SEALED: &str = "files.location_not_removable";
 
 /// `files` giả: mở được đúng các file đã đặt, dưới đúng khoá liên kết. Phần thứ hai: ID những file chưa ai công khai. Phần thứ ba: file mà
 /// chủ nó thôi công khai đúng lúc nó được đọc. Phần thứ tư: từng lần hỏi "còn công khai không" sắp tới có hỏng không.
@@ -147,6 +148,9 @@ impl Attachments for Drawer {
         if kind == "broken" {
             return Err(Error::internal("the storage is away"));
         }
+        if kind == "sealed" {
+            return Err(Error::conflict(SEALED, "Its metadata cannot be removed."));
+        }
         if kind == "pending" {
             return Err(no_file(true));
         }
@@ -164,6 +168,19 @@ impl Files for Drawer {
     }
 
     async fn open(&self, _: &TenantContext, _: &Principal, _: Uuid) -> Result<OpenedFile, Error> {
+        unreachable!()
+    }
+
+    async fn open_cleaned(
+        &self,
+        _: &TenantContext,
+        _: &Principal,
+        _: Uuid,
+    ) -> Result<OpenedFile, Error> {
+        unreachable!()
+    }
+
+    async fn cleaned_size(&self, _: &TenantContext, _: &Principal, _: Uuid) -> Result<u64, Error> {
         unreachable!()
     }
 

@@ -242,7 +242,8 @@ async fn post_as(app: &TestApp, who: &str, body: Value) {
     ok(app, who, "POST", "/movements", Some(body)).await;
 }
 
-/// Sáu lệnh phải có người duyệt: qua MCP thì không ai duyệt được, nên phiên của người, tài khoản dịch vụ, app hay agent cầm khoá nào cũng bị từ chối và không gì đổi.
+/// Năm lệnh phải có người duyệt: qua MCP thì phiên của người, tài khoản dịch vụ, app hay agent đều phải chờ, không ai duyệt được ngay ở MCP, và chưa duyệt thì không gì
+/// đổi. Người duyệt ở REST rồi thì đúng lệnh đó chạy đúng một lần.
 #[tokio::test]
 async fn qua_mcp_thi_khong_ai_tu_duyet() {
     TestDatabase::run(async |test| {
@@ -285,9 +286,18 @@ async fn qua_mcp_thi_khong_ai_tu_duyet() {
             let client = app.mcp(who).await.unwrap();
             for (name, args) in &calls {
                 let (error, answer) = ask(&client, name, args.clone()).await;
-                // Khoá loại agent thì lõi từ chối trước, và chỉ sang REST.
-                let code = if who == "agent" { "approval_required" } else { "inventory.needs_a_person" };
-                assert!(error && answer.to_string().contains(code), "{who} {name}: {answer}");
+                assert!(error && answer["code"] == "kernel.approval_pending", "{who} {name}: {answer}");
+                // Tự duyệt qua MCP thì không, dù là phiên của người đủ quyền.
+                let decide = json!({"id": answer["approval"]["id"], "decision": "approve"});
+                let decided = client.call_tool(tool("kernel.decide_approval", decide)).await;
+                assert!(!decided.is_ok_and(|answer| answer.is_error != Some(true)), "{who} {name}");
+            }
+            // Lệnh trên một phiếu: phải nêu đúng phiên bản, người duyệt đồng ý cho đúng bản đã xem.
+            for (name, paper) in [("post_count", &count), ("settle_transfer", &short)] {
+                for args in [json!({"id": paper["id"]}), json!({"id": paper["id"], "version": "*"})] {
+                    let (error, answer) = ask(&client, name, args).await;
+                    assert!(error && answer["code"] == "kernel.approval_version_required", "{name}: {answer}");
+                }
             }
             client.cancel().await.unwrap();
         }
@@ -327,6 +337,22 @@ async fn qua_mcp_thi_khong_ai_tu_duyet() {
         assert_eq!((status, &answer["data"]["removed"]), (200, &json!(1)), "{answer}");
         assert!(remove(Some(&approval)).await.0 >= 400);
         assert_eq!(listed(&app, "ada", "/serials?state=in_stock").await.len(), 0);
+
+        // Cũng vậy qua MCP: duyệt xong thì gọi lại đúng lệnh đó, chạy đúng một lần; phiên của người cũng phải chờ như agent.
+        for who in ["agent", "ada"] {
+            let client = app.mcp(who).await.unwrap();
+            let before = numbers(&app, &house, &pan).await.0;
+            let (_, asked) = ask(&client, "adjust_stock", calls[0].1.clone()).await;
+            let uri = format!("{}/approve", asked["approval"]["url"].as_str().unwrap());
+            let given = app.post(&uri).token("ada").send().await.unwrap();
+            assert!(given.status_code().is_success(), "{who}: {}", given.text());
+            done(&client, "adjust_stock", calls[0].1.clone()).await;
+            assert_eq!(numbers(&app, &house, &pan).await.0, before + 2, "{who}");
+            let (error, again) = ask(&client, "adjust_stock", calls[0].1.clone()).await;
+            assert!(error && again["approval"]["previous"]["status"] == "used", "{who}: {again}");
+            assert_eq!(numbers(&app, &house, &pan).await.0, before + 2, "{who}");
+            client.cancel().await.unwrap();
+        }
         audit(&app).await;
     })
     .await

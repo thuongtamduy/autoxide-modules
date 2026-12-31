@@ -542,7 +542,7 @@ async fn xoa_theo_ho_so_da_gop() {
         drain(&store).await;
         let subject = Subject::Contact(uuid(&ids[1]));
         let tenant = store.default_tenant();
-        store.modules().personal_data().subjects().erase(&tenant, &subject).await.unwrap();
+        store.erase_subject_data(&tenant, &subject).await.unwrap();
         assert_eq!(row(&store, &order).await.buyer_email, None);
     })
     .await

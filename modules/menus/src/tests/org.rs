@@ -10,15 +10,6 @@ use autoxide_testkit::{TestApp, TestAppBuilder, TestDatabase, branch_leak_check,
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use self::kit::{Duration, StepUp};
-
-/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
-#[cfg(test)]
-mod kit {
-    pub(super) use autoxide_kernel::time::Duration;
-    pub(super) use autoxide_kernel::unstable::access::StepUp;
-}
-
 const MARKER: &str = "menu-nhanh-a";
 
 const ALL: [&str; 8] = [
@@ -295,7 +286,7 @@ async fn migration_gan_nut_goc_cho_menu_cu() {
         let (app, tree) = app(test, "0").await;
         let of_a = id(&menu(&app, "north", None, "A").await);
         add(&app, &of_a, "north", json!({"label": "Mục", "url": "/a"})).await;
-        migrations::redo_from_m0005(&app).await;
+        redo_from_m0005(&app).await;
         let (status, found) =
             call(&app, "GET", &format!("/api/v1/menus/{of_a}"), "boss", None).await;
         assert_eq!(status, StatusCode::OK, "{found}");
@@ -343,9 +334,8 @@ async fn nut_khoa_bao_org_frozen_ca_khi_quyen_doc_doi_xac_nhan_lai() {
         OrgTree::set_writable(&write, tenant, tree.a, false).await.unwrap();
         write.commit().await.unwrap();
         let grants = ALL.map(|name| (name.to_owned(), Grant::new(tree.a, Scope::Subtree)));
-        let stale = StepUp::new(None, Duration::from_mins(15));
-        let north = Principal::with_grants(Uuid::from_u128(1), grants)
-            .with_step_up(stale.with_marked(["menus.read".to_owned()]));
+        let north = Principal::with_grants(Uuid::from_u128(1), grants);
+        let north = autoxide_testkit::signed_in_long_ago(north, &["menus.read"]);
         app.users().set("north", north);
         let uri = format!("/api/v1/menus/{of_a}");
         let (status, answer) = call(&app, "GET", &uri, "north", None).await;
@@ -630,19 +620,8 @@ async fn chuyen_muc_con_loc_theo_website_truoc_gioi_han() {
     .unwrap();
 }
 
-// Khối `mod … {}` ngay trong file: luật `unstable-feature` của core chỉ bỏ qua mã test viết ở dạng này. Mã chạy thật không
-// dùng phần thử nghiệm của core.
-#[cfg(test)]
-mod migrations {
-    use autoxide_kernel::migration::ModuleMigrations;
-    use autoxide_kernel::unstable::migration::Migrator;
-    use autoxide_testkit::TestApp;
-
-    /// Lùi m0007, m0006 và m0005 rồi nâng lại, trên database đang có dữ liệu của `app`.
-    pub(super) async fn redo_from_m0005(app: &TestApp) {
-        let own = ModuleMigrations::new("menus", crate::migration::all());
-        let migrator = Migrator::new(vec![own]).unwrap();
-        migrator.down(app.database(), "menus", 3).await.unwrap();
-        migrator.up(app.database()).await.unwrap();
-    }
+/// Lùi m0007, m0006 và m0005 rồi nâng lại, trên database đang có dữ liệu của `app`.
+async fn redo_from_m0005(app: &TestApp) {
+    app.migrate_down("menus", 3).await.unwrap();
+    app.migrate_up().await.unwrap();
 }

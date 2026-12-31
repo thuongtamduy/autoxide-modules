@@ -95,6 +95,29 @@ fn tools(manifest: &Value) -> BTreeMap<String, bool> {
         .collect()
 }
 
+/// Tool mà mọi lệnh qua MCP phải chờ người duyệt, dù ai đăng nhập, theo tên. Bớt một tool ở đây là để chương trình tự làm việc đó.
+const ALWAYS_WAITING: [&str; 10] = [
+    "catalog.erase_catalog_restriction_evidence",
+    "catalog.lift_catalog_restriction",
+    "content.erase_restriction_content",
+    "content.lift_restriction",
+    "content.lift_restriction_and_publish",
+    "inventory.adjust_stock",
+    "inventory.post_count",
+    "inventory.remove_serials",
+    "inventory.set_costs",
+    "inventory.settle_transfer",
+];
+
+fn always_waiting(manifest: &Value) -> Vec<&str> {
+    let all = manifest["tools"].as_array().unwrap().iter();
+    let waiting = all.filter(|tool| tool["annotations"]["requires_approval_over_mcp"] == true);
+    let mut names: Vec<&str> = waiting.map(|tool| tool["name"].as_str().unwrap()).collect();
+    names.retain(|name| of_repo(name, '.'));
+    names.sort_unstable();
+    names
+}
+
 /// Mọi chỗ lệch, mỗi chỗ một dòng nói phải sửa gì.
 fn gaps(endpoints: &BTreeMap<String, Endpoint>, tools: &BTreeMap<String, bool>) -> Vec<String> {
     let pairs = pairs();
@@ -124,7 +147,9 @@ fn gaps(endpoints: &BTreeMap<String, Endpoint>, tools: &BTreeMap<String, bool>) 
 async fn tool_cho_duyet_nhu_endpoint() {
     TestDatabase::run(async |test| {
         let endpoints = endpoints(&printed("openapi", test.url()));
-        let mut tools = tools(&printed("mcp-manifest", test.url()));
+        let manifest = printed("mcp-manifest", test.url());
+        assert_eq!(always_waiting(&manifest), ALWAYS_WAITING);
+        let mut tools = tools(&manifest);
         for module in MODULES {
             assert!(endpoints.keys().any(|id| id.starts_with(module)), "{module}");
             assert!(tools.keys().any(|name| name.starts_with(module)), "{module}");

@@ -154,7 +154,7 @@ impl PublicService {
             after = Some((last.name_folded.clone(), last.id));
             let whole = brands.len() as u64 == BRANDS_BATCH;
             let ids: Vec<Option<Uuid>> = brands.iter().map(|brand| Some(brand.id)).collect();
-            let find = read.find::<Product>().filter(view.on_sale(&read, None, &[]));
+            let find = read.find::<Product>().filter(view.on_sale(&read, &[]));
             let find = find.filter(Product::BRAND_ID.is_in(ids)).within(left);
             let sold = find.select((Product::BRAND_ID,)).group_by(Product::BRAND_ID).all().await?;
             let sold: BTreeSet<Uuid> = sold.into_iter().filter_map(|(id,)| id).collect();

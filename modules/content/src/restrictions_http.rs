@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use autoxide_kernel::access::{ActorKind, Principal, ScopedPermission};
+use autoxide_kernel::access::{Principal, ScopedPermission};
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::http::{
     Params, Path, Query, Routes, Schema, State, ValidJson, Validate, endpoint,
@@ -112,15 +112,12 @@ pub(crate) struct LiftRestrictionRequest {
     lift_basis: Option<String>,
 }
 
-/// Phiên bản mục được hiện lại, ở tool MCP: agent phải nêu đúng phiên bản, không nhận `*`. Core đã từ chối agent trước khi tới đây
-/// (`requires_approval_for_agent`); giữ điều kiện này để tool không lỏng hơn REST nếu core cho duyệt ngay qua MCP. Ở REST thì core tự
-/// gắn lần duyệt với `If-Match`.
-fn version_to_show_by_tool(
-    principal: &Principal,
-    version: &str,
-) -> Result<Option<Timestamp>, Error> {
-    let expected = expected_version(version)?;
-    if expected.is_none() && principal.actor_kind() == ActorKind::Agent {
+/// Phiên bản mục được hiện lại, ở tool MCP: phải nêu đúng phiên bản, không nhận `*`, để người duyệt đồng ý cho hiện đúng bản đã xem. Core đã
+/// đòi trước khi xin duyệt (`requires_approval_over_mcp`); giữ điều kiện này để lệnh không bao giờ chạy mà thiếu nó. Ở REST thì core gắn lần
+/// duyệt với `If-Match`.
+fn version_to_show_by_tool(version: Option<&str>) -> Result<Option<Timestamp>, Error> {
+    let expected = expected_version(version.unwrap_or_default())?;
+    if expected.is_none() {
         return Err(Error::validation(vec![FieldError::new(
             "version",
             "required",
@@ -580,8 +577,8 @@ pub(crate) struct RestrictEntryInput {
 pub(crate) struct LiftRestrictionInput {
     /// Id of the restriction.
     id: Uuid,
-    /// The `version` of the ENTRY you read (`get_entry`); `*` (whatever the version) is refused for an AI agent.
-    version: String,
+    /// The `version` of the ENTRY you read (`get_entry`). Always send it, never `*`: a person approves showing it as you saw it.
+    version: Option<String>,
     /// Why the content may be shown again, 1 to 1000 characters.
     lift_reason: String,
     /// The document or decision that lets it be shown again; required when the authorities asked for the restriction.
@@ -650,14 +647,14 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
         .allowed_while_read_only()
         .requires(CONTENT_RESTRICTIONS_MANAGE)
         .also_requires(CONTENT_READ),
-        // Đưa nội dung từng bị yêu cầu gỡ trở lại website là việc người chịu trách nhiệm quyết: agent chờ duyệt.
+        // Đưa nội dung từng bị yêu cầu gỡ trở lại website là việc người chịu trách nhiệm quyết: mọi lệnh qua MCP chờ duyệt.
         Tool::new(
             "lift_restriction",
             "Lift a legal restriction of a post or page: with no other one left, readers see the same published version \
              again. Send the `version` of the entry.",
             move |tenant: TenantContext, principal: Principal, input: LiftRestrictionInput| {
                 let service = lift.clone();
-                let expected = version_to_show_by_tool(&principal, &input.version);
+                let expected = version_to_show_by_tool(input.version.as_deref());
                 async move {
                     let expected = expected?;
                     let lift =
@@ -669,7 +666,7 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
                 }
             },
         )
-        .requires_approval_for_agent()
+        .requires_approval_over_mcp()
         .allowed_while_read_only()
         .requires(CONTENT_RESTRICTIONS_LIFT)
         .also_requires(CONTENT_READ),
@@ -679,7 +676,7 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
              version again. Needs `content.publish` too. Send the `version` of the entry.",
             move |tenant: TenantContext, principal: Principal, input: LiftRestrictionInput| {
                 let service = publish.clone();
-                let expected = version_to_show_by_tool(&principal, &input.version);
+                let expected = version_to_show_by_tool(input.version.as_deref());
                 async move {
                     let expected = expected?;
                     let lift =
@@ -691,7 +688,7 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
                 }
             },
         )
-        .requires_approval_for_agent()
+        .requires_approval_over_mcp()
         .requires(CONTENT_RESTRICTIONS_LIFT)
         .also_requires(CONTENT_READ)
         .also_requires(CONTENT_PUBLISH),
@@ -722,19 +719,15 @@ pub(crate) fn tools(service: &Arc<EntryService>) -> Vec<Tool> {
 mod tests {
     use super::*;
 
-    /// Người gỡ ẩn qua tool được nói "bản nào cũng được", agent thì phải nêu đúng bản đã đọc.
+    /// Gỡ ẩn qua tool thì ai cũng phải nêu đúng bản đã đọc: người duyệt đồng ý cho hiện đúng bản đó.
     #[test]
-    fn agent_phai_neu_phien_ban() {
-        let user = Uuid::from_u128(0xada);
-        let person = Principal::new(user, Vec::<String>::new());
-        let agent = person.clone().with_actor_kind(ActorKind::Agent);
-        assert_eq!(version_to_show_by_tool(&person, "*").unwrap(), None);
-        let read = Timestamp::now();
-        let version = crate::http::version(read);
-        for caller in [&person, &agent] {
-            let named = version_to_show_by_tool(caller, &version).unwrap();
-            assert_eq!(named.map(crate::http::version), Some(version.clone()));
+    fn phai_neu_phien_ban() {
+        let version = crate::http::version(Timestamp::now());
+        let named = version_to_show_by_tool(Some(&version)).unwrap();
+        assert_eq!(named.map(crate::http::version), Some(version));
+        for missing in [None, Some(""), Some("*")] {
+            let refused = version_to_show_by_tool(missing).unwrap_err();
+            assert_eq!(refused.code(), "validation_failed", "{missing:?}");
         }
-        assert_eq!(version_to_show_by_tool(&agent, "*").unwrap_err().code(), "validation_failed");
     }
 }

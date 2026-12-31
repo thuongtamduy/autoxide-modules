@@ -26,7 +26,7 @@ async fn nhan_vien_bi_xoa() {
         let tenant = store.default_tenant();
         let export = async || {
             let boss = Uuid::from_u128(BOSS);
-            store.modules().personal_data().export(&tenant, boss).await.unwrap()["shipping"].clone()
+            store.export_personal_data(&tenant, boss).await.unwrap()["shipping"].clone()
         };
         let data = export().await;
         for (name, count) in [

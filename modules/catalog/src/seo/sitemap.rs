@@ -126,7 +126,7 @@ async fn ids(
                 .filter(ProductText::LOCALE.eq(view.locale.clone()))
                 .filter(ProductText::NOINDEX.eq(true));
             let mut shown = view
-                .on_sale(read, None, &[])
+                .on_sale(read, &[])
                 .with(!Product::ID.exists_in(hidden, ProductText::PRODUCT_ID));
             if let Some(after) = range.after {
                 shown = shown.with(Product::ID.gt(after));

@@ -15,7 +15,7 @@ mod kit {
         HelperTable, ModuleMigrations, drop_helper_tables, helper_tables,
     };
     use autoxide_kernel::module::{Later, Manifest, Module, StartContext};
-    use autoxide_kernel::unstable::access::{Authenticator, PermissionCatalog, StepUp};
+    use autoxide_kernel::unstable::access::{Authenticator, PermissionCatalog};
     pub(crate) use autoxide_kernel::unstable::db::SqlQueries;
     use autoxide_kernel::unstable::migration::Migrator;
     use autoxide_testkit::TestApp;
@@ -49,27 +49,24 @@ mod kit {
         let all = crate::migration::all();
         let at = all.iter().position(|step| step.name() == first).unwrap();
         let steps = u32::try_from(all.len() - at).unwrap();
-        let migrator = Migrator::new(vec![ModuleMigrations::new("content", all)]).unwrap();
-        migrator.down(app.database(), "content", steps).await.unwrap();
-        migrator.up(app.database()).await.unwrap();
-    }
-
-    fn migrator() -> Migrator {
-        let own = ModuleMigrations::new("content", crate::migration::all());
-        Migrator::new(vec![own]).unwrap()
+        app.migrate_down("content", steps).await.unwrap();
+        app.migrate_up().await.unwrap();
     }
 
     /// Lùi đúng một bước gần nhất (migration của module, hay bản nâng bảng phụ của kernel xen giữa chúng); trả tên bước
     /// vừa lùi, `None`: đã về database trống.
     pub(crate) async fn step_down(app: &TestApp) -> Option<String> {
-        let done = migrator().down(app.database(), "content", 1).await;
-        done.unwrap_or_else(|error| panic!("lùi hỏng: {error}")).pop().map(|step| step.name)
+        let done = app.migrate_down("content", 1).await;
+        let step = done.unwrap_or_else(|error| panic!("lùi hỏng: {error}")).pop()?;
+        Some(step.strip_prefix("content/").unwrap().to_owned())
     }
 
-    /// Chạy đúng một bước `name`.
+    /// Chạy đúng một bước `name`. `TestApp::migrate_up` chỉ chạy hết mọi bước đang chờ nên ở đây phải gọi thẳng `Migrator`.
     pub(crate) async fn step_up(app: &TestApp, name: &str) {
         let only = |_: &str, step: &str| step == name;
-        let done = migrator().up_where(app.database(), &only).await;
+        let own = ModuleMigrations::new("content", crate::migration::all());
+        let migrator = Migrator::new(vec![own]).unwrap();
+        let done = migrator.up_where(app.database(), &only).await;
         let done = done.unwrap_or_else(|error| panic!("{name}: nâng hỏng: {error}"));
         assert_eq!(done.len(), 1, "{name}: {done:?}");
     }
@@ -83,8 +80,7 @@ mod kit {
 
     /// `principal` đăng nhập đã lâu, ở khách đánh dấu `permission` là nhạy cảm (phải xác nhận lại).
     pub(crate) fn stale(principal: Principal, permission: &str) -> Principal {
-        let step_up = StepUp::new(None, autoxide_kernel::time::Duration::from_mins(10));
-        principal.with_step_up(step_up.with_marked([permission.to_owned()]))
+        autoxide_testkit::signed_in_long_ago(principal, &[permission])
     }
 
     /// Module `auth` giả: chỉ có bảng event, để phát "tài khoản bị xoá" qua bộ phát THẬT của kernel tới mọi module.

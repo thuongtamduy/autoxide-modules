@@ -12,7 +12,7 @@ use autoxide_kernel::time::Timestamp;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{IdInput, VersionedInput, expected, newest_first};
+use super::{IdInput, VersionedInput, approved_version, expected, newest_first};
 use crate::http::counts::{
     CountLineRequest, CountLineResponse, CountReasonRequest, CountResponse, StartCountRequest,
     ToCountResponse, count_status_filter, line_page, reasons, sheet_page,
@@ -142,8 +142,8 @@ pub(crate) struct ReceiveTransferInput {
 pub(crate) struct SettleTransferInput {
     /// Id of the transfer.
     id: Uuid,
-    /// The `version` you read, or `*`.
-    version: String,
+    /// The `version` you read. Always send it, never `*`: a person approves the command for the record as you saw it.
+    version: Option<String>,
     /// Missing goods that turned up at the warehouse they left. All others that are missing are lost.
     #[schema(inline)]
     returned: Option<Vec<FoundLineRequest>>,
@@ -197,8 +197,8 @@ pub(crate) struct SetCountLinesInput {
 pub(crate) struct PostCountInput {
     /// Id of the stock count.
     id: Uuid,
-    /// The `version` you read, or `*`.
-    version: String,
+    /// The `version` you read. Always send it, never `*`: a person approves the command for the record as you saw it.
+    version: Option<String>,
     /// `true`: also when goods held for orders turn out to be missing; those orders will lack them.
     take_held: Option<bool>,
     /// Why lines differ, as far as it is known. Never guess: a line not named goes into the ledger as a difference nobody could explain.
@@ -435,11 +435,11 @@ pub(super) fn transfers(service: &Arc<InventoryService>) -> Vec<Tool> {
         Tool::new(
             "settle_transfer",
             "Settle a transfer where less or more arrived than was sent: which missing goods were found and go back into stock, the others being lost. \
-             It cannot be undone. Refused over MCP: send `POST /inventory/transfers/{id}/settle`, where a person approves what an agent asks for.",
+             It cannot be undone.",
             move |tenant: TenantContext, principal: Principal, input: SettleTransferInput| {
                 let service = settle.clone();
                 async move {
-                    let (id, expected) = (input.id, expected(&input.version)?);
+                    let (id, expected) = (input.id, approved_version(input.version)?);
                     let input = SettleTransferRequest {
                         returned: input.returned,
                         deduct_extra: input.deduct_extra,
@@ -453,7 +453,7 @@ pub(super) fn transfers(service: &Arc<InventoryService>) -> Vec<Tool> {
             },
         )
         .requires(INVENTORY_ADJUST)
-        .requires_approval_for_agent(),
+        .requires_approval_over_mcp(),
     ]
 }
 
@@ -567,12 +567,11 @@ pub(super) fn counts(service: &Arc<InventoryService>) -> Vec<Tool> {
         .or_requires(INVENTORY_ADJUST),
         Tool::new(
             "post_count",
-            "Post a stock count: the difference of every line goes into the ledger and cannot be taken back, only corrected. \
-             Refused over MCP: send `POST /inventory/counts/{id}/post`, where a person approves what an agent asks for.",
+            "Post a stock count: the difference of every line goes into the ledger and cannot be taken back, only corrected.",
             move |tenant: TenantContext, principal: Principal, input: PostCountInput| {
                 let service = post.clone();
                 async move {
-                    let (id, expected) = (input.id, expected(&input.version)?);
+                    let (id, expected) = (input.id, approved_version(input.version)?);
                     let held = input.take_held.unwrap_or(false);
                     let reasons = reasons(input.reasons);
                     let row =
@@ -582,7 +581,7 @@ pub(super) fn counts(service: &Arc<InventoryService>) -> Vec<Tool> {
             },
         )
         .requires(INVENTORY_ADJUST)
-        .requires_approval_for_agent(),
+        .requires_approval_over_mcp(),
         Tool::new(
             "cancel_count",
             "Cancel a stock count. The stock does not change.",

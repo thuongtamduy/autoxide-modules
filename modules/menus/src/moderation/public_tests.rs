@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use autoxide_kernel::content::{ContentRecord, Want};
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::tenancy::{OrgId, OrgTree};
 use autoxide_kernel::time::{Duration, Timestamp};
-use autoxide_kernel::unstable::content::{ContentRecord, Want};
 use autoxide_testkit::{TestApp, TestDatabase};
 use serde_json::{Value, json};
 use uuid::Uuid;

@@ -17,7 +17,7 @@ use autoxide_kernel::db::Queries as _;
 
 use crate::book::{Book, Cost, Delta, LotFacts, Missing, Paper, QUANTITY_MAX, Slot, Who};
 use crate::entity::{Lot, Movement, Warehouse, kind, serial_state};
-use crate::errors::{approvable, by_a_person, refuse, text};
+use crate::errors::{by_a_person, refuse, text};
 use crate::events::{MovementPosted, MovementSnapshot};
 use crate::goods::{Goods, Traits};
 use crate::permissions::{INVENTORY_ADJUST, INVENTORY_WRITE};
@@ -405,9 +405,7 @@ impl InventoryService {
             || input.take_held
             || UNPROVEN.contains(&input.reason.as_str())
             || input.lines.iter().any(|line| line.unit_cost.is_some());
-        if approved {
-            approvable(principal)?;
-        } else if doubtful {
+        if doubtful && !approved {
             by_a_person(principal)?;
         }
         // Hỏi hàng sau khi hỏi kho: kho không thấy được thì câu trả lời như nhau với mọi mã hàng.

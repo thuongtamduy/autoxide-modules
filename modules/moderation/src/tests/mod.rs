@@ -152,19 +152,14 @@ mod kit {
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
     use autoxide_kernel::access::{Permission, ScopedPermission};
+    use autoxide_kernel::content::{ContentField, ContentKind, ContentRecord, ContentSource, Want};
     use autoxide_kernel::error::Error;
     use autoxide_kernel::event::{Actor, Event, EventInfo, Outbox};
     use autoxide_kernel::http::Schema;
     use autoxide_kernel::migration::prelude::*;
-    use autoxide_kernel::migration::{
-        HelperTable, ModuleMigrations, drop_helper_tables, helper_tables,
-    };
+    use autoxide_kernel::migration::{HelperTable, drop_helper_tables, helper_tables};
     use autoxide_kernel::module::{Manifest, Module, StartContext};
     use autoxide_kernel::tenancy::TenantContext;
-    use autoxide_kernel::unstable::content::{
-        ContentField, ContentKind, ContentRecord, ContentSource, Want,
-    };
-    use autoxide_kernel::unstable::migration::Migrator;
     pub(crate) use autoxide_kernel::unstable::storage::Storage;
     use autoxide_testkit::TestApp;
     use uuid::Uuid;
@@ -318,9 +313,7 @@ mod kit {
                 .migrations(|| vec![Box::new(ShopEvents)])
                 .permissions([permission()])
                 .events([SAVED, DELETED])
-                .unstable(|unstable| {
-                    unstable.content(KINDS.iter().copied(), FIELDS.iter().copied())
-                })
+                .content(KINDS.iter().copied(), FIELDS.iter().copied())
         }
 
         fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
@@ -396,28 +389,24 @@ mod kit {
 
     /// Lùi mọi migration của module (kể cả bước nâng bảng phụ của kernel xen giữa) rồi nâng lại.
     pub(crate) async fn redo(app: &TestApp) {
-        let all = crate::migration::all();
-        let migrator = Migrator::new(vec![ModuleMigrations::new("moderation", all)]).unwrap();
-        while !migrator.down(app.database(), "moderation", 1).await.unwrap().is_empty() {}
-        migrator.up(app.database()).await.unwrap();
+        while !app.migrate_down("moderation", 1).await.unwrap().is_empty() {}
+        app.migrate_up().await.unwrap();
     }
 
     /// Lùi tới trước m0003, đọc (bản ghi, nút) của các dòng AI như bản trước thấy, rồi nâng lại.
     pub(crate) async fn before_m0003(app: &TestApp) -> Vec<(Uuid, Uuid)> {
         use autoxide_kernel::unstable::db::SqlQueries as _;
-        let all = crate::migration::all();
-        let migrator = Migrator::new(vec![ModuleMigrations::new("moderation", all)]).unwrap();
         loop {
-            let undone = migrator.down(app.database(), "moderation", 1).await.unwrap();
+            let undone = app.migrate_down("moderation", 1).await.unwrap();
             assert!(!undone.is_empty());
-            if undone.iter().any(|step| step.name.contains("m0003")) {
+            if undone.iter().any(|step| step.contains("m0003")) {
                 break;
             }
         }
         let every = autoxide_testkit::all_tenants(app.database());
         let rows = every.read_latest();
         let rows = rows.sql("SELECT record_id, org_id FROM moderation_ai_check").all().await;
-        migrator.up(app.database()).await.unwrap();
+        app.migrate_up().await.unwrap();
         rows.unwrap()
     }
 

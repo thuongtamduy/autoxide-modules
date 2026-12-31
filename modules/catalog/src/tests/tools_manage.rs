@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::images::{PNG, set_public, upload};
-use super::tools::{call, done};
+use super::tools::{approved_call, call, done};
 use super::{ALL, Tree, id, ok, ok_as, on_sale, pan, problems, refused, simple};
 use crate::rules::tests::World;
 
@@ -127,7 +127,7 @@ impl Seeds {
     async fn locked_out(&self, app: &TestApp, who: &str) {
         let client = app.mcp(who).await.unwrap();
         for (name, args) in self.approved().into_iter().chain(self.others()) {
-            let (error, answer) = call(&client, name, args).await;
+            let (error, answer) = approved_call(app, who, &client, name, args).await;
             let answer = answer.to_string();
             assert!(error && answer.contains("not_found"), "{name}: {answer}");
             assert!(!answer.contains(MARK), "{name}: {answer}");
@@ -302,7 +302,10 @@ async fn agent_cho_duyet_lenh_xoa() {
         let bot = app.mcp("bot").await.unwrap();
         for (name, args) in seeds.approved() {
             let (error, answer) = call(&bot, name, args).await;
-            assert!(error && answer.to_string().contains("approval_required"), "{name}: {answer}");
+            // Xoá chứng cứ: mọi lệnh qua MCP chờ duyệt, và tool tự xin. Các tool kia chỉ agent phải chờ, và xin ở REST.
+            let asks = name == "erase_catalog_restriction_evidence";
+            let code = if asks { "kernel.approval_pending" } else { "approval_required" };
+            assert!(error && answer["code"] == code, "{name}: {answer}");
         }
         let item = |one: &Value| (one["version"].clone(), id(one));
         for ((version, id), path) in [
@@ -336,12 +339,21 @@ async fn agent_cho_duyet_lenh_xoa() {
         }
         // Người: xoá thật.
         let ada = app.mcp("ada").await.unwrap();
-        let lift =
+        // Gỡ ẩn: người gọi qua MCP cũng phải nêu đúng phiên bản đã đọc và chờ duyệt.
+        let shown = format!("/products/{}", seeds.restriction["product_id"].as_str().unwrap());
+        let shown = ok_as(app, "ada", "GET", &shown, None).await;
+        let mut lift =
             json!({"id": seeds.restriction["id"], "version": "*", "lift_reason": "Đã xử lý"});
-        done(&ada, "lift_catalog_restriction", lift).await;
+        let (error, answer) = call(&ada, "lift_catalog_restriction", lift.clone()).await;
+        assert!(error && answer["code"] == "kernel.approval_version_required", "{answer}");
+        lift["version"] = shown["version"].clone();
+        let (error, answer) = call(&ada, "lift_catalog_restriction", lift.clone()).await;
+        assert!(error && answer["code"] == "kernel.approval_pending", "{answer}");
+        let lifted = approved_call(app, "ada", &ada, "lift_catalog_restriction", lift).await;
+        assert!(!lifted.0, "{}", lifted.1);
         for (name, args) in seeds.approved() {
             // `restore_product` ở trên đã lấy hàng ra khỏi thùng rác; hàng mẫu không phải hàng số; giấy tờ mẫu đã xác nhận.
-            let (error, answer) = call(&ada, name, args).await;
+            let (error, answer) = approved_call(app, "ada", &ada, name, args).await;
             let refused =
                 matches!(name, "purge_product" | "recall_digital_file" | "delete_document");
             assert_eq!(error, refused, "{name}: {answer}");

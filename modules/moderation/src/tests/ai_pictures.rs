@@ -169,3 +169,23 @@ async fn anh_vua_thoi_cong_khai_thi_khong_gui() {
     .await
     .unwrap();
 }
+
+/// Ảnh mà `files` không bao giờ đưa ra được (không bỏ được thông tin kèm trong ảnh): bỏ qua ảnh đó ngay, phần chữ được xem ở lần đầu.
+#[tokio::test]
+async fn anh_khong_dua_ra_duoc_thi_bo_qua() {
+    TestDatabase::run(async |test| {
+        let stage = stage(test).await;
+        let id = stage.shelf.put(&stage.tenant, root(&stage.app), "Chữ XẤU");
+        let sealed = Uuid::now_v7();
+        let key = format!("shop.item:{id}");
+        stage.drawer.0.lock().unwrap().push((key, sealed, "sealed", vec![1]));
+        stage.shelf.edit(&stage.tenant, id, |record| record.picture("photo", sealed));
+        stage.turn_on(json!({"pictures": true})).await;
+        stage.wait(Duration::from_secs(31)).await;
+        let calls = stage.robot.take();
+        assert_eq!((calls.len(), calls[0].images), (1, 0));
+        assert_eq!(only(&stage.app).await["ai_matches"][0]["excerpt"], json!("Chữ XẤU"));
+    })
+    .await
+    .unwrap();
+}

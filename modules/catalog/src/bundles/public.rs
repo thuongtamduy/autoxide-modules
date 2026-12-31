@@ -64,7 +64,7 @@ pub(crate) async fn contents(
         return Ok(Contents::default());
     }
     let rows = read.find::<Product>().filter(Product::ID.is_in(ids.clone())).all().await?;
-    let find = read.find::<Product>().filter(view.on_sale(read, None, &[]));
+    let find = read.find::<Product>().filter(view.on_sale(read, &[]));
     let listed = find.filter(Product::ID.is_in(ids)).select((Product::ID,)).all().await?;
     let products = assemble(read, rows).await?;
     Ok(Contents {

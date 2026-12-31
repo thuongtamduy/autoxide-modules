@@ -3,12 +3,12 @@
 use std::sync::Mutex;
 
 use autoxide_kernel::access::Principal;
+use autoxide_kernel::content::{
+    ContentChecker, ContentRecord, Finding, OutsideUse, Place, Verdict,
+};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::i18n::Language;
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::unstable::content::{
-    ContentChecker, ContentRecord, Finding, OutsideUse, Place, Verdict,
-};
 
 use super::*;
 

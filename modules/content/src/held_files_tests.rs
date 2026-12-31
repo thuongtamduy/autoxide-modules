@@ -302,11 +302,10 @@ async fn xoa_tac_gia_thi_bao_anh_con_cong_khai() {
         let third = author("ba", &photo).await;
         let person = Subject::Contact(uuid(&third));
         let tenant = app.default_tenant();
-        let subjects = app.modules().personal_data();
-        let export = subjects.subjects().export(&tenant, &person).await.unwrap();
+        let export = app.export_subject_data(&tenant, &person).await.unwrap();
         let export = serde_json::to_value(export).unwrap().to_string();
         assert!(export.contains(expected["url"].as_str().unwrap()), "{export}");
-        subjects.subjects().erase(&tenant, &person).await.unwrap();
+        app.erase_subject_data(&tenant, &person).await.unwrap();
         assert!(!downloads(&app, &expected["url"]).await, "đòi xoá dữ liệu thì ảnh phải đóng");
 
         let fourth = author("bon", &private).await;

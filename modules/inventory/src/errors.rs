@@ -91,24 +91,15 @@ pub(crate) fn serial_not_found(id: Uuid) -> Error {
 }
 
 /// Việc sửa tồn hay giá vốn ở chỗ không có bước duyệt: AI agent, và mọi chương trình gọi qua MCP (tài khoản dịch vụ, app cũng vậy), thì không.
+/// Chỗ có bước duyệt (`adjust_stock`, `post_count`, `settle_transfer`, `set_costs`, `remove_serials`) do core giữ: agent chờ ở REST, mọi lệnh chờ ở MCP.
 pub(crate) fn by_a_person(principal: &Principal) -> Result<(), Error> {
     if principal.via_mcp() || principal.actor_kind() == ActorKind::Agent {
-        return Err(needs_person());
+        return Err(Error::forbidden(
+            "inventory.needs_a_person",
+            "Nobody can approve this command here: an agent, and any program over MCP, may not correct stock, costs or serial numbers by itself. Use the command that asks a person first: adjust stock, set costs, post a count, settle a transfer or remove serial numbers.",
+        ));
     }
     Ok(())
-}
-
-/// Lệnh mà AI agent phải chờ người duyệt. Chỉ REST có bước duyệt (lõi bắt agent chờ, duyệt xong thì gửi lại cũng qua REST), nên lệnh tới qua MCP thì không ai duyệt
-/// được, dù chương trình đó cầm phiên của người, tài khoản dịch vụ hay app.
-pub(crate) fn approvable(principal: &Principal) -> Result<(), Error> {
-    if principal.via_mcp() { Err(needs_person()) } else { Ok(()) }
-}
-
-fn needs_person() -> Error {
-    Error::forbidden(
-        "inventory.needs_a_person",
-        "Nobody can approve this command here: an agent, and any program over MCP, may not correct stock, costs or serial numbers by itself. Send it to its REST endpoint, where a person approves what an agent asks for.",
-    )
 }
 
 pub(crate) fn refuse(problems: Vec<FieldError>) -> Result<(), Error> {

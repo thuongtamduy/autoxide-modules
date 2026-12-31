@@ -31,7 +31,7 @@ Mỗi module chỉ BẮT BUỘC có MCP: việc làm được qua REST có tool 
 
 | Thứ | Khi làm thì |
 | --- | --- |
-| AI (bộ quét nội dung) | Khai cách đọc trường người dùng nhập với core (`unstable::content`, ở `modules/<module>/src/moderation.rs`; cách khai ở mục Module `moderation`). Đã khai thì khai đủ mọi trường của module: khai thiếu thì cửa hàng tưởng trường đó đang được quét |
+| AI (bộ quét nội dung) | Khai cách đọc trường người dùng nhập với core (`autoxide_kernel::content`, ở `modules/<module>/src/moderation.rs`; cách khai ở mục Module `moderation`). Đã khai thì khai đủ mọi trường của module: khai thiếu thì cửa hàng tưởng trường đó đang được quét |
 | Thông báo | Báo đúng người có quyền, qua module `notifications` của core; "nếu có", không bắt cài |
 | Nhập / xuất file | Có chạy thử và lỗi theo dòng khi nhập; đúng quyền khi xuất |
 | Tìm kiếm chung | Khai thứ tìm được: tên, địa chỉ mở, quyền xem (`FinderSource`) |
@@ -98,18 +98,15 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   (`migration_tests.rs`): schema phải đúng y bước trước, dòng và giá trị còn nguyên trừ thứ migration cố ý đổi. Bảng mới mà chưa có dữ liệu
   mẫu ở `fill` thì test đỏ. Lùi m0003 đưa mọi mục về nháp: bản trước không có bản đã đăng, để `published` thì nâng lại quản trị thấy
   "đang đăng" mà website 404 (chỉ sửa `down`, `up` và schema không đổi).
-- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, trừ MỘT chỗ: `unstable::content` (khai trường nội dung, `ContentSource`, `Contents`, `ContentChecker`), vì hợp đồng đó
-  của core chưa có bản ổn định (`CORE-REQUESTS.md` xin đưa lên ổn định). Vì vậy cả mười module bật feature `unstable` của kernel ở `[dependencies]`, và trình biên dịch không còn chặn thứ
-  thử nghiệm khác: người xem lại phải giữ. Nâng core thì đọc kỹ phần này trước.
-  Ngoài ra chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::storage::Storage` (kho file trong bộ nhớ), `unstable::config::ConfigSource` (đọc cấu hình giả),
-  `unstable::access::StepUp` (người phải xác nhận lại đăng nhập), `unstable::access::PermissionHolders` (gửi thật qua `notifications`), `unstable::migration::Migrator` (lùi /
-  nâng tay), `unstable::db::SqlQueries` (bảng không có record) và feature `unstable` của `autoxide-testkit` (xuất / xoá dữ liệu của một người). Chúng nằm trong
-  khối `#[cfg(test)] mod … {}` (`content/src/support_tests.rs`…), dạng duy nhất luật `unstable-feature` của core nhận là mã test. Bỏ dấu tiếng Việt cho slug và tìm kiếm tự viết
+- Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, và không module nào bật feature `unstable` của kernel ở `[dependencies]`: dùng nhầm thứ thử nghiệm thì không biên dịch được.
+  Chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::storage::Storage` (kho file trong bộ nhớ), `unstable::config::ConfigSource` (đọc cấu hình giả),
+  `unstable::access::PermissionHolders` (gửi thật qua `notifications`), `unstable::access::{Authenticator, PermissionCatalog}` (dựng bộ kiểm lại quyền), `unstable::migration::Migrator` (nâng đúng một bước), `unstable::db::SqlQueries` (bảng không có record),
+  và `TestApp::modules` (lấy `Contents` của app). Chúng nằm sau feature `unstable` của `autoxide-testkit` ở `[dev-dependencies]`, trong khối `#[cfg(test)] mod … {}` (`content/src/support_tests.rs`…), dạng duy nhất luật `unstable-feature` của core nhận là mã test. Bỏ dấu tiếng Việt cho slug và tìm kiếm tự viết
   (`modules-common/src/text.rs`, bảng chữ có dấu) thay vì `search::fold` của kernel: vài chục dòng, không
   phải thêm thư viện.
 - Database: chỉ hỗ trợ và chỉ test trên SQLite và PostgreSQL 19 (chủ dự án, 25/12/2026). CI dùng `postgres:19-alpine`. Không dùng thứ chỉ PostgreSQL có.
-- Ghim core theo tag phát hành (hiện `v0.10.0`); mọi dòng `autoxide…` trong `Cargo.toml` cùng mốc (`autoxide-auth`, `-privacy`, `-mail` chỉ cho test của `server`); CI cài `cargo-autoxide` theo mốc đọc từ `Cargo.toml` (`scripts/core-ref.sh`).
-- **Không giữ nhau bằng `Arc` thành vòng:** module góp một `SettingGuard` thì guard đó sống trong dịch vụ cài đặt của core, mà module nào cũng giữ dịch vụ đó; guard giữ ngược lại module bằng `Arc` là không gì được giải phóng, kèm mọi kết nối database. Guard, và phần đưa cho module khác giữ, dùng `Weak`.
+- Ghim core theo tag phát hành (hiện `v0.11.0`); mọi dòng `autoxide…` trong `Cargo.toml` cùng mốc (`autoxide-auth`, `-privacy`, `-mail` chỉ cho test của `server`); CI cài `cargo-autoxide` theo mốc đọc từ `Cargo.toml` (`scripts/core-ref.sh`).
+- **Hai module không giữ nhau bằng `Arc` thành vòng:** phần đưa thẳng cho module khác giữ (`Content::keep_addresses`, `plug_purchases`) mà cần gọi lại module đó thì dùng `Weak`; không thì không gì được giải phóng, kèm mọi kết nối database. Thứ góp cho core (`SettingGuard`, `contribute`) thì giữ `Arc` được: core tự bỏ chúng khi chương trình dừng.
   `server/tests/released.rs` dựng mọi module rồi bỏ app và đòi mọi phần công bố phải chết theo. Chương trình thật không thấy lỗi này (nó sống tới lúc tắt), nhưng mỗi app trong test để lại khoảng 50 MB: 20 bài của `shipping` chạy một luồng từng lên 1,6 GB và còn tăng, nay đứng ở 0,6 GB.
 - Thread chạy test có stack 8 MiB (`RUST_MIN_STACK` trong `.cargo/config.toml`, như core): bản debug của một request qua
   khoảng 20 lớp middleware dùng quá 2 MiB mặc định nên test dài tràn stack. Chương trình chạy thật không cần: core tự đặt
@@ -712,9 +709,8 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   - **Khắc phục:** `lift-and-publish` gỡ ẩn và đăng bản nháp đã sửa trong một transaction, nên bản vi phạm không hiện lại. Tách endpoint với `lift` vì
     đăng là biên tập thường, không được chạy khi khách chỉ đọc.
   - **Quyền:** `content.restrictions.manage` (ẩn) tách khỏi `content.publish`; `content.restrictions.lift` (gỡ ẩn, xoá bản gốc) là quyền riêng, mức rủi ro cao. Đọc sổ:
-    một trong hai. Mọi việc cần thêm `content.read`, vì sổ mang nguyên văn bài. Agent gỡ ẩn hay xoá bản gốc phải có người duyệt (REST `approval = "agent"`, tool
-    MCP từ chối và chỉ sang REST), và lần duyệt gắn với đúng phiên bản ở `If-Match`: agent bỏ trống hay gửi `*` thì 428, mục đổi sau khi duyệt thì 412 (core). Còn hở như mọi module: client MCP dùng API
-    key loại `human` được core coi là người. Ẩn và gỡ ẩn chạy khi khách chỉ đọc hay nút đang khoá.
+    một trong hai. Mọi việc cần thêm `content.read`, vì sổ mang nguyên văn bài. Agent gỡ ẩn hay xoá bản gốc phải có người duyệt (REST `approval = "agent"`), và ở MCP thì MỌI lệnh phải chờ, dù bên gọi là phiên của người
+    (`requires_approval_over_mcp`): tool tự xin, người duyệt ở ngoài MCP, gọi lại đúng lệnh thì chạy một lần. Lần duyệt gắn với đúng phiên bản (`If-Match`, hay `version` của tool): bỏ trống hay gửi `*` thì 428, mục đổi sau khi duyệt thì 412 (core). Ẩn và gỡ ẩn chạy khi khách chỉ đọc hay nút đang khoá.
   - **Gỡ ẩn** phải có lý do; lệnh theo yêu cầu của cơ quan phải thêm căn cứ được hiện lại (`lift_basis`).
   - **Sổ** giữ nguồn, căn cứ, cơ quan, kênh nhận, số văn bản, giờ nhận, hạn, ai ẩn / gỡ và lúc nào, nguyên văn bản đang đăng lúc ẩn. Sống lâu hơn mục, giữ
     24 tháng sau khi gỡ ẩn rồi job `content.clean_restrictions` xoá; ID người làm ở lại cả khi tài khoản bị xoá, tới hết hạn đó. Event mang ID, nguồn, loại, hạn và địa chỉ
@@ -1825,6 +1821,7 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
 - **Mới nhất** là lần ĐẦU mở bán, không phải lúc tạo; ngừng rồi bán lại không thành hàng mới. Bán chạy, điểm đánh giá: chờ `orders`.
 - **Tìm:** bộ tìm của core (`autoxide_kernel::search`). Mỗi từ gõ phải là ĐẦU một từ trong tên, tóm tắt, thương hiệu, SKU, mã vạch hay từ đồng nghĩa; trước đây là chứa chuỗi bất kỳ trong tên và
   tóm tắt. SKU tìm được cả khi viết liền. Chỉ mã của biến thể đang bật. Có chữ tìm thì mặc định sắp theo mức khớp.
+  Sắp theo giá hay ngày thì chữ tìm là một câu con trên bảng chữ (`search::TEXTS.matches`): từ hiếm (một SKU) đi từ chỉ mục chữ trên cả hai database, từ phổ biến đi theo index của danh sách. Core tự chọn, bằng một câu đọc mẫu ngắn trên SQLite.
 - **Từ đồng nghĩa** (`/catalog/synonyms`, tối đa 500 nhóm, mỗi nhóm 2–20 từ) là vốn từ chung của cả khách, cần `catalog.manage` ở nút gốc. Ghép vào khoá tìm lúc ghi, nên câu tìm không chậm đi; sửa nhóm thì job tính lại các sản phẩm liên quan.
 - **Job `catalog.refresh_lists`** tính lại khi đổi tên thương hiệu, từ đồng nghĩa, dời nút. Chạy hai lượt: ngay, và sau 10 phút. Trên PostgreSQL, lệnh ghi sản phẩm đang dở lúc
   đổi từ đồng nghĩa còn dùng nhóm cũ mà lượt đầu chưa thấy sản phẩm đó (đã dựng lại được bằng test); lượt sau sửa. Đã loại: khoá ở đường ghi sản phẩm (mọi lệnh ghi của khách xếp hàng). Tới khi nó xong thì ô tìm, thứ tự và bộ lọc giá chưa theo kịp; giá của từng sản phẩm vẫn đúng.
@@ -1833,7 +1830,7 @@ Do phiên thiết kế `catalog` chốt 23/12/2026, chủ dự án đã duyệt 
 - **Chấp nhận:** gõ đúng SKU của một cỡ combo đang thiếu món, hay cỡ chưa có giá ở tiền tệ bán mới, vẫn ra sản phẩm (cỡ đó không hiện). Lựa chọn của thuộc tính lọc được là công khai: khi đếm quá giờ, bộ lọc trả cả lựa chọn chưa hàng nào đang bán dùng.
 - **Dữ liệu có từ trước m0019:** migration ghi đủ, gồm giá đặt riêng đang chạy và đã hẹn, bằng chính hàm của `sync`; có test lùi về trước m0019 rồi nâng lại.
 
-- **Số đo** (24/12/2026, core 0.5.0, bản debug, máy 4 nhân, 30.000 sản phẩm, 120.000 biến thể, một phần mười hàng có giá đặt riêng; ms cả request, số giữa của 3 lần, chênh nhau tới 2 lần giữa các lượt đo; PostgreSQL đã `ANALYZE`, SQLite chưa):
+- **Số đo** (24/12/2026, core 0.5.0, bản debug, máy 4 nhân, 30.000 sản phẩm, 120.000 biến thể, một phần mười hàng có giá đặt riêng; ms cả request, số giữa của 3 lần, chênh nhau tới 2 lần giữa các lượt đo; PostgreSQL đã `ANALYZE`, SQLite chưa; dòng "tìm một SKU, giá tăng" của SQLite đo khi câu con còn đọc từng dòng chữ, chưa đo lại):
 
   | Request | PostgreSQL 16 | SQLite |
   | --- | --- | --- |
@@ -2414,9 +2411,9 @@ Bộ quét nội dung: từ khoá (luôn chạy) và AI bằng khoá của cửa
 
 ### Ranh giới, ai phụ thuộc ai
 
-- Hợp đồng nằm ở core (`autoxide_kernel::unstable::content`, hướng dẫn `docs/guides/content-scanning.md` của core), thay trait `Source` trước đây của repo này (26/12/2026). Module khai trường và loại bản ghi trong manifest, đóng góp một `ContentSource`;
+- Hợp đồng nằm ở core (`autoxide_kernel::content`, hướng dẫn `docs/guides/content-scanning.md` của core), thay trait `Source` trước đây của repo này (26/12/2026). Module khai trường và loại bản ghi trong manifest, đóng góp một `ContentSource`;
   `moderation` đọc mọi module qua `Contents`. Không module nào phụ thuộc `moderation`, và nó đăng ký ở đâu trong server cũng được. Không cài nó thì phần khai không ai đọc và các module chạy như cũ.
-- Core giữ các luật chung, nên `moderation` không tự kiểm nữa: trường không khai thì nạp ra là lỗi, tên trường kiểu mật khẩu hay giấy tờ thì server không khởi động, chỉ thứ công khai được ra ngoài (`Contents::outside`), ai được xem bản ghi nào (`Contents::may_read`).
+- Core giữ các luật chung, nên `moderation` không tự kiểm nữa: trường không khai thì nạp ra là lỗi, tên trường kiểu mật khẩu hay giấy tờ thì server không khởi động, chỉ thứ công khai được ra ngoài (`Contents::outside_part`), ai được xem bản ghi nào (`Contents::may_read`).
 - **Không quét loại có chủ hay có dữ liệu cá nhân** (AI quyết, 26/12/2026): core cũng khai phần của nó, trong đó tên file người ta tải lên là dữ liệu cá nhân có chủ. Quét thì phải ghi chủ của từng mục, xoá theo khi tài khoản bị xoá, và giữ đúng phần che
   tên; đổi lại chỉ báo được tên file, mà ảnh thì đã được xem cùng bản ghi gắn nó. Tên đơn vị, nhóm của core thì quét từ khoá như mọi chữ khác. Quét loại có chủ là một quyết định riêng.
 - Không gọi `Contents::conclude`: module gốc chưa module nào làm gì với kết luận, gọi chỉ tốn thêm một lần nạp. Có module cần thì gọi sau khi ghi mục.
@@ -2693,8 +2690,8 @@ Do phiên thiết kế `inventory` chốt 26/12/2026 (kho, sổ, giữ hàng) v�
   Theo khu: phiếu có `location`, danh sách phải đếm (`/sheet`) là các lô ở chỗ bắt đầu bằng chuỗi đó. Đếm mù (`blind`): người chỉ có `inventory.count` hay `inventory.read` không thấy số sổ và chênh lệch của phiếu tới khi chốt; người chốt (`inventory.adjust`) thấy, vì họ phải quyết. Người có `inventory.read` vẫn xem được tồn ở
   màn khác, nên người đếm chỉ nên có `inventory.count`: khi đó họ không thấy số sổ của phiếu nào tới khi chốt, kể cả phiếu mở không mù, và không mở được phiếu của nhánh khác. Phiếu đã chốt thì họ xem được số sổ của lần kiểm đó, không phải số lúc này.
 - **AI agent không tự sửa tồn:** điều chỉnh tay, chốt kiểm kê, giải quyết chênh lệch, khai giá vốn, gỡ số sê-ri đều chờ người duyệt. Chỗ không có bước duyệt (điều chỉnh qua `POST /movements`, phiếu nhập / xuất với lý do mất, tìm thấy, ghi sai, vỡ, hết hạn hay "khác", `take_held`, nhận thừa so với phiếu chuyển hay đơn mua, huỷ phiếu chuyển đã nhận một phần, nêu tiền lúc hàng vào kho, file kiểm kê, tồn đầu kỳ, giá vốn) thì agent, và mọi lệnh qua MCP (cả tài khoản dịch vụ, app), bị từ chối: 403 `inventory.needs_a_person`. Agent vẫn nhập, xuất, nhận hàng theo đúng đơn mua (đơn giá là của đơn), giữ và trừ hàng: đó là ghi lại việc hàng ngày, sổ nói rõ agent làm, và quyền mua hàng là quyền riêng.
-  **Qua MCP thì không ai duyệt được,** dù bên gọi là phiên của người, tài khoản dịch vụ hay app: cầm phiên đó có thể là một agent. Nên cả năm lệnh chờ duyệt (`adjust_stock`, `post_count`, `settle_transfer`, `set_costs`, `remove_serials`) đều bị module từ chối ở MCP với `inventory.needs_a_person`; agent gửi lệnh tới REST,
-  nhận yêu cầu duyệt, và gửi lại đúng lệnh đó sau khi có người duyệt. Tài khoản dịch vụ và app gọi REST thì chạy theo quyền được cấp, như mọi module: khoá của một agent phải là loại agent.
+  **Qua MCP thì mọi lệnh đều phải chờ,** dù bên gọi là phiên của người, tài khoản dịch vụ hay app: cầm phiên đó có thể là một agent. Năm lệnh có bước duyệt (`adjust_stock`, `post_count`, `settle_transfer`, `set_costs`, `remove_serials`) khai `requires_approval_over_mcp`: tool tự xin (`kernel.approval_pending`), người duyệt ở ngoài MCP,
+  rồi gọi lại đúng lệnh thì chạy một lần. Hai lệnh trên một phiếu phải nêu đúng `version` đã đọc. Ở REST thì chỉ khoá loại agent phải chờ. Tài khoản dịch vụ và app gọi REST thì chạy theo quyền được cấp, như mọi module: khoá của một agent phải là loại agent.
 - **Gọi lại lệnh lập phiếu** (phiếu nhập / xuất, điều chỉnh, chuyển, đơn mua): `key` tuỳ chọn, riêng của từng kho và từng loại lệnh, trả lại phiếu cũ; cùng khoá mà khác nội dung là 409. Có nó vì `Idempotency-Key` của core hết hạn.
 
 ### Quyền

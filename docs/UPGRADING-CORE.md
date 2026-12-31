@@ -48,6 +48,31 @@ dựng gói.
 
 Điều người vận hành và người viết bộ nối phải biết khi lên mốc đó, ngoài ghi chú của core.
 
+### v0.11.0
+
+Không module nào ở đây đổi bảng. Core dựng lại một chỉ mục của bảng giao webhook: giữ nhiều lần giao thì `migrate up` lâu hơn, và lệnh ghi vào bảng đó chờ trong lúc ấy.
+
+Người vận hành:
+
+- **Ảnh công khai được gửi đi không kèm thông tin trong ảnh** (nơi chụp, máy chụp). Ảnh mà máy chủ không bỏ được phần đó (ảnh thô của máy ảnh, Photoshop, file hỏng) thì không công khai được nữa (`409 files.location_not_removable`), và ảnh loại đó đã công khai từ trước thì địa chỉ của nó trả `404`: ảnh sản phẩm, ảnh bài, banner
+  dùng nó sẽ trống trên website. Nâng xong thì xem lại các trang chính, thay bằng JPEG, PNG hay WebP. File hàng số (`catalog`) người mua tải về vẫn đúng như file đã tải lên.
+- **Lệnh phải có người duyệt khi gọi qua MCP:** gỡ ẩn và xoá bản gốc của lệnh ẩn (`content`, `catalog`), điều chỉnh tồn, khai giá vốn, chốt kiểm kê, giải quyết chênh lệch chuyển kho, gỡ số sê-ri (`inventory`). Ai gọi qua MCP cũng phải chờ, kể cả phiên đăng nhập của người đủ quyền: trước đây người gọi được ngay lệnh gỡ ẩn, còn lệnh tồn kho thì bị từ chối. Tool tự tạo
+  yêu cầu (`kernel.approval_pending`); người duyệt bấm ở ứng dụng; gọi lại đúng lệnh đó thì chạy một lần. Không ai duyệt được qua MCP nữa (`kernel.approval_outside_mcp`): cần có người trực màn duyệt. REST không đổi.
+- **Khoá API gắn với một đơn vị** chỉ còn thấy và quản được tài khoản nằm trọn trong đơn vị đó. Phần mềm nào dùng khoá như vậy để tạo tài khoản hay sửa vai trò thì cấp khoá của cả khách.
+
+Người viết ứng dụng và bộ nối gọi vào các module:
+
+- **Máy chủ bận** trả `503 database_busy` kèm `Retry-After` (trước là `500`): chờ rồi gửi lại.
+- **Gửi lại lệnh có `Idempotency-Key`** (đặt đơn, ghi tiền, tạo vận đơn) có thể nhận `409 idempotency_result_unknown`: lần trước đã ghi một phần rồi hỏng. ĐỪNG đổi khoá để gửi lại ngay: đọc lại đơn, phiếu xem lệnh đã có tác dụng chưa.
+- **Tham số sai của tool MCP** nay là `invalid_body`, mỗi trường một dòng trong `errors`, không nhắc lại giá trị đã gửi (trước: `validation_failed` trên `arguments`).
+- **Tool `lift_restriction`, `lift_restriction_and_publish`, `lift_catalog_restriction`, `post_count`, `settle_transfer`** đòi đúng `version` đã đọc, không nhận `*` (`kernel.approval_version_required`).
+
+Người viết module ngoài repo này:
+
+- Khai trường nội dung: `autoxide_kernel::content` và `Manifest::content(…)`; bỏ feature `unstable` của kernel ở `[dependencies]`.
+- Nơi tự cài trait `Files` thêm `open_cleaned` và `cleaned_size`. File gửi ra ngoài hệ thống thì lấy bằng `open_cleaned`.
+- Test bỏ `TestApp` mà còn dùng service của nó thì nhận `503 shutting_down`: giữ app sống tới hết bài.
+
 ### v0.10.0
 
 Core bỏ hẳn: tách / gộp / dời khách thuê, database riêng cho từng khách, sandbox, khách cha–con, gói bật / tắt module và tính năng, GraphQL, SCIM. Các module ở đây bỏ mọi phần phục vụ chúng. Làm theo thứ tự:

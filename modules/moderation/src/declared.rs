@@ -1,7 +1,7 @@
 //! Trường nhập của chính module này, khai như mọi module khác. Không trường nào được quét: từ khoá là thứ để TÌM, quét nó thì từ nào cũng khớp
 //! chính mình.
 
-use autoxide_kernel::unstable::content::ContentField;
+use autoxide_kernel::content::ContentField;
 
 pub(crate) const FIELDS: &[ContentField] = &[
     ContentField::never(

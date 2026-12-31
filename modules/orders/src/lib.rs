@@ -100,7 +100,7 @@ impl Module for OrdersModule {
         .retention(retention())
         .translation("vi", include_str!("../locales/vi.json"))
         .error_docs(ERROR_DOCS)
-        .unstable(|unstable| unstable.content([], moderation::FIELDS.iter().copied()))
+        .content([], moderation::FIELDS.iter().copied())
     }
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {

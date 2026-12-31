@@ -102,7 +102,7 @@ impl Module for ShippingModule {
         .error_docs(ERROR_DOCS)
         // Event của đơn bị lỡ lúc module tắt: so lại mọi kiện đang mở với đơn.
         .after_missed_events(jobs::START_DAY)
-        .unstable(|unstable| unstable.content([], moderation::FIELDS.iter().copied()));
+        .content([], moderation::FIELDS.iter().copied());
         files::declare(manifest)
     }
 

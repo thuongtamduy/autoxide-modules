@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use autoxide_kernel::access::{ActorKind, Principal};
+use autoxide_kernel::access::Principal;
 use autoxide_kernel::error::{Error, FieldError};
 use autoxide_kernel::http::{Schema, Validate};
 use autoxide_kernel::mcp::{PageInput, Tool};
@@ -88,8 +88,8 @@ impl RestrictCatalogInput {
 pub(crate) struct LiftCatalogRestrictionInput {
     /// Id of the restriction.
     id: Uuid,
-    /// The `version` of the PRODUCT or CATEGORY you read (`*`: whatever the version; not for agents).
-    version: String,
+    /// The `version` of the PRODUCT or CATEGORY you read. Always send it, never `*`: a person approves showing it as you saw it.
+    version: Option<String>,
     /// Why it may be shown again, 1 to 1000 characters.
     lift_reason: String,
     /// The document or decision that lets it be shown again; required when the authorities asked for the restriction.
@@ -168,18 +168,17 @@ pub(super) fn all(service: &Arc<RestrictionService>) -> Vec<Tool> {
              The products in it stay on sale: hide each one that breaks the law too. Give the legal `basis`.",
             Target::Category,
         ),
-        // Đưa thứ từng bị yêu cầu gỡ trở lại website là việc người chịu trách nhiệm quyết: agent chờ duyệt.
+        // Đưa thứ từng bị yêu cầu gỡ trở lại website là việc người chịu trách nhiệm quyết: mọi lệnh qua MCP chờ duyệt.
         Tool::new(
             "lift_catalog_restriction",
             "Lift a legal restriction of a product or category: with no other one left, buyers see it again as it is now. Send \
              the `version` of the product or category.",
             move |tenant: TenantContext, principal: Principal, input: LiftCatalogRestrictionInput| {
                 let service = lift.clone();
-                let agent = principal.actor_kind() == ActorKind::Agent;
                 async move {
-                    let expected = expected(&input.version)?;
-                    if agent && expected.is_none() {
-                        // Như REST: người duyệt đồng ý cho hiện lại đúng bản họ đã xem, không phải bản agent sửa sau đó.
+                    let expected = expected(input.version.as_deref().unwrap_or_default())?;
+                    if expected.is_none() {
+                        // Như REST: người duyệt đồng ý cho hiện lại đúng bản họ đã xem, không phải bản sửa sau đó. Core đã đòi trước khi xin.
                         return Err(Error::validation(vec![FieldError::new(
                             "version",
                             "required",
@@ -194,7 +193,7 @@ pub(super) fn all(service: &Arc<RestrictionService>) -> Vec<Tool> {
                 }
             },
         )
-        .requires_approval_for_agent()
+        .requires_approval_over_mcp()
         .allowed_while_read_only()
         .requires(CATALOG_RESTRICTIONS_LIFT)
         .also_requires(CATALOG_READ),
@@ -252,7 +251,7 @@ pub(super) fn all(service: &Arc<RestrictionService>) -> Vec<Tool> {
             },
         )
         .destructive()
-        .requires_approval_for_agent()
+        .requires_approval_over_mcp()
         .requires(CATALOG_RESTRICTIONS_LIFT)
         .also_requires(CATALOG_READ),
     ]

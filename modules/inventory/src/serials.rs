@@ -22,7 +22,7 @@ use crate::counts::lot_required;
 use crate::entity::{
     Reservation, ReservationLine, Serial, SerialMove, Warehouse, hold_status, serial_state,
 };
-use crate::errors::{approvable, hold_not_found, refuse, serial_not_found, variant_not_found};
+use crate::errors::{hold_not_found, refuse, serial_not_found, variant_not_found};
 use crate::events::SerialsChanged;
 use crate::hold_parts::shrink;
 use crate::leaving::{Shift, follow_pieces, promised_before, spoken_for};
@@ -498,7 +498,6 @@ impl InventoryService {
         variant_id: Uuid,
         codes: &[String],
     ) -> Result<i64, Error> {
-        approvable(principal)?;
         let (codes, _) = checked(codes, None)?;
         let codes = &codes;
         let who = &Who::of(principal);

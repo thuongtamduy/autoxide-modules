@@ -19,6 +19,23 @@ async fn run(client: &McpClient, name: &str, args: Value) -> Result<Value, Strin
     Ok(body["data"].take())
 }
 
+/// Tool mà mọi lệnh qua MCP chờ duyệt: gọi, `who` duyệt ở REST, rồi gọi lại đúng lệnh đó. `client`: MCP của `who`.
+async fn run_approved(
+    app: &TestApp,
+    who: &str,
+    client: &McpClient,
+    name: &str,
+    args: Value,
+) -> Result<Value, String> {
+    let asked = client.call_tool(tool(&format!("content.{name}"), args.clone())).await.unwrap();
+    let asked = asked.structured_content.unwrap();
+    assert_eq!(asked["code"], "kernel.approval_pending", "{asked}");
+    let uri = format!("{}/approve", asked["approval"]["url"].as_str().unwrap());
+    let given = app.post(&uri).token(who).send().await.unwrap();
+    assert!(given.status_code().is_success(), "{}", given.text());
+    run(client, name, args).await
+}
+
 async fn get(app: &TestApp, uri: &str) -> (StatusCode, Value) {
     let (status, body) = call(app, "GET", uri, "north", None).await;
     (status, body["data"].clone())
@@ -117,11 +134,13 @@ async fn phien_ban_xem_truoc_va_so_lenh_an() {
         assert_eq!(other, Err("content.restriction_not_found".to_owned()));
         // Còn hiệu lực thì là chứng cứ: chưa xoá được.
         let erase = json!({"id": restriction, "erase_reason": "theo yêu cầu"});
-        let kept = run(&north, "erase_restriction_content", erase.clone()).await;
+        let kept =
+            run_approved(&app, "north", &north, "erase_restriction_content", erase.clone()).await;
         assert_eq!(kept, Err("content.restriction_active".to_owned()));
         let lift = json!({"lift_reason": "nhầm"});
         made(&app, &format!("/restrictions/{restriction}/lift"), "north", lift).await;
-        let erased = run(&north, "erase_restriction_content", erase).await.unwrap();
+        let erased = run_approved(&app, "north", &north, "erase_restriction_content", erase).await;
+        let erased = erased.unwrap();
         assert_eq!(erased["id"], json!(restriction));
         let (_, detail) = get(&app, &format!("/restrictions/{restriction}")).await;
         assert_eq!(detail["content"], Value::Null);

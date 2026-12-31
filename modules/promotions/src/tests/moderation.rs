@@ -1,14 +1,9 @@
 //! Khai trường cho bộ quét nội dung: đủ mọi trường nhập thật; tên và thể lệ người mua đọc thì được quét, chỉ ra ngoài khi đang công khai.
 
-use self::kit::{ContentSource as _, Want};
+use autoxide_kernel::content::{ContentSource as _, Want};
+
 use super::*;
 use crate::moderation::Declared;
-
-/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
-#[cfg(test)]
-mod kit {
-    pub(super) use autoxide_kernel::unstable::content::{ContentSource, Want};
-}
 
 #[tokio::test]
 async fn khai_du_moi_truong_nhap() {

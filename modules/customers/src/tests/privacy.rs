@@ -13,21 +13,20 @@ const PHONE: &str = "+84912345678";
 
 async fn of_account(app: &TestApp, user: u128) -> Value {
     let tenant = app.default_tenant();
-    let all = app.modules().personal_data().export(&tenant, Uuid::from_u128(user)).await.unwrap();
+    let all = app.export_personal_data(&tenant, Uuid::from_u128(user)).await.unwrap();
     all["customers"].clone()
 }
 
 async fn of_subject(app: &TestApp, subject: &Subject) -> Value {
     let tenant = app.default_tenant();
-    app.modules().personal_data().subjects().export(&tenant, subject).await.unwrap()["customers"]
-        .clone()
+    app.export_subject_data(&tenant, subject).await.unwrap()["customers"].clone()
 }
 
 async fn erase(app: &TestApp, subject: &Subject) {
     let tenant = app.default_tenant();
     // Hai lần: lần sau không còn gì vẫn phải xong.
     for _ in 0..2 {
-        app.modules().personal_data().subjects().erase(&tenant, subject).await.unwrap();
+        app.erase_subject_data(&tenant, subject).await.unwrap();
     }
 }
 

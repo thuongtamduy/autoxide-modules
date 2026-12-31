@@ -1,4 +1,4 @@
-//! Loại bản ghi mà bộ quét này đọc, trong mọi loại các module đã khai với core (`unstable::content::Contents`).
+//! Loại bản ghi mà bộ quét này đọc, trong mọi loại các module đã khai với core (`content::Contents`).
 //!
 //! Core giữ luật chung (trường không khai thì không nạp ra được, chỉ thứ công khai được ra ngoài, ai xem được gì). Ở đây chỉ thêm một điều:
 //! KHÔNG đọc loại có chủ là một người hay có trường dữ liệu cá nhân (tên file người ta tải lên, ghi chú riêng). Module này không giữ dữ liệu cá
@@ -6,9 +6,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use autoxide_kernel::content::{ContentKind, ContentRecord, Contents, Reading, Want};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::tenancy::TenantContext;
-use autoxide_kernel::unstable::content::{ContentKind, ContentRecord, Contents, Reading, Want};
 use uuid::Uuid;
 
 use crate::api::GOODS;
@@ -45,7 +45,7 @@ impl Known<'_> {
 
     /// Phần của `record` được gửi cho AI; không có gì được gửi thì là bản ghi rỗng cùng ID.
     pub(crate) fn outside(&self, record: &ContentRecord) -> ContentRecord {
-        let part = self.contents.outside(self.kind.key(), record);
+        let part = self.contents.outside_part(self.kind.key(), record);
         part.unwrap_or_else(|| ContentRecord::new(record.id, record.org_id, "", false))
     }
 

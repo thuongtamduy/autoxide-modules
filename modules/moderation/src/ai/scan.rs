@@ -14,13 +14,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use autoxide_files::api::RecordKey;
+use autoxide_kernel::content::ContentRecord;
 use autoxide_kernel::db::{Cond, Expr, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::job::{EnqueueOptions, Job, JobContext, JobHandler, JobQueue};
 use autoxide_kernel::secret::sha256;
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::{Duration as Span, Timestamp};
-use autoxide_kernel::unstable::content::ContentRecord;
 use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -159,8 +159,14 @@ enum NotYet {
 }
 
 /// Lỗi của `files` mà thử lại cũng vậy: ảnh đó bỏ qua.
-const GONE: [&str; 4] =
-    ["files.file_not_found", "files.infected", "files.scan_failed", "files.file_withheld"];
+const GONE: [&str; 5] = [
+    "files.file_not_found",
+    "files.infected",
+    "files.scan_failed",
+    "files.file_withheld",
+    // Core không bỏ được thông tin kèm trong ảnh (nơi chụp) nên không đưa ảnh đó cho bản ghi chỉ mượn nó.
+    "files.location_not_removable",
+];
 
 /// Dấu của "đang chờ xem nội dung này, với các phần này đang bật".
 fn queued(settings: &AiSettings, parts: &Parts<'_>) -> String {

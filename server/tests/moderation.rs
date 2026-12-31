@@ -8,8 +8,8 @@ use std::sync::Arc;
 use autoxide_address::api::AdministrativeUnits;
 use autoxide_address::api::testing::FakeAdministrativeUnits;
 use autoxide_kernel::access::AccountVerification;
+use autoxide_kernel::content::Want;
 use autoxide_kernel::mail::Mailer;
-use autoxide_kernel::unstable::content::Want;
 use autoxide_testkit::http::{Method, StatusCode};
 use autoxide_testkit::{
     FakeAccountVerification, FakeMailer, TestApp, TestAppBuilder, TestDatabase,

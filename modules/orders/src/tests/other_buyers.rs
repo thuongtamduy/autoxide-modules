@@ -221,7 +221,7 @@ async fn tai_khoan_da_xoa_email_nguoi_khac() {
         let ask = Subject::Email("nguoikhac@example.com".to_owned());
         let tenant = store.default_tenant();
         let export = async || {
-            store.modules().personal_data().subjects().export(&tenant, &ask).await.unwrap()["orders"].clone()
+            store.export_subject_data(&tenant, &ask).await.unwrap()["orders"].clone()
         };
         let before = export().await;
         assert_eq!(before["orders"], json!([]));
@@ -253,10 +253,7 @@ async fn don_da_xoa_lien_he() {
         ok(&store, "", "POST", "/orders/guest/view", Some(named.clone())).await;
         let tenant = store.default_tenant();
         store
-            .modules()
-            .personal_data()
-            .subjects()
-            .erase(&tenant, &Subject::Email("ada@example.com".to_owned()))
+            .erase_subject_data(&tenant, &Subject::Email("ada@example.com".to_owned()))
             .await
             .unwrap();
         let gone = without_ids(

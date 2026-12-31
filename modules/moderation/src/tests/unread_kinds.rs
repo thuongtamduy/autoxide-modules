@@ -1,8 +1,8 @@
 //! Thứ không đọc được: loại có chủ hay có dữ liệu cá nhân (không bao giờ quét), và module đang tắt trên máy chủ.
 
+use autoxide_kernel::content::Contents;
 use autoxide_kernel::db::Queries as _;
 use autoxide_kernel::time::{Duration, Timestamp};
-use autoxide_kernel::unstable::content::Contents;
 
 use super::ai_kit::{Robot, settings};
 use super::*;

@@ -134,7 +134,7 @@ pub(crate) fn restrictions(service: &Arc<EntryService>) -> Vec<Tool> {
         )
         .idempotent()
         .destructive()
-        .requires_approval_for_agent()
+        .requires_approval_over_mcp()
         .requires(CONTENT_RESTRICTIONS_LIFT)
         .also_requires(CONTENT_READ),
     ]

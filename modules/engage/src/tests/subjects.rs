@@ -24,12 +24,12 @@ fn email(address: &str) -> Subject {
 
 /// Phần `engage` trong bản xuất mà module `privacy` nhận.
 async fn export(app: &TestApp, tenant: &TenantContext, subject: &Subject) -> Value {
-    let all = app.modules().personal_data().subjects().export(tenant, subject).await.unwrap();
+    let all = app.export_subject_data(tenant, subject).await.unwrap();
     all["engage"].clone()
 }
 
 async fn erase(app: &TestApp, tenant: &TenantContext, subject: &Subject) {
-    app.modules().personal_data().subjects().erase(tenant, subject).await.unwrap();
+    app.erase_subject_data(tenant, subject).await.unwrap();
 }
 
 /// Form liên hệ có thêm ô số điện thoại.

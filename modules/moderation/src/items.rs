@@ -9,13 +9,13 @@
 use std::collections::HashMap;
 
 use autoxide_kernel::access::Principal;
+use autoxide_kernel::content::{ContentKind, ContentRecord, MAX_IDS};
 use autoxide_kernel::db::{Col, Cond, Executor, Queries as _};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::event::{Actor, Change};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
-use autoxide_kernel::unstable::content::{ContentKind, ContentRecord, MAX_IDS};
 use autoxide_kernel::version;
 use modules_common::scope::{Unit, allows};
 use uuid::Uuid;

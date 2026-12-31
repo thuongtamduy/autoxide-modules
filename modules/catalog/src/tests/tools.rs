@@ -18,6 +18,24 @@ pub(crate) async fn done(client: &McpClient, name: &str, args: Value) -> Value {
     if answer["data"].is_array() { answer } else { answer["data"].clone() }
 }
 
+/// Như [`call`], mà tool nào chờ người duyệt thì chính `who` duyệt ở REST rồi gọi lại đúng lệnh đó. `client`: MCP của `who`.
+pub(crate) async fn approved_call(
+    app: &TestApp,
+    who: &str,
+    client: &McpClient,
+    name: &str,
+    args: Value,
+) -> (bool, Value) {
+    let (error, answer) = call(client, name, args.clone()).await;
+    if answer["code"] != "kernel.approval_pending" {
+        return (error, answer);
+    }
+    let uri = format!("{}/approve", answer["approval"]["url"].as_str().unwrap());
+    let given = app.post(&uri).token(who).send().await.unwrap();
+    assert!(given.status_code().is_success(), "{name}: {}", given.text());
+    call(client, name, args).await
+}
+
 #[tokio::test]
 async fn tool_lam_nhu_rest() {
     TestDatabase::run(async |test| {

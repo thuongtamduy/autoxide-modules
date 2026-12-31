@@ -154,7 +154,7 @@ async fn sau_xoa_du_lieu_van_mua_duoc() {
         let tenant = store.default_tenant();
         let row = tenant.db().read_latest().find::<UsedOrder>().one().await.unwrap().unwrap();
         let subject = autoxide_kernel::privacy::Subject::Contact(row.customer_id.unwrap());
-        store.modules().personal_data().subjects().erase(&tenant, &subject).await.unwrap();
+        store.erase_subject_data(&tenant, &subject).await.unwrap();
         drain(&store).await;
         store.runs(json!({"first_order": true, "title": "Ưu đãi mới"})).await;
         store.fills("lan", &[(&pan, 1)]).await;

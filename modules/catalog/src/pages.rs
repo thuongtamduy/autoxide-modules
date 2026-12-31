@@ -152,7 +152,7 @@ where
         };
         match kind {
             PageKind::Product => {
-                let selling = read.sub(Product::ID).filter(view.on_sale(read, None, &[]));
+                let selling = read.sub(Product::ID).filter(view.on_sale(read, &[]));
                 let find = read
                     .find::<ProductText>()
                     .filter(ProductText::LOCALE.eq(view.locale.clone()))

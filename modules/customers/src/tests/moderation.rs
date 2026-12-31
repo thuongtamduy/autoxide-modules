@@ -1,15 +1,10 @@
 //! Khai trường cho bộ quét nội dung: đủ mọi trường nhập thật; chỉ chữ của chương trình khách hàng thường xuyên được quét, và chỉ ra ngoài khi đang có hiệu lực.
 
-use self::kit::{ContentSource as _, Want};
+use autoxide_kernel::content::{ContentSource as _, Want};
+
 use super::loyalty::{club, rules};
 use super::*;
 use crate::moderation::Declared;
-
-/// Chỗ test dùng phần thử nghiệm của core (`docs/DECISIONS.md`): khối `mod … {}` ngay trong file là dạng luật `unstable-feature` nhận là mã test.
-#[cfg(test)]
-mod kit {
-    pub(super) use autoxide_kernel::unstable::content::{ContentSource, Want};
-}
 
 #[tokio::test]
 async fn khai_du_moi_truong_nhap() {

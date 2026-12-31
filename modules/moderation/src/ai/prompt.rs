@@ -12,10 +12,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use autoxide_kernel::content::{ContentPicture, ContentRecord, ContentText};
 use autoxide_kernel::error::Error;
 use autoxide_kernel::i18n::Language;
 use autoxide_kernel::secret::sha256;
-use autoxide_kernel::unstable::content::{ContentPicture, ContentRecord, ContentText};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;

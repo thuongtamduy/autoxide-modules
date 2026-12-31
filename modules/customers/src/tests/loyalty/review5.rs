@@ -19,13 +19,12 @@ fn mail() -> Subject {
 
 /// Phần của module trong bản xuất theo email: (số hồ sơ trọn vẹn, các hồ sơ chỉ được nêu tên).
 pub(super) async fn exported(club: &Club) -> (usize, Value) {
-    let people = club.modules().personal_data();
-    let mine = people.subjects().export(&club.here, &mail()).await.unwrap()["customers"].clone();
+    let mine = club.export_subject_data(&club.here, &mail()).await.unwrap()["customers"].clone();
     (mine["profiles"].as_array().map_or(0, Vec::len), mine["named_in_accounts"].clone())
 }
 
 pub(super) async fn erases(club: &Club) {
-    club.modules().personal_data().subjects().erase(&club.here, &mail()).await.unwrap();
+    club.erase_subject_data(&club.here, &mail()).await.unwrap();
 }
 
 pub(super) async fn detaches(club: &Club, id: Uuid) {

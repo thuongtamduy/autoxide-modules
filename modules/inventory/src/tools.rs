@@ -51,6 +51,16 @@ fn expected(version: &str) -> Result<Option<Timestamp>, Error> {
     IfMatch::from_value(version).expected()
 }
 
+/// Phiên bản ở tool mà mọi lệnh chờ duyệt: core đã đòi đúng một phiên bản (không `*`) trước khi xin, nên thiếu nó thì không được chạy.
+fn approved_version(version: Option<String>) -> Result<Option<Timestamp>, Error> {
+    let expected = expected(version.as_deref().unwrap_or_default())?;
+    if expected.is_none() {
+        let problem = FieldError::new("version", "required", "must be the `version` you read");
+        return Err(Error::validation(vec![problem]));
+    }
+    Ok(expected)
+}
+
 /// The thing to read.
 #[derive(Debug, Deserialize, Validate, Schema)]
 #[serde(deny_unknown_fields)]
@@ -513,7 +523,7 @@ fn stock(service: &Arc<InventoryService>) -> Vec<Tool> {
             "post_movement",
             "Receive goods (`receipt`) or take them out (`issue`). All lines or none. It cannot be changed afterwards, only corrected by another one: be \
              sure of the numbers. Goods of a purchase: `receive_purchase`. A correction or a write-off (`adjustment`, `take_held`, the reasons `loss`, `found`, `correction`, `damage`, `expired`, `other`) is refused here: use `adjust_stock`, \
-             which waits for a person's approval when an AI agent calls. So is `unit_cost`: use `set_costs`. Give a `key`, so that the same call twice writes once.",
+             which waits for a person's approval. So is `unit_cost`: use `set_costs`. Give a `key`, so that the same call twice writes once.",
             move |tenant: TenantContext, principal: Principal, input: PostMovementRequest| {
                 let service = movement.clone();
                 async move {
@@ -528,7 +538,7 @@ fn stock(service: &Arc<InventoryService>) -> Vec<Tool> {
         Tool::new(
             "adjust_stock",
             "Correct the stock by hand, with a reason and signed quantities. All lines or none. It cannot be changed afterwards, only corrected by another \
-             one: be sure of the numbers. Refused over MCP: send `POST /inventory/adjustments`, where a person approves what an agent asks for.",
+             one: be sure of the numbers.",
             move |tenant: TenantContext, principal: Principal, input: AdjustStockRequest| {
                 let service = adjust.clone();
                 async move {
@@ -539,6 +549,6 @@ fn stock(service: &Arc<InventoryService>) -> Vec<Tool> {
             },
         )
         .requires(INVENTORY_ADJUST)
-        .requires_approval_for_agent(),
+        .requires_approval_over_mcp(),
     ]
 }

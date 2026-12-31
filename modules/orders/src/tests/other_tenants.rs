@@ -106,8 +106,8 @@ async fn hai_khach_cung_moi_khoa() {
             ok(&app, who, "POST", &format!("/orders/{}/cancel", id(&guest["order"])), Some(json!({"reason": "other"}))).await;
         }
         let ask = Subject::Email("ada@example.com".to_owned());
-        app.modules().personal_data().subjects().erase(&one, &ask).await.unwrap();
-        let left = app.modules().personal_data().subjects().export(&two, &ask).await.unwrap();
+        app.erase_subject_data(&one, &ask).await.unwrap();
+        let left = app.export_subject_data(&two, &ask).await.unwrap();
         assert_eq!(left["orders"]["orders"].as_array().unwrap().len(), 1);
         assert!(!left["orders"].to_string().contains("Ada one"));
         // Nhân viên: khách hàng, hàng, cách giao, nút của khách thuê kia đều như không có.
