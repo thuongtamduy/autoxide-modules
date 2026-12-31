@@ -42,6 +42,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 - **Tạm thời trong module:** lúc khách chỉ đọc thì người gỡ ẩn làm ở REST.
 - **Ngày ghi / báo điều phối:** 31/12/2026
 
+### Mở bản sạch của file theo bản ghi đang giữ nó
+
+- **Cần gì:** `Attachments::open_cleaned(tenant, record, file_id)`: như `Attachments::open`, nhưng ảnh không kèm thông tin trong ảnh, như `Files::open_cleaned`.
+- **Vì sao chung:** `Files::open_cleaned` cần một người xem được file, mà việc gửi file ra ngoài thường nằm trong job, không có người gọi; không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `moderation` (ngay: ảnh cho AI xem); module sau gửi file của bản ghi cho đối tác.
+- **Tạm thời trong module:** `moderation` mở qua `Attachments` để biết ảnh gắn vào đúng bản ghi, rồi đọc bản sạch bằng quyền `files.manage` của riêng job.
+- **Ngày ghi / báo điều phối:** 31/12/2026
+
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.

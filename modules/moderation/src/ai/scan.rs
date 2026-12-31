@@ -54,6 +54,8 @@ const SCAN_WAIT: Span = Span::from_mins(5);
 const PAUSE_MAX_SECONDS: i64 = 3_600;
 /// Ảnh lớn hơn thế không gửi.
 const PICTURE_MAX: usize = 4 * 1024 * 1024;
+/// Bản gốc lớn hơn trần chừng này lần thì bỏ luôn, không thử bỏ thông tin kèm.
+const ORIGINAL_TIMES: u64 = 4;
 /// Số ID mỗi lần hỏi: giới hạn của `Files::public_now`.
 const FILES_PER_CALL: usize = 200;
 const PICTURE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
@@ -648,10 +650,16 @@ impl ModerationService {
             let opened = async {
                 let key = RecordKey::new(holder, record.id)?;
                 // Trả lỗi khi file không gắn vào bản ghi. Nội dung ở đây có thể là bản gốc nên không đọc.
-                drop(attached.open(tenant, &key, picture.file_id).await?);
+                let original = attached.open(tenant, &key, picture.file_id).await?.info;
+                let limit = u64::try_from(PICTURE_MAX).map_err(Error::internal)?;
+                // Core đọc hết ảnh mới làm ra bản sạch: ảnh chắc chắn bị loại thì đừng để nó đọc. Bản sạch có thể nhỏ hơn bản gốc.
+                if original.size > limit * ORIGINAL_TIMES
+                    || !PICTURE_TYPES.contains(&original.content_type.as_str())
+                {
+                    return Ok(None);
+                }
                 let file = files.open_cleaned(tenant, &reader, picture.file_id).await?;
                 let kind = file.info.content_type.clone();
-                let limit = u64::try_from(PICTURE_MAX).map_err(Error::internal)?;
                 if file.info.size > limit || !PICTURE_TYPES.contains(&kind.as_str()) {
                     return Ok(None);
                 }

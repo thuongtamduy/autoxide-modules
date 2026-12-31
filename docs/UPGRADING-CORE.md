@@ -72,7 +72,7 @@ Người viết ứng dụng và bộ nối gọi vào các module:
 Người viết module ngoài repo này:
 
 - Khai trường nội dung: `autoxide_kernel::content` và `Manifest::content(…)`; bỏ feature `unstable` của kernel ở `[dependencies]`.
-- Nơi tự cài trait `Files` thêm `open_cleaned` và `cleaned_size`. File gửi ra ngoài hệ thống thì lấy bằng `open_cleaned`.
+- Nơi tự cài trait `Files` thêm `open_cleaned` và `cleaned_size`. File gửi ra ngoài hệ thống thì lấy bằng `open_cleaned`, trừ thứ người nhận mua đúng nguyên bản (hàng số).
 - Test bỏ `TestApp` mà còn dùng service của nó thì nhận `503 shutting_down`: giữ app sống tới hết bài.
 
 ### v0.10.0
