@@ -56,6 +56,7 @@ mod redirects_auto;
 mod redirects_chain;
 mod redirects_check;
 mod redirects_http;
+mod resource;
 mod restrictions;
 mod restrictions_clean;
 mod restrictions_events;
@@ -173,6 +174,8 @@ mod redirects_language_tests;
 mod redirects_scope_tests;
 #[cfg(test)]
 mod redirects_tests;
+#[cfg(test)]
+mod resource_tests;
 #[cfg(test)]
 mod restrictions_hold_tests;
 #[cfg(test)]
@@ -488,6 +491,7 @@ impl Module for ContentModule {
         context.contribute::<dyn SubjectData>(people)?;
         notice::start(context)?;
         find::start(context)?;
+        resource::start(context, book.locales())?;
         figures::start(context)?;
         let authors = Arc::new(AuthorService::new(context.kernel()?, held.clone()));
         for event in authors::watched_events() {

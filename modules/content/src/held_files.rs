@@ -39,7 +39,7 @@ use crate::publish::Published;
 /// Loại bản ghi trong khoá liên kết của ảnh thân bài.
 pub(crate) const BODY_KIND: &str = "content.entry_body";
 /// Loại bản ghi trong khoá liên kết của ảnh tác giả.
-const AUTHOR_KIND: &str = "content.author";
+pub(crate) const AUTHOR_KIND: &str = "content.author";
 /// Số file mỗi trang khi đọc liên kết của một bản ghi.
 const PAGE: u32 = 100;
 /// Số ảnh gắn tối đa mỗi lệnh ghi (mỗi ảnh một transaction của `files`): bài nhiều ảnh hơn thì gắn tiếp ở lần đăng sau.

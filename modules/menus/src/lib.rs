@@ -22,6 +22,7 @@ mod pictures;
 mod public;
 mod public_cache;
 mod public_http;
+mod resource;
 mod rows;
 mod rules;
 mod scope;
@@ -93,6 +94,7 @@ impl Module for MenusModule {
 
     fn start(&mut self, context: &mut StartContext<'_>) -> Result<(), Error> {
         context.contribute::<dyn FinderSource>(Arc::new(find::Menus))?;
+        context.resource_type(pictures::RECORD_KIND, Arc::new(resource::Menus))?;
         // Module khác chỉ thấy trait: lấy `dyn Content`, không biết gì về bảng của `content`.
         let content = context.require::<dyn content::api::Content>()?;
         // `context.kernel()?` trao một handle của kernel; kiểu service cần (`Outbox`) cho compiler biết handle nào.

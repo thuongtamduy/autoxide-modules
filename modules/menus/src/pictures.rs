@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::entity::Item;
 use crate::events::{MenuDeleted, MenuUpdated};
 
-const RECORD_KIND: &str = "menus.menu";
+pub(crate) const RECORD_KIND: &str = "menus.menu";
 /// Số file mỗi trang khi đọc liên kết.
 const PAGE: u32 = 100;
 
