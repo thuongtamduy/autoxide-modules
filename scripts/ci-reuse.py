@@ -9,7 +9,8 @@ Tìm thấy thì in địa chỉ của lượt đó ra stdout, không thì khôn
 không trả lời, thiếu trường) thì coi như không tìm thấy: CI chạy đủ.
 
 Một lượt được dùng lại khi có đủ:
-- Cùng tree git: từng byte của repo giống hệt, kể cả `ci.yml` và `scripts/`. Nhờ vậy các job của lượt đó chạy đúng
+- Cùng tree git: từng byte của repo giống hệt, kể cả `ci.yml` và `scripts/`; commit khác (gộp nhiều commit làm một khi
+  đưa vào `main`) thì không sao. Nhờ cùng tree, các job của lượt đó chạy đúng
   workflow đang có ở đây, và tên job dưới đây có đúng nghĩa của nó.
 - Do push hay chạy tay ở chính repo này. Lượt của PR thì không: nó kiểm merge commit, không phải commit nó ghi.
 - Job `full-ok` xanh. Job này chỉ chạy khi `plan` đã chọn mọi crate trên cả hai database và mọi phần đều xanh. Tên các
@@ -101,6 +102,9 @@ def self_test():
 
     assert reused()
     assert reused({"event": "push", "head_branch": "main"})
+    # Commit khác mà cùng tree (gộp commit khi đưa vào `main`) thì dùng lại được; cùng commit không thay được cho tree.
+    assert reused({"head_sha": "0" * 40})
+    assert not reused({"head_sha": "HEAD", "head_commit": {"tree_id": "other"}})
     for change in ({"head_commit": {"tree_id": "other"}}, {"conclusion": "failure"}, {"conclusion": "cancelled"},
                    {"status": "in_progress", "conclusion": None}, {"event": "pull_request"}, {"event": "schedule"},
                    {"head_repository": {"full_name": "fork/r"}}, {"path": ".github/workflows/core-libs.yml"},
