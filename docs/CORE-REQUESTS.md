@@ -25,30 +25,13 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 ## Đang chờ
 
-### Đồ thử ổn định: nâng đúng một migration, và phần khai trường nội dung của app
+### Khai loại bản ghi của module bằng API ổn định
 
-- **Cần gì:** (1) `TestApp` chạy đúng một migration đang chờ (hay `n` bước), như `migrate_down` đã nhận số bước: `migrate_up` chỉ chạy hết mọi bước, nên bài thử từng bước lùi – nâng – lùi trên dữ liệu thật phải gọi `unstable::migration::Migrator::up_where`;
-  (2) `TestApp` đưa `Contents` của app: phần khai nội dung đã ổn định, mà test muốn nạp thử một bản ghi, hỏi phần được ra ngoài hay ai được xem thì phải đi qua `TestApp::modules` (`unstable`).
-- **Vì sao chung:** module nào có migration sửa dữ liệu, hay khai trường nội dung, cũng phải thử hai việc này; không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** (1) `content` (ngay); (2) mọi module có khai nội dung (ngay).
-- **Tạm thời trong module:** chỉ test dùng, qua feature `unstable` của `autoxide-testkit` ở `[dev-dependencies]`.
-- **Ngày ghi / báo điều phối:** 24/12/2026, thu hẹp 31/12/2026 (core 0.11.0 đã có phần xuất và xoá dữ liệu của một người, lùi và nâng lại migration, người đăng nhập đã lâu)
-
-### Duyệt được lệnh `allowed_while_read_only` khi khách đang chỉ đọc
-
-- **Cần gì:** `POST /kernel/approvals/{id}/approve` (và từ chối) chạy được khi khách chỉ đọc, ít nhất với yêu cầu của lệnh có dấu `allowed_while_read_only`. Nay lệnh đó xin duyệt được mà bấm duyệt thì `tenant_read_only`.
-- **Vì sao chung:** hai dấu này của core dùng chung một tool thì dấu sau mất tác dụng; không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `content`, `catalog` (ngay: gỡ ẩn).
-- **Tạm thời trong module:** lúc khách chỉ đọc thì người gỡ ẩn làm ở REST.
-- **Ngày ghi / báo điều phối:** 31/12/2026
-
-### Mở bản sạch của file theo bản ghi đang giữ nó
-
-- **Cần gì:** `Attachments::open_cleaned(tenant, record, file_id)`: như `Attachments::open`, nhưng ảnh không kèm thông tin trong ảnh, như `Files::open_cleaned`.
-- **Vì sao chung:** `Files::open_cleaned` cần một người xem được file, mà việc gửi file ra ngoài thường nằm trong job, không có người gọi; không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `moderation` (ngay: ảnh cho AI xem); module sau gửi file của bản ghi cho đối tác.
-- **Tạm thời trong module:** `moderation` mở qua `Attachments` để biết ảnh gắn vào đúng bản ghi, rồi đọc bản sạch bằng quyền `files.manage` của riêng job.
-- **Ngày ghi / báo điều phối:** 31/12/2026
+- **Cần gì:** `StartContext::resource_type`, `ResourceResolver` và `Resource` ra khỏi phần thử nghiệm (`autoxide_kernel::unstable::resource`), ít nhất phần "bản ghi này có không, người gọi có được biết không, tên gì".
+- **Vì sao chung:** từ core 0.12.0, `GET /files?attached_to=…` và `GET /files/{id}/usages` chỉ kể bản ghi thuộc loại đã khai. Module chỉ dùng API ổn định thì không khai được, nên với bản ghi của nó hai route này luôn trả rỗng hay không nêu tên. Không thuộc ngành nào; không phụ thuộc database.
+- **Module dùng:** `catalog`, `content`, `menus`, `shipping` (đều gắn file vào bản ghi: xoá hay thay một ảnh thì người dùng cần biết nó đang ở đâu).
+- **Tạm thời trong module:** không khai. Giao diện lấy file của bản ghi ở endpoint của module; test hỏi `Attachments::list`.
+- **Ngày ghi / báo điều phối:** 01/01/2027
 
 ## Core đã có, module chưa dùng
 

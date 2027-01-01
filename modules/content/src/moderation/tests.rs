@@ -66,7 +66,7 @@ async fn nap_du_moi_truong_da_khai() {
         ok(&app, "POST", &format!("/entries/{post}/publish"), None).await;
         let change = json!({"title": "Tiêu đề mới", "body": body("Thân mới", &file)});
         ok(&app, "PATCH", &format!("/entries/{post}"), Some(change)).await;
-        let contents = app.modules().contents();
+        let contents = app.contents();
         let entry = uuid::Uuid::try_parse(&post).unwrap();
         let load = async || -> ContentRecord {
             let ids = [entry];
@@ -116,7 +116,7 @@ async fn doi_cong_khai_thi_bo_quet_duoc_bao() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
         let tenant = app.default_tenant();
-        let contents = app.modules().contents();
+        let contents = app.contents();
         let post = json!({"kind": "post", "locale": "vi", "title": "Tiêu đề", "slug": "bai"});
         let post = id(&ok(&app, "POST", "/entries", Some(post)).await);
         let ids = [uuid::Uuid::try_parse(&post).unwrap()];

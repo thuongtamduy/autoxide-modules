@@ -261,7 +261,7 @@ async fn anh_cua_moi_module_mo_duoc() {
         call(&app, "POST", &format!("/menus/{menu}/items"), Some(item)).await;
         settle(&app).await;
 
-        let (contents, open) = (app.modules().contents(), app.api::<dyn Attachments>().unwrap());
+        let (contents, open) = (app.contents(), app.api::<dyn Attachments>().unwrap());
         let tenant = app.default_tenant();
         let mut opened = Vec::new();
         for kind in contents.kinds() {

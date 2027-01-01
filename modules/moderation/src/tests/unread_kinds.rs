@@ -12,7 +12,7 @@ use crate::service::ModerationService;
 async fn loai_co_chu_hay_co_du_lieu_ca_nhan_khong_bao_gio_quet() {
     TestDatabase::run(async |test| {
         let (app, _) = app(test).await;
-        let contents: Contents = app.modules().contents();
+        let contents: Contents = app.contents();
         for key in ["shop.item", "shop.wish", "shop.buyer"] {
             assert!(contents.kind(key).is_some(), "{key}: module `shop` có khai");
         }

@@ -15,7 +15,7 @@ module = "moderation"
 [dependencies]
 # Chỉ dùng `api::Notifier` của module `notifications` (core), "nếu có": báo có thứ mới cần xem lại.
 autoxide-notifications.workspace = true
-# Chỉ dùng `api::{Attachments, Files}` của module `files` (core), "nếu có": đọc ảnh của bản ghi, bản đã bỏ nơi chụp, để gửi cho AI.
+# Chỉ dùng `api::{Attachments, Files}` của module `files` (core), "nếu có": đọc ảnh của bản ghi, bản đã bỏ nơi chụp, để gửi cho AI; hỏi ảnh nào còn công khai.
 autoxide-files.workspace = true
 autoxide-kernel.workspace = true
 base64.workspace = true

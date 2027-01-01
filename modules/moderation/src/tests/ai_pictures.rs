@@ -205,7 +205,8 @@ fn chunk(kind: &[u8], data: &[u8]) -> Vec<u8> {
     [&u32::try_from(data.len()).unwrap().to_be_bytes()[..], &body, &(!sum).to_be_bytes()].concat()
 }
 
-/// Với module `files` thật: ảnh người bán tải lên ra ngoài mà không kèm nơi chụp, dù người gắn ảnh là chủ file.
+/// Với module `files` thật: ảnh người bán tải lên ra ngoài mà không kèm nơi chụp, dù người gắn ảnh là chủ file; file không gắn vào bản ghi
+/// thì không mở được, dù nó công khai và cùng chủ.
 #[tokio::test]
 async fn anh_ra_ngoai_khong_kem_noi_chup() {
     const PLACE: &[u8] = b"NOI-CHUP 21.0285N 105.8542E";
@@ -221,25 +222,33 @@ async fn anh_ra_ngoai_khong_kem_noi_chup() {
             .build()
             .await
             .unwrap();
-        // PNG 1×1 có thêm một khối chữ ghi nơi chụp.
-        let image = [
-            b"\x89PNG\r\n\x1a\n".to_vec(),
-            chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]),
-            chunk(b"tEXt", &[b"Comment\0", PLACE].concat()),
-            chunk(b"IDAT", &[0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1]),
-            chunk(b"IEND", b""),
-        ]
-        .concat();
-        let start = json!({"name": "a.png", "content_type": "image/png", "size": image.len()});
-        let started = app.post("/api/v1/files/uploads").token("ada").json(start).send().await;
-        let uri = format!("/api/v1/files/uploads/{}", id_of(&started.unwrap().json()["data"]));
-        let parts = app.get(&format!("{uri}/parts")).token("ada").send().await.unwrap().json();
-        let target = parts["data"][0]["target"]["url"].as_str().unwrap();
-        app.put(target).bytes(image.clone()).send().await.unwrap();
-        let done = app.post(&format!("{uri}/complete")).token("ada").send().await.unwrap().json();
-        let file: Uuid = id_of(&done["data"]).parse().unwrap();
-        let public = app.put(&format!("/api/v1/files/{file}/public")).token("ada").send().await;
-        assert!(public.unwrap().status_code().is_success());
+        // PNG 1×1 có thêm một khối chữ ghi nơi chụp; `colour` (kiểu màu) để hai ảnh khác nhau ở phần không bị bỏ.
+        let png = |colour: u8| {
+            [
+                b"\x89PNG\r\n\x1a\n".to_vec(),
+                chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, colour, 0, 0, 0]),
+                chunk(b"tEXt", &[b"Comment\0", PLACE].concat()),
+                chunk(b"IDAT", &[0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1]),
+                chunk(b"IEND", b""),
+            ]
+            .concat()
+        };
+        let mut files = Vec::new();
+        for image in [png(6), png(4)] {
+            let start = json!({"name": "a.png", "content_type": "image/png", "size": image.len()});
+            let started = app.post("/api/v1/files/uploads").token("ada").json(start).send().await;
+            let uri = format!("/api/v1/files/uploads/{}", id_of(&started.unwrap().json()["data"]));
+            let parts = app.get(&format!("{uri}/parts")).token("ada").send().await.unwrap().json();
+            let target = parts["data"][0]["target"]["url"].as_str().unwrap();
+            app.put(target).bytes(image.clone()).send().await.unwrap();
+            let done = app.post(&format!("{uri}/complete")).token("ada").send().await.unwrap();
+            let file: Uuid = id_of(&done.json()["data"]).parse().unwrap();
+            let public = app.put(&format!("/api/v1/files/{file}/public")).token("ada").send().await;
+            assert!(public.unwrap().status_code().is_success());
+            files.push(file);
+        }
+        // File thứ hai cũng công khai, nhưng không gắn vào bản ghi.
+        let (file, stray) = (files[0], files[1]);
 
         let tenant = app.default_tenant();
         let id = shelf.put(&tenant, root(&app), "Bình giữ nhiệt");
@@ -247,7 +256,10 @@ async fn anh_ra_ngoai_khong_kem_noi_chup() {
         let key = RecordKey::new("shop.item", id).unwrap();
         let attachments = app.api::<dyn Attachments>().unwrap();
         attachments.attach(&tenant, &ada, &key, file).await.unwrap();
-        shelf.edit(&tenant, id, |record| record.picture("photo", file));
+        shelf.edit(&tenant, id, |record| {
+            record.picture("photo", stray);
+            record.picture("photo", file);
+        });
         let turned = settings(json!({"pictures": true}));
         ok(&app, "ada", "PUT", "/ai", Some(turned)).await;
         settle(&app).await;
@@ -255,11 +267,12 @@ async fn anh_ra_ngoai_khong_kem_noi_chup() {
         settle(&app).await;
 
         let holds = |bytes: &[u8]| bytes.windows(PLACE.len()).any(|part| part == PLACE);
-        assert!(holds(&image));
+        assert!(holds(&png(6)));
         let calls = robot.take();
         let sent: Vec<&Vec<u8>> = calls.iter().flat_map(|call| &call.pictures).collect();
-        assert_eq!(sent.len(), 1, "{calls:?}");
+        assert_eq!(sent.len(), 1, "chỉ ảnh gắn vào bản ghi: {calls:?}");
         assert!(sent[0].starts_with(b"\x89PNG"));
+        assert_eq!(sent[0][25], 6, "ảnh đi ra là ảnh gắn vào bản ghi");
         assert!(!holds(sent[0]), "nơi chụp đi ra ngoài cùng ảnh");
     })
     .await

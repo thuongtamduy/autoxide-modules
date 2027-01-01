@@ -178,6 +178,8 @@ mod restrictions_hold_tests;
 #[cfg(test)]
 mod restrictions_public_tests;
 #[cfg(test)]
+mod restrictions_read_only_tests;
+#[cfg(test)]
 mod restrictions_sites_tests;
 #[cfg(test)]
 mod restrictions_terms_tests;

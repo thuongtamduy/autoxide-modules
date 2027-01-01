@@ -106,6 +106,44 @@ async fn hang_toi_muon() {
     .unwrap();
 }
 
+/// Hãng quét kiện ở từng kho: người mua nghe "đang giao" một lần, kể cả khi thư không đi được. `mail` thật nhả khoá chống trùng của thư hỏng,
+/// như `subjects` xoá sổ của bộ gửi giả ở đây, nên mỗi lần quét mà còn báo thì địa chỉ hỏng bị gửi mãi.
+#[tokio::test]
+async fn hang_quet_nhieu_kho_chi_bao_mot_lan() {
+    TestDatabase::run(async |test| {
+        let store = store(test).await;
+        let pan = store.goods("CHAO", 100_000, 9).await;
+        let (_, parcel) = store.packed(&store.fake, &pan).await;
+        store.app.clock().set(at("2026-12-20T12:00:00Z"));
+        let code = &parcel["tracking_code"];
+        let scan = |id: &str, hour: &str, status: &str| {
+            let reason = (status == "failed").then_some("other");
+            let at = format!("2026-12-20T{hour}:00:00Z");
+            json!([{"id": id, "code": code, "status": status, "at": at, "reason": reason}])
+        };
+        store.tells(scan("1", "06", "in_transit")).await;
+        later(&store).await;
+        let coming = "Đơn DH261220-0001 đang được giao tới bạn".to_owned();
+        assert!(subjects(&store).contains(&coming));
+        for (id, hour) in [("2", "07"), ("3", "08")] {
+            store.tells(scan(id, hour, "in_transit")).await;
+            later(&store).await;
+            assert_eq!(subjects(&store), Vec::<String>::new());
+        }
+        let seen = store.seen(&parcel).await;
+        assert!(seen["status_at"].as_str().unwrap().starts_with("2026-12-20T08"), "{seen}");
+        // Giao hụt rồi đi tiếp thì là chặng khác: báo lại.
+        store.tells(scan("4", "09", "failed")).await;
+        later(&store).await;
+        assert_eq!(subjects(&store).len(), 1);
+        store.tells(scan("5", "10", "in_transit")).await;
+        later(&store).await;
+        assert_eq!(subjects(&store), [coming]);
+    })
+    .await
+    .unwrap();
+}
+
 /// Tin không mang tên, số điện thoại, địa chỉ; người mua có tài khoản thì nhận thông báo, không nhận thư riêng.
 #[tokio::test]
 async fn khong_lo_du_lieu_ca_nhan() {

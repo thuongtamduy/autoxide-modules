@@ -46,7 +46,7 @@ async fn nap_du_moi_truong_da_khai() {
         let missing = app.unloaded_content(&tenant, "menus").await.unwrap();
         assert_eq!(missing, Vec::<String>::new());
         let ids = [uuid::Uuid::try_parse(&menu).unwrap()];
-        let contents = app.modules().contents();
+        let contents = app.contents();
         let found = contents.load(&tenant, "menus.menu", &ids, Want::Texts).await.unwrap();
         assert_eq!(found[0].title, "Menu chính");
     })

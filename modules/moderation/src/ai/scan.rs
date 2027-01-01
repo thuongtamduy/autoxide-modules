@@ -14,7 +14,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use autoxide_files::api::RecordKey;
-use autoxide_kernel::access::Principal;
 use autoxide_kernel::content::ContentRecord;
 use autoxide_kernel::db::{Cond, Expr, Queries as _, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
@@ -160,9 +159,6 @@ enum NotYet {
     Scanning,
     Unreadable,
 }
-
-/// Quyền của module `files` để đọc file của người khác.
-const FILES_MANAGE: &str = "files.manage";
 
 /// Lỗi của `files` mà thử lại cũng vậy: ảnh đó bỏ qua.
 const GONE: [&str; 5] = [
@@ -639,18 +635,14 @@ impl ModerationService {
         parts: &Parts<'_>,
         last: bool,
     ) -> Result<Vec<(usize, String, Vec<u8>)>, NotYet> {
-        let (Some(attached), Some(files)) = (&self.ai.files, &self.ai.shown) else {
-            return Ok(Vec::new());
-        };
-        // Job không có người gọi. Quyền này chỉ dùng cho file đã biết là gắn vào bản ghi và đang công khai (bên gọi hỏi lại trước khi gửi).
-        let reader = Principal::new(Uuid::nil(), [FILES_MANAGE.to_owned()]);
+        let Some(files) = &self.ai.files else { return Ok(Vec::new()) };
         let mut images = Vec::new();
         for (at, picture) in parts.pictures().iter().enumerate() {
             let holder = picture.held_by.unwrap_or(known.kind.key());
             let opened = async {
                 let key = RecordKey::new(holder, record.id)?;
-                // Trả lỗi khi file không gắn vào bản ghi. Nội dung ở đây có thể là bản gốc nên không đọc.
-                let original = attached.open(tenant, &key, picture.file_id).await?.info;
+                // Nội dung ở đây có thể là bản gốc nên không đọc, chỉ xem cỡ và kiểu.
+                let original = files.open(tenant, &key, picture.file_id).await?.info;
                 let limit = u64::try_from(PICTURE_MAX).map_err(Error::internal)?;
                 // Core đọc hết ảnh mới làm ra bản sạch: ảnh chắc chắn bị loại thì đừng để nó đọc. Bản sạch có thể nhỏ hơn bản gốc.
                 if original.size > limit * ORIGINAL_TIMES
@@ -658,7 +650,7 @@ impl ModerationService {
                 {
                     return Ok(None);
                 }
-                let file = files.open_cleaned(tenant, &reader, picture.file_id).await?;
+                let file = files.open_cleaned(tenant, &key, picture.file_id).await?;
                 let kind = file.info.content_type.clone();
                 if file.info.size > limit || !PICTURE_TYPES.contains(&kind.as_str()) {
                     return Ok(None);

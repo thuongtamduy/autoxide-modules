@@ -99,13 +99,15 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
   mẫu ở `fill` thì test đỏ. Lùi m0003 đưa mọi mục về nháp: bản trước không có bản đã đăng, để `published` thì nâng lại quản trị thấy
   "đang đăng" mà website 404 (chỉ sửa `down`, `up` và schema không đổi).
 - Mã chạy thật của module không dùng `autoxide_kernel::unstable::…`, và không module nào bật feature `unstable` của kernel ở `[dependencies]`: dùng nhầm thứ thử nghiệm thì không biên dịch được.
-  Chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::storage::Storage` (kho file trong bộ nhớ), `unstable::config::ConfigSource` (đọc cấu hình giả),
-  `unstable::access::PermissionHolders` (gửi thật qua `notifications`), `unstable::access::{Authenticator, PermissionCatalog}` (dựng bộ kiểm lại quyền), `unstable::migration::Migrator` (nâng đúng một bước), `unstable::db::SqlQueries` (bảng không có record),
-  và `TestApp::modules` (lấy `Contents` của app). Chúng nằm sau feature `unstable` của `autoxide-testkit` ở `[dev-dependencies]`, trong khối `#[cfg(test)] mod … {}` (`content/src/support_tests.rs`…), dạng duy nhất luật `unstable-feature` của core nhận là mã test. Bỏ dấu tiếng Việt cho slug và tìm kiếm tự viết
+  Chỉ TEST dùng vài thứ thử nghiệm của core, vì chưa có bản ổn định: `unstable::storage::Storage` cùng `MemoryStorage` (kho file trong bộ nhớ), `unstable::config::ConfigSource` (đọc cấu hình giả),
+  `unstable::access::PermissionHolders` cùng `FakeHolders` (gửi thật qua `notifications`), `unstable::access::{Authenticator, PermissionCatalog}` (dựng bộ kiểm lại quyền), `unstable::db::SqlQueries` (bảng không có record).
+  Hai đồ giả nằm sau feature `unstable` của `autoxide-testkit` ở `[dev-dependencies]`. `menus`, `orders`, `engage`, `server` không dùng đồ giả nào mà vẫn bật: các crate phải bật giống nhau, không thì lệnh `-p <crate>` dựng lại testkit (`scripts/same-features.py`). Mã dùng chúng nằm trong khối `#[cfg(test)] mod … {}` (`content/src/support_tests.rs`…), dạng duy nhất luật `unstable-feature` của core nhận là mã test. Bỏ dấu tiếng Việt cho slug và tìm kiếm tự viết
   (`modules-common/src/text.rs`, bảng chữ có dấu) thay vì `search::fold` của kernel: vài chục dòng, không
   phải thêm thư viện.
 - Database: chỉ hỗ trợ và chỉ test trên SQLite và PostgreSQL 19 (chủ dự án, 25/12/2026). CI dùng `postgres:19-alpine`. Không dùng thứ chỉ PostgreSQL có.
-- Ghim core theo tag phát hành (hiện `v0.11.0`); mọi dòng `autoxide…` trong `Cargo.toml` cùng mốc (`autoxide-auth`, `-privacy`, `-mail` chỉ cho test của `server`); CI cài `cargo-autoxide` theo mốc đọc từ `Cargo.toml` (`scripts/core-ref.sh`).
+- **`GET /files?attached_to=…` không kể file của bản ghi ở các module này** (từ core 0.12.0 trả rỗng, với cả người có `files.manage`), và `GET /files/{id}/usages` chỉ nói "một bản ghi bạn không xem được": core chỉ kể loại bản ghi mà module khai bằng `StartContext::resource_type`, phần còn thử nghiệm nên không dùng (`CORE-REQUESTS.md`).
+  Giao diện lấy ảnh, file của một bản ghi ở endpoint của chính module. Test hỏi thẳng `Attachments::list`.
+- Ghim core theo tag phát hành (hiện `v0.12.0`); mọi dòng `autoxide…` trong `Cargo.toml` cùng mốc (`autoxide-auth`, `-privacy`, `-mail` chỉ cho test của `server`); CI cài `cargo-autoxide` theo mốc đọc từ `Cargo.toml` (`scripts/core-ref.sh`).
 - **Hai module không giữ nhau bằng `Arc` thành vòng:** phần đưa thẳng cho module khác giữ (`Content::keep_addresses`, `plug_purchases`) mà cần gọi lại module đó thì dùng `Weak`; không thì không gì được giải phóng, kèm mọi kết nối database. Thứ góp cho core (`SettingGuard`, `contribute`) thì giữ `Arc` được: core tự bỏ chúng khi chương trình dừng.
   `server/tests/released.rs` dựng mọi module rồi bỏ app và đòi mọi phần công bố phải chết theo. Chương trình thật không thấy lỗi này (nó sống tới lúc tắt), nhưng mỗi app trong test để lại khoảng 50 MB: 20 bài của `shipping` chạy một luồng từng lên 1,6 GB và còn tăng, nay đứng ở 0,6 GB.
 - Thread chạy test có stack 8 MiB (`RUST_MIN_STACK` trong `.cargo/config.toml`, như core): bản debug của một request qua
@@ -711,7 +713,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
   - **Quyền:** `content.restrictions.manage` (ẩn) tách khỏi `content.publish`; `content.restrictions.lift` (gỡ ẩn, xoá bản gốc) là quyền riêng, mức rủi ro cao. Đọc sổ:
     một trong hai. Mọi việc cần thêm `content.read`, vì sổ mang nguyên văn bài. Agent gỡ ẩn hay xoá bản gốc phải có người duyệt (REST `approval = "agent"`), và ở MCP thì MỌI lệnh phải chờ, dù bên gọi là phiên của người
     (`requires_approval_over_mcp`): tool tự xin, người duyệt ở ngoài MCP, gọi lại đúng lệnh thì chạy một lần. Lần duyệt gỡ ẩn gắn với đúng phiên bản (`If-Match`, hay `version` của tool): bỏ trống hay gửi `*` thì 428, mục đổi sau khi duyệt thì 412 (core).
-    Khách đang chỉ đọc thì không duyệt được yêu cầu nào (core), nên lúc đó người gỡ ẩn làm ở REST. Ẩn và gỡ ẩn chạy khi khách chỉ đọc hay nút đang khoá.
+    Ẩn và gỡ ẩn chạy khi khách chỉ đọc hay nút đang khoá; qua MCP cũng vậy, xin và duyệt được cả lúc đó. Gỡ ẩn kèm đăng và xoá bản gốc thì không: yêu cầu đã xin nằm chờ tới khi khách hết chỉ đọc, chỉ từ chối được.
   - **Gỡ ẩn** phải có lý do; lệnh theo yêu cầu của cơ quan phải thêm căn cứ được hiện lại (`lift_basis`).
   - **Sổ** giữ nguồn, căn cứ, cơ quan, kênh nhận, số văn bản, giờ nhận, hạn, ai ẩn / gỡ và lúc nào, nguyên văn bản đang đăng lúc ẩn. Sống lâu hơn mục, giữ
     24 tháng sau khi gỡ ẩn rồi job `content.clean_restrictions` xoá; ID người làm ở lại cả khi tài khoản bị xoá, tới hết hạn đó. Event mang ID, nguồn, loại, hạn và địa chỉ
@@ -2053,7 +2055,7 @@ Căn cứ, nguồn, thời hạn 6 / 24 / 48 giờ, luật nhập liệu và h�
 - **Đang ẩn thì không** mở bán (lệnh "mọi website"; hàng nháp cũng ẩn được để chặn trước), không xoá (lệnh nào cũng vậy). Sửa được. Địa chỉ cũ của nó được giữ: hàng khác không mở bán hay hiện ở địa chỉ đó
   (409 `catalog.address_reserved`), không thì địa chỉ vi phạm trở lại với nội dung khác. Khe hẹp còn lại: danh mục
   nằm dưới cha chưa hiện đã nhận slug đó từ TRƯỚC lệnh ẩn thì vẫn hiện ở đó khi cha được cho hiện (nội dung là của nó, không phải của thứ bị ẩn).
-- **Quyền:** `catalog.restrictions.manage` (ẩn), `catalog.restrictions.lift` (gỡ, xoá chứng cứ), luôn kèm `catalog.read`; agent gỡ hay xoá chứng cứ phải có người duyệt, ở MCP thì mọi lệnh đều phải chờ. Ẩn, gỡ chạy cả khi khách chỉ đọc hay nút bị khoá; khách đang chỉ đọc thì không duyệt được yêu cầu nào (core), nên lúc đó người gỡ ẩn làm ở REST.
+- **Quyền:** `catalog.restrictions.manage` (ẩn), `catalog.restrictions.lift` (gỡ, xoá chứng cứ), luôn kèm `catalog.read`; agent gỡ hay xoá chứng cứ phải có người duyệt, ở MCP thì mọi lệnh đều phải chờ. Ẩn, gỡ chạy cả khi khách chỉ đọc hay nút bị khoá; gỡ qua MCP thì xin và duyệt được cả lúc đó. Xoá chứng cứ thì không: yêu cầu đã xin nằm chờ tới khi khách hết chỉ đọc, chỉ từ chối được.
 - **Sổ** giữ nguyên văn thứ người mua đang thấy lúc ẩn (cùng dạng với bản đã đăng, không giá), còn cả khi danh mục đã bị xoá. Event `catalog.product_restricted`, `catalog.category_restricted` mang địa chỉ để xoá cache,
   không mang căn cứ, cơ quan, ghi chú. Không tự gỡ khi hết hạn nào: `due_at` là hạn phải ẩn xong.
 - **Ảnh** đóng như khi vào thùng rác (`closing.rs`), danh mục thì cả ảnh của nhánh dưới; ẩn ở một chi nhánh thì ảnh còn mở vì website khác còn hiện. `visible_images` nêu ảnh còn mở được.
@@ -2524,7 +2526,7 @@ việc nhập và bán không bị ảnh hưởng. Phần dưới do AI chọn.
   gì. "Không sao", quyền xem, tắt nhóm: cùng luật với từ khoá. Dòng mà từ khoá cùng nhóm đã báo thì không báo lần nữa.
 - **Tắt** thì ngừng gửi ngay, số đang chờ (`waiting`) về 0 (lượt đang chuẩn bị cũng bỏ; lượt đã gửi đi rồi thì không rút lại được), giữ khoá và kết quả; bật lại phải xác nhận lưu ý lần nữa. **Xoá** (`DELETE /moderation/ai`) bỏ cả khoá lẫn kết quả, trở lại như chưa từng bật.
 - **Giới hạn:** AI nhầm cả hai chiều. Ảnh hỏi lại theo bản mới nhất ngay trước lúc gửi (`Files::public_now`, 27/12/2026): vừa có ảnh nào thôi công khai thì lượt đó không gửi gì, lượt sau xem lại. Còn lại đúng khoảng giữa câu hỏi và lúc gửi. Ảnh đi cùng bản ghi bị ẩn hay thu hồi thì không: ảnh đó không còn công khai, theo bản mới nhất. Ảnh chưa quét virus xong hay chưa công khai thì chưa gửi, xem ở lần lưu hay lượt quét hằng ngày sau đó. Ảnh không đọc được thì thử ba lần rồi bỏ qua ảnh,
-  phần chữ vẫn được xem. Ảnh đi ra ngoài là bản đã bỏ thông tin kèm (nơi chụp), như ở địa chỉ công khai; không bỏ được thì bỏ qua ảnh ngay. Job không có người gọi nên đọc bản đó bằng quyền `files.manage` của riêng nó, chỉ sau khi `files` xác nhận ảnh đang gắn vào đúng bản ghi. Chưa thử với nhà cung cấp thật (test dùng bên giả và máy chủ HTTP giả).
+  phần chữ vẫn được xem. Ảnh đi ra ngoài là bản đã bỏ thông tin kèm (nơi chụp), như ở địa chỉ công khai; không bỏ được thì bỏ qua ảnh ngay. Job không có người gọi và không mượn quyền của ai: `files` chỉ đưa ảnh đang gắn vào đúng bản ghi đó (`Attachments::open_cleaned`). Chưa thử với nhà cung cấp thật (test dùng bên giả và máy chủ HTTP giả).
 
 ### Căn cứ pháp lý của phần AI (do AI rà 24/12/2026)
 

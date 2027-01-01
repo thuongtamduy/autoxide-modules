@@ -42,7 +42,7 @@ async fn nap_du_moi_truong_da_khai() {
         let missing = app.unloaded_content(&tenant, "engage").await.unwrap();
         assert_eq!(missing, Vec::<String>::new());
         let ids = [uuid::Uuid::try_parse(&campaign).unwrap()];
-        let contents = app.modules().contents();
+        let contents = app.contents();
         let found = contents.load(&tenant, "engage.newsletter_campaign", &ids, Want::Texts).await;
         let texts: Vec<&str> = found.as_ref().unwrap()[0].texts.iter().map(|text| text.text.trim()).collect();
         assert_eq!(texts, ["Hàng mới", "Chữ thuần", "Chữ đậm"]);

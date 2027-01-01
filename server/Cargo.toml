@@ -27,7 +27,7 @@ promotions = { path = "../modules/promotions" }
 shipping = { path = "../modules/shipping" }
 
 [dev-dependencies]
-# `unstable` (chỉ test): đọc phần khai trường nội dung của mọi module.
+# `unstable` (chỉ test): bật giống các module, để testkit không bị dựng hai bản (`docs/DECISIONS.md`, mục Cách làm).
 autoxide-testkit = { workspace = true, features = ["unstable"] }
 autoxide-address.workspace = true
 autoxide-files.workspace = true

@@ -48,6 +48,31 @@ dựng gói.
 
 Điều người vận hành và người viết bộ nối phải biết khi lên mốc đó, ngoài ghi chú của core.
 
+### v0.12.0
+
+Không module nào ở đây đổi bảng. Core thêm cột, chỉ mục và một bảng nhãn file (`files`, `auth`, yêu cầu duyệt), không dựng lại bảng nào.
+
+Người vận hành:
+
+- **Gỡ ẩn qua MCP khi khách đang chỉ đọc** (`lift_restriction` của `content`, `lift_catalog_restriction` của `catalog`): nay xin, duyệt và chạy được như lúc thường. Gỡ ẩn kèm đăng, xoá bản gốc hay chứng cứ thì vẫn `403 tenant_read_only` và nằm chờ. Từ chối thì lúc nào cũng được.
+  Cùng luật đó cho agent ở REST (gỡ ẩn) và cho việc xoá theo yêu cầu của người có dữ liệu ở `engage` (bình luận, người đăng ký, bài gửi qua form): người duyệt bấm được cả lúc khách chỉ đọc.
+  Yêu cầu xin TRƯỚC khi nâng thì vẫn chờ tới khi khách hết chỉ đọc: muốn làm ngay thì từ chối nó rồi để bên gọi xin lại.
+- **Thư không đi được ngay lần đầu** (địa chỉ hỏng, đang bị chặn, thiếu cài đặt gửi) không còn giữ chỗ chống trùng trong `mail`. Các module không có nút gửi lại và không tự gửi lại: thư đơn hàng, thư báo form, bản tin không vì thế mà tới hai lần.
+  Người nhận của một đợt bản tin mà thư bị trả lại vẫn là `failed`, gửi đợt khác mới tới họ.
+- **Bắt buộc đăng nhập hai bước** (`auth.require_mfa`) bị từ chối khi chưa quản trị viên nào bật hai bước (`409 auth.admin_needs_second_factor`): một người bật cho mình trước.
+
+Người viết ứng dụng và bộ nối gọi vào các module:
+
+- **`GET /api/v1/files?attached_to=…` trả rỗng với bản ghi của mọi module ở đây** (`catalog.product:…`, `content.banner:…`), kể cả cho người có `files.manage`, và `GET /files/{id}/usages` chỉ đếm chúng mà không nêu tên. Lấy ảnh, file của bản ghi ở endpoint của module giữ nó.
+- **`409 files.file_kept`** (xoá file của hàng số đang bán, của giấy tờ) không còn nêu loại bản ghi đang giữ file.
+- **Gửi lại với cùng `Idempotency-Key` sau một lỗi có `Retry-After`** luôn chạy thật, không nhận lại lỗi cũ. Với lỗi của các module ở đây (`429`) thì vẫn như trước.
+- **`POST /oauth/token`, `/oauth/revoke`** có thể trả `503 temporarily_unavailable` kèm `Retry-After`: giữ token, thử lại sau. Lệnh về tài khoản, vai trò, khoá API có thể trả `409 auth.access_changed`: quyền của người gọi vừa đổi, chưa gì được ghi.
+
+Người viết module ngoài repo này:
+
+- Nơi tự cài trait `Attachments` thêm `open_cleaned`. Job gửi file của bản ghi ra ngoài thì gọi nó, không dựng `Principal` có `files.manage`; lần đầu với một ảnh nó đọc hết ảnh, nên đừng gọi trong transaction ghi.
+- Test: `TestApp::contents()` thay `TestApp::modules().contents()`, `TestApp::migrate_up_steps(module, n)` thay `Migrator::up_where`; cả hai ổn định.
+
 ### v0.11.0
 
 Không module nào ở đây đổi bảng. Core dựng lại một chỉ mục của bảng giao webhook: giữ nhiều lần giao thì `migrate up` lâu hơn, và lệnh ghi vào bảng đó chờ trong lúc ấy.
@@ -57,7 +82,7 @@ Người vận hành:
 - **Ảnh công khai được gửi đi không kèm thông tin trong ảnh** (nơi chụp, máy chụp). Ảnh mà máy chủ không bỏ được phần đó (ảnh thô của máy ảnh, Photoshop, file hỏng) thì không công khai được nữa (`409 files.location_not_removable`), và ảnh loại đó đã công khai từ trước thì địa chỉ của nó trả `404`: ảnh sản phẩm, ảnh bài, banner
   dùng nó sẽ trống trên website. Nâng xong thì xem lại các trang chính, thay bằng JPEG, PNG hay WebP. File hàng số (`catalog`) người mua tải về vẫn đúng như file đã tải lên.
 - **Lệnh phải có người duyệt khi gọi qua MCP:** gỡ ẩn và xoá bản gốc của lệnh ẩn (`content`, `catalog`), điều chỉnh tồn, khai giá vốn, chốt kiểm kê, giải quyết chênh lệch chuyển kho, gỡ số sê-ri (`inventory`). Ai gọi qua MCP cũng phải chờ, kể cả phiên đăng nhập của người đủ quyền: trước đây người gọi được ngay lệnh gỡ ẩn, còn lệnh tồn kho thì bị từ chối. Tool tự tạo
-  yêu cầu (`kernel.approval_pending`); người duyệt bấm ở ứng dụng; gọi lại đúng lệnh đó thì chạy một lần. Không ai duyệt được qua MCP nữa (`kernel.approval_outside_mcp`): cần có người trực màn duyệt. REST không đổi. Khách đang chỉ đọc thì core không cho duyệt: lúc đó gỡ ẩn bằng REST, bằng phiên của người đủ quyền.
+  yêu cầu (`kernel.approval_pending`); người duyệt bấm ở ứng dụng; gọi lại đúng lệnh đó thì chạy một lần. Không ai duyệt được qua MCP nữa (`kernel.approval_outside_mcp`): cần có người trực màn duyệt. REST không đổi. Khách đang chỉ đọc thì bản này không cho duyệt, phải gỡ ẩn bằng REST; từ v0.12.0 thì duyệt được.
 - **Khoá API gắn với một đơn vị** chỉ còn thấy và quản được tài khoản nằm trọn trong đơn vị đó. Phần mềm nào dùng khoá như vậy để tạo tài khoản hay sửa vai trò thì cấp khoá của cả khách.
 
 - **Ảnh gửi cho AI xem (`moderation`)** là bản không kèm thông tin trong ảnh, như ở địa chỉ công khai; ảnh không bỏ được phần đó thì không gửi, chữ của bản ghi vẫn được xem.

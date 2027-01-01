@@ -11,7 +11,7 @@ async fn khai_du_moi_truong_nhap() {
     TestDatabase::run(async |test| {
         let app = shop(test).await;
         assert_eq!(app.undeclared_content("customers"), Vec::<String>::new());
-        let contents = app.modules().contents();
+        let contents = app.contents();
         let kinds: Vec<&str> = contents
             .kinds()
             .map(|kind| kind.key())

@@ -139,6 +139,19 @@ impl Attachments for Drawer {
     ) -> Result<OpenedFile, Error> {
         self.give(|(key, id, ..)| key == record.as_str() && *id == file_id)
     }
+
+    async fn open_cleaned(
+        &self,
+        tenant: &TenantContext,
+        record: &RecordKey,
+        file_id: Uuid,
+    ) -> Result<OpenedFile, Error> {
+        let file = Attachments::open(self, tenant, record, file_id).await?;
+        if file.info.content_type == "sealed" {
+            return Err(Error::conflict(SEALED, "Its metadata cannot be removed."));
+        }
+        Ok(file)
+    }
 }
 
 impl Drawer {
@@ -174,13 +187,9 @@ impl Files for Drawer {
         &self,
         _: &TenantContext,
         _: &Principal,
-        file_id: Uuid,
+        _: Uuid,
     ) -> Result<OpenedFile, Error> {
-        let file = self.give(|(_, id, ..)| *id == file_id)?;
-        if file.info.content_type == "sealed" {
-            return Err(Error::conflict(SEALED, "Its metadata cannot be removed."));
-        }
-        Ok(file)
+        unreachable!("bộ quét mở ảnh theo bản ghi, không mượn quyền của ai")
     }
 
     async fn cleaned_size(&self, _: &TenantContext, _: &Principal, _: Uuid) -> Result<u64, Error> {

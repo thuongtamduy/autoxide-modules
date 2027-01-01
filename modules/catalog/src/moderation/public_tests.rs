@@ -24,7 +24,7 @@ async fn app(test: &TestDatabase) -> TestApp {
 }
 
 async fn load(app: &TestApp, kind: &str, id: &str) -> ContentRecord {
-    let contents = app.modules().contents();
+    let contents = app.contents();
     let ids = [Uuid::try_parse(id).unwrap()];
     let found = contents.load(&app.default_tenant(), kind, &ids, Want::TextsAndPictures).await;
     found.unwrap().remove(0)

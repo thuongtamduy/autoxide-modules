@@ -11,13 +11,10 @@ mod kit {
     use autoxide_kernel::event::{Actor, Event, EventInfo, Outbox};
     use autoxide_kernel::http::Schema;
     use autoxide_kernel::migration::prelude::*;
-    use autoxide_kernel::migration::{
-        HelperTable, ModuleMigrations, drop_helper_tables, helper_tables,
-    };
+    use autoxide_kernel::migration::{HelperTable, drop_helper_tables, helper_tables};
     use autoxide_kernel::module::{Later, Manifest, Module, StartContext};
     use autoxide_kernel::unstable::access::{Authenticator, PermissionCatalog};
     pub(crate) use autoxide_kernel::unstable::db::SqlQueries;
-    use autoxide_kernel::unstable::migration::Migrator;
     use autoxide_testkit::TestApp;
 
     /// Cài đặt `name` của khách mặc định đã là `value` từ trước khi module kiểm lúc lưu: ghi thẳng, rồi `who` lưu
@@ -61,14 +58,11 @@ mod kit {
         Some(step.strip_prefix("content/").unwrap().to_owned())
     }
 
-    /// Chạy đúng một bước `name`. `TestApp::migrate_up` chỉ chạy hết mọi bước đang chờ nên ở đây phải gọi thẳng `Migrator`.
+    /// Chạy đúng một bước, phải là `name`: bước cũ nhất đang chờ của module.
     pub(crate) async fn step_up(app: &TestApp, name: &str) {
-        let only = |_: &str, step: &str| step == name;
-        let own = ModuleMigrations::new("content", crate::migration::all());
-        let migrator = Migrator::new(vec![own]).unwrap();
-        let done = migrator.up_where(app.database(), &only).await;
+        let done = app.migrate_up_steps("content", 1).await;
         let done = done.unwrap_or_else(|error| panic!("{name}: nâng hỏng: {error}"));
-        assert_eq!(done.len(), 1, "{name}: {done:?}");
+        assert_eq!(done, [format!("content/{name}")]);
     }
 
     /// Bộ kiểm lại quyền theo người dùng giả của `app`, như `StartContext::recheck` trao cho module.

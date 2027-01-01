@@ -5,6 +5,7 @@ mod digital;
 mod images;
 mod ledger;
 mod public;
+mod read_only;
 mod scope;
 
 use autoxide_testkit::TestApp;

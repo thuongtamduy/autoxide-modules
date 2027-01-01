@@ -1,5 +1,8 @@
 //! Ảnh sản phẩm với module `files` thật của core.
 
+use autoxide_files::api::{Attachments, RecordKey};
+use autoxide_kernel::pagination::{Order, PageRequest};
+
 use super::*;
 
 pub(crate) const PNG: &[u8] = &[
@@ -54,12 +57,14 @@ async fn attached(app: &TestApp, product: &str) -> Vec<String> {
     attached_to(app, "catalog.product", product).await
 }
 
-/// ID các file đang gắn vào bản ghi `kind:id`.
+/// ID các file đang gắn vào bản ghi `kind:id`, hỏi thẳng `files`: `GET /files?attached_to=` không kể bản ghi của module này
+/// (`docs/DECISIONS.md`, mục "Cách làm").
 pub(crate) async fn attached_to(app: &TestApp, kind: &str, record: &str) -> Vec<String> {
-    let uri = format!("/api/v1/files?attached_to={kind}:{record}&order=asc");
-    let answer = app.get(&uri).token("ada").send().await.unwrap();
-    assert_eq!(answer.status_code(), StatusCode::OK, "{}", answer.text());
-    answer.json()["data"].as_array().unwrap().iter().map(id).collect()
+    let record = RecordKey::new(kind, record).unwrap();
+    let all = PageRequest::first(100, Order::Asc);
+    let files = app.api::<dyn Attachments>().unwrap();
+    let page = files.list(&app.default_tenant(), &record, &all).await.unwrap();
+    page.data.into_iter().map(|file| file.id.to_string()).collect()
 }
 
 #[tokio::test]

@@ -46,9 +46,9 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
 name = "ammonia"
-version = "4.2.8"
+version = "4.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cc199e74ff2ca0d905e34b3d5bf0e552352bbf3e122fd99de82b2326eb1d2aa"
+checksum = "31d30c5f6bff153d139047bcfc412b8e37a2d1430153f5bcf4d09994889bc143"
 dependencies = [
  "cssparser",
  "html5ever",
@@ -214,8 +214,8 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "autoxide"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "autoxide-address",
  "autoxide-audit",
@@ -246,8 +246,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-address"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "autoxide-kernel",
  "serde",
@@ -258,8 +258,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-audit"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "autoxide-kernel",
  "serde",
@@ -271,8 +271,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-auth"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "argon2",
  "autoxide-kernel",
@@ -297,8 +297,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-features"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "clap",
  "getrandom 0.2.17",
@@ -317,8 +317,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-files"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "autoxide-kernel",
  "base64 0.23.1",
@@ -341,8 +341,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-host"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "autoxide-kernel",
  "axum",
@@ -362,8 +362,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-idempotency"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "autoxide-kernel",
  "metrics",
@@ -375,8 +375,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-kernel"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "async-trait",
  "autoxide-features",
@@ -428,8 +428,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-macros"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -438,8 +438,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-mail"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "autoxide-auth",
  "autoxide-files",
@@ -459,8 +459,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-notifications"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "autoxide-auth",
  "autoxide-files",
@@ -478,8 +478,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-organizations"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "autoxide-address",
  "autoxide-kernel",
@@ -491,8 +491,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-privacy"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "autoxide-kernel",
  "metrics",
@@ -504,8 +504,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-testkit"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "async-trait",
  "autoxide-kernel",
@@ -525,8 +525,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-webhooks"
-version = "0.11.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.11.0#dadf1a5a00e8443632cbc0cb50beaae8dea94353"
+version = "0.12.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
 dependencies = [
  "autoxide-kernel",
  "base64 0.23.1",
@@ -2532,9 +2532,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libm"
@@ -2766,9 +2766,9 @@ dependencies = [
 
 [[package]]
 name = "mio"
-version = "1.2.4"
+version = "1.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3985fc02ff53bf86ee"
+checksum = "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b"
 dependencies = [
  "libc",
  "wasi",
@@ -4453,9 +4453,9 @@ dependencies = [
 
 [[package]]
 name = "socket2"
-version = "0.6.5"
+version = "0.6.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
+checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -4801,18 +4801,18 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4896,9 +4896,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "bytes",
  "libc",
@@ -4907,7 +4907,7 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -5314,9 +5314,9 @@ dependencies = [
 
 [[package]]
 name = "uuid"
-version = "1.29.3"
+version = "1.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+checksum = "d565c3f46bc4b62bdbff868a5e8625e36af4ec6e6f1d95e4a0a224166335fdb7"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
@@ -5614,6 +5614,12 @@ name = "windows-link"
 version = "0.100.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b39de7c7fe78858b0144c50c3fc000bab3be17d5e9b85b1053871693c7f7415"
+
+[[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
 
 [[package]]
 name = "windows-registry"

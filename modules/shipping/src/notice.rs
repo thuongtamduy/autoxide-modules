@@ -227,6 +227,12 @@ impl EventHandler for Teller {
             self.service.orders.told_late(tenant, parcel.order_id).await?;
             return self.tell_staff(tenant, &parcel, STAFF_LATE, staff, page, key).await;
         }
+        // Hãng quét kiện ở thêm một kho: vẫn chặng cũ, không có gì mới để báo. Không dựa vào khoá chống trùng của `mail`: thư không đi được thì khoá
+        // được nhả, và mỗi lần quét sẽ lại gửi tới địa chỉ hỏng đó.
+        let before = &event.payload["before"];
+        if ["status", "attempts"].iter().all(|field| before[*field] == after[*field]) {
+            return Ok(());
+        }
         // Nhiều tin của hãng tới một lúc thì chỉ báo điều còn đúng: không báo "đang giao" cho hàng đã giao.
         if after["status"].as_str() != Some(parcel.status.as_str()) {
             return Ok(());

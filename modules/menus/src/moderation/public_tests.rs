@@ -38,7 +38,7 @@ async fn app(test: &TestDatabase) -> TestApp {
 }
 
 async fn load(app: &TestApp, kind: &str, id: &str) -> ContentRecord {
-    let contents = app.modules().contents();
+    let contents = app.contents();
     let ids = [Uuid::try_parse(id).unwrap()];
     let found = contents.load(&app.default_tenant(), kind, &ids, Want::TextsAndPictures).await;
     found.unwrap().remove(0)
@@ -242,7 +242,7 @@ async fn nhieu_menu_nhieu_trang() {
             write.insert_many(chunk.to_vec()).exec().await.unwrap();
         }
         write.commit().await.unwrap();
-        let contents = app.modules().contents();
+        let contents = app.contents();
         let found =
             contents.load(&tenant, "menus.menu", &ids, Want::TextsAndPictures).await.unwrap();
         for menu in found {

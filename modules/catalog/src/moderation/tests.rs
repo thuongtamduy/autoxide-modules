@@ -63,7 +63,7 @@ async fn nap_du_moi_truong_da_khai() {
         let tenant = app.default_tenant();
         let missing = app.unloaded_content(&tenant, "catalog").await.unwrap();
         assert_eq!(missing, Vec::<String>::new());
-        let contents = app.modules().contents();
+        let contents = app.contents();
         let product = Uuid::try_parse(&product).unwrap();
         let load = async |want| contents.load(&tenant, "catalog.product", &[product], want).await.unwrap();
         let products = load(Want::TextsAndPictures).await;
@@ -105,7 +105,7 @@ async fn doi_cong_khai_thi_bo_quet_duoc_bao() {
     TestDatabase::run(async |test| {
         let app = app(test).await;
         let tenant = app.default_tenant();
-        let contents = app.modules().contents();
+        let contents = app.contents();
         let product = id(&ok(&app, "POST", "/products", Some(pan())).await);
         let category = json!({"translations": [{"locale": "vi", "name": "Bếp"}]});
         let category = id(&ok(&app, "POST", "/categories", Some(category)).await);
