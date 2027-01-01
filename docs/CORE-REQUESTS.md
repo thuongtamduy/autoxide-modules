@@ -25,18 +25,14 @@ chung, bình luận. ("Lịch đăng bài" đã xét ở C10: làm trong `conten
 
 ## Đang chờ
 
-### Khai loại bản ghi của module bằng API ổn định
-
-- **Cần gì:** `StartContext::resource_type`, `ResourceResolver` và `Resource` ra khỏi phần thử nghiệm (`autoxide_kernel::unstable::resource`), ít nhất phần "bản ghi này có không, người gọi có được biết không, tên gì".
-- **Vì sao chung:** từ core 0.12.0, `GET /files?attached_to=…` và `GET /files/{id}/usages` chỉ kể bản ghi thuộc loại đã khai. Module chỉ dùng API ổn định thì không khai được, nên với bản ghi của nó hai route này luôn trả rỗng hay không nêu tên. Không thuộc ngành nào; không phụ thuộc database.
-- **Module dùng:** `catalog`, `content`, `menus`, `shipping` (đều gắn file vào bản ghi: xoá hay thay một ảnh thì người dùng cần biết nó đang ở đâu).
-- **Tạm thời trong module:** không khai. Giao diện lấy file của bản ghi ở endpoint của module; test hỏi `Attachments::list`.
-- **Ngày ghi / báo điều phối:** 01/01/2027
+Không có mục nào.
 
 ## Core đã có, module chưa dùng
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.
 
+- **Khai loại bản ghi** (`StartContext::resource_type`, `autoxide_kernel::resource`, ổn định từ core 0.13.0): `catalog`, `content`, `menus`, `shipping` gắn file vào bản ghi mà chưa khai, nên
+  `GET /files?attached_to=…` trả rỗng và `GET /files/{id}/usages` không nêu tên bản ghi của chúng. Khai là một việc riêng: mỗi loại phải quyết ai được biết tới bản ghi.
 - **Khung xuất** (`Manifest::exporters`): `catalog`, `content`, `inventory`, `moderation` đã dùng. `engage` không dùng vì file là dữ liệu cá nhân (`DECISIONS.md`).
 - **Nhóm dòng ghi cùng nhau** (`Importer::grouped_by`, `ImportHandler::check_group`): `inventory` chưa dùng cho kiểm kê nhiều lô của một mặt hàng; nay vẫn xét theo lượt 200 dòng, dòng bị từ chối thì nhập lại với cột `take_held`.
 - **Hỏi một lần nhiều nút có đang khoá không** (`OrgTree::frozen_among`): `inventory` (`warehouses.rs`, `usable`) còn hỏi từng nút có kho.

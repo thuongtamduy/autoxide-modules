@@ -214,8 +214,8 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "autoxide"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "autoxide-address",
  "autoxide-audit",
@@ -246,8 +246,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-address"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "autoxide-kernel",
  "serde",
@@ -258,8 +258,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-audit"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "autoxide-kernel",
  "serde",
@@ -271,8 +271,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-auth"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "argon2",
  "autoxide-kernel",
@@ -297,8 +297,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-features"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "clap",
  "getrandom 0.2.17",
@@ -317,8 +317,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-files"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "autoxide-kernel",
  "base64 0.23.1",
@@ -341,8 +341,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-host"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "autoxide-kernel",
  "axum",
@@ -362,8 +362,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-idempotency"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "autoxide-kernel",
  "metrics",
@@ -375,8 +375,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-kernel"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "async-trait",
  "autoxide-features",
@@ -428,8 +428,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-macros"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -438,8 +438,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-mail"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "autoxide-auth",
  "autoxide-files",
@@ -459,8 +459,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-notifications"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "autoxide-auth",
  "autoxide-files",
@@ -478,8 +478,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-organizations"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "autoxide-address",
  "autoxide-kernel",
@@ -491,8 +491,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-privacy"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "autoxide-kernel",
  "metrics",
@@ -504,8 +504,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-testkit"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "async-trait",
  "autoxide-kernel",
@@ -525,8 +525,8 @@ dependencies = [
 
 [[package]]
 name = "autoxide-webhooks"
-version = "0.12.0"
-source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.12.0#420258834eb08ecb4e34e6bdc47ac80c730e7bae"
+version = "0.13.0"
+source = "git+https://github.com/thuongtamduy/autoxide?tag=v0.13.0#20d29f043aeaafeb506012c496d3eae4969910c7"
 dependencies = [
  "autoxide-kernel",
  "base64 0.23.1",

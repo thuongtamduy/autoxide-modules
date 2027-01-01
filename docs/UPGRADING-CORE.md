@@ -48,6 +48,23 @@ dựng gói.
 
 Điều người vận hành và người viết bộ nối phải biết khi lên mốc đó, ngoài ghi chú của core.
 
+### v0.13.0
+
+Không module nào ở đây đổi bảng hay đổi code; core không có migration mới.
+
+Người vận hành:
+
+- **Nên nâng sớm:** bản ghi chia sẻ cho một đơn vị thôi tới được việc đang chờ và file đã xuất của người đã rời đơn vị đó. Module ở đây không chia sẻ bản ghi; điều này chạm dữ liệu của core và của module ngoài repo này.
+
+Người viết ứng dụng:
+
+- **Trang hoạt động của bản ghi** (`GET /api/v1/kernel/records/{kind}/{id}/activity`): `404 kernel.record_not_found` khi module không nêu bản ghi cho người gọi; dòng chia sẻ chỉ hiện với người xem được danh sách chia sẻ; ai đã đọc dữ liệu nhạy cảm chỉ còn ở `GET /audit`.
+- **`GET /api/v1/kernel/records/types`** không còn trường `has_children`.
+
+Người viết module ngoài repo này:
+
+- Khai loại bản ghi bằng `autoxide_kernel::resource::{ResourceResolver, Resource}`, không cần feature `unstable`; `ResourceResolver` còn một hàm bắt buộc `resolve`, luôn nhận người gọi.
+
 ### v0.12.0
 
 Không module nào ở đây đổi bảng. Core thêm cột, chỉ mục và một bảng nhãn file (`files`, `auth`, yêu cầu duyệt), không dựng lại bảng nào.
