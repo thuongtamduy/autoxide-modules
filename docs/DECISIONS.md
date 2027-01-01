@@ -207,7 +207,7 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
 
     | | Job lâu nhất | Shard ngắn nhất | Tổng phút máy |
     |---|---|---|---|
-    | Tám shard (run 53111573630, 53113847121, 53119488958, 53121346880) | 16,6–25,0 phút | 7,4–8,9 phút | 107–115 |
+    | Tám shard (run 53111573630, 53113847121, 53119488958, 53121346880) | 16,6–25,0 phút | 7,4–8,4 phút | 107–115 |
     | Mười shard, `promotions` để nguyên một shard (run 53134129935) | 17,2 phút | 8,3 phút | 132 |
     | Mười shard, chia lát cả nhóm (run 53136246483) | 14,9 phút | 8,8 phút | 128 |
 
