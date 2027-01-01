@@ -2060,6 +2060,8 @@ Căn cứ, nguồn, thời hạn 6 / 24 / 48 giờ, luật nhập liệu và h�
   (409 `catalog.address_reserved`), không thì địa chỉ vi phạm trở lại với nội dung khác. Khe hẹp còn lại: danh mục
   nằm dưới cha chưa hiện đã nhận slug đó từ TRƯỚC lệnh ẩn thì vẫn hiện ở đó khi cha được cho hiện (nội dung là của nó, không phải của thứ bị ẩn).
 - **Quyền:** `catalog.restrictions.manage` (ẩn), `catalog.restrictions.lift` (gỡ, xoá chứng cứ), luôn kèm `catalog.read`; agent gỡ hay xoá chứng cứ phải có người duyệt, ở MCP thì mọi lệnh đều phải chờ. Ẩn, gỡ chạy cả khi khách chỉ đọc hay nút bị khoá; gỡ qua MCP thì xin và duyệt được cả lúc đó. Xoá chứng cứ thì không: yêu cầu đã xin nằm chờ tới khi khách hết chỉ đọc, chỉ từ chối được.
+- **Event về lệnh ẩn** mang khoá `catalog.restriction:<id lệnh>`, không khai với core: trang hoạt động của sản phẩm, danh mục mở cho người có `catalog.read`, còn ai ra lệnh, ai gỡ, ai xoá chứng cứ thì chỉ người đọc được sổ mới biết.
+  `catalog.product_visibility_changed`, `catalog.category_visibility_changed` báo chính bản ghi vừa đổi chỗ hiện, do hệ thống ghi, không nói vì sao; bộ quét nội dung nghe hai event này vì nó tìm bản ghi theo khoá. Event ghi trước khi đổi vẫn mang khoá cũ, nhật ký không sửa lại.
 - **Sổ** giữ nguyên văn thứ người mua đang thấy lúc ẩn (cùng dạng với bản đã đăng, không giá), còn cả khi danh mục đã bị xoá. Event `catalog.product_restricted`, `catalog.category_restricted` mang địa chỉ để xoá cache,
   không mang căn cứ, cơ quan, ghi chú. Không tự gỡ khi hết hạn nào: `due_at` là hạn phải ẩn xong.
 - **Ảnh** đóng như khi vào thùng rác (`closing.rs`), danh mục thì cả ảnh của nhánh dưới; ẩn ở một chi nhánh thì ảnh còn mở vì website khác còn hiện. `visible_images` nêu ảnh còn mở được.
