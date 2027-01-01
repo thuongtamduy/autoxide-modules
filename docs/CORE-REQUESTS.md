@@ -31,8 +31,6 @@ Không có mục nào.
 
 Ghi lý do ở đây; module chuyển sang rồi thì xoá mục.
 
-- **Khai loại bản ghi** (`StartContext::resource_type`, `autoxide_kernel::resource`, ổn định từ core 0.13.0): `catalog`, `content`, `menus`, `shipping` gắn file vào bản ghi mà chưa khai, nên
-  `GET /files?attached_to=…` trả rỗng và `GET /files/{id}/usages` không nêu tên bản ghi của chúng. Khai là một việc riêng: mỗi loại phải quyết ai được biết tới bản ghi.
 - **Khung xuất** (`Manifest::exporters`): `catalog`, `content`, `inventory`, `moderation` đã dùng. `engage` không dùng vì file là dữ liệu cá nhân (`DECISIONS.md`).
 - **Nhóm dòng ghi cùng nhau** (`Importer::grouped_by`, `ImportHandler::check_group`): `inventory` chưa dùng cho kiểm kê nhiều lô của một mặt hàng; nay vẫn xét theo lượt 200 dòng, dòng bị từ chối thì nhập lại với cột `take_held`.
 - **Hỏi một lần nhiều nút có đang khoá không** (`OrgTree::frozen_among`): `inventory` (`warehouses.rs`, `usable`) còn hỏi từng nút có kho.
