@@ -66,6 +66,18 @@ def find(runs, jobs_of, repo, tree, now, log=lambda line: None):
     return None
 
 
+def decide(fetch, repo, tree, now, log=lambda line: None):
+    """Lượt dùng lại được, hay `None`, kể cả khi không hỏi được. `fetch(đường dẫn)` trả JSON của API GitHub."""
+    try:
+        # 100 lượt xanh mới nhất, mọi nhánh: lượt cần tìm thường vừa xong vài phút trước.
+        runs = fetch(f"repos/{repo}/actions/workflows/{pathlib.PurePath(WORKFLOW).name}/runs?status=success&per_page=100")
+        return find(runs["workflow_runs"], lambda run: fetch(f"repos/{repo}/actions/runs/{run}/jobs?per_page=100")["jobs"],
+                    repo, tree, now, log)
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        log(f"cannot tell ({type(error).__name__}: {error}), so nothing is reused")
+        return None
+
+
 def gh(path):
     done = subprocess.run(["gh", "api", path], check=True, stdout=subprocess.PIPE, text=True, timeout=60)
     return json.loads(done.stdout)
@@ -105,6 +117,24 @@ def self_test():
     # Lượt không dùng được không che mất lượt dùng được phía sau.
     runs = [{**good, "id": 1}, {**good, "id": 2}]
     assert find(runs, lambda run: full if run == 2 else proof("skipped"), "o/r", "t", now)["id"] == 2
+
+    # GitHub không trả lời, trả lời hỏng hay thiếu trường, ở câu hỏi thứ nhất hay thứ hai: không dùng lại.
+    def answer(runs, jobs):
+        def fetch(path):
+            value = jobs if "/jobs" in path else runs
+            if isinstance(value, Exception):
+                raise value
+            return value
+        return decide(fetch, "o/r", "t", now)
+
+    assert answer({"workflow_runs": [good]}, {"jobs": full})["id"] == 1
+    assert answer({"workflow_runs": []}, {"jobs": full}) is None
+    down = subprocess.CalledProcessError(1, "gh")
+    for broken in (down, subprocess.TimeoutExpired("gh", 60), FileNotFoundError("gh"), json.JSONDecodeError("x", "", 0),
+                   {"message": "Not Found"}, None, []):
+        assert answer(broken, {"jobs": full}) is None, broken
+        assert answer({"workflow_runs": [good]}, broken) is None, broken
+    assert answer({"workflow_runs": [{**good, "head_commit": None}]}, {"jobs": full}) is None
     print("ci-reuse: self-test passed")
 
 
@@ -124,16 +154,7 @@ def main():
 
     command = ["git", "rev-parse", "--verify", f"{args.commit}^{{tree}}"]
     tree = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
-    workflow = pathlib.PurePath(WORKFLOW).name
-    try:
-        # 100 lượt xanh mới nhất, mọi nhánh: lượt cần tìm thường vừa xong vài phút trước.
-        runs = gh(f"repos/{args.repo}/actions/workflows/{workflow}/runs?status=success&per_page=100")["workflow_runs"]
-        now = datetime.datetime.now(datetime.timezone.utc)
-        run = find(runs, lambda run: gh(f"repos/{args.repo}/actions/runs/{run}/jobs?per_page=100")["jobs"],
-                   args.repo, tree, now, log)
-    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        log(f"cannot tell ({type(error).__name__}: {error}), so nothing is reused")
-        return
+    run = decide(gh, args.repo, tree, datetime.datetime.now(datetime.timezone.utc), log)
     if run is None:
         log(f"no full green run of tree {tree}")
     else:
