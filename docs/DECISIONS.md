@@ -202,6 +202,18 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
     Khi có cache, một shard mất 3,5–8 phút dựng và 10–23 phút chạy test; `lint` mất 8–12 phút (luật của core 5–6 phút)
     nên lượt đụng ít crate không xuống dưới mức đó. Số test chạy đủ không đổi: mỗi database 2822 đạt và 1 bỏ qua, như
     `cargo test` trên cùng mã (run 52323272545).
+  - **Chia lại shard** (01/01/2027, lượt đủ, có cache). Cột đầu là phần dựng và test lâu nhất, tức thời gian chờ cả lượt khi không
+    phải xếp hàng (`plan` và `ci-ok` thêm chưa tới nửa phút):
+
+    | | Job lâu nhất | Shard ngắn nhất | Tổng phút máy |
+    |---|---|---|---|
+    | Tám shard (run 53111573630, 53113847121, 53119488958, 53121346880) | 16,6–25,0 phút | 7,4–8,9 phút | 107–115 |
+    | Mười shard, `promotions` để nguyên một shard (run 53134129935) | 17,2 phút | 8,3 phút | 132 |
+    | Mười shard, chia lát cả nhóm (run 53136246483) | 14,9 phút | 8,8 phút | 128 |
+
+    Mỗi database vẫn 2858 đạt và 1 bỏ qua, cùng tên từng bài. Máy chậm nhất quyết định cả lượt, nên để nguyên một crate nặng ở
+    một shard là rủi ro dù trung bình nó vừa. Run 53136246483 chờ 28 phút vì có job xếp hàng tới 13 phút, dù repo này không có
+    lượt nào khác (chưa rõ ai giữ máy): đừng thêm shard nữa nếu chưa xem lại điều này.
 - **Nhịp làm** (chủ dự án, 23/12/2026): gom nhiều việc rồi mới phát hành core một lần (phát hành thưa hơn). Kiểm độc
   lập chỉ cho phần chạm quyền, tiền / thuế / chứng từ, dữ liệu cá nhân, cách ly khách, migration xoá dữ liệu (thay
   danh sách ở mục Gate của `CLAUDE.md`). Các việc không chung file chạy song song.
