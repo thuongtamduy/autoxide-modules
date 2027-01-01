@@ -56,7 +56,9 @@ Trên mốc này, `catalog`, `content`, `menus`, `shipping` khai loại bản gh
 
 - **`GET /api/v1/files?attached_to=…` và `GET /files/{id}/usages`** chỉ kể bản ghi mà người gọi xem được (`DECISIONS.md`, mục "Cách làm"). Người chỉ có quyền ở một nhánh, API key gắn đơn vị thì lấy ảnh, file của bản ghi ở endpoint của module giữ nó.
 - **Event về lệnh ẩn của `catalog`** (`catalog.product_restricted`, `…_restriction_lifted`, `catalog.category_…`, `catalog.restriction_evidence_erased`) đổi khoá (`subject`) từ sản phẩm, danh mục sang `catalog.restriction:<id lệnh>`; tên và nội dung giữ nguyên. Bộ nối lọc theo khoá thì chuyển sang đọc `target_id`. Hai event mới `catalog.product_visibility_changed`, `catalog.category_visibility_changed` mang khoá của chính bản ghi. Lệnh ra trước lúc đổi bản vẫn nằm ở trang hoạt động của sản phẩm, danh mục: nhật ký không sửa lại.
-- **Bộ quét nội dung** thôi nghe bốn event ẩn, gỡ ẩn cũ: lệnh vừa ra ngay trước lúc đổi bản mà event chưa giao thì bản ghi đó không được quét lại. Đợi hàng event trống rồi mới đổi bản, hay quét lại từ đầu.
+- **Event về lệnh ẩn của `content`** (`content.entry_restricted`, `content.entry_restriction_lifted`, `content.restriction_content_erased`) cũng vậy: khoá đổi từ bài sang `content.restriction:<id lệnh>`, bộ nối lọc theo khoá thì đọc `entry_id`. Event mới `content.entry_visibility_changed` mang khoá của bài. Lệnh ra trước lúc đổi bản hiện ở trang hoạt động của bài, kèm người ra lệnh.
+- **Trang hoạt động của bài, chuyên mục:** `GET /api/v1/kernel/records/content.entry/<id>/activity`, `…/content.term/<id>/activity`, cho người có `content.read` trên cả khách.
+- **Bộ quét nội dung** thôi nghe các event ẩn, gỡ ẩn cũ của `catalog` và `content`: lệnh vừa ra ngay trước lúc đổi bản mà event chưa giao thì bản ghi đó không được quét lại. Đợi hàng event trống rồi mới đổi bản, hay quét lại từ đầu.
 
 Người vận hành:
 
