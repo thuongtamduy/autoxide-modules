@@ -6,7 +6,8 @@
     scripts/ci-plan.py --base <commit> --files    như trên, in thêm file đổi và crate được chọn ra stderr
     scripts/ci-plan.py --self-test           thử quy tắc chọn
 
-In ra stdout hai dòng cho `$GITHUB_OUTPUT`: `code=true|false` và `matrix=<json>`.
+In ra stdout ba dòng cho `$GITHUB_OUTPUT`: `code=true|false` (có gì để dựng và test không), `full=true|false` (lượt này có
+chạy mọi crate trên cả hai database không; scripts/ci-reuse.py dựa vào nó) và `matrix=<json>`.
 
 Crate "bị đụng": crate có file đổi, mọi crate dùng nó (trực tiếp hay gián tiếp qua `[dependencies]`), và mọi crate chỉ
 dùng một trong số đó ở `[dev-dependencies]` (chỉ test của crate ấy đổi nên không lan tiếp). Đổi bất cứ thứ gì ngoài
@@ -29,17 +30,20 @@ ALWAYS_ALL = {"modules-common", "modules-money", "server"}
 
 # Chia shard theo thời gian chạy test đo ở CI (docs/DECISIONS.md, mục Cách làm). Shard `REST` nhận mọi crate không được
 # nêu tên ở shard khác của cùng database, nên module mới không bao giờ bị sót. Một crate chia `k` lát thì có đủ `k` shard
-# `slice:1/k` … `slice:k/k` (cargo-nextest chia từng test vào đúng một lát). `plan` kiểm hai điều này mỗi lần chạy.
+# `slice:1/k` … `slice:k/k` (cargo-nextest chia từng test vào đúng một lát). Nextest chia trên danh sách test của CẢ nhóm
+# crate trong lệnh, nên các lát phải nêu đúng cùng một nhóm. `plan` kiểm những điều này mỗi lần chạy.
 REST = "*"
 SHARDS = [
     # (tên, database, crate, lát)
-    ("postgres-shipping-1", "postgres", ["shipping"], "slice:1/3"),
-    ("postgres-shipping-2", "postgres", ["shipping"], "slice:2/3"),
-    ("postgres-shipping-3", "postgres", ["shipping"], "slice:3/3"),
-    ("postgres-promotions", "postgres", ["promotions", "inventory"], ""),
-    ("postgres-orders", "postgres", ["orders"], ""),
+    ("postgres-promotions-1", "postgres", ["promotions", "shipping"], "slice:1/3"),
+    ("postgres-promotions-2", "postgres", ["promotions", "shipping"], "slice:2/3"),
+    ("postgres-promotions-3", "postgres", ["promotions", "shipping"], "slice:3/3"),
+    ("postgres-orders-1", "postgres", ["orders", "inventory", "catalog", "customers", "engage"], "slice:1/3"),
+    ("postgres-orders-2", "postgres", ["orders", "inventory", "catalog", "customers", "engage"], "slice:2/3"),
+    ("postgres-orders-3", "postgres", ["orders", "inventory", "catalog", "customers", "engage"], "slice:3/3"),
     ("postgres-rest", "postgres", [REST], ""),
     ("sqlite-shipping", "sqlite", ["shipping", "orders"], ""),
+    ("sqlite-promotions", "sqlite", ["promotions", "inventory"], ""),
     ("sqlite-rest", "sqlite", [REST], ""),
 ]
 
@@ -92,24 +96,27 @@ def select(crates, changed):
     return touched | {n for n, (_, _, dev) in crates.items() if dev & touched}
 
 
-def matrix(crates, selected):
+def matrix(crates, selected, table=SHARDS):
     """Các shard phải chạy. Ném lỗi nếu bảng `SHARDS` bỏ sót hay chạy trùng một crate."""
     jobs = []
     for database in DATABASES:
-        shards = [s for s in SHARDS if s[1] == database]
+        shards = [s for s in table if s[1] == database]
         named = {c for _, _, packages, _ in shards for c in packages if c != REST}
         if unknown := named - set(crates):
             raise SystemExit(f"error: SHARDS names crates that do not exist: {sorted(unknown)}")
-        slices = {}
+        slices, groups = {}, {}
         for _, _, packages, partition in shards:
             for crate in sorted(set(crates) - named) if packages == [REST] else packages:
                 slices.setdefault(crate, []).append(partition)
+                groups.setdefault(crate, set()).add(tuple(sorted(packages)))
         for crate in crates:
             found = sorted(slices.get(crate, []))
             whole = found == [""]
             complete = len(found) > 0 and found == sorted(f"slice:{i}/{len(found)}" for i in range(1, len(found) + 1))
             if not whole and not complete:
                 raise SystemExit(f"error: SHARDS: {database} does not run `{crate}` exactly once: {found}")
+            if len(groups[crate]) > 1:
+                raise SystemExit(f"error: SHARDS: the {database} slices of `{crate}` do not name the same crates")
         for name, _, packages, partition in shards:
             if packages == [REST]:
                 packages = sorted(set(crates) - named)
@@ -149,6 +156,19 @@ def self_test():
     everything = matrix(real, None)["include"]
     assert {c for job in everything for c in job["packages"].split()} == set(real)
     assert matrix(real, set())["include"] == []
+
+    # Bảng sai thì phải dừng: sót lát, chạy trùng, các lát không cùng nhóm crate, sót hẳn một database.
+    sqlite = ("s", "sqlite", [REST], "")
+    good = [sqlite, ("a", "postgres", ["top", "mid"], "slice:1/2"), ("b", "postgres", ["top", "mid"], "slice:2/2"),
+            ("c", "postgres", [REST], "")]
+    matrix(crates, None, good)
+    for table in ([sqlite, good[1], good[3]], [*good, ("d", "postgres", ["top"], "")], [sqlite],
+                  [sqlite, good[1], ("b", "postgres", ["top"], "slice:2/2"), ("m", "postgres", ["mid"], "slice:2/2"), good[3]]):
+        try:
+            matrix(crates, None, table)
+        except SystemExit:
+            continue
+        raise AssertionError(f"a wrong table was accepted: {table}")
     print("ci-plan: self-test passed")
 
 
@@ -180,6 +200,7 @@ def main():
         print(f"changed since {since or '-'}:", *changed, sep="\n  ", file=sys.stderr)
     print("tests:", "everything" if selected is None else " ".join(sorted(selected)) or "nothing", file=sys.stderr)
     print(f"code={'true' if jobs['include'] else 'false'}")
+    print(f"full={'true' if jobs == matrix(crates, None) else 'false'}")
     print(f"matrix={json.dumps(jobs, separators=(',', ':'))}")
 
 

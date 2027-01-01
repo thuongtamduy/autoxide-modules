@@ -77,7 +77,7 @@ Nguyên văn và lý do ở `CLAUDE.md` của core; tóm lại:
 
 - `./check.sh` xanh (định dạng, `cargo autoxide check modules`, clippy `-D warnings`, build, test SQLite). CI chạy đúng file này, thêm
   PostgreSQL; commit cuối phải xanh trên CI.
-- CI chạy tay ở nhánh chỉ test crate bị đụng và crate dùng nó; `full=true` thì chạy đủ, `main` luôn đủ
+- CI chạy tay ở nhánh chỉ test crate bị đụng và crate dùng nó; `full=true` thì chạy đủ, `main` luôn đủ, trừ khi một lượt đủ đã xanh trên đúng tree đó
   (`docs/DECISIONS.md`, "CI chia shard").
 - Gate đỏ thì sửa code — không nới gate, không tắt lint, không bỏ qua test.
 - Code mới có test; test chạm database dùng `TestDatabase::run`, test REST / MCP dùng `TestApp::builder`. Thứ ghi
