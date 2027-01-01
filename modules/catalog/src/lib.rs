@@ -51,6 +51,7 @@ mod public_list;
 mod reader;
 mod readiness;
 mod related;
+mod resource;
 mod restrictions;
 mod rules;
 mod scope;
@@ -278,6 +279,7 @@ impl Module for CatalogModule {
         transfers::start(context, &core)?;
         restrictions::start(context, &core)?;
         versions::start(context, &core)?;
+        resource::start(context, &core.shops)?;
         context.contribute::<dyn PersonalData>(Arc::new(people::People))?;
         context.subscribe(Subscription::new(USER_DELETED, Arc::new(people::People)))?;
         context.job(missed_events::catch_up(core.refresher.clone()))?;
