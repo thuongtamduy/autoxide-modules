@@ -38,7 +38,7 @@ pub(crate) struct PublicImageResponse {
     file_id: Uuid,
     /// Its address, open to everyone; relative to this API when the server has no public address configured.
     url: String,
-    /// Width in pixels, as shown; `null` (always with `height`) when it is not known, for example right after the upload.
+    /// Width in pixels, as shown; `null` (always with `height`) when it is not known, for example for an SVG.
     #[schema(example = 2400)]
     width: Option<u32>,
     /// Height in pixels, as shown; `null` together with `width`.

@@ -470,9 +470,11 @@ async fn anh_cong_khai_kem_cac_co() {
                 term["og_image"].clone(),
             ]
         };
+        // Vừa tải lên: đã biết rộng, cao; các cỡ nhỏ thì chờ job dựng.
         for image in all().await {
             assert!(image["url"].is_string(), "{image}");
-            assert_eq!((&image["width"], &image["sizes"]), (&Value::Null, &json!([])), "{image}");
+            assert_eq!((&image["width"], &image["height"]), (&json!(600), &json!(400)), "{image}");
+            assert_eq!(image["sizes"], json!([]), "{image}");
         }
         let (_, before) =
             app.statements(app.get(&format!("/api/v1/content/public{resolve}")).send()).await;

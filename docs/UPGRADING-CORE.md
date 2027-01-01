@@ -64,6 +64,7 @@ Người vận hành:
 Người viết ứng dụng và bộ nối gọi vào các module:
 
 - **`GET /api/v1/files?attached_to=…` trả rỗng với bản ghi của mọi module ở đây** (`catalog.product:…`, `content.banner:…`), kể cả cho người có `files.manage`, và `GET /files/{id}/usages` chỉ đếm chúng mà không nêu tên. Lấy ảnh, file của bản ghi ở endpoint của module giữ nó.
+- **Rộng, cao của ảnh công khai** (`width`, `height` cạnh địa chỉ ảnh) có ngay khi tải lên xong, không phải chờ dựng ảnh nhỏ; ảnh cũ chưa có thì một job mỗi giờ của core điền dần. `sizes` vẫn có thể rỗng lúc đầu.
 - **`409 files.file_kept`** (xoá file của hàng số đang bán, của giấy tờ) không còn nêu loại bản ghi đang giữ file.
 - **Gửi lại với cùng `Idempotency-Key` sau một lỗi có `Retry-After`** luôn chạy thật, không nhận lại lỗi cũ. Với lỗi của các module ở đây (`429`) thì vẫn như trước.
 - **`POST /oauth/token`, `/oauth/revoke`** có thể trả `503 temporarily_unavailable` kèm `Retry-After`: giữ token, thử lại sau. Lệnh về tài khoản, vai trò, khoá API có thể trả `409 auth.access_changed`: quyền của người gọi vừa đổi, chưa gì được ghi.

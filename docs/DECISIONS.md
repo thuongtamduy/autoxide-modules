@@ -1288,7 +1288,7 @@ Dữ liệu ở `modules-money/rules/vn.json`. "Lựa chọn" là thông lệ ha
     theo bản sao đọc: vừa công khai xong là đăng được, vừa thôi công khai là bị 409.
   - **Ảnh nhiều cỡ:** cạnh mỗi địa chỉ có một đối tượng `PublicImage` (`og_image`, `featured_image`, `photo`, `image`, `mobile_image`, và ngay trong
     `body_images`; `menus`: `feature.image`): địa chỉ, rộng, cao, `sizes` từ hẹp tới rộng, đủ dựng `srcset`. Giữ các trường `…_url` cũ: chỉ cần `src` thì
-    dùng chúng. Không lưu gì: ảnh thu nhỏ dựng xong sau lúc tải lên thì tự có thêm. Rộng / cao là `null` với ảnh tải lên trước core 0.5.0.
+    dùng chúng. Không lưu gì: ảnh thu nhỏ dựng xong sau lúc tải lên thì tự có thêm. Rộng / cao có ngay khi tải lên xong (từ core 0.12.0); `null` với loại ảnh core không đọc được cỡ (SVG), và với ảnh cũ tới khi job mỗi giờ của core đọc tới.
   - Bản nháp, banner, hồ sơ tác giả vẫn nhận ảnh chưa công khai (soạn trước, công khai sau); endpoint công khai trả `null`
     cho tới khi công khai. Bài đã đăng từ trước bản này không bị gỡ, chỉ thiếu địa chỉ ảnh. Xem trước bản nháp chỉ trả ID.
 - **Đóng ảnh theo bản ghi** (`closing.rs`, `RecordFiles` của core, 23/12/2026): bỏ bài khỏi website mà ảnh vẫn mở bằng địa chỉ riêng thì coi như chưa bỏ.

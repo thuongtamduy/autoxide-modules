@@ -30,8 +30,8 @@ pub struct PublicImage {
     /// Address of the picture itself, open to everyone; relative to this API when the server has no public address
     /// configured.
     pub url: String,
-    /// Width in pixels, as shown; `null` (always with `height`) when it is not known: a picture not processed yet, uploaded
-    /// before the server kept sizes, or of a type that has none.
+    /// Width in pixels, as shown; `null` (always with `height`) when it is not known: a type the server does not measure
+    /// (SVG), or an old picture it has not measured yet.
     #[schema(example = 2400)]
     pub width: Option<u32>,
     /// Height in pixels, as shown; `null` together with `width`.

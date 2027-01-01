@@ -64,7 +64,7 @@ async fn go_an_qua_mcp_khi_khach_chi_doc() {
         assert!(!error, "{lifted}");
         let now = format!("/restrictions/{}", done["restriction"]["id"].as_str().unwrap());
         let now = ok_as(&app, "ada", "GET", &now, None).await;
-        assert!(now["lifted_at"].is_string(), "{now}");
+        assert!(now["restriction"]["lifted_at"].is_string(), "{now}");
         // Một lần duyệt chỉ chạy một lần.
         ask(&bot, "lift_catalog_restriction", &up).await;
 
