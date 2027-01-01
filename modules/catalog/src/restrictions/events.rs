@@ -1,5 +1,10 @@
 //! Event của việc ẩn vì lý do pháp lý. Không mang căn cứ, cơ quan, số văn bản, ghi chú: event đi tới webhook và nhật ký, mà các chữ đó có thể
 //! nhắc tới người khiếu nại hay yêu cầu không công khai; đọc chúng ở sổ, cần quyền riêng.
+//!
+//! - Năm event về LỆNH mang chủ đề của lệnh ([`order_subject`]), không phải của thứ bị ẩn: ai xem được sản phẩm thì mở được trang hoạt động của
+//!   nó (`resource.rs`), mà ai ra lệnh, ai gỡ, ai xoá chứng cứ thì chỉ người đọc được sổ mới được biết.
+//! - Nơi cần biết chính sản phẩm / danh mục vừa đổi chỗ hiện (bộ quét nội dung tìm bản ghi theo chủ đề) nghe hai event `…_visibility_changed`: không
+//!   người làm, không nói vì sao.
 
 use std::collections::BTreeMap;
 
@@ -33,7 +38,20 @@ pub(crate) fn events() -> Vec<EventInfo> {
             "The evidence kept with a legal restriction was erased before its retention period ended.",
         )
         .about_unit(),
+        EventInfo::of::<ProductVisibilityChanged>(
+            "Where buyers can see a product was changed; read the product for its present state.",
+        )
+        .about_unit(),
+        EventInfo::of::<CategoryVisibilityChanged>(
+            "Where buyers can see a category was changed; read the category for its present state.",
+        )
+        .about_unit(),
     ]
+}
+
+/// Chủ đề của event về lệnh `id`. Loại này KHÔNG khai với core (`resource.rs`), nên không có trang hoạt động.
+pub(crate) fn order_subject(id: Uuid) -> Option<String> {
+    Some(format!("catalog.restriction:{id}"))
 }
 
 /// A legal restriction of a product or category, as events tell it. The legal basis, the reference and the notes are not in
@@ -125,4 +143,28 @@ pub(crate) struct RestrictionEvidenceErased {
 
 impl Event for RestrictionEvidenceErased {
     const NAME: &'static str = "catalog.restriction_evidence_erased";
+}
+
+/// Payload of `catalog.product_visibility_changed`.
+#[derive(Debug, Serialize, Schema)]
+pub(crate) struct ProductVisibilityChanged {
+    /// Unit of the organization tree the product belongs to.
+    pub org_id: Uuid,
+    pub product_id: Uuid,
+}
+
+impl Event for ProductVisibilityChanged {
+    const NAME: &'static str = "catalog.product_visibility_changed";
+}
+
+/// Payload of `catalog.category_visibility_changed`.
+#[derive(Debug, Serialize, Schema)]
+pub(crate) struct CategoryVisibilityChanged {
+    /// Unit of the organization tree the category belongs to.
+    pub org_id: Uuid,
+    pub category_id: Uuid,
+}
+
+impl Event for CategoryVisibilityChanged {
+    const NAME: &'static str = "catalog.category_visibility_changed";
 }

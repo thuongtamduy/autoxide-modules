@@ -353,6 +353,8 @@
   "text:A legal restriction of a category was lifted; buyers see it again unless another one is left.": "Một lệnh ẩn vì lý do pháp lý của danh mục được gỡ; người mua thấy lại nếu không còn lệnh nào khác.",
   "text:The evidence kept with a legal restriction was erased before its retention period ended.": "Chứng cứ giữ kèm một lệnh ẩn vì lý do pháp lý đã bị xoá trước khi hết hạn lưu.",
   "text:The name of whom a document was issued to was erased from the old versions of product pages.": "Tên người đứng tên một giấy tờ đã được xoá khỏi các bản cũ của trang sản phẩm.",
+  "text:Where buyers can see a category was changed; read the category for its present state.": "Nơi người mua thấy danh mục đã thay đổi; đọc danh mục để biết tình trạng hiện tại.",
+  "text:Where buyers can see a product was changed; read the product for its present state.": "Nơi người mua thấy sản phẩm đã thay đổi; đọc sản phẩm để biết tình trạng hiện tại.",
   "text:attribute": "thuộc tính",
   "text:brand": "thương hiệu",
   "text:category": "danh mục",

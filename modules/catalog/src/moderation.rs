@@ -43,16 +43,16 @@ pub(crate) const KINDS: &[ContentKind] = &[
     .changed_by(&[
         "catalog.product_created",
         "catalog.product_updated",
-        // Mở bán, ngừng bán, ẩn, bỏ ẩn: đổi điều ai cũng thấy hay không, tức là được gửi ra ngoài hay không.
+        // Mở bán, ngừng bán, ẩn, bỏ ẩn: đổi điều ai cũng thấy hay không, tức là được gửi ra ngoài hay không. Ẩn, bỏ ẩn thì nghe event của chính
+        // sản phẩm, không nghe event của lệnh: bộ quét tìm bản ghi theo chủ đề (`restrictions/events.rs`).
         "catalog.product_status_changed",
-        "catalog.product_restricted",
+        "catalog.product_visibility_changed",
         "catalog.product_deleted",
         "catalog.product_restored",
         "catalog.variant_created",
         "catalog.variant_updated",
         "catalog.variant_deleted",
         "catalog.attribute_values_changed",
-        "catalog.product_restriction_lifted",
     ])
     .removed_by(&["catalog.product_purged"]),
     ContentKind::new(
@@ -64,8 +64,7 @@ pub(crate) const KINDS: &[ContentKind] = &[
     .changed_by(&[
         "catalog.category_created",
         "catalog.category_updated",
-        "catalog.category_restricted",
-        "catalog.category_restriction_lifted",
+        "catalog.category_visibility_changed",
     ])
     .removed_by(&["catalog.category_deleted"]),
     ContentKind::new(BRAND, "brand", "/api/v1/catalog/brands/{id}", CATALOG_READ.permission())

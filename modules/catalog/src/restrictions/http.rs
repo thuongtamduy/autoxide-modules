@@ -322,7 +322,7 @@ fn may_read_ledger(principal: &Principal) -> Result<(), Error> {
 /// the sitemap, no bundle with it can be bought, and other modules are told not to sell it. It cannot be put on sale or deleted
 /// until the restriction is lifted; it can still be corrected. Its pictures stop being public at their own addresses, unless it is
 /// hidden on some websites only; `visible_images` names those still open. Works while the tenant is read-only. Sends
-/// `catalog.product_restricted`.
+/// `catalog.product_restricted`, and `catalog.product_visibility_changed`, which says neither who nor why.
 #[endpoint(
     post,
     path = "/products/{id}/restrictions",
@@ -358,7 +358,8 @@ async fn restrict_product(
 /// Requires `catalog.restrictions.manage`, `catalog.read` and the `If-Match` header. Buyers get `451` at its address; it leaves
 /// lists, breadcrumbs and the sitemap, and the categories below it have no page either. The products in it stay on sale: hide
 /// each one that breaks the law too. It cannot be deleted until the restriction is lifted. Its picture stops being public, unless it
-/// is hidden on some websites only. Works while the tenant is read-only. Sends `catalog.category_restricted`.
+/// is hidden on some websites only. Works while the tenant is read-only. Sends `catalog.category_restricted`, and
+/// `catalog.category_visibility_changed`, which says neither who nor why.
 #[endpoint(
     post,
     path = "/categories/{id}/restrictions",
@@ -394,7 +395,7 @@ async fn restrict_category(
 /// Requires `catalog.restrictions.lift`, `catalog.read` and `If-Match` with the version of the PRODUCT or CATEGORY. With no other
 /// restriction left, buyers see it as it is now: correct it first. Works while the tenant is read-only. An AI agent waits for a
 /// person's approval, given for that version only. Sends `catalog.product_restriction_lifted` or
-/// `catalog.category_restriction_lifted`.
+/// `catalog.category_restriction_lifted`, and `catalog.product_visibility_changed` or `catalog.category_visibility_changed`.
 #[endpoint(
     post,
     path = "/restrictions/{id}/lift",

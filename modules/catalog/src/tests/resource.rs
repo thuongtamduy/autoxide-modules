@@ -331,3 +331,41 @@ async fn so_cau_khong_theo_so_ban_ghi() {
     .await
     .unwrap();
 }
+
+/// Bản sao đọc còn cũ: thứ vừa xoá hay vừa vào thùng rác thì hết tên ngay, số giấy vừa sửa thì hiện số mới.
+#[tokio::test]
+async fn doc_ban_vua_ghi() {
+    TestDatabase::run(async |test| {
+        let app = people(test).build().await.unwrap();
+        let root = autoxide_kernel::tenancy::root_of(app.default_tenant().id()).as_uuid();
+        let made = one_of_each(&app, root, "1").await;
+        let all = ok(&app, "GET", "/products", None).await;
+        let books = all.as_array().unwrap().iter().filter(|one| one["kind"] == "digital");
+        let book = books.map(id).next().unwrap();
+        let (tenant, boss) = (app.default_tenant(), someone(ADA, &ALL));
+        for (kind, (record, _)) in KINDS.into_iter().zip(&made) {
+            assert_eq!(names(&app, &tenant, kind, &boss, &[record]).await.len(), 1, "{kind}");
+        }
+
+        test.freeze_reads(app.database()).await.unwrap();
+        for uri in [
+            format!("/products/{}", made[0].0),
+            format!("/categories/{}", made[1].0),
+            format!("/brands/{}", made[2].0),
+            format!("/products/{book}"),
+        ] {
+            ok(&app, "DELETE", &uri, None).await;
+        }
+        let paper = &made[3].0;
+        let number = Some(json!({"number": "99/GP"}));
+        ok(&app, "PATCH", &format!("/documents/{paper}"), number).await;
+        for at in [0, 1, 2, 4] {
+            let left = names(&app, &tenant, KINDS[at], &boss, &[&made[at].0]).await;
+            assert!(left.is_empty(), "{left:?}");
+        }
+        let title = &names(&app, &tenant, KINDS[3], &boss, &[paper]).await[paper];
+        assert!(title.ends_with(" 99/GP"), "{title}");
+    })
+    .await
+    .unwrap();
+}

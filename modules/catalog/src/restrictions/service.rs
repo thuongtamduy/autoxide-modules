@@ -19,13 +19,15 @@ use uuid::Uuid;
 
 use super::entity::{Restriction, RestrictionContent, TargetKind};
 use super::events::{
-    CategoryRestricted, CategoryRestrictionLifted, ProductRestricted, ProductRestrictionLifted,
-    RestrictionEvidenceErased, RestrictionSnapshot,
+    CategoryRestricted, CategoryRestrictionLifted, CategoryVisibilityChanged, ProductRestricted,
+    ProductRestrictionLifted, ProductVisibilityChanged, RestrictionEvidenceErased,
+    RestrictionSnapshot, order_subject,
 };
 use super::is_hidden;
 use crate::categories::{self, CategoryFull};
 use crate::config::{Shop, Shops};
 use crate::entity::{Category, Product};
+use crate::events::product_subject;
 use crate::images::ProductImages;
 use crate::options::{from_json, to_json};
 use crate::permissions::{
@@ -279,14 +281,15 @@ impl RestrictionService {
         let snapshot = RestrictionSnapshot::of(&row, slugs, true);
         match target {
             Target::Product(_) => {
-                self.record(&transaction, tenant, principal, target, &ProductRestricted(snapshot))
+                self.record(&transaction, tenant, principal, row.id, &ProductRestricted(snapshot))
                     .await?;
             }
             Target::Category(_) => {
-                self.record(&transaction, tenant, principal, target, &CategoryRestricted(snapshot))
+                self.record(&transaction, tenant, principal, row.id, &CategoryRestricted(snapshot))
                     .await?;
             }
         }
+        self.visibility_changed(&transaction, tenant, &locked).await?;
         queue_files(&transaction, tenant, target).await?;
         let still_hidden = whole || is_hidden(&transaction, target.id()).await?;
         transaction.commit().await?;
@@ -341,12 +344,16 @@ impl RestrictionService {
         match target {
             Target::Product(_) => {
                 let event = ProductRestrictionLifted(snapshot);
-                self.record(&transaction, tenant, principal, target, &event).await?;
+                self.record(&transaction, tenant, principal, id, &event).await?;
             }
             Target::Category(_) => {
                 let event = CategoryRestrictionLifted(snapshot);
-                self.record(&transaction, tenant, principal, target, &event).await?;
+                self.record(&transaction, tenant, principal, id, &event).await?;
             }
+        }
+        // Thứ bị ẩn đã xoá thì không còn gì để hiện lại.
+        if let Some(locked) = &locked {
+            self.visibility_changed(&transaction, tenant, locked).await?;
         }
         queue_files(&transaction, tenant, target).await?;
         transaction.commit().await?;
@@ -403,7 +410,7 @@ impl RestrictionService {
             target_kind: after.target_kind.clone(),
             target_id: after.target_id,
         };
-        self.record(&transaction, tenant, principal, Target::stored(&after), &event).await?;
+        self.record(&transaction, tenant, principal, id, &event).await?;
         transaction.commit().await?;
         tracing::info!(restriction_id = %id, "evidence of a restriction erased");
         Ok(after)
@@ -467,16 +474,41 @@ impl RestrictionService {
         Ok((found, evidence, documents_hidden))
     }
 
+    /// Event về lệnh `order`.
     async fn record<E: Event>(
         &self,
         transaction: &TenantTx,
         tenant: &TenantContext,
         principal: &Principal,
-        target: Target,
+        order: Uuid,
         event: &E,
     ) -> Result<(), Error> {
-        let subject = Some(format!("catalog.{}:{}", target.kind().as_str(), target.id()));
-        self.outbox.record(transaction, tenant, Actor::from(principal), subject, event).await
+        let (actor, subject) = (Actor::from(principal), order_subject(order));
+        self.outbox.record(transaction, tenant, actor, subject, event).await
+    }
+
+    /// Event về chính sản phẩm, danh mục vừa bị ẩn hay thôi ẩn ở đâu đó. Người làm là hệ thống: ai xem được nó cũng thấy event này.
+    async fn visibility_changed(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        locked: &Locked,
+    ) -> Result<(), Error> {
+        let (org_id, actor) = (locked.org(), Actor::system());
+        match locked {
+            Locked::Product(full) => {
+                let product_id = full.product.id;
+                let event = ProductVisibilityChanged { org_id, product_id };
+                let subject = product_subject(product_id);
+                self.outbox.record(transaction, tenant, actor, subject, &event).await
+            }
+            Locked::Category(full) => {
+                let category_id = full.category.id;
+                let event = CategoryVisibilityChanged { org_id, category_id };
+                let subject = Some(format!("{}:{category_id}", closing::CATEGORY_KIND));
+                self.outbox.record(transaction, tenant, actor, subject, &event).await
+            }
+        }
     }
 
     /// Đóng hay mở ảnh theo tình trạng mới; trả ảnh nào trong `pictures` vẫn mở được dù thứ đó đã bị ẩn ở mọi nơi (`whole`): bản ghi khác còn
