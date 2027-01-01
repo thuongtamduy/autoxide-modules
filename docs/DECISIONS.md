@@ -132,20 +132,32 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
 - **CI chia shard song song và ở nhánh chỉ test crate bị đụng** (chủ dự án duyệt, 28/12/2026; `.github/workflows/ci.yml`).
   Trước đó một lượt mất 61–80 phút, lần đầu sau khi nâng core 99 phút, nên sửa một dòng cũng phải chờ chừng ấy.
   - Ba loại job: `plan` chọn crate và shard (`scripts/ci-plan.py`); `lint` (định dạng, luật core, clippy, build) luôn kiểm
-    cả repo; `test (<shard>)` mỗi shard một database, tám shard khi chạy đủ. Job `ci-ok` là tên cố định để đặt làm check
+    cả repo; `test (<shard>)` mỗi shard một database, mười shard khi chạy đủ. Job `ci-ok` là tên cố định để đặt làm check
     bắt buộc. Một shard đỏ thì các shard khác bị huỷ (`fail-fast`). Lệnh vẫn chỉ ghi ở `check.sh`: CI chọn bằng
     `CHECK_STEPS`, `CHECK_PACKAGES`, `CHECK_TEST_RUNNER`, `CHECK_PARTITION`; trên máy không đặt gì thì chạy trọn bộ như cũ.
-  - **Khi nào chạy đủ:** push `main`, PR, chạy tay trên `main`, và chạy tay với `full=true`
+  - **Khi nào chạy đủ:** push `main` (trừ khi dùng lại được, dưới), PR, chạy tay trên `main`, và chạy tay với `full=true`
     (`gh api -X POST repos/<chủ>/<repo>/actions/workflows/ci.yml/dispatches -f ref=<nhánh> -f 'inputs[full]=true'`).
     Chạy tay không kèm gì ở nhánh khác thì theo phạm vi đụng.
+  - **Push `main` dùng lại lượt đã kiểm đủ** (chủ dự án duyệt, 01/01/2027): nhánh chạy `full=true` xanh rồi `main` được tua tới
+    đúng commit đó thì `main` không dựng và test lại. `scripts/ci-reuse.py` (job `plan`) tìm lượt xanh, do push hay chạy tay ở
+    repo này, trong 7 ngày, có **cùng tree git** và có job `full-ok` xanh. Khác một byte, kể cả tài liệu, là chạy như cũ;
+    không hỏi được GitHub cũng vậy. Muốn kiểm lại thật thì chạy tay trên `main`.
+    - Chỉ `full-ok` mới chứng minh lượt đó kiểm đủ: nó chạy khi `plan` đã chọn mọi crate trên cả hai database và mọi phần đều
+      xanh. Lượt theo phạm vi đụng cũng có thể có đủ tên shard, mỗi shard ít crate hơn (run 53107913892), nên không nhìn tên
+      shard. Job đáng tin vì cùng tree là cùng `ci.yml` và cùng script. Lượt dùng lại không có `full-ok`, nên không làm bằng chứng tiếp.
+    - Lượt `main` không dựng gì thì job `cache` tra hai khoá cache; khoá nào chưa có bản lưu (vừa nâng core) thì dựng và
+      ghi, không chạy test. `ci-ok` không chờ job này.
   - **Phạm vi đụng:** xét file đổi từ lần CI xanh gần nhất của nhánh (mỗi lần xanh đã kiểm hết thứ đổi từ lần xanh
     trước nó); chưa xanh lần nào, hay không đổi gì từ đó, thì từ chỗ nhánh tách khỏi `main`. Crate có file đổi, mọi
     crate dùng nó (trực tiếp hay gián tiếp), và crate dùng một trong số đó chỉ ở `[dev-dependencies]` thì được test; vì
     vậy `server` luôn được test. Đổi `modules-money/`, `modules-common/`, `server/` hay bất cứ thứ gì ngoài
     `modules/<tên>/` và tài liệu (`Cargo.toml`, `Cargo.lock`, workflow, script, `check.sh`, `.cargo/`…) thì chạy hết.
-  - **Shard** ghi ở bảng `SHARDS` của `scripts/ci-plan.py`: PostgreSQL có `shipping` chia ba lát, `promotions` +
-    `inventory`, `orders`; SQLite có `shipping` + `orders`; mọi crate còn lại vào `sqlite-rest` / `postgres-rest`. Module mới tự vào `-rest`. Script dừng nếu có crate bị bỏ sót hay chạy hai lần. Shard nào lâu
+  - **Shard** ghi ở bảng `SHARDS` của `scripts/ci-plan.py`: PostgreSQL có `shipping` chia hai lát, `orders` +
+    `inventory` chia hai lát, `promotions`, `catalog` + `customers`; SQLite có `shipping` + `orders`, `promotions` + `inventory`; mọi crate còn lại vào `sqlite-rest` / `postgres-rest`. Module mới tự vào `-rest`. Script dừng nếu có crate bị bỏ sót hay chạy hai lần, hay các lát của một nhóm không nêu cùng crate. Shard nào lâu
     quá thì tách crate khỏi `-rest` hay thêm lát.
+  - **Không dựng một lần rồi chia bản dựng (`cargo nextest archive`)**: các shard dựng song song nên phần dựng chỉ góp 4–6 phút
+    vào thời gian chờ. Dựng chung thì mọi test phải đợi bản dựng cả repo (riêng `sqlite-rest` cũ, chưa có test của `shipping` và
+    `orders`, đã 4,4–6,7 phút), rồi đẩy lên, tải về; cùng số shard thì chờ lâu hơn, chỉ bớt tổng phút máy.
   - **Test bằng `cargo nextest`** (bản ghim, kiểm mã băm, chỉ CI cài): mỗi test một tiến trình, nhiều file test chạy
     cùng lúc, và chia được một crate cho nhiều máy. Nó không chạy doc test nên `check.sh` gọi thêm `cargo test --doc` ở
     shard có `server`. Trên máy vẫn là `cargo test`.
@@ -153,10 +165,10 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
     Giữ 4 test cùng lúc: đo trên máy 4 nhân, 4 đã dùng 95–99 trên 100 kết nối và có test đỏ vì hết kết nối; 8 không
     nhanh hơn. Chạy tay trên máy gặp "too many clients" / "Connection pool timed out" thì nâng `max_connections`.
   - Commit chỉ đổi `docs/**` hay `*.md` ở gốc repo thì bỏ dựng và test (`*.md` trong `modules/` vẫn chạy).
-  - Cache: `full` (job `lint`) và `test` (mọi shard dùng chung, chỉ `sqlite-rest` ghi); chỉ `main` ghi. Lần đầu sau
+  - Cache: `full` (job `lint`) và `test` (mọi shard dùng chung, chỉ `sqlite-rest` ghi, hay job `cache` ở lượt không dựng gì); chỉ `main` ghi. Lần đầu sau
     khi nâng core không có cache nên mọi job tự dựng core.
-  - Một lượt đủ có 9 job chạy cùng lúc (`lint` và tám shard). GitHub gói miễn phí cho khoảng 20 job cùng lúc (theo tài
-    liệu GitHub, chưa kiểm trên tài khoản này), nên lượt đủ thứ ba chạy song song sẽ phải xếp hàng.
+  - Một lượt đủ có 11 job chạy cùng lúc (`lint` và mười shard). GitHub gói miễn phí cho khoảng 20 job cùng lúc (theo tài
+    liệu GitHub, chưa kiểm trên tài khoản này), nên lượt đủ thứ hai chạy song song sẽ phải xếp hàng một phần.
   - **CI dựng thư viện với `opt-level = 1`**; máy của phiên chỉ khi có gói dựng sẵn (dưới), không thì giữ 0. Đo trên máy 4 nhân, 38 test của `catalog`: SQLite 39 → 19 giây, Postgres
     75 → 39 giây; đổi lại lần dựng đầu khoảng 18 → 27 phút và mỗi lần sửa dựng lại 19 → 24 giây. Chỉ tối ưu thư viện ngoài core: 23 và 46 giây. Chỉ tối ưu
     khoảng mười thư viện JSON hay dùng: không nhanh hơn (37 và 76 giây).

@@ -1,6 +1,7 @@
 # CI: `check.sh` — định dạng, luật của core (`cargo autoxide check`), clippy, build, test trên SQLite và PostgreSQL.
 # Job `plan` chọn crate phải test (scripts/ci-plan.py): `main`, PR và chạy tay với `full=true` thì mọi crate; chạy tay ở
-# nhánh khác thì chỉ crate bị đụng và crate dùng nó. Job `lint` luôn kiểm cả repo; job `test` chia shard chạy song song,
+# nhánh khác thì chỉ crate bị đụng và crate dùng nó. Push `main` mà một lượt đã kiểm đủ và xanh đúng bản mã này
+# (scripts/ci-reuse.py) thì không kiểm lại, chỉ giữ cache tươi (job `cache`). Job `lint` luôn kiểm cả repo; job `test` chia shard chạy song song,
 # mỗi shard một database, chạy bằng cargo-nextest (lệnh chỉ ghi ở `check.sh`). Job `ci-ok` gom kết quả: tên cố định,
 # dùng làm check bắt buộc. Đỡ chờ: cache build giữa các lần chạy, huỷ lần chạy cũ khi có commit mới, commit chỉ sửa tài
 # liệu thì không dựng và không test. Số đo ở docs/DECISIONS.md, mục Cách làm.
@@ -40,12 +41,14 @@ jobs:
       actions: read
     outputs:
       code: ${{ steps.plan.outputs.code }}
+      full: ${{ steps.plan.outputs.full }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - run: scripts/ci-plan.py --self-test
+      - run: scripts/ci-reuse.py --self-test
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,8 +56,19 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           FULL: ${{ inputs.full }}
         run: |
+          # `main` vừa được tua tới đúng bản mã mà một lượt đã kiểm đủ và xanh: dùng kết quả đó. Chạy tay trên `main` thì
+          # luôn kiểm thật.
+          if [ "$EVENT" = push ]; then
+            reused=$(scripts/ci-reuse.py --repo "$GITHUB_REPOSITORY" --commit HEAD) || reused=""
+            if [ -n "$reused" ]; then
+              printf 'code=false\nfull=false\nmatrix={"include":[]}\n' >>"$GITHUB_OUTPUT"
+              echo "Nothing to test again: $reused tested everything on this very tree." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
           # Lần XANH gần nhất của nhánh, không phải commit ngay trước: commit trước có thể đang đỏ, hay lần chạy của nó bị
-          # huỷ vì commit này — khi đó code của nó chưa được kiểm. Mỗi lần xanh đã kiểm hết thứ đổi từ lần xanh trước nó.
+          # huỷ vì commit này — khi đó code của nó chưa được kiểm. Mỗi lần xanh đã kiểm hết thứ đổi từ lần xanh trước nó;
+          # lần xanh nhờ dùng lại cũng vậy, vì cả cây mã của nó đã được kiểm đủ.
           green=""
           if [ "$EVENT" != pull_request ]; then
             green=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$BRANCH&status=success&per_page=1" \
@@ -149,7 +163,7 @@ jobs:
       - run: rustup toolchain install
       - name: Optimize the libraries
         run: printf '[profile.dev.package."*"]\nopt-level = 1\n' >>"${CARGO_HOME:-$HOME/.cargo}/config.toml"
-      # Mọi shard dùng chung một cache; chỉ `sqlite-rest` ghi (nó dựng nhiều nhất: có `server`, tức mọi module).
+      # Mọi shard dùng chung một cache; chỉ `sqlite-rest` ghi (nó có `server`, tức dựng mọi module).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test-o1
@@ -180,6 +194,59 @@ jobs:
       - run: ./check.sh
       - run: df -h /
         if: always()
+
+  # Bằng chứng là lượt này đã kiểm mọi crate trên cả hai database và mọi phần đều xanh: scripts/ci-reuse.py tìm job này
+  # theo tên. Lượt chỉ test một phần thì job bị bỏ qua. Không thêm `always()`: một phần đỏ là job này không được chạy.
+  full-ok:
+    needs: [plan, lint, test]
+    if: needs.plan.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "every crate was tested on both databases"
+
+  # Chỉ `main` ghi được cache cho mọi nhánh, và chỉ các job ở trên ghi. Lượt `main` không chạy chúng thì job này lo: tra khoá
+  # (không tải), chưa có bản lưu (vừa nâng core, hay bản cũ bị GitHub xoá) thì dựng như job tương ứng rồi ghi; không chạy test.
+  cache:
+    needs: plan
+    if: needs.plan.outputs.code == 'false' && github.ref == 'refs/heads/main'
+    name: cache (${{ matrix.key }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        key: [full-o1, test-o1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Khoá của cache tính cả phiên bản Rust.
+      - run: rustup toolchain install
+      - id: saved
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ matrix.key }}
+          lookup-only: true
+          save-if: false
+      - if: steps.saved.outputs.cache-hit != 'true'
+        name: Free disk space
+        run: |
+          nohup sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
+      - if: steps.saved.outputs.cache-hit != 'true'
+        name: Optimize the libraries
+        run: printf '[profile.dev.package."*"]\nopt-level = 1\n' >>"${CARGO_HOME:-$HOME/.cargo}/config.toml"
+      - if: steps.saved.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ matrix.key }}
+      - if: steps.saved.outputs.cache-hit != 'true' && matrix.key == 'full-o1'
+        env:
+          CHECK_STEPS: rules lint build
+          REQUIRE_AUTOXIDE_CHECK: "1"
+        run: |
+          cargo install --locked --git https://github.com/thuongtamduy/autoxide $(scripts/core-ref.sh) autoxide-cli
+          ./check.sh
+      - if: steps.saved.outputs.cache-hit != 'true' && matrix.key == 'test-o1'
+        run: cargo test --workspace --no-run
 
   # Một tên cố định để đặt làm check bắt buộc. `always()`: job bị bỏ qua được GitHub tính là đạt, nên nó phải chạy cả
   # khi phần trước đỏ hay bị huỷ.

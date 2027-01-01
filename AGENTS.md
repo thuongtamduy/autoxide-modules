@@ -29,7 +29,7 @@ Rules for AI agents of any tool. The full rules (Vietnamese) are in [`CLAUDE.md`
   which adds PostgreSQL. New code has tests that run on both databases. Locally run SQLite only; use PostgreSQL there
   (`POSTGRES_URL`) only to debug a failure that SQLite does not show.
 - **CI on a branch** (`workflow_dispatch`) tests only the crates you touched and those that use them; pass `full=true`
-  to run everything. `main` always runs everything.
+  to run everything. `main` runs everything, unless a full run was already green on the very same tree.
 - **Cargo by hand:** always pass `--all-targets`; skip `cargo check` when clippy (or `./check.sh`) runs next.
 - **Never:** plans, task lists or unfixed security problems (this repository is public), secrets or real personal data in git, AI model names in commits, force-push, tags or releases unless
   asked. Public docs (OpenAPI, `///` on handlers and schemas) are English; internal docs are Vietnamese.
