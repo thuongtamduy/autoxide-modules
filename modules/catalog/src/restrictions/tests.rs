@@ -2,6 +2,7 @@
 
 mod depths;
 mod digital;
+mod events;
 mod images;
 mod ledger;
 mod public;

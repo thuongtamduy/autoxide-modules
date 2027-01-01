@@ -1,12 +1,13 @@
 //! Khai trường cho bộ quét nội dung: đủ mọi trường nhập thật, và mọi trường khai là quét đều nạp ra được.
 
 use autoxide_kernel::content::Want;
+use autoxide_kernel::tenancy::root_of;
 use autoxide_testkit::TestDatabase;
 use serde_json::json;
 use uuid::Uuid;
 
 use crate::tests::images::{PNG, app as with_files, set_public, upload};
-use crate::tests::{app, id, ok, pan};
+use crate::tests::{Tree, app, id, ok, pan};
 
 #[tokio::test]
 async fn khai_du_moi_truong_nhap() {
@@ -104,6 +105,7 @@ async fn doi_cong_khai_thi_bo_quet_duoc_bao() {
     use autoxide_kernel::db::Queries as _;
     TestDatabase::run(async |test| {
         let app = app(test).await;
+        let tree = Tree::planned(root_of(app.default_tenant().id())).plant(&app, None).await;
         let tenant = app.default_tenant();
         let contents = app.contents();
         let product = id(&ok(&app, "POST", "/products", Some(pan())).await);
@@ -146,6 +148,23 @@ async fn doi_cong_khai_thi_bo_quet_duoc_bao() {
         lift(&app, &hidden).await;
         let last = state(kind, &category).await;
         assert!(last.0 && last.1 > then.1, "thôi ẩn danh mục");
+
+        // Lệnh chỉ áp ở một chi nhánh: bị ẩn ở đâu đó là không gửi ra ngoài nữa (`Hidden::anywhere`), nên cũng phải được báo.
+        ok(&app, "POST", &format!("/products/{product}/put-on-sale"), None).await;
+        for (kind, path, record) in [
+            ("catalog.product", "products", &product),
+            ("catalog.category", "categories", &category),
+        ] {
+            let start = state(kind, record).await;
+            let mut branch = order();
+            branch["org_id"] = json!(tree.a.as_uuid());
+            let hidden = restrict(&app, &format!("/{path}/{record}"), branch).await;
+            let then = state(kind, record).await;
+            assert!(start.0 && !then.0 && then.1 > start.1, "ẩn {kind} ở một chi nhánh");
+            lift(&app, &hidden).await;
+            let last = state(kind, record).await;
+            assert!(last.0 && last.1 > then.1, "thôi ẩn {kind} ở một chi nhánh");
+        }
     })
     .await
     .unwrap();

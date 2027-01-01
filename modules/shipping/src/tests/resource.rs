@@ -171,3 +171,28 @@ async fn dung_pham_vi_va_dung_khach() {
     .await
     .unwrap();
 }
+
+/// Bản sao đọc còn cũ: kiện vừa chuyển sang đơn vị khác thì người của đơn vị cũ hết thấy ngay, kiện vừa lập thì thấy liền.
+#[tokio::test]
+async fn doc_ban_vua_ghi() {
+    TestDatabase::run(async |test| {
+        let app = with_files(test).build().await.unwrap();
+        let tenant = app.default_tenant();
+        let tree = Tree::plant(&tenant).await;
+        let moved = put(&tenant, tree.a, "DH-A-1").await;
+        let desk = someone(1, &["shipping.read", "shipping.labels.read"]);
+        let key = desk.via_api_key(Uuid::from_u128(7)).with_fence(tree.a);
+        assert_eq!(names(&app, &tenant, &key, &[&moved]).await.len(), 1);
+
+        test.freeze_reads(app.database()).await.unwrap();
+        let write = tenant.db().begin_write().await.unwrap();
+        let update = write.update::<Parcel>().set(Parcel::ORG_ID, tree.b.as_uuid());
+        update.filter(Parcel::ID.eq(uuid(&moved))).exec().await.unwrap();
+        write.commit().await.unwrap();
+        let fresh = put(&tenant, tree.a, "DH-A-2").await;
+        let seen = names(&app, &tenant, &key, &[&moved, &fresh]).await;
+        assert_eq!(seen, BTreeMap::from([(fresh, "DH-A-2".to_owned())]));
+    })
+    .await
+    .unwrap();
+}
