@@ -35,12 +35,12 @@ ALWAYS_ALL = {"modules-common", "modules-money", "server"}
 REST = "*"
 SHARDS = [
     # (tên, database, crate, lát)
-    ("postgres-shipping-1", "postgres", ["shipping"], "slice:1/2"),
-    ("postgres-shipping-2", "postgres", ["shipping"], "slice:2/2"),
-    ("postgres-orders-1", "postgres", ["orders", "inventory"], "slice:1/2"),
-    ("postgres-orders-2", "postgres", ["orders", "inventory"], "slice:2/2"),
-    ("postgres-promotions", "postgres", ["promotions"], ""),
-    ("postgres-catalog", "postgres", ["catalog", "customers"], ""),
+    ("postgres-promotions-1", "postgres", ["promotions", "shipping"], "slice:1/3"),
+    ("postgres-promotions-2", "postgres", ["promotions", "shipping"], "slice:2/3"),
+    ("postgres-promotions-3", "postgres", ["promotions", "shipping"], "slice:3/3"),
+    ("postgres-orders-1", "postgres", ["orders", "inventory", "catalog", "customers", "engage"], "slice:1/3"),
+    ("postgres-orders-2", "postgres", ["orders", "inventory", "catalog", "customers", "engage"], "slice:2/3"),
+    ("postgres-orders-3", "postgres", ["orders", "inventory", "catalog", "customers", "engage"], "slice:3/3"),
     ("postgres-rest", "postgres", [REST], ""),
     ("sqlite-shipping", "sqlite", ["shipping", "orders"], ""),
     ("sqlite-promotions", "sqlite", ["promotions", "inventory"], ""),

@@ -152,12 +152,12 @@ Khung của core đã ổn định; các module đó chuyển sang khi có file 
     crate dùng nó (trực tiếp hay gián tiếp), và crate dùng một trong số đó chỉ ở `[dev-dependencies]` thì được test; vì
     vậy `server` luôn được test. Đổi `modules-money/`, `modules-common/`, `server/` hay bất cứ thứ gì ngoài
     `modules/<tên>/` và tài liệu (`Cargo.toml`, `Cargo.lock`, workflow, script, `check.sh`, `.cargo/`…) thì chạy hết.
-  - **Shard** ghi ở bảng `SHARDS` của `scripts/ci-plan.py`: PostgreSQL có `shipping` chia hai lát, `orders` +
-    `inventory` chia hai lát, `promotions`, `catalog` + `customers`; SQLite có `shipping` + `orders`, `promotions` + `inventory`; mọi crate còn lại vào `sqlite-rest` / `postgres-rest`. Module mới tự vào `-rest`. Script dừng nếu có crate bị bỏ sót hay chạy hai lần, hay các lát của một nhóm không nêu cùng crate. Shard nào lâu
+  - **Shard** ghi ở bảng `SHARDS` của `scripts/ci-plan.py`: PostgreSQL có `promotions` + `shipping` chia ba lát, `orders` +
+    `inventory` + `catalog` + `customers` + `engage` chia ba lát (chia cả nhóm thì không phần nào phải gánh trọn một crate nặng); SQLite có `shipping` + `orders`, `promotions` + `inventory`; mọi crate còn lại vào `sqlite-rest` / `postgres-rest`. Module mới tự vào `-rest`. Script dừng nếu có crate bị bỏ sót hay chạy hai lần, hay các lát của một nhóm không nêu cùng crate. Shard nào lâu
     quá thì tách crate khỏi `-rest` hay thêm lát.
   - **Không dựng một lần rồi chia bản dựng (`cargo nextest archive`)**: các shard dựng song song nên phần dựng chỉ góp 4–6 phút
-    vào thời gian chờ. Dựng chung thì mọi test phải đợi bản dựng cả repo (riêng `sqlite-rest` cũ, chưa có test của `shipping` và
-    `orders`, đã 4,4–6,7 phút), rồi đẩy lên, tải về; cùng số shard thì chờ lâu hơn, chỉ bớt tổng phút máy.
+    vào thời gian chờ. Dựng chung thì mọi test phải đợi bản dựng cả repo (đo 01/01/2027: 7 phút 46 giây trên máy 4 nhân, file test
+    nặng ít nhất 4,6 GB), rồi đẩy lên, tải về; cùng số shard thì chờ lâu hơn, chỉ bớt tổng phút máy.
   - **Test bằng `cargo nextest`** (bản ghim, kiểm mã băm, chỉ CI cài): mỗi test một tiến trình, nhiều file test chạy
     cùng lúc, và chia được một crate cho nhiều máy. Nó không chạy doc test nên `check.sh` gọi thêm `cargo test --doc` ở
     shard có `server`. Trên máy vẫn là `cargo test`.
