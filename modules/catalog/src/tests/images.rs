@@ -57,8 +57,8 @@ async fn attached(app: &TestApp, product: &str) -> Vec<String> {
     attached_to(app, "catalog.product", product).await
 }
 
-/// ID các file đang gắn vào bản ghi `kind:id`, hỏi thẳng `files`: `GET /files?attached_to=` không kể bản ghi của module này
-/// (`docs/DECISIONS.md`, mục "Cách làm").
+/// ID các file đang gắn vào bản ghi `kind:id`, hỏi thẳng `files`: `GET /files?attached_to=` chỉ trả lời về bản ghi người gọi còn xem được
+/// (`resource.rs`), mà test cũng hỏi về bản ghi đã xoá.
 pub(crate) async fn attached_to(app: &TestApp, kind: &str, record: &str) -> Vec<String> {
     let record = RecordKey::new(kind, record).unwrap();
     let all = PageRequest::first(100, Order::Asc);

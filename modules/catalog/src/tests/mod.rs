@@ -22,6 +22,7 @@ mod products;
 mod public;
 mod public_matrix;
 mod races;
+mod resource;
 pub(crate) mod tools;
 mod tools_manage;
 mod trash;

@@ -32,6 +32,7 @@ mod permissions;
 mod problems;
 mod provided;
 mod rates;
+mod resource;
 mod said;
 mod senders;
 mod service;
@@ -142,6 +143,7 @@ impl Module for ShippingModule {
         }
         notice::start(context, &service)?;
         find::start(context)?;
+        context.resource_type(resource::PARCEL, Arc::new(resource::Parcels))?;
         files::start(context, &service)?;
         context.contribute::<dyn PersonalData>(Arc::new(People))?;
         context.subscribe(Subscription::new(USER_DELETED, Arc::new(People)))?;

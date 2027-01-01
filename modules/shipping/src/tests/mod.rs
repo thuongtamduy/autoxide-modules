@@ -25,6 +25,7 @@ mod parcels;
 mod people;
 mod races;
 mod random;
+mod resource;
 mod review;
 mod review10;
 mod review11;

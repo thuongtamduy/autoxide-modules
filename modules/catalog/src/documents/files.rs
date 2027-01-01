@@ -24,7 +24,7 @@ use super::entity::Document;
 use super::service::DocumentService;
 use crate::images::{self, FILE_NOT_FOUND, ProductImages, missing, unavailable};
 
-const RECORD_KIND: &str = "catalog.document";
+pub(crate) const RECORD_KIND: &str = "catalog.document";
 /// PDF hay ảnh quét. Không SVG, HTML: chúng chạy được script.
 const TYPES: [&str; 4] = ["application/pdf", "image/png", "image/jpeg", "image/webp"];
 /// File đi qua bộ nhớ khi tải xuống nên có trần.

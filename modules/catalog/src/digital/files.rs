@@ -28,7 +28,7 @@ use crate::products::{Kind, ProductFull, ProductService, not_found};
 use crate::products_edit::Edit;
 use crate::scope;
 
-const RECORD_KIND: &str = "catalog.digital_file";
+pub(crate) const RECORD_KIND: &str = "catalog.digital_file";
 const MAX_ATTEMPTS: i32 = 20;
 /// Sau chừng này thì lệnh thêm file chắc chắn đã xong hay đã hỏng.
 const SETTLED: Duration = Duration::from_hours(1);

@@ -24,6 +24,7 @@ use crate::bookings::{by_hand, reference, within};
 use crate::entity::{Parcel, booking};
 use crate::errors::{carrier_silent, is_refusal, parcel_not_found};
 use crate::permissions::SHIPPING_LABELS;
+use crate::resource::PARCEL;
 use crate::service::{ShippingService, UNIT, micros};
 use crate::steps::status_of;
 
@@ -84,7 +85,7 @@ impl LabelFiles {
     ) -> Result<Option<CarrierLabel>, Error> {
         let Some(attached) = &self.attached else { return Ok(None) };
         let Some(asked) = parcel.label_asked_at else { return Ok(None) };
-        let record = RecordKey::new("shipping.parcel", parcel.id)?;
+        let record = RecordKey::new(PARCEL, parcel.id)?;
         let page = attached.list(tenant, &record, &PageRequest::first(100, Order::Desc)).await?;
         let (name, old) = (booking_name(parcel), Timestamp::now() - KEEP);
         let name = asked_name(&name, asked);
@@ -113,7 +114,7 @@ impl LabelFiles {
         ending: &str,
         asked: Timestamp,
     ) -> Result<(), Error> {
-        let record = RecordKey::new("shipping.parcel", parcel.id)?;
+        let record = RecordKey::new(PARCEL, parcel.id)?;
         // Băm nội dung; tên làm khoá cho tiện, không phải là bí mật.
         let name = booking_name(parcel);
         let mut content = hex(&hmac_sha256(name.as_bytes(), &label.content));
@@ -170,7 +171,7 @@ impl ShippingService {
         let ending = kind_of(label.content_type).map_or("txt", |(_, ending)| ending);
         // Ghi nhật ký đọc trước khi đưa nhãn ra: không ghi được thì không đưa.
         let fields = ["recipient_name", "recipient_phone", "address"];
-        self.reads.record(tenant, principal, "shipping", "shipping.parcel", &[id], &fields).await?;
+        self.reads.record(tenant, principal, "shipping", PARCEL, &[id], &fields).await?;
         Ok((label, format!("{}.{ending}", parcel.number)))
     }
 
