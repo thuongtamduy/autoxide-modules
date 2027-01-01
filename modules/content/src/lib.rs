@@ -177,6 +177,8 @@ mod redirects_tests;
 #[cfg(test)]
 mod resource_tests;
 #[cfg(test)]
+mod restrictions_events_tests;
+#[cfg(test)]
 mod restrictions_hold_tests;
 #[cfg(test)]
 mod restrictions_public_tests;

@@ -9,7 +9,7 @@ use autoxide_kernel::access::{Grant, Principal, Scope};
 use autoxide_kernel::i18n::Language;
 use autoxide_kernel::tenancy::{OrgId, OrgTree, TenantContext, root_of};
 use autoxide_testkit::http::StatusCode;
-use autoxide_testkit::{TestApp, TestDatabase};
+use autoxide_testkit::{TestApp, TestDatabase, tool};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -190,6 +190,16 @@ async fn activity(app: &TestApp, who: &str, record: &Held) -> String {
         get(app, who, &format!("/api/v1/kernel/records/{kind}/{id}/activity")).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     parsed(&body)["code"].as_str().unwrap().to_owned()
+}
+
+/// Bài và chuyên mục của [`one_of_each`] dưới khoá mà event của chúng ghi vào: hai loại chỉ có trang hoạt động, không gắn file.
+fn with_activity(records: &[Held]) -> Vec<Held> {
+    let held = |kind: &str, of: &Held| Held {
+        key: format!("{kind}:{}", of.id()),
+        title: of.title.clone(),
+        uri: of.uri.clone(),
+    };
+    vec![held("content.entry", &records[2]), held("content.term", &records[4])]
 }
 
 /// Khoá cùng loại mà không có bản ghi nào.
@@ -396,6 +406,7 @@ async fn loc_theo_don_vi_va_mot_cau_cho_ca_lo() {
         let file = png(app, "ada").await;
         let a = one_of_each(app, north, &file, "a").await;
         let b = one_of_each(app, south, &file, "b").await;
+        let (pages_a, pages_b) = (with_activity(&a), with_activity(&b));
         let of_north = member(6, north, &[(READ, Scope::Subtree)]);
         let of_south = member(7, south, &[(READ, Scope::Subtree)]);
         let boss = member(8, north, &[(READ, Scope::Tenant)]);
@@ -403,7 +414,7 @@ async fn loc_theo_don_vi_va_mot_cau_cho_ca_lo() {
         let some_records =
             boss.clone().via_api_key(Uuid::now_v7()).with_record_fence([READ.to_owned()]);
         let writer = member(9, north, &[("content.write", Scope::Tenant)]);
-        for (a, b) in a.iter().zip(&b) {
+        for (a, b) in a.iter().chain(&pages_a).zip(b.iter().chain(&pages_b)) {
             let kind = a.kind();
             let (gone, upper) = (Uuid::now_v7().to_string(), a.id().to_uppercase());
             let asked = [a.id(), b.id(), &gone, "not-an-id", "", &upper, a.id()];
@@ -424,9 +435,57 @@ async fn loc_theo_don_vi_va_mot_cau_cho_ca_lo() {
         for uri in a.iter().map(|record| &record.uri).collect::<BTreeSet<_>>() {
             assert!(call(app, "DELETE", uri, "ada", None).await.0.is_success());
         }
-        for record in &a {
+        for record in a.iter().chain(&pages_a) {
             let left = names(&setup, &boss, record.kind(), &[record.id()]).await;
             assert!(left.is_empty(), "{left:?}");
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// Trang hoạt động của bài và chuyên mục: ai xem được chúng trên cả khách thì mở được, qua REST và MCP (app này không có `audit` nên câu trả lời là
+/// "không có nhật ký"); người khác nhận từng chữ như bản ghi không có, như ID sai dạng, như loại không có.
+#[tokio::test]
+async fn trang_hoat_dong_cua_bai_va_chuyen_muc() {
+    TestDatabase::run(async |test| {
+        let Setup { app, north, .. } = setup(test).await;
+        let file = png(&app, "ada").await;
+        let pages = with_activity(&one_of_each(&app, north, &file, "a").await);
+        // Câu trả lời, đã thay ID và loại mà chính người hỏi gõ vào.
+        let answer = async |who: &str, kind: &str, id: &str| {
+            let (status, body) =
+                get(&app, who, &format!("/api/v1/kernel/records/{kind}/{id}/activity")).await;
+            let mut body = parsed(&body);
+            // Mã của từng request, không phải của bản ghi.
+            body.as_object_mut().unwrap().remove("request_id");
+            (status, body.to_string().replace(id, "<id>").replace(kind, "<kind>"))
+        };
+        for page in &pages {
+            let (kind, id) = (page.kind(), page.id());
+            for who in ["ada", "reader"] {
+                let code = activity(&app, who, page).await;
+                assert_eq!(code, "kernel.record_history_unavailable", "{who} {}", page.key);
+            }
+            let gone = Uuid::now_v7().to_string();
+            let none = answer("reader", kind, &gone).await;
+            assert!(none.1.contains("kernel.record_not_found"), "{none:?}");
+            assert_eq!(answer("reader", kind, "not-an-id").await, none);
+            for who in ["clerk", "writer", "elsewhere", "key_north", "key_south"] {
+                assert_eq!(answer(who, kind, id).await, none, "{who} {}", page.key);
+                assert_eq!(answer(who, "content.restriction", id).await, none, "{who}");
+            }
+            assert_eq!(answer("cat", kind, id).await, none, "khách khác");
+
+            for (who, code) in [
+                ("reader", "kernel.record_history_unavailable"),
+                ("elsewhere", "kernel.record_not_found"),
+            ] {
+                let client = app.mcp(who).await.unwrap();
+                let ask = tool("kernel.get_record_activity", json!({"kind": kind, "id": id}));
+                let answer = client.call_tool(ask).await.unwrap().structured_content.unwrap();
+                assert_eq!(answer["code"], code, "{who} {answer}");
+            }
         }
     })
     .await

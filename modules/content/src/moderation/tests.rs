@@ -132,12 +132,21 @@ async fn doi_cong_khai_thi_bo_quet_duoc_bao() {
         let mut before = state().await;
         assert!(!before.0);
         let mut hidden = String::new();
-        for (step, public) in
-            [("publish", true), ("restrict", false), ("lift", true), ("unpublish", false)]
-        {
+        for (step, public) in [
+            ("publish", true),
+            ("restrict", false),
+            ("lift", true),
+            ("restrict", false),
+            ("lift-and-publish", true),
+            ("unpublish", false),
+        ] {
             match step {
                 "restrict" => hidden = restrict(&app, "ada", &post).await,
                 "lift" => drop(lift(&app, "ada", &hidden).await),
+                "lift-and-publish" => {
+                    let why = Some(json!({"lift_reason": "Đã sửa"}));
+                    ok(&app, "POST", &format!("/restrictions/{hidden}/{step}"), why).await;
+                }
                 _ => drop(ok(&app, "POST", &format!("/entries/{post}/{step}"), None).await),
             }
             let after = state().await;

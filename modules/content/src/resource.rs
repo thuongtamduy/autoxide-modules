@@ -1,5 +1,13 @@
-//! Các loại bản ghi của `content` có gắn file (`StartContext::resource_type`): nhờ vậy `GET /files/{id}/usages` nêu được banner,
-//! tác giả, bài, chuyên mục nào đang dùng file, và `GET /files?attached_to=…` trả file của chúng.
+//! Các loại bản ghi của `content` mà core biết (`StartContext::resource_type`).
+//!
+//! - Khoá gắn file: nhờ chúng `GET /files/{id}/usages` nêu được banner, tác giả, bài, chuyên mục nào đang dùng file, và
+//!   `GET /files?attached_to=…` trả file của chúng.
+//! - `content.entry`, `content.term`: trang hoạt động của bài, của chuyên mục / thẻ
+//!   (`GET /kernel/records/{kind}/{id}/activity`). Event của chúng ghi dưới đúng hai khoá này, nên trang của ba khoá gắn file `content.entry_body`,
+//!   `content.entry_seo`, `content.term_seo` luôn rỗng.
+//!
+//! Core cho người xem được bản ghi thấy tên, giờ, người làm của MỌI event dưới khoá của nó, không lọc theo quyền. Vì vậy event mà chỉ người có
+//! quyền hẹp hơn `content.read` được biết phải mang khoá khác, không khai ở đây (`restrictions_events.rs`).
 //!
 //! Core không kiểm lại sau câu trả lời ở đây, nên mỗi loại lọc đúng như danh sách của nó: phạm vi `content.read` của người gọi, kể
 //! cả đơn vị mà API key bị gắn. Bản nháp và bài đang bị ẩn vì lý do pháp lý vẫn có tên, vì `GET /entries` cũng kể chúng.
@@ -27,13 +35,19 @@ use crate::service::NO_OWNER;
 use crate::terms_model::{Term, TermName};
 use crate::{banners_images, held_files, seo, terms_seo};
 
+/// Khoá mà event của bài / trang (`events::subject`) và của chuyên mục / thẻ (`terms::term_subject`) ghi vào.
+const ENTRY_KIND: &str = "content.entry";
+const TERM_KIND: &str = "content.term";
+
 pub(crate) fn start(context: &mut StartContext<'_>, locales: &LocaleResolver) -> Result<(), Error> {
     context.resource_type(banners_images::RECORD_KIND, Arc::new(Banners))?;
     context.resource_type(held_files::AUTHOR_KIND, Arc::new(Authors))?;
     // Ảnh thân bài và ảnh SEO gắn dưới hai khoá, nhưng cùng là một bài.
     context.resource_type(held_files::BODY_KIND, Arc::new(Entries))?;
     context.resource_type(seo::RECORD_KIND, Arc::new(Entries))?;
-    context.resource_type(terms_seo::RECORD_KIND, Arc::new(Terms(locales.clone())))
+    context.resource_type(terms_seo::RECORD_KIND, Arc::new(Terms(locales.clone())))?;
+    context.resource_type(ENTRY_KIND, Arc::new(Entries))?;
+    context.resource_type(TERM_KIND, Arc::new(Terms(locales.clone())))
 }
 
 /// ID do người gọi gõ: sai dạng thì bỏ qua như bản ghi không có.

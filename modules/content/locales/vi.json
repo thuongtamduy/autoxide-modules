@@ -266,6 +266,7 @@
   "text:The SEO fields or images of a post or page draft were changed.": "SEO hoặc ảnh của bản nháp một bài viết / trang đã được sửa.",
   "text:The authors of a post or page were set.": "Tác giả của một bài viết hay trang được đặt.",
   "text:The original content kept with a legal restriction was erased before its retention period ended.": "Bản gốc giữ kèm một lệnh ẩn vì lý do pháp lý đã bị xoá trước khi hết hạn lưu.",
+  "text:Whether readers can see a post or page may have changed; read it for its present state.": "Việc người đọc có thấy một bài viết hay trang hay không có thể đã thay đổi; đọc mục đó để biết tình trạng hiện tại.",
   "text:The banners of a display placement were put in a new order.": "Banner của một vị trí hiển thị được sắp lại thứ tự.",
   "text:The categories and tags of a post or page were set.": "Chuyên mục và thẻ của một bài viết hay trang được đặt.",
   "text:The draft of a post or page was sent for review: a person with `content.publish` should review and publish it.": "Bản nháp của một bài viết hay trang đã được gửi duyệt: người có quyền `content.publish` cần duyệt và đăng.",

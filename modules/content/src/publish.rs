@@ -124,7 +124,7 @@ impl EntryService {
                 self.outbox(),
                 &transaction,
                 tenant,
-                principal,
+                Actor::from(principal),
                 id,
                 action,
             )

@@ -324,7 +324,7 @@ pub(crate) struct RestrictionsQuery {
 /// their own: hide each one. The pictures of the entry stop being public at their own addresses, until the restriction is
 /// lifted; `visible_images` in the answer names those that something else keeps open. A category or tag whose page is at one of
 /// the addresses of the entry, now or formerly, answers `451` there too: give it another slug. Works while the tenant is
-/// read-only. Sends `content.entry_restricted`.
+/// read-only. Sends `content.entry_restricted`, and `content.entry_visibility_changed`, which says neither who nor why.
 #[endpoint(
     post,
     path = "/entries/{id}/restrictions",
@@ -368,7 +368,7 @@ async fn restrict_entry(
 /// restriction left, readers see the same published version again; to show a corrected version instead, use
 /// `POST /restrictions/{id}/lift-and-publish`. An entry that was taken down meanwhile stays a draft. Works while the
 /// tenant is read-only. An AI agent waits for a person's approval, given for that version only.
-/// Sends `content.entry_restriction_lifted`.
+/// Sends `content.entry_restriction_lifted` and `content.entry_visibility_changed`.
 #[endpoint(
     post,
     path = "/restrictions/{id}/lift",
@@ -405,7 +405,7 @@ async fn lift_restriction(
 /// Like `POST /restrictions/{id}/lift`, but the current draft replaces the published version in the same step, so readers
 /// never see the old one again. Requires `content.publish` as well, and follows every rule of
 /// `POST /entries/{id}/publish`. An AI agent waits for a person's approval, given for that version only.
-/// Sends `content.entry_restriction_lifted` and `content.entry_published`.
+/// Sends `content.entry_restriction_lifted`, `content.entry_visibility_changed` and `content.entry_published`.
 #[endpoint(
     post,
     path = "/restrictions/{id}/lift-and-publish",

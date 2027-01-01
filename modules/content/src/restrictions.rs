@@ -18,7 +18,7 @@
 use autoxide_kernel::access::Principal;
 use autoxide_kernel::db::{Col, Cond, Queries as _, Record, TenantKey, TenantTx};
 use autoxide_kernel::error::Error;
-use autoxide_kernel::event::Actor;
+use autoxide_kernel::event::{Actor, Event};
 use autoxide_kernel::pagination::{Page, PageRequest};
 use autoxide_kernel::tenancy::TenantContext;
 use autoxide_kernel::time::Timestamp;
@@ -38,7 +38,8 @@ use crate::public::PublishedListing;
 use crate::publish::{Action, Published};
 use crate::redirects::{AUTO, Redirect};
 use crate::restrictions_events::{
-    EntryRestricted, EntryRestrictionLifted, RestrictionContentErased, RestrictionSnapshot,
+    EntryRestricted, EntryRestrictionLifted, EntryVisibilityChanged, RestrictionContentErased,
+    RestrictionSnapshot, order_subject,
 };
 use crate::schedules;
 use crate::scope;
@@ -219,27 +220,21 @@ impl EntryService {
         }
         mark(&transaction, entry_id, true, now).await?;
         closing::queue(&transaction, tenant, entry_id).await?;
-        // Lịch đăng còn chờ đằng nào cũng hỏng (không đăng được mục đang ẩn): huỷ ngay để người hẹn thấy. Lịch gỡ thì giữ.
-        let publish = Action::Publish;
+        // Lịch đăng còn chờ đằng nào cũng hỏng (không đăng được mục đang ẩn): huỷ ngay để người hẹn thấy. Lịch gỡ thì giữ. Event huỷ lịch
+        // nằm ở chủ đề của bài, cùng lúc với lệnh ẩn: ghi tên người làm là nói luôn ai ra lệnh, nên người làm là hệ thống.
+        let (actor, publish) = (Actor::system(), Action::Publish);
         schedules::after_manual_change(
             self.outbox(),
             &transaction,
             tenant,
-            principal,
+            actor,
             entry_id,
             publish,
         )
         .await?;
         let event = EntryRestricted(RestrictionSnapshot::of(&restriction, true));
-        self.outbox()
-            .record(
-                &transaction,
-                tenant,
-                Actor::from(principal),
-                crate::events::subject(entry_id),
-                &event,
-            )
-            .await?;
+        self.record_order(&transaction, tenant, principal, restriction.id, &event).await?;
+        self.visibility_changed(&transaction, tenant, &entry).await?;
         transaction.commit().await?;
         tracing::info!(entry_id = %entry_id, restriction_id = %restriction.id, source = %restriction.source, "content entry restricted");
         let image_ids = image_ids.unwrap_or_default();
@@ -362,15 +357,8 @@ impl EntryService {
         mark(&transaction, entry_id, others, now).await?;
         closing::queue(&transaction, tenant, entry_id).await?;
         let event = EntryRestrictionLifted(RestrictionSnapshot::of(&restriction, others));
-        self.outbox()
-            .record(
-                &transaction,
-                tenant,
-                Actor::from(principal),
-                crate::events::subject(entry_id),
-                &event,
-            )
-            .await?;
+        self.record_order(&transaction, tenant, principal, id, &event).await?;
+        self.visibility_changed(&transaction, tenant, &entry).await?;
         let mut body = None;
         if let Some(images) = images {
             // Còn lệnh ẩn khác thì chính luật đăng từ chối (409 `content.entry_restricted`) và cả việc gỡ này bị bỏ.
@@ -383,7 +371,7 @@ impl EntryService {
                 self.outbox(),
                 &transaction,
                 tenant,
-                principal,
+                Actor::from(principal),
                 entry_id,
                 action,
             )
@@ -447,18 +435,35 @@ impl EntryService {
             restriction_id: id,
             entry_id: after.entry_id,
         };
-        self.outbox()
-            .record(
-                &transaction,
-                tenant,
-                Actor::from(principal),
-                crate::events::subject(after.entry_id),
-                &event,
-            )
-            .await?;
+        self.record_order(&transaction, tenant, principal, id, &event).await?;
         transaction.commit().await?;
         tracing::info!(restriction_id = %id, "content of a restriction erased");
         Ok(after)
+    }
+
+    /// Event về lệnh `order`, do `principal` làm.
+    async fn record_order<E: Event>(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        principal: &Principal,
+        order: Uuid,
+        event: &E,
+    ) -> Result<(), Error> {
+        let (actor, subject) = (Actor::from(principal), order_subject(order));
+        self.outbox().record(transaction, tenant, actor, subject, event).await
+    }
+
+    /// Event về chính mục vừa bị ẩn hay thôi ẩn. Người làm là hệ thống: ai xem được mục cũng thấy event này.
+    async fn visibility_changed(
+        &self,
+        transaction: &TenantTx,
+        tenant: &TenantContext,
+        entry: &Entry,
+    ) -> Result<(), Error> {
+        let event = EntryVisibilityChanged { org_id: entry.org_id, entry_id: entry.id };
+        let (actor, subject) = (Actor::system(), crate::events::subject(entry.id));
+        self.outbox().record(transaction, tenant, actor, subject, &event).await
     }
 
     /// Sổ trong phạm vi của người gọi ([`ledger_scope`]), mới nhất trước.

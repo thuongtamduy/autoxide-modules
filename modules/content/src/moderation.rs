@@ -51,8 +51,7 @@ pub(crate) const KINDS: &[ContentKind] = &[
         "content.entry_archived",
         "content.entry_unarchived",
         // Bị ẩn hay thôi bị ẩn: đổi điều ai cũng thấy hay không, tức là được gửi ra ngoài hay không.
-        "content.entry_restricted",
-        "content.entry_restriction_lifted",
+        "content.entry_visibility_changed",
         // Sang website khác: nút của bài đổi, nên người xem được mục cũng đổi.
         "content.entry_transferred",
     ])

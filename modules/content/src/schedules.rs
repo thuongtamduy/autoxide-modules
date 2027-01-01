@@ -408,12 +408,12 @@ pub(crate) async fn finish(
 
 /// Đăng / gỡ / lưu trữ TAY mục `entry_id` (trong transaction của lệnh đó, dòng mục đã khoá): huỷ lịch còn chờ mà việc
 /// tay đã thay. Đăng tay huỷ lịch đăng (lịch gỡ ở lại: vẫn muốn gỡ đúng giờ); gỡ / lưu trữ huỷ mọi lịch (người dùng
-/// vừa cho mục thôi đăng, lịch đăng không được đưa nó lên lại).
+/// vừa cho mục thôi đăng, lịch đăng không được đưa nó lên lại). `actor`: người mà event huỷ lịch nêu tên.
 pub(crate) async fn after_manual_change(
     outbox: &Outbox,
     transaction: &TenantTx,
     tenant: &TenantContext,
-    principal: &Principal,
+    actor: Actor,
     entry_id: Uuid,
     action: Action,
 ) -> Result<(), Error> {
@@ -431,7 +431,7 @@ pub(crate) async fn after_manual_change(
             .record(
                 transaction,
                 tenant,
-                Actor::from(principal),
+                actor,
                 crate::events::subject(entry_id),
                 &ScheduleCanceled(Change::updated(snapshot(row), snapshot(&after))),
             )

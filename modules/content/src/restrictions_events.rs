@@ -1,5 +1,10 @@
 //! Event của việc ẩn vì lý do pháp lý (`restrictions.rs`). Không mang căn cứ, số văn bản, ghi chú: event đi tới webhook và nhật
 //! ký, mà các chữ đó có thể nhắc tới người khiếu nại hay yêu cầu không công khai; đọc chúng ở sổ, cần quyền riêng.
+//!
+//! - Ba event về LỆNH mang chủ đề của lệnh ([`order_subject`]), không phải của bài: ai xem được bài thì mở được trang hoạt động của nó
+//!   (`resource.rs`), mà ai ra lệnh, ai gỡ, ai xoá bản gốc thì chỉ người đọc được sổ mới được biết.
+//! - Nơi cần biết chính bài vừa đổi chỗ hiện (bộ quét nội dung tìm bản ghi theo chủ đề) nghe [`EntryVisibilityChanged`]: không người làm,
+//!   không nói vì sao.
 
 use autoxide_kernel::event::{Event, EventInfo};
 use autoxide_kernel::http::Schema;
@@ -24,8 +29,23 @@ pub(crate) const RESTRICTION_CONTENT_ERASED: EventInfo =
     )
     .about_unit();
 
+pub(crate) const ENTRY_VISIBILITY_CHANGED: EventInfo = EventInfo::of::<EntryVisibilityChanged>(
+    "Whether readers can see a post or page may have changed; read it for its present state.",
+)
+.about_unit();
+
 pub(crate) fn events() -> Vec<EventInfo> {
-    vec![ENTRY_RESTRICTED, ENTRY_RESTRICTION_LIFTED, RESTRICTION_CONTENT_ERASED]
+    vec![
+        ENTRY_RESTRICTED,
+        ENTRY_RESTRICTION_LIFTED,
+        RESTRICTION_CONTENT_ERASED,
+        ENTRY_VISIBILITY_CHANGED,
+    ]
+}
+
+/// Chủ đề của event về lệnh `id`. Loại này KHÔNG khai với core (`resource.rs`), nên không có trang hoạt động.
+pub(crate) fn order_subject(id: Uuid) -> Option<String> {
+    Some(format!("content.restriction:{id}"))
 }
 
 /// A legal restriction of an entry, as events tell it. The legal basis, the reference and the notes are not in events:
@@ -99,4 +119,16 @@ pub(crate) struct RestrictionContentErased {
 
 impl Event for RestrictionContentErased {
     const NAME: &'static str = "content.restriction_content_erased";
+}
+
+/// Payload of `content.entry_visibility_changed`.
+#[derive(Debug, Serialize, Schema)]
+pub(crate) struct EntryVisibilityChanged {
+    /// Unit of the organization tree (website) the entry belongs to; the tenant's root for what every website shares.
+    pub org_id: Uuid,
+    pub entry_id: Uuid,
+}
+
+impl Event for EntryVisibilityChanged {
+    const NAME: &'static str = "content.entry_visibility_changed";
 }
